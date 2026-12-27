@@ -25,6 +25,7 @@ export interface ImageOptions {
 	onReady?: () => void;
 	disabled?: boolean | (() => boolean);
 	previewMaxEdge?: number;
+	trimTransparentColumns?: boolean;
 	inspectionKey?: string;
 	resolveSource?: (image: InspectionImage) => Promise<InspectionImage>;
 }
@@ -141,6 +142,7 @@ export class Image implements Component {
 					? undefined
 					: Math.max(1, Math.floor(this.options.maxHeightCells * cells.heightPx)),
 			maxEdge: this.options.previewMaxEdge,
+			trimTransparentColumns: this.options.trimTransparentColumns,
 		};
 	}
 
@@ -218,6 +220,7 @@ export class Image implements Component {
 				const result = renderImage(entry.preview.data, entry.preview, {
 					maxWidthCells: maxWidth,
 					maxHeightCells: this.options.maxHeightCells,
+					uncroppedWidthPx: entry.preview.uncroppedWidthPx,
 					imageId: this.#id,
 					placementId: 1,
 				});

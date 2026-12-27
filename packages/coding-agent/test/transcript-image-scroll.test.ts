@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type Component, TUI } from "@f5-sales-demo/pi-tui";
-import { Image } from "@f5-sales-demo/pi-tui/components/image";
+import { Image, setImageLifecycleCallbacks } from "@f5-sales-demo/pi-tui/components/image";
 import { imagePreviewCache } from "@f5-sales-demo/pi-tui/image-preview";
 import {
 	getCellDimensions,
@@ -8,10 +8,12 @@ import {
 	setCellDimensions,
 	TERMINAL,
 } from "@f5-sales-demo/pi-tui/terminal-capabilities";
-import { fineLinePng } from "../../tui/test/image-quality-fixture";
+import { fineLinePng, kittyPng } from "../../tui/test/image-quality-fixture";
 import { useStandaloneTerminalEnvironment, VirtualTerminal } from "../../tui/test/virtual-terminal";
+import { TenantOverviewComponent } from "../src/modes/components/tenant-overview";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme } from "../src/modes/theme/theme";
+import { TenantOverview } from "../src/services/tenant-overview";
 
 useStandaloneTerminalEnvironment();
 const originalProtocol = TERMINAL.imageProtocol;
@@ -204,5 +206,50 @@ test("retires hidden transcript graphics in a fullscreen overlay and restores th
 		expect(f.terminal.resident.has(IMAGE_ID)).toBe(true);
 	} finally {
 		f.close();
+	}
+});
+
+test.each([
+	[100, 8, 3],
+	[16, 3, 1],
+])("left-aligns the tenant logo above the overview fields at %i columns", async (width, columns, rows) => {
+	setCellDimensions({ widthPx: 9, heightPx: 18 });
+	const tenantId = "example-corp";
+	const overview = new TenantOverview(
+		{
+			authority: "context",
+			environment: {
+				XCSH_API_URL: "https://example-corp.console.ves.volterra.io/managed_tenant/demo-app",
+				XCSH_API_TOKEN: "fixture-token",
+			},
+			sensitiveKeys: [],
+			delegatedTenant: { routeName: "demo-app", tenantId },
+		},
+		new AbortController().signal,
+	);
+	const card = new TenantOverviewComponent(overview, () => true);
+	card.tenantId = tenantId;
+	card.update({
+		section: "logo",
+		result: { value: { mime: "image/png", data: fineLinePng(552, 96, 220).toString("base64") } },
+	});
+
+	const ready = Promise.withResolvers<void>();
+	const clear = setImageLifecycleCallbacks(ready.resolve, () => {});
+	try {
+		card.render(width);
+		await ready.promise;
+		const rendered = card.render(width);
+		const imageRow = rendered.findIndex(line => line.includes("\x1b_Ga=T"));
+		const identityRow = rendered.findIndex(line => line.includes("Tenant ID"));
+		expect(imageRow).toBeGreaterThan(0);
+		expect(identityRow).toBe(imageRow + 1);
+		expect(rendered[imageRow]).toMatch(/^\x1b(?:\[\d+A\x1b)?_Ga=T/);
+		const rasterWidth = kittyPng(rendered).readUInt32BE(16);
+		expect(Math.round(rasterWidth / 9)).toBe(columns);
+		expect(rendered[imageRow]).toContain(`,c=${columns},r=${rows},`);
+	} finally {
+		card.dispose();
+		clear();
 	}
 });

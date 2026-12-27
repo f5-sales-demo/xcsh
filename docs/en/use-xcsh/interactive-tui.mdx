@@ -65,8 +65,14 @@ can also use the shortcut displayed next to the arrow.
 Start `xcsh` in the intended working directory, confirm the model indicator, and use `/help` before
 relying on a remembered shortcut. Prefix a local path only when you intend its contents to enter
 model context. Review every proposed tool call; pressing Enter sends the prompt, while an approved
-tool can write files, start processes, or call a service. Use `/exit` after the final response and
-inspect `git diff` or the relevant external system for actual changes.
+tool can write files, start processes, or call a service. Inspect `git diff` or the relevant external
+system for actual changes.
+
+Submit `/exit` to return to the shell. It interrupts the active response, clears queued submissions,
+and waits for outstanding jobs to settle. After saving your conversation and restoring the terminal,
+xcsh prints token usage when available and a command you can copy to resume the saved session.
+With session storage enabled, it prints the session ID if there is no conversation or draft to
+reopen. Use `/background` to keep working in the same process while returning to the shell.
 
 ## Attach audio or video
 

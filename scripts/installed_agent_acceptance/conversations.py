@@ -148,7 +148,7 @@ def check_calls(
                 "unexpected tool action or tool result",
             )
             continue
-        if scripted and call.name != "xcsh_tenant_quotas":
+        if scripted and call.name != "xcsh_quotas":
             require(
                 arguments
                 == (
@@ -203,7 +203,7 @@ def check_calls(
             require(
                 bool(result.get("isError")) == call.error, "tool error status differs"
             )
-        if call.name == "xcsh_tenant_quotas":
+        if call.name == "xcsh_quotas":
             details = result.get("details") or {}
             require(
                 details.get("key") == "healthcheck" and details.get("count") == 1,

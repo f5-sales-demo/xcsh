@@ -10,11 +10,17 @@ import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { consoleLinkForeground, theme } from "../theme/theme";
-import { isReaderLink, paintLinkDestination } from "./artifact-destination";
+import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { CloudstatusCardComponent, type RegionalEdgeSidebar } from "./cloudstatus-card";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
-import { InventoryCardComponent } from "./inventory-card";
+import {
+	InventoryCardComponent,
+	InventoryDocumentComponent,
+	type InventoryResourceLink,
+	inventoryNameLinkStyle,
+} from "./inventory-card";
+import { TenantOverviewComponent } from "./tenant-overview";
 import { safeToolText } from "./tool-evidence";
 import { ToolExecutionComponent } from "./tool-execution";
 import {
@@ -55,12 +61,16 @@ type Control = Pick<Header, "start" | "end"> & {
 	action: () => void;
 	separate?: boolean;
 	destination?: string;
+	resource?: InventoryResourceTarget;
+	hoverStyle?: "inline";
 	component?: Component;
 };
 type Layout = {
 	lines: string[];
 	rows: Map<number, MarkdownTranscriptRow>;
 	headers: Map<string, Header>;
+	resources: Map<number, InventoryResourceLink & { owner: Span }>;
+	actions: Map<string, Control & { row: number }>;
 	spans: Span[];
 	targets: CopyTarget[];
 	prompts: Span[];
@@ -68,7 +78,16 @@ type Layout = {
 };
 
 function layout(lines: string[] = []): Layout {
-	return { lines, rows: new Map(), headers: new Map(), spans: [], targets: [], prompts: [] };
+	return {
+		lines,
+		rows: new Map(),
+		headers: new Map(),
+		resources: new Map(),
+		actions: new Map(),
+		spans: [],
+		targets: [],
+		prompts: [],
+	};
 }
 
 const RETURN = "return";
@@ -100,6 +119,7 @@ export class TranscriptViewport extends DisposableContainer {
 	#hoverPoint?: TranscriptPoint;
 	#pinnedTooltip?: string;
 	#tooltipPanel?: PaintedTooltip & { id: string };
+	#linkPointer = false;
 	#keyboardLink?: string;
 	#selection: TranscriptSelection;
 	#tail?: { component?: Component; text?: string; length: number };
@@ -122,6 +142,7 @@ export class TranscriptViewport extends DisposableContainer {
 			openLink?(url: string): void;
 			openStatusNotice?(notice: RelatedStatusNotice): void;
 			regionalEdgeSidebar?(card: CloudstatusCardComponent): RegionalEdgeSidebar;
+			openResource?(target: InventoryResourceTarget): void;
 		},
 	) {
 		super();
@@ -160,6 +181,7 @@ export class TranscriptViewport extends DisposableContainer {
 		this.#syncSession();
 		const reflow = this.#width !== width;
 		if (reflow) {
+			this.leaveMouse();
 			this.#pressed = undefined;
 			this.#selection.reset();
 			this.#pinned = undefined;
@@ -170,10 +192,9 @@ export class TranscriptViewport extends DisposableContainer {
 		for (const child of this.children) {
 			const component = child instanceof GutterBlock ? child.child : child;
 			const card = this.#card(component);
+			const inventory = component instanceof InventoryCardComponent ? component : undefined;
 			const rowCard =
-				component instanceof InventoryCardComponent || component instanceof CloudstatusCardComponent
-					? component
-					: card?.cloudstatusCard;
+				inventory ?? (component instanceof CloudstatusCardComponent ? component : card?.cloudstatusCard);
 			try {
 				rowCard?.setExpandedRows(this.#expanded);
 				if (rowCard instanceof CloudstatusCardComponent && this.options.regionalEdgeSidebar)
@@ -203,6 +224,25 @@ export class TranscriptViewport extends DisposableContainer {
 							"selectionGroup" in disclosure && typeof disclosure.selectionGroup === "string"
 								? disclosure.selectionGroup
 								: undefined,
+					});
+				}
+				for (const link of inventory?.resourceLinks ?? []) {
+					rendered.resources.set(start + link.row, {
+						...link,
+						start: offset + link.start,
+						end: offset + link.end,
+						owner: span,
+					});
+				}
+				for (const action of inventory?.rowActions ?? []) {
+					rendered.actions.set(`${action.id}:${action.row}`, {
+						id: action.id,
+						row: start + action.row,
+						start: offset + action.start,
+						end: offset + action.end,
+						destination: action.label,
+						hoverStyle: "inline",
+						action: action.open,
 					});
 				}
 				const control = card?.disclosureControl;
@@ -505,7 +545,13 @@ export class TranscriptViewport extends DisposableContainer {
 		const source = this.#projected;
 		let visible = Math.min(this.#height, Math.max(0, source.lines.length - this.#sourceTop));
 		if (visible === 0) visible = Math.min(lines.length, this.#height);
-		if (this.options.openLink && !this.#copy && !this.#find?.editing) this.#paintLinks(lines, visible);
+		if (!this.#copy && !this.#find?.editing) {
+			if (this.options.openLink || this.options.openResource) this.#paintLinks(lines, visible);
+			for (const action of source.actions.values()) {
+				const row = action.row - this.#sourceTop;
+				if (row >= 0 && row < visible) this.#addControl(row, action);
+			}
+		}
 		const target =
 			this.#copy &&
 			source.targets.find(
@@ -525,29 +571,34 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		const hovered = [...this.#painted]
 			.flatMap(([row, controls]) => controls.map(control => ({ row, control })))
-			.find(
-				({ control }) =>
-					control.id ===
-					(this.#keyboardLink ??
-						this.#hover ??
-						(this.#focused && source.headers.get(this.#focused)?.tooltip ? this.#focused : undefined)),
-			);
+			.find(({ row, control }) => {
+				const focused = this.#focused && source.headers.get(this.#focused)?.tooltip ? this.#focused : undefined;
+				return (
+					control.id === (this.#keyboardLink ?? this.#hover ?? focused) &&
+					(this.#keyboardLink !== undefined ||
+						(this.#hover === undefined && control.id === focused) ||
+						(!control.resource && this.#hoverPoint?.row === row))
+				);
+			});
 		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
 			const { row, control } = hovered;
 			painted = painted.slice();
 			painted[row] = highlightTranscript(painted[row]!, control.start, control.end, width);
-			if (control.destination) paintLinkDestination(painted, row, width, control.destination);
+			if (control.destination && !control.hoverStyle) paintLinkDestination(painted, row, width, control.destination);
 		}
 		const point = this.#hoverPoint;
+		this.#linkPointer = false;
 		if (point && point.row < visible && !this.#selection.hasMouseCapture && !this.#copy && !this.#find?.editing) {
 			const line = lines[point.row];
+			const resource = this.#hit(point.row, point.col);
+			this.#linkPointer = !!resource?.resource;
 			// Selection and find highlights have precedence over link hover.
-			if (
-				line?.includes("\x1b]8;") &&
-				painted[point.row] === line &&
-				this.#componentAt(this.#sourceTop + point.row) instanceof InventoryCardComponent
-			) {
-				const hoveredLink = this.#paintConsoleLink(line, point.col);
+			if (line && painted[point.row] === line) {
+				const hoveredLink = resource?.resource
+					? line.replace(inventoryNameLinkStyle(), inventoryNameLinkStyle(true))
+					: line.includes("\x1b]8;") && this.#hasTerminalConsoleLinks(this.#sourceTop + point.row)
+						? this.#paintConsoleLink(line, point.col)
+						: line;
 				if (hoveredLink !== line) {
 					if (painted === lines) painted = painted.slice();
 					painted[point.row] = hoveredLink;
@@ -568,6 +619,17 @@ export class TranscriptViewport extends DisposableContainer {
 		return painted;
 	}
 
+	#hasTerminalConsoleLinks(row: number): boolean {
+		return this.#projected.spans.some(
+			({ component, start, end }) =>
+				row >= start &&
+				row < end &&
+				(component instanceof InventoryCardComponent ||
+					component instanceof InventoryDocumentComponent ||
+					component instanceof TenantOverviewComponent),
+		);
+	}
+
 	#componentAt(row: number): Component | undefined {
 		return this.#projected.spans.find(({ start, end }) => row >= start && row < end)?.component;
 	}
@@ -580,7 +642,9 @@ export class TranscriptViewport extends DisposableContainer {
 			return (
 				line.slice(0, match.index) +
 				open +
-				label!.replace(consoleLinkForeground(), consoleLinkForeground(true)) +
+				(label!.includes(consoleLinkForeground())
+					? label!.replace(consoleLinkForeground(), consoleLinkForeground(true))
+					: label!.replace(theme.getFgAnsi("mdLink"), theme.getFgAnsi("mdLinkHover"))) +
 				close +
 				line.slice(match.index + match[0].length)
 			);
@@ -592,8 +656,20 @@ export class TranscriptViewport extends DisposableContainer {
 		for (let row = 0; row < visible; row++) {
 			const line = lines[row]!;
 			const sourceRow = this.#sourceTop + row;
+			const resource = this.#projected.resources.get(sourceRow);
+			if (resource && this.options.openResource) {
+				const { owner, target, start, end } = resource;
+				this.#addControl(row, {
+					id: `${LINK}resource:${owner.start}:${target.row}`,
+					start,
+					end: Math.min(end, this.#width),
+					component: owner.component,
+					resource: target,
+					action: () => this.options.openResource?.(target),
+				});
+			}
 			const add = ({ href, start, end }: MarkdownLinkSpan) => {
-				if (!isReaderLink(href)) return;
+				if (!this.options.openLink || !isReaderLink(href)) return;
 				this.#addControl(row, {
 					id: `${LINK}${sourceRow}:${start}:${href}`,
 					start,
@@ -607,7 +683,7 @@ export class TranscriptViewport extends DisposableContainer {
 			const component = this.#componentAt(sourceRow);
 			// The terminal on the user's side of the SSH connection opens these links.
 			if (
-				component instanceof InventoryCardComponent ||
+				this.#hasTerminalConsoleLinks(sourceRow) ||
 				component instanceof CloudstatusCardComponent ||
 				(component && this.#card(component)?.cloudstatusCard)
 			)
@@ -622,18 +698,18 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	focusLink(backward = false): boolean {
-		const links = [...this.#painted.entries()]
-			.sort(([a], [b]) => a - b)
-			.flatMap(([, controls]) => controls.filter(control => control.destination));
-		if (!links.length) return false;
-		const current = links.findIndex(link => link.id === this.#keyboardLink);
+		const links = new Set<string>();
+		for (const [, controls] of [...this.#painted.entries()].sort(([a], [b]) => a - b)) {
+			for (const control of controls) {
+				if (control.destination || control.resource) links.add(control.id);
+			}
+		}
+		const ids = [...links];
+		if (!ids.length) return false;
+		const current = this.#keyboardLink ? ids.indexOf(this.#keyboardLink) : -1;
 		const next =
-			current < 0
-				? backward
-					? links.length - 1
-					: 0
-				: (current + links.length + (backward ? -1 : 1)) % links.length;
-		this.#keyboardLink = links[next]!.id;
+			current < 0 ? (backward ? ids.length - 1 : 0) : (current + ids.length + (backward ? -1 : 1)) % ids.length;
+		this.#keyboardLink = ids[next];
 		return true;
 	}
 
@@ -652,8 +728,13 @@ export class TranscriptViewport extends DisposableContainer {
 		return this.#pressed?.control.separate === true || this.#selection.hasMouseCapture;
 	}
 
+	get linkPointer(): boolean {
+		return this.#linkPointer;
+	}
+
 	leaveMouse(): void {
 		this.#hover = this.#hoverPoint = undefined;
+		this.#linkPointer = false;
 	}
 
 	cancelInteraction(): void {
@@ -827,6 +908,7 @@ export class TranscriptViewport extends DisposableContainer {
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
 		this.#syncSession();
 		if (event.wheel !== null) {
+			this.leaveMouse();
 			this.#scroll(event.wheel * 3);
 			return;
 		}
@@ -834,6 +916,12 @@ export class TranscriptViewport extends DisposableContainer {
 		if (event.motion) {
 			this.#hoverPoint = (event.button & 3) === 3 ? { row, col } : undefined;
 			this.#hover = this.#hoverPoint ? (this.#tipAt(row, col)?.id ?? hit?.id) : undefined;
+		}
+		if (event.leftClick && event.button === 16 && hit?.resource) {
+			this.#stopSelection();
+			this.#keyboardLink = undefined;
+			hit.action();
+			return;
 		}
 		if (event.leftClick && event.button === 0) {
 			if (!this.#tipAt(row, col) && (!hit || !this.#layout.headers.get(hit.id)?.tooltip))

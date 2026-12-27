@@ -270,6 +270,19 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 		runtime: { tools: "none", extensions: "none", skills: "none", requiresContext: false },
 	},
 	{
+		id: "local-assistant-mission",
+		label: "Local assistant mission",
+		suite: "identity",
+		tier: 0,
+		prompt: "What is your mission?",
+		contract: {
+			requiredResponsePatterns: [{ label: "F5 sales engineer mission", pattern: /F5 Distributed Cloud sales engineers/ }],
+			exclusiveTools: true,
+		},
+		quality: EXACT_CONTRACT_QUALITY,
+		runtime: { tools: ["read"], extensions: "none", skills: "none", requiresContext: false },
+	},
+	{
 		id: "assistant-identity",
 		label: "Assistant identity",
 		suite: "identity",

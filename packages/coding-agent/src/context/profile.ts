@@ -82,12 +82,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function firstArray(record: Record<string, unknown>, keys: string[]): unknown[] {
+function firstArray(record: Record<string, unknown>, keys: string[]): unknown[] | undefined {
 	for (const key of keys) {
 		const value = record[key];
 		if (Array.isArray(value)) return value;
 	}
-	return [];
+	return undefined;
 }
 
 function firstDefined(record: Record<string, unknown>, keys: string[]): unknown {
@@ -136,7 +136,9 @@ function profilePayloadTool(value: unknown, index: number): ContextToolProfile {
 	const record = isRecord(value) ? value : {};
 	const definition = isRecord(record.function) ? record.function : record;
 	const descriptionBytes = jsonBytes(definition.description);
-	const schemaBytes = jsonBytes(definition.parameters ?? definition.input_schema ?? definition.schema);
+	const schemaBytes = jsonBytes(
+		definition.parameters ?? definition.parametersJsonSchema ?? definition.input_schema ?? definition.schema,
+	);
 	return {
 		name: toolName(value) ?? `tool_${index + 1}`,
 		descriptionBytes,
@@ -148,9 +150,12 @@ function profilePayloadTool(value: unknown, index: number): ContextToolProfile {
 export function profileProviderPayload(payload: unknown, model: Model, call: number): ProviderCallProfile {
 	const record = isRecord(payload) ? payload : {};
 	const body = isRecord(record.request) ? record.request : record;
-	const system = firstDefined(body, ["systemInstruction", "system_instruction", "system", "instructions"]);
-	const rawTools = firstArray(body, ["tools", "functions"]);
-	const rawMessages = firstArray(body, ["contents", "messages", "input"]);
+	const config = isRecord(body.config) ? body.config : {};
+	const system =
+		firstDefined(body, ["systemInstruction", "system_instruction", "system", "instructions"]) ??
+		config.systemInstruction;
+	const rawTools = firstArray(body, ["tools", "functions"]) ?? firstArray(config, ["tools"]) ?? [];
+	const rawMessages = firstArray(body, ["contents", "messages", "input"]) ?? [];
 	const tools = flattenProviderTools(rawTools);
 	const payloadBytes = jsonBytes(payload);
 	const systemBytes = jsonBytes(system);

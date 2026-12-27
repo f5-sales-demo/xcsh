@@ -243,6 +243,23 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect((await input).text).toBe("keep this draft");
 	});
 
+	it("accepts the public Cloudstatus slash command after dismissing model setup", async () => {
+		familyState(undefined, "No qualified model family is connected.", "/login");
+		const showError = vi.spyOn(mode, "showError");
+		await mode.init();
+		mode.getUserInput();
+		await Bun.sleep(0);
+		mode.editorContainer.children[0].handleInput?.("\x1b");
+		expect(mode.editor.focused).toBe(true);
+		expect(render()).toContain("/cloud-status is available");
+
+		for (const key of "/cloud-status invalid") mode.editor.handleInput(key);
+		expect(mode.editor.getText()).toBe("/cloud-status invalid");
+		mode.editor.handleInput("\r");
+		await Bun.sleep(0);
+		expect(showError).toHaveBeenCalledWith(expect.stringContaining("Use /cloud-status"));
+	});
+
 	it("opens login automatically in quiet mode and lets Ctrl+D exit with a restored draft", async () => {
 		Settings.instance.override("startup.quiet", true);
 		familyState(undefined, "No qualified model family is connected.", "/login");

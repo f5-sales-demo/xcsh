@@ -322,6 +322,7 @@ export type InlineViewport = Component &
 		project(lines: string[], height: number, width: number): string[];
 		paint(lines: string[], screenRow: number, width: number, height: number): string[];
 		readonly hasMouseCapture: boolean;
+		readonly linkPointer?: boolean;
 		leaveMouse?(): void;
 		cancelInteraction(): void;
 	};
@@ -1361,6 +1362,7 @@ export class TUI extends Container {
 		if (wantFullscreen && topOverlay) {
 			const wantMouse = topOverlay.options?.mouseTracking ?? typeof topOverlay.component.routeMouse === "function";
 			this.#sideFrame = undefined;
+			this.terminal.setLinkPointer?.(false);
 			this.#enterFullscreen(wantMouse);
 			this.#renderFullscreen(topOverlay.component, width, height);
 			return;
@@ -1743,6 +1745,7 @@ export class TUI extends Container {
 		} else {
 			viewport?.component.cancelInteraction();
 		}
+		this.terminal.setLinkPointer?.(!!this.#inlineMouseTarget && viewport?.component.linkPointer === true);
 
 		return { lines: newLines, projected };
 	}
@@ -1753,6 +1756,7 @@ export class TUI extends Container {
 			return;
 		}
 		this.#setMouseTracking(false);
+		this.terminal.setLinkPointer?.(false);
 		this.#inlineMouseTarget = this.#editorMouseTarget = undefined;
 		this.terminal.write("\x1b[?1049h");
 		setAlternateScreenActive(true);
@@ -1771,6 +1775,8 @@ export class TUI extends Container {
 		this.#sideFrame = { width, height, divider };
 		const right = companion.pane.render(rightWidth, height);
 		if (!divider) {
+			this.terminal.setLinkPointer?.(false);
+			this.#inlineViewport?.component.leaveMouse?.();
 			this.#inlineMouseTarget = this.#editorMouseTarget = undefined;
 			this.#updateViewportObservers([], height);
 			this.#writeFullscreenFrame(right, width, height, true);
@@ -1853,6 +1859,7 @@ export class TUI extends Container {
 
 	#leaveFullscreen(): void {
 		if (!this.#fullscreenActive) return;
+		this.terminal.setLinkPointer?.(false);
 		this.terminal.write(`${this.#mouseTrackingActive ? MOUSE_TRACKING_OFF : ""}\x1b[?1049l`);
 		setAlternateScreenActive(false);
 		this.#fullscreenActive = false;

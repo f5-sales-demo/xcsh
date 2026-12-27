@@ -4,7 +4,16 @@
 runtime profiles. They are shared across projects, models, accounts and transports;
 callers cannot select another user's store. `xcsh://user` and
 `xcsh://computer` are side-effect-free resources with `/schema` routes, while
-`xcsh://about` remains xcsh build identity.
+`xcsh://about` describes xcsh and gives the running build and active model.
+
+The computer resource retains the saved `facts` and adds `current` for live
+runtime observations plus `savedObservations` for snapshot freshness. For OS,
+architecture, shell and terminal, read `current` first. A missing live value
+means the runtime could not observe it. Use explicit refresh to collect hardware.
+
+Direct identity questions display profile values locally. Model tool calls
+receive value-free results, including during explicit reads of the profile
+resources. Profile tools return state and revision for subsequent operations.
 
 ## Storage and recovery
 

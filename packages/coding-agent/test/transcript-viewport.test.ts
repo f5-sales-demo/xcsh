@@ -1,13 +1,17 @@
 import { expect, test } from "bun:test";
 import { forwardsTerminalCopyShortcut, Text, TUI } from "@f5-sales-demo/pi-tui";
+import { ImageProtocol, setTerminalImageProtocol, TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { KeybindingsManager } from "../src/config/keybindings";
 import { Settings } from "../src/config/settings";
+import { paintLinkDestination } from "../src/modes/components/artifact-destination";
 import { AssistantMessageComponent } from "../src/modes/components/assistant-message";
 import { createToolGutter } from "../src/modes/components/gutter-block";
+import { TenantOverviewComponent } from "../src/modes/components/tenant-overview";
 import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme, setTheme, theme } from "../src/modes/theme/theme";
+import { TenantOverview } from "../src/services/tenant-overview";
 import { assistantMsg } from "./utilities";
 
 test.each([
@@ -675,4 +679,115 @@ test("double-clicks a word inside a table cell", async () => {
 	expect(selected).toContain("\x1b[7mcafé\x1b[0m");
 	await new Promise(resolve => setImmediate(resolve));
 	expect(copies).toEqual(["café"]);
+});
+
+test.each([
+	{ base: "https://fixture.console.ves.volterra.io", delegatedTenant: undefined },
+	{
+		base: "https://operator.console.ves.volterra.io/managed_tenant/fixture",
+		delegatedTenant: { routeName: "fixture", tenantId: "example-corp" },
+	},
+])("tenant overview uses terminal navigation with $base", async ({ base, delegatedTenant }) => {
+	await initTheme(false, "unicode");
+	const terminal = new VirtualTerminal(100, 34);
+	const writes: string[] = [];
+	const write = terminal.write.bind(terminal);
+	terminal.write = data => {
+		writes.push(data);
+		write(data);
+	};
+	const ui = new TUI(terminal);
+	const opened: string[] = [];
+	const viewport = new TranscriptViewport(
+		() => "tenant",
+		() => "",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => ui.requestRender(),
+			openLink: href => opened.push(href),
+		},
+	);
+	const overview = new TenantOverview(
+		{
+			authority: "context",
+			environment: {
+				XCSH_API_URL: base,
+				XCSH_API_TOKEN: "fixture-token",
+			},
+			sensitiveKeys: [],
+			delegatedTenant,
+		},
+		AbortSignal.abort(),
+	);
+	expect(overview.consoleLinks.publicIps).toBe(`${base}/web/workspaces/administration/tenant-settings/public_ip`);
+	const card = new TenantOverviewComponent(overview, () => false);
+	card.tenantId = "example-corp";
+	card.update({ section: "logo", result: { status: "No data returned" } });
+	card.update({ section: "summary", result: { value: [["Persistent log storage region", "EU"]] } });
+	card.update({
+		section: "settings",
+		result: {
+			value: [
+				["SSO", "Disabled"],
+				["Max API certificate expiry (days)", "90"],
+			],
+		},
+	});
+	card.update({ section: "flow", result: { value: [["Flow collection", "Enabled"]] } });
+	viewport.addChild(card);
+	const composer = { focused: false, render: () => ["Composer"], invalidate() {} };
+	ui.addChild(viewport);
+	ui.addChild(composer);
+	ui.setFocus(composer);
+	ui.setInlineViewport(viewport, () => composer.focused);
+	ui.start();
+	try {
+		const before = await terminal.flushAndGetViewport();
+		const route = "/web/workspaces/administration/tenant-settings/tenant-overview";
+		const output = writes.join("");
+		const labels = [...output.matchAll(/\x1b\]8;;(https?:[^\x07]+)\x07(.*?)\x1b\]8;;\x07/gu)].map(
+			([, href, label]) => [href, Bun.stripANSI(label!)],
+		);
+		expect(labels).toContainEqual([base + route, "Tenant Overview · fixture"]);
+		expect(labels).toContainEqual([new URL(base).href, base]);
+		for (const section of [
+			"Network & storage",
+			"Tenant Policies",
+			"Login options",
+			"Credentials Expiry Policy",
+			"Flow analysis",
+			"Support access",
+		]) {
+			expect(before.some(line => line.includes(section))).toBe(true);
+			expect(labels.some(([, label]) => label === section)).toBe(false);
+		}
+		for (const marker of ["Tenant Overview · fixture", base]) {
+			const row = before.findIndex(line => line.includes(marker));
+			expect(row).toBeGreaterThanOrEqual(0);
+			const x = before[row]!.indexOf(marker) + 1;
+			terminal.sendInput(`\x1b[<35;${x};${row + 1}M\x1b[<35;99;${row + 1}M`);
+			expect(await terminal.flushAndGetViewport()).toEqual(before);
+			terminal.sendInput(`\x1b[<0;${x};${row + 1}M\x1b[<0;${x};${row + 1}m`);
+			expect(await terminal.flushAndGetViewport()).toEqual(before);
+		}
+		expect(viewport.focusLink()).toBe(false);
+		expect(viewport.handleLinkKey("\r")).toBe(false);
+		expect(opened).toEqual([]);
+	} finally {
+		ui.stop();
+	}
+});
+
+test("link destination painting preserves an adjacent image command", () => {
+	const protocol = TERMINAL.imageProtocol;
+	try {
+		setTerminalImageProtocol(ImageProtocol.Kitty);
+		const logo = "\x1b[1A\x1b_Ga=T,r=2;AAAA\x1b\\";
+		const lines = ["Tenant Console", logo, "Other settings"];
+		paintLinkDestination(lines, 0, 100, "https://fixture.example/console");
+		expect(lines).toEqual(["Tenant Console", logo, "Other settings"]);
+	} finally {
+		setTerminalImageProtocol(protocol);
+	}
 });

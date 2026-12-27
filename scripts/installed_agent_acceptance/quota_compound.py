@@ -100,8 +100,10 @@ def compound_cases(usage: str, limits: str) -> tuple[Json, ...]:
                     usage_call,
                     [
                         healthcheck,
-                        "origin_pool · Insufficient capacity"
-                        " · Requested 2 · Available 1 · Shortfall 1",
+                        (
+                            "origin_pool · Insufficient capacity"
+                            " · Requested 2 · Available 1 · Shortfall 1"
+                        ),
                     ],
                 ),
                 compound_turn(
@@ -170,7 +172,7 @@ def compound_turn(
         "user": prompt,
         "action": {
             "fixture": fixture,
-            "tenant": "alpha",
+            "tenant": "example-alpha",
             "namespace": "demo",
             "query": query,
         },

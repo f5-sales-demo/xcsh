@@ -49,6 +49,7 @@ describe("model scenario library", () => {
 		const throughTools = selectModelBenchmarkScenarios({ suite: "all", maxTier: 2 });
 		expect(throughTools.map(scenario => scenario.id)).toEqual([
 			"ping",
+			"local-assistant-mission",
 			"assistant-identity",
 			"user-assistance",
 			"read-tool",

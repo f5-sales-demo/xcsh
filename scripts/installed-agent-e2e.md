@@ -137,11 +137,15 @@ parent acceptance issue open until all of those gates pass.
 ## Tenant quota conversations
 
 Use `--quota-matrix` with the deterministic backend to run the 60 original quota
-conversations and 125 turns, plus three two-turn report card regressions, with the installed CLI. The runner uses the same prompts and F5 responses
-as the source tests. It submits slash reports, profile activations, and namespace
-changes through the PTY. Each conversation starts in a fresh synthetic profile.
-The runner checks the quota verdict, resolved arguments, request order, selected tenant,
-and absence of tenant writes. Scripted replies use observed tool output, and the
+conversations and 125 turns together with the report card and compound capacity
+regressions, for 66 conversations and 136 turns. The runner uses the same prompts
+and F5 responses as the source tests. It submits `/quotas` reports, profile
+activations, and namespace changes through the PTY. Each conversation starts in
+a fresh synthetic profile.
+The runner checks the `xcsh_quotas` tool ID, quota verdict, resolved arguments,
+request order, selected tenant, and absence of tenant writes. The report-card
+case checks autocomplete and reopens the captured observation with
+`/quotas --last` for a JSON export. Scripted replies use observed tool output, and the
 five regression conversations challenge admission with incorrect fallback arguments.
 Each report card case requires one quota read and one tools-disabled provider
 request with the captured evidence. It also checks that a later interpretation

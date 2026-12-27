@@ -632,7 +632,7 @@ export function convertToLlm(input: AgentMessage[]): Message[] {
 					// The tool evidence carries the current interpretation into provider requests.
 					const previous = messages[index - 1];
 					if (
-						m.preparedAnswerFor === "xcsh_tenant_quotas" &&
+						m.preparedAnswerFor === "xcsh_quotas" &&
 						previous?.role === "toolResult" &&
 						quotaReportFromToolResult(previous)
 					)

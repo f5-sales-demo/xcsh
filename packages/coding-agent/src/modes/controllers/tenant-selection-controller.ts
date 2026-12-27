@@ -371,7 +371,12 @@ export class TenantSelectionController {
 					assertCurrent();
 					this.ctx.showStatus("Already using this tenant.");
 				} else {
-					await this.ctx.switchTenantContext!({ target, scope: tenant, expectedOrigin: connection.apiUrl });
+					await this.ctx.switchTenantContext!({
+						target,
+						scope: tenant,
+						expectedOrigin: connection.apiUrl,
+						showOverview: true,
+					});
 				}
 				return true;
 			} catch (error) {

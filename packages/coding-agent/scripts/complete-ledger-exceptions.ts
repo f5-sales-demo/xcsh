@@ -24,43 +24,6 @@ function row(id: string): TuiLedgerEntry {
 	return entry;
 }
 
-Object.assign(row("/open <arguments>"), {
-	adapter:
-		"CommandController.handleOpenCommand strict argument rejection; valid argument-free requests use reviewExternalUrlAction -> runReviewedAction -> openHttpUrl",
-	reviewPolicy:
-		"Typed arguments fail closed with usage guidance and cannot bypass exact-link Cancel-first review, latest-link revalidation, duplicate prevention, or launcher outcome handling.",
-	states: [
-		"invalid-arguments",
-		"no-launch",
-		"shared-review",
-		"shared-cancel",
-		"shared-stale-renewal",
-		"shared-failure",
-		"shared-retry",
-	],
-	tests: [
-		"packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
-		"packages/coding-agent/test/scripts/terminal-uat-profile.test.ts",
-		"packages/coding-agent/scripts/terminal-uat-walkthrough.ts --publication-launcher-fixture",
-		"packages/coding-agent/scripts/terminal-uat-matrix.ts --publication-launcher-fixture",
-	],
-	persistence: [
-		"Focused tests prove typed input reports Usage: /open and performs no launcher call.",
-		"The shared 16-variant launcher receipts prove Cancel/no-attempt, stale-link renewal, successful launch, failure, one unresolved retry, duplicate prevention, and unchanged session reopen.",
-	],
-	captures: [
-		"packages/coding-agent/test/evidence/terminal-publication-launcher-final-v1 · 224 actual-terminal publication and launcher viewport state sets",
-	],
-	visualVerdicts: [
-		"packages/coding-agent/test/evidence/terminal-publication-launcher-final-v1/visual-review.md · all 224 PNGs directly inspected; pass-actual-terminal",
-	],
-	fingerprint: finalMatrixFingerprint,
-	notes: [
-		"Typed input has no independent mutation path; valid execution remains owned by the shared argument-free adapter.",
-		"Complete-candidate convergence and final current-source gates remain pending.",
-	],
-});
-
 for (const id of ["/force", "/force <arguments>"]) {
 	Object.assign(row(id), {
 		adapter:

@@ -1,0 +1,12 @@
+[
+	{ "question": "What is your mission?", "field": "mission" },
+	{ "question": "What can you do?", "field": "capabilities" },
+	{ "question": "How do you work?", "field": "behavior" },
+	{ "question": "What is my preferred language?", "field": "preferredLanguage" },
+	{ "question": "What languages do I know?", "field": "knowsLanguage" },
+	{ "question": "What is the architecture?", "field": "architecture" },
+	{ "question": "Which account am I logged in as?", "field": "clarify" },
+	{ "question": "Would you remind me of the language in my profile?", "eligible": "preferredLanguage" },
+	{ "question": "What is your version, and then list the files?", "bypass": true },
+	{ "question": "Could you read xcsh://user and summarize it?", "bypass": true }
+]

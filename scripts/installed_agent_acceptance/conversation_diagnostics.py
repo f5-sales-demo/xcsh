@@ -16,7 +16,7 @@ TOOLS = {
     "grep",
     "find",
     "search_tool_bm25",
-    "xcsh_tenant_quotas",
+    "xcsh_quotas",
 }
 HTTP_STATUSES = range(100, 600)
 OUTCOMES = {"present", "absent", "verified", "mismatch", "unavailable"}

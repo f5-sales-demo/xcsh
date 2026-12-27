@@ -16,6 +16,7 @@ import {
 	consoleQuestion,
 } from "../internal-urls/console-question";
 import { resolveEmbeddedConsole } from "../internal-urls/console-resolve";
+import type { InventoryResourceTarget } from "../modes/components/artifact-destination";
 import {
 	AI_ASSISTANT_TRANSCRIPT_TYPE,
 	type AIAssistantConversation,
@@ -45,7 +46,11 @@ import {
 	consoleInventoryLink,
 	consoleInventoryRoute,
 	inventoryBreadcrumbs,
+	inventoryCardRowNamespace,
 	inventoryObjectPath,
+	inventoryTitle,
+	isHealthCheckRoute,
+	isOriginPoolRoute,
 	newConsoleInventoryQuery,
 	resolveInventoryScope,
 } from "../services/console-inventory";
@@ -65,6 +70,11 @@ import {
 	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
+import {
+	HEALTH_CHECK_CLASSIFIER_PROMPT,
+	mayClassifyHealthChecks,
+	prepareClassifiedHealthCheck,
+} from "../services/health-check-classifier";
 import { HTTP_LOAD_BALANCER_SCHEMA_VERSION, httpLoadBalancerRoute } from "../services/http-load-balancer-fields";
 import {
 	INVENTORY_CLASSIFIER_PROMPT,
@@ -81,9 +91,23 @@ import {
 	type InventoryQuery,
 	InventoryReadError,
 	type InventoryReceipt,
+	isInventoryObjectName,
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
-import { admitTenantQuotaIntent } from "../services/tenant-quotas";
+import type { InventoryAnalysis } from "../services/inventory-analysis";
+import { hasInventoryResourceReader, readInventoryResourceDocument } from "../services/inventory-resource-read";
+import {
+	mayClassifyOriginPools,
+	ORIGIN_POOL_CLASSIFIER_PROMPT,
+	prepareClassifiedOriginPool,
+} from "../services/origin-pool-intent";
+import { readOriginPoolRelationships } from "../services/origin-pool-inventory-read";
+import {
+	classifyTenantQuotaResponse,
+	QUOTA_CLASSIFIER_PROMPT,
+	quotaAdmissionSignal,
+} from "../services/tenant-quota-intent";
+import { admitTenantQuotaIntent, rememberQuotaIntent, tenantQuotaClassification } from "../services/tenant-quotas";
 import { sameTenantSessionBinding } from "../services/tenant-session-binding";
 import { resolveTenantWorkspacePath } from "../services/tenant-workspace";
 import { XCSHApiError } from "../services/xcsh-api-client";
@@ -100,9 +124,11 @@ import {
 } from "./context-budget";
 import {
 	findInventoryCard,
+	findOriginPoolRoute,
 	inventoryAnalysis,
 	inventoryAnalysisQuery,
 	inventoryCard,
+	inventoryMarkdownMessage,
 	inventoryMessage,
 	inventoryReadFailed,
 	inventoryScope,
@@ -338,6 +364,12 @@ import {
 	SUPPORT_LIST_CLASSIFIER_PROMPT,
 	type SupportListIntent,
 } from "../routing/support-list-intent";
+import {
+	parseTenantOverviewSelection,
+	resolveTenantOverviewIntent,
+	TENANT_OVERVIEW_ROUTING_PROMPT,
+	TENANT_OVERVIEW_TOOL,
+} from "../routing/tenant-overview-intent";
 import type { RoutingTier } from "../routing/types";
 import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "../routing/vertex-family-access";
 import {
@@ -348,6 +380,8 @@ import {
 } from "../routing/xc-context-classification";
 import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
+import { isTenantOverviewFieldId, type TenantOverviewFieldId } from "../services/tenant-overview-fields";
+import { ADMIN_LOGIN_OPTIONS_ROUTE } from "../services/tenant-overview-paths";
 import { prepareTlsAuditReview, prepareTlsAuditStatus, requestsTlsAuditReview } from "../services/tls-audit-review";
 import {
 	preparedLoadBalancerInventory,
@@ -392,6 +426,7 @@ import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
 import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
 import { kPrepareLatestSupportReply, kPrepareSupportList, type XcshSupportTool } from "../tools/xcsh-support";
+import { tenantOverviewBinding } from "../tools/xcsh-tenant-overview";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -520,6 +555,13 @@ export type AgentSessionEvent =
 
 /** Listener function for agent session events */
 export type AgentSessionEventListener = (event: AgentSessionEvent) => unknown;
+
+// Discovery queries can contain quota keys and search limits.
+function isExplicitDeferredToolDiscovery(question: string): boolean {
+	return /^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
+		question,
+	);
+}
 
 function renderApiCatalogPreflight(result: ApiCatalogPreflightResult): string {
 	const selected =
@@ -685,6 +727,8 @@ const qualifiedAssistantSynthesisFamilies: ReadonlySet<AIAssistantFamily | "foll
 
 /** Options for AgentSession.prompt() */
 export interface PromptOptions {
+	/** Ask a read-only question from the Tenant Overview slash command. */
+	tenantOverviewQuestion?: boolean;
 	/** User-authored task text when an embedded client composes additional context. */
 	userTaskText?: string;
 	/** Whether to expand file-based prompt templates (default: true) */
@@ -3963,20 +4007,23 @@ export class AgentSession {
 		}
 		await disposeKernelSessionsByOwner(this.#pythonKernelOwnerId);
 		this.#stopPowerAssertion();
-		await this.sessionManager.close();
-		this.#closeAllProviderSessions("dispose");
-		this.#disconnectFromAgent();
-		this.#eventListeners = [];
+		try {
+			await this.sessionManager.close();
+		} finally {
+			this.#closeAllProviderSessions("dispose");
+			this.#disconnectFromAgent();
+			this.#eventListeners = [];
 
-		// Run caller-registered cleanups last so they observe a fully-torn-down session.
-		for (const hook of this.#disposeHooks) {
-			try {
-				await hook();
-			} catch (error) {
-				logger.warn("AgentSession dispose hook threw", { error: String(error) });
+			// Run caller-registered cleanups last so they observe a fully-torn-down session.
+			for (const hook of this.#disposeHooks) {
+				try {
+					await hook();
+				} catch (error) {
+					logger.warn("AgentSession dispose hook threw", { error: String(error) });
+				}
 			}
+			this.#disposeHooks = [];
 		}
-		this.#disposeHooks = [];
 	}
 
 	#closeAllProviderSessions(reason: string): void {
@@ -4755,9 +4802,15 @@ export class AgentSession {
 			return;
 		}
 		const scopedReadText = contextIntent?.kind === "scoped" ? contextIntent.question : humanText;
+		const tenantOverview =
+			identityRequest &&
+			(options?.tenantOverviewQuestion ||
+				(eligibleForLocalRead &&
+					this.getPreparedTool(TENANT_OVERVIEW_TOOL) &&
+					resolveTenantOverviewIntent(scopedReadText, this.#previousTenantOverviewFields(execution))));
 		const scopedCurrent = () =>
 			contextIntent?.kind !== "scoped" || isUnchangedConsoleExecution(this.settings, execution);
-		const catalog = eligibleForLocalRead ? consoleQuestion(scopedReadText) : undefined;
+		const catalog = eligibleForLocalRead && !tenantOverview ? consoleQuestion(scopedReadText) : undefined;
 		if (catalog) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
@@ -4800,10 +4853,21 @@ export class AgentSession {
 		const preserveNativeRead =
 			eligibleForLocalRead &&
 			mayClassifyInventory(scopedReadText, priorHttp?.query) &&
-			this.#prepareNativeRead(scopedReadText);
+			this.#prepareNativeRead(scopedReadText, true);
 		const routeLocally =
-			eligibleForLocalRead && !(preserveNativeRead && (preserveNativeRead.name === "tls_audit" || !scopedInventory));
-		const direct = routeLocally ? consoleInventoryIntent(scopedReadText, priorCard) : undefined;
+			eligibleForLocalRead &&
+			!tenantOverview &&
+			!(
+				preserveNativeRead &&
+				(preserveNativeRead.name === "xcsh_quotas" || preserveNativeRead.name === "tls_audit" || !scopedInventory)
+			);
+		const direct = routeLocally
+			? consoleInventoryIntent(
+					scopedReadText,
+					priorCard,
+					findOriginPoolRoute(this.sessionManager.getBranch(), this.contextService?.getStatus()),
+				)
+			: undefined;
 		const localHttp =
 			routeLocally && !direct
 				? localHttpInventoryAction(
@@ -4842,7 +4906,11 @@ export class AgentSession {
 			);
 			return;
 		}
-		if (direct && !(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))) {
+		if (
+			direct &&
+			(scopedInventory || (direct.kind !== "origin-pool" && direct.kind !== "query")) &&
+			!(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))
+		) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
 			await this.#showLocalReadTurn(
@@ -4856,6 +4924,8 @@ export class AgentSession {
 					}
 					if (direct.kind === "update")
 						return this.#readInventoryTurn({ kind: "list", query: direct.query }, options?.signal, direct.cardId);
+					if (direct.kind === "origin-pool" || direct.kind === "query")
+						return this.#readInventoryTurn({ kind: "list", query: direct.query }, options?.signal);
 					const route = consoleInventoryRoute(direct.routeId);
 					return (
 						route &&
@@ -4919,6 +4989,7 @@ export class AgentSession {
 		}
 		if (
 			identityRequest &&
+			!tenantOverview &&
 			!this.isStreaming &&
 			(await this.#promptIdentity(humanText, execution, generation, options?.signal))
 		)
@@ -4939,7 +5010,7 @@ export class AgentSession {
 			const prior = conversation.operationReference;
 			if (!attachments && prior && admitted.kind === "ask" && admitted.family === "follow-up")
 				admitted = { kind: "live", question: admitted.question };
-			if (admitted.kind !== "other") return this.#runAIAssistant(humanText, admitted, options);
+			if (!tenantOverview && admitted.kind !== "other") return this.#runAIAssistant(humanText, admitted, options);
 			if (this.#assistantRequest) throw new AgentBusyError();
 			if (attachments || !isAIAssistantFollowUp(humanText.trim())) conversation.endCarryover();
 		}
@@ -5654,8 +5725,144 @@ export class AgentSession {
 		return scope ? findInventoryCard(this.sessionManager.getBranch(), scope, id, adjacent) : undefined;
 	}
 
+	getInventoryResourceScope(): string | undefined {
+		return inventoryScope(this.contextService?.getStatus());
+	}
+
+	supportsInventoryResource(target: InventoryResourceTarget): boolean {
+		return (
+			hasInventoryResourceReader(target.resourceType) &&
+			!!target.context &&
+			target.context === this.getInventoryResourceScope()
+		);
+	}
+
+	async readInventoryResource(target: InventoryResourceTarget, signal: AbortSignal) {
+		if (!hasInventoryResourceReader(target.resourceType)) return;
+		const card = this.getInventoryCard(target.report);
+		const route = card?.query.routeId ? consoleInventoryRoute(card.query.routeId) : undefined;
+		const context = this.contextService;
+		const client = context?.getActiveApiClient();
+		const status = context?.getStatus();
+		const boundScope = inventoryScope(status);
+		const columns = card?.query.columns ?? [];
+		const row = card?.rows[target.row];
+		const name = row?.[columns.indexOf("name")];
+		const namespace = card && inventoryCardRowNamespace(card, target.row, route);
+		if (
+			!client ||
+			!context ||
+			!status ||
+			!boundScope ||
+			!card ||
+			route?.reader?.kind !== "collection" ||
+			route.reader.path !== target.resourceType ||
+			target.context !== boundScope ||
+			target.tenant !== card.tenant ||
+			target.name !== name ||
+			target.namespace !== namespace ||
+			!namespace ||
+			!isInventoryObjectName(name)
+		)
+			throw new InventoryReadError("This resource belongs to an unavailable inventory or context.");
+		const execution = captureNextContextExecution(this.settings);
+		if (!route.reader.modes.includes(execution.delegatedTenant ? "managed_support" : "direct"))
+			throw new InventoryReadError("This resource is unavailable in the active access mode.");
+		const secrets = Object.entries(execution.environment)
+			.filter(([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key))
+			.map(([, value]) => value);
+		const checkCurrent = () => {
+			const current = context.getStatus();
+			if (
+				current.contextRevision !== status.contextRevision ||
+				inventoryScope(current) !== boundScope ||
+				!this.getInventoryCard(card.id)
+			)
+				throw new InventoryReadError("The resource context has changed.");
+		};
+		checkCurrent();
+		signal.throwIfAborted();
+		const verified = await client.readNamespace(namespace, signal);
+		checkCurrent();
+		if (!verified) throw new InventoryReadError("XC could not verify the resource namespace.");
+		signal.throwIfAborted();
+		return readInventoryResourceDocument(
+			client,
+			route,
+			name,
+			{
+				namespace,
+				tenant: card.tenant,
+				tenantId: execution.delegatedTenant?.tenantId ?? verified.tenantId,
+				secrets,
+			},
+			new Map(columns.map((column, index) => [column, row?.[index] ?? null])),
+			checkCurrent,
+			signal,
+			{
+				console: consoleContext(execution),
+				siteSummary: true,
+				analyze: (analysis, analysisSignal) => this.#analyzeInventory(analysis, checkCurrent, analysisSignal),
+			},
+		);
+	}
+
+	async #analyzeInventory(
+		analysis: InventoryAnalysis,
+		checkCurrent: () => void,
+		signal: AbortSignal,
+	): Promise<string | undefined> {
+		const sessionId = this.sessionId;
+		const cancellation = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
+		return untilAborted(cancellation, async () => {
+			if (this.#startupModel) await this.#startupModel;
+			const family = this.#activeModelFamily();
+			const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+			const current = () => {
+				cancellation.throwIfAborted();
+				checkCurrent();
+				if (this.sessionId !== sessionId || this.#activeModelFamily() !== family)
+					throw new Error("The inventory analysis scope changed.");
+			};
+			current();
+			if (!utility)
+				return (
+					"Choose a model family with /model, then reopen the " +
+					analysis.resourceLabel +
+					" to generate a summary."
+				);
+			const { model, apiKey, project } = await this.authorizeFamilyRequest(utility);
+			current();
+			const context = analysis.prepare();
+			const options = {
+				apiKey,
+				project,
+				signal: cancellation,
+				maxTokens: model.provider === VERTEX_FAMILY_PROVIDER ? 900 : 540,
+				maxRetries: 0,
+				reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
+			};
+			if (!requestFits(context, model, options))
+				return "The full " + analysis.resourceLabel + " report exceeds the utility model’s input capacity.";
+			const stream = await this.agent.streamFn(model, context, options);
+			const response = await stream.result();
+			current();
+			if (response.stopReason !== "stop") return;
+			const output = response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
+			return analysis.render(output);
+		});
+	}
+
 	async showInventory(query: InventoryQuery, input?: string, cardId?: string): Promise<void> {
 		await this.#showLocalReadTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
+	}
+
+	async showInventoryObject(query: InventoryQuery, name: string, input: string, signal?: AbortSignal): Promise<void> {
+		await this.#showLocalReadTurn(
+			input,
+			() => this.#readInventoryTurn({ kind: "detail", query, object: name }, signal),
+			signal,
+		);
 	}
 
 	/** Editable UI can admit routine questions even while the model picker needs attention. */
@@ -5740,6 +5947,7 @@ export class AgentSession {
 			const allowed = this.#identityAllowed(subject);
 			this.endAIAssistantCarryover();
 			await this.#runLocalTurn(async () => {
+				const readStarted = performance.now();
 				const answer = allowed
 					? await untilAborted(signal, () =>
 							readIdentity(admitted, resources, async () => {
@@ -5751,6 +5959,13 @@ export class AgentSession {
 							}),
 						)
 					: unavailableIdentity(subject);
+				recordRoutingBenchmark({
+					type: "xcsh_identity_read",
+					subject,
+					field: admitted.field,
+					outcome: answer?.outcome ?? "aborted",
+					elapsedMs: performance.now() - readStarted,
+				});
 				if (!answer || !current() || allowed !== this.#identityAllowed(subject)) return "aborted";
 				let text = answer.text;
 				if (admitted.reason && utility && (answer.platform || answer.value)) {
@@ -5904,7 +6119,10 @@ export class AgentSession {
 			namespaceScope: input.namespaceScope ?? (input.namespace ? "explicit" : "selected"),
 			routeId: input.routeId,
 			columns: input.columns,
+			...(input.customColumns && { customColumns: true }),
 			filters: input.filters,
+			...(input.originPoolRelationship && { originPoolRelationship: input.originPoolRelationship }),
+			...(input.healthCheckSite && { healthCheckSite: input.healthCheckSite }),
 		};
 		const namespaceLabel = allNamespaces ? "All namespaces" : query.namespace;
 		const linkNamespace = allNamespaces ? "default" : query.namespace || undefined;
@@ -5992,10 +6210,23 @@ export class AgentSession {
 					throw new InventoryReadError("This inventory belongs to a different XC scope or branch.");
 			}
 			if (route) {
-				const columns = new Set(consoleInventoryColumns(route).map(field => field.id));
+				const columns = new Set(
+					consoleInventoryColumns(route, query.originPoolRelationship).map(field => field.id),
+				);
 				if (
 					!query.columns.length ||
 					query.columns.some(id => !columns.has(id)) ||
+					(!isOriginPoolRoute(route) &&
+						(query.originPoolRelationship ||
+							query.filters.port !== undefined ||
+							query.filters.tls !== undefined ||
+							query.filters.enabled !== undefined)) ||
+					(query.originPoolRelationship?.kind === "reverse" && !isInventoryObjectName(query.filters.exactName)) ||
+					(query.healthCheckSite !== undefined &&
+						(!isHealthCheckRoute(route) ||
+							allNamespaces ||
+							!isInventoryObjectName(query.filters.exactName) ||
+							!isInventoryObjectName(query.healthCheckSite))) ||
 					(route.reader?.kind !== "http-load-balancers" &&
 						(query.filters.dns !== undefined || query.filters.discovery !== undefined))
 				)
@@ -6011,18 +6242,49 @@ export class AgentSession {
 			signal.throwIfAborted();
 			if (query.namespace && !namespace)
 				return state("missing-scope", "XC could not verify the requested namespace.");
+			const sensitive = Object.entries(execution.environment).filter(
+				([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key),
+			);
+			const secrets = sensitive.map(([, value]) => value);
 			if (route && base && route.reader?.kind !== "http-load-balancers") {
 				if (!allNamespaces && !query.namespace && tenantId && route.reader?.kind !== "namespaces")
 					await client.readNamespaceInventory(signal);
 				checkCurrent();
-				const sensitive = Object.entries(execution.environment).filter(
-					([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key),
-				);
-				const secrets = sensitive.map(([, value]) => value);
 				const username = execution.environment.XCSH_USERNAME;
 				const contextUsername = sensitive.some(([key, value]) => key !== "XCSH_USERNAME" && value === username)
 					? undefined
 					: username;
+				const subject = {
+					namespace: query.namespace,
+					tenant,
+					tenantId: tenantId ?? namespace?.tenantId,
+					secrets,
+					contextUsername,
+				};
+				if (query.healthCheckSite && query.filters.exactName) {
+					const document = await readInventoryResourceDocument(
+						client,
+						route,
+						query.filters.exactName,
+						subject,
+						new Map(),
+						checkCurrent,
+						signal,
+						{ console, site: query.healthCheckSite, title: inventoryTitle(base) },
+					);
+					checkCurrent();
+					return {
+						message: document
+							? inventoryMarkdownMessage(document.markdown, document.consoleLinks)
+							: inventoryMessage("XC could not read Local Status.", { failed: true }),
+					};
+				}
+				if (query.originPoolRelationship) {
+					const result = await readOriginPoolRelationships(client, query, subject, checkCurrent, signal);
+					checkCurrent();
+					signal.throwIfAborted();
+					return { message: inventoryMessage("", { ...base, ...result }) };
+				}
 				const readRoute = (name: string, discoveredTenantId?: string) => {
 					const scopedQuery = { ...query, namespace: name };
 					const subject = {
@@ -6058,7 +6320,7 @@ export class AgentSession {
 						checkCurrent,
 						signal,
 						receipt => receipts.push(receipt),
-						{ kind, name, tenant, tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId },
+						{ kind, name, tenant, tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId, secrets },
 					);
 				return allNamespaces
 					? readInventoryAcrossNamespaces(client, readNamespace, checkCurrent, signal)
@@ -6163,6 +6425,147 @@ export class AgentSession {
 			) {
 				this.sessionManager.appendCustomEntry("xcsh_inventory_reads", { receipts });
 			}
+		}
+	}
+
+	#previousTenantOverviewFields(execution: ContextExecutionSnapshot): TenantOverviewFieldId[] | undefined {
+		const binding = tenantOverviewBinding(execution);
+		if (!binding) return;
+		const branch = this.sessionManager.getBranch();
+		for (let index = branch.length - 1; index >= 0; index--) {
+			const entry = branch[index];
+			if (entry?.type !== "message") continue;
+			const message = entry.message;
+			if (message.role === "user") return;
+			if (message.role !== "toolResult" || message.toolName !== TENANT_OVERVIEW_TOOL || message.isError) continue;
+			const report = message.details as { binding?: unknown; fields?: { id?: unknown }[] } | undefined;
+			if (report?.binding !== binding || !Array.isArray(report.fields)) return;
+			return report.fields.flatMap(field => (isTenantOverviewFieldId(field?.id) ? [field.id] : []));
+		}
+	}
+
+	async #promptTenantOverview(
+		message: Extract<AgentMessage, { role: "user" }>,
+		question: string,
+		execution: ContextExecutionSnapshot,
+		generation: number,
+		explicit: boolean,
+		externalSignal: AbortSignal | undefined,
+		onAdmission: () => void,
+	): Promise<boolean> {
+		const tool = this.getPreparedTool(TENANT_OVERVIEW_TOOL);
+		if (!tool && !explicit) return false;
+		const previous = this.#previousTenantOverviewFields(execution);
+		let intent = resolveTenantOverviewIntent(question, previous, explicit);
+		if (!intent && !explicit) return false;
+
+		const controller = new AbortController();
+		const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
+		const context = this.contextService;
+		const leaf = this.sessionManager.getLeafId();
+		const sessionId = this.sessionId;
+		const directive = "prepared-tenant-overview-" + this.#turnPhase.current.turnId;
+		const current = () =>
+			!signal.aborted &&
+			this.#isPromptCurrent(generation) &&
+			this.sessionId === sessionId &&
+			this.getPreparedTool(TENANT_OVERVIEW_TOOL) === tool &&
+			isUnchangedConsoleExecution(this.settings, execution);
+		const changed = () => {
+			if (!current()) controller.abort();
+		};
+		this.#holmesIntentControllers.add(controller);
+		context?.onContextChange(changed);
+		try {
+			if (!current()) return true;
+			if (intent && "interpret" in intent && tool && tenantOverviewBinding(execution)) {
+				const family = this.#activeModelFamily();
+				const model = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+				const raw =
+					model?.provider === "openai-codex"
+						? await this.#requestRoutingText(intent.interpret, model, model, signal, () => {}, {
+								systemPrompt: TENANT_OVERVIEW_ROUTING_PROMPT,
+								input: JSON.stringify({ question: intent.interpret, previousFields: previous }),
+								timeoutMs: 6_000,
+								outputTokens: 200,
+								thinking: ThinkingLevel.Off,
+								kind: "xcsh_tenant_overview_classifier",
+								authorize: selected => this.#getRequestAuthorization(selected),
+							})
+						: undefined;
+				if (!current() || this.sessionManager.getLeafId() !== leaf) return true;
+				const fields = this.#activeModelFamily() === family ? parseTenantOverviewSelection(raw) : undefined;
+				if (fields) intent = { query: { mode: "fields", fields }, remainder: intent.remainder };
+				else if (intent.remainder.length && !explicit) return false;
+			}
+			const options: AgentPromptOptions = { signal };
+			const messages: AgentMessage[] = [message];
+			if (!tool || !intent || !("query" in intent)) {
+				const text = !tool
+					? "Tenant Overview is unavailable with the current tool selection."
+					: intent && "clarification" in intent
+						? intent.clarification
+						: !tenantOverviewBinding(execution)
+							? "Choose an F5 XC profile with /context first."
+							: "Which Tenant Overview or Login Options field would you like to see?";
+				const login =
+					intent && "clarification" in intent && intent.loginOptions
+						? lookupConsole(consoleContext(execution), { action: "link", query: ADMIN_LOGIN_OPTIONS_ROUTE })
+								.links[0]?.url
+						: undefined;
+				options.preparedResponse = () => ({
+					text: login ? text + " [Open Login Options](<" + login + ">)" : text,
+					preparedAnswerFor: TENANT_OVERVIEW_TOOL,
+				});
+			} else {
+				const call: ToolCall = {
+					type: "toolCall",
+					id: "call_tenant_overview_" + crypto.randomUUID().replaceAll("-", ""),
+					name: TENANT_OVERVIEW_TOOL,
+					arguments: intent.query,
+				};
+				const choice = { type: "function", name: TENANT_OVERVIEW_TOOL } as const;
+				this.#toolChoiceQueue.push(
+					(function* () {
+						if (current()) yield choice;
+					})(),
+					{ label: directive, preparedCall: call },
+				);
+				options.preparedCallsOnChat = true;
+				if (intent.remainder.length) {
+					options.continueAfterPreparedCalls = true;
+					messages.unshift({
+						role: "custom",
+						customType: "tenant-overview-remainder",
+						content:
+							"The prepared Tenant Overview tool answers the tenant settings portion of this turn. " +
+							"Continue with the following remaining clauses using their normal tools. The user sees the Tenant Overview result in its own card.\n" +
+							JSON.stringify(intent.remainder),
+						display: false,
+						contextOnly: true,
+						attribution: "agent",
+						timestamp: message.timestamp,
+					});
+				} else {
+					options.preparedToolAnswer = result => {
+						if (result.toolCallId !== call.id || !current()) return "";
+						return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+					};
+				}
+			}
+			await this.#promptAgentWithIdleRetry(messages, options, () => {
+				if (!current() || this.sessionManager.getLeafId() !== leaf)
+					throw new Error("The Tenant Overview request was superseded.");
+				onAdmission();
+			});
+			return true;
+		} catch (error) {
+			if (!current()) return true;
+			throw error;
+		} finally {
+			this.#toolChoiceQueue.removeByLabel(directive);
+			this.#holmesIntentControllers.delete(controller);
+			context?.offContextChange(changed);
 		}
 	}
 
@@ -6571,7 +6974,7 @@ export class AgentSession {
 		expandedText: string,
 		options?: Pick<
 			PromptOptions,
-			"toolChoice" | "images" | "skipCompactionCheck" | "serverTools" | "responseMedia"
+			"toolChoice" | "images" | "skipCompactionCheck" | "serverTools" | "responseMedia" | "tenantOverviewQuestion"
 		> & {
 			prependMessages?: AgentMessage[];
 			skipPostPromptRecoveryWait?: boolean;
@@ -6625,6 +7028,28 @@ export class AgentSession {
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
 			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
+			if (
+				message.role === "user" &&
+				humanQuestion &&
+				execution &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				(options?.tenantOverviewQuestion || !this.#planModeState?.enabled) &&
+				(await this.#promptTenantOverview(
+					message,
+					humanQuestion,
+					execution,
+					generation,
+					options?.tenantOverviewQuestion ?? false,
+					options?.signal,
+					() => {
+						agentLoopStarted = true;
+					},
+				))
+			) {
+				if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
+				return;
+			}
 			if (
 				message.role === "user" &&
 				humanQuestion &&
@@ -6707,7 +7132,26 @@ export class AgentSession {
 				evidenceOnly && humanQuestion && execution && !tlsReviewRequested
 					? this.#prepareHolmesPortRecap(humanQuestion, branch, execution)
 					: undefined;
-			const nativeQuestion = humanQuestion && !evidenceOnly && !tlsReviewRequested ? humanQuestion : undefined;
+			const nativeQuestion =
+				humanQuestion && !evidenceOnly && !tlsReviewRequested && !isExplicitDeferredToolDiscovery(humanQuestion)
+					? humanQuestion
+					: undefined;
+			if (
+				nativeQuestion &&
+				message.role === "user" &&
+				!options?.beforeAdmission &&
+				(!this.getPreparedTool("xcsh_quotas") || !this.getActiveToolNames().includes("xcsh_quotas")) &&
+				quotaAdmissionSignal(nativeQuestion) &&
+				admitTenantQuotaIntent(captureContextExecution(this.settings), this.sessionManager, nativeQuestion, false)
+			) {
+				await this.#publishLocalTurn(
+					message,
+					inventoryMessage("Enable xcsh_quotas to run this read-only quota check.", {}),
+				);
+				this.#turnPhase.settle("stop");
+				settled = true;
+				return;
+			}
 			const portReviewTool =
 				nativeQuestion && execution && !options?.beforeAdmission && this.getActiveToolNames().includes("xcsh_api")
 					? (this.getPreparedTool("xcsh_api") as
@@ -6718,10 +7162,15 @@ export class AgentSession {
 			const nativeCall = portReview
 				? { name: "xcsh_api", arguments: portReview }
 				: nativeQuestion
-					? this.#prepareNativeRead(nativeQuestion)
+					? ((await this.#prepareQuotaRead(nativeQuestion, generation, options?.signal)) ??
+						this.#prepareNativeRead(nativeQuestion, false))
 					: undefined;
+			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
 			const priorCard = humanQuestion ? this.getInventoryCard(undefined, true) : undefined;
+			const priorRoute = priorCard?.query.routeId ? consoleInventoryRoute(priorCard.query.routeId) : undefined;
 			const priorInventory = priorCard && this.#isHttpInventory(priorCard.query) ? priorCard.query : undefined;
+			const classifyOriginPools = humanQuestion && mayClassifyOriginPools(humanQuestion);
+			const classifyHealthChecks = humanQuestion && mayClassifyHealthChecks(humanQuestion, priorCard);
 			if (
 				message.role === "user" &&
 				humanQuestion &&
@@ -6730,10 +7179,13 @@ export class AgentSession {
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
 				!evidenceOnly &&
+				nativeCall?.name !== "xcsh_quotas" &&
 				(nativeCall?.name !== "tls_audit" ||
 					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&
 				inventoryScope(this.contextService?.getStatus()) &&
-				mayClassifyInventory(humanQuestion, priorInventory || undefined)
+				(classifyHealthChecks ||
+					classifyOriginPools ||
+					mayClassifyInventory(humanQuestion, priorInventory || undefined))
 			) {
 				const family = this.#activeModelFamily();
 				const routes = family && resolveCommittedFamily(this.#modelRegistry, family);
@@ -6759,7 +7211,10 @@ export class AgentSession {
 					);
 				};
 				const activeNamespace = inventoryStatus?.activeContextNamespace ?? "";
-				const local = localHttpInventoryAction(humanQuestion, activeNamespace, priorInventory);
+				const local =
+					classifyHealthChecks || classifyOriginPools
+						? undefined
+						: localHttpInventoryAction(humanQuestion, activeNamespace, priorInventory);
 				let classifier: string | undefined;
 				let responseModel: string | undefined;
 				let raw: string | undefined;
@@ -6774,12 +7229,25 @@ export class AgentSession {
 								classifier = modelSelector(model);
 							},
 							{
-								systemPrompt: INVENTORY_CLASSIFIER_PROMPT,
-								input: inventoryClassifierInput(
-									humanQuestion,
-									inventoryPriorForClassification(humanQuestion, priorInventory),
-								),
-								timeoutMs: 6000,
+								systemPrompt: classifyHealthChecks
+									? HEALTH_CHECK_CLASSIFIER_PROMPT
+									: classifyOriginPools
+										? ORIGIN_POOL_CLASSIFIER_PROMPT
+										: INVENTORY_CLASSIFIER_PROMPT,
+								input:
+									classifyHealthChecks || classifyOriginPools
+										? JSON.stringify({
+												question: humanQuestion,
+												...(classifyHealthChecks &&
+													isHealthCheckRoute(priorRoute) && {
+														prior: { namedHealthCheck: !!priorCard?.query.filters.exactName },
+													}),
+											})
+										: inventoryClassifierInput(
+												humanQuestion,
+												inventoryPriorForClassification(humanQuestion, priorInventory || undefined),
+											),
+								timeoutMs: classifyHealthChecks || classifyOriginPools ? 10_000 : 6000,
 								authorize: model => this.authorizeFamilyRequest(model),
 								onResponse: response => {
 									responseModel = response.model;
@@ -6791,8 +7259,24 @@ export class AgentSession {
 					this.#holmesIntentControllers.delete(controller);
 				}
 				if (!current() || this.sessionManager.getLeafId() !== leaf) return;
-				const action = local ?? prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory);
+				if ((classifyHealthChecks || classifyOriginPools) && !classifier)
+					throw new ModelFamilyRequiredError("Inventory classifier authorization is unavailable. Review /model.");
+				const healthCheck = classifyHealthChecks
+					? prepareClassifiedHealthCheck(raw, humanQuestion, priorCard)
+					: undefined;
+				const origin =
+					classifyOriginPools && !classifyHealthChecks
+						? prepareClassifiedOriginPool(raw, humanQuestion, findOriginPoolRoute(branch, inventoryStatus))
+						: undefined;
+				const action: InventoryAction =
+					local ??
+					healthCheck ??
+					(origin?.kind === "origin-pool"
+						? { kind: "list", query: origin.query }
+						: (origin ?? prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory)));
 				if (
+					!origin &&
+					!healthCheck &&
 					"query" in action &&
 					priorInventory?.routeId &&
 					inventoryPriorForClassification(humanQuestion, priorInventory) &&
@@ -6806,6 +7290,11 @@ export class AgentSession {
 					responseModel,
 					action: action.kind,
 					classifierOutcome: local ? "local" : raw === undefined ? "unavailable" : "completed",
+					inventoryKind: classifyHealthChecks
+						? "health-checks"
+						: classifyOriginPools
+							? "origin-pools"
+							: "http-load-balancers",
 					namespaceScope: "query" in action ? action.query.namespaceScope : undefined,
 					turnId: phaseTurnId,
 				});
@@ -7571,7 +8060,9 @@ export class AgentSession {
 			outputTokens?: number;
 			thinking?: ThinkingLevel;
 			kind?:
+				| "xcsh_quota_classifier"
 				| "xcsh_iam_classifier"
+				| "xcsh_tenant_overview_classifier"
 				| "xcsh_support_list_classifier"
 				| "xcsh_console_classifier"
 				| "xcsh_identity_classifier"
@@ -8085,23 +8576,81 @@ export class AgentSession {
 		};
 	}
 
-	#prepareNativeRead(question: string): { name: string; arguments: Record<string, unknown> } | undefined {
-		// Discovery queries can contain quota keys and search limits.
+	async #prepareQuotaRead(question: string, generation: number, signal?: AbortSignal) {
+		const tool = this.getPreparedTool("xcsh_quotas");
 		if (
-			/^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
-				question,
-			)
+			!tool ||
+			!this.getActiveToolNames().includes("xcsh_quotas") ||
+			this.#extensionRunner?.getAllRegisteredTools().some(entry => entry.definition.name === "xcsh_quotas")
 		)
 			return;
+		const owner = this.sessionManager;
+		const leaf = owner.getLeafId();
+		const execution = captureContextExecution(this.settings);
+		const current = () =>
+			this.#isPromptCurrent(generation) &&
+			!signal?.aborted &&
+			this.sessionManager === owner &&
+			owner.getLeafId() === leaf &&
+			this.getPreparedTool("xcsh_quotas") === tool &&
+			this.getActiveToolNames().includes("xcsh_quotas") &&
+			isUnchangedConsoleExecution(this.settings, execution);
+		let intent = admitTenantQuotaIntent(execution, owner, question);
+		if (!intent) {
+			const input = tenantQuotaClassification(execution, owner, question);
+			if (!input?.choices.length) return;
+			const family = this.#activeModelFamily();
+			const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+			const controller = new AbortController();
+			const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+			const context = this.contextService;
+			const changed = () => {
+				if (!current()) controller.abort();
+			};
+			context?.onContextChange(changed);
+			this.#holmesIntentControllers.add(controller);
+			try {
+				const raw =
+					utility && current()
+						? await this.#requestRoutingText(question, utility, utility, cancellation, () => {}, {
+								input: JSON.stringify(input),
+								systemPrompt: QUOTA_CLASSIFIER_PROMPT,
+								timeoutMs: 6000,
+								outputTokens: 512,
+								thinking: ThinkingLevel.Low,
+								kind: "xcsh_quota_classifier",
+								authorize: model => this.authorizeFamilyRequest(model),
+							})
+						: undefined;
+				intent = classifyTenantQuotaResponse(
+					current() && this.#activeModelFamily() === family ? raw : undefined,
+					input,
+				);
+			} finally {
+				context?.offContextChange(changed);
+				this.#holmesIntentControllers.delete(controller);
+			}
+		}
+		if (!current())
+			intent = { clarification: "The XC context or conversation changed. Run the quota request again." };
+		rememberQuotaIntent(execution, owner, question, intent);
+		return { name: "xcsh_quotas", arguments: "query" in intent ? { ...intent.query } : {} };
+	}
+
+	#prepareNativeRead(
+		question: string,
+		previewQuota: boolean,
+	): { name: string; arguments: Record<string, unknown> } | undefined {
+		if (isExplicitDeferredToolDiscovery(question)) return;
 		const tools = this.getActiveToolNames();
 		const execution = captureContextExecution(this.settings);
 		if (tools.includes(CLOUDSTATUS_TOOL_NAME)) {
 			const cloudstatus = cloudstatusIntent(question);
 			if (cloudstatus) return { name: CLOUDSTATUS_TOOL_NAME, arguments: { ...cloudstatus } };
 		}
-		if (tools.includes("xcsh_tenant_quotas")) {
-			const quota = admitTenantQuotaIntent(execution, this.sessionManager, question);
-			if (quota) return { name: "xcsh_tenant_quotas", arguments: "query" in quota ? { ...quota.query } : {} };
+		if (previewQuota && tools.includes("xcsh_quotas") && this.getPreparedTool("xcsh_quotas")) {
+			const quota = admitTenantQuotaIntent(execution, this.sessionManager, question, false);
+			if (quota) return { name: "xcsh_quotas", arguments: "query" in quota ? { ...quota.query } : {} };
 		}
 		const namespace = execution.environment.XCSH_NAMESPACE;
 		if (tools.includes("xcsh_api")) {

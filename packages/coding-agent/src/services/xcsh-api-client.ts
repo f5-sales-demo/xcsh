@@ -3,9 +3,19 @@ import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { regionalEdgesPath } from "./cloudstatus/regional-edge-path";
 import { type InventoryCollectionOptions, inventoryCollectionPath, inventoryObjectPath } from "./console-inventory";
-import { type InventoryReadOptions, inventoryReadPath } from "./http-load-balancer-inventory";
+import { type InventoryReadOptions, inventoryReadPath, isInventoryObjectName } from "./http-load-balancer-inventory";
+import { ORIGIN_POOL_COLLECTION_PATH, TCP_LOAD_BALANCER_COLLECTION_PATH } from "./origin-pool-inventory";
+import {
+	ADMIN_PUBLIC_IP_ROUTE,
+	TENANT_FLOW_PATH,
+	TENANT_IDM_PATH,
+	TENANT_LOGO_PATH,
+	TENANT_SETTINGS_PATH,
+	TENANT_SUPPORT_ACCESS_PATH,
+	VIRTUAL_SITE_REFERENCES_FORMAT,
+} from "./tenant-overview-paths";
 import { WHOAMI_PATH } from "./xcsh-api-paths";
-import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
+import { assertDelegatedRequest, type DelegatedTenant, isManagedTenantId } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
 
 import {
@@ -106,10 +116,12 @@ export class XCSHApiClient {
 		body: unknown,
 		signal?: AbortSignal,
 	): Promise<{ status: number; body: unknown; invalidBody?: boolean }> {
-		const namespace = "[a-z][a-z0-9-]*";
+		const namespacePattern = "[a-z][a-z0-9-]*";
 		const collection = "(?:http_loadbalancers|app_firewalls|sites)";
-		const config = new RegExp(`^/api/config/namespaces/${namespace}/${collection}(?:/[a-z0-9][a-z0-9_.-]{0,62})?$`);
-		const events = new RegExp(`^/api/data/namespaces/${namespace}/app_security/events$`);
+		const config = new RegExp(
+			`^/api/config/namespaces/${namespacePattern}/${collection}(?:/[a-z0-9][a-z0-9_.-]{0,62})?$`,
+		);
+		const events = new RegExp(`^/api/data/namespaces/${namespacePattern}/app_security/events$`);
 		if (body === undefined && config.test(path))
 			return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
 		if (body !== undefined && events.test(path))
@@ -172,6 +184,51 @@ export class XCSHApiClient {
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
 	}
 
+	/** Read one documented Tenant Overview section on the bound route. */
+	readTenantOverview(
+		section: "settings" | "idm" | "support" | "flow" | "logo" | "publicIps" | "summary",
+		signal: AbortSignal,
+		tenantId?: string,
+	) {
+		const paths = {
+			settings: TENANT_SETTINGS_PATH,
+			idm: TENANT_IDM_PATH,
+			support: TENANT_SUPPORT_ACCESS_PATH,
+			flow: TENANT_FLOW_PATH,
+			logo: TENANT_LOGO_PATH,
+			publicIps: inventoryCollectionPath(
+				ADMIN_PUBLIC_IP_ROUTE,
+				"system",
+				this.#delegatedTenant ? "managed_support" : "direct",
+				{ publicIpSpec: true },
+			),
+		};
+		if (
+			section === "summary" &&
+			(!isManagedTenantId(tenantId) || (this.#delegatedTenant && tenantId !== this.#delegatedTenant.tenantId))
+		)
+			throw new Error("Tenant summary requires the bound tenant ID.");
+		const path = section === "summary" ? `/api/config/tenants/${tenantId}/summary` : paths[section];
+		return this.#jsonOnce(
+			path,
+			"GET",
+			undefined,
+			signal,
+			section === "publicIps" ? 8 * 1024 * 1024 : 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+			section === "logo",
+		);
+	}
+
+	readTenantVirtualSite(namespace: string, name: string, signal: AbortSignal, format?: "references") {
+		if (!isNamespaceName(namespace) || !isInventoryObjectName(name))
+			throw new Error("An exact virtual site namespace and name are required.");
+		const path = `/api/config/namespaces/${namespace}/virtual_sites/${name}`;
+		const query = format ? "?response_format=" + VIRTUAL_SITE_REFERENCES_FORMAT : "";
+		return this.#jsonOnce(path + query, "GET", undefined, signal, 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
 	/** Read the crosswalk-attested named object for this collection and access mode. */
 	async readConsoleInventoryObject(routeId: string, namespace: string, name: string, signal: AbortSignal) {
 		const path = inventoryObjectPath(routeId, namespace, this.#delegatedTenant ? "managed_support" : "direct", name);
@@ -186,6 +243,106 @@ export class XCSHApiClient {
 			crypto.randomUUID(),
 		);
 		return { ...response, path };
+	}
+
+	readOriginPoolInventoryObject(kind: "pool" | "tcp", namespace: string, name: string, signal: AbortSignal) {
+		if (!isNamespaceName(namespace) || !isInventoryObjectName(name))
+			throw new Error("An exact inventory namespace and name are required.");
+		const collection = kind === "pool" ? ORIGIN_POOL_COLLECTION_PATH : TCP_LOAD_BALANCER_COLLECTION_PATH;
+		const path = `${collection.replace("{namespace}", namespace)}/${name}`;
+		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
+	readOriginPoolChildCollection(
+		kind: "endpoints" | "clusters",
+		namespace: string,
+		name: string | undefined,
+		signal: AbortSignal,
+		options?: Pick<InventoryCollectionOptions, "spec">,
+	) {
+		if (
+			(kind !== "endpoints" && kind !== "clusters") ||
+			!isNamespaceName(namespace) ||
+			(name !== undefined && !isInventoryObjectName(name))
+		)
+			throw new Error("An exact child object namespace and name are required.");
+		const path = `/api/config/namespaces/${namespace}/${kind}${name === undefined ? "" : `/${name}`}`;
+		const query = name === undefined && options?.spec ? "?report_fields=get_spec" : "";
+		return this.#jsonOnce(
+			path + query,
+			"GET",
+			undefined,
+			signal,
+			8 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
+	readActiveInventoryServicePolicies(namespace: string, signal: AbortSignal) {
+		if (!isNamespaceName(namespace)) throw new Error("An exact policy namespace is required.");
+		return this.#jsonOnce(
+			`/api/config/namespaces/${namespace}/active_service_policies`,
+			"GET",
+			undefined,
+			signal,
+			2 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
+	readInventoryServicePolicy(namespace: string, name: string, signal: AbortSignal) {
+		if (!isNamespaceName(namespace) || !isInventoryObjectName(name))
+			throw new Error("An exact policy namespace and name are required.");
+		return this.#jsonOnce(
+			`/api/config/namespaces/${namespace}/service_policys/${name}`,
+			"GET",
+			undefined,
+			signal,
+			4 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
+	/** Read only the fields needed to select a site for Local Status. */
+	readLocalStatusSites(signal: AbortSignal) {
+		return this.#jsonOnce(
+			"/api/config/namespaces/system/sites?report_fields=get_spec.site_type",
+			"GET",
+			undefined,
+			signal,
+			2 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
+	readHealthCheckStatusAtSite(
+		namespace: string,
+		name: string,
+		site: string,
+		siteType: "REGIONAL_EDGE" | "CUSTOMER_EDGE",
+		signal: AbortSignal,
+	) {
+		if (
+			!isNamespaceName(namespace) ||
+			!isInventoryObjectName(name) ||
+			!isInventoryObjectName(site) ||
+			(siteType !== "REGIONAL_EDGE" && siteType !== "CUSTOMER_EDGE")
+		)
+			throw new Error("An exact Health Check and site are required for Local Status.");
+		const params = new URLSearchParams({ site, site_type: siteType });
+		return this.#jsonOnce(
+			`/api/data/namespaces/${namespace}/healthcheck/${name}/status_at_site?${params}`,
+			"GET",
+			undefined,
+			signal,
+			2 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
 	}
 
 	/** WhoAmI identifies the authenticated principal on the bound API origin. */
@@ -272,6 +429,7 @@ export class XCSHApiClient {
 		limit: number,
 		timeoutMs: number,
 		requestId?: string,
+		acceptImage = false,
 	): Promise<{ status: number; body: unknown; invalidBody?: boolean; retryAfter?: string }> {
 		const requestSignal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
 		const url = `${this.#apiUrl}${path}`;
@@ -297,6 +455,8 @@ export class XCSHApiClient {
 		}
 		const reader = response.body?.getReader();
 		if (!reader) return { status: response.status, body: null, invalidBody: true };
+		const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
+		const image = acceptImage && contentType?.startsWith("image/") ? ([] as Uint8Array[]) : undefined;
 		const decoder = new TextDecoder();
 		let bytes = 0;
 		let text = "";
@@ -309,13 +469,19 @@ export class XCSHApiClient {
 					await reader.cancel().catch(() => {});
 					return { status: response.status, body: null, invalidBody: true };
 				}
-				text += decoder.decode(value, { stream: true });
+				if (image) image.push(value);
+				else text += decoder.decode(value, { stream: true });
 			}
 		} finally {
 			reader.releaseLock();
 		}
 		try {
-			return { status: response.status, body: JSON.parse(text + decoder.decode()) };
+			return {
+				status: response.status,
+				body: image
+					? { content_type: contentType, data: Buffer.concat(image, bytes).toString("base64") }
+					: JSON.parse(text + decoder.decode()),
+			};
 		} catch {
 			return { status: response.status, body: null, invalidBody: true };
 		}

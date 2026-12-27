@@ -1,4 +1,5 @@
 import type { AssistantMessage, ToolResultMessage } from "@f5-sales-demo/pi-ai";
+import { TENANT_OVERVIEW_TOOL } from "../../routing/tenant-overview-intent";
 import { isCloudstatusReport } from "../../services/cloudstatus/briefing";
 import { hasNamedTlsConfigurationSummary, renderPreparedTlsAuditAnswer } from "../../services/tls-audit-summary";
 import { TLS_AUDIT_NAME, tlsAuditReport } from "../../tools/tls-audit";
@@ -25,7 +26,8 @@ export class PreparedToolTranscript {
 		if (result.isError) return;
 		const report = name === TLS_AUDIT_NAME ? tlsAuditReport(result.details) : undefined;
 		if (
-			name === "xcsh_tenant_quotas" ||
+			name === TENANT_OVERVIEW_TOOL ||
+			name === "xcsh_quotas" ||
 			(name === "xcsh_cloudstatus" && isCloudstatusReport(result.details)) ||
 			report?.inventory
 		)

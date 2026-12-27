@@ -400,6 +400,7 @@ export class Editor implements Component, Focusable {
 	// Autocomplete support
 	#autocompleteProvider?: AutocompleteProvider;
 	#autocompleteList?: SelectList;
+	#autocompleteMouseFrame?: { list: SelectList; start: number; end: number };
 	#autocompleteState: "regular" | "force" | null = null;
 	#autocompletePrefix: string = "";
 	#explicitAutocompleteSelection = false;
@@ -457,7 +458,7 @@ export class Editor implements Component, Focusable {
 	}
 
 	// Custom top border (for status line integration)
-	#topBorderContent?: EditorTopBorder;
+	#topBorderContent?: EditorTopBorder | ((availableWidth: number) => EditorTopBorder);
 	#borderVisible = true;
 
 	constructor(theme: EditorTheme) {
@@ -472,9 +473,10 @@ export class Editor implements Component, Focusable {
 
 	/**
 	 * Set custom content for the top border (e.g., status line).
+	 * A function receives the available width in the current layout.
 	 * Pass undefined to use the default plain border.
 	 */
-	setTopBorder(content: EditorTopBorder | undefined): void {
+	setTopBorder(content: EditorTopBorder | ((availableWidth: number) => EditorTopBorder) | undefined): void {
 		this.#topBorderContent = content;
 	}
 
@@ -830,7 +832,10 @@ export class Editor implements Component, Focusable {
 
 		if (borderVisible) {
 			if (this.#topBorderContent) {
-				const { content, width: statusWidth } = this.#topBorderContent;
+				const { content, width: statusWidth } =
+					typeof this.#topBorderContent === "function"
+						? this.#topBorderContent(topFillWidth)
+						: this.#topBorderContent;
 				if (statusWidth <= topFillWidth) {
 					// Status fits - add fill after it
 					const fillWidth = topFillWidth - statusWidth;
@@ -1040,6 +1045,7 @@ export class Editor implements Component, Focusable {
 				}
 			: undefined;
 
+		this.#autocompleteMouseFrame = undefined;
 		// Add autocomplete list if active
 		if (this.#autocompleteState && this.#autocompleteList) {
 			const isSlashMenu = this.#autocompletePrefix.startsWith("/") && !this.#autocompletePrefix.includes(" ");
@@ -1050,7 +1056,16 @@ export class Editor implements Component, Focusable {
 			const autocompleteResult = this.#autocompleteList.render(effectiveWidth, availableRows);
 			if (this.#mouseFrame) this.#mouseFrame = undefined;
 			if (isSlashMenu) result.unshift(...autocompleteResult);
-			else result.push(...autocompleteResult);
+			else {
+				if (this.#autocompleteList.getSelectedItem()?.argumentCompletion) {
+					this.#autocompleteMouseFrame = {
+						list: this.#autocompleteList,
+						start: result.length,
+						end: result.length + autocompleteResult.length,
+					};
+				}
+				result.push(...autocompleteResult);
+			}
 		} else if (this.#fileMention) {
 			const status = this.#fileMention.status === "pending" ? "Searching files…" : "No matching files";
 			const message = truncateToWidth(`  ${status}`, effectiveWidth);
@@ -1108,6 +1123,11 @@ export class Editor implements Component, Focusable {
 	}
 
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
+		const menu = this.#autocompleteMouseFrame;
+		if (menu && menu.list === this.#autocompleteList && row >= menu.start && row < menu.end) {
+			menu.list.routeMouse(event, row - menu.start, col);
+			return;
+		}
 		const frame = this.#mouseFrame;
 		if (!frame || frame.text !== this.getText() || !frame.rows.length) return;
 		const visualRow = row - frame.first;
@@ -1312,6 +1332,10 @@ export class Editor implements Component, Focusable {
 						return;
 					}
 					const selected = this.#autocompleteList.getSelectedItem();
+					if (selected?.argumentCompletion && !this.#isCurrentArgumentCompletion()) {
+						void this.#updateAutocomplete();
+						return;
+					}
 					if (selected?.unselectedEnter === "submit-typed" && !this.#autocompletePrefix.startsWith("/")) {
 						const beforeCursor = line.slice(0, this.#state.cursorCol);
 						if (beforeCursor.slice(beforeCursor.indexOf(" ") + 1) !== this.#autocompletePrefix) {
@@ -1319,33 +1343,13 @@ export class Editor implements Component, Focusable {
 							return;
 						}
 					}
-					if (selected && this.#autocompleteProvider) {
-						const shouldChainAutocomplete =
-							this.#isSlashCommandNameAutocompleteSelection() || isDirectoryCompletionValue(selected.value);
-						const result = this.#autocompleteProvider.applyCompletion(
-							this.#state.lines,
-							this.#state.cursorLine,
-							this.#state.cursorCol,
+					if (selected && this.#autocompleteProvider)
+						this.#applyAutocompleteItem(
 							selected,
-							this.#autocompletePrefix,
+							selected.argumentCompletion === "continue" ||
+								this.#isSlashCommandNameAutocompleteSelection() ||
+								isDirectoryCompletionValue(selected.value),
 						);
-
-						this.#state.lines = result.lines;
-						this.#state.cursorLine = result.cursorLine;
-						this.#setCursorCol(result.cursorCol);
-
-						this.#cancelAutocomplete();
-
-						if (this.onChange) {
-							this.onChange(this.getText());
-						}
-
-						result.onApplied?.();
-
-						if (shouldChainAutocomplete) {
-							queueMicrotask(() => void this.#tryTriggerAutocomplete());
-						}
-					}
 					return;
 				}
 
@@ -1386,36 +1390,13 @@ export class Editor implements Component, Focusable {
 					this.#autocompleteList.getSelectedItem()?.unselectedEnter === "submit-typed"
 				) {
 					this.#cancelAutocomplete();
-				}
-				// If Enter was pressed on a file path, apply completion
-				else if (autocompleteSubmit) {
+				} else if (autocompleteSubmit) {
 					const selected = this.#autocompleteList.getSelectedItem();
-					if (selected && this.#autocompleteProvider) {
-						const shouldChainDirectoryCompletion = isDirectoryCompletionValue(selected.value);
-						const result = this.#autocompleteProvider.applyCompletion(
-							this.#state.lines,
-							this.#state.cursorLine,
-							this.#state.cursorCol,
-							selected,
-							this.#autocompletePrefix,
-						);
-
-						this.#state.lines = result.lines;
-						this.#state.cursorLine = result.cursorLine;
-						this.#setCursorCol(result.cursorCol);
-
-						this.#cancelAutocomplete();
-
-						if (this.onChange) {
-							this.onChange(this.getText());
-						}
-
-						result.onApplied?.();
-
-						if (shouldChainDirectoryCompletion) {
-							queueMicrotask(() => void this.#tryTriggerAutocomplete());
-						}
-					}
+					if (selected?.argumentCompletion) {
+						if (this.#isCurrentArgumentCompletion()) this.#activateArgumentCompletion(selected);
+						else this.submit();
+					} else if (selected && this.#autocompleteProvider)
+						this.#applyAutocompleteItem(selected, isDirectoryCompletionValue(selected.value));
 					return;
 				}
 			}
@@ -1437,6 +1418,7 @@ export class Editor implements Component, Focusable {
 		// Ctrl+U - Delete to start of line
 		else if (matchesKey(data, "ctrl+u")) {
 			this.#deleteToStartOfLine();
+			if (this.#autocompleteList?.getSelectedItem()?.argumentCompletion) void this.#updateAutocomplete();
 		}
 		// Ctrl+W - Delete word backwards
 		else if (matchesKey(data, "ctrl+w")) {
@@ -2098,7 +2080,7 @@ export class Editor implements Component, Focusable {
 				this.#tryTriggerAutocomplete();
 			}
 			// Also auto-trigger when typing letters/path chars in a completable context
-			else if (/[a-zA-Z0-9.\-_/]/.test(char)) {
+			else if (/[ a-zA-Z0-9.\-_/]/.test(char)) {
 				const currentLine = this.#state.lines[this.#state.cursorLine] || "";
 				const textBeforeCursor = currentLine.slice(0, this.#state.cursorCol);
 				// Check if we're in a slash command (with or without space for arguments)
@@ -3104,6 +3086,40 @@ export class Editor implements Component, Focusable {
 		}
 	}
 
+	#isCurrentArgumentCompletion(): boolean {
+		const line = this.#state.lines[this.#state.cursorLine] ?? "";
+		const space = line.indexOf(" ");
+		return (
+			space >= 0 &&
+			this.#state.lines.length === 1 &&
+			this.#state.cursorCol === line.length &&
+			line.slice(space + 1) === this.#autocompletePrefix
+		);
+	}
+
+	#applyAutocompleteItem(item: AutocompleteItem, chain: boolean): void {
+		const result = this.#autocompleteProvider!.applyCompletion(
+			this.#state.lines,
+			this.#state.cursorLine,
+			this.#state.cursorCol,
+			item,
+			this.#autocompletePrefix,
+		);
+		this.#state.lines = result.lines;
+		this.#state.cursorLine = result.cursorLine;
+		this.#setCursorCol(result.cursorCol);
+		this.#cancelAutocomplete();
+		this.onChange?.(this.getText());
+		result.onApplied?.();
+		if (chain) queueMicrotask(() => void this.#tryTriggerAutocomplete());
+	}
+
+	#activateArgumentCompletion(item: AutocompleteItem): void {
+		if (!this.#autocompleteProvider || !this.#isCurrentArgumentCompletion()) return;
+		this.#applyAutocompleteItem(item, item.argumentCompletion === "continue");
+		if (item.argumentCompletion === "submit") this.submit();
+	}
+
 	#createAutocompleteList(prefix: string, items: AutocompleteItem[]): SelectList {
 		this.#explicitAutocompleteSelection = false;
 		const layout: SelectListLayoutOptions = prefix.startsWith("@")
@@ -3111,7 +3127,17 @@ export class Editor implements Component, Focusable {
 			: prefix.startsWith("/")
 				? { presentation: "slash-commands", matchPrefix: prefix }
 				: DEFAULT_AUTOCOMPLETE_LAYOUT;
-		return new SelectList(items, this.#autocompleteMaxVisible, this.#theme.selectList, layout);
+		const list = new SelectList(items, this.#autocompleteMaxVisible, this.#theme.selectList, layout);
+		if (items.some(item => item.argumentCompletion)) {
+			list.onSelectionChange = () => {
+				this.#explicitAutocompleteSelection = true;
+				this.onAutocompleteUpdate?.();
+			};
+			list.onSelect = item => {
+				if (item.argumentCompletion) this.#activateArgumentCompletion(item);
+			};
+		}
+		return list;
 	}
 
 	#handleTabCompletion(): void {

@@ -844,7 +844,7 @@ export class SelectorDetailPager {
 }
 
 export class ConnectionChoiceComponent extends Container {
-	#selected = 0;
+	#selected: number;
 	#details = new SelectorDetailPager();
 	constructor(
 		private title: string,
@@ -853,8 +853,10 @@ export class ConnectionChoiceComponent extends Container {
 		private onSelect: (index: number) => void,
 		private onCancel: () => void,
 		private rows: () => number = () => process.stdout.rows || 24,
+		private readonly navigation?: { selected?: number; confirm: string; cancel: string },
 	) {
 		super();
+		this.#selected = navigation?.selected ?? 0;
 	}
 	override render(width: number): string[] {
 		const contentWidth = selectorFrameContentWidth(width);
@@ -877,7 +879,12 @@ export class ConnectionChoiceComponent extends Container {
 			[],
 			this.choices.map((choice, index) => selectorRow([choice.label], [contentWidth - 2], index === this.#selected)),
 			details,
-			[selectorNavigationHint(), selectorCancelHint(), ...this.#details.hint],
+			[
+				...(this.navigation
+					? selectorPickerHints(this.navigation.confirm, false, this.navigation.cancel)
+					: [selectorNavigationHint(), selectorCancelHint()]),
+				...this.#details.hint,
+			],
 			{ selectedBodyIndex: this.#selected, selectedDetail: "provided" },
 		);
 	}

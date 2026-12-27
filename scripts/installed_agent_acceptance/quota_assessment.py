@@ -7,7 +7,7 @@ from http import HTTPStatus
 
 from .common import Json, fail, text_content
 
-QUOTA_TOOL = "xcsh_tenant_quotas"
+QUOTA_TOOL = "xcsh_quotas"
 ASSESSMENT_INSTRUCTION = "Assess the captured tenant quota evidence"
 EMPTY_CASE = "quota-assessment-empty"
 FAILURE_CASE = "quota-assessment-provider-failure"

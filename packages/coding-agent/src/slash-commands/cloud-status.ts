@@ -43,9 +43,14 @@ export function handleCloudStatus(args: string, ctx: InteractiveModeContext): vo
 			ctx.showError("Use /cloud-status watch [on|off|status].");
 			return;
 		}
+		const watcher = watchers.get(ctx);
+		if (!watcher) {
+			ctx.showError("Cloudstatus watch requires a persistent profile.");
+			return;
+		}
 		try {
-			const enabled = watchers.get(ctx)?.set(action);
-			if (enabled !== undefined) ctx.showStatus(`F5 Cloud Status watch is ${enabled ? "on" : "off"}.`);
+			const enabled = watcher.set(action);
+			ctx.showStatus(`F5 Cloud Status watch is ${enabled ? "on" : "off"}.`);
 		} catch {
 			ctx.showError("Unable to read or save the Cloudstatus watch setting.");
 		}

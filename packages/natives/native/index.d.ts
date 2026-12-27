@@ -962,6 +962,11 @@ export interface HighlightColors {
   deleted?: string
 }
 
+export interface HorizontalImageCrop {
+  png: Buffer
+  width: number
+}
+
 /**
  * Convert HTML source to Markdown with optional preprocessing.
  *
@@ -1476,6 +1481,12 @@ export interface TlsAuditRequest {
   path: string
   id: string
 }
+
+/**
+ * Remove fully transparent columns at the left and right edges.
+ * Returns no crop when the image uses its full width or has no visible pixels.
+ */
+export declare function trimTransparentColumns(bytes: Uint8Array): HorizontalImageCrop | null
 
 /**
  * Truncate text to a visible width, preserving ANSI codes.

@@ -1403,6 +1403,17 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		// Resolve the internal URL
 		const resource = await internalRouter.resolve(url);
 		const details: ReadToolDetails = { resolvedPath: resource.sourcePath };
+		if (
+			(resource.sourcePath === "xcsh://user" || resource.sourcePath === "xcsh://computer") &&
+			!(parsed.rawPathname ?? parsed.pathname).endsWith("/schema")
+		) {
+			return toolResult(details)
+				.text(
+					"Profile values are available in the local identity display. Ask a direct profile question to view them.",
+				)
+				.sourceInternal(url)
+				.done();
+		}
 		if (resource.encoding === "base64") {
 			if (!resource.contentType.startsWith("image/")) {
 				throw new ToolError(`Unsupported binary internal resource: ${resource.contentType}`);

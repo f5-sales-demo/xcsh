@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import { $env, logger } from "@f5-sales-demo/pi-utils";
 import { setKittyProtocolActive } from "./keys";
 import { StdinBuffer } from "./stdin-buffer";
+import { TERMINAL_ID } from "./terminal-capabilities";
+import { isInsideTerminalMultiplexer } from "./terminal-multiplexer";
 
 /**
  * Minimal terminal interface for TUI
@@ -89,6 +91,7 @@ export interface Terminal {
 	moveBy(lines: number): void; // Move cursor up (negative) or down (positive) by N lines
 
 	// Cursor visibility
+	setLinkPointer?(active: boolean): void;
 	hideCursor(): void; // Hide the cursor
 	showCursor(): void; // Show the cursor
 
@@ -116,6 +119,7 @@ export interface Terminal {
  * Real terminal using process.stdin/stdout
  */
 export class ProcessTerminal implements Terminal {
+	#linkPointer = false;
 	#wasRaw = false;
 	#inputHandler?: (data: string) => void;
 	#resizeHandler?: () => void;
@@ -598,6 +602,7 @@ export class ProcessTerminal implements Terminal {
 	}
 
 	stop(): void {
+		this.setLinkPointer(false);
 		// Unregister from emergency cleanup
 		if (activeTerminal === this) {
 			activeTerminal = null;
@@ -736,6 +741,16 @@ export class ProcessTerminal implements Terminal {
 			this.#safeWrite(`\x1b[${-lines}A`);
 		}
 		// lines === 0: no movement
+	}
+
+	setLinkPointer(active: boolean): void {
+		if (active === this.#linkPointer || isInsideTerminalMultiplexer()) return;
+		if (TERMINAL_ID === "kitty" || Bun.env.TERM === "xterm-kitty") {
+			this.#safeWrite(active ? "\x1b]22;>pointer\x1b\\" : "\x1b]22;<\x1b\\");
+		} else if (TERMINAL_ID === "ghostty") {
+			this.#safeWrite(active ? "\x1b]22;pointer\x1b\\" : "\x1b]22;text\x1b\\");
+		} else return;
+		this.#linkPointer = active;
 	}
 
 	hideCursor(): void {

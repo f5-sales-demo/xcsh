@@ -369,6 +369,8 @@ export interface ImageDimensions {
 export interface ImageRenderOptions {
 	maxWidthCells?: number;
 	maxHeightCells?: number;
+	/** Original canvas width for preserving scale after trimming transparent sides. */
+	uncroppedWidthPx?: number;
 	preserveAspectRatio?: boolean;
 	imageId?: number;
 	placementId?: number;
@@ -662,7 +664,11 @@ export function renderImage(
 	}
 
 	const cellDims = getCellDimensions();
-	const fit = calculateImageFit(imageDimensions, options, cellDims);
+	const canvasWidth = options.uncroppedWidthPx ?? imageDimensions.widthPx;
+	const fit = calculateImageFit({ ...imageDimensions, widthPx: canvasWidth }, options, cellDims);
+	if (options.uncroppedWidthPx) {
+		fit.columns = Math.max(1, Math.round((fit.columns * imageDimensions.widthPx) / canvasWidth));
+	}
 
 	if (TERMINAL.imageProtocol === ImageProtocol.Kitty) {
 		const sequence = encodeKitty(base64Data, {

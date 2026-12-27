@@ -43,6 +43,8 @@ const clamp = (value: number, min: number, max: number): number => Math.max(min,
 
 export interface SelectItem {
 	unselectedEnter?: "wait" | "submit-typed";
+	/** How an explicitly selected slash argument behaves on Enter or click. */
+	argumentCompletion?: "continue" | "submit";
 	value: string;
 	label: string;
 	description?: string;

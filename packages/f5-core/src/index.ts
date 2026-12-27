@@ -14,6 +14,7 @@ export {
 	quotaKindForCreatePath,
 	quotaMetadataText,
 	quotaReadSignal,
+	readTenantQuotaSelections,
 	readTenantQuotas,
 } from "./tenant-quotas.js";
 export { SingleAttemptTransport } from "./transport.js";

@@ -152,6 +152,7 @@ function fuzzyMatch(query: string, target: string): boolean {
 export interface AutocompleteItem {
 	/** Enter on the default row either waits for explicit navigation or submits the typed text. */
 	unselectedEnter?: import("./components/select-list").SelectItem["unselectedEnter"];
+	argumentCompletion?: import("./components/select-list").SelectItem["argumentCompletion"];
 	value: string;
 	label: string;
 	description?: string;

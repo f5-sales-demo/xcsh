@@ -118,6 +118,7 @@ export interface ScenarioBenchmarkSample {
 	eventCount: number;
 	turnCount: number;
 	assistantMessageCount: number;
+	localIdentity?: boolean;
 	toolCalls: ScenarioToolCall[];
 	knowledgeEvents: ScenarioKnowledgeEvent[];
 	turns: ScenarioBenchmarkTurn[];
@@ -458,6 +459,7 @@ function buildSingleScenarioBenchmarkSample(
 	let turnCount = 0;
 	let response = "";
 	const assistantMessages: Record<string, unknown>[] = [];
+	let localIdentity = false;
 	const assistantErrors = new Set<string>();
 	const toolCalls: ScenarioToolCall[] = [];
 	const toolCallsById = new Map<string, ScenarioToolCall>();
@@ -474,6 +476,15 @@ function buildSingleScenarioBenchmarkSample(
 			continue;
 		}
 		const message = record(event.message);
+		if (type === "message_start" && message?.role === "custom" && message.customType === "xcsh-local-identity") {
+			const text = stringValue(message.content);
+			if (text) {
+				localIdentity = true;
+				response = text;
+				firstTextAt ??= timed.elapsedMs;
+				lastAssistantEndAt = timed.elapsedMs;
+			}
+		}
 		if (type === "message_start" && message?.role === "custom" && message.customType === "api-catalog-preflight") {
 			const details = record(message.details);
 			const queries = Array.isArray(details?.queries) ? details.queries : [];
@@ -556,7 +567,7 @@ function buildSingleScenarioBenchmarkSample(
 	if (input.thinking !== undefined && effectiveThinking === undefined) {
 		failures.push("effective thinking level missing from session event");
 	}
-	if (assistantMessages.length === 0 || lastAssistantEndAt === undefined) {
+	if ((!localIdentity && assistantMessages.length === 0) || lastAssistantEndAt === undefined) {
 		failures.push("assistant completion event missing");
 	}
 	failures.push(...assistantErrors);
@@ -617,6 +628,7 @@ function buildSingleScenarioBenchmarkSample(
 		eventCount: input.events.length,
 		turnCount,
 		assistantMessageCount: assistantMessages.length,
+		localIdentity: localIdentity || undefined,
 		toolCalls,
 		knowledgeEvents,
 		timeToAuthoritativeEvidenceMs: knowledgeEvents.find(

@@ -229,7 +229,11 @@
 				},
 				"mdLink": {
 					"$ref": "#/$defs/colorValue",
-					"description": "Markdown link text"
+					"description": "Link text in Markdown, inventory, and Console views"
+				},
+				"mdLinkHover": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Hovered link foreground for views with foreground hover styling. Defaults to mdLink."
 				},
 				"mdLinkUrl": {
 					"$ref": "#/$defs/colorValue",

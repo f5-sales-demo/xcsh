@@ -279,6 +279,21 @@ bun test --cwd packages/coding-agent --filter "<PATTERN>" --max-concurrency 2
 bun test test/xcsh-profile-service.test.ts --max-concurrency 2
 ```
 
+### Quota terminal acceptance on Ubuntu
+
+Run the quota interaction audit from a bootstrapped xcsh worktree on Ubuntu.
+
+```sh
+python3 -B -m scripts.installed_agent_acceptance.quota_herdr
+```
+
+The driver starts isolated named Herdr sessions and launches `bun run dev`
+with a loopback tenant and model fixture. It checks keyboard navigation, tables,
+export review, compound turns, request order, and the session journal. Use
+`--size 68x22` to repeat one terminal size or `--output PATH` to retain the
+synthetic viewport captures and results. The driver removes its temporary
+profiles, fixtures, and Herdr sessions after each run.
+
 ---
 
 ## Office add-in

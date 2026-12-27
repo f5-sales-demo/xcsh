@@ -34,6 +34,39 @@ describe("progressive context loading", () => {
 		expect(Settings.isolated().get("context.loadingMode")).toBe("progressive");
 	});
 
+	it("keeps operation boundaries in the first API schema and serves detailed examples on demand", async () => {
+		const { session } = await create("progressive");
+		try {
+			const description = session.getPreparedTool("xcsh_api")?.description ?? "";
+			expect(Buffer.byteLength(description)).toBeLessThan(8_500);
+			expect(description).toContain("mutationProposalId");
+			expect(description).toContain("xcsh://api-catalog/");
+			expect(description).toContain("xcsh://api-tool-reference");
+			expect(description).not.toContain("SITE_NETWORK_SPECIFIED_VIP_OUTSIDE");
+			const read = session.getPreparedTool("read")!;
+			const result = await read.execute("api-guide", { path: "xcsh://api-tool-reference" });
+			expect(JSON.stringify(result.content)).toContain("SITE_NETWORK_SPECIFIED_VIP_OUTSIDE");
+			expect(JSON.stringify(result.content)).toContain("SMSv2 routing rule");
+		} finally {
+			await session.dispose();
+		}
+	});
+
+	it("keeps the progressive Terraform contract while loading detailed refinement guidance on demand", async () => {
+		const { session } = await create("progressive");
+		try {
+			expect(session.systemPrompt).toContain("xcsh://terraform-workflow");
+			expect(session.systemPrompt).toContain("reread the terminal anchor before answering");
+			expect(session.systemPrompt).not.toContain("reference_scope=<exact-dot-path>");
+			const read = session.getPreparedTool("read")!;
+			const guide = await read.execute("terraform-guide", { path: "xcsh://terraform-workflow" });
+			expect(JSON.stringify(guide.content)).toContain("reference_scope=<exact-dot-path>");
+			expect(JSON.stringify(guide.content)).toContain("owning minimal-configuration example");
+		} finally {
+			await session.dispose();
+		}
+	});
+
 	afterEach(() => {
 		for (const authStorage of authStorages.splice(0)) authStorage.close();
 		for (const tempDir of tempDirs.splice(0)) fs.rmSync(tempDir, { recursive: true, force: true });
@@ -341,7 +374,7 @@ describe("progressive context loading", () => {
 		async ({ query, prompt, outcome }) => {
 			const { session } = await create("progressive");
 			try {
-				const nativeReads = ["xcsh_tenant_quotas", "xcsh_api", "tls_audit"].map(name =>
+				const nativeReads = ["xcsh_quotas", "xcsh_api", "tls_audit"].map(name =>
 					spyOn(session.agent.state.tools.find(tool => tool.name === name)!, "execute").mockResolvedValue({
 						content: [{ type: "text", text: "Synthetic XC read" }],
 					}),
@@ -699,7 +732,7 @@ describe("progressive context loading", () => {
 							status: "loaded",
 							list: {
 								...intent,
-								tenant: "private-tenant",
+								tenant: "example-private-tenant",
 								cases: [{ caseId: "123", subject: "private-case" }],
 								partial: true,
 							},
@@ -722,7 +755,7 @@ describe("progressive context loading", () => {
 					},
 				]);
 				expect(JSON.stringify(messages)).not.toContain("private-case");
-				expect(JSON.stringify(messages)).not.toContain("private-tenant");
+				expect(JSON.stringify(messages)).not.toContain("example-private-tenant");
 			} finally {
 				readiness.mockRestore();
 				rebuild.mockRestore();

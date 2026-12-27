@@ -3,6 +3,8 @@ import * as os from "node:os";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import type { ContextUsage } from "../src/extensibility/extensions/types";
 import { StatusLineComponent } from "../src/modes/components/status-line";
+import { getContextGradientColors } from "../src/modes/components/status-line/context-gradient";
+import { hexToBgAnsi, hexToFgAnsi } from "../src/modes/components/status-line/hex-ansi";
 import { getThemeByName, initTheme, setThemeInstance, theme } from "../src/modes/theme/theme";
 import type { AgentSession } from "../src/session/agent-session";
 
@@ -95,7 +97,7 @@ describe("StatusLineComponent — chord-pending indicator", () => {
 	});
 });
 
-it("the default statusline shows the limiting model when it fits and keeps the percentage at narrow widths", () => {
+it("shows the family context pressure as a colored percentage at wide and narrow widths", () => {
 	const route = {
 		provider: "fixture",
 		model: "limiting-small-window-model",
@@ -105,9 +107,12 @@ it("the default statusline shows the limiting model when it fits and keeps the p
 		percent: 91,
 	};
 	const component = new StatusLineComponent(makeSession({ ...route, limitingRoute: route, routes: [route] }));
-	const narrow = Bun.stripANSI(component.getTopBorder(26).content);
-	const wide = Bun.stripANSI(component.getTopBorder(100).content);
-	expect(narrow).toContain("91%");
-	expect(narrow).not.toContain(route.model);
-	expect(wide).toContain(`91% ${route.model}`);
+	const { bg, fg } = getContextGradientColors(route.percent);
+	for (const width of [26, 100]) {
+		const { content } = component.getTopBorder(width);
+		const text = Bun.stripANSI(content);
+		expect(text).toContain("91%");
+		expect(text).not.toContain(route.model);
+		expect(content).toContain(`${hexToBgAnsi(bg)}${hexToFgAnsi(fg)} 91% `);
+	}
 });

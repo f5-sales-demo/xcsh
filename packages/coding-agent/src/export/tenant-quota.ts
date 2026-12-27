@@ -30,10 +30,11 @@ export async function exportTenantQuotaReport(
 	report: TenantQuotaReport,
 	format: QuotaExportFormat,
 	path: string,
+	scopeCurrent = () => true,
 ): Promise<string | undefined> {
 	const manager = ctx.sessionManager;
 	const id = manager.getSessionId();
-	const current = () => ctx.sessionManager === manager && manager.getSessionId() === id;
+	const current = () => ctx.sessionManager === manager && manager.getSessionId() === id && scopeCurrent();
 	const requested = resolveToCwd(path, manager.getCwd());
 	const parent = await realpath(dirname(requested));
 	const destination = join(parent, basename(requested));

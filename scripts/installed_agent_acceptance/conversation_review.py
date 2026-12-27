@@ -46,7 +46,10 @@ def check_support_panel(
     terminal.send(turn.prompt + "\r")
     text = terminal.screen.text
     terminal.wait(lambda: "Loading support requests" in text(), "support-loading")
-    terminal.wait(lambda: SUPPORT_SUBJECT in text(), "support-rows")
+    terminal.wait(
+        lambda: SUPPORT_SUBJECT in text() and "ArchivedFixture13" in text(),
+        "support-rows",
+    )
     viewport = text()
     for label in (
         "ID",

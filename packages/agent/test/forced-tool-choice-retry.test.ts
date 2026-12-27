@@ -52,7 +52,12 @@ function response(message: AssistantMessage): AssistantMessageEventStream {
 	return stream;
 }
 
-function createHarness(messages: AssistantMessage[], signal?: AbortSignal, prepared?: ToolCall) {
+function createHarness(
+	messages: AssistantMessage[],
+	signal?: AbortSignal,
+	prepared?: ToolCall,
+	continueAfterPreparedCalls = false,
+) {
 	const calls: Array<SimpleStreamOptions["toolChoice"]> = [];
 	const offeredTools: number[] = [];
 	const requestMessages: string[][] = [];
@@ -61,7 +66,7 @@ function createHarness(messages: AssistantMessage[], signal?: AbortSignal, prepa
 	const interceptedUpdates: string[] = [];
 	let responseIndex = 0;
 	let directiveAvailable = true;
-	let answerOnlyAvailable = !!prepared;
+	let answerOnlyAvailable = !!prepared && !continueAfterPreparedCalls;
 	const tool = (name: string): AgentTool => ({
 		name,
 		label: name,
@@ -82,6 +87,7 @@ function createHarness(messages: AssistantMessage[], signal?: AbortSignal, prepa
 		convertToLlm: value => value as never,
 		onAssistantMessageEvent: message => interceptedUpdates.push(JSON.stringify(message)),
 		getPreparedToolCall: () => prepared,
+		continueAfterPreparedCalls,
 		getToolChoice: () => {
 			if (!directiveAvailable) {
 				if (!answerOnlyAvailable) return undefined;
@@ -118,6 +124,25 @@ function createHarness(messages: AssistantMessage[], signal?: AbortSignal, prepa
 }
 
 describe("exact named tool choice", () => {
+	it("runs the sibling tool and withholds the completed prepared tool from the provider", async () => {
+		const first: ToolCall = {
+			type: "toolCall",
+			id: "prepared",
+			name: "xcsh_context",
+			arguments: { name: "selected" },
+		};
+		const sibling: ToolCall = { type: "toolCall", id: "sibling", name: "xcsh_api", arguments: {} };
+		const harness = createHarness(
+			[assistant([sibling], "toolUse"), assistant([{ type: "text", text: "Done" }], "stop")],
+			undefined,
+			first,
+			true,
+		);
+		await harness.run();
+		expect(harness.invocations).toEqual([{ name: "xcsh_context", contextName: "selected" }, { name: "xcsh_api" }]);
+		expect(harness.offeredTools).toEqual([1, 1]);
+	});
+
 	it("executes the client-bound arguments through normal tool dispatch before calling the model", async () => {
 		const harness = createHarness([assistant([{ type: "text", text: "done" }], "stop")], undefined, {
 			type: "toolCall",

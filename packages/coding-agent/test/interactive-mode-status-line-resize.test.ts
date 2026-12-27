@@ -120,6 +120,27 @@ describe("interactive input status line", () => {
 		});
 	}
 
+	it("keeps the active XC context in the composer border when the sidebar reduces its width", () => {
+		const label = configureContext();
+		mode.updateEditorTopBorder();
+
+		const splitWidth = 48;
+		const border = Bun.stripANSI(mode.editor.render(splitWidth)[0]);
+		expect(visibleWidth(border)).toBe(splitWidth - 1);
+		expect(border).toContain(label);
+		expect(border).not.toContain("…");
+		expect(topBorder()).toContain(label);
+	});
+
+	it("keeps an abbreviated XC context when a narrow border also has an active turn", () => {
+		configureContext();
+		mode.statusLine.setTurnPhase("tool_call");
+		const border = mode.statusLine.getTopBorder(10);
+		expect(border.width).toBe(10);
+		expect(Bun.stripANSI(border.content)).toContain("東京:…");
+		expect(Bun.stripANSI(border.content)).not.toContain("tool_call");
+	});
+
 	it("keeps rendering after the optional Git default-branch lookup fails", async () => {
 		const cwd = tempDir.path();
 		const gitDir = join(cwd, ".git");

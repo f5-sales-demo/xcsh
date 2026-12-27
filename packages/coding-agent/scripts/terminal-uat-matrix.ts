@@ -61,7 +61,7 @@ const fixture =
 														: args[0] === "--background-fixture"
 															? "background-transfer"
 															: args[0] === "--exit-fixture"
-																? "reviewed-exit"
+																? "exit-resume"
 																: args[0] === "--memory-fixture"
 																	? "memory-actions"
 																	: args[0] === "--plan-fixture"

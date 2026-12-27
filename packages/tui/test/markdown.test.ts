@@ -40,6 +40,19 @@ describe("Markdown heading presentation", () => {
 	});
 });
 
+test("omits empty table headers when requested and preserves labeled headers", () => {
+	const source = "|  |  |\n| --- | --- |\n| Port | 443 |\n\n| Clusters |\n| --- |\n| example |";
+	const output = new Markdown(source, 0, 0, defaultMarkdownTheme, undefined, { omitEmptyTableHeaders: true });
+	const wide = output.render(48).map(Bun.stripANSI).join("\n");
+	expect(wide).toMatch(/\+[+-]+\+ *\n\| Port /);
+	expect(wide).toMatch(/\+-+\+ *\n\| Clusters /);
+	const narrow = output.render(10).map(Bun.stripANSI);
+	expect(narrow[0]?.trim()).toBe("Port");
+	expect(narrow[1]?.trim()).toBe("443");
+	const standard = new Markdown(source, 0, 0, defaultMarkdownTheme).render(48).map(Bun.stripANSI).join("\n");
+	expect(standard).toMatch(/\+[+-]+\+ *\n\| +\| +\|/);
+});
+
 describe("Code block presentation", () => {
 	it("renders styled code without visible language context without decorative Markdown fences", () => {
 		const source = "```sh\nsf data query --query 'SELECT Id FROM Account'\n```";
@@ -71,6 +84,25 @@ describe("Code block presentation", () => {
 });
 
 describe("Markdown links", () => {
+	it("emits terminal links only for approved destinations when capability detection is unavailable", () => {
+		const previous = TERMINAL.hyperlinks;
+		setTerminalHyperlinks(false);
+		try {
+			const accepted = "https://example.test/allowed";
+			const source = `[approved](${accepted}) [unapproved](https://example.test/other)`;
+			const frame = new Markdown(source, 0, 0, defaultMarkdownTheme, undefined, {
+				terminalLink: href => href === accepted,
+			})
+				.render(90)
+				.join("\n");
+			expect(frame).toContain(`\x1b]8;;${accepted}\x07`);
+			expect(frame).not.toContain("\x1b]8;;https://example.test/other");
+			expect(Bun.stripANSI(frame)).not.toContain(accepted);
+		} finally {
+			setTerminalHyperlinks(previous);
+		}
+	});
+
 	it("uses the configured lexer and keeps link order and duplicates", () => {
 		const links = extractMarkdownLinks(
 			"[first **label**](https://example.test/a) and <https://example.test/b> and [again][ref] and [`code` label](https://example.test/c)\n\n" +

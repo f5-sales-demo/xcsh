@@ -29,13 +29,17 @@
 import os from "node:os";
 import * as path from "node:path";
 import { logger } from "@f5-sales-demo/pi-utils";
+import { collectInstant } from "../person-profile/machine-collectors";
 import {
-	MachineProfileSchema,
+	MachineProfileResourceSchema,
 	type MachineProfileService,
+	machineObservationState,
 	machineProfileService,
 } from "../person-profile/machine-profile";
 import { PersonProfileSchema } from "../person-profile/schema";
 import { type PersonProfileService, personProfileService } from "../person-profile/service";
+import terraformWorkflow from "../prompts/internal-urls/terraform-workflow.md" with { type: "text" };
+import apiToolReference from "../prompts/tools/xcsh-api-reference.md" with { type: "text" };
 import type { ContainmentStatus } from "../sandbox/containment";
 import type { ContextStatus } from "../services/xcsh-context";
 import type { ActiveModelSnapshot } from "../session/active-model";
@@ -79,6 +83,11 @@ const SCHEME_PREFIX = "xcsh://";
 const ABOUT_ROUTE = "about";
 const API_SPEC_HOST = "api-spec";
 const API_CATALOG_HOST = "api-catalog";
+const API_TOOL_REFERENCE_HOST = "api-tool-reference";
+const referenceGuides = new Map([
+	[API_TOOL_REFERENCE_HOST, apiToolReference],
+	["terraform-workflow", terraformWorkflow],
+]);
 const DOCUMENTATION_HOST = "documentation";
 const TERRAFORM_DOCUMENTATION_HOST = "terraform-documentation";
 const BRANDING_HOST = "branding";
@@ -100,6 +109,7 @@ export function isTenantReadableDocumentation(input: string): boolean {
 	const host = url.rawHost;
 	if (!/^[a-z0-9.-]*$/.test(host)) return false;
 	if (host === API_CATALOG_HOST) return !isLiveApiCatalogRoute(url);
+	if (referenceGuides.has(host)) return true;
 	if (
 		[
 			API_SPEC_HOST,
@@ -506,7 +516,16 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			const pathname = url.rawPathname ?? url.pathname;
 			if (new URL(url.href).search || !["", "/", "/schema"].includes(pathname))
 				throw new Error("Unsupported machine profile route; use machine_profile refresh");
-			const content = JSON.stringify(pathname === "/schema" ? MachineProfileSchema : await this.getMachineProfile());
+			const profile = pathname === "/schema" ? undefined : await this.getMachineProfile();
+			const content = JSON.stringify(
+				profile
+					? {
+							...profile,
+							current: collectInstant(),
+							savedObservations: machineObservationState(profile.collectedAt),
+						}
+					: MachineProfileResourceSchema,
+			);
 			return {
 				url: url.href,
 				content,
@@ -545,6 +564,20 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 
 		if (host === API_CATALOG_HOST) {
 			return this.#getApiCatalogResolver().resolve(url);
+		}
+
+		const guide = referenceGuides.get(host);
+		if (guide !== undefined) {
+			if (url.search || !["", "/"].includes(url.rawPathname ?? url.pathname)) {
+				throw new Error("Unsupported workflow reference route");
+			}
+			return {
+				url: url.href,
+				content: guide,
+				contentType: "text/markdown",
+				size: Buffer.byteLength(guide),
+				sourcePath: `${SCHEME_PREFIX}${host}`,
+			};
 		}
 
 		if (host === TERRAFORM_DOCUMENTATION_HOST) {
@@ -650,6 +683,8 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			fleetEntry,
 			apiSpecEntry,
 			apiCatalogEntry,
+			`- [${API_TOOL_REFERENCE_HOST}](${SCHEME_PREFIX}${API_TOOL_REFERENCE_HOST}) — XC API payload examples`,
+			"- [terraform-workflow](xcsh://terraform-workflow) — Terraform evidence and configuration workflow",
 			documentationEntry,
 			`- [terraform-documentation/](xcsh://terraform-documentation/) — pinned offline Terraform provider documentation and HCL guidance`,
 			brandingEntry,

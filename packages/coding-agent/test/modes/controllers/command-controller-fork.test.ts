@@ -2,7 +2,6 @@ import { afterEach, beforeAll, expect, test, vi } from "bun:test";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Component } from "@f5-sales-demo/pi-tui";
 import { CommandController } from "../../../src/modes/controllers/command-controller";
 import { getThemeByName, setThemeInstance } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
@@ -16,7 +15,7 @@ afterEach(async () => {
 	for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
-async function harness(options: { failTailOnce?: boolean } = {}) {
+async function harness(options: { failTailOnce?: boolean; veto?: boolean } = {}) {
 	const dir = await mkdtemp(join(tmpdir(), "xcsh-fork-uat-"));
 	directories.push(dir);
 	const manager = SessionManager.create(dir, dir);
@@ -31,7 +30,6 @@ async function harness(options: { failTailOnce?: boolean } = {}) {
 	await mkdir(sourceArtifacts);
 	await writeFile(join(sourceArtifacts, "proof.txt"), "artifact proof");
 
-	let component: Component;
 	let failed = false;
 	let forkCalls = 0;
 	let completionCalls = 0;
@@ -44,6 +42,7 @@ async function harness(options: { failTailOnce?: boolean } = {}) {
 		isStreaming: false,
 		async fork(preview: SessionForkPreview) {
 			forkCalls++;
+			if (options.veto) return false;
 			await manager.flush();
 			await manager.fork(preview);
 			if (options.failTailOnce && !failed) {
@@ -67,12 +66,7 @@ async function harness(options: { failTailOnce?: boolean } = {}) {
 		showStatus: vi.fn(),
 		showError: vi.fn(),
 		showWarning: vi.fn(),
-		showHookCustom: (
-			factory: (ui: unknown, theme: unknown, keys: unknown, done: (value: unknown) => void) => Component,
-		) =>
-			new Promise(resolve => {
-				component = factory({ terminal: { rows: 24 }, requestRender() {} }, {}, {}, resolve);
-			}),
+		showHookCustom: vi.fn(),
 	} as unknown as InteractiveModeContext;
 	return {
 		controller: new CommandController(ctx),
@@ -81,43 +75,25 @@ async function harness(options: { failTailOnce?: boolean } = {}) {
 		sourceId,
 		sourceFile,
 		sourceBytes,
-		ready: () => component !== undefined,
-		input: (data: string) => component.handleInput?.(data),
-		text: () => Bun.stripANSI(component.render(80).join("\n")),
 		forkCalls: () => forkCalls,
 		completionCalls: () => completionCalls,
 	};
 }
 
-async function waitFor(predicate: () => boolean) {
-	for (let attempt = 0; attempt < 300; attempt++) {
-		if (predicate()) return;
-		await Bun.sleep(1);
-	}
-	throw new Error("Expected fork dialog state did not appear.");
-}
-
-test("cancelled fork review leaves source identity, file, and artifacts unchanged", async () => {
-	const h = await harness();
-	const pending = h.controller.handleForkCommand();
-	await waitFor(h.ready);
-	expect(h.text()).toContain("Review session fork");
-	expect(h.text()).toContain("Cancel");
-	h.input("\n");
-	await pending;
-	expect(h.forkCalls()).toBe(0);
+test("an extension veto preserves source identity, file, and artifacts", async () => {
+	const h = await harness({ veto: true });
+	await h.controller.handleForkCommand();
+	expect(h.forkCalls()).toBe(1);
 	expect(h.manager.getSessionId()).toBe(h.sourceId);
+	expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("declined by an extension"));
 	expect(await readFile(h.sourceFile, "utf8")).toBe(h.sourceBytes);
 	expect(await readFile(join(h.sourceFile.slice(0, -6), "proof.txt"), "utf8")).toBe("artifact proof");
 });
 
-test("confirmed fork is reopenable, parent-linked, and copies artifacts without changing the source", async () => {
+test("submitting /fork creates a fork that is reopenable, parent-linked, and copies artifacts without changing the source", async () => {
 	const h = await harness();
-	const pending = h.controller.handleForkCommand();
-	await waitFor(h.ready);
-	h.input("\x1b[B");
-	h.input("\n");
-	await pending;
+	await h.controller.handleForkCommand();
+	expect(h.ctx.showHookCustom).not.toHaveBeenCalled();
 	expect(h.forkCalls()).toBe(1);
 	expect(h.manager.getSessionId()).not.toBe(h.sourceId);
 	expect(h.manager.getSessionFile()).not.toBe(h.sourceFile);
@@ -129,20 +105,12 @@ test("confirmed fork is reopenable, parent-linked, and copies artifacts without 
 	expect(h.ctx.showError).not.toHaveBeenCalled();
 });
 
-test("a changed source requires a renewed review before fork execution", async () => {
+test("fork rejects a preview from a different source session", async () => {
 	const h = await harness();
-	const pending = h.controller.handleForkCommand();
-	await waitFor(h.ready);
-	h.manager.appendMessage({ role: "user", content: "Concurrent change", timestamp: 3 });
-	h.input("\x1b[B");
-	h.input("\n");
-	await Bun.sleep(20);
-	expect(h.text()).toContain("proposal changed");
-	expect(h.forkCalls()).toBe(0);
-	expect(h.text()).toContain("Cancel");
-	h.input("\n");
-	await pending;
-	expect(h.manager.getSessionId()).toBe(h.sourceId);
+	const stale = h.manager.previewFork()!;
+	await h.manager.newSession();
+	await expect(h.manager.fork(stale)).rejects.toThrow("Fork target changed");
+	expect(h.manager.getSessionId()).not.toBe(stale.targetSessionId);
 });
 
 test("fork refuses a reviewed destination that appears before execution", async () => {
@@ -156,22 +124,12 @@ test("fork refuses a reviewed destination that appears before execution", async 
 
 test("partial fork failure retries only the already-created identity", async () => {
 	const h = await harness({ failTailOnce: true });
-	const pending = h.controller.handleForkCommand();
-	await waitFor(h.ready);
-	h.input("\x1b[B");
-	h.input("\n");
-	await waitFor(() => h.text().includes("Fixture artifact failure"));
+	await h.controller.handleForkCommand();
 	const createdId = h.manager.getSessionId();
 	expect(createdId).not.toBe(h.sourceId);
+	expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("Fixture artifact failure"));
 
-	// First retry revalidates into the recovery proposal; renewed review starts on Cancel.
-	h.input("\x1b[B");
-	h.input("\n");
-	await Bun.sleep(20);
-	expect(h.text()).toContain("proposal changed");
-	h.input("\x1b[B");
-	h.input("\n");
-	await pending;
+	await h.controller.handleForkCommand();
 
 	expect(h.forkCalls()).toBe(1);
 	expect(h.completionCalls()).toBe(1);

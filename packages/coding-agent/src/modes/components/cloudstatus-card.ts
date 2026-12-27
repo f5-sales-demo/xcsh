@@ -9,7 +9,7 @@ import {
 	StatuspageClient,
 } from "../../services/cloudstatus/statuspage";
 import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/cloudstatus/uptime";
-import { safeRecoveryUrl, terminalWebHyperlink } from "../../tui/hyperlink";
+import { safeRecoveryUrl, verifiedWebHyperlink } from "../../tui/hyperlink";
 import { theme } from "../theme/theme";
 import { RegionalEdgeMapImage, type RegionalEdgeMapStyle, renderRegionalEdgeMap } from "./regional-edge-map";
 import { safeToolText } from "./tool-evidence";
@@ -144,7 +144,7 @@ function regionalEdgeLabel(edge: RegionalEdge, includeName = true): string {
 }
 
 function link(url: string, label: string): string {
-	return safeRecoveryUrl(url) ? terminalWebHyperlink(url, theme.underline(theme.fg("muted", label))) : "";
+	return safeRecoveryUrl(url) ? verifiedWebHyperlink(url, theme.underline(theme.fg("muted", label))) : "";
 }
 
 function noticeTitle(notice: StatusNotice): string {

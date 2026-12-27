@@ -16,6 +16,7 @@ export interface TenantContextSelection {
 	readonly sessionFile?: string;
 	readonly expectedSession?: Pick<SessionInfo, "id" | "fileIdentity">;
 	readonly expectedOrigin?: string;
+	readonly showOverview?: boolean;
 }
 
 function recentFile(project: string, agentDir: string): string {

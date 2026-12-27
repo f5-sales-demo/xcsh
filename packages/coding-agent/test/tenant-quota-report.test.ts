@@ -25,7 +25,7 @@ const longKey = "very-long-resource-identifier-that-needs-a-short-label-on-small
 const longDescription =
 	"Checks the current health and readiness of each origin in the cluster. The complete description stays available in inspection after the preview has been shortened.";
 const report: TenantQuotaReport = {
-	tenant: "fixture",
+	tenant: "example-tenant",
 	targetNamespace: "selected",
 	observedAt: "2026-01-01T00:00:00.000Z",
 	completeness: "Partial quota data",
@@ -45,7 +45,7 @@ const report: TenantQuotaReport = {
 	usage: { status: 200 },
 	limits: { status: 503 },
 	missingCategories: ["apis"],
-	inventory: { namespace: "inventory", status: 403 },
+	inventory: { namespace: "example", status: 403 },
 };
 
 beforeAll(async () => {
@@ -209,7 +209,7 @@ test("chat card renders every captured counter at each width and theme", async (
 	};
 	const expected = new Map(rows.map(row => [row.key, row]));
 	const card = new ToolExecutionComponent(
-		"xcsh_tenant_quotas",
+		"xcsh_quotas",
 		{},
 		{},
 		undefined,
@@ -236,7 +236,7 @@ test("chat card renders every captured counter at each width and theme", async (
 					expect(plain).toContain("1 exhausted");
 					expect(plain).toContain("3 tight");
 					expect(plain).toContain("457 counters captured");
-					expect(plain).toContain("/tenant-quotas --last");
+					expect(plain).toContain("/quotas --last");
 					expect(plain).toMatch(/Objects +213 +Returned/);
 					expect(plain).toMatch(/Resources +57 +Returned/);
 					expect(plain).toMatch(/API limits +187 +Returned/);
@@ -429,7 +429,7 @@ test.each([40, 76, 120, 154])("quota overview and details fit %i columns", width
 		expect(lines.length).toBeLessThanOrEqual(24);
 		const plain = Bun.stripANSI(lines.join("\n")).replace(/\s+/g, " ");
 		for (const label of [
-			"Tenant fixture",
+			"Tenant example-tenant",
 			"Selected namespace selected",
 			"Insufficient capacity",
 			"Requested 120",
@@ -532,7 +532,7 @@ test("separates missing categories, observed zero, comparison and paged inventor
 			},
 		],
 		verifyLimits: true,
-		inventory: { namespace: "inventory", count: 0, more: true, status: 200 },
+		inventory: { namespace: "example", count: 0, more: true, status: 200 },
 	};
 	const overview = new TenantQuotaReportComponent(
 		evidence,

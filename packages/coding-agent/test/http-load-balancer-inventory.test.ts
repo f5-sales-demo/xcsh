@@ -21,6 +21,7 @@ import {
 	mayClassifyInventory,
 	newInventoryQuery,
 	prepareInventoryAction,
+	routineHttpInventoryParaphrase,
 } from "../src/services/http-load-balancer-intent";
 import {
 	INVENTORY_TRANSCRIPT,
@@ -355,14 +356,28 @@ it("verifies delegated collection and detail wire paths and never emits a write"
 	await run(active, { ...base, columns: [...base.columns, "status[].virtual_host_status.state"] }, receipts);
 	expect(calls).toHaveLength(2);
 	expect(calls[0]?.url).toEndWith(
-		"/managed_tenant/demo-tenant/api/config/namespaces/demo/http_loadbalancers?report_fields=get_spec&report_status_fields=virtual_host_status",
+		"/managed_tenant/demo-tenant/api/config/namespaces/demo/http_loadbalancers?report_fields=get_spec&report_fields=system_metadata&report_status_fields=virtual_host_status",
 	);
 	expect(calls[1]?.url).toEndWith("/managed_tenant/demo-tenant/api/config/namespaces/demo/http_loadbalancers/app");
 	expect(calls.every(call => call.method === "GET")).toBe(true);
 	expect(calls.map(call => call.requestId)).toEqual(receipts.map(receipt => receipt.requestId));
 	await run(active, { ...base, columns: ["metadata.name", "system_metadata.creator_id"] });
-	expect(calls.at(-1)?.url).toEndWith("/api/config/namespaces/demo/http_loadbalancers?report_fields=system_metadata");
+	expect(calls.at(-1)?.url).toEndWith(
+		"/api/config/namespaces/demo/http_loadbalancers?report_fields=get_spec&report_fields=system_metadata",
+	);
 	expect(() => active.readHttpLoadBalancerInventory("demo", { name: "../app" }, "fixture")).toThrow("exact");
+});
+
+it("keeps optional HTTP load balancer configuration with its inventory row", async () => {
+	const fixture = client({ items: [item("z-unavailable", null), item("a-configured")] });
+	const query = { ...base, columns: ["metadata.name"] };
+	const wire: InventoryReceipt[] = [];
+	const result = await run(fixture.transport, query, wire);
+	expect(fixture.reads).toEqual(["collection"]);
+	expect(wire[0]?.path).toEndWith("?report_fields=get_spec");
+	expect(result.rows).toEqual([["a-configured"], ["z-unavailable"]]);
+	expect(result.rowConfigurations).toMatchObject([{ spec: { domains: ["Example.test."] } }, null]);
+	expect(JSON.stringify(result.rowConfigurations)).not.toContain("fixture-secret");
 });
 
 it("stops on cancellation before scheduling named reads", async () => {
@@ -484,6 +499,21 @@ it("only prepares inventory analysis when the request grounds its purpose and fi
 	const assessment = "Please assess routing for the HTTP load balancers in namespace demo.";
 	expect(classify(assessment, "certificates")).toMatchObject({ kind: "clarify" });
 	expect(classify(assessment)).toMatchObject({ kind: "analysis", focus: "routing" });
+});
+
+it("keeps explicit tools and compound commands on the agent path", () => {
+	const prompts = [
+		"Inspect the current context using xcsh_context with action=status.\n" +
+			"Run a shell command and use xcsh_api to list the HTTP load balancers.",
+		"Which HTTP load balancers are configured? Use the XC API tool.",
+		"List HTTP load balancers using \x60xcsh_api\x60.",
+		"Inspect the HTTP load balancers after running this command:\n\x60\x60\x60bash\nprintf ready\n\x60\x60\x60",
+	];
+	for (const prompt of prompts) {
+		expect(mayClassifyInventory(prompt)).toBe(false);
+		expect(routineHttpInventoryParaphrase(prompt)).toBe(false);
+	}
+	expect(routineHttpInventoryParaphrase("Inspect the HTTP load balancers in the current namespace.")).toBe(true);
 });
 
 it("validates classifier scope, filters, columns, and named drill-down before any read", () => {

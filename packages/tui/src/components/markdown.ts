@@ -245,9 +245,13 @@ export interface MarkdownOptions {
 	blockStyle?: "compact";
 	/** Complete data-row preview; omitted means show every row. */
 	tablePreviewRows?: number;
+	/** Render tables whose header cells are all empty without a header row. */
+	omitEmptyTableHeaders?: boolean;
 	trackTranscript?: boolean;
 	/** Record accepted link spans after layout and render only their labels. */
 	interactiveLink?: (href: string) => boolean;
+	/** Emit an OSC 8 link for explicitly approved destinations, including over SSH. */
+	terminalLink?: (href: string) => boolean;
 	/** Render supported LaTeX expressions as Unicode text (default: true). */
 	renderLatex?: boolean;
 	/** Number of spaces used to indent fenced code content (default: 2). */
@@ -363,8 +367,8 @@ function safeHyperlinkTarget(target: string, linkBasePath?: string): string | un
 	}
 }
 
-function formatHyperlink(text: string, target: string, linkBasePath?: string): string {
-	if (!TERMINAL.hyperlinks || !target) {
+function formatHyperlink(text: string, target: string, linkBasePath?: string, approved = false): string {
+	if ((!approved && !TERMINAL.hyperlinks) || !target) {
 		return text;
 	}
 
@@ -423,8 +427,10 @@ export class Markdown implements Component {
 	#mediaOptions?: MarkdownMediaOptions;
 	#renderLatex: boolean;
 	#tablePreviewRows?: number;
+	#omitEmptyTableHeaders: boolean;
 	#trackTranscript = false;
 	#interactiveLink?: MarkdownOptions["interactiveLink"];
+	#terminalLink?: MarkdownOptions["terminalLink"];
 	#linkTargets: string[] = [];
 	#linkBasePath?: string;
 	#mediaCache = new Map<
@@ -502,7 +508,9 @@ export class Markdown implements Component {
 		this.#renderLatex = options.renderLatex !== false;
 		this.#linkBasePath = options.linkBasePath;
 		this.#tablePreviewRows = options.tablePreviewRows;
+		this.#omitEmptyTableHeaders = options.omitEmptyTableHeaders === true;
 		this.#interactiveLink = options.interactiveLink;
+		this.#terminalLink = options.terminalLink;
 		this.#trackTranscript = options.trackTranscript === true || this.#interactiveLink !== undefined;
 	}
 
@@ -546,7 +554,7 @@ export class Markdown implements Component {
 
 		// Parse markdown to HTML-like tokens
 		const tokens = markdownParser.lexer(
-			this.#interactiveLink ? normalizedText.replace(OSC8_SEQUENCE_RE, "") : normalizedText,
+			this.#interactiveLink || this.#terminalLink ? normalizedText.replace(OSC8_SEQUENCE_RE, "") : normalizedText,
 		);
 
 		const wrappedLines: string[] = [];
@@ -1129,13 +1137,18 @@ export class Markdown implements Component {
 				case "link": {
 					const linkText = this.#renderInlineTokens(token.tokens || [], resolvedStyleContext);
 					const styledLinkText = this.#theme.link(this.#theme.underline(linkText));
+					if (this.#terminalLink?.(token.href)) {
+						result += formatHyperlink(styledLinkText, token.href, this.#linkBasePath, true) + stylePrefix;
+						break;
+					}
 					if (this.#interactiveLink?.(token.href)) {
 						const index = this.#linkTargets.push(token.href) - 1;
 						const label = styledLinkText.replace(OSC8_SEQUENCE_RE, "");
 						result += `\x1b]8;;xcsh-link:${index}\x07${label}\x1b]8;;\x07${stylePrefix}`;
 						break;
 					}
-					const clickableLinkText = this.#interactiveLink
+					const managedLinks = this.#interactiveLink || this.#terminalLink;
+					const clickableLinkText = managedLinks
 						? styledLinkText
 						: formatHyperlink(styledLinkText, token.href, this.#linkBasePath);
 					// If link text matches href, only show the link once
@@ -1149,9 +1162,7 @@ export class Markdown implements Component {
 						const styledLinkUrl = this.#theme.linkUrl(` (${token.href})`);
 						result +=
 							clickableLinkText +
-							(this.#interactiveLink
-								? styledLinkUrl
-								: formatHyperlink(styledLinkUrl, token.href, this.#linkBasePath)) +
+							(managedLinks ? styledLinkUrl : formatHyperlink(styledLinkUrl, token.href, this.#linkBasePath)) +
 							stylePrefix;
 					}
 					break;
@@ -1212,13 +1223,19 @@ export class Markdown implements Component {
 		styleContext?: InlineStyleContext,
 		painted?: PaintedTableRows,
 	): string[] {
+		const headers = token.header.map(cell => this.#renderInlineTokens(cell.tokens || [], styleContext));
 		const lines = renderTable(
-			token.header.map(cell => this.#renderInlineTokens(cell.tokens || [], styleContext)),
+			headers,
 			(this.#tablePreviewRows === undefined ? token.rows : token.rows.slice(0, this.#tablePreviewRows)).map(row =>
 				row.map(cell => this.#renderInlineTokens(cell.tokens || [], styleContext)),
 			),
 			availableWidth,
-			{ symbols: this.#theme.symbols.table, bold: text => this.#theme.bold(text), compact: this.#compactBlocks },
+			{
+				symbols: this.#theme.symbols.table,
+				bold: text => this.#theme.bold(text),
+				compact: this.#compactBlocks,
+				showHeader: !this.#omitEmptyTableHeaders || headers.some(header => Bun.stripANSI(header).trim() !== ""),
+			},
 			token.align,
 			undefined,
 			painted,

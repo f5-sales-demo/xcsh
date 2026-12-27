@@ -5,8 +5,34 @@ set -euo pipefail
 repository=f5-sales-demo/xcsh
 controller_workflow=.github/workflows/ci.yml
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-mode=${1:?expected source or verify}
+mode=${1:?expected source, conversation-verifier, or verify}
 tag=${2:?stable tag required}
+# The v28.0.0 release was qualified against the source-matched repairs in
+# #6655 and #6657. Only the conversation verifier changes for this tag.
+conversation_verifier() {
+  local tag=$1 sha=$2
+  if [[ "$tag" == v28.0.0 ]]; then
+    if [[ "$sha" != c7f5cc2214108f1935550ae8a6080e22f7282475 ]]; then
+      printf '%s\n' 'Historical v28.0.0 source SHA mismatch' >&2
+      return 1
+    fi
+    printf '%s\n' e09af7a1f00e7d6bbbc3f1bf1788be522cdc07e7
+  else
+    printf '%s\n' "$sha"
+  fi
+}
+
+if [[ "$mode" == conversation-verifier ]]; then
+  sha=${3:?exact source SHA required}
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ ]]
+  verifier=$(conversation_verifier "$tag" "$sha")
+  if [[ "$verifier" != "$sha" ]]; then
+    gh api "repos/$repository/compare/$verifier...main" --jq .merge_base_commit.sha | grep -Fxq "$verifier"
+  fi
+  printf '%s\n' "$verifier"
+  exit 0
+fi
+
 source_run=${3:?original source run required}
 
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$source_run" =~ ^[1-9][0-9]*$ ]]
@@ -29,6 +55,7 @@ if [[ "$mode" == source ]]; then
 fi
 
 [[ "$mode" == verify ]]
+verifier=$(conversation_verifier "$tag" "$sha")
 run_id=${4:?qualification run required}
 [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
 run=$(gh api "repos/$repository/actions/runs/$run_id")
@@ -75,8 +102,10 @@ artifact_digest=$(jq -er .digest <<<"$payload")
 unzip -p "$tmp/binding.zip" qualification.json |
   jq -e --arg tag "$tag" --arg sha "$sha" --arg source "$source_run" \
     --arg controller "$controller" --arg run "$run_id" --arg attempt "$attempt" \
-    --arg artifact "$artifact" --arg digest "$artifact_digest" '
-      . == {schema: 1, tag: $tag, source_sha: $sha, source_run: $source, controller_sha: $controller,
-        qualification_run: $run, attempt: $attempt, artifact_id: $artifact, artifact_digest: $digest}
+    --arg artifact "$artifact" --arg digest "$artifact_digest" --arg verifier "$verifier" '
+      {schema: 1, tag: $tag, source_sha: $sha, source_run: $source, controller_sha: $controller,
+        qualification_run: $run, attempt: $attempt, artifact_id: $artifact, artifact_digest: $digest} as $legacy |
+      . == ($legacy + {schema: 2, conversation_verifier_sha: $verifier}) or
+      ($verifier == $sha and . == $legacy)
     ' >/dev/null
 printf '%s\n' "$artifact"
