@@ -62,6 +62,8 @@ const OPAQUE_GENERATED_ARTIFACTS = new Set([
 	"packages/coding-agent/src/internal-urls/terraform-index.generated.ts",
 	"packages/coding-agent/src/internal-urls/api-catalog-qmd-index.generated.ts",
 	"packages/f5-core/src/api-spec-index.generated.ts",
+	"packages/coding-agent/src/modes/components/regional-edge-admin-boundary-data.generated.ts",
+	"packages/coding-agent/src/modes/components/regional-edge-water-data.generated.ts",
 ]);
 // This guard invokes `git grep` over the full tracked index. Under the 10-worker CI suite it can
 // briefly contend with other index-heavy guards and native builds. Keep the deadline bounded, but
@@ -141,6 +143,8 @@ describe("placeholder hygiene", () => {
 			"packages/coding-agent/src/internal-urls/terraform-index.generated.ts",
 			"packages/coding-agent/src/internal-urls/api-catalog-qmd-index.generated.ts",
 			"packages/f5-core/src/api-spec-index.generated.ts",
+			"packages/coding-agent/src/modes/components/regional-edge-admin-boundary-data.generated.ts",
+			"packages/coding-agent/src/modes/components/regional-edge-water-data.generated.ts",
 		]);
 		const qmdIndex = fs.readFileSync(
 			path.join(REPO_ROOT, "packages/coding-agent/src/internal-urls/api-catalog-qmd-index.generated.ts"),
