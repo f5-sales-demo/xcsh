@@ -48,6 +48,22 @@ describe("shared capability classification", () => {
 		for (const name of Object.keys(HIDDEN_TOOLS)) expect(nativeClassifications[name]).toBeNull();
 	});
 
+	test("retrieves and validates the native Support capability for plain ticket questions", () => {
+		const [intent, ...anchors] = nativeClassifications.xcsh_support!;
+		const support = { id: "native:xcsh_support", nativeTool: "xcsh_support", intent, anchors };
+		for (const question of [
+			"Are there any open tickets?",
+			"Show me my tickets",
+			"Which tickets mention Client Side Defense?",
+		]) {
+			expect(retrieveCapabilities(question, [support])).toEqual([support]);
+			expect(select(question, [support], [{ clause: 1, id: support.id, evidence: question }])).toMatchObject({
+				reason: "accepted",
+				operations: [{ candidate: support }],
+			});
+		}
+	});
+
 	test("separates Terraform from an Azure operation", () => {
 		const terraform = plugin("terraform", ["terraform"]);
 		const azure = plugin("azure", ["azure"]);

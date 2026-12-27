@@ -9,9 +9,11 @@ import {
 import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
+import type { SupportTicketSelection } from "../../services/xcsh-support";
 import { consoleLinkForeground, theme } from "../theme/theme";
 import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
+import { CloudstatusCardComponent, type RegionalEdgeSidebar } from "./cloudstatus-card";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import {
 	InventoryCardComponent,
@@ -31,6 +33,13 @@ import {
 	type TranscriptSelectionOptions,
 	transcriptText,
 } from "./transcript-selection";
+import {
+	type PaintedTooltip,
+	paintTranscriptTooltip,
+	placeTranscriptTooltip,
+	type RelatedStatusNotice,
+	type TranscriptTooltip,
+} from "./transcript-tooltip";
 import { UserMessageComponent } from "./user-message";
 
 type Header = {
@@ -39,6 +48,10 @@ type Header = {
 	start: number;
 	end: number;
 	detailEnd?: number;
+	selectionGroup?: string;
+	keyboardOnly?: boolean;
+	tooltip?: TranscriptTooltip;
+	activate?: () => void;
 };
 type Span = { component: Component; start: number; end: number };
 type ReadingPosition = { component: Component; row: number; logical?: number } | number | undefined;
@@ -51,6 +64,7 @@ type Control = Pick<Header, "start" | "end"> & {
 	destination?: string;
 	resource?: InventoryResourceTarget;
 	hoverStyle?: "inline";
+	keyboard?: boolean;
 	component?: Component;
 };
 type Layout = {
@@ -61,6 +75,7 @@ type Layout = {
 	actions: Map<string, Control & { row: number }>;
 	spans: Span[];
 	targets: CopyTarget[];
+	supportControls: { row: number; control: Control }[];
 	prompts: Span[];
 	streaming?: AssistantMessageComponent;
 };
@@ -74,6 +89,7 @@ function layout(lines: string[] = []): Layout {
 		actions: new Map(),
 		spans: [],
 		targets: [],
+		supportControls: [],
 		prompts: [],
 	};
 }
@@ -105,6 +121,8 @@ export class TranscriptViewport extends DisposableContainer {
 	#pressed?: { control: Control; row: number; col: number };
 	#hover?: string;
 	#hoverPoint?: TranscriptPoint;
+	#pinnedTooltip?: string;
+	#tooltipPanel?: PaintedTooltip & { id: string };
 	#linkPointer = false;
 	#keyboardLink?: string;
 	#selection: TranscriptSelection;
@@ -126,7 +144,10 @@ export class TranscriptViewport extends DisposableContainer {
 		private readonly shortcut: () => string,
 		private readonly options: TranscriptSelectionOptions & {
 			openLink?(url: string): void;
+			openStatusNotice?(notice: RelatedStatusNotice): void;
+			regionalEdgeSidebar?(card: CloudstatusCardComponent): RegionalEdgeSidebar;
 			openResource?(target: InventoryResourceTarget): void;
+			openSupportTicket?(selection: SupportTicketSelection): boolean;
 		},
 	) {
 		super();
@@ -177,8 +198,12 @@ export class TranscriptViewport extends DisposableContainer {
 			const component = child instanceof GutterBlock ? child.child : child;
 			const card = this.#card(component);
 			const inventory = component instanceof InventoryCardComponent ? component : undefined;
+			const rowCard =
+				inventory ?? (component instanceof CloudstatusCardComponent ? component : card?.cloudstatusCard);
 			try {
-				inventory?.setExpandedRows(this.#expanded);
+				rowCard?.setExpandedRows(this.#expanded);
+				if (rowCard instanceof CloudstatusCardComponent && this.options.regionalEdgeSidebar)
+					rowCard.setRegionalEdgeSidebar(this.options.regionalEdgeSidebar(rowCard));
 				const id = card?.disclosureId;
 				if (card && id)
 					card.setDisclosure(this.#expanded.has(id) || id === this.#searchCard, this.#focused === id, shortcut);
@@ -189,7 +214,7 @@ export class TranscriptViewport extends DisposableContainer {
 				const span = { component, start, end: rendered.lines.length };
 				rendered.spans.push(span);
 				const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
-				for (const disclosure of inventory?.rowDisclosures ?? []) {
+				for (const disclosure of rowCard?.rowDisclosures ?? []) {
 					const row = start + disclosure.row;
 					rendered.headers.set(disclosure.id, {
 						row,
@@ -197,6 +222,13 @@ export class TranscriptViewport extends DisposableContainer {
 						start: offset + disclosure.start,
 						end: offset + disclosure.end,
 						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
+						keyboardOnly: "keyboardOnly" in disclosure && disclosure.keyboardOnly === true,
+						tooltip: "tooltip" in disclosure ? (disclosure.tooltip as TranscriptTooltip | undefined) : undefined,
+						activate: "activate" in disclosure ? (disclosure.activate as (() => void) | undefined) : undefined,
+						selectionGroup:
+							"selectionGroup" in disclosure && typeof disclosure.selectionGroup === "string"
+								? disclosure.selectionGroup
+								: undefined,
 					});
 				}
 				for (const link of inventory?.resourceLinks ?? []) {
@@ -267,6 +299,23 @@ export class TranscriptViewport extends DisposableContainer {
 						if (control?.row === index) continue;
 						const content = transcriptText(row);
 						rendered.rows.set(start + index, { start: offset, text: content.slice(offset), after: "\n" });
+					}
+				}
+				const openSupportTicket = this.options.openSupportTicket;
+				if (card && openSupportTicket) {
+					for (const action of card.supportTableActions) {
+						if (action.row >= rows.length) continue;
+						rendered.supportControls.push({
+							row: start + action.row,
+							control: {
+								id: `support:${card.disclosureId}:${action.kind === "ticket" ? action.selection.item.caseId : action.field}`,
+								start: offset + action.start,
+								end: Math.min(width, offset + action.end),
+								component: card,
+								keyboard: true,
+								action: () => card.activateSupportTableAction(action, openSupportTicket),
+							},
+						});
 					}
 				}
 				const link = card?.artifactLink;
@@ -411,11 +460,16 @@ export class TranscriptViewport extends DisposableContainer {
 		top = Math.max(0, Math.min(top, Math.max(0, lines.length - 1)));
 		this.#sourceTop = top;
 		if (this.#position !== undefined || anchorHeader || jump !== undefined) this.#position = this.#positionAt(top);
-		const visible = projectImageFrames(lines, top, this.#height);
+		let visible = projectImageFrames(lines, top, this.#height);
 		for (const [id, header] of source.headers) {
-			if (header.row >= top && header.row < top + visible.length) {
+			if (!header.keyboardOnly && header.row >= top && header.row < top + visible.length) {
 				const row = header.row - top;
 				this.#addControl(row, { id, start: header.start, end: header.end, action: () => this.#toggle(id, row) });
+			}
+		}
+		if (!this.#copy && !this.#browser && !this.#find?.editing) {
+			for (const { row, control } of source.supportControls) {
+				if (row >= top && row < top + visible.length) this.#addControl(row - top, control);
 			}
 		}
 		let earlierPrompt: Component | undefined;
@@ -436,8 +490,31 @@ export class TranscriptViewport extends DisposableContainer {
 			}
 		}
 		if (visible !== lines && this.#position !== undefined) while (visible.length < this.#height) visible.push("");
+		if (!bar && visible.length < this.#height) {
+			const popup = this.#placeTooltip(width, this.#height, visible.length);
+			const end = popup ? Math.max(popup.top + popup.lines.length, (popup.pointer?.row ?? -1) + 1) : 0;
+			if (end > visible.length) visible = visible.concat(Array<string>(end - visible.length).fill(""));
+		}
 		if (bar) visible.push(this.#bar(visible.length, width, showReturn, target, earlierPrompt));
 		return visible;
+	}
+
+	#placeTooltip(width: number, height: number, visible: number) {
+		if (this.#selection.active || this.#copy || this.#find?.editing || this.#browser) return;
+		const headers = this.#projected.headers;
+		const id = this.#hover && headers.get(this.#hover)?.tooltip ? this.#hover : this.#pinnedTooltip;
+		const header = id ? headers.get(id) : undefined;
+		if (!id || !header?.tooltip) return;
+		const row = header.row - this.#sourceTop;
+		if (row < 0 || row >= visible) return;
+		const popup = placeTranscriptTooltip(
+			header.tooltip,
+			{ row, start: header.start, end: header.end },
+			width,
+			height,
+			this.#hoverPoint,
+		);
+		return popup && { ...popup, id };
 	}
 
 	#bar(row: number, width: number, showReturn: boolean, target?: CopyTarget, prompt?: Component): string {
@@ -521,11 +598,15 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		const hovered = [...this.#painted]
 			.flatMap(([row, controls]) => controls.map(control => ({ row, control })))
-			.find(
-				({ row, control }) =>
-					control.id === (this.#keyboardLink ?? this.#hover) &&
-					(this.#keyboardLink !== undefined || (!control.resource && this.#hoverPoint?.row === row)),
-			);
+			.find(({ row, control }) => {
+				const focused = this.#focused && source.headers.get(this.#focused)?.tooltip ? this.#focused : undefined;
+				return (
+					control.id === (this.#keyboardLink ?? this.#hover ?? focused) &&
+					(this.#keyboardLink !== undefined ||
+						(this.#hover === undefined && control.id === focused) ||
+						(!control.resource && this.#hoverPoint?.row === row))
+				);
+			});
 		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
 			const { row, control } = hovered;
 			painted = painted.slice();
@@ -551,6 +632,15 @@ export class TranscriptViewport extends DisposableContainer {
 				}
 			}
 		}
+		this.#tooltipPanel = undefined;
+		const popup = this.#placeTooltip(width, Math.min(this.#height, lines.length), visible);
+		if (popup) {
+			const overlay = paintTranscriptTooltip(painted, popup, width);
+			if (overlay !== painted) {
+				this.#tooltipPanel = popup;
+				painted = overlay;
+			}
+		}
 		if (this.#pressed && !this.#sameControl(this.#hit(this.#pressed.row, this.#pressed.col), this.#pressed.control))
 			this.#pressed = undefined;
 		return painted;
@@ -565,6 +655,10 @@ export class TranscriptViewport extends DisposableContainer {
 					component instanceof InventoryDocumentComponent ||
 					component instanceof TenantOverviewComponent),
 		);
+	}
+
+	#componentAt(row: number): Component | undefined {
+		return this.#projected.spans.find(({ start, end }) => row >= start && row < end)?.component;
 	}
 
 	#paintConsoleLink(line: string, col: number): string {
@@ -613,8 +707,14 @@ export class TranscriptViewport extends DisposableContainer {
 			};
 			for (const link of this.#projected.rows.get(sourceRow)?.links ?? []) add(link);
 			if (!line.includes("\x1b]8;")) continue;
-			// Let the terminal on the user's side of SSH open verified Console links.
-			if (this.#hasTerminalConsoleLinks(sourceRow)) continue;
+			const component = this.#componentAt(sourceRow);
+			// The terminal on the user's side of the SSH connection opens these links.
+			if (
+				this.#hasTerminalConsoleLinks(sourceRow) ||
+				component instanceof CloudstatusCardComponent ||
+				(component && this.#card(component)?.cloudstatusCard)
+			)
+				continue;
 			for (const match of line.matchAll(OSC8_WEB_LINK)) {
 				const { href, label } = match.groups!;
 				if (!href || safeToolText(href) !== href) continue;
@@ -628,7 +728,7 @@ export class TranscriptViewport extends DisposableContainer {
 		const links = new Set<string>();
 		for (const [, controls] of [...this.#painted.entries()].sort(([a], [b]) => a - b)) {
 			for (const control of controls) {
-				if (control.destination || control.resource) links.add(control.id);
+				if (control.destination || control.resource || control.keyboard) links.add(control.id);
 			}
 		}
 		const ids = [...links];
@@ -670,6 +770,7 @@ export class TranscriptViewport extends DisposableContainer {
 		else if (this.#find?.editing) this.#position = this.#find.before;
 		this.#browser = this.#find = this.#copy = undefined;
 		this.leaveMouse();
+		this.#pinnedTooltip = this.#tooltipPanel = undefined;
 		this.#searchCard = this.#keyboardLink = undefined;
 		this.#pressed = this.#pinned = this.#selectionSeed = this.#revealRow = undefined;
 		this.#revealFind = false;
@@ -726,22 +827,51 @@ export class TranscriptViewport extends DisposableContainer {
 		if (this.#layout.streaming && !this.#browser && this.#selection.active) this.#pinned ??= this.#layout;
 	}
 
+	#keyboardDisclosureIds(): string[] {
+		return [...this.#layout.headers].flatMap(([id, header]) => (header.selectionGroup ? [] : [id]));
+	}
+
 	#toggle(id: string, row: number): void {
 		this.#stopSelection();
-		this.#focused = id;
-		this.#anchor = { id, row };
+		this.leaveMouse();
+		const header = this.#layout.headers.get(id);
+		const group = header?.selectionGroup;
+		const wasPinned = this.#pinnedTooltip === id;
+		this.#pinnedTooltip = undefined;
+		this.#focused = group ?? id;
+		this.#anchor = { id: this.#focused, row: group ? (this.#visibleHeader(group) ?? row) : row };
 		if (id === this.#searchCard) this.#searchCard = undefined;
-		if (this.#expanded.has(id)) this.#expanded.delete(id);
-		else this.#expanded.add(id);
+		if (header?.activate) {
+			header.activate();
+			return;
+		}
+		if (header?.tooltip && !group) {
+			if (!wasPinned) this.#pinnedTooltip = id;
+			return;
+		}
+		if (group) {
+			this.#pinnedTooltip = id;
+			for (const selected of this.#expanded) {
+				if (selected.startsWith(`${group}:`)) this.#expanded.delete(selected);
+			}
+			this.#expanded.add(group);
+			this.#expanded.add(id);
+		} else if (this.#expanded.has(id)) this.#expanded.delete(id);
+		else {
+			this.#expanded.add(id);
+			if (header?.keyboardOnly) {
+				const dates = [...this.#layout.headers].filter(([, day]) => day.selectionGroup === id);
+				this.#pinnedTooltip = (dates.find(([date]) => this.#expanded.has(date)) ?? dates.at(-1))?.[0];
+			}
+		}
 		if (this.#session !== undefined) {
 			if (this.#expanded.size) this.#sessionExpansions.set(this.#session, this.#expanded);
 			else this.#sessionExpansions.delete(this.#session);
 		}
 	}
-
 	toggleFocused(): boolean {
 		this.#syncSession();
-		const ids = [...this.#layout.headers.keys()];
+		const ids = this.#keyboardDisclosureIds();
 		const id = this.#focused && ids.includes(this.#focused) ? this.#focused : ids.at(-1);
 		if (!id) return false;
 		this.#toggle(id, this.#visibleHeader(id) ?? 1);
@@ -749,14 +879,17 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	#visibleHeader(id: string): number | undefined {
-		return [...this.#painted].find(([, controls]) => controls.some(control => control.id === id))?.[0];
+		const header = this.#projected.headers.get(id);
+		const row = header ? header.row - this.#sourceTop : -1;
+		return row >= 0 && row < this.#height ? row : undefined;
 	}
 
 	focusActivity(): boolean {
 		this.#syncSession();
-		const id = [...this.#layout.headers.keys()].at(-1);
+		const id = this.#keyboardDisclosureIds().at(-1);
 		if (!id) return false;
 		this.#stopSelection();
+		this.#pinnedTooltip = undefined;
 		this.#focused = id;
 		this.#anchor = { id, row: this.#visibleHeader(id) ?? 1 };
 		return true;
@@ -768,7 +901,30 @@ export class TranscriptViewport extends DisposableContainer {
 		else this.#painted.set(row, [control]);
 	}
 
+	#tipAt(row: number, col: number) {
+		const panel = this.#tooltipPanel;
+		if (!panel || col < panel.left || col >= panel.left + panel.width) return;
+		// Allow the pointer to cross the gap from the chart into the open card.
+		if (panel.pointer?.row === row || (row >= panel.top && row < panel.top + panel.lines.length)) return panel;
+	}
+
 	#hit(row: number, col: number): Control | undefined {
+		const panel = this.#tipAt(row, col);
+		if (panel) {
+			const related = panel.notices.find(item => item.row === row && col >= item.start && col < item.end);
+			return {
+				id: `${panel.id}:panel:${related?.notice.id ?? ""}`,
+				start: panel.left,
+				end: panel.left + panel.width,
+				separate: true,
+				action: () => {
+					if (!related) return;
+					this.leaveMouse();
+					this.#pinnedTooltip = undefined;
+					this.options.openStatusNotice?.(related.notice);
+				},
+			};
+		}
 		return this.#painted.get(row)?.find(hit => col >= hit.start && col < hit.end);
 	}
 
@@ -786,7 +942,7 @@ export class TranscriptViewport extends DisposableContainer {
 		const hit = this.#hit(row, col);
 		if (event.motion) {
 			this.#hoverPoint = (event.button & 3) === 3 ? { row, col } : undefined;
-			this.#hover = this.#hoverPoint ? hit?.id : undefined;
+			this.#hover = this.#hoverPoint ? (this.#tipAt(row, col)?.id ?? hit?.id) : undefined;
 		}
 		if (event.leftClick && event.button === 16 && hit?.resource) {
 			this.#stopSelection();
@@ -795,6 +951,8 @@ export class TranscriptViewport extends DisposableContainer {
 			return;
 		}
 		if (event.leftClick && event.button === 0) {
+			if (!this.#tipAt(row, col) && (!hit || !this.#layout.headers.get(hit.id)?.tooltip))
+				this.#pinnedTooltip = undefined;
 			this.#keyboardLink = undefined;
 			this.#pressed = hit ? { control: hit, row, col } : undefined;
 		}
@@ -830,6 +988,8 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	#scroll(delta: number, selecting = false): void {
+		this.leaveMouse();
+		this.#pinnedTooltip = undefined;
 		if (!selecting) this.#stopSelection();
 		const bottom = Math.max(0, this.#projected.lines.length - this.#available);
 		const top = this.#sourceTop;
@@ -1006,6 +1166,11 @@ export class TranscriptViewport extends DisposableContainer {
 	navigate(data: string, composerEmpty = false): boolean {
 		this.#syncSession();
 		if (isKeyRelease(data)) return false;
+		if (matchesKey(data, "escape") && (this.#tooltipPanel || this.#pinnedTooltip)) {
+			this.leaveMouse();
+			this.#pinnedTooltip = this.#tooltipPanel = undefined;
+			return true;
+		}
 		if (
 			(this.#focused || this.#position !== undefined || this.#projected.lines.length > this.#height) &&
 			(matchesKey(data, "pageUp") || matchesKey(data, "pageDown"))
@@ -1024,11 +1189,27 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		if (!this.#focused || !this.#layout.headers.has(this.#focused)) return false;
 		if (matchesKey(data, "enter")) return composerEmpty && this.toggleFocused();
+		if (
+			composerEmpty &&
+			this.#expanded.has(this.#focused) &&
+			(matchesKey(data, "left") || matchesKey(data, "right"))
+		) {
+			const options = [...this.#layout.headers].flatMap(([id, header]) =>
+				header.selectionGroup === this.#focused ? [id] : [],
+			);
+			if (options.length) {
+				const current = options.findIndex(id => this.#expanded.has(id));
+				const next = options[(current < 0 ? options.length - 1 : current) + this.#step(data)];
+				if (next) this.#toggle(next, this.#visibleHeader(this.#focused) ?? 1);
+				return true;
+			}
+		}
 		if (!matchesKey(data, "up") && !matchesKey(data, "down")) return false;
-		const ids = [...this.#layout.headers.keys()];
+		const ids = this.#keyboardDisclosureIds();
 		const next = ids[ids.indexOf(this.#focused) + this.#step(data)];
 		if (next) {
 			this.#stopSelection();
+			this.#pinnedTooltip = undefined;
 			this.#focused = next;
 			this.#anchor = { id: next, row: this.#visibleHeader(next) ?? 1 };
 		}

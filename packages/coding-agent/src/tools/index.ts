@@ -9,6 +9,7 @@ import type { Skill } from "../extensibility/skills";
 import type { InternalUrlRouter } from "../internal-urls";
 import { LspTool } from "../lsp";
 import type { PlanModeState } from "../plan-mode/state";
+import { TENANT_OVERVIEW_TOOL } from "../routing/tenant-overview-intent";
 import type { CustomMessage } from "../session/messages";
 import type { ToolChoiceQueue } from "../session/tool-choice-queue";
 import { TaskTool } from "../task";
@@ -60,10 +61,13 @@ import { XcConfigurationGuidanceTool } from "./xc-configuration-guidance";
 import { XcshAIAssistantTool } from "./xcsh-ai-assistant";
 import { XcshApiTool } from "./xcsh-api";
 import { XcshBlindfoldTool } from "./xcsh-blindfold";
+import { XcshCloudstatusTool } from "./xcsh-cloudstatus";
 import { XcshConsoleTool } from "./xcsh-console";
 import { XcshContextTool } from "./xcsh-context";
+import { XcshDocsTool } from "./xcsh-docs";
 import { XcshIamTool } from "./xcsh-iam";
 import { XcshSupportTool } from "./xcsh-support";
+import { XcshTenantOverviewTool } from "./xcsh-tenant-overview";
 import { XcshTenantQuotasTool } from "./xcsh-tenant-quotas";
 
 export * from "../edit";
@@ -123,6 +127,11 @@ export interface ToolSession {
 	resolveSupportModel?: () => Promise<
 		{ model: import("@f5-sales-demo/pi-ai").Model; apiKey: string; project?: string } | undefined
 	>;
+	getSupportSynopsisInputBudget?: () => number;
+	requestSupportSynopsis?: (
+		input: import("../services/xcsh-support-synopsis").SupportSynopsisInput,
+		signal: AbortSignal,
+	) => Promise<string | undefined>;
 	getThinkingLevel?: () => string | undefined;
 	getUserInteractions?: () => import("../session/user-interactions").UserInteractions;
 	getInteractionIdentity?: (itemId: string) => import("../session/user-interactions").InteractionIdentity;
@@ -307,8 +316,11 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	xcsh_api: s => new XcshApiTool(s, undefined, true),
 	xcsh_iam: s => new XcshIamTool(s),
 	xcsh_console: s => new XcshConsoleTool(s),
+	xcsh_docs: s => new XcshDocsTool(s),
 	xcsh_support: s => new XcshSupportTool(s),
 	domain_challenge_pending: s => new DomainChallengePendingTool(s),
+	xcsh_cloudstatus: s => new XcshCloudstatusTool(s),
+	[TENANT_OVERVIEW_TOOL]: s => new XcshTenantOverviewTool(s),
 	xcsh_quotas: s => new XcshTenantQuotasTool(s),
 	xc_configuration_guidance: s => new XcConfigurationGuidanceTool(s),
 	xcsh_blindfold: s => new XcshBlindfoldTool(s),

@@ -12,7 +12,6 @@ from urllib.parse import urlsplit
 from .common import Json, fail, require, text_content
 from .conversation_cases import QUOTA_USAGE, SUPPORT_SUBJECT, UNVERIFIED_WRITE, Exchange
 from .conversation_fixture import matches
-from .profiles import persisted_entries
 from .quota import current_messages
 
 if TYPE_CHECKING:
@@ -35,15 +34,15 @@ def turn_complete(profile: pathlib.Path, prompt: str) -> bool:
 
 def check_support_panel(
     terminal: Terminal,
-    profile: pathlib.Path,
     fixture: ConversationFixture,
     turn: Turn,
     index: int,
 ) -> None:
-    """Check the fullscreen view, local search and scoped journal."""
+    """Check the slash-command browser, local search and request scope."""
+    terminal.paste_prompt(turn.prompt)
     provider_start = len(fixture.events.provider)
     request_start = len(fixture.events.requests)
-    terminal.send(turn.prompt + "\r")
+    terminal.send("\r")
     text = terminal.screen.text
     terminal.wait(lambda: "Loading support requests" in text(), "support-loading")
     terminal.wait(
@@ -51,82 +50,50 @@ def check_support_panel(
         "support-rows",
     )
     viewport = text()
-    for label in (
-        "ID",
-        "Subject",
-        "Workspace",
-        "Namespace",
-        "Type",
-        "Created",
-        "Author",
-        "Status",
-        "Updated",
-    ):
+    for label in ("ID", "Subject", "Updated", "Author", "Priority", "Status"):
         require(label in viewport, f"missing Support column {label}")
     require(
-        "8042" in viewport and "[All]" in viewport,
-        "missing newest case or initial All filter",
+        "8042" in viewport and "My Tickets" in viewport and "All ▾" in viewport,
+        "missing newest case or initial Support filters",
     )
     require(
-        "ArchivedFixture13" in viewport
-        and viewport.index(SUPPORT_SUBJECT) < viewport.index("ArchivedFixture13"),
+        viewport.index(SUPPORT_SUBJECT) < viewport.index("ArchivedFixture13"),
         "Support rows were not newest-first",
     )
-    terminal.capture(f"turn-{index}", required=(SUPPORT_SUBJECT, "14 of 14 returned"))
+    terminal.capture(f"turn-{index}", required=(SUPPORT_SUBJECT, "My Tickets"))
     terminal.send("\x1b[6~\x1b[6~")
     terminal.wait(lambda: "ArchivedFixture01" in text(), "support-page-down")
-    terminal.send("\t")
+
+    terminal.send("\t\t ")
     terminal.wait(
-        lambda: "[Active]" in text() and "1 of 14 returned" in text(),
+        lambda: "Active" in text() and "Closed" in text(), "support-filter-menu"
+    )
+    terminal.send("\x1b[B\r")
+    terminal.wait(
+        lambda: (
+            "Active ▾" in text()
+            and SUPPORT_SUBJECT in text()
+            and "ArchivedFixture" not in text()
+        ),
         "support-active",
     )
-    terminal.send("\t")
+    terminal.send(" ")
+    terminal.wait(lambda: "Closed" in text(), "support-filter-menu")
+    terminal.send("\x1b[B\r")
     terminal.wait(
-        lambda: "[Closed]" in text() and "13 of 14 returned" in text(),
+        lambda: (
+            "Closed ▾" in text()
+            and "ArchivedFixture13" in text()
+            and SUPPORT_SUBJECT not in text()
+        ),
         "support-closed",
     )
     terminal.send("ArchivedFixture01")
     terminal.wait(
-        lambda: "1 of 14 returned" in text() and "7901" in text(), "support-search"
+        lambda: "7901" in text() and "ArchivedFixture13" not in text(), "support-search"
     )
     terminal.send("\x1b")
-    terminal.wait(
-        lambda: "F5 Distributed Cloud Support" not in text(), "support-closed-panel"
-    )
-    entries = persisted_entries(profile)
-    result = next(
-        (
-            offset
-            for offset, entry in enumerate(entries)
-            if entry.get("customType") == "support_list"
-        ),
-        -1,
-    )
-    require(result > 0, "missing local Support result in the journal")
-    prior_message: Json = next(
-        (
-            entry["message"]
-            for entry in reversed(entries[:result])
-            if entry.get("type") == "message"
-        ),
-        {},
-    )
-    require(
-        prior_message.get("role") == "user"
-        and text_content(prior_message) == turn.prompt,
-        "Support result has no matching user turn",
-    )
-    require(
-        entries[result].get("details")
-        == {
-            "scope": "standard",
-            "filter": "all",
-            "coverage": "complete",
-            "outcome": "loaded",
-            "count": 14,
-        },
-        "incorrect local Support result",
-    )
+    terminal.wait(lambda: "Support Tickets" not in text(), "support-closed-panel")
     observed = [
         event
         for event in fixture.events.requests[request_start:]

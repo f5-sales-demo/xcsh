@@ -175,7 +175,9 @@ test("live quota card keeps complete evidence under its own control alongside a 
 	expect(transcript.toggleFocused()).toBe(true);
 	const folded = Bun.stripANSI(transcript.render(100).join("\n"));
 	expect(folded).toContain("Show details");
-	expect(folded).not.toContain("Requested 3");
+	expect(folded).toContain("Requested 3 · Available 66");
+	expect(folded).not.toContain("Limits endpoint");
+	expect(folded).not.toContain("2 visible on the returned page");
 	expect(result.content[0]).toEqual({ type: "text", text: formatTenantQuotaSummary(report) });
 });
 

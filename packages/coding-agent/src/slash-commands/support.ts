@@ -1,3 +1,4 @@
+import type { ArtifactConversation, ArtifactConversationHandle } from "../modes/components/artifact-reader";
 import { BorderedLoader } from "../modes/components/bordered-loader";
 import { ReportDetailsComponent } from "../modes/components/selector-frame";
 import {
@@ -8,17 +9,22 @@ import {
 } from "../modes/components/support-panel";
 import type { InteractiveModeContext } from "../modes/types";
 import { recordRoutingBenchmark } from "../routing/benchmark-trace";
-import type { SupportListIntent } from "../routing/support-list-intent";
-import { type ContextExecutionSnapshot, captureContextExecution } from "../services/context-execution";
+import { captureContextExecution } from "../services/context-execution";
 import {
+	readSupportThread,
 	SupportAccessDeniedError,
+	type SupportCase,
 	type SupportDraft,
 	type SupportFilter,
 	type SupportListOutcome,
 	type SupportQuery,
+	type SupportReplyText,
 	type SupportResult,
 	type SupportScope,
 	SupportService,
+	type SupportThread,
+	type SupportTicketSelection,
+	supportCommentKey,
 	supportPriorities,
 	supportTimezones,
 	supportTypes,
@@ -26,7 +32,14 @@ import {
 	watchSupportScope,
 } from "../services/xcsh-support";
 import { supportModel } from "../services/xcsh-support-analysis";
-import { formatSupportResult } from "../services/xcsh-support-presentation";
+import { formatSupportResult, supportReplyTimestamp } from "../services/xcsh-support-presentation";
+import {
+	prepareSupportSynopsis,
+	readSupportSynopsis,
+	supportSidebarHeader,
+	supportSynopsisOmissions,
+	supportSynopsisReplies,
+} from "../services/xcsh-support-synopsis";
 
 const usage = "/support [list [standard|admin] | get CASE-ID | comments OBJECT-NAME [UTC] | draft]";
 type Command = Exclude<SupportQuery, { action: "draft" }> | { action: "draft" };
@@ -52,9 +65,8 @@ class SupportPanel {
 	constructor(
 		private readonly ctx: InteractiveModeContext,
 		fetch?: ConstructorParameters<typeof SupportService>[2],
-		execution = captureContextExecution(ctx.settings),
 	) {
-		this.#service = new SupportService(ctx.settings, execution, fetch);
+		this.#service = new SupportService(ctx.settings, captureContextExecution(ctx.settings), fetch);
 		this.#owner = ctx.sessionManager;
 		this.#session = ctx.session;
 		this.#sessionId = this.#owner.getSessionId();
@@ -109,14 +121,14 @@ class SupportPanel {
 		return result?.value;
 	}
 
-	async #report(result: SupportResult) {
+	async #report(result: SupportResult, replyText?: SupportReplyText) {
 		this.#assertCurrent();
 		await this.ctx.showHookCustom<void>(
 			(ui, _theme, _keys, done) =>
 				new ReportDetailsComponent(
 					"F5 Distributed Cloud Support",
 					"",
-					formatSupportResult(result),
+					formatSupportResult(result, replyText),
 					() => done(),
 					() => ui.terminal.rows,
 				),
@@ -227,20 +239,169 @@ class SupportPanel {
 	}
 
 	async #comments(query: Extract<SupportQuery, { action: "comments" }>) {
-		const result = await this.#collect("Reading support comments", signal => this.#service.execute(query, signal));
-		if (result) await this.#report(result);
+		const replyText: SupportReplyText = new WeakMap();
+		const result = await this.#collect("Reading support comments", signal =>
+			this.#service.execute(query, signal, replyText),
+		);
+		if (result) await this.#report(result, replyText);
 	}
 
-	async #showList(
-		state: SupportListState,
-		scope: SupportScope,
-		cached?: SupportListOutcome,
-		onOutcome?: (outcome: SupportListOutcome) => void,
-		isCurrent = () => true,
-	) {
+	#openConversation(
+		item: SupportCase,
+		parent: AbortSignal,
+		onClose: () => void,
+		verifyCase = false,
+	): ArtifactConversationHandle {
+		const owner = new AbortController();
+		const signal = AbortSignal.any([parent, owner.signal]);
+		const label = item.caseId ? `Case ${item.caseId}` : "Support case";
+		let content: ArtifactConversation = {
+			header: supportSidebarHeader(item, undefined, "Reading replies…"),
+			status: "Loading replies…",
+			messages: [],
+		};
+		const view = this.ctx.openArtifactConversation(label, content, () => {
+			owner.abort();
+			onClose();
+		});
+		const update = (changes: Partial<ArtifactConversation>) => {
+			if (signal.aborted) return;
+			content = { ...content, ...changes };
+			view.update(content);
+		};
+		const detail = item.caseId
+			? this.#service
+					.execute({ action: "get", caseId: item.caseId }, signal)
+					.then(result => (!item.objectName || result.case.objectName === item.objectName ? result : undefined))
+					.catch(() => undefined)
+			: Promise.resolve(undefined);
+		const replyText: SupportReplyText = new WeakMap();
+		let loading = false;
+		let synopsis: AbortController | undefined;
+		const read = async (prior?: SupportThread) => {
+			if (loading || signal.aborted) return;
+			loading = true;
+			synopsis?.abort();
+			const summary = new AbortController();
+			synopsis = summary;
+			const synopsisSignal = AbortSignal.any([signal, summary.signal]);
+			let thread: SupportThread;
+			const supportCase = verifyCase
+				? (await detail)?.case
+				: item.objectName
+					? item
+					: ((await detail)?.case ?? item);
+			if (signal.aborted) return;
+			if (!supportCase) {
+				update({ header: undefined, status: "Could not verify this ticket in the active XC context." });
+				return;
+			}
+			try {
+				thread = await readSupportThread(this.#service, supportCase, signal, prior, replyText);
+			} catch {
+				thread = {
+					comments: prior?.comments ?? [],
+					coverage: prior?.comments.length ? "partial" : "unavailable",
+					problem: "Could not read replies.",
+				};
+			} finally {
+				loading = false;
+			}
+			if (signal.aborted) return;
+			const replies = supportSynopsisReplies(thread, supportCase.author, replyText);
+			const count = replies.length;
+			update({
+				header: supportSidebarHeader(supportCase, thread, "Preparing synopsis…"),
+				status: [
+					`${count} ${count === 1 ? "reply" : "replies"}`,
+					thread.coverage === "complete" ? undefined : (thread.problem ?? thread.coverage),
+				]
+					.filter(Boolean)
+					.join(" · "),
+				messages: replies.map(({ comment, body, label }) => ({
+					author: comment.author,
+					timestamp: supportReplyTimestamp(comment.createdAt),
+					text: body,
+					disclosure: label ? { key: supportCommentKey(comment, replyText.get(comment)), label } : undefined,
+				})),
+				loadOlder: thread.next ? () => void read(thread) : undefined,
+			});
+			const record = await detail;
+			if (synopsisSignal.aborted) return;
+			const headerCase = record ? { ...supportCase, ...record.case } : supportCase;
+			const { input, contacts } = prepareSupportSynopsis(
+				headerCase,
+				record,
+				thread.coverage,
+				replies,
+				text => this.#service.redact(text),
+				undefined,
+				this.#session?.getSupportSynopsisInputBudget?.(),
+			);
+			const latestContact = Array.from(contacts.values()).at(-1);
+			update({ header: supportSidebarHeader(headerCase, thread, "Preparing synopsis…", latestContact) });
+			const result = await this.#session?.requestSupportSynopsis(input, synopsisSignal).catch(() => undefined);
+			if (synopsisSignal.aborted) return;
+			const parsed = readSupportSynopsis(result, contacts);
+			update({
+				header: supportSidebarHeader(
+					headerCase,
+					thread,
+					[parsed?.paragraph ?? "Synopsis unavailable.", supportSynopsisOmissions(input)]
+						.filter(Boolean)
+						.join("\n\n"),
+					parsed?.engineer ?? latestContact,
+					!!parsed?.engineer,
+				),
+			});
+		};
+		void read();
+		return view;
+	}
+
+	openTranscriptTicket(
+		selection: SupportTicketSelection,
+		onClose?: () => void,
+	): ArtifactConversationHandle | undefined {
+		if (
+			!selection.item.caseId ||
+			selection.tenant !== this.#service.tenant ||
+			(this.#session && !this.#session.getPreparedTool("xcsh_support"))
+		) {
+			this.ctx.showError("This ticket cannot be opened from the active XC context.");
+			return;
+		}
+		const watch = watchSupportScope(this.#service, () => this.#isCurrent());
+		if (watch.signal.aborted) {
+			watch.dispose();
+			return;
+		}
+		const view = this.#openConversation(
+			selection.item,
+			watch.signal,
+			() => {
+				watch.signal.removeEventListener("abort", close);
+				watch.dispose();
+				onClose?.();
+			},
+			true,
+		);
+		const close = () => view.close();
+		watch.signal.addEventListener("abort", close, { once: true });
+		return view;
+	}
+
+	async #showList(state: SupportListState, scope: SupportScope, cached?: SupportListOutcome) {
 		let outcome = cached;
 		let responseAt: number | undefined;
-		const watch = watchSupportScope(this.#service, () => this.#isCurrent() && isCurrent());
+		const watch = watchSupportScope(this.#service, () => this.#isCurrent());
+		let conversation: ArtifactConversationHandle | undefined;
+		const showReplies = (item: SupportCase) => {
+			if (conversation) return conversation.focus();
+			conversation = this.#openConversation(item, watch.signal, () => {
+				conversation = undefined;
+			});
+		};
 		try {
 			const action = await this.ctx.showHookCustom<SupportListAction>(
 				(ui, _theme, _keys, done) => {
@@ -255,7 +416,6 @@ class SupportPanel {
 								return;
 							}
 							outcome = result;
-							onOutcome?.(result);
 							ui.requestRender();
 						};
 						const dispatchedAt = performance.now();
@@ -283,17 +443,21 @@ class SupportPanel {
 							if (!action) watch.dispose();
 							done(action);
 						},
-						() => {
-							if (responseAt === undefined) return;
-							recordRoutingBenchmark({
-								type: "support_list_first_render",
-								elapsedMs: performance.now() - responseAt,
-							});
-							responseAt = undefined;
+						{
+							showReplies,
+							closeReplies: () => conversation?.close(),
+							firstRows: () => {
+								if (responseAt === undefined) return;
+								recordRoutingBenchmark({
+									type: "support_list_first_render",
+									elapsedMs: performance.now() - responseAt,
+								});
+								responseAt = undefined;
+							},
 						},
 					);
 				},
-				{ overlay: true, fullscreen: true },
+				{ overlay: true, fullscreen: true, showInlineSidePane: () => conversation?.visible() ?? false },
 			);
 			watch.check();
 			return { action, outcome };
@@ -301,28 +465,31 @@ class SupportPanel {
 			if (!watch.signal.aborted) throw error;
 			return {};
 		} finally {
+			conversation?.close();
 			watch.dispose();
-			if (!outcome) onOutcome?.({ status: "cancelled" });
 		}
 	}
 
-	async showList(
-		scope: SupportScope,
-		filter: SupportFilter = "all",
-		onOutcome?: (outcome: SupportListOutcome) => void,
-		isCurrent?: () => boolean,
-	) {
+	async showList(scope: SupportScope, filter: SupportFilter = "all") {
 		const states = { standard: new SupportListState(), admin: new SupportListState() };
 		states[scope].filter = filter;
 		const cache = new Map<SupportScope, SupportListOutcome>();
 		for (;;) {
-			const { action, outcome } = await this.#showList(states[scope], scope, cache.get(scope), onOutcome, isCurrent);
-			onOutcome = undefined;
+			const { action, outcome } = await this.#showList(states[scope], scope, cache.get(scope));
 			if (!action) return;
 			if (outcome?.status === "loaded") cache.set(scope, outcome);
 			try {
-				if (action === "scope") scope = scope === "standard" ? "admin" : "standard";
-				else if (action === "draft") await this.#draft();
+				if (action === "scope") {
+					const { control, filter, sort } = states[scope];
+					scope = scope === "standard" ? "admin" : "standard";
+					const destination = states[scope];
+					destination.control = control;
+					if (destination.filter !== filter || destination.sort !== sort) {
+						destination.filter = filter;
+						destination.sort = sort;
+						destination.selected = destination.offset = 0;
+					}
+				} else if (action === "draft") await this.#draft();
 				else await this.#case(action.caseId);
 			} catch (failure) {
 				this.#assertCurrent();
@@ -345,15 +512,12 @@ class SupportPanel {
 	}
 }
 
-export function openSupportList(
+export function openSupportTranscriptTicket(
 	ctx: InteractiveModeContext,
-	intent: SupportListIntent,
-	execution: ContextExecutionSnapshot,
-	onOutcome: (outcome: SupportListOutcome) => void,
-	isCurrent: () => boolean,
-	fetch?: ConstructorParameters<typeof SupportService>[2],
-): Promise<void> {
-	return new SupportPanel(ctx, fetch, execution).showList(intent.scope, intent.filter, onOutcome, isCurrent);
+	selection: SupportTicketSelection,
+	options?: { fetch?: ConstructorParameters<typeof SupportService>[2]; onClose?: () => void },
+): ArtifactConversationHandle | undefined {
+	return new SupportPanel(ctx, options?.fetch).openTranscriptTicket(selection, options?.onClose);
 }
 
 export async function handleSupport(

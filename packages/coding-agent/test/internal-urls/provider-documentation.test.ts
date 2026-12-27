@@ -7,7 +7,7 @@ import {
 } from "../../src/internal-urls/public-citations";
 
 const commit = "a".repeat(40);
-const url = (page: string) => parseInternalUrl(`xcsh://terraform-release/v15.3.0/documentation/${page}`);
+const url = (page: string) => parseInternalUrl(`xcsh://docs/terraform/release/v15.3.0/documentation/${page}`);
 describe("targeted release documentation", () => {
 	it("projects internal release citations with immutable provenance without conflicting with embedded reads", async () => {
 		const resolver = new ProviderDocumentationResolver({
@@ -33,9 +33,10 @@ describe("targeted release documentation", () => {
 		expect(normalizeAssistantDocumentationCitations(`See [New field](${target.href})`, registry.resolve)).toContain(
 			`https://github.com/f5-sales-demo/terraform-provider-xcsh/blob/${commit}/documentation/`,
 		);
-		expect(
-			registry.resolve("xcsh://terraform-documentation/documentation/resources/origin_pool/index.md"),
-		).not.toHaveProperty("reason", "conflicting-source-version");
+		expect(registry.resolve("xcsh://docs/terraform/documentation/resources/origin_pool/index.md")).not.toHaveProperty(
+			"reason",
+			"conflicting-source-version",
+		);
 	});
 	it("dereferences annotated tags and retrieves only the requested canonical page at the immutable commit", async () => {
 		const requests: string[] = [];
@@ -75,9 +76,9 @@ describe("targeted release documentation", () => {
 		expect(requests.filter(item => item.includes("/git/ref/"))).toHaveLength(1);
 	});
 	it.each([
-		"xcsh://terraform-release/v15.3.0/docs/resources/origin_pool.md",
-		"xcsh://terraform-release/main/documentation/index.md",
-		"xcsh://terraform-release/v15.3.0/documentation/%2e%2e/index.md",
+		"xcsh://docs/terraform/release/v15.3.0/docs/resources/origin_pool.md",
+		"xcsh://docs/terraform/release/main/documentation/index.md",
+		"xcsh://docs/terraform/release/v15.3.0/documentation/%2e%2e/index.md",
 	])("rejects unsafe or noncanonical routes: %s", async value => {
 		const resolver = new ProviderDocumentationResolver({
 			fetch: async () => {

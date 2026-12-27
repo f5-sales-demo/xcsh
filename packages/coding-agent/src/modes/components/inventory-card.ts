@@ -198,7 +198,7 @@ export class InventoryCardComponent implements Component {
 
 	constructor(
 		public card: InventoryCard,
-		private readonly options?: { rowAction(row: number): InventoryRowAction | undefined },
+		private readonly options?: { rowAction(row: number): InventoryRowAction | undefined; resourceLinks?: boolean },
 	) {}
 
 	setExpandedRows(expanded: ReadonlySet<string>): void {
@@ -397,6 +397,7 @@ export class InventoryCardComponent implements Component {
 				registered.add(row);
 				prefix = name.text.startsWith(disclosure.marker + " ") ? disclosure.marker + " " : disclosure.marker;
 			}
+			if (this.options?.resourceLinks === false) continue;
 			const start = name.start + visibleWidth(prefix);
 			const end = name.start + visibleWidth(name.text.trimEnd());
 			if (end <= start) continue;

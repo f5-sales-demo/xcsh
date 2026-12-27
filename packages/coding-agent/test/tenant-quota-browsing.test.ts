@@ -42,6 +42,12 @@ test("combines categories, quantities, and explicitly scoped inventory", () => {
 	});
 });
 
+test("leaves inventory field definitions for documentation routing", () => {
+	const question = "What does inventory dns_info describe?";
+	expect(resolveTenantQuotaIntent(question, undefined, undefined)).toBeUndefined();
+	expect(quotaClassification(question, [], undefined)).toBeUndefined();
+});
+
 test("keeps API rate limits at category scope inside a compound turn", () => {
 	expect(
 		resolveTenantQuotaIntent(
@@ -157,6 +163,16 @@ const snapshot: ContextExecutionSnapshot = {
 		XCSH_NAMESPACE: "demo",
 	},
 };
+
+test("retains the chosen quota when asked to include remaining capacity", () => {
+	const prompt = "Can I create one healthcheck? Include the remaining capacity.";
+	const request = { key: "healthcheck", category: "objects", count: 1 } as const;
+	expect(resolveTenantQuotaIntent(prompt, undefined, undefined)).toEqual({ query: request });
+	expect(quotaClassification(prompt, [])?.choices).toEqual([[request]]);
+	expect(
+		resolveTenantQuotaIntent("List healthchecks. Include the remaining capacity.", undefined, undefined),
+	).toBeUndefined();
+});
 
 test("answers explicit tenant API throttling requests locally", () => {
 	for (const question of [

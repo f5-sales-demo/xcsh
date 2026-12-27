@@ -11,7 +11,7 @@ import time
 from functools import partial
 from typing import TYPE_CHECKING
 
-from .common import AcceptanceError, fail
+from .common import AcceptanceError, Json, fail
 
 if TYPE_CHECKING:
     import pathlib
@@ -39,6 +39,11 @@ def credential_is_absent(root: pathlib.Path, token: str | None) -> bool:
 
 def load_enabled_credential(database: pathlib.Path) -> str:
     """Read exactly one enabled subscription credential without copying its store."""
+    return load_enabled_credential_record(database)["access"]
+
+
+def load_enabled_credential_record(database: pathlib.Path) -> Json:
+    """Read the one eligible OAuth record without exposing its attributes."""
     try:
         with contextlib.closing(
             sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
@@ -49,12 +54,12 @@ def load_enabled_credential(database: pathlib.Path) -> str:
             ).fetchall()
         valid = []
         for row in rows:
-            token = json.loads(row[0]).get("access")
+            credential = json.loads(row[0])
             try:
-                check_live_token(token)
+                check_live_token(credential.get("access"))
             except AcceptanceError:
                 continue
-            valid.append(token)
+            valid.append(credential)
     except (sqlite3.Error, ValueError, OSError) as error:
         fail("enabled subscription credential store could not be read", cause=error)
     if len(valid) != 1:

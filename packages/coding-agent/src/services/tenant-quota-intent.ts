@@ -1,5 +1,6 @@
 import { kindResolver, type QuotaCategory } from "@f5-sales-demo/xcsh-f5-core";
 import type { TenantQuotaCheck, TenantQuotaQuery, TenantQuotaRequest } from "./tenant-quotas";
+import { prepareApplicationInventoryRead } from "./xcsh-api-paths";
 
 export type TenantQuotaIntent = { query: TenantQuotaQuery } | { clarification: string; pendingCount?: number };
 
@@ -13,6 +14,8 @@ const documentationTerms = /\b(?:documentation|docs|examples?|syntax|what does \
 const toolOptOut = /\b(?:no tools?|(?:do not|dont|never) (?:use|call|invoke) (?:any |the )?tools?)\b/;
 const mutationClause =
 	/^(?:please )?(?:actually |also )?(?:make|create|add|provision|deploy|delete|remove|update|write|run|apply)\b/;
+const remainingCapacityPresentation =
+	/^(?:please )?(?:include|report|show) (?:the )?remaining (?:capacity|headroom)(?: please)?[.!?]*$/;
 const comparisonTerms =
 	/\b(?:compare|verify|cross.check|reconcile)\b.*\b(?:configured (?:limits?|ceilings?|caps?)|(?:both|two) (?:quota )?endpoints)\b/;
 const quotaTerms =
@@ -66,7 +69,7 @@ let kindNames: KindNames | undefined;
 
 function names(): KindNames {
 	if (kindNames) return kindNames;
-	const exact = new Set([...kindResolver.getAllKnownKinds(), "namespace"]);
+	const exact = new Set([...kindResolver.getAllKnownKinds(), "namespace", "virtual_host.public"]);
 	const aliases = new Map<string, Set<string>>();
 	let width = 1;
 	const add = (alias: string, key: string) => {
@@ -83,6 +86,8 @@ function names(): KindNames {
 			key,
 		);
 	}
+	add("public virtual host", "virtual_host.public");
+	add("public virtual hosts", "virtual_host.public");
 	add("health check", "healthcheck");
 	add("health checks", "healthcheck");
 	for (const protocol of ["http", "tcp"]) {
@@ -106,7 +111,7 @@ function names(): KindNames {
 
 function catalogQuotaKinds(text: string): { keys: string[]; ambiguous: boolean } {
 	const { exact, aliases, width } = names();
-	const tokens = text.toLowerCase().match(/[a-z0-9_-]+/g) ?? [];
+	const tokens = text.toLowerCase().match(/[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/g) ?? [];
 	const keys = new Set<string>();
 	let ambiguous = false;
 	for (let index = 0; index < tokens.length; ) {
@@ -227,6 +232,7 @@ function combinedCounterEvidence(question: string, selectedNamespace?: string): 
 	const query = { ...base.query };
 	for (const clause of clauses) {
 		const text = clause.toLowerCase();
+		if (query.count !== undefined && remainingCapacityPresentation.test(quotaText(clause))) continue;
 		const scope = inventoryRequest(clause, selectedNamespace);
 		const verifiesLimits = /^(?:compare|verify|check)\b.*\b(?:configured limits?|both (?:quota )?endpoints)\b/.test(
 			text,
@@ -269,6 +275,7 @@ export function resolveTenantQuotaIntent(
 	const text = quotaText(question);
 	if (
 		!text ||
+		prepareApplicationInventoryRead(question) ||
 		text.startsWith("/") ||
 		/["'“”]/.test(text) ||
 		historical.test(text) ||
@@ -292,9 +299,10 @@ export function resolveTenantQuotaIntent(
 	const groupedCapacity = clauses.length === 1 ? multiCounterCapacity(question) : undefined;
 	const compound = groupedCapacity ?? combinedCounterEvidence(question.trim(), selectedNamespace);
 	if (compound) return compound;
-	if (clauses.length > 1 && clauses.some(quotaAdmissionSignal)) {
+	const includeCapacity = reads.length > 1 && remainingCapacityPresentation.test(quotaText(reads.at(-1)!));
+	if (includeCapacity || (clauses.length > 1 && clauses.some(quotaAdmissionSignal))) {
 		const requests: TenantQuotaRequest[] = [];
-		for (const clause of reads) {
+		for (const clause of includeCapacity ? reads.slice(0, -1) : reads) {
 			const intent =
 				multiCounterCapacity(clause) ??
 				resolveSingleQuotaIntent(clause, undefined, undefined, selectedNamespace) ??
@@ -308,6 +316,8 @@ export function resolveTenantQuotaIntent(
 				requests.push(intent.query);
 			}
 		}
+		if (includeCapacity && !requests.some(request => request.count !== undefined)) return;
+		if (includeCapacity && requests.length === 1) return { query: requests[0]! };
 		if (requests.length >= 2 && requests.length <= 12) return { query: { requests } };
 	}
 	if (
@@ -359,6 +369,10 @@ function quotaClauses(question: string): string[] {
 		)
 		.map(clause => clause.trim().replace(/,+$/, ""))
 		.filter(Boolean);
+}
+
+export function quotaRequestHasWrite(question: string): boolean {
+	return quotaClauses(question).some(clause => mutationClause.test(quotaText(clause)));
 }
 
 function compoundFollowUp(text: string, last?: TenantQuotaQuery): TenantQuotaIntent | undefined {
@@ -452,7 +466,7 @@ function expandedQuotaSelection(
 		return { query: { category, ...(compare ? { verifyLimits: true } : {}) } };
 }
 
-function quotaAdmissionSignal(question: string): boolean {
+export function quotaAdmissionSignal(question: string): boolean {
 	const text = quotaText(question);
 	return (
 		/\b(?:quotas?|headroom|throttl\w*|api (?:rate|limits?)|rate and burst|remaining .* slots?)\b/.test(text) ||
@@ -501,6 +515,8 @@ export function quotaClassification(
 	)
 		return;
 	const clauses = quotaClauses(question).filter(item => !mutationClause.test(quotaText(item)));
+	const includeCapacity = clauses.length > 1 && remainingCapacityPresentation.test(quotaText(clauses.at(-1)!));
+	if (includeCapacity) clauses.pop();
 	const unavailable = { question, clauses, choices: [] };
 	if (clauses.length > 12) return unavailable;
 	const choices: TenantQuotaRequest[][] = [];
@@ -570,6 +586,8 @@ export function quotaClassification(
 		if (distinct.size === 0 || distinct.size > 8) return unavailable;
 		choices.push([...distinct.values()]);
 	}
+	if (includeCapacity && !choices.some(options => options.every(request => request.count !== undefined)))
+		return unavailable;
 	return { question, clauses, choices };
 }
 
@@ -616,6 +634,7 @@ function resolveSingleQuotaIntent(
 	if (
 		!text ||
 		text.startsWith("/") ||
+		/^what (?:does|do) .+ (?:describe|mean|represent)[.!?]*$/.test(text) ||
 		/[\n"'“”]/.test(text) ||
 		/\b(?:recommend(?:s|ed|ing|ations?)?|interpret(?:ing|ation)?|prioriti[sz]e|why)\b|\bwhat should\b/.test(text) ||
 		/^(?:(?:can|could|would|will) you )?(?:please )?explain\b/.test(text) ||

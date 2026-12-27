@@ -18,6 +18,7 @@ import {
 	isInstalledPluginEffectivelyEnabled,
 	type MarketplaceRegistryEntry,
 } from "../extensibility/plugins/marketplace/types";
+import { isSupersededPlugin } from "../extensibility/plugins/superseded";
 import { parseThinkingLevel } from "../thinking";
 import { buildPluginDirRoot } from "./plugin-dir-roots";
 
@@ -878,7 +879,7 @@ export async function listXcshPluginRoots(
 		roots.push(...merged);
 	}
 
-	const result = { roots, warnings };
+	const result = { roots: roots.filter(root => !isSupersededPlugin(root.id)), warnings };
 	pluginRootsCache.set(cacheKey, result);
 	return result;
 }

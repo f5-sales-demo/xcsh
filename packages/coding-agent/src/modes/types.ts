@@ -10,13 +10,14 @@ import type {
 	ExtensionWidgetOptions,
 } from "../extensibility/extensions";
 import type { CompactOptions } from "../extensibility/extensions/types";
-import type { VirtualSiteReference } from "../services/tenant-overview";
+import type { TenantOverview, VirtualSiteReference } from "../services/tenant-overview";
 import type { TenantContextSelection } from "../services/tenant-session";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import type { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
 import type { LspStartupServerInfo } from "../tools";
 import type { OpenHttpUrlResult } from "../utils/open";
+import type { ArtifactConversation, ArtifactConversationHandle } from "./components/artifact-reader";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import type { BashExecutionComponent } from "./components/bash-execution";
 import type { ContextProfileList } from "./components/context-profile-list";
@@ -89,7 +90,7 @@ export interface InteractiveModeContext {
 	historyStorage?: HistoryStorage;
 	lspServers?: LspStartupServerInfo[];
 	switchTenantContext?: (selection: TenantContextSelection) => Promise<void>;
-	showTenantOverview?(site?: VirtualSiteReference): void;
+	showTenantOverview?(site?: VirtualSiteReference, loaded?: TenantOverview): void;
 
 	// State
 	isInitialized: boolean;
@@ -311,8 +312,13 @@ export interface InteractiveModeContext {
 			keybindings: KeybindingsManager,
 			done: (result: T) => void,
 		) => (Component & { dispose?(): void }) | Promise<Component & { dispose?(): void }>,
-		options?: { overlay?: boolean; fullscreen?: boolean },
+		options?: { overlay?: boolean; fullscreen?: boolean; showInlineSidePane?: () => boolean },
 	): Promise<T>;
+	openArtifactConversation(
+		label: string,
+		content: ArtifactConversation,
+		onClose: () => void,
+	): ArtifactConversationHandle;
 	showExtensionError(extensionPath: string, error: string): void;
 	showToolError(toolName: string, error: string): void;
 }

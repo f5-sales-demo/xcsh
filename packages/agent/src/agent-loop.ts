@@ -450,6 +450,7 @@ async function runLoop(
 	let preparedAnalysis = config.preparedAnalysis;
 	let preparedToolAnswer = config.preparedToolAnswer;
 	let preparedCallsOnChat = config.preparedCallsOnChat;
+	let continueAfterPreparedCalls = config.continueAfterPreparedCalls;
 	// Check for steering messages at start (user may have typed while waiting)
 	let pendingMessages: AgentMessage[] = (await config.getSteeringMessages?.()) || [];
 
@@ -460,6 +461,7 @@ async function runLoop(
 		const stopped = await runTurn(async () => {
 			let hasMoreToolCalls = true;
 			let preparedAnswer = false;
+			let completedPreparedTool: string | undefined;
 			let proseToolRecoveryAttempted = false;
 			let singleToolResult: ToolResultMessage | undefined;
 			let capacityCompactionAttempted = false;
@@ -484,6 +486,8 @@ async function runLoop(
 						preparedAnalysis = undefined;
 						preparedToolAnswer = undefined;
 						preparedCallsOnChat = false;
+						continueAfterPreparedCalls = false;
+						completedPreparedTool = undefined;
 					}
 					for (const message of pendingMessages) {
 						stream.push({ type: "message_start", message });
@@ -503,6 +507,8 @@ async function runLoop(
 				const chatOnly = config.model.litellmAudit?.capability === "chat";
 				const toolsDisabled = hostedVideo || chatOnly;
 				if (toolsDisabled) currentContext.tools = [];
+				else if (completedPreparedTool)
+					currentContext.tools = currentContext.tools?.filter(tool => tool.name !== completedPreparedTool);
 				const queuedChoice =
 					preparedAnalysis || hostedVideo || (chatOnly && !preparedCallsOnChat)
 						? undefined
@@ -598,7 +604,8 @@ async function runLoop(
 					} else if (usePreparedCalls) {
 						preparedTool = config.getPreparedTool?.(calls[0].name);
 						message = presentPreparedMessage(currentContext, config.model, calls, stream);
-						preparedAnswer = true;
+						preparedAnswer = !continueAfterPreparedCalls;
+						if (continueAfterPreparedCalls) completedPreparedTool = calls[0].name;
 					} else if (
 						typeof answer === "string" &&
 						(answer || preparedToolAnswer) &&

@@ -243,6 +243,26 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect((await input).text).toBe("keep this draft");
 	});
 
+	it.each([
+		["typed", [..."/cloud-status invalid"]],
+		["pasted", ["\x1b[200~/cloud-status invalid\x1b[201~"]],
+	] as const)("accepts the %s Cloudstatus slash command after dismissing model setup", async (_, chunks) => {
+		familyState(undefined, "No qualified model family is connected.", "/login");
+		const usage = Promise.withResolvers<string>();
+		vi.spyOn(mode, "showError").mockImplementation(message => usage.resolve(message));
+		await mode.init();
+		mode.getUserInput();
+		await Bun.sleep(0);
+		mode.editorContainer.children[0].handleInput?.("\x1b");
+		expect(mode.editor.focused).toBe(true);
+		expect(render()).toContain("/cloud-status is available");
+
+		for (const chunk of chunks) mode.editor.handleInput(chunk);
+		expect(mode.editor.getText()).toBe("/cloud-status invalid");
+		mode.editor.handleInput("\r");
+		expect(await usage.promise).toContain("Use /cloud-status");
+	});
+
 	it("opens login automatically in quiet mode and lets Ctrl+D exit with a restored draft", async () => {
 		Settings.instance.override("startup.quiet", true);
 		familyState(undefined, "No qualified model family is connected.", "/login");
@@ -327,18 +347,20 @@ describe("InteractiveMode welcome banner status checks", () => {
 		const originalToken = process.env.XCSH_API_TOKEN;
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "synthetic-credential";
-		const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([], { status: httpStatus }));
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([], { status: httpStatus }));
+		const validateToken = vi.spyOn(service, "validateToken");
 		const inputReady = Promise.withResolvers<void>();
 		try {
 			const validation = validateInteractiveStartupContext(service, inputReady.promise, () => false);
 			await mode.init(StartupContextGuidance.create(service, {}));
 			mode.watchStartupContextValidation(validation);
-			expect(request).not.toHaveBeenCalled();
+			expect(validateToken).not.toHaveBeenCalled();
 			expect(mode.editor.focused).toBe(true);
 			expect(render()).toContain("Optional F5 XC setup · /context");
 			expect(render()).not.toContain("/context wizard");
 			inputReady.resolve();
 			await validation;
+			expect(validateToken).toHaveBeenCalledTimes(1);
 			const view = render();
 			expect(view.includes("The tenant rejected XCSH_API_TOKEN")).toBe(httpStatus === 401);
 			expect(view).toContain("Optional F5 XC setup · /context");

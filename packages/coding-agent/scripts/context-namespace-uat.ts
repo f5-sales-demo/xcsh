@@ -8,7 +8,12 @@ import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { getAgentDbPath } from "@f5-sales-demo/pi-utils";
 import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { liteLLMGateway } from "../src/config/litellm-audit";
-import { TENANT_SETTINGS_PATH, VIRTUAL_SITE_REFERENCES_FORMAT } from "../src/services/tenant-overview-paths";
+import { TENANT_OVERVIEW_TOOL } from "../src/routing/tenant-overview-intent";
+import {
+	TENANT_IDM_PATH,
+	TENANT_SETTINGS_PATH,
+	VIRTUAL_SITE_REFERENCES_FORMAT,
+} from "../src/services/tenant-overview-paths";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -56,6 +61,7 @@ const [output, ...positional] = args.filter(
 );
 const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
 const variantArgs = positional;
+const executableStartupTimeout = executable ? 45_000 : undefined;
 if (
 	!output ||
 	(herdrMode && process.env.HERDR_ENV !== "1") ||
@@ -154,12 +160,16 @@ function terminalSession(profile: Profile, flags: string[], resume?: string[], u
 			(_, row) =>
 				terminal.buffer.active.getLine(terminal.buffer.active.viewportY + row)?.translateToString(true) ?? "",
 		).join("\n");
-	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label)) =>
-		waitFor(async () => {
-			await updates;
-			if (ended) throw new Error("Terminal exited");
-			return match(screen());
-		}, label);
+	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label), timeout?: number) =>
+		waitFor(
+			async () => {
+				await updates;
+				if (ended) throw new Error("Terminal exited");
+				return match(screen());
+			},
+			label,
+			timeout,
+		);
 	const send = (...keys: string[]) => {
 		for (const key of keys) pty.write(key === esc ? "\x1b[27u" : key);
 	};
@@ -180,7 +190,7 @@ function terminalSession(profile: Profile, flags: string[], resume?: string[], u
 			send(enter);
 		},
 		generation: () => editorGeneration,
-		ready: (after = 0) => wait("editor input", () => editorGeneration > after),
+		ready: (after = 0) => wait("editor input", () => editorGeneration > after, executableStartupTimeout),
 		async close() {
 			if (!ended) pty.kill();
 			try {
@@ -221,8 +231,8 @@ function herdrSession(profile: Profile, command: string) {
 	const pane = (narrow ? created.pane : created.root_pane).pane_id as string;
 	const ansi = () => herdr("pane", "read", pane, "--source", "visible", "--ansi", "--raw");
 	const screen = () => Bun.stripANSI(ansi());
-	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label)) =>
-		waitFor(() => match(screen()), label);
+	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label), timeout?: number) =>
+		waitFor(() => match(screen()), label, timeout);
 	const send = (...inputs: string[]) => {
 		for (const input of inputs) {
 			const key = herdrKeys.get(input) ?? (/^[a-z0-9]$/.test(input) ? input : undefined);
@@ -265,6 +275,7 @@ function herdrSession(profile: Profile, command: string) {
 				view =>
 					view !== (after ? inputGeneration : "") &&
 					view.split("\n").some(line => /^[╰+][─-] .*[─-][╯+]$/.test(line.trimEnd())),
+				executableStartupTimeout,
 			);
 		},
 		async close() {
@@ -561,9 +572,12 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 }
 
 async function runConsoleSearch(fixture: Fixture, profile: Profile) {
+	fixture.options.familyCatalog = true;
+	await configureLiteLLM(fixture, profile);
 	const app = terminalSession(profile, []);
 	try {
 		await app.ready();
+		await app.wait("OpenAI · LiteLLM");
 		const count = fixture.requests.length;
 		await app.command("/console search tab-ea0aaa911f83575350b2");
 		await app.wait("Console catalog matches");
@@ -571,10 +585,15 @@ async function runConsoleSearch(fixture: Fixture, profile: Profile) {
 		app.resize?.(56, 34);
 		await app.wait("Active [navigation]");
 		app.send(esc);
+		await app.wait("Console catalog closed", view => !view.includes("Console catalog matches"));
 		await app.command("/console search spec.app_firewall --collection api-fields");
 		await app.wait("spec.app_firewall [api-fields]");
 		assert.equal(fixture.requests.length, count, "Console search dispatched an API request");
-		assert.equal(fixture.modelRequests.length, 0, "Console search dispatched a model request");
+		assert.deepEqual(
+			fixture.modelRequests.filter(call => call.method !== "GET"),
+			[],
+			"Console search dispatched a model inference request",
+		);
 		const name = app.resize ? "console search and resize" : "console search";
 		receipts.push({ name, reads: 0, writes: 0 });
 		console.log(`PASS ${name}`);
@@ -2105,7 +2124,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"tenant overview handles failures and repeats with mouse and keyboard at a narrow width",
 			async () => {
 				if (!app.resize) return;
-				await replay("--context", profileIds.delegated);
+				await replay("--context", profileIds.delegated, "--tools", TENANT_OVERVIEW_TOOL);
 				app.resize(44, 52);
 				const view = () => app.screen();
 				const click = (marker: string) => {
@@ -2357,6 +2376,79 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await overview(after, "bravo");
 				await app.wait("bravo demo company");
 				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 0);
+				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, modelPosts);
+
+				const fields = async (input: string, question: string, ids: string[], paths: string[], marker: string) => {
+					const start = requests.length;
+					await app.command(input);
+					await app.wait(marker);
+					await waitFor(async () => {
+						const entries = (await journal("bravo", "default")).entries;
+						const turn = entries.slice(
+							entries.findLastIndex(
+								entry =>
+									entry.type === "message" &&
+									entry.message.role === "user" &&
+									(typeof entry.message.content === "string"
+										? entry.message.content === question
+										: entry.message.content.some(part => part.type === "text" && part.text === question)),
+							),
+						);
+						const calls = turn.flatMap(entry =>
+							entry.type === "message" && entry.message.role === "assistant"
+								? entry.message.content.flatMap(part => (part.type === "toolCall" ? [part] : []))
+								: [],
+						);
+						const result = turn.find(
+							entry =>
+								entry.type === "message" &&
+								entry.message.role === "toolResult" &&
+								entry.message.toolName === TENANT_OVERVIEW_TOOL,
+						);
+						if (
+							!result ||
+							!turn.some(
+								entry =>
+									entry.type === "message" &&
+									entry.message.role === "assistant" &&
+									entry.message.preparedAnswerFor === TENANT_OVERVIEW_TOOL,
+							)
+						)
+							return;
+						assert.equal(calls.length, 1);
+						assert.equal(calls[0]?.name, TENANT_OVERVIEW_TOOL);
+						assert.deepEqual(calls[0]?.arguments, { mode: "fields", fields: ids });
+						return true;
+					}, "one scoped Tenant Overview prepared tool call");
+					assert.deepEqual(
+						requests
+							.slice(start)
+							.map(request => [request.method, request.route, request.path])
+							.sort(),
+						paths.map(path => ["GET", "bravo", path]).sort(),
+					);
+				};
+				await fields(
+					"What is the tenant IP address?",
+					"What is the tenant IP address?",
+					["ipv4"],
+					["/api/config/tenants/bravo-id/summary"],
+					"Default public IPv4 VIP",
+				);
+				await fields(
+					"/tenant-overview Is SSO on and how long do API tokens last?",
+					"Is SSO on and how long do API tokens last?",
+					["sso", "apiTokenExpiry"],
+					[TENANT_SETTINGS_PATH],
+					"Max API token expiry",
+				);
+				await fields(
+					"and the idle timeout?",
+					"and the idle timeout?",
+					["idleTimeout"],
+					[TENANT_IDM_PATH],
+					"Idle session timeout",
+				);
 				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, modelPosts);
 			},
 		],

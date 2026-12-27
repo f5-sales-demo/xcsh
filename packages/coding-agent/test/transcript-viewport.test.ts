@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { AgentTool } from "@f5-sales-demo/pi-agent-core";
 import { forwardsTerminalCopyShortcut, Text, TUI } from "@f5-sales-demo/pi-tui";
 import { ImageProtocol, setTerminalImageProtocol, TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
@@ -12,6 +13,9 @@ import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme, setTheme, theme } from "../src/modes/theme/theme";
 import { TenantOverview } from "../src/services/tenant-overview";
+import type { SupportTicketSelection } from "../src/services/xcsh-support";
+import type { ToolSession } from "../src/tools";
+import { XcshSupportTool } from "../src/tools/xcsh-support";
 import { assistantMsg } from "./utilities";
 
 test.each([
@@ -647,6 +651,88 @@ test.each([
 	send(secondCol, 0, true);
 	await new Promise(resolve => setImmediate(resolve));
 	expect(copies).toEqual(["café", text]);
+});
+
+test("shows a complete inline Support table, sorts it, and opens the clicked ticket", async () => {
+	await initTheme(false, "unicode");
+	const terminal = new VirtualTerminal(120, 26);
+	const ui = new TUI(terminal);
+	const selections: SupportTicketSelection[] = [];
+	const viewport = new TranscriptViewport(
+		() => "session",
+		() => "ctrl+o",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender() {},
+			openSupportTicket: selection => {
+				selections.push(selection);
+				return true;
+			},
+		},
+	);
+	const tool = new XcshSupportTool({ settings: Settings.isolated() } as ToolSession);
+	const card = new ToolExecutionComponent(
+		"xcsh_support",
+		{ action: "list", filter: "closed" },
+		{},
+		tool as unknown as AgentTool,
+		ui,
+		"/tmp",
+		"support",
+	);
+	const cases = Array.from({ length: 12 }, (_, index) => ({
+		caseId: String(12000000 + index),
+		objectName: `fixture-${index}`,
+		subject: `Example ticket ${index}`,
+		status: "Closed",
+		createdAt: new Date(2026, 1, 12, 0, 45).toISOString(),
+		author: "Example Author",
+		priority: index === 11 ? "Urgent" : "Normal",
+	}));
+	card.updateResult(
+		{
+			content: [{ type: "text", text: "Example result" }],
+			details: {
+				action: "list",
+				tenant: "example-tenant",
+				scope: "standard",
+				filter: "closed",
+				partial: false,
+				cases,
+			},
+		},
+		false,
+	);
+	viewport.addChild(createToolGutter(ui, card));
+	const draw = () => viewport.paint(viewport.project(viewport.render(120), 24), 0, 120, 26).map(Bun.stripANSI);
+	const click = (lines: string[], label: string) => {
+		const row = lines.findIndex(line => line.includes(label));
+		expect(row).toBeGreaterThanOrEqual(0);
+		const col = lines[row]!.indexOf(label);
+		for (const release of [false, true]) {
+			viewport.routeMouse(
+				{ row, col, button: 0, release, wheel: null, motion: false, leftClick: !release },
+				row,
+				col,
+			);
+		}
+	};
+	const initial = draw();
+	const header = initial.find(line => line.includes("Subject"));
+	expect(header).toMatch(/ID +Subject +Updated +Author +Priority/);
+	expect(header).not.toContain("Status");
+	expect(initial.join("\n")).toContain("Feb 12 12:45AM");
+	expect(initial.filter(line => /\b120000\d{2}\b/.test(line))).toHaveLength(12);
+	expect(initial.join("\n")).not.toMatch(/(?:Show|Hide) details|more rows/);
+	expect(viewport.toggleFocused()).toBeFalse();
+	click(initial, "Priority");
+	const sorted = draw();
+	expect(sorted.findIndex(line => line.includes("12000011"))).toBeLessThan(
+		sorted.findIndex(line => line.includes("12000000")),
+	);
+	click(sorted, "Example ticket 11");
+	expect(selections).toEqual([{ tenant: "example-tenant", item: cases[11] }]);
 });
 
 test("double-clicks a word inside a table cell", async () => {

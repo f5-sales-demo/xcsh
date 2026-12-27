@@ -1,14 +1,25 @@
-import { type Component, Input, matchesKey, type SgrMouseEvent, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import {
+	type Component,
+	extractSegments,
+	Input,
+	matchesKey,
+	padding,
+	type SgrMouseEvent,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
 import {
 	readSupportThread,
 	type SupportCase,
 	type SupportDetail,
 	type SupportFilter,
 	type SupportListOutcome,
+	type SupportReplyText,
 	type SupportScope,
 	type SupportService,
 	type SupportThread,
 	supportMatchesFilter,
+	supportMatchesSearch,
 	watchSupportScope,
 } from "../../services/xcsh-support";
 import { type SupportAnalysis, SupportCaseAnalysis, type SupportModel } from "../../services/xcsh-support-analysis";
@@ -17,17 +28,28 @@ import {
 	supportCaseLines,
 	supportConversationLines,
 } from "../../services/xcsh-support-presentation";
+import { theme } from "../theme/theme";
 import {
 	matchesSelectorKey,
 	selectorCancelHint,
 	selectorCompactRow,
 	selectorFrame,
 	selectorFrameContentWidth,
-	selectorRow,
+	selectorFramePadding,
 } from "./selector-frame";
+
+import {
+	type SortHeaderCell,
+	type SupportListSortField,
+	supportCaseComparators,
+	supportTicketTable,
+} from "./support-table";
 
 export type SupportListAction = { caseId: string } | "scope" | "draft" | undefined;
 const filters = ["all", "active", "closed"] as const;
+const filterLabels = { all: "All", active: "Active", closed: "Closed" } satisfies Record<SupportFilter, string>;
+const toolbarControls = ["myTickets", "status", "search"] as const;
+type ToolbarControl = (typeof toolbarControls)[number];
 const tabs = ["Case", "Conversation", "Analysis"] as const;
 
 function move(data: string, step: number): number {
@@ -48,26 +70,28 @@ function tabLine(labels: readonly string[], selected: number): string {
 
 export class SupportListState {
 	readonly input = new Input();
+	control: ToolbarControl = "search";
 	filter: SupportFilter = "all";
+	sort?: SupportListSortField;
 	selected = 0;
 	offset = 0;
 }
 
-const listColumns = [
-	["caseId", "ID", 13],
-	["subject", "Subject", 18],
-	["workspace", "Workspace", 16],
-	["namespace", "Namespace", 12],
-	["type", "Type", 15],
-	["createdAt", "Created", 10],
-	["author", "Author", 12],
-	["status", "Status", 10],
-	["updatedAt", "Updated", 10],
-] as const;
+interface SupportListCallbacks {
+	showReplies: (item: SupportCase) => void;
+	closeReplies: () => void;
+	firstRows?: () => void;
+}
 
 export class SupportListComponent implements Component {
 	focused = true;
 	#capacity = 1;
+	readonly #visibleCases = new Map<number, { item: SupportCase; index: number }>();
+	#width = 0;
+	#toolbar?: { row: number; cells: { control: ToolbarControl; start: number; end: number }[] };
+	#filterOption?: number;
+	#filterMenu?: { top: number; bottom: number; firstOption: number; start: number; end: number };
+	#sortHeader?: { row: number; cells: SortHeaderCell[] };
 
 	constructor(
 		private readonly state: SupportListState,
@@ -75,148 +99,286 @@ export class SupportListComponent implements Component {
 		private readonly outcome: () => SupportListOutcome | undefined,
 		private readonly rows: () => number,
 		private readonly done: (value: SupportListAction) => void,
-		private readonly firstRows?: () => void,
+		private readonly callbacks: SupportListCallbacks,
 	) {}
 
 	#filtered(): SupportCase[] {
-		const search = this.state.input.getValue().toLowerCase().trim().split(/\s+/).filter(Boolean);
+		const search = this.state.input.getValue();
 		const outcome = this.outcome();
 		if (outcome?.status !== "loaded") return [];
-		return outcome.list.cases.filter(item => {
-			const text = Object.values(item).join(" ").toLowerCase();
-			return supportMatchesFilter(item, this.state.filter) && search.every(term => text.includes(term));
-		});
+		const items = outcome.list.cases.filter(
+			item => supportMatchesFilter(item, this.state.filter) && supportMatchesSearch(item, search),
+		);
+		return this.state.sort ? items.sort(supportCaseComparators[this.state.sort]) : items;
 	}
 
 	render(width: number): string[] {
-		const inner = selectorFrameContentWidth(width, true);
-		const columns: readonly (typeof listColumns)[number][] =
-			inner >= 130
-				? listColumns
-				: listColumns.filter(
-						([key]) =>
-							key === "caseId" ||
-							key === "subject" ||
-							key === "status" ||
-							key === "updatedAt" ||
-							(inner >= 103 && (key === "workspace" || key === "namespace" || key === "createdAt")),
-					);
-		const widths = columns.map(([key, label, length]) =>
-			key === "subject" ? 0 : inner < 48 ? Math.max(label.length, key === "caseId" ? 4 : 0) : length,
-		);
-		widths[1] = Math.max(5, inner - widths.reduce((total, length) => total + length, 0) - columns.length * 2);
-		const items = this.#filtered();
 		const { state } = this;
-		state.input.focused = this.focused;
+		const inner = selectorFrameContentWidth(width, true);
+		const items = this.#filtered();
+		const { header, row, sortableCells } = supportTicketTable(items, state.filter, inner, state.sort);
+		state.input.focused = this.focused && state.control === "search";
 		state.selected = clamp(state.selected, items.length - 1);
-		const row = (item: SupportCase, index: number) =>
-			selectorRow(
-				columns.map(([key]) => {
-					const value = item[key]?.replaceAll("\n", " ");
-					return value && (key === "createdAt" || key === "updatedAt")
-						? value.slice(0, 10)
-						: (value ?? "Unavailable");
-				}),
-				widths,
-				index === state.selected,
-			);
 		const outcome = this.outcome();
-		const list = outcome?.status === "loaded" ? outcome.list : undefined;
-		const status = [
-			list?.tenant,
-			`${this.scope} scope`,
-			list ? `${items.length} of ${list.cases.length} returned` : undefined,
-			list?.partial ? "Partial results" : undefined,
-		]
-			.filter(Boolean)
-			.join(" · ");
+		const partial = outcome?.status === "loaded" && outcome.list.partial;
 		const empty = !outcome
 			? "Loading support requests…"
 			: outcome.status === "denied" || outcome.status === "failed"
 				? outcome.message
 				: "No cases to show.";
-		const capacity = Math.max(1, this.rows() - 11 - (width < 100 ? 1 : 0));
+		const footer = !outcome
+			? [selectorCancelHint("cancel")]
+			: [
+					"←/→ or Tab: controls · Space: use control · Click header: sort",
+					`Click row or Enter: show replies · Ctrl+O: open case · Ctrl+D: draft · ${selectorCancelHint("close")}`,
+				];
+		const height = this.rows();
+		const inset = 1 + selectorFramePadding(width);
+		const gap = inner >= 38 ? "  " : " ";
+		const activeControl = (control: ToolbarControl, label: string) =>
+			this.focused && state.control === control ? theme.bg("selectedBg", label) : label;
+		const checkbox = this.scope === "standard" ? theme.checkbox.checked : theme.checkbox.unchecked;
+		const myTickets = activeControl("myTickets", `${checkbox} My Tickets`);
+		const arrow = this.#filterOption === undefined ? "▾" : "▴";
+		const status = activeControl("status", `${filterLabels[state.filter]}${inner >= 36 ? " " : ""}${arrow}`);
+		const myTicketsEnd = inset + visibleWidth(myTickets);
+		const statusStart = myTicketsEnd + gap.length;
+		const statusEnd = statusStart + visibleWidth(status);
+		const searchStart = statusEnd + gap.length;
+		const searchWidth = Math.max(1, inset + inner - searchStart);
+		const searchPrompt = searchWidth > 8 ? "Search> " : searchWidth === 8 ? "Search>" : ">";
+		const search = state.input.render(searchWidth, searchPrompt)[0] ?? "";
+		const toolbar = [myTickets, status, state.input.focused ? search : Bun.stripANSI(search)].join(gap);
+		const capacity = Math.max(1, height - 9 - Number(partial) - (width < 100 ? 1 : 0));
 		state.offset = clamp(state.offset, Math.max(0, items.length - capacity));
 		if (state.selected < state.offset) state.offset = state.selected;
 		if (state.selected >= state.offset + capacity) state.offset = state.selected - capacity + 1;
-		return selectorFrame(
+		const body = [
+			header,
+			...(!items.length
+				? [selectorCompactRow(empty)]
+				: items
+						.slice(state.offset, state.offset + capacity)
+						.map((item, index) => row(item, index + state.offset === state.selected))),
+		];
+		const selected = state.selected - state.offset + 1;
+
+		this.#width = width;
+		this.#visibleCases.clear();
+		this.#toolbar = undefined;
+		this.#filterMenu = undefined;
+		this.#sortHeader = undefined;
+		const frame = selectorFrame(
 			width,
-			this.rows(),
-			"F5 Distributed Cloud Support",
-			status,
-			[
-				tabLine(["All", "Active", "Closed"], filters.indexOf(state.filter)),
-				`Search ${state.input.render(Math.max(1, inner - 7))[0] ?? ""}`,
-			],
-			[
-				selectorRow(
-					columns.map(([, label]) => label),
-					widths,
-					false,
-					"muted",
-				),
-				...(!items.length
-					? [selectorCompactRow(empty)]
-					: items
-							.slice(state.offset, state.offset + capacity)
-							.map((item, index) => row(item, index + state.offset))),
-			],
+			height,
+			"Support Tickets",
+			partial ? "Partial results" : "",
+			[toolbar],
+			body,
 			[],
-			!outcome
-				? [selectorCancelHint("cancel")]
-				: [
-						`Tab: filter · Enter: open · Ctrl+S: ${this.scope === "standard" ? "admin" : "standard"} scope · Ctrl+D: draft · ${selectorCancelHint("close")}`,
-					],
+			footer,
 			{
 				fullWidth: true,
-				selectedBodyIndex: state.selected - state.offset + 1,
+				selectedDetail: "none",
+				selectedBodyIndex: selected,
 				stickyBodyRows: 1,
+				footerGap: true,
+				onNavigationLine: frameRow => {
+					this.#toolbar = {
+						row: frameRow,
+						cells: [
+							{ control: "myTickets", start: inset, end: myTicketsEnd },
+							{ control: "status", start: statusStart, end: statusEnd },
+							{ control: "search", start: searchStart, end: inset + inner },
+						],
+					};
+				},
+				onBodyLine: (frameRow, sourceIndex) => {
+					if (sourceIndex === 0) {
+						this.#sortHeader = {
+							row: frameRow,
+							cells: sortableCells.map(cell => ({ ...cell, start: inset + cell.start, end: inset + cell.end })),
+						};
+						return;
+					}
+					const index = state.offset + sourceIndex - 1;
+					const item = items[index];
+					if (item) this.#visibleCases.set(frameRow, { item, index });
+				},
 				onBodyViewport: rows => {
 					this.#capacity = Math.max(1, rows);
-					if (rows && items.length) this.firstRows?.();
+					if (rows && items.length) this.callbacks.firstRows?.();
 				},
 			},
 		);
+		this.#renderFilterMenu(frame, statusStart, inset + inner);
+		return frame;
+	}
+
+	#renderFilterMenu(frame: string[], statusStart: number, contentEnd: number): void {
+		if (this.#filterOption === undefined || !this.#toolbar) return;
+		const top = this.#toolbar.row + 1;
+		const width = 10;
+		const availableRows = frame.length - 1 - top;
+		if (availableRows < filters.length || contentEnd <= width) return;
+		const framed = availableRows >= filters.length + 2;
+		const start = Math.max(1, Math.min(statusStart, contentEnd - width));
+		const end = start + width;
+		const box = theme.boxRound;
+		const border = (text: string) => theme.fg("border", text);
+		const options = filters.map((filter, index) => {
+			const label = filterLabels[filter].padEnd(width - 4);
+			const text = theme.bg(index === this.#filterOption ? "selectedBg" : "toolPendingBg", ` ${label} `);
+			return border(box.vertical) + text + border(box.vertical);
+		});
+		const rule = box.horizontal.repeat(width - 2);
+		const menu = framed
+			? [border(box.topLeft + rule + box.topRight), ...options, border(box.bottomLeft + rule + box.bottomRight)]
+			: options;
+		this.#filterMenu = { top, bottom: top + menu.length, firstOption: top + Number(framed), start, end };
+		for (const [index, line] of menu.entries()) {
+			const row = top + index;
+			const old = frame[row]!;
+			const { before, beforeWidth, after, afterWidth } = extractSegments(old, start, end, this.#width - end, true);
+			frame[row] =
+				before +
+				padding(start - beforeWidth) +
+				"\x1b[0m" +
+				line +
+				"\x1b[0m" +
+				after +
+				padding(this.#width - end - afterWidth);
+		}
 	}
 
 	handleInput(data: string): void {
 		const { state } = this;
-		if (matchesSelectorKey(data, "cancel")) return this.done(undefined);
+		if (matchesSelectorKey(data, "cancel")) {
+			if (this.#filterOption !== undefined) this.#filterOption = undefined;
+			else this.done(undefined);
+			return;
+		}
 		if (!this.outcome()) return;
 		if (matchesKey(data, "ctrl+s")) return this.done("scope");
 		if (matchesKey(data, "ctrl+d")) return this.done("draft");
+		const backwards = matchesKey(data, "shift+tab") || matchesKey(data, "left");
+		if (backwards || matchesKey(data, "tab") || matchesKey(data, "right")) {
+			const step = backwards ? toolbarControls.length - 1 : 1;
+			state.control = toolbarControls[(toolbarControls.indexOf(state.control) + step) % toolbarControls.length]!;
+			this.#filterOption = undefined;
+			return;
+		}
+		const confirm = matchesSelectorKey(data, "confirm");
+		const activate = confirm || matchesKey(data, "space");
+		if (this.#filterOption !== undefined) {
+			if (activate) return this.#applyFilter(filters[this.#filterOption]!);
+			const step = move(data, 1);
+			this.#filterOption = (this.#filterOption + step + filters.length) % filters.length;
+			return;
+		}
+		if (activate && state.control === "myTickets") return this.done("scope");
+		if (activate && state.control === "status") {
+			this.#filterOption = filters.indexOf(state.filter);
+			return;
+		}
 		const items = this.#filtered();
-		if (matchesSelectorKey(data, "confirm")) {
-			const caseId = items[state.selected]?.caseId;
-			if (caseId) this.done({ caseId });
+		const item = items[state.selected];
+		if (matchesKey(data, "ctrl+o")) {
+			if (item?.caseId) this.done({ caseId: item.caseId });
+			return;
+		}
+		if (confirm) {
+			if (item) this.callbacks.showReplies(item);
 			return;
 		}
 		const delta = move(data, this.#capacity);
 		if (delta) {
-			state.selected = clamp(state.selected + delta, items.length - 1);
-			return;
+			state.control = "search";
+			return this.#select(state.selected + delta, items.length);
 		}
-		const backwards = matchesKey(data, "shift+tab");
-		if (backwards || matchesKey(data, "tab")) {
-			state.filter =
-				filters[(filters.indexOf(state.filter) + (backwards ? filters.length - 1 : 1)) % filters.length]!;
-		} else {
-			const prior = state.input.getValue();
-			state.input.handleInput(data);
-			if (prior === state.input.getValue()) return;
+		const prior = state.input.getValue();
+		state.input.handleInput(data);
+		if (prior !== state.input.getValue()) {
+			state.control = "search";
+			this.#resetSelection();
 		}
-		state.selected = state.offset = 0;
+	}
+
+	#applyFilter(filter: SupportFilter): void {
+		this.#filterOption = undefined;
+		if (filter === this.state.filter) return;
+		this.state.filter = filter;
+		this.#resetSelection();
+	}
+
+	#resetSelection(): void {
+		this.callbacks.closeReplies();
+		this.state.selected = this.state.offset = 0;
+	}
+
+	#select(index: number, count: number): void {
+		const selection = clamp(index, count - 1);
+		if (selection !== this.state.selected) this.callbacks.closeReplies();
+		this.state.selected = selection;
+	}
+
+	#sortBy(field: SupportListSortField): void {
+		const { state } = this;
+		if (state.sort === field) return;
+		const selected = this.#filtered()[state.selected];
+		state.sort = field;
+		state.selected = selected ? Math.max(0, this.#filtered().indexOf(selected)) : 0;
+		state.offset = 0;
 	}
 
 	routeMouse(event: SgrMouseEvent): void {
+		if (event.leftClick) {
+			const { row, col } = event;
+			const menu = this.#filterMenu;
+			if (menu && row >= menu.top && row < menu.bottom && col >= menu.start && col < menu.end) {
+				const filter = filters[row - menu.firstOption];
+				if (filter) this.#applyFilter(filter);
+				return;
+			}
+			const wasOpen = this.#filterOption !== undefined;
+			this.#filterOption = undefined;
+			const toolbar = this.#toolbar;
+			if (toolbar?.row === row) {
+				const cell = toolbar.cells.find(({ start, end }) => col >= start && col < end);
+				if (!cell || !this.outcome()) return;
+				this.state.control = cell.control;
+				if (cell.control === "myTickets") return this.done("scope");
+				if (cell.control === "status" && !wasOpen) this.#filterOption = filters.indexOf(this.state.filter);
+				return;
+			}
+		}
+		const header = this.#sortHeader;
+		if (event.leftClick && header?.row === event.row) {
+			const cell = header.cells.find(({ start, end }) => event.col >= start && event.col < end);
+			if (cell) this.#sortBy(cell.field);
+			return;
+		}
+		const row = this.#visibleCases.get(event.row);
+		if (event.leftClick && row && event.col > 0 && event.col < this.#width - 1) {
+			const items = this.#filtered();
+			if (items[row.index] !== row.item) return;
+			this.#select(row.index, items.length);
+			this.callbacks.showReplies(row.item);
+			return;
+		}
 		if (event.wheel !== null && !event.release)
-			this.state.selected = clamp(this.state.selected + event.wheel, this.#filtered().length - 1);
+			this.#select(this.state.selected + event.wheel, this.#filtered().length);
+	}
+
+	dispose(): void {
+		this.callbacks.closeReplies();
 	}
 
 	invalidate(): void {}
 }
 
 export class SupportDetailComponent implements Component {
+	readonly #replyText: SupportReplyText = new WeakMap();
 	#thread: SupportThread = { comments: [], coverage: "loading" };
 	#analysis?: SupportAnalysis;
 	#job?: SupportCaseAnalysis;
@@ -247,7 +409,13 @@ export class SupportDetailComponent implements Component {
 	async #loadComments(prior?: SupportThread) {
 		this.#commentsReading = true;
 		try {
-			this.#thread = await readSupportThread(this.service, this.detail.case, this.#watch.signal, prior);
+			this.#thread = await readSupportThread(
+				this.service,
+				this.detail.case,
+				this.#watch.signal,
+				prior,
+				this.#replyText,
+			);
 			this.#watch.check();
 			this.redraw();
 			if (!this.#job) await this.#run();
@@ -297,7 +465,7 @@ export class SupportDetailComponent implements Component {
 			this.#tab === 0
 				? supportCaseLines(this.detail)
 				: this.#tab === 1
-					? supportConversationLines(this.detail, this.#thread)
+					? supportConversationLines(this.detail, this.#thread, this.#replyText)
 					: supportAnalysisLines(this.#analysis);
 		const inner = selectorFrameContentWidth(width, true);
 		const content = source.flatMap(line => (line ? wrapTextWithAnsi(line, inner) : [""]));

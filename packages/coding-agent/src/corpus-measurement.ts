@@ -1,20 +1,21 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { isLiveApiCatalogRoute } from "./internal-urls/api-catalog-resolve";
 import { BUILD_INFO } from "./internal-urls/build-info.generated";
-import { parseInternalUrl } from "./internal-urls/parse";
+import { isOfflineMeasurementDocsUrl, parseMeasurementDocsUrl } from "./internal-urls/measurement-docs";
 import { PUBLIC_CITATION_SOURCES } from "./internal-urls/public-citation-destinations.generated";
 
 export function validateCorpusMeasurementRequests(input: unknown): string[] {
 	if (!Array.isArray(input) || !input.length || input.length > 10000 || input.some(uri => typeof uri !== "string"))
 		throw new Error("Corpus measurement requires one to 10000 offline corpus URIs");
 	for (const uri of input) {
-		const parsed = parseInternalUrl(uri);
-		if (
-			parsed.protocol !== "xcsh:" ||
-			!["documentation", "terraform-documentation", "api-spec", "api-catalog"].includes(parsed.rawHost) ||
-			parsed.username ||
-			parsed.password
-		)
+		const parsed = parseMeasurementDocsUrl(uri);
+		const offline =
+			parsed.rawHost === "api-spec" ||
+			(parsed.rawHost === "api-catalog" && !isLiveApiCatalogRoute(parsed)) ||
+			isOfflineMeasurementDocsUrl(parsed, "f5") ||
+			isOfflineMeasurementDocsUrl(parsed, "terraform");
+		if (parsed.protocol !== "xcsh:" || !offline || parsed.username || parsed.password)
 			throw new Error("Corpus measurement requires offline corpus URIs");
 	}
 	return input;
@@ -50,7 +51,7 @@ export async function runCorpusMeasurement(file: string): Promise<string> {
 	const { InternalDocsProtocolHandler } = await import("./internal-urls/xcsh-protocol");
 	const handler = new InternalDocsProtocolHandler();
 	const results = await measureCorpusRequests(JSON.parse(input.toString("utf8")), uri =>
-		handler.resolve(parseInternalUrl(uri)),
+		handler.resolve(parseMeasurementDocsUrl(uri)),
 	);
 	return JSON.stringify({
 		schema_version: 1,

@@ -18,10 +18,12 @@ import { TtsrNotificationComponent } from "../../modes/components/ttsr-notificat
 import { getSymbolTheme, theme } from "../../modes/theme/theme";
 import type { InteractiveModeContext, TodoPhase } from "../../modes/types";
 import { recordRoutingBenchmarkUi } from "../../routing/benchmark-trace";
+import { TENANT_OVERVIEW_TOOL } from "../../routing/tenant-overview-intent";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import { consoleCardLinks } from "../../tools/xcsh-api-console";
+import { takeTenantOverviewPresentation } from "../../tools/xcsh-tenant-overview";
 import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/title-generator";
 import { PreparedToolTranscript } from "../components/prepared-tool-transcript";
 
@@ -458,6 +460,10 @@ export class EventController {
 								(result.details as { requestId?: string } | undefined)?.requestId,
 							)
 						: undefined;
+				if (event.toolName === TENANT_OVERVIEW_TOOL && !event.isError && this.ctx.showTenantOverview) {
+					const overview = takeTenantOverviewPresentation(result.details);
+					if (overview) this.ctx.showTenantOverview(undefined, overview);
+				}
 				component.updateResult(result, isBackgroundRunning, event.toolCallId, consoleLinks);
 				if (isBackgroundRunning) {
 					this.#backgroundToolCallIds.add(event.toolCallId);

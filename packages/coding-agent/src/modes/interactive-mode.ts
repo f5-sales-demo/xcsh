@@ -33,6 +33,7 @@ import {
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
+import { StatuspageClient } from "../services/cloudstatus/statuspage";
 import { namedInventoryQuery } from "../services/console-inventory";
 import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
@@ -47,6 +48,7 @@ import { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
 import type { PlanAction } from "../shared-interactions/conversation-plan";
 import { reviewInteractivePluginInstall } from "../slash-commands/builtin-registry";
+import { openSupportTranscriptTicket } from "../slash-commands/support";
 import { profileMark } from "../startup-profile";
 import { STTController, type SttState } from "../stt";
 import { kPrepareSupportList } from "../tools/xcsh-support";
@@ -55,10 +57,11 @@ import { copyToClipboardWithDelivery } from "../utils/clipboard";
 import type { EventBus } from "../utils/event-bus";
 import type { OpenHttpUrlResult } from "../utils/open";
 import { popTerminalTitle, pushTerminalTitle, setSessionTerminalTitle } from "../utils/title-generator";
-import { ArtifactReader } from "./components/artifact-reader";
+import { type ArtifactConversation, ArtifactReader } from "./components/artifact-reader";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import { backgroundJobsLine } from "./components/background-jobs";
 import type { BashExecutionComponent } from "./components/bash-execution";
+import { statusNoticeDocument } from "./components/cloudstatus-card";
 import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
 import type { GutterBlock } from "./components/gutter-block";
@@ -74,6 +77,7 @@ import {
 import { InventoryCardComponent } from "./components/inventory-card";
 import { PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
+import { RegionalEdgeExplorer } from "./components/regional-edge-explorer";
 import {
 	modelPromptBlock,
 	renderModelSetup,
@@ -270,6 +274,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		applyHyperlinkSetting();
 		this.ui.setClearOnShrink(settings.get("clearOnShrink"));
 		setMermaidRenderCallback(() => this.ui.requestRender());
+		let supportConversation: ReturnType<typeof openSupportTranscriptTicket>;
+		let supportConversationKey: string | undefined;
 		this.chatContainer = new TranscriptViewport(
 			() => this.session.sessionId,
 			() => this.keybindings.getKeys("app.tools.expand").join("/"),
@@ -279,7 +285,55 @@ export class InteractiveMode implements InteractiveModeContext {
 				openLink: url => {
 					this.#artifactReader.open(url);
 				},
+				regionalEdgeSidebar: card => ({
+					visible: () => this.#artifactReader.panelVisible(card.id),
+					renderMap: width => {
+						const panel = this.#artifactReader.activePanel(card.id);
+						return panel instanceof RegionalEdgeExplorer
+							? panel.renderMap(width, Math.max(1, this.ui.terminal.rows - 6))
+							: [];
+					},
+					toggle: () =>
+						this.#artifactReader.togglePanel(
+							card.id,
+							"Regional Edge PoPs",
+							() =>
+								new RegionalEdgeExplorer({
+									report: () => card.report,
+									mapStyle: () => this.settings.get("tui.regionalEdgeMapStyle"),
+									reducedMotion: () => this.settings.get("media.reducedMotion"),
+									showImages: () => this.settings.get("terminal.showImages"),
+									requestRender: () => this.ui.requestRender(),
+								}),
+						),
+					close: () => this.#artifactReader.closePanel(card.id),
+				}),
+				openStatusNotice: ({ id, title }) => {
+					const label = title.replace(/^F5 Distributed Cloud(?::|\s+[–—-])\s*/i, "");
+					this.#artifactReader.openMarkdown(`cloudstatus:${id}`, label, async signal =>
+						statusNoticeDocument(await new StatuspageClient().relatedNotice(id, signal)),
+					);
+				},
 				openResource: target => this.#artifactReader.openResource(target),
+				openSupportTicket: selection => {
+					const key = `${selection.tenant}:${selection.item.caseId}`;
+					if (supportConversationKey === key && supportConversation?.visible()) {
+						supportConversation.focus();
+						return true;
+					}
+					supportConversation?.close();
+					const view = openSupportTranscriptTicket(this, selection, {
+						onClose: () => {
+							if (supportConversation === view) {
+								supportConversation = undefined;
+								supportConversationKey = undefined;
+							}
+						},
+					});
+					supportConversation = view;
+					supportConversationKey = view ? key : undefined;
+					return !!supportConversation;
+				},
 				requestRender: () => this.ui.requestRender(),
 			},
 		);
@@ -310,7 +364,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			openDesktop: (file, reveal, current) =>
 				void this.#commandController.handleArtifactDesktop(file, reveal, current),
 			showImages: () => this.settings.get("terminal.showImages"),
-			focus: reader => this.ui.setFocus(reader ? this.#artifactReader : this.editor),
+			focus: reader => (reader ? this.ui.setFocus(this.#artifactReader) : this.ui.focusOverlayOr(this.editor)),
 			copyOnRelease: !forwardsTerminalCopyShortcut(),
 			copy: copyToClipboardWithDelivery,
 			requestRender: () => this.ui.requestRender(),
@@ -421,6 +475,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#observerRegistry = new SessionObserverRegistry();
 	}
 
+	#stopCloudstatus?: () => void;
+
 	async init(startupContext?: StartupContextGuidance, inputReady?: Promise<void>): Promise<void> {
 		if (this.isInitialized) return;
 
@@ -486,7 +542,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		);
 		this.ui.addInputListener(data => {
 			if (
-				this.ui.hasOverlay() ||
+				(this.ui.hasOverlay() && !this.#artifactReader.focused) ||
 				this.editor.inlineQuestion ||
 				this.editor.isShowingAutocomplete() ||
 				isKeyRelease(data)
@@ -518,10 +574,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				(keys.matches(data, "app.tools.expand") && viewport.toggleFocused()) ||
 				viewport.navigate(
 					data,
-					!this.editor.getText() &&
-						!this.pendingImages.length &&
-						!this.#modelSetupInProgress &&
-						!this.#modelSetupAction(),
+					!this.editor.getText() && !this.pendingImages.length && !this.#modelSetupInProgress,
 				);
 			if (!handled) return;
 			this.ui.requestRender();
@@ -620,6 +673,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		setSessionTerminalTitle(this.sessionManager.getSessionName(), this.sessionManager.getCwd());
 		this.#syncEditorMaxHeight();
 		this.isInitialized = true;
+		if (this.settings.getStorage()) {
+			const { startCloudstatusWatcher } = await import("../slash-commands/cloud-status");
+			this.#stopCloudstatus = startCloudstatusWatcher(this);
+		}
 
 		// Initialize hooks with TUI-based UI context
 		await this.initHooksAndCustomTools();
@@ -696,22 +753,27 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (!action && !this.#modelSetupInProgress) return [];
 		const hint = this.#modelSetupInProgress
 			? "Checking model setup…"
-			: this.#canComposeSupportList()
-				? "Enter on an empty prompt to set up a model"
-				: "Model setup required · Enter to reopen setup · Ctrl+D to quit";
+			: this.editor.getText().trim() && !this.#canComposeSupportList()
+				? "Model setup required · Enter to reopen setup · Ctrl+D to quit"
+				: "Enter to reopen setup · /cloud-status is available";
 		return wrapTextWithAnsi(theme.fg("muted", hint), width);
 	}
 
 	#handleModelSetupInput(data: string): boolean {
 		const enter = matchesKey(data, "enter");
-		if (this.#modelSetupAction() || this.#modelSetupInProgress) {
-			if (
-				!this.#modelSetupInProgress &&
-				!matchesKey(data, "ctrl+d") &&
-				this.#canComposeSupportList() &&
-				(!enter || this.editor.getText().trim())
-			)
-				return enter && isKeyRepeat(data);
+		const action = this.#modelSetupAction();
+		if (action || this.#modelSetupInProgress) {
+			if (!this.#modelSetupInProgress && action !== "discovering" && !matchesKey(data, "ctrl+d")) {
+				const draft = this.editor.getText().trimStart();
+				const startsCommand =
+					matchesKey(data, "/") ||
+					data
+						.replace(/^\x1b\[200~/u, "")
+						.trimStart()
+						.startsWith("/");
+				const slash = draft.startsWith("/") || (!draft && startsCommand);
+				if (slash || (this.#canComposeSupportList() && (!enter || draft))) return enter && isKeyRepeat(data);
+			}
 			this.#requireFreshEnter = true;
 			if (this.editor.isHandlingPaste(data) || isKeyRelease(data) || isKeyRepeat(data)) return true;
 			if (matchesKey(data, "ctrl+d")) this.handleCtrlD();
@@ -1351,7 +1413,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
-	showTenantOverview(selectedSite?: VirtualSiteReference): void {
+	showTenantOverview(selectedSite?: VirtualSiteReference, loaded?: TenantOverview): void {
 		if (!ContextService.initialized || ContextService.instance.getStatus().credentialSource !== "context") {
 			this.showStatus("Choose an F5 XC profile with /context first.");
 			return;
@@ -1370,7 +1432,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const generation = service.getStatus().activationGeneration;
 		const sessionId = this.sessionManager.getSessionId();
 		const controller = new AbortController();
-		const overview = new TenantOverview(execution, controller.signal);
+		const overview = loaded ?? new TenantOverview(execution, controller.signal);
 		const details = new TenantOverviewComponent(overview, () => this.settings.get("terminal.showImages"));
 		const siteAction = (site: VirtualSiteReference, inventory?: PublicIpInventory) => {
 			const label = `Virtual site ${site.namespace}/${site.name}`;
@@ -1405,7 +1467,7 @@ export class InteractiveMode implements InteractiveModeContext {
 						label,
 						label,
 						(signal, publish) =>
-							overview.readSite(site, inventory, signal, {
+							overview.readSite(site, inventory, AbortSignal.any([signal, controller.signal]), {
 								publish,
 								linkReference,
 								generate: (facts, signal) => generateVirtualSiteDescription(this.session, facts, signal),
@@ -1434,6 +1496,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				note: "Loading",
 			},
 			{
+				resourceLinks: false,
 				rowAction: index => {
 					const inventory = publicIpInventory;
 					const site = inventory?.sites[index];
@@ -1483,6 +1546,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	stop(): void {
+		this.#stopCloudstatus?.();
+		this.#stopCloudstatus = undefined;
 		this.#clearTenantOverview?.();
 		this.#artifactReader.reset();
 		this.#inputController.dispose();
@@ -2209,9 +2274,13 @@ export class InteractiveMode implements InteractiveModeContext {
 			keybindings: KeybindingsManager,
 			done: (result: T) => void,
 		) => (Component & { dispose?(): void }) | Promise<Component & { dispose?(): void }>,
-		options?: { overlay?: boolean; fullscreen?: boolean },
+		options?: { overlay?: boolean; fullscreen?: boolean; showInlineSidePane?: () => boolean },
 	): Promise<T> {
 		return this.#extensionUiController.showHookCustom(factory, options);
+	}
+
+	openArtifactConversation(label: string, content: ArtifactConversation, onClose: () => void) {
+		return this.#artifactReader.openConversation(label, content, onClose);
 	}
 
 	showExtensionError(extensionPath: string, error: string): void {

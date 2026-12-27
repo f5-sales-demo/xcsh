@@ -27,8 +27,8 @@ const repo = new TerraformDocumentationRepository(assets, `${output}.cache`);
 await repo.database();
 const results = [];
 for (const item of cases) {
-	const uri = new URL(`xcsh://terraform-documentation/?search=${encodeURIComponent(item.prompt)}`);
-	const content = (await repo.resolve(Object.assign(uri, { rawHost: "terraform-documentation" }) as InternalUrl))
+	const uri = new URL(`xcsh://docs/terraform/?search=${encodeURIComponent(item.prompt)}`);
+	const content = (await repo.resolve(Object.assign(uri, { rawHost: "docs" }) as InternalUrl))
 		.content;
 	const destinations = [...content.matchAll(/^Read: (\S+)/gm)].map(match => {
 		const u = new URL(match[1]!);

@@ -21,7 +21,6 @@ import {
 	getLocale,
 	getLocaleDisplayName,
 	getProjectDir,
-	getXCSHConfigDir,
 	logger,
 	pathIsWithin,
 	postmortem,
@@ -56,6 +55,7 @@ import { type PersonProfileService, personProfileService } from "./person-profil
 import { recordRoutingBenchmark } from "./routing/benchmark-trace";
 import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
 import { isModelFamilyId, type ModelFamilyId } from "./routing/model-families";
+import { supportQuotaClauses } from "./routing/support-quota-clauses";
 import { VERTEX_FAMILY_ID } from "./routing/vertex-family-access";
 import { isRemoteAsk, registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
 import {
@@ -916,18 +916,6 @@ async function createAgentSessionInternal(
 	}
 	const secretsEnabled = obfuscator?.hasSecrets() === true;
 
-	let knowledgeServiceRef: typeof import("./services/xcsh-knowledge").KnowledgeService | null = null;
-	try {
-		const { KnowledgeService } = await import("./services/xcsh-knowledge");
-		knowledgeServiceRef = KnowledgeService;
-		if (!KnowledgeService._hasInstance()) {
-			KnowledgeService.init(getXCSHConfigDir());
-			KnowledgeService.instance.loadCache();
-		}
-	} catch {
-		// KnowledgeService not available — skip.
-	}
-
 	const existingSession = deobfuscateSessionContext(storedSessionContext, obfuscator);
 
 	const existingBranch = logger.time("getSessionBranch", () => sessionManager.getBranch());
@@ -1255,6 +1243,8 @@ async function createAgentSessionInternal(
 			getSessionManager: () => sessionManager,
 			getActiveHumanQuestion: () => session.getActiveHumanQuestion(),
 			getActiveHumanInput: () => session.getActiveHumanInput(),
+			getSupportSynopsisInputBudget: () => session.getSupportSynopsisInputBudget(),
+			requestSupportSynopsis: (input, signal) => session.requestSupportSynopsis(input, signal),
 			resolveSupportModel: async () => {
 				const model = session.model;
 				if (!model) return;
@@ -1856,9 +1846,6 @@ async function createAgentSessionInternal(
 				// ContextService not available or not initialized — leave contextForPrompt undefined.
 			}
 
-			const knowledgeService = knowledgeServiceRef?.instance;
-			const knowledgeTopics = knowledgeService?.getTopicSummary() || undefined;
-
 			let contextSkillDirs: string[] | undefined;
 			let contextIncludeSkills: string[] | undefined;
 			let contextExcludeSkills: string[] | undefined;
@@ -1906,7 +1893,6 @@ async function createAgentSessionInternal(
 				secretsEnabled,
 				context: contextForPrompt,
 				locale: localeForPrompt,
-				knowledgeTopics,
 				contextSkillDirs,
 				contextIncludeSkills,
 				contextExcludeSkills,
@@ -1934,7 +1920,6 @@ async function createAgentSessionInternal(
 				secretsEnabled,
 				context: contextForPrompt,
 				locale: localeForPrompt,
-				knowledgeTopics,
 				contextSkillDirs,
 				contextIncludeSkills,
 				contextExcludeSkills,
@@ -1963,8 +1948,11 @@ async function createAgentSessionInternal(
 			"write",
 			"xcsh_api",
 			"xcsh_context",
+			"xcsh_tenant-overview",
 			"xcsh_quotas",
+			"xcsh_cloudstatus",
 			"xcsh_console",
+			"xcsh_docs",
 			"tls_audit",
 			"waf_signatures",
 			"search_tool_bm25",
@@ -2222,6 +2210,7 @@ async function createAgentSessionInternal(
 					if (review) return review;
 				}
 				if (result.toolName === "xcsh_quotas") {
+					if (supportQuotaClauses(session?.getActiveHumanQuestion() ?? "")) return;
 					const report = quotaReportFromToolResult(result);
 					if (
 						report?.usage.status === 200 &&
@@ -2235,6 +2224,14 @@ async function createAgentSessionInternal(
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				}
 				if (!clientPrepared) return;
+				if (
+					result.toolName === "xcsh_cloudstatus" &&
+					result.details &&
+					typeof result.details === "object" &&
+					"type" in result.details &&
+					result.details.type === "cloudstatus-briefing"
+				)
+					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				if (
 					result.toolName === "xc_configuration_guidance" ||
 					(result.toolName === "xcsh_api" && isLoadBalancerInventoryResult(result.details))

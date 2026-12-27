@@ -74,7 +74,9 @@ scratch=$(mktemp -d)
 trap 'find "$scratch" -mindepth 1 -depth -delete; rmdir "$scratch"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-bun packages/coding-agent/scripts/context-namespace-uat.ts "$scratch" "${terminal_args[@]}"
+bun packages/coding-agent/scripts/context-namespace-uat.ts "$scratch/routing" "${terminal_args[@]}"
+terminal_args[0]=--console-search
+bun packages/coding-agent/scripts/context-namespace-uat.ts "$scratch/search" "${terminal_args[@]}"
 test "$(git rev-parse HEAD)" = "$revision"
 if [[ $expected == --worktree ]]; then
   test "$(snapshot)" = "$before"

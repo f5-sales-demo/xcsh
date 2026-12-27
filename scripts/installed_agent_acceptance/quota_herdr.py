@@ -8,128 +8,33 @@ import json
 import os
 import pathlib
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from copy import deepcopy
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
 from . import quota
 from .common import Json, fail, text_content, write_json
+from .herdr_session import (
+    Pane,
+    activate_fixture,
+    herdr,
+    run_session,
+    source_pane,
+    start_source,
+)
 from .provider import message_events
-from .quota_herdr_session import herdr_binary, run_session
 from .scenarios import RunOptions
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMPACT_COLUMNS = 100
 COMPOUND_SECTIONS = 3
-ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)")
-
-
-def herdr(*args: str) -> str:
-    """Call the Herdr server inherited by this managed pane."""
-    result = subprocess.run(  # noqa: S603 - resolved executable and exact local pane arguments
-        [herdr_binary(), *args], capture_output=True, text=True, timeout=10, check=False
-    )
-    if result.returncode:
-        fail(f"Herdr {' '.join(args[:2])}: {result.stderr.strip()}")
-    return result.stdout
-
-
-class Pane:
-    """Observe stable visible frames and submit logical keys to one pane."""
-
-    def __init__(self, pane: str) -> None:
-        """Bind observations to the returned pane identifier."""
-        self.pane = pane
-        self.screen = ""
-        self.frames: dict[str, str] = {}
-
-    def read(self) -> str:
-        """Read the current viewport, stripping styling for text assertions."""
-        self.screen = ANSI.sub(
-            "",
-            herdr("pane", "read", self.pane, "--source", "visible", "--ansi", "--raw"),
-        )
-        return self.screen
-
-    def wait(
-        self,
-        label: str,
-        predicate: Callable[[str], bool],
-        *,
-        before: str | None = None,
-        timeout: float = 25,
-    ) -> str:
-        """Observe a stable frame newer than the frame before the last input."""
-        deadline = time.monotonic() + timeout
-        previous = None
-        while time.monotonic() < deadline:
-            view = self.read()
-            if view != before and predicate(view):
-                if previous == view:
-                    self.frames[label] = view
-                    return view
-                previous = view
-            time.sleep(0.11)
-        raise TimeoutError(label)
-
-    @staticmethod
-    def visible_text(view: str) -> str:
-        """Keep wrapped labels readable across frame borders."""
-        return " ".join(" ".join(row.strip(" │|") for row in view.splitlines()).split())
-
-    def see(
-        self,
-        label: str,
-        *values: str,
-        absent: tuple[str, ...] = (),
-        before: str | None = None,
-    ) -> str:
-        """Wait for the requested labels and for stale labels to disappear."""
-
-        def matches(view: str) -> bool:
-            text = self.visible_text(view)
-            return all(item in text for item in values) and all(
-                item not in text for item in absent
-            )
-
-        return self.wait(label, matches, before=before)
-
-    def keys(self, *keys: str) -> str:
-        """Send logical keys and return the pre-input viewport."""
-        previous = self.read()
-        for key in keys:
-            herdr("pane", "send-keys", self.pane, key)
-        return previous
-
-    def text(self, value: str) -> None:
-        """Paste text without interpreting shell or terminal control sequences."""
-        herdr("pane", "send-text", self.pane, value)
-
-    def submit(self, value: str) -> str:
-        """Paste and submit one command or prompt."""
-        before = self.read()
-        self.text(value)
-        if value.startswith("/context activate "):
-            command, selector = value.rsplit(" ", 1)
-            self.see(
-                "profile selector in the editor",
-                command,
-                selector.split("@", 1)[0] + "@",
-                before=before,
-            )
-        else:
-            self.see(f"input ready for {value[:24]}", value[:24], before=before)
-        herdr("pane", "send-keys", self.pane, "enter")
-        return before
 
 
 class Fixture(quota.QuotaFixture):
@@ -726,24 +631,7 @@ class Audit:
 
 def in_pane(root: pathlib.Path) -> None:
     """Start one xcsh pane from an actual managed Herdr pane."""
-    if os.environ.get("HERDR_ENV") != "1":
-        fail("Run the driver in a managed Herdr pane")
-    herdr("status", "server", "--json")
-    current = json.loads(herdr("pane", "current", "--current"))["result"]["pane"]
-    created = json.loads(
-        herdr(
-            "tab",
-            "create",
-            "--workspace",
-            current["workspace_id"],
-            "--cwd",
-            str(ROOT),
-            "--label",
-            "Quota source audit",
-            "--focus",
-        )
-    )["result"]
-    pane = Pane(created["root_pane"]["pane_id"])
+    pane, tab = source_pane("Quota source audit")
     tls = root / "tls"
     fixture = Fixture(
         root,
@@ -773,44 +661,10 @@ def in_pane(root: pathlib.Path) -> None:
         config.update(json.loads((root / "appearance.json").read_text()))
         write_json(configuration, config)
         args[args.index("--tools") + 1] = "xcsh_quotas"
-        command = shlex.join(
-            [
-                "env",
-                "-i",
-                *(f"{k}={v}" for k, v in env.items()),
-                "bun",
-                "run",
-                "dev",
-                "--cd",
-                str(project),
-                *args[1:],
-            ]
-        )
-        herdr("pane", "run", pane.pane, command)
-        pane.wait("editor", lambda view: "idle" in pane.visible_text(view), timeout=60)
+        start_source(pane, project, env, args)
         audit = Audit(pane, fixture, profile, project)
         audit.begin()
-        activation = f"/context activate {quota.CONTEXT_A}"
-        try:
-            pane.submit(activation)
-        except TimeoutError:
-            # A paste can race editor startup. submit waits for the text before Enter.
-            pane.keys("ctrl+u")
-            pane.submit(activation)
-        pane.wait(
-            "authenticated profile",
-            lambda _: any(
-                event["endpoint"] == "context-a"
-                and event["status"] == HTTPStatus.OK
-                and event["credentialMatches"]
-                for event in fixture.events.requests
-            ),
-        )
-        pane.see("activated profile in the editor", "127:default")
-        pane.submit("/context status")
-        pane.see("context status", "F5 XC status", "Connected", "Saved profile")
-        pane.keys("esc")
-        pane.see("connected editor", absent=("F5 XC status",))
+        activate_fixture(pane, quota.CONTEXT_A, fixture.events.requests)
         audit.run()
     except Exception as error:
         write_json(
@@ -836,7 +690,7 @@ def in_pane(root: pathlib.Path) -> None:
         )
     finally:
         fixture.close()
-        herdr("tab", "close", created["tab"]["tab_id"])
+        herdr("tab", "close", tab)
 
 
 def main() -> int:
@@ -866,7 +720,14 @@ def main() -> int:
             ("light", "ascii") if columns <= COMPACT_COLUMNS else ("dark", "unicode")
         )
         with tempfile.TemporaryDirectory(prefix="xcsh-quota-herdr-") as temporary:
-            report = run_session(pathlib.Path(temporary), columns, rows, theme, symbols)
+            report = run_session(
+                pathlib.Path(temporary),
+                columns,
+                rows,
+                theme,
+                symbols,
+                "scripts.installed_agent_acceptance.quota_herdr",
+            )
         reports.append(
             {
                 "revision": revision,

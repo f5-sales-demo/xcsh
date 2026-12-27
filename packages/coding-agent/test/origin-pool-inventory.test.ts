@@ -3,7 +3,11 @@ import { InventoryCardComponent } from "../src/modes/components/inventory-card";
 import { initTheme } from "../src/modes/theme/theme";
 import { inventoryQueryForOptions, originPoolRoutes, readConsoleCollection } from "../src/services/console-inventory";
 import { consoleInventoryIntent } from "../src/services/console-inventory-intent";
-import { originPoolIntent, prepareClassifiedOriginPool } from "../src/services/origin-pool-intent";
+import {
+	mayClassifyOriginPools,
+	originPoolIntent,
+	prepareClassifiedOriginPool,
+} from "../src/services/origin-pool-intent";
 import { readOriginPoolInventory, readOriginPoolRelationships } from "../src/services/origin-pool-inventory-read";
 import { XCSHApiClient } from "../src/services/xcsh-api-client";
 import { parseInventoryPath } from "../src/slash-commands/inventory-navigation";
@@ -59,6 +63,11 @@ test("preserves a grounded workspace, flags, and relationship direction in both 
 		"--namespace demo --all-namespaces",
 	])
 		expect(parseInventoryPath(`${base} ${flags}`)).toBeUndefined();
+});
+
+test("leaves an empty-namespace condition to the ordinary API workflow", () => {
+	expect(mayClassifyOriginPools("List origin pools in the empty namespace demo.")).toBeFalse();
+	expect(mayClassifyOriginPools("List origin pools in namespace demo.")).toBeTrue();
 });
 
 test("accepts an unfamiliar read phrasing only when its complete subject grounds the classifier output", () => {
