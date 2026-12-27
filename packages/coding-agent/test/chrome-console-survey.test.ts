@@ -1,0 +1,74 @@
+import { expect, test } from "bun:test";
+import { request } from "node:http";
+import { startConsoleProxy } from "../src/services/chrome-console/proxy";
+import { HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
+
+const upstream = "https://fixture.example.test";
+const prefix = "/managed_tenant/fixture";
+
+test("the survey proxy forwards only scoped GET and HEAD and strips view-only URL state", async () => {
+	const forwarded: string[] = [];
+	let redirect: string | undefined;
+	const controller = new AbortController();
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix,
+		token: "fixture",
+		signal: controller.signal,
+		readOnly: true,
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return redirect
+				? new Response(null, { status: 302, headers: { location: redirect } })
+				: new Response(null, { status: 204 });
+		}) as typeof fetch,
+	});
+	const send = (path: string, method = "GET") =>
+		new Promise<number | undefined>((resolve, reject) => {
+			const origin = new URL(proxy.origin);
+			const req = request(
+				{
+					host: "127.0.0.1",
+					port: origin.port,
+					path,
+					method,
+					headers: {
+						host: origin.host,
+						origin: proxy.origin,
+						cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+						accept: "text/html",
+					},
+				},
+				response => {
+					response.resume();
+					response.on("end", () => resolve(response.statusCode));
+				},
+			);
+			req.on("error", reject);
+			req.end();
+		});
+	try {
+		const list = `${prefix}/web/workspaces/fixture/namespaces/default/items`;
+		const overlay = "(overlay:object-editor;mode=view;name=fixture;namespace=default;objectType=example)";
+		const api = `${prefix}/api/config/namespaces`;
+		for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+			expect(await send(api, method)).toBe(405);
+		}
+		expect(await send(`/managed_tenant/other${HOME}`)).toBe(403);
+		expect(await send(`${prefix}/web/managed_tenant/other`)).toBe(403);
+		expect(await send(list + overlay.replace("mode=view", "mode=edit"))).toBe(403);
+		expect(await send(`${list}/create`)).toBe(403);
+		expect(await send(list + overlay)).toBe(204);
+		expect(await send(api, "HEAD")).toBe(204);
+		expect(forwarded).toEqual([`GET ${upstream}${list}`, `HEAD ${upstream}${api}`]);
+		for (const location of ["https://other.example.test/web/home", `/managed_tenant/other${HOME}`]) {
+			redirect = location;
+			expect(await send(prefix + HOME)).toBe(502);
+		}
+		redirect = list + overlay;
+		expect(await send(prefix + HOME)).toBe(302);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});

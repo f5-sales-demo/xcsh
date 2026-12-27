@@ -23,3 +23,39 @@ The `chrome` command inspects and arranges browser sessions, and `chrome-host` r
 | Automate an unsupported site or a third-party account | No | The integration does not expand authorization. |
 
 Start with a read-only inspection and confirm the selected tab, URL, tenant, and browser profile. A click or submitted form can create an external side effect; the transcript must identify that boundary. Close temporary tabs and verify the intended page state after the task.
+
+
+Run the developer survey on Ubuntu from a bootstrapped xcsh checkout. Use an existing
+authorized saved profile and provide the matching operating or managed tenant slug.
+The survey verifies the selected context before opening Chrome. Managed support
+resolves the tenant through Delegated Access and verifies its immutable identity.
+
+Download the `catalog.json` asset from the Console release pinned in
+`packages/coding-agent/src/internal-urls/console-link-provenance.generated.json`.
+The survey verifies the asset hash before loading a profile. Use a private
+directory outside Git and a separate directory for each access mode.
+
+```sh
+umask 077
+mkdir -m 700 /path/to/private/survey/direct
+bun packages/coding-agent/scripts/survey-console.ts \
+  --profile YOUR_SAVED_PROFILE --tenant YOUR_DEMO_TENANT --mode direct \
+  --catalog /path/to/private/catalog.json \
+  --state-dir /path/to/private/survey/direct
+```
+
+For managed support, use `--mode managed_support`, the saved delegated profile,
+and its intended managed tenant. Rerun the same command to resume its checkpoint.
+Set `--max-routes COUNT` to checkpoint after a batch, or use `--route TEMPLATE`
+to investigate one queued route independently. An optional private `--fixtures`
+JSON file maps a resource kind or exact route template to an approved existing
+object's `name` and `namespace`.
+
+Chrome runs with an isolated profile and DevTools pipe. The survey proxy forwards
+only GET and HEAD in the verified context. If Home lands outside the permitted
+Console paths, the full survey stops there and keeps the later routes pending.
+The private trace records the observed landing, request methods and statuses,
+and structural evidence. Use the public receipt procedure to curate product
+labels, normalize routes, and review findings before publication. Delete the
+private checkpoint and trace after the survey results are accepted or superseded.
+[Console catalog refresh and evidence procedure](https://github.com/f5-sales-demo/console/blob/main/docs/en/deep-links/refresh.md)

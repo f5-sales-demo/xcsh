@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { consolePageLink, consoleRequest, SESSION_COOKIE } from "./routes";
+import { consolePageLink, consoleRequest, SESSION_COOKIE, surveyConsoleRequest } from "./routes";
 
 const MAX_BODY = 1024 * 1024;
 const ttlSeconds = 60 * 60;
@@ -12,6 +12,7 @@ interface ProxyOptions {
 	prefix: string;
 	token: string;
 	signal: AbortSignal;
+	readOnly?: true;
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -64,13 +65,15 @@ async function forward(
 	}
 	const method = req.method ?? "";
 	const safeMethod = method === "GET" || method === "HEAD";
+	if (options.readOnly && !safeMethod) return refuse(res, 405, "Console survey permits only GET and HEAD.");
 	if (
 		(req.headers.origin !== undefined && req.headers.origin !== origin) ||
 		(!safeMethod && req.headers.origin !== origin) ||
 		(req.headers["sec-fetch-site"] !== undefined && !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
 	)
 		return refuse(res, 403, "Console request origin refused.");
-	const request = consoleRequest(
+	const resolveRequest = options.readOnly ? surveyConsoleRequest : consoleRequest;
+	const request = resolveRequest(
 		method,
 		req.url ?? "",
 		options.prefix,
@@ -112,7 +115,7 @@ async function forward(
 		if ([301, 302, 303, 307, 308].includes(upstream.status)) {
 			const location = upstream.headers.get("location");
 			const next = location && URL.canParse(location, url.href) ? new URL(location, url) : undefined;
-			if (!safeMethod || !next || !consolePageLink(next.href, options.upstream, options.prefix)) {
+			if (!safeMethod || !next || !consolePageLink(next.href, options.upstream, options.prefix, options.readOnly)) {
 				return refuse(res, 502, "XC Console redirect outside the active context.");
 			}
 			res.writeHead(upstream.status, {
@@ -135,6 +138,8 @@ async function forward(
 		res.setHeader("Content-Security-Policy", policy?.trim() ? [policy, isolatedPolicy] : isolatedPolicy);
 		res.setHeader("Cache-Control", "no-store");
 		res.setHeader("Content-Type", type);
+		const retryAfter = upstream.headers.get("retry-after");
+		if (options.readOnly && upstream.status === 429 && retryAfter) res.setHeader("Retry-After", retryAfter);
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		res.setHeader("Referrer-Policy", "no-referrer");
 		const etag = upstream.headers.get("etag");
