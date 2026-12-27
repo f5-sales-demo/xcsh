@@ -5,13 +5,41 @@ import unittest
 from contextlib import suppress
 from unittest.mock import Mock
 
+from scripts.installed_agent_acceptance.common import AcceptanceError
 from scripts.installed_agent_acceptance.conversation_cases import CASES
 from scripts.installed_agent_acceptance.conversation_fixture import ConversationFixture
 from scripts.installed_agent_acceptance.conversation_review import check_support_panel
 from scripts.installed_agent_acceptance.conversations import wait_for_input
+from scripts.installed_agent_acceptance.quota_assessment import (
+    uses_prepared_compound_card,
+    verify_prepared_compound_completion,
+)
 
 
 class ConversationReadinessTest(unittest.TestCase):
+    def test_prepared_compound_card_contract_starts_with_v30_1(self):
+        assert not uses_prepared_compound_card("xcsh/30.0.0")
+        assert uses_prepared_compound_card("xcsh/30.1.0")
+        assert uses_prepared_compound_card("xcsh/30.2.0-prototype.example")
+
+    def test_prepared_compound_card_rejects_provider_use_and_missing_completion(self):
+        final = {
+            "preparedAnswerFor": "xcsh_quotas",
+            "stopReason": "stop",
+            "content": [],
+        }
+        verify_prepared_compound_completion(final, 0)
+        for invalid, requests in (
+            (final, 1),
+            ({**final, "preparedAnswerFor": None}, 0),
+        ):
+            try:
+                verify_prepared_compound_completion(invalid, requests)
+            except AcceptanceError:
+                continue
+            else:
+                self.fail("The verifier accepted an invalid prepared quota completion")
+
     def test_context_transition_requires_a_fresh_input_handler_marker(self):
         terminal = Mock()
         terminal.raw = "old viewport\x1b[?2004h"

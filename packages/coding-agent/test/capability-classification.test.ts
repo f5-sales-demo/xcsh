@@ -67,6 +67,7 @@ describe("shared capability classification", () => {
 	test("keeps explicit bundled reference reads out of marketplace capability routing", () => {
 		for (const request of [
 			"Use the read tool on xcsh://terraform-workflow. Report how to check an exact schema field.",
+			"Use the read tool on xcsh://api-tool-reference, then say what API resource a SecureMesh Site v2 creation targets.",
 			"Please use `read` to open 'xcsh://api-tool-reference' and summarize the API guidance.",
 			"Read xcsh://terraform-workflow and summarize it.",
 		]) {

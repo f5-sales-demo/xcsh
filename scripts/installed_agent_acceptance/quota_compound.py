@@ -183,9 +183,14 @@ def compound_turn(
 
 
 def verify_compound_card(
-    terminal: Terminal, result: Json, turn: Json, live_model: str | None
+    terminal: Terminal,
+    result: Json,
+    turn: Json,
+    live_model: str | None,
+    *,
+    prepared: bool = False,
 ) -> None:
-    """Keep compound verdicts in the captured result and show the model's reply."""
+    """Check captured compound evidence and the report for the current turn."""
     expected = turn.get("compoundEvidence")
     if not expected:
         return
@@ -200,7 +205,7 @@ def verify_compound_card(
         for line in evidence.splitlines()
     ):
         fail("compound assessment omitted the captured quota name or description")
-    if turn["allowedCalls"] and not live_model:
+    if turn["allowedCalls"] and not (prepared or live_model):
         terminal.wait(
             lambda: (
                 "Show details" in terminal.screen.text()
@@ -209,3 +214,28 @@ def verify_compound_card(
             ),
             "visible-compound-quota-assessment",
         )
+
+
+def verify_current_compound_report(terminal: Terminal) -> None:
+    """Open the captured report for this turn without selecting a historical card."""
+    terminal.paste_prompt("/quotas --last")
+    terminal.send("\r")
+    terminal.wait(
+        lambda: "to open quota details" in terminal.screen.text(),
+        "current-compound-summary",
+    )
+    terminal.send("\r")
+    terminal.wait(
+        lambda: "Tenant quota details" in terminal.screen.text(),
+        "current-compound-details",
+    )
+    terminal.send("\x1b")
+    terminal.wait(
+        lambda: "to open quota details" in terminal.screen.text(),
+        "current-compound-summary-return",
+    )
+    terminal.send("\x1b")
+    terminal.wait(
+        lambda: "to open quota details" not in terminal.screen.text(),
+        "current-compound-dismissed",
+    )
