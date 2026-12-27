@@ -240,10 +240,46 @@ class Terminal:
         self.bang_obligations: list[tuple[str, str]] = []
 
     def send(self, text: str) -> None:
-        """Observe send for the acceptance fixture."""
+        """Write the entire input sequence and record the requested bytes."""
         self.io.inputs.write(json.dumps({"at": time.monotonic(), "text": text}) + "\n")
         self.io.inputs.flush()
-        os.write(self.io.master, text.encode())
+        pending = memoryview(text.encode())
+        deadline = time.monotonic() + 5
+        while pending:
+            try:
+                written = os.write(self.io.master, pending)
+            except BlockingIOError:
+                if time.monotonic() >= deadline or self.process.poll() is not None:
+                    fail("the fixture could not write its terminal input")
+                self.pump()
+                continue
+            if written == 0:
+                fail("the fixture terminal write made no progress")
+            pending = pending[written:]
+
+    def paste_prompt(self, prompt: str) -> None:
+        """Paste the prompt and wait for its editor echo."""
+        prefix = prompt.strip().splitlines()[0][:24]
+        paste = "\x1b[200~" + prompt + "\x1b[201~"
+
+        def pasted() -> bool:
+            rows = self.screen.text().splitlines()
+            for index in range(len(rows) - 1, -1, -1):
+                row = rows[index].rstrip()
+                if row.startswith("+-") and " < " in row and row.endswith("--+"):
+                    return prefix in "\n".join(rows[index + 1 :])
+            return False
+
+        self.send(paste)
+        try:
+            self.wait(pasted, "conversation-prompt-pasted")
+        except TerminalWaitError:
+            if self.process.poll() is not None:
+                raise
+            # Enter has not been sent, so a startup paste can be retried safely.
+            self.send("\x15")
+            self.send(paste)
+            self.wait(pasted, "conversation-prompt-repasted")
 
     def pump(self, timeout: float = 0.05) -> None:
         """Observe pump for the acceptance fixture."""

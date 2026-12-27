@@ -14,6 +14,8 @@ const documentationTerms = /\b(?:documentation|docs|examples?|syntax|what does \
 const toolOptOut = /\b(?:no tools?|(?:do not|dont|never) (?:use|call|invoke) (?:any |the )?tools?)\b/;
 const mutationClause =
 	/^(?:please )?(?:actually |also )?(?:make|create|add|provision|deploy|delete|remove|update|write|run|apply)\b/;
+const remainingCapacityPresentation =
+	/^(?:please )?(?:include|report|show) (?:the )?remaining (?:capacity|headroom)(?: please)?[.!?]*$/;
 const comparisonTerms =
 	/\b(?:compare|verify|cross.check|reconcile)\b.*\b(?:configured (?:limits?|ceilings?|caps?)|(?:both|two) (?:quota )?endpoints)\b/;
 const quotaTerms =
@@ -230,11 +232,7 @@ function combinedCounterEvidence(question: string, selectedNamespace?: string): 
 	const query = { ...base.query };
 	for (const clause of clauses) {
 		const text = clause.toLowerCase();
-		if (
-			query.count !== undefined &&
-			/^(?:include|show|report) (?:the )?remaining (?:capacity|headroom)[?.!]*$/.test(text)
-		)
-			continue;
+		if (query.count !== undefined && remainingCapacityPresentation.test(quotaText(clause))) continue;
 		const scope = inventoryRequest(clause, selectedNamespace);
 		const verifiesLimits = /^(?:compare|verify|check)\b.*\b(?:configured limits?|both (?:quota )?endpoints)\b/.test(
 			text,
@@ -301,9 +299,10 @@ export function resolveTenantQuotaIntent(
 	const groupedCapacity = clauses.length === 1 ? multiCounterCapacity(question) : undefined;
 	const compound = groupedCapacity ?? combinedCounterEvidence(question.trim(), selectedNamespace);
 	if (compound) return compound;
-	if (clauses.length > 1 && clauses.some(quotaAdmissionSignal)) {
+	const includeCapacity = reads.length > 1 && remainingCapacityPresentation.test(quotaText(reads.at(-1)!));
+	if (includeCapacity || (clauses.length > 1 && clauses.some(quotaAdmissionSignal))) {
 		const requests: TenantQuotaRequest[] = [];
-		for (const clause of reads) {
+		for (const clause of includeCapacity ? reads.slice(0, -1) : reads) {
 			const intent =
 				multiCounterCapacity(clause) ??
 				resolveSingleQuotaIntent(clause, undefined, undefined, selectedNamespace) ??
@@ -317,6 +316,8 @@ export function resolveTenantQuotaIntent(
 				requests.push(intent.query);
 			}
 		}
+		if (includeCapacity && !requests.some(request => request.count !== undefined)) return;
+		if (includeCapacity && requests.length === 1) return { query: requests[0]! };
 		if (requests.length >= 2 && requests.length <= 12) return { query: { requests } };
 	}
 	if (
@@ -514,6 +515,8 @@ export function quotaClassification(
 	)
 		return;
 	const clauses = quotaClauses(question).filter(item => !mutationClause.test(quotaText(item)));
+	const includeCapacity = clauses.length > 1 && remainingCapacityPresentation.test(quotaText(clauses.at(-1)!));
+	if (includeCapacity) clauses.pop();
 	const unavailable = { question, clauses, choices: [] };
 	if (clauses.length > 12) return unavailable;
 	const choices: TenantQuotaRequest[][] = [];
@@ -583,6 +586,8 @@ export function quotaClassification(
 		if (distinct.size === 0 || distinct.size > 8) return unavailable;
 		choices.push([...distinct.values()]);
 	}
+	if (includeCapacity && !choices.some(options => options.every(request => request.count !== undefined)))
+		return unavailable;
 	return { question, clauses, choices };
 }
 

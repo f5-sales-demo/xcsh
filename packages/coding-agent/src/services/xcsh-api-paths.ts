@@ -1,5 +1,5 @@
 export function requestsExplicitXcApi(question: string): boolean {
-	return /\b(?:use|using|with|call|invoke)\s+(?:only\s+)?(?:(?:the|one)\s+)?(?:specified\s+)?(?:tool\s+)?[\x60"']?(?:xcsh_api|xc(?:sh)?\s+api\s+tool)\b/i.test(
+	return /\b(?:use|using|with|call|invoke)\s+(?:(?:only|exactly)\s+)?(?:(?:the|one)\s+)?(?:specified\s+)?(?:tool\s+)?[\x60"']?(?:xcsh_api|xc(?:sh)?\s+api\s+tool)\b/i.test(
 		question,
 	);
 }

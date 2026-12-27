@@ -9,6 +9,7 @@ import time
 import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from .common import (
     API_PATH,
@@ -153,6 +154,9 @@ def seed_general_context(
     timestamp = "2026-01-02T03:04:05.000Z"
     path = sessions / f"2026-01-02T03-04-05-000Z_{session_id}.jsonl"
     profile_id = CONTEXT_IDS["context-a"]
+    hostname = urlsplit(origin).hostname
+    if not hostname:
+        fail("The fixture origin has no hostname")
     entries = [
         {
             "type": "session",
@@ -167,7 +171,7 @@ def seed_general_context(
             "parentId": None,
             "timestamp": timestamp,
             "contextName": profile_id,
-            "tenant": "127",
+            "tenant": hostname.split(".", 1)[0],
             "origin": origin,
             "namespace": "default",
             "contextBinding": {
@@ -448,14 +452,15 @@ def namespace_command(
 ) -> bool:
     """Drive a real explicit or guided namespace command and observe its immediate outcome."""
     terminal.settle()
-    before = len(fixture.events.requests)
-    provider_before = len(fixture.events.provider)
     inventory = "/api/web/namespaces"
     status = fixture.state.auth_status
     expected = [] if fixture.tenant_closed else [(inventory, status)]
     if not fixture.tenant_closed and not cancel and (guided or status != HTTPStatus.OK):
         expected.append((f"{inventory}/{namespace}", status))
-    terminal.send("/namespace" + ("" if guided else " " + namespace) + "\r")
+    terminal.paste_prompt("/namespace" + ("" if guided else " " + namespace))
+    before = len(fixture.events.requests)
+    provider_before = len(fixture.events.provider)
+    terminal.send("\r")
     if guided:
         terminal.wait(
             lambda: "Refresh namespaces" in terminal.screen.text(), "namespace-selector"

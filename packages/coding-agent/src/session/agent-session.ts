@@ -4817,7 +4817,8 @@ export class AgentSession {
 			(!this.isStreaming || !options?.streamingBehavior);
 		const execution = captureNextContextExecution(this.settings);
 
-		const eligibleForLocalRead = identityRequest && !this.#planModeState?.enabled;
+		const eligibleForLocalRead =
+			identityRequest && !this.#planModeState?.enabled && !requestsExplicitXcApi(humanText);
 		const xcContext = classifyXcContext(execution);
 		const contextIntent = eligibleForLocalRead
 			? resolveXcContextIntent(humanText, xcContext, xcContextTenant(execution))
