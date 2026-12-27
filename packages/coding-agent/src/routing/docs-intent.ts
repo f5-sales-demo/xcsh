@@ -1,3 +1,5 @@
+import { cloudstatusIntent } from "./cloudstatus-intent";
+
 export const docsCitationDirective =
 	/^\s*(?:please\s+)?cite (?:the )?(?:(?:pinned|published|official|provider|product|F5)\s+)*(?:sources?|docs?|documentation|references?)[.!?]?\s*$/i;
 
@@ -11,12 +13,14 @@ const live =
 
 export function isDocsQuestion(text: string): boolean {
 	const prose = text.replace(/"[^"]*"|“[^”]*”|\x60[^\x60]*\x60/g, " ");
-	if (!question.test(prose) || (live.test(prose) && !documentation.test(prose))) return false;
+	const explicitDocs = documentation.test(prose);
+	if (!question.test(prose)) return false;
+	if (!explicitDocs && (live.test(prose) || cloudstatusIntent(prose, false)?.operation === "components")) return false;
 	if (/\b(?:the|this|a|local)\s+(?:file|checkout|workspace)\b|\b[\w-]+\.(?:md|txt|ts)\b/i.test(prose)) return false;
-	if (/\b(?:support cases?|support tickets?|inventory)\b/i.test(prose) && !documentation.test(prose)) return false;
+	if (/\b(?:support cases?|support tickets?|inventory)\b/i.test(prose) && !explicitDocs) return false;
 	return (
 		subject.test(prose) &&
-		(documentation.test(prose) ||
+		(explicitDocs ||
 			/^(?:\s*(?:also\s+)?(?:explain|how|what|which|where|when|why|does|is|are|tell me|compare)\b)/i.test(prose))
 	);
 }

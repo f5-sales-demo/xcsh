@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import development from "../bench/capability-routing/development.json";
 import { cloudstatusIntent } from "../src/routing/cloudstatus-intent";
+import { isDocsQuestion } from "../src/routing/docs-intent";
 
 test.each(development.cloudstatus.positive)("routes %s to the typed native operation", (prompt, operation) => {
 	expect(cloudstatusIntent(prompt, false)?.operation).toBe(operation);
@@ -30,4 +31,12 @@ test("ignores a follow-up sentence when resolving the location query", () => {
 	expect(
 		cloudstatusIntent("Where are the F5 Regional Edges around Frankfurt? Give the public evidence without a map."),
 	).toEqual({ operation: "locations", query: "Frankfurt" });
+});
+
+test("keeps live Regional Edge status out of documentation routing", () => {
+	const question = "What is the current status of F5 Regional Edges in Canada?";
+	expect(cloudstatusIntent(question, false)).toEqual({ operation: "components", query: "Canada", provider: "f5" });
+	expect(isDocsQuestion(question)).toBe(false);
+	expect(isDocsQuestion("What is the F5 Regional Edge component status called in the documentation?")).toBe(true);
+	expect(isDocsQuestion("What is an F5 Regional Edge?")).toBe(true);
 });
