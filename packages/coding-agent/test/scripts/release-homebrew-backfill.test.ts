@@ -70,6 +70,9 @@ describe("release Homebrew backfill workflow contract", () => {
 		expect(tagCheckout).toBeGreaterThan(uatStart);
 		expect(controllerCheckout).toBeGreaterThan(tagCheckout);
 		expect(verifierCopy).toBeGreaterThan(controllerCheckout);
+		expect(workflow).toContain("XCSH_UAT_AGENT_VERIFIER: $" + "{{ github.workspace }}/scripts/installed_agent_e2e.py");
+		expect(workflow).toContain("sudo cp -R scripts/installed_agent_acceptance");
+
 		expect(workflow).toContain('RELEASE_ARCH="$RELEASE_ARCH"');
 		expect(workflow).toContain('PATH="$UAT_BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin"');
 		const command = /\/bin\/bash -c '([^']+)' _ "\$UAT_HOME"/.exec(workflow)?.[1];

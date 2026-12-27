@@ -187,6 +187,7 @@ jobs:
           EXPECTED_VERSION: ${{ inputs.tag }}
           RELEASE_ARCH: ${{ matrix.arch }}
           PUBLISHED_TAP_COMMIT: ${{ inputs.published_tap_commit }}
+          XCSH_UAT_AGENT_VERIFIER: ${{ github.workspace }}/scripts/installed_agent_e2e.py
         run: bash .controller/scripts/ci-verify-isolated-homebrew.sh
       - name: Prepare writable Homebrew for a standard account
         if: runner.environment != 'self-hosted'
@@ -202,8 +203,8 @@ jobs:
           sudo cp .controller/scripts/ci-verify-homebrew-cask.sh "$uat_home/ci-verify-homebrew-cask.sh"
           sudo cp .controller/scripts/ci-verify-homebrew-dmg.sh .controller/scripts/verify_macos_app_payload.py "$uat_home/"
           sudo cp .controller/scripts/ci-homebrew-upgrade-fixture.sh "$uat_home/ci-homebrew-upgrade-fixture.sh"
-          sudo cp -R .controller/scripts/installed_agent_acceptance "$uat_home/"
-          sudo cp .controller/scripts/installed_agent_e2e.py .controller/scripts/ci-package-installed-agent-evidence.sh \
+          sudo cp -R scripts/installed_agent_acceptance "$uat_home/"
+          sudo cp scripts/installed_agent_e2e.py .controller/scripts/ci-package-installed-agent-evidence.sh \
             .controller/scripts/installed-agent-evidence-recipient.pem "$uat_home/"
           sudo chown -R "$UAT_USER":staff "$uat_home" "$brew_prefix"
           {

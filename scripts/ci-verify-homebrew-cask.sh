@@ -5,6 +5,8 @@ set -euo pipefail
 : "${RELEASE_ARCH:?RELEASE_ARCH is required}"
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+agent_verifier=${XCSH_UAT_AGENT_VERIFIER:-"$script_dir/installed_agent_e2e.py"}
+test -r "$agent_verifier"
 
 if id -Gn | tr ' ' '\n' | grep -x admin >/dev/null; then
   echo "::error::Homebrew cask UAT must run as a standard non-admin account"
@@ -237,7 +239,7 @@ verify_current_install() {
   if [[ "${XCSH_UAT_CONVERSATIONS:-0}" == 1 ]]; then
     conversation_options+=(--with-conversations)
   fi
-  if ! /usr/bin/python3 "$script_dir/installed_agent_e2e.py" \
+  if ! /usr/bin/python3 "$agent_verifier" \
     --executable "$installed_link" \
     --output "$HOME/xcsh-installed-agent-evidence/$phase" \
     --backend deterministic --artifact-origin published ${conversation_options[@]+"${conversation_options[@]}"}; then
@@ -245,7 +247,7 @@ verify_current_install() {
     return 1
   fi
   if [[ "${XCSH_UAT_MODEL_SETUP:-0}" == 1 ]]; then
-    /usr/bin/python3 "$script_dir/installed_agent_e2e.py" \
+    /usr/bin/python3 "$agent_verifier" \
       --executable "$installed_link" \
       --output "$HOME/xcsh-installed-agent-evidence/$phase-model-setup" \
       --backend deterministic --artifact-origin published \
