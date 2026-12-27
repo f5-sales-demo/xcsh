@@ -1563,6 +1563,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			unmount: () => this.#artifactReader.closePanel(id),
 		};
 		this.chatContainer.addChild(this.#regionalEdgeCanvas);
+		this.chatContainer.follow();
 		this.#artifactReader.togglePanel(id, "Regional Edge Map", () => createRegionalEdgePanel(this, request));
 	}
 
