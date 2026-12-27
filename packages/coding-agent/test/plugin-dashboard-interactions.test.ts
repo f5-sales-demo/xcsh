@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "bun:test";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { registerLocales } from "@f5-sales-demo/pi-utils";
+import { StalePluginUpgradeError } from "../src/extensibility/plugins/marketplace/batch-upgrade";
 import { locales } from "../src/locales/index";
 import { PluginDashboard } from "../src/modes/components/plugins/plugin-dashboard";
 import { buildTabs, filterByTab } from "../src/modes/components/plugins/state-manager";
@@ -838,6 +839,53 @@ describe("PluginDashboard interaction contract", () => {
 		await Bun.sleep(0);
 		expect(text(dashboard)).toContain("Newest");
 		expect(text(dashboard)).not.toContain("Stale");
+	});
+
+	it("keeps stale upgrade recovery visible and waits for a fresh review", async () => {
+		const item = plugin({
+			id: "long-plugin-name@catalog",
+			name: "long-plugin-name",
+			installed: true,
+			enabled: true,
+			scope: "project",
+			version: "1.0.0",
+			hasUpdate: true,
+			updateVersion: "2.0.0",
+		});
+		const upgrade = vi
+			.fn(async () => {
+				Object.assign(item, { version: "2.0.0", hasUpdate: false, updateVersion: undefined });
+			})
+			.mockRejectedValueOnce(new StalePluginUpgradeError(item.id, "project"));
+		const dashboard = create([item], "installed", {
+			upgrade,
+			load: async () => [item],
+			refresh: async () => [item],
+		});
+		dashboard.handleInput("\r");
+		await Bun.sleep(0);
+		for (const columns of [38, 58, 112]) {
+			const screen = text(dashboard, columns);
+			const feedback = screen
+				.split("\n")
+				.map(line => line.replaceAll("│", "").trim())
+				.join(" ");
+			expect(feedback).toContain("Plugin changed. Ctrl+R, then review and retry.");
+			expect(screen).toContain("Actions");
+			expect(screen).toContain("Esc: back");
+		}
+		dashboard.handleInput("\r");
+		await Bun.sleep(0);
+		expect(upgrade).toHaveBeenCalledTimes(1);
+		expect(item.version).toBe("1.0.0");
+
+		dashboard.handleInput("\x12");
+		await Bun.sleep(0);
+		expect(text(dashboard)).toContain("Enter: Upgrade plugin");
+		dashboard.handleInput("\r");
+		await Bun.sleep(0);
+		expect(upgrade).toHaveBeenCalledTimes(2);
+		expect(item.version).toBe("2.0.0");
 	});
 
 	it("keeps a failed upgrade action available for retry and retains the updated target", async () => {

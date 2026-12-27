@@ -31,6 +31,10 @@ export type DocumentationCitationResolver = (
 	readUri: string,
 ) => DocumentationCitationDestination | DocumentationCitationFailure | null;
 
+type CitationProjectionResolver = (
+	uri: string,
+) => Pick<DocumentationCitationDestination, "publicUrl" | "title"> | DocumentationCitationFailure | null;
+
 const DOCUMENTATION_HOSTS = new Set(["docs", "terraform", "api-spec", "api-catalog"]);
 const PROVIDER_PAGES = "https://f5-sales-demo.github.io/terraform-provider-xcsh/";
 
@@ -155,13 +159,33 @@ function publishedUrlForCorpus(value: string, corpus: DocumentationCitationCorpu
 export class SessionCitationRegistry {
 	readonly #mappings = new Map<string, DocumentationCitationDestination | DocumentationCitationFailure>();
 	readonly #versions = new Map<DocumentationCitationCorpus, string>();
+	readonly #communityCitations = new Map<string, string>();
+
+	get hasCommunityCitations(): boolean {
+		return this.#communityCitations.size > 0;
+	}
 
 	constructor(messages: readonly AgentMessage[] = []) {
 		for (const message of messages) this.observe(message);
 	}
 
 	observe(message: AgentMessage): void {
-		if (message.role !== "toolResult" || message.toolName !== "read" || message.isError) return;
+		if (message.role !== "toolResult" || message.isError) return;
+		if (message.toolName === "xcsh_docs") {
+			if (message.details?.source !== "f5") return;
+			const passages: unknown = message.details?.passages;
+			if (!Array.isArray(passages)) return;
+			for (const entry of passages) {
+				const citation: unknown = entry?.citation;
+				if (typeof citation !== "string") continue;
+				const url = parsePublicCitation(citation);
+				if (url?.hostname === "community.f5.com" && /^\/t\/(?:[^/]+\/)?\d+\/?$/.test(url.pathname)) {
+					this.#communityCitations.set(url.href, citation);
+				}
+			}
+			return;
+		}
+		if (message.toolName !== "read") return;
 		const source = message.details?.meta?.source as { type?: unknown; value?: unknown } | undefined;
 		if (source?.type !== "internal" || typeof source.value !== "string") return;
 		const corpus = citationCorpus(source.value);
@@ -276,6 +300,25 @@ export class SessionCitationRegistry {
 		}
 		return fallback;
 	};
+
+	project: CitationProjectionResolver = uri => {
+		if (!/^https:\/\//i.test(uri)) return this.resolve(uri);
+		const url = parsePublicCitation(uri);
+		if (!url?.hash || this.#communityCitations.has(url.href)) return null;
+		url.hash = "";
+		const publicUrl = this.#communityCitations.get(url.href);
+		return publicUrl ? { publicUrl, title: "" } : null;
+	};
+}
+
+function parsePublicCitation(value: string): URL | null {
+	if (!/^https:\/\//i.test(value)) return null;
+	try {
+		const url = new URL(value);
+		return url.protocol === "https:" && !url.username && !url.password ? url : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Exact method/path/operationId matching prevents a similarly named API operation from becoming a citation. */
@@ -301,12 +344,13 @@ export function citationLine(
 		: `Cite: unavailable (${result.reason}; no verified public destination)`;
 }
 
-const DOC_URI = /xcsh:\/\/(?:docs|terraform|api-spec|api-catalog)(?![A-Za-z0-9.-])(?:[/?#][^\s<>)\]}`]*)?/gi;
+const CITATION_URI =
+	/xcsh:\/\/(?:docs|terraform|api-spec|api-catalog)(?![A-Za-z0-9.-])(?:[/?#][^\s<>)\]}`]*)?|https:\/\/[^\s<>)\]}\x60"'#]+#[^\s<>)\]}\x60"']*/gi;
 
 /** Project assistant prose only. Tool inputs, tool results, fenced code, and inline protocol examples stay exact. */
 export function normalizeAssistantDocumentationCitations(
 	text: string,
-	resolve: DocumentationCitationResolver = publicCitationForInternalUri,
+	resolve: CitationProjectionResolver = publicCitationForInternalUri,
 ): string {
 	let fenced = false;
 	return text
@@ -321,7 +365,7 @@ export function normalizeAssistantDocumentationCitations(
 				.split(/(`+[^`]*`+)/g)
 				.map((segment, index) => {
 					if (index % 2 === 1) return segment;
-					return segment.replace(DOC_URI, raw => {
+					return segment.replace(CITATION_URI, raw => {
 						const trailing = /[.,;:!?]+$/.exec(raw)?.[0] ?? "";
 						const uri = trailing ? raw.slice(0, -trailing.length) : raw;
 						const mapped = resolve(uri);
@@ -338,28 +382,31 @@ export function normalizeAssistantDocumentationCitations(
 export class DocumentationCitationStream {
 	#raw = "";
 	#visible = "";
-	static readonly #prefix = "xcsh://";
-	constructor(private readonly resolve: DocumentationCitationResolver = publicCitationForInternalUri) {}
+	constructor(
+		private readonly resolve: CitationProjectionResolver = publicCitationForInternalUri,
+		private readonly projectPublicLinks = false,
+	) {}
 
 	#pendingUrlStart(): number | null {
 		const lowerRaw = this.#raw.toLowerCase();
-		const full = lowerRaw.lastIndexOf(DocumentationCitationStream.#prefix);
-		if (full >= 0) {
-			const tail = this.#raw.slice(full);
-			if (!/[\s<>)\]}`"']/.test(tail)) {
-				const hostAndPath = tail.slice(DocumentationCitationStream.#prefix.length);
-				const host = hostAndPath.split("/", 1)[0]!.toLowerCase();
-				if (DOCUMENTATION_HOSTS.has(host) || [...DOCUMENTATION_HOSTS].some(value => value.startsWith(host)))
-					return full;
+		const prefixes = this.projectPublicLinks ? ["xcsh://", "https://"] : ["xcsh://"];
+		for (const prefix of prefixes) {
+			const full = lowerRaw.lastIndexOf(prefix);
+			if (full >= 0) {
+				const tail = this.#raw.slice(full);
+				if (!/[\s<>)\]}\x60"']/.test(tail)) {
+					const host = tail.slice(prefix.length).split("/", 1)[0]!.toLowerCase();
+					if (prefix === "https://" || [...DOCUMENTATION_HOSTS].some(value => value.startsWith(host))) return full;
+				}
 			}
-		}
-		for (let length = 1; length < DocumentationCitationStream.#prefix.length; length++) {
-			const start = this.#raw.length - length;
-			if (
-				lowerRaw.endsWith(DocumentationCitationStream.#prefix.slice(0, length)) &&
-				(start === 0 || /[^A-Za-z0-9]/.test(this.#raw[start - 1]!))
-			)
-				return start;
+			for (let length = 1; length < prefix.length; length++) {
+				const start = this.#raw.length - length;
+				if (
+					lowerRaw.endsWith(prefix.slice(0, length)) &&
+					(start === 0 || /[^A-Za-z0-9]/.test(this.#raw[start - 1]!))
+				)
+					return start;
+			}
 		}
 		return null;
 	}
@@ -392,7 +439,7 @@ export class DocumentationCitationStream {
 /** This projection is repeatable, so saved evidence can remain byte-for-byte unchanged. */
 export function projectAssistantDocumentationCitations(
 	message: AssistantMessage,
-	resolve: DocumentationCitationResolver = publicCitationForInternalUri,
+	resolve: CitationProjectionResolver = publicCitationForInternalUri,
 ): AssistantMessage {
 	let changed = false;
 	const content = message.content.map(block => {
@@ -417,6 +464,6 @@ export function projectDocumentationTranscript(messages: readonly AgentMessage[]
 	const registry = new SessionCitationRegistry();
 	return messages.map(message => {
 		registry.observe(message);
-		return message.role === "assistant" ? projectAssistantDocumentationCitations(message, registry.resolve) : message;
+		return message.role === "assistant" ? projectAssistantDocumentationCitations(message, registry.project) : message;
 	});
 }

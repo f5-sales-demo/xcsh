@@ -24,7 +24,7 @@
     "notebook": "Open the Jupyter notebook.",
     "read": "Read the file I just named.",
     "display_media": "Show the image from this file.",
-    "render_map": "Render a map of these coordinates.",
+    "xcsh_map": "Render a map of these coordinates.",
     "inspect_image": "Describe the screenshot.",
     "browser": "Open the website in the browser.",
     "checkpoint": "Save a checkpoint of the current workspace.",
@@ -99,7 +99,7 @@
     "notebook": "Read the first cell in the notebook.",
     "read": "What are the contents of the file fixture.txt?",
     "display_media": "Can you display this picture?",
-    "render_map": "Plot these coordinates on a map.",
+    "xcsh_map": "Plot these coordinates on a map.",
     "inspect_image": "Can you tell me what the screenshot depicts?",
     "browser": "Which page is open in this browser window?",
     "checkpoint": "Can you save a snapshot of the workspace?",
@@ -181,10 +181,6 @@
         "locations"
       ],
       [
-        "Plot F5 Regional Edges across Europe.",
-        "map"
-      ],
-      [
         "Show Germany Regional Edges without a map.",
         "locations"
       ],
@@ -208,6 +204,7 @@
     "negative": [
       "Show my tenant Customer Edge health.",
       "Draw a map of the European Union.",
+      "Plot F5 Regional Edges across Europe.",
       "Compare outages across F5 and Azure.",
       "Are there any Azure service incidents today?",
       "Do not check F5 cloud status.",

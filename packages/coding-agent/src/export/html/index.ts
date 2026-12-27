@@ -119,7 +119,7 @@ function projectMediaEntries(entries: SessionEntry[]): SessionEntry[] {
 	return entries.map(entry => {
 		if (entry.type === "message") registry.observe(entry.message);
 		if (entry.type === "message" && entry.message.role === "assistant") {
-			return { ...entry, message: projectAssistantDocumentationCitations(entry.message, registry.resolve) };
+			return { ...entry, message: projectAssistantDocumentationCitations(entry.message, registry.project) };
 		}
 		if (entry.type !== "message" || entry.message.role !== "media") return entry;
 		return {

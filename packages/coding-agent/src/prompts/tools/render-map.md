@@ -1,4 +1,5 @@
-Generate one deterministic static map from normalized, current-request location evidence.
+Generate one deterministic static map from normalized, current-request location evidence. Prefer
+`xcsh_map` with operation `plot` for new map requests when that tool is available.
 
 Every plotted longitude/latitude pair must include at least one consulted source URL, source name,
 observation time, and coordinate-supporting claim. Keep unresolved locations in the input so they

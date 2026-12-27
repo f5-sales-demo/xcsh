@@ -256,6 +256,11 @@ export class StatuspageClient {
 		return briefingFromSummary(body, this.url(feed), (this.options.now ?? Date.now)(), f5);
 	}
 
+	async regionalEdgeGroups(signal?: AbortSignal): Promise<StatusGroup[]> {
+		const body = await this.#read(this.url("components.json"), signal);
+		return groupComponents(requiredList(object(body), "components"), true).filter(group => group.regional);
+	}
+
 	async uptime(groups: readonly StatusGroup[], signal?: AbortSignal) {
 		if (!isF5Statuspage(this)) return {};
 		// The site derives group availability from its showcased children.

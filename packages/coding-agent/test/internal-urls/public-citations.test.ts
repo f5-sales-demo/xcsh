@@ -253,3 +253,92 @@ test("all curated retired destinations fail closed in current citations", async 
 		});
 	}
 });
+
+test("projects a follow-up citation to its verified page and preserves exact retrieved sections", () => {
+	const page = "https://community.f5.com/t/71043";
+	const section = `${page}#verified-section`;
+	const other = "https://community.f5.com/t/71044#overview";
+	const evidence: Extract<AgentMessage, { role: "toolResult" }> = {
+		role: "toolResult",
+		toolCallId: "fixture-docs",
+		timestamp: 0,
+		toolName: "xcsh_docs",
+		isError: false,
+		details: { source: "f5", status: "pinned", passages: [{ citation: page }, { citation: section }] },
+		content: [],
+	};
+	const followup = {
+		role: "assistant",
+		content: [
+			{
+				type: "text",
+				text: `[CSD](${page}#overview). ${section} ${other} \x60${page}#literal\x60`,
+				citations: [{ type: "web_search_result_location", url: `${page}#overview`, title: "CSD" }],
+			},
+		],
+	} as AssistantMessage;
+	const projected = projectDocumentationTranscript([evidence, followup])[1];
+	expect(projected?.role).toBe("assistant");
+	if (projected?.role !== "assistant") throw new Error("Expected projected assistant reply");
+	const block = projected.content[0];
+	expect(block?.type).toBe("text");
+	if (block?.type !== "text") throw new Error("Expected text with citations");
+	expect(block.text).toBe(`[CSD](${page}). ${section} ${other} \x60${page}#literal\x60`);
+	expect(block.citations?.[0]?.url).toBe(page);
+	expect(JSON.stringify(followup)).toContain(`${page}#overview`);
+});
+
+test("holds public citation chunks until their projection is safe to render", () => {
+	const page = "https://community.f5.com/t/71043";
+	const result: Extract<AgentMessage, { role: "toolResult" }> = {
+		role: "toolResult",
+		toolCallId: "fixture-docs",
+		timestamp: 0,
+		toolName: "xcsh_docs",
+		isError: false,
+		details: { source: "f5", status: "pinned", passages: [{ citation: page }] },
+		content: [],
+	};
+	const registry = new SessionCitationRegistry([result]);
+	const stream = new DocumentationCitationStream(registry.project, registry.hasCommunityCitations);
+	expect(stream.push("See htt") + stream.push("ps://community.f5.com/t/71043") + stream.push("#over")).toBe("See ");
+	expect(stream.push("view. The published article.") + stream.complete()).toBe(`${page}. The published article.`);
+	const failedRegistry = new SessionCitationRegistry([{ ...result, isError: true }]);
+	expect(normalizeAssistantDocumentationCitations(`${page}#overview`, failedRegistry.project)).toBe(
+		`${page}#overview`,
+	);
+});
+
+test("preserves valid Terraform property anchors when retrieval cites the page", () => {
+	const page = "https://f5-sales-demo.github.io/terraform-provider-xcsh/resources/origin_pool/properties/";
+	const registry = new SessionCitationRegistry([
+		{
+			role: "toolResult",
+			toolCallId: "terraform-port",
+			timestamp: 0,
+			toolName: "xcsh_docs",
+			isError: false,
+			details: { source: "terraform", status: "pinned", passages: [{ citation: page }] },
+			content: [],
+		},
+	]);
+	const answer = `See the [port property](${page}#port-property) and its [schema](${page}#schema-port).`;
+	expect(normalizeAssistantDocumentationCitations(answer, registry.project)).toBe(answer);
+});
+
+test("preserves F5 product guide section links when evidence cites the page", () => {
+	const page = "https://docs.cloud.f5.com/docs-v2/client-side-defense/how-tos/configure-csd";
+	const registry = new SessionCitationRegistry([
+		{
+			role: "toolResult",
+			toolCallId: "product-guide",
+			timestamp: 0,
+			toolName: "xcsh_docs",
+			isError: false,
+			details: { source: "f5", status: "pinned", passages: [{ citation: page }] },
+			content: [],
+		},
+	]);
+	const answer = `[Configure CSD alerts](${page}#configure-csd-alerts)`;
+	expect(normalizeAssistantDocumentationCitations(answer, registry.project)).toBe(answer);
+});

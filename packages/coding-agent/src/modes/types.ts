@@ -10,6 +10,7 @@ import type {
 	ExtensionWidgetOptions,
 } from "../extensibility/extensions";
 import type { CompactOptions } from "../extensibility/extensions/types";
+import type { RegionalEdgeMapRequest } from "../map/regional-edge-data";
 import type { TenantOverview, VirtualSiteReference } from "../services/tenant-overview";
 import type { TenantContextSelection } from "../services/tenant-session";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
@@ -140,6 +141,8 @@ export interface InteractiveModeContext {
 	requestShutdown(): void;
 	shutdown(exit?: { submittedDraft?: import("./components/image-draft").ImageDraftSnapshot }): Promise<void>;
 	checkShutdownRequested(): Promise<void>;
+
+	openRegionalEdgeMap(request: RegionalEdgeMapRequest): void;
 
 	// Extension UI integration
 	setToolUIContext(uiContext: ExtensionUIContext, hasUI: boolean): void;

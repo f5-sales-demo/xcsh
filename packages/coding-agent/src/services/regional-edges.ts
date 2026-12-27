@@ -1,7 +1,7 @@
-import type { ContextExecutionSnapshot } from "../context-execution";
-import { XCSHApiClient } from "../xcsh-api-client";
-import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME } from "../xcsh-env";
-import { object, type StatusGroup, text } from "./statuspage";
+import type { ContextExecutionSnapshot } from "./context-execution";
+import { object, type StatusGroup, text } from "./statuspage/statuspage";
+import { XCSHApiClient } from "./xcsh-api-client";
+import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME } from "./xcsh-env";
 
 export interface RegionalEdge {
 	name: string;
@@ -64,6 +64,24 @@ export function regionalEdgeLocation(name: string): {
 	};
 }
 
+function reviewedAlias(name: string): string | undefined {
+	const normalized = name.normalize("NFC").toLowerCase();
+	return aliases.get(normalized === "montréal, canada" ? "montreal, canada" : normalized);
+}
+
+export function regionalEdgePublicQuery(query: string): string {
+	const normalized = query.toLowerCase();
+	for (const [name, code] of aliases) if (code === normalized) return name;
+	return query;
+}
+
+export function regionalEdgeCodes(name: string): string[] {
+	const normalized = name.normalize("NFC").toLowerCase();
+	const code = edgeCode.exec(normalized)?.[1];
+	const alias = reviewedAlias(name);
+	return [...new Set([code, alias].filter((value): value is string => value !== undefined))];
+}
+
 function coordinate(raw: unknown, limit: number): number | undefined {
 	return typeof raw === "number" && Number.isFinite(raw) && Math.abs(raw) <= limit ? raw : undefined;
 }
@@ -104,9 +122,8 @@ export function joinRegionalEdges(
 		.filter(group => group.regional)
 		.flatMap(group => group.members)
 		.flatMap(component => {
-			const name = component.name.toLowerCase();
-			const code = edgeCode.exec(name)?.[1];
-			const alias = aliases.get(name);
+			const code = edgeCode.exec(component.name.toLowerCase())?.[1];
+			const alias = reviewedAlias(component.name);
 			const matches = sites.filter(site =>
 				alias
 					? site.name === alias

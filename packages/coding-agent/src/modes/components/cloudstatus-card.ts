@@ -1,17 +1,17 @@
 import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import type { CloudstatusReport } from "../../services/cloudstatus/briefing";
-import { type RegionalEdge, regionalEdgeLocation } from "../../services/cloudstatus/regional-edges";
+import { type RegionalEdge, regionalEdgeLocation } from "../../services/regional-edges";
 import {
 	F5_STATUSPAGE,
 	type StatusComponent,
 	type StatusGroup,
 	type StatusNotice,
 	StatuspageClient,
-} from "../../services/cloudstatus/statuspage";
-import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/cloudstatus/uptime";
+} from "../../services/statuspage/statuspage";
+import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/statuspage/uptime";
 import { safeRecoveryUrl, verifiedWebHyperlink } from "../../tui/hyperlink";
 import { theme } from "../theme/theme";
-import { RegionalEdgeMapImage, type RegionalEdgeMapStyle, renderRegionalEdgeMap } from "./regional-edge-map";
+import { statusColor, statusGlyph } from "./service-status-symbols";
 import { safeToolText } from "./tool-evidence";
 import type { TranscriptTooltip } from "./transcript-tooltip";
 
@@ -30,7 +30,7 @@ export interface TranscriptRowDisclosure {
 
 export interface RegionalEdgeSidebar {
 	visible(): boolean;
-	renderMap(width: number): string[];
+	openMap?(componentIds: readonly string[]): void;
 	toggle(): void;
 	close(): void;
 }
@@ -82,20 +82,6 @@ export function statusNoticeDocument(notice: StatusNotice): string {
 			? ["## Affected components", notice.affected.map(name => `- ${literal(name)}`).join("\n")]
 			: []),
 	].join("\n\n");
-}
-
-export function statusColor(status: string): "success" | "warning" | "error" | "muted" {
-	if (status === "operational" || status === "none") return "success";
-	if (/major|critical/.test(status)) return "error";
-	return status === "unknown" || !status ? "muted" : "warning";
-}
-
-export function statusGlyph(status: string): string {
-	if (status === "operational" || status === "none") return theme.getSymbolPreset() === "ascii" ? "[+]" : "[✓]";
-	if (/major|critical/.test(status)) return theme.status.error;
-	if (/maintenance/.test(status)) return theme.status.pending;
-	if (status === "unknown" || !status) return "?";
-	return theme.status.warning;
 }
 
 const descriptiveTerms = new Set([
@@ -170,7 +156,6 @@ export class CloudstatusCardComponent implements Component {
 	#uptime?: UptimeTimelines;
 	#fetching?: AbortController;
 	#uptimeError = false;
-	readonly #regionalMap: RegionalEdgeMapImage;
 	#regionalEdgeSidebar?: RegionalEdgeSidebar;
 
 	constructor(
@@ -179,11 +164,7 @@ export class CloudstatusCardComponent implements Component {
 		private readonly refresh: () => void,
 		private readonly loadUptime: StatuspageClient["uptime"] = (groups, signal) =>
 			new StatuspageClient().uptime(groups, signal),
-		private readonly mapStyle: () => RegionalEdgeMapStyle = () => "auto",
-		showImages: () => boolean = () => false,
-	) {
-		this.#regionalMap = new RegionalEdgeMapImage(refresh, showImages);
-	}
+	) {}
 
 	setRegionalEdgeSidebar(sidebar: RegionalEdgeSidebar): void {
 		this.#regionalEdgeSidebar = sidebar;
@@ -223,7 +204,6 @@ export class CloudstatusCardComponent implements Component {
 	unmount(): void {
 		this.#fetching?.abort();
 		this.#fetching = undefined;
-		this.#regionalMap.dispose();
 		this.#regionalEdgeSidebar?.close();
 	}
 
@@ -596,6 +576,17 @@ export class CloudstatusCardComponent implements Component {
 						if (regions.length) {
 							const metros = regions.flatMap(region => region.members);
 							const sidebar = this.#regionalEdgeSidebar;
+							const openMap = f5 && metros.length ? sidebar?.openMap : undefined;
+							const drawOpenMap = () => {
+								if (!openMap) return;
+								const control = row("Open map", 2, {});
+								lines[control.row] = theme.underline(lines[control.row]!);
+								disclosures.push({
+									id: this.#key("pops:map"),
+									...control,
+									activate: () => openMap(metros.map(component => component.id)),
+								});
+							};
 							if (sidebar) {
 								const open = sidebar.visible();
 								const arrow = open ? theme.nav.collapse : theme.nav.expand;
@@ -606,27 +597,13 @@ export class CloudstatusCardComponent implements Component {
 									open,
 								};
 								disclosures.push(control);
-								if (open) {
-									const pad = indent(1);
-									for (const line of sidebar.renderMap(width - pad.length)) lines.push(pad + line);
-									control.detailEnd = lines.length - 1;
-								}
+								drawOpenMap();
 							} else
 								fold(
 									"pops",
 									groupLabel("PoPs", metros),
 									1,
 									() => {
-										if (enrichment) {
-											const mapped = metros.flatMap(metro => enrichment.matched[metro.id] ?? []);
-											for (const line of renderRegionalEdgeMap(
-												mapped,
-												width - indent(2).length,
-												this.mapStyle(),
-												this.#regionalMap,
-											))
-												lines.push(indent(2) + line);
-										}
 										for (const region of regions.toSorted((a, b) => placeOrder.compare(a.name, b.name))) {
 											row(
 												groupLabel(region.name.replace(/\s+PoPs$/i, ""), region.members),

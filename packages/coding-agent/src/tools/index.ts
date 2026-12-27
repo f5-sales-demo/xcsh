@@ -66,6 +66,7 @@ import { XcshConsoleTool } from "./xcsh-console";
 import { XcshContextTool } from "./xcsh-context";
 import { XcshDocsTool } from "./xcsh-docs";
 import { XcshIamTool } from "./xcsh-iam";
+import { XcshMapTool } from "./xcsh-map";
 import { XcshSupportTool } from "./xcsh-support";
 import { XcshTenantOverviewTool } from "./xcsh-tenant-overview";
 import { XcshTenantQuotasTool } from "./xcsh-tenant-quotas";
@@ -320,6 +321,7 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	xcsh_support: s => new XcshSupportTool(s),
 	domain_challenge_pending: s => new DomainChallengePendingTool(s),
 	xcsh_cloudstatus: s => new XcshCloudstatusTool(s),
+	xcsh_map: s => new XcshMapTool(s),
 	[TENANT_OVERVIEW_TOOL]: s => new XcshTenantOverviewTool(s),
 	xcsh_quotas: s => new XcshTenantQuotasTool(s),
 	xc_configuration_guidance: s => new XcConfigurationGuidanceTool(s),

@@ -2065,6 +2065,18 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "map",
+		description: "Explore Regional Edges or plot coordinates",
+		inlineHint: "regional-edges [QUERY] | plot <JSON>",
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
+			runtime.ctx.editor.setText("");
+			const { handleMap } = await import("./map");
+			await handleMap(command.args, runtime.ctx);
+		},
+	},
+	{
 		name: "cloud-status",
 		description: "Read public service status, incidents, maintenance, and uptime",
 		inlineHint: "status | briefing | components | incidents | maintenance | search | history | uptime | watch",

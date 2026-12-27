@@ -1,7 +1,7 @@
 import { getCellDimensions, Image, TERMINAL } from "@f5-sales-demo/pi-tui";
-import type { SettingValue } from "../../config/settings-schema";
-import type { RegionalEdge } from "../../services/cloudstatus/regional-edges";
-import { type Theme, theme } from "../theme/theme";
+import type { SettingValue } from "../config/settings-schema";
+import { type Theme, theme } from "../modes/theme/theme";
+import type { RegionalEdge } from "../services/regional-edges";
 import {
 	type BoundaryFrame,
 	lakeOutflowLayer,

@@ -246,6 +246,13 @@ export function formatDocs(result: DocsResult): string {
 		for (const choice of result.choices ?? []) lines.push(`- ${choice.label} · \`${choice.readUri}\``);
 	}
 	for (const gap of result.gaps) lines.push("", `Evidence gap: ${gap}`);
+	if (result.source === "terraform" && result.status === "ambiguous") {
+		lines.push(
+			"",
+			"Clarification needed: Which Terraform resource or data source and field should I look up?",
+			"The listed choices are search candidates. Give a field citation after retrieving the matching passage.",
+		);
+	}
 	for (const passage of result.passages) {
 		lines.push("", `## ${passage.title}`, `Cite: ${passage.citation}`, `Read: ${passage.readUri}`, "", passage.text);
 	}

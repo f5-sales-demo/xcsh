@@ -2,7 +2,13 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir, logger } from "@f5-sales-demo/pi-utils";
-import { currentFeeds, historyFeeds, type NoticeKind, type StatusNotice, StatuspageClient } from "./statuspage";
+import {
+	currentFeeds,
+	historyFeeds,
+	type NoticeKind,
+	type StatusNotice,
+	StatuspageClient,
+} from "../statuspage/statuspage";
 
 const intervalMs = 5 * 60_000;
 const historyLimit = 50;

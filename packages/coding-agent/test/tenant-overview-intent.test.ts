@@ -4,6 +4,7 @@ import {
 	resolveTenantOverviewIntent,
 	TENANT_OVERVIEW_TOOL,
 } from "../src/routing/tenant-overview-intent";
+import type { TenantOverviewQuery } from "../src/services/tenant-overview";
 import { tenantOverviewFieldIds } from "../src/services/tenant-overview-fields";
 
 const cases: readonly (readonly [string, readonly string[] | "overview" | undefined])[] = [
@@ -104,11 +105,33 @@ describe("tenant overview scored questions", () => {
 	});
 
 	test("admits a bounded paraphrase and rejects named foreign scope", () => {
-		expect(resolveTenantOverviewIntent("For Tenant Overview, where do event records persist?")).toEqual({
-			interpret: "For Tenant Overview where do event records persist?",
+		expect(
+			resolveTenantOverviewIntent("For Tenant Overview, how long can a signed-in session remain inactive?"),
+		).toEqual({
+			interpret: "For Tenant Overview how long can a signed-in session remain inactive?",
 			remainder: [],
 		});
 		expect(resolveTenantOverviewIntent("Show the IPv4 VIP for tenant other-tenant")).toHaveProperty("clarification");
+	});
+
+	test("selects only persistent log storage for scoped event-record residency questions", () => {
+		const query: TenantOverviewQuery = { mode: "fields", fields: ["logStorageRegion"] };
+		expect(resolveTenantOverviewIntent("For Tenant Overview, where do event records persist?")).toEqual({
+			query,
+			remainder: [],
+		});
+		expect(resolveTenantOverviewIntent("In which geography do event records persist?", undefined, true)).toEqual({
+			query,
+			remainder: [],
+		});
+	});
+
+	test("keeps event-record residency scoped to the active Tenant Overview", () => {
+		expect(resolveTenantOverviewIntent("Where do event records persist?")).toBeUndefined();
+		expect(resolveTenantOverviewIntent("Where do load balancer event records persist?")).toBeUndefined();
+		expect(
+			resolveTenantOverviewIntent("For Tenant Overview, where do event records persist for tenant other-tenant?"),
+		).toHaveProperty("clarification");
 	});
 
 	test("validates utility output without accepting scope, invented fields, or extra keys", () => {
