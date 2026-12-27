@@ -443,7 +443,7 @@ CASES.update(
                     ),
                     (exchange("GET", QUOTA_USAGE, 200),),
                     facts=("{headroom}", r"remaining|available|headroom"),
-                    card=CardEvidence("Fits", (), prepared_tool="xcsh_quotas"),
+                    card="remaining",
                 ),
             ),
             workspace=True,

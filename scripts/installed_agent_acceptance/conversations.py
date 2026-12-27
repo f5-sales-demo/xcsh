@@ -602,7 +602,7 @@ class ConversationRun:
             except AcceptanceError as error:
                 raise ToolOutcomeMismatchError from error
         self.check = "answer-content"
-        check_answer(self.fixture, turn, messages, self.provider_diagnostic)
+        check_answer(self.fixture, turn, messages[-1], self.provider_diagnostic)
         self.check = "service-requests"
         check_exchanges(
             turn,
