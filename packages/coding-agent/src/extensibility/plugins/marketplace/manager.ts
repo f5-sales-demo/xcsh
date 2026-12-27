@@ -12,6 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { isEnoent, logger } from "@f5-sales-demo/pi-utils";
+import { withFileLock } from "../../../config/file-lock";
 
 import {
 	BUILTIN_MARKETPLACE_NAME,
@@ -169,10 +170,21 @@ export class MarketplaceManager {
 		this.#opts.clearPluginRootsCache?.(extra);
 	}
 
-	async #readMarketplacesRegistry(
-		persistDefaults = true,
+	async #withMarketplacesLock<T>(operation: () => Promise<T>): Promise<T> {
+		const registry = this.#opts.marketplacesRegistryPath;
+		await fs.mkdir(path.dirname(registry), { recursive: true, mode: 0o700 });
+		return withFileLock(registry, operation);
+	}
+
+	async #readMarketplacesRegistry(persistDefaults = true) {
+		if (!persistDefaults) return this.#loadMarketplacesRegistry(false);
+		return this.#withMarketplacesLock(() => this.#loadMarketplacesRegistry(true));
+	}
+
+	async #loadMarketplacesRegistry(
+		persistDefaults: boolean,
 	): Promise<Awaited<ReturnType<typeof readMarketplacesRegistry>>> {
-		const reg = await readMarketplacesRegistry(this.#opts.marketplacesRegistryPath);
+		const reg = await readMarketplacesRegistry(this.#opts.marketplacesRegistryPath, persistDefaults);
 		if (this.#opts.includeBuiltinMarketplace === false) return reg;
 		const catalogPath = path.join(this.#opts.marketplacesCacheDir, BUILTIN_MARKETPLACE_NAME, "marketplace.json");
 		const canonical = createBuiltinMarketplaceEntry(catalogPath);
@@ -222,78 +234,62 @@ export class MarketplaceManager {
 		source: string,
 		validateCatalogBeforeCommit?: (catalog: MarketplaceCatalog) => void,
 	): Promise<MarketplaceRegistryEntry> {
-		const reg = await this.#readMarketplacesRegistry();
 		if (isBuiltinMarketplaceSource(source)) {
 			throw new Error(`Marketplace "${BUILTIN_MARKETPLACE_NAME}" is built in and its canonical source is reserved.`);
 		}
-		const existingNames = new Set(reg.marketplaces.map(m => m.name));
-
 		const { catalog, clonePath } = await fetchMarketplace(source, this.#opts.marketplacesCacheDir);
 		try {
 			validateCatalogBeforeCommit?.(catalog);
-		} catch (error) {
+			return await this.#withMarketplacesLock(async () => {
+				const reg = await this.#loadMarketplacesRegistry(true);
+				const sourceType = classifySource(source);
+				const normalizedSource =
+					sourceType === "local"
+						? path.resolve(source.startsWith("~/") ? path.join(os.homedir(), source.slice(2)) : source)
+						: source;
+				const catalogPath = path.join(this.#opts.marketplacesCacheDir, catalog.name, "marketplace.json");
+				const now = new Date().toISOString();
+				const entry: MarketplaceRegistryEntry = {
+					name: catalog.name,
+					sourceType,
+					sourceUri: normalizedSource,
+					catalogPath,
+					addedAt: now,
+					updatedAt: now,
+					enabled: true,
+					builtIn: false,
+				};
+
+				const updated = addMarketplaceEntry(reg, entry);
+				if (clonePath) await promoteCloneToCache(clonePath, this.#opts.marketplacesCacheDir, catalog.name);
+				await Bun.write(catalogPath, `${JSON.stringify(catalog, null, 2)}\n`);
+				await writeMarketplacesRegistry(this.#opts.marketplacesRegistryPath, updated);
+				logger.debug("Marketplace added", { name: catalog.name, sourceType });
+				return entry;
+			});
+		} finally {
 			if (clonePath) await fs.rm(clonePath, { recursive: true, force: true }).catch(() => {});
-			throw error;
 		}
-
-		if (existingNames.has(catalog.name)) {
-			if (clonePath) {
-				await fs.rm(clonePath, { recursive: true, force: true }).catch(() => {});
-			}
-			throw new Error(`Marketplace "${catalog.name}" already exists`);
-		}
-
-		// Promote the temp clone to its final cache location now that we know it's not a duplicate.
-		if (clonePath) {
-			await promoteCloneToCache(clonePath, this.#opts.marketplacesCacheDir, catalog.name);
-		}
-
-		const sourceType = classifySource(source);
-		const normalizedSource =
-			sourceType === "local"
-				? path.resolve(source.startsWith("~/") ? path.join(os.homedir(), source.slice(2)) : source)
-				: source;
-
-		const catalogPath = path.join(this.#opts.marketplacesCacheDir, catalog.name, "marketplace.json");
-
-		// Persist the fetched catalog so subsequent reads don't require re-fetching.
-		await Bun.write(catalogPath, `${JSON.stringify(catalog, null, 2)}\n`);
-
-		const now = new Date().toISOString();
-		const entry: MarketplaceRegistryEntry = {
-			name: catalog.name,
-			sourceType,
-			sourceUri: normalizedSource,
-			catalogPath,
-			addedAt: now,
-			updatedAt: now,
-			enabled: true,
-			builtIn: false,
-		};
-
-		const updated = addMarketplaceEntry(reg, entry);
-		await writeMarketplacesRegistry(this.#opts.marketplacesRegistryPath, updated);
-
-		logger.debug("Marketplace added", { name: catalog.name, sourceType });
-		return entry;
 	}
 
 	async removeMarketplace(name: string): Promise<void> {
-		const reg = await this.#readMarketplacesRegistry();
-		const existing = getMarketplaceEntry(reg, name);
-		if (existing?.builtIn) {
-			throw new Error(`Marketplace "${name}" is built in and cannot be removed. Disable it instead.`);
-		}
-		// removeMarketplaceEntry throws if not found — propagate to caller.
-		const updated = removeMarketplaceEntry(reg, name);
-		await writeMarketplacesRegistry(this.#opts.marketplacesRegistryPath, updated);
+		await this.#withMarketplacesLock(async () => {
+			const reg = await this.#loadMarketplacesRegistry(true);
+			const existing = getMarketplaceEntry(reg, name);
+			if (existing?.builtIn) {
+				throw new Error(`Marketplace "${name}" is built in and cannot be removed. Disable it instead.`);
+			}
+			// removeMarketplaceEntry throws if not found — propagate to caller.
+			const updated = removeMarketplaceEntry(reg, name);
+			await writeMarketplacesRegistry(this.#opts.marketplacesRegistryPath, updated);
 
-		await fs.rm(path.join(this.#opts.marketplacesCacheDir, name), {
-			recursive: true,
-			force: true,
+			await fs.rm(path.join(this.#opts.marketplacesCacheDir, name), {
+				recursive: true,
+				force: true,
+			});
+
+			logger.debug("Marketplace removed", { name });
 		});
-
-		logger.debug("Marketplace removed", { name });
 	}
 
 	async updateMarketplace(name: string): Promise<MarketplaceRegistryEntry> {
@@ -312,39 +308,41 @@ export class MarketplaceManager {
 		);
 		const { catalog, clonePath } = fetchResult;
 
-		// Guard against upstream catalog silently renaming itself — the registry
-		// entry is keyed by name, so a drift would corrupt the entry on next read.
-		if (catalog.name !== name) {
-			if (clonePath) {
-				await fs.rm(clonePath, { recursive: true, force: true }).catch(() => {});
+		try {
+			if (catalog.name !== name) {
+				throw new Error(
+					`Marketplace catalog name changed from "${name}" to "${catalog.name}". ` +
+						`Remove and re-add the marketplace to update.`,
+				);
 			}
-			throw new Error(
-				`Marketplace catalog name changed from "${name}" to "${catalog.name}". ` +
-					`Remove and re-add the marketplace to update.`,
-			);
+			return await this.#withMarketplacesLock(async () => {
+				// Network refreshes must merge into the current registry. Another pane may
+				// add or disable a catalog while the fetch is still running.
+				const latest = await this.#loadMarketplacesRegistry(true);
+				const current = getMarketplaceEntry(latest, name);
+				if (
+					!current?.enabled ||
+					current.sourceType !== existing.sourceType ||
+					current.sourceUri !== existing.sourceUri ||
+					current.catalogPath !== existing.catalogPath ||
+					current.addedAt !== existing.addedAt ||
+					current.updatedAt !== existing.updatedAt
+				) {
+					throw new Error(`Marketplace "${name}" changed during refresh. Retry the update.`);
+				}
+				if (clonePath) await promoteCloneToCache(clonePath, this.#opts.marketplacesCacheDir, catalog.name);
+				await Bun.write(current.catalogPath, `${JSON.stringify(catalog, null, 2)}\n`);
+				const updatedEntry = { ...current, updatedAt: new Date().toISOString() };
+				await writeMarketplacesRegistry(this.#opts.marketplacesRegistryPath, {
+					...latest,
+					marketplaces: latest.marketplaces.map(m => (m.name === name ? updatedEntry : m)),
+				});
+				logger.debug("Marketplace updated", { name });
+				return updatedEntry;
+			});
+		} finally {
+			if (clonePath) await fs.rm(clonePath, { recursive: true, force: true }).catch(() => {});
 		}
-
-		// Promote the temp clone to its final cache location now that drift check passed.
-		if (clonePath) {
-			await promoteCloneToCache(clonePath, this.#opts.marketplacesCacheDir, catalog.name);
-		}
-
-		// Overwrite cached catalog
-		await Bun.write(existing.catalogPath, `${JSON.stringify(catalog, null, 2)}\n`);
-
-		const updatedEntry: MarketplaceRegistryEntry = {
-			...existing,
-			updatedAt: new Date().toISOString(),
-		};
-
-		const updatedReg = {
-			...reg,
-			marketplaces: reg.marketplaces.map(m => (m.name === name ? updatedEntry : m)),
-		};
-		await writeMarketplacesRegistry(this.#opts.marketplacesRegistryPath, updatedReg);
-
-		logger.debug("Marketplace updated", { name });
-		return updatedEntry;
 	}
 
 	async updateAllMarketplaces(): Promise<MarketplaceRegistryEntry[]> {
@@ -363,22 +361,24 @@ export class MarketplaceManager {
 	}
 
 	async setMarketplaceEnabled(name: string, enabled: boolean): Promise<MarketplaceRegistryEntry> {
-		const reg = await this.#readMarketplacesRegistry();
-		const existing = getMarketplaceEntry(reg, name);
-		if (!existing) throw new Error(`Marketplace "${name}" not found`);
-		if (existing.enabled === enabled) return existing;
-		const now = new Date().toISOString();
-		const updatedEntry: MarketplaceRegistryEntry = {
-			...existing,
-			enabled,
-			...(!enabled ? { pluginsDisabledAt: now } : {}),
-		};
-		await writeMarketplacesRegistry(this.#opts.marketplacesRegistryPath, {
-			...reg,
-			marketplaces: reg.marketplaces.map(entry => (entry.name === name ? updatedEntry : entry)),
+		return this.#withMarketplacesLock(async () => {
+			const reg = await this.#loadMarketplacesRegistry(true);
+			const existing = getMarketplaceEntry(reg, name);
+			if (!existing) throw new Error(`Marketplace "${name}" not found`);
+			if (existing.enabled === enabled) return existing;
+			const now = new Date().toISOString();
+			const updatedEntry: MarketplaceRegistryEntry = {
+				...existing,
+				enabled,
+				...(!enabled ? { pluginsDisabledAt: now } : {}),
+			};
+			await writeMarketplacesRegistry(this.#opts.marketplacesRegistryPath, {
+				...reg,
+				marketplaces: reg.marketplaces.map(entry => (entry.name === name ? updatedEntry : entry)),
+			});
+			this.#clearCache();
+			return updatedEntry;
 		});
-		this.#clearCache();
-		return updatedEntry;
 	}
 
 	/**

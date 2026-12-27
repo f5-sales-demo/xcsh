@@ -1,6 +1,7 @@
 /**
  * Extension runner - executes extensions and manages their lifecycle.
  */
+
 import * as path from "node:path";
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { ImageContent, Model } from "@f5-sales-demo/pi-ai";
@@ -11,6 +12,7 @@ import { integrationRegistry } from "../../integrations/registry";
 import type { IntegrationHandle } from "../../integrations/types";
 import { type Theme, theme } from "../../modes/theme/theme";
 import { personProfileService } from "../../person-profile/service";
+import { ChromeConsoleSession } from "../../services/chrome-console/session";
 import type { SessionManager } from "../../session/session-manager";
 import { NativeLifecycleLocalOperationError } from "./bundled/native-lifecycle-control";
 import type {
@@ -175,6 +177,7 @@ const noOpUIContext: ExtensionUIContext = {
 
 export class ExtensionRunner {
 	#uiContext: ExtensionUIContext;
+	#chromeConsole?: ChromeConsoleSession;
 	#errorListeners: Set<ExtensionErrorListener> = new Set();
 	#getModel: () => Model | undefined = () => undefined;
 	#isIdleFn: () => boolean = () => true;
@@ -262,6 +265,7 @@ export class ExtensionRunner {
 
 	/** Replace every registration surface after marketplace state changes. */
 	async reloadExtensions(extensions: readonly Extension[], runtime: ExtensionRuntime): Promise<void> {
+		await this.#closeChromeConsole();
 		const activeOwners = new Set(extensions.map(extension => extension.resolvedPath));
 		for (const extension of this.extensions) {
 			if (activeOwners.has(extension.resolvedPath)) continue;
@@ -392,6 +396,7 @@ export class ExtensionRunner {
 	}
 
 	hasHandlers(eventType: string): boolean {
+		if (eventType === "session_shutdown" && this.#chromeConsole) return true;
 		for (const ext of this.extensions) {
 			const handlers = ext.handlers.get(eventType);
 			if (handlers && handlers.length > 0) {
@@ -533,10 +538,19 @@ export class ExtensionRunner {
 		this.#advisoriesByOwner = next;
 	}
 
+	async #closeChromeConsole(): Promise<void> {
+		await this.#chromeConsole?.close();
+	}
+
 	createContext(): ExtensionContext {
 		const getModel = this.#getModel;
 		const getThinkingLevel = () => this.#getThinkingLevelFn();
 		return {
+			chromeConsole: async (action, signal) => {
+				if (!this.settings) throw new Error("Chrome Console requires an xcsh session with /context.");
+				this.#chromeConsole ??= new ChromeConsoleSession(this.settings);
+				return this.#chromeConsole.execute(action, signal);
+			},
 			ui: this.#uiContext,
 			getContextUsage: () => this.#getContextUsageFn(),
 			compact: instructionsOrOptions => this.#compactFn(instructionsOrOptions),
@@ -591,6 +605,7 @@ export class ExtensionRunner {
 	}
 
 	async emit<TEvent extends RunnerEmitEvent>(event: TEvent): Promise<RunnerEmitResult<TEvent>> {
+		if (event.type === "session_switch" || event.type === "session_shutdown") await this.#closeChromeConsole();
 		const ctx = this.createContext();
 		let result: SessionBeforeEventResult | SessionCompactingResult | undefined;
 

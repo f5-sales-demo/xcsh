@@ -27,6 +27,7 @@ import { software } from "../../host/software";
 import { integrationRegistry } from "../../integrations/registry";
 import type { IntegrationDefinition, IntegrationHandle } from "../../integrations/types";
 import { personProfileService } from "../../person-profile/service";
+import { chromeConsoleHost } from "../../services/chrome-console/browser";
 import type { CustomMessage } from "../../session/messages";
 import { EventBus } from "../../utils/event-bus";
 import { getAllPluginExtensionPaths } from "../plugins/loader";
@@ -138,6 +139,7 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 	}> = [];
 	readonly host = host;
 	readonly software = software;
+	readonly chromeConsoleHost = chromeConsoleHost;
 	readonly personProfile: ExtensionAPI["personProfile"];
 	readonly integrations: ExtensionAPI["integrations"];
 	readonly advisories: ExtensionAPI["advisories"];

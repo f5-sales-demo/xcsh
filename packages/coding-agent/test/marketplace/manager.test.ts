@@ -1316,3 +1316,37 @@ describe("MarketplaceManager", () => {
 		);
 	});
 });
+
+it("keeps a newly added marketplace when an earlier refresh finishes", async () => {
+	const { manager, tmpDir } = createTestContext();
+	const catalog = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, ".xcsh-plugin", "marketplace.json"), "utf8"));
+	const refreshing = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	let requests = 0;
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch() {
+			if (++requests === 2) {
+				refreshing.resolve();
+				await resume.promise;
+			}
+			return Response.json({ ...catalog, name: "refreshing-catalog" });
+		},
+	});
+	let refresh: Promise<unknown> | undefined;
+	try {
+		await manager.addMarketplace(new URL("marketplace.json", server.url).href);
+		refresh = manager.updateMarketplace("refreshing-catalog");
+		await refreshing.promise;
+		const added = await manager.addMarketplace(FIXTURE_DIR);
+		resume.resolve();
+		await refresh;
+		expect((await manager.listMarketplaces()).map(entry => entry.name)).toEqual(["refreshing-catalog", added.name]);
+	} finally {
+		resume.resolve();
+		await refresh?.catch(() => {});
+		server.stop(true);
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
