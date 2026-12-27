@@ -1,0 +1,170 @@
+import { type IncomingHttpHeaders, request } from "node:http";
+import type { ConsoleProxy } from "./proxy";
+import { consolePageLink, SESSION_COOKIE, surveyConsoleRequest } from "./routes";
+import { digest, retryAfterMs, type SurveyCatalog, type SurveyResult } from "./survey-queue";
+
+type Document = { status: number; headers: IncomingHttpHeaders; body?: Buffer };
+type Reference = { template: string; scoped: boolean; catalogued: boolean };
+type ReferenceScope = {
+	source: URL;
+	prefix: string;
+	catalog: SurveyCatalog;
+};
+const documentLimit = 6 * 1024 * 1024;
+const fileExtension = /\.(?:css|html|ico|jpe?g|m?js|json|map|pdf|png|svg|webp|woff2?)$/i;
+
+function readDocument(proxy: ConsoleProxy, path: string, signal: AbortSignal): Promise<Document | undefined> {
+	const loopback = new URL(proxy.origin);
+	return new Promise(resolve => {
+		const req = request(
+			{
+				hostname: "127.0.0.1",
+				port: loopback.port,
+				path,
+				method: "GET",
+				signal,
+				headers: {
+					host: loopback.host,
+					cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+					accept: "text/html, application/json",
+				},
+			},
+			response => {
+				const chunks: Buffer[] = [];
+				let length = 0;
+				response.on("data", (chunk: Buffer) => {
+					length += chunk.length;
+					if (length <= documentLimit) chunks.push(chunk);
+				});
+				response.on("end", () =>
+					resolve({
+						status: response.statusCode ?? 502,
+						headers: response.headers,
+						body: length <= documentLimit ? Buffer.concat(chunks) : undefined,
+					}),
+				);
+				response.on("error", () => resolve(undefined));
+			},
+		);
+		req.setTimeout(20_000, () => req.destroy());
+		req.on("error", () => resolve(undefined));
+		req.end();
+	});
+}
+
+export async function collectConsoleResponseReferences(
+	contents: string,
+	contentType: string,
+	{ source, prefix, catalog }: ReferenceScope,
+	location?: string,
+) {
+	const found = new Map<string, Reference>();
+	const jobs = new Map<string, { template: string; path: string }>();
+	const references = new Set<string>();
+	let base = source;
+	if (location) references.add(location);
+	if (contentType === "text/html" && contents) {
+		const rewriter = new HTMLRewriter();
+		rewriter.on("base[href]", {
+			element(el) {
+				const raw = el.getAttribute("href");
+				if (raw && URL.canParse(raw, source.href)) base = new URL(raw, source);
+			},
+		});
+		for (const selector of ["a[href]", "area[href]", 'link[rel="canonical"][href]']) {
+			rewriter.on(selector, {
+				element(el) {
+					const raw = el.getAttribute("href");
+					if (raw) references.add(raw);
+				},
+			});
+		}
+		await rewriter.transform(new Response(contents)).arrayBuffer();
+	}
+	if (/^application\/(?:[\w.-]+\+)?json$/.test(contentType) && contents) {
+		const pending: unknown[] = [JSON.parse(contents)];
+		while (pending.length) {
+			const value = pending.pop();
+			if (typeof value === "string") {
+				if (/^(?:https?:\/\/|\/web\/|\/managed_tenant\/)/.test(value)) references.add(value);
+			} else if (value && typeof value === "object") {
+				for (const child of Object.values(value)) pending.push(child);
+			}
+		}
+	}
+	for (const reference of references) {
+		if (reference.startsWith("#") || !URL.canParse(reference, (reference === location ? source : base).href))
+			continue;
+		const url = new URL(reference, reference === location ? source : base);
+		if (url.origin !== source.origin || url.username || url.password) continue;
+		const scoped = consolePageLink(url.href, source.origin, prefix, true);
+		const path = scoped ? url.pathname.slice(prefix.length) : url.pathname;
+		if (!path.startsWith("/web/")) continue;
+		const template = catalog.normalize(path);
+		const catalogued = catalog.routes.has(template);
+		if (!catalogued && fileExtension.test(path)) continue;
+		found.set(JSON.stringify([template, Boolean(scoped)]), { template, scoped: Boolean(scoped), catalogued });
+		if (scoped) jobs.set(template, { template, path });
+	}
+	return { references: [...found.values()], discovered: [...jobs.values()] };
+}
+
+export async function visitSurveyResponse({
+	proxy,
+	path,
+	prefix,
+	upstream,
+	catalog,
+	signal,
+}: {
+	proxy: ConsoleProxy;
+	path: string;
+	prefix: string;
+	upstream: string;
+	catalog: SurveyCatalog;
+	signal: AbortSignal;
+}) {
+	const target = prefix + path;
+	const finish = (result: SurveyResult, response?: { status: number; contentType: string }, bodyDigest?: string) => ({
+		result,
+		response,
+		bodyDigest,
+		references: [] as Reference[],
+		discovered: [] as { template: string; path: string }[],
+	});
+	if (surveyConsoleRequest("GET", target, prefix, true)?.kind !== "page") return finish({ outcome: "policy-blocked" });
+	const document = await readDocument(proxy, target, signal);
+	signal.throwIfAborted();
+	if (!document) return finish({ outcome: "inconclusive" });
+	const { status } = document;
+	const contentType = (document.headers["content-type"] ?? "").split(";", 1)[0]!.toLowerCase();
+	const response = { status, contentType };
+	if (status === 429) {
+		return finish(
+			{ outcome: "rate-limited", retryAfterMs: retryAfterMs(document.headers["retry-after"], 0) },
+			response,
+		);
+	}
+	if (status === 401 || status === 403) return finish({ outcome: "access-denied" }, response);
+	if (status === 404 || status === 410) return finish({ outcome: "unavailable" }, response);
+	if (status >= 400 || document.body === undefined) return finish({ outcome: "inconclusive" }, response);
+	try {
+		const evidence = await collectConsoleResponseReferences(
+			document.body.toString("utf8"),
+			contentType,
+			{ source: new URL(target, upstream), prefix, catalog },
+			document.headers.location,
+		);
+		const landing = document.headers.location ? evidence.discovered[0]?.template : undefined;
+		return {
+			...finish(
+				landing ? { outcome: "redirect", landing } : { outcome: "response-inspected" },
+				response,
+				digest(document.body),
+			),
+			...evidence,
+		};
+	} catch {
+		return finish({ outcome: "inconclusive" }, response);
+	}
+}

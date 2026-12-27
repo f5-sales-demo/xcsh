@@ -50,8 +50,18 @@ to investigate one queued route independently. An optional private `--fixtures`
 JSON file maps a resource kind or exact route template to an approved existing
 object's `name` and `namespace`.
 
+Use `--responses` with a separate state directory to audit HTTP document responses
+when the browser cannot verify a view. The runner starts from the pinned templates
+and follows in-scope Console links in HTML and JSON responses and redirect headers.
+The checkpoint preserves the route outcomes. The private trace records which
+references match the catalogue and which need review. A response receipt records
+transport and references. A rendered view or object still requires browser evidence.
+
 Chrome runs with an isolated profile and DevTools pipe. The survey proxy forwards
-only GET and HEAD in the verified context. If Home lands outside the permitted
+GET and HEAD in the verified context. With `--bootstrap-reads` and a separate
+state directory, the proxy also admits the documented Console startup reads
+that evaluate API access and list the user’s service catalogue. The exceptions
+match the exact method and scoped API path. If Home lands outside the permitted
 Console paths, the full survey stops there and keeps the later routes pending.
 The private trace records the observed landing, request methods and statuses,
 and structural evidence. Use the public receipt procedure to curate product

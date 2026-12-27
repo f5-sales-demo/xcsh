@@ -104,3 +104,37 @@ test("a discovery pass reopens successful routes and repeats after adding a new 
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("response checkpoints continue after Home and revisit fixture gaps linked by a response", async () => {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
+	const identity = {
+		mode: "direct" as const,
+		target: "fixture",
+		baseline: "fixture",
+		fixtureRevision: "fixture",
+		responseAudit: true as const,
+	};
+	try {
+		const survey = await openSurvey(root, identity, catalog);
+		try {
+			expect(survey.next()).toEqual({ template: home });
+			await survey.record(home, { outcome: "response-inspected" });
+			expect(survey.next()).toEqual({ template: list });
+			await survey.record(list, { outcome: "response-inspected" });
+			await survey.record(view, { outcome: "fixture-unavailable" });
+			expect(survey.next()).toBeUndefined();
+			const path =
+				"/web/workspaces/example/namespaces/default/items(overlay:object-editor;mode=view;name=sample;namespace=default;objectType=example)";
+			await survey.record(list, { outcome: "response-inspected" }, [{ template: view, path }]);
+			expect(survey.next()).toEqual({ template: view, path });
+			await survey.record(view, { outcome: "response-inspected" });
+			expect(survey.next()).toBeUndefined();
+		} finally {
+			await survey.close();
+		}
+		const { responseAudit: _, ...browserIdentity } = identity;
+		await expect(openSurvey(root, browserIdentity, catalog)).rejects.toThrow("identity");
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

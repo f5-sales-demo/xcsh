@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
-import { consolePageLink } from "./routes";
+import { consolePageLink, HOME } from "./routes";
 import {
 	retryAfterMs,
 	type SurveyCatalog,
@@ -29,6 +29,7 @@ type Structure = {
 	controls: Control[];
 	subjectVerified: boolean;
 	filterRestored: boolean;
+	homeWorkspaceSection?: string[];
 	tableState: number;
 };
 type RequestStatus = { method: string; resource: string; status?: number; retryAfter?: string; refusedPath?: string };
@@ -77,7 +78,12 @@ interface BrowserElement extends BrowserParent {
 declare const document: BrowserParent & { title: string };
 declare function getComputedStyle(element: BrowserElement): { visibility: string };
 
-function inspectDocument(selector: string, subject?: Subject, click?: Control): Structure | boolean {
+function inspectDocument(
+	selector: string,
+	subject?: Subject,
+	workspaceLabels?: string[],
+	click?: Control,
+): Structure | boolean {
 	const label = (element: BrowserElement) =>
 		(element.getAttribute("aria-label") || element.textContent || element.textContent || "")
 			.trim()
@@ -164,6 +170,20 @@ function inspectDocument(selector: string, subject?: Subject, click?: Control): 
 	for (const row of Array.from(main.querySelectorAll("tbody tr,[role=row]")).slice(0, 100)) {
 		for (const char of label(row)) tableState = (Math.imul(31, tableState) + char.charCodeAt(0)) | 0;
 	}
+	let homeWorkspaceSection: string[] | undefined;
+	if (workspaceLabels?.length) {
+		const section = "your workspaces";
+		const desired = new Set([section, ...workspaceLabels.map(label => label.toLowerCase())]);
+		const visibleLabels = new Set<string>();
+		for (const element of Array.from(document.querySelectorAll("body *"))) {
+			const text = element.textContent?.trim().toLowerCase() ?? "";
+			if (desired.has(text) && visible(element)) visibleLabels.add(text);
+		}
+		if (visibleLabels.has(section)) {
+			homeWorkspaceSection = workspaceLabels.filter(label => visibleLabels.has(label.toLowerCase()));
+		}
+	}
+
 	return {
 		title: document.title.trim().slice(0, 180),
 		headings: labels("h1,h2,h3,[role=heading]", main),
@@ -188,6 +208,7 @@ function inspectDocument(selector: string, subject?: Subject, click?: Control): 
 		filterRestored: labels('[role="status"],[data-testid*="chip"],.mat-chip,.filter-chip', main).some(text =>
 			text.includes("xcsh-catalog-survey"),
 		),
+		homeWorkspaceSection,
 		tableState,
 	};
 }
@@ -201,6 +222,7 @@ function comparable(value: string): string {
 
 function hasMarker(structure: Structure, target: Target): boolean {
 	if (target.subject) return structure.subjectVerified;
+	if (target.template === HOME && structure.homeWorkspaceSection?.length) return true;
 	const tail = target.template.split(/[;(]/, 1)[0]!.split("/").filter(Boolean).at(-1);
 	const expected = [...target.expected, tail ?? ""].map(comparable).filter(value => value.length > 2);
 	const markers = [...structure.headings, ...structure.breadcrumbs].map(comparable);
@@ -231,7 +253,10 @@ async function inspect(cdp: CDPSession, target: Target, click?: Control): Promis
 		frameId: frameTree.frame.id,
 		worldName: "xcsh-console-survey",
 	});
-	const args = [controlSelector, target.subject ?? null, click ?? null].map(item => JSON.stringify(item)).join(",");
+	const workspaceLabels = target.template === HOME ? target.catalog.workspaceLabels() : [];
+	const args = [controlSelector, target.subject ?? null, workspaceLabels, click ?? null]
+		.map(item => JSON.stringify(item))
+		.join(",");
 	const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", {
 		contextId: executionContextId,
 		returnByValue: true,

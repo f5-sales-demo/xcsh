@@ -7,7 +7,7 @@ import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 const home = "/web/home";
 const workspace = "/web/workspaces/fixture";
 const bootstrap = "/web/workspaces/bootstrap";
-const catalog = new SurveyCatalog({ routes: [], controls: [] });
+const catalog = new SurveyCatalog({ routes: [], controls: [{ type: "tile", label: "Fixture workspace" }] });
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"discovers pagination and selected same-page controls without activating a write control",
@@ -32,7 +32,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					);
 				if (path !== home) return new Response(null, { status: 404 });
 				return new Response(
-					'<main><h1>Home</h1><div role="tablist"><button role="tab" aria-controls="items" aria-selected="false">Items</button>' +
+					'<main><h1>Workspace portal</h1><p>Your workspaces</p><p>Fixture workspace</p><div role="tablist"><button role="tab" aria-controls="items" aria-selected="false">Items</button>' +
 						'<button role="tab" aria-selected="false">Create item</button></div><section id="items" hidden>' +
 						"<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td>First row</td></tr></tbody></table>" +
 						'<nav aria-label="Pagination"><button aria-label="Next page">Next</button></nav></section></main>' +
@@ -63,6 +63,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					});
 				const result = await visit(home);
 				expect(result.result.outcome).toBe("page-rendered");
+				expect(result.structure[0]?.homeWorkspaceSection).toEqual(["Fixture workspace"]);
 				expect(result.discovered).toContainEqual({ template: workspace, path: workspace });
 				expect(result.controls).toContainEqual(
 					expect.objectContaining({ role: "tab", label: "Items", selected: true }),

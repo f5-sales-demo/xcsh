@@ -19,6 +19,7 @@ import {
 	type SurveyVisit,
 	surveyAttempts,
 } from "../src/services/chrome-console/survey-queue";
+import { visitSurveyResponse } from "../src/services/chrome-console/survey-response";
 import {
 	captureNextContextExecution,
 	consoleContextChangeSignal,
@@ -30,7 +31,7 @@ import { XCSH_API_TOKEN } from "../src/services/xcsh-env";
 const usage =
 	"bun packages/coding-agent/scripts/survey-console.ts --profile SELECTOR --tenant SLUG " +
 	"--mode direct|managed_support --catalog PATH --state-dir PRIVATE_DIRECTORY " +
-	"[--fixtures PATH] [--max-routes COUNT | --route TEMPLATE]";
+	"[--responses | --bootstrap-reads] [--fixtures PATH] [--max-routes COUNT | --route TEMPLATE]";
 
 class SurveyError extends Error {}
 
@@ -84,6 +85,8 @@ async function run() {
 			catalog: { type: "string" },
 			"state-dir": { type: "string" },
 			fixtures: { type: "string" },
+			responses: { type: "boolean" },
+			"bootstrap-reads": { type: "boolean" },
 			"max-routes": { type: "string" },
 			route: { type: "string" },
 		},
@@ -103,6 +106,7 @@ async function run() {
 		!input ||
 		!stateDir ||
 		(values.route && limit) ||
+		(values.responses && values["bootstrap-reads"]) ||
 		max < 1 ||
 		(max !== Infinity && !Number.isSafeInteger(max))
 	)
@@ -167,6 +171,8 @@ async function run() {
 			target: `${context.base}:${managed?.tenantId ?? selected.name}`,
 			baseline,
 			fixtureRevision: digest(JSON.stringify([context.namespace, fixtureBytes])),
+			...(values.responses ? { responseAudit: true as const } : {}),
+			...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
 		};
 		const survey = await openSurvey(dir, identity, catalog);
 		try {
@@ -185,8 +191,61 @@ async function run() {
 				);
 				return;
 			}
-			const proxy = await startConsoleProxy({ upstream: root.origin, prefix, token, signal, readOnly: true });
+			const proxy = await startConsoleProxy({
+				upstream: root.origin,
+				prefix,
+				token,
+				signal,
+				readOnly: true,
+				...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
+			});
 			try {
+				if (values.responses) {
+					let completed = 0;
+					while (completed < max) {
+						const job = selectedJob || survey.next();
+						if (!job) break;
+						assertCurrent();
+						const retryAt = survey.state.results[job.template]?.retryAt;
+						if (retryAt && retryAt > Date.now())
+							throw new SurveyError("The saved rate-limit retry window has not ended.");
+						const path = job.path ?? catalog.plan(job, context.namespace, fixtures)?.path;
+						if (!path) {
+							await survey.record(job.template, { outcome: "fixture-unavailable" });
+						} else {
+							const receipt = await surveyAttempts(async attempt => {
+								assertCurrent();
+								const visit = await visitSurveyResponse({
+									proxy,
+									path,
+									prefix,
+									upstream: root.origin,
+									catalog,
+									signal,
+								});
+								assertCurrent();
+								await survey.trace({ mode, template: job.template, phase: "responses", attempt, ...visit });
+								return visit;
+							}, signal);
+							await survey.record(job.template, receipt.result, receipt.discovered);
+							if (receipt.result.outcome === "rate-limited")
+								throw new SurveyError(
+									"The rate-limit retry budget was exhausted. Resume after the service permits reads.",
+								);
+							await delay(225, undefined, { signal });
+						}
+						completed++;
+					}
+					console.log(
+						JSON.stringify({
+							mode,
+							completed,
+							pending: survey.state.jobs.length - Object.keys(survey.state.results).length,
+							outcomes: counts(survey.state.results),
+						}),
+					);
+					return;
+				}
 				const browser = await launchConsoleBrowser({ proxy, signal, onClosed: stop });
 				try {
 					let completed = 0;

@@ -72,3 +72,63 @@ test("the survey proxy forwards only scoped GET and HEAD and strips view-only UR
 		proxy.close();
 	}
 });
+
+test.each(["", prefix])("startup reads admit only the documented operations in scope (%s)", async scope => {
+	const controller = new AbortController();
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		readOnly: true,
+		bootstrapReads: true,
+		fetch: (async (url, init) => {
+			forwarded.push([init?.method, new URL(String(url)).pathname].join(" "));
+			return Response.json({});
+		}) as typeof fetch,
+	});
+	const send = (method: string, path: string, body = "{}", contentType = "application/json", foreign = false) =>
+		new Promise<number | undefined>((resolve, reject) => {
+			const url = new URL(proxy.origin);
+			const req = request(
+				{
+					host: "127.0.0.1",
+					port: url.port,
+					path,
+					method,
+					headers: {
+						host: url.host,
+						origin: foreign ? "https://other.example.test" : proxy.origin,
+						cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+						"content-type": contentType,
+					},
+				},
+				response => {
+					response.resume();
+					response.once("end", () => resolve(response.statusCode));
+				},
+			);
+			req.on("error", reject);
+			req.end(body);
+		});
+	try {
+		const evaluate = `${scope}/api/web/namespaces/system/evaluate-api-access`;
+		const catalogs = `${scope}/api/web/namespaces/system/catalogs`;
+		expect(await send("POST", evaluate)).toBe(200);
+		expect(await send("PUT", catalogs)).toBe(200);
+		expect(await send("PUT", evaluate)).toBe(405);
+		expect(await send("POST", catalogs)).toBe(405);
+		expect(await send("PUT", `${catalogs}?unsafe=1`)).toBe(405);
+		expect(await send("PUT", "/managed_tenant/other/api/web/namespaces/system/catalogs")).toBe(405);
+		expect(await send("POST", `${scope}/api/config/namespaces`)).toBe(405);
+		expect(await send("DELETE", catalogs)).toBe(405);
+		expect(await send("PUT", catalogs, "[]")).toBe(400);
+		expect(await send("PUT", catalogs, "{}", "text/plain")).toBe(415);
+		expect(await send("POST", evaluate, "{}", "application/json", true)).toBe(403);
+		expect(forwarded).toEqual([`POST ${evaluate}`, `PUT ${catalogs}`]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});

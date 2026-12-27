@@ -22,6 +22,7 @@ export type SurveyVisit = SurveyJob & { scan?: true };
 export type SurveyFixture = { name: string; namespace: string };
 export type SurveyFixtures = Record<string, SurveyFixture>;
 export type SurveyOutcome =
+	| "response-inspected"
 	| "page-rendered"
 	| "subject-verified"
 	| "subject-unconfirmed"
@@ -86,6 +87,10 @@ export class SurveyCatalog {
 		return [...new Set([HOME, ...workspaces.filter(template => template !== undefined), ...this.routes.keys()])].map(
 			template => ({ template }),
 		);
+	}
+
+	workspaceLabels(): string[] {
+		return this.#tiles.map(tile => tile.label);
 	}
 
 	labels(template: string, mode: Mode): string[] {
@@ -154,7 +159,14 @@ export async function surveyAttempts<T extends { result: SurveyResult }>(
 	}
 }
 
-export type SurveyIdentity = { mode: Mode; target: string; baseline: string; fixtureRevision: string };
+export type SurveyIdentity = {
+	mode: Mode;
+	target: string;
+	baseline: string;
+	fixtureRevision: string;
+	responseAudit?: true;
+	bootstrapReads?: true;
+};
 type State = {
 	version: 1;
 	identity: SurveyIdentity;
@@ -192,10 +204,12 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 			: { version: 1, identity, jobs: catalog.seeds(), results: {} };
 		if (
 			state.version !== 1 ||
+			state.identity.responseAudit !== identity.responseAudit ||
+			state.identity.bootstrapReads !== identity.bootstrapReads ||
 			!Object.entries(identity).every(([key, value]) => state.identity[key as keyof SurveyIdentity] === value)
 		)
 			throw new Error("The survey checkpoint has a different identity.");
-		const queued = new Set(state.jobs.map(job => job.template));
+		const queued = new Map(state.jobs.map(job => [job.template, job]));
 		const save = async () => {
 			const next = `${location}.next`;
 			try {
@@ -209,10 +223,14 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 		const next = (): SurveyVisit | undefined => {
 			const pending = state.jobs.find(job => {
 				const outcome = state.results[job.template]?.outcome;
-				return !outcome || outcome === "rate-limited" || (job.template === HOME && outcome !== "page-rendered");
+				return (
+					!outcome ||
+					outcome === "rate-limited" ||
+					(!identity.responseAudit && job.template === HOME && outcome !== "page-rendered")
+				);
 			});
 			if (pending) return pending;
-			if (state.discoveryComplete) return undefined;
+			if (identity.responseAudit || state.discoveryComplete) return undefined;
 			state.scan ??= {
 				templates: state.jobs
 					.filter(job =>
@@ -232,8 +250,16 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 				if (scan && state.scan?.templates[0] !== template) throw new Error("Unexpected discovery pass route.");
 				let added = 0;
 				for (const job of discovered) {
-					if (queued.has(job.template)) continue;
-					queued.add(job.template);
+					const prior = queued.get(job.template);
+					if (prior) {
+						if (identity.responseAudit && job.path && !prior.path) {
+							prior.path = job.path;
+							if (state.results[job.template]?.outcome === "fixture-unavailable")
+								delete state.results[job.template];
+						}
+						continue;
+					}
+					queued.set(job.template, job);
 					state.jobs.push(job);
 					delete state.discoveryComplete;
 					added++;

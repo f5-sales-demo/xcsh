@@ -13,6 +13,7 @@ interface ProxyOptions {
 	token: string;
 	signal: AbortSignal;
 	readOnly?: true;
+	bootstrapReads?: true;
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -65,21 +66,26 @@ async function forward(
 	}
 	const method = req.method ?? "";
 	const safeMethod = method === "GET" || method === "HEAD";
-	if (options.readOnly && !safeMethod) return refuse(res, 405, "Console survey permits only GET and HEAD.");
+	// The XC OpenAPI operations EvaluateAPIAccess and pbac.catalog.List
+	// read permission and catalogue data. Bind their method and complete path.
+	const target = req.url ?? "";
+	const bootstrapRead =
+		options.readOnly &&
+		options.bootstrapReads &&
+		((method === "POST" && target === `${options.prefix}/api/web/namespaces/system/evaluate-api-access`) ||
+			(method === "PUT" && target === `${options.prefix}/api/web/namespaces/system/catalogs`));
+	if (options.readOnly && !safeMethod && !bootstrapRead)
+		return refuse(res, 405, "Console survey request method refused.");
 	if (
 		(req.headers.origin !== undefined && req.headers.origin !== origin) ||
 		(!safeMethod && req.headers.origin !== origin) ||
 		(req.headers["sec-fetch-site"] !== undefined && !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
 	)
 		return refuse(res, 403, "Console request origin refused.");
-	const resolveRequest = options.readOnly ? surveyConsoleRequest : consoleRequest;
-	const request = resolveRequest(
-		method,
-		req.url ?? "",
-		options.prefix,
-		req.headers.accept?.includes("text/html") ?? false,
-	);
-	if (!request) return refuse(res, 403, "Outside the active Console context.");
+	const resolveRequest = options.readOnly && !bootstrapRead ? surveyConsoleRequest : consoleRequest;
+	const request = resolveRequest(method, target, options.prefix, req.headers.accept?.includes("text/html") ?? false);
+	if (!request || (bootstrapRead && request.kind !== "api"))
+		return refuse(res, 403, "Outside the active Console context.");
 	const disconnect = new AbortController();
 	const signal = AbortSignal.any([options.signal, disconnect.signal, AbortSignal.timeout(30_000)]);
 	res.on("close", () => disconnect.abort());
@@ -94,6 +100,17 @@ async function forward(
 		const bytes = await readBody(req, signal);
 		if (!bytes) return refuse(res, 413, "Console API request exceeds the size limit.");
 		const type = req.headers["content-type"];
+		if (bootstrapRead && bytes.length) {
+			if (type?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json")
+				return refuse(res, 415, "Console startup reads require JSON.");
+			try {
+				const value: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"));
+				if (!value || typeof value !== "object" || Array.isArray(value))
+					return refuse(res, 400, "Console startup reads require a JSON object.");
+			} catch {
+				return refuse(res, 400, "Console startup reads require a JSON object.");
+			}
+		}
 		if (bytes.length) {
 			if (!type) return refuse(res, 415, "Console API request body requires a content type.");
 			body = bytes;
