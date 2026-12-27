@@ -3,7 +3,8 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
+import { locateChrome } from "../src/browser/chrome-locate";
+import { chromeConsoleRequirements, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { type ConsoleProxy, startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { AUDIT_LOGS, HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
 import { consoleContextChangeSignal, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
@@ -15,6 +16,13 @@ let active: ConsoleProxy | undefined;
 afterEach(() => {
 	active?.close();
 	active = undefined;
+});
+
+test.skipIf(process.platform !== "darwin")("Chrome Console uses the native desktop on macOS", () => {
+	expect(chromeConsoleRequirements()).toEqual(locateChrome() ? [] : ["Install Google Chrome."]);
+	for (const display of ["isolated", "xorg", "wayland"] as const) {
+		expect(chromeConsoleRequirements(display)).toEqual(["Use the native macOS desktop for Chrome Console."]);
+	}
 });
 
 function local(
@@ -295,7 +303,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	60_000,
 );
 
-test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+test.skipIf(process.platform !== "linux" || process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"shutdown during Chrome readiness releases the private Xvfb display and scratch profile",
 	async () => {
 		const root = await mkdtemp(join(tmpdir(), "xcsh-chrome-shutdown-test-"));

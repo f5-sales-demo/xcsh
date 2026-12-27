@@ -18,6 +18,16 @@ describe("locateChrome", () => {
 		expect(r).toEqual({ path: MAC_CHROME, source: "macos" });
 	});
 
+	it("finds a user-installed Google Chrome app on macOS", () => {
+		const userChrome = `/Users/test${MAC_CHROME}`;
+		const r = locateChrome({
+			platform: "darwin",
+			env: { HOME: "/Users/test" },
+			exists: p => p === userChrome,
+		});
+		expect(r).toEqual({ path: userChrome, source: "macos" });
+	});
+
 	it("finds google-chrome on PATH on linux", () => {
 		const r = locateChrome({
 			platform: "linux",

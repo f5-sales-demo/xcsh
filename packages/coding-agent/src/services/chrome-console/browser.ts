@@ -10,10 +10,20 @@ import { locateChrome } from "../../browser/chrome-locate";
 import type { ConsoleProxy } from "./proxy";
 import { SESSION_COOKIE } from "./routes";
 
-export type ConsoleDisplay = "isolated" | "xorg" | "wayland";
+export type ConsoleDisplay = "isolated" | "xorg" | "wayland" | "macos";
 
-export function chromeConsoleRequirements(display: ConsoleDisplay = "isolated"): string[] {
-	if (process.platform !== "linux") return ["Chrome Console requires Linux."];
+const defaultDisplay: ConsoleDisplay = process.platform === "darwin" ? "macos" : "isolated";
+
+export function chromeConsoleRequirements(display: ConsoleDisplay = defaultDisplay): string[] {
+	if (process.platform !== "linux" && process.platform !== "darwin") {
+		return ["Chrome Console requires Linux or macOS."];
+	}
+	if (process.platform === "darwin" && display !== "macos") {
+		return ["Use the native macOS desktop for Chrome Console."];
+	}
+	if (process.platform === "linux" && display === "macos") {
+		return ["Use isolated, xorg, or wayland display mode on Linux."];
+	}
 	const missing: string[] = [];
 	if (!locateChrome()) missing.push("Install Google Chrome.");
 	if (display === "isolated" && (!Bun.which("Xvfb") || !Bun.which("xauth"))) missing.push("Install xvfb and xauth.");
@@ -121,7 +131,7 @@ export async function launchConsoleBrowser(options: {
 	proxy?: ConsoleProxy;
 	onClosed?: () => void;
 }): Promise<ConsoleBrowser> {
-	const display = options.display ?? "isolated";
+	const display = options.display ?? defaultDisplay;
 	const missing = chromeConsoleRequirements(display);
 	if (missing.length) throw new Error(missing.join(" "));
 	const executablePath = locateChrome()?.path;

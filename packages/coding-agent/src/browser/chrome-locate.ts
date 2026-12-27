@@ -36,12 +36,14 @@ export function locateChrome(opts: LocateChromeOpts = {}): LocatedChrome | null 
 	}
 
 	if (platform === "darwin") {
-		const macCandidates = [
-			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-			"/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
-			"/Applications/Chromium.app/Contents/MacOS/Chromium",
-		];
-		for (const c of macCandidates) if (exists(c)) return { path: c, source: "macos" };
+		const roots = ["/Applications"];
+		if (env.HOME) roots.push(path.join(env.HOME, "Applications"));
+		for (const app of ["Google Chrome", "Google Chrome Canary", "Chromium"]) {
+			for (const root of roots) {
+				const candidate = path.join(root, `${app}.app`, "Contents", "MacOS", app);
+				if (exists(candidate)) return { path: candidate, source: "macos" };
+			}
+		}
 		return null;
 	}
 
