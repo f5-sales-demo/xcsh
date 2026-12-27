@@ -433,7 +433,7 @@ CASES.update(
             "inspection",
             (
                 Turn(
-                    "Can I create one healthcheck? Include the remaining capacity.",
+                    "Can I create one more object under the `healthcheck` quota given the remaining capacity?",
                     (Call("xcsh_quotas", {}, r"fits"),),
                     (exchange("GET", QUOTA_USAGE, 200),),
                     facts=("{headroom}", r"remaining|available|headroom"),

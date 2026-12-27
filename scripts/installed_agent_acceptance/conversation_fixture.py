@@ -490,11 +490,15 @@ class ConversationFixture(Fixture):
         system = text_content({"content": body.get("system", [])})
         incoming = text_content(body["messages"][-1])
         if system.startswith(
-            "Classify an xcsh user's request about the read-only "
-            "HTTP load balancer inventory."
+            (
+                "Classify an xcsh user's request about the read-only "
+                "HTTP load balancer inventory.",
+                "Classify a read-only XC Health Checks inventory request.",
+                "Classify a read-only XC Origin Pools request.",
+            )
         ):
-            # These scenarios verify the XC API tool turn. The classifier can
-            # decline it independently of the fixture's scripted tool plan.
+            # Decline native inventory so the scripted conversation can
+            # exercise the intended catalog or tool exchange.
             reply = '{"action":"other"}'
         elif (
             self.case.fault == "auto-cert-job"
