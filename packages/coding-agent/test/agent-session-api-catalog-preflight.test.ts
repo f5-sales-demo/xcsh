@@ -6,6 +6,9 @@ import { Type } from "@sinclair/typebox";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import type { ApiCatalogPreflightIntent, ApiCatalogPreflightResult } from "../src/internal-urls/api-catalog-preflight";
+import { parseInternalUrl } from "../src/internal-urls/parse";
+import { InternalDocsProtocolHandler } from "../src/internal-urls/xcsh-protocol";
+import { formatDocs, retrieveDocs } from "../src/services/docs";
 import { ContextService } from "../src/services/xcsh-context";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -76,17 +79,37 @@ describe("AgentSession API catalog preflight", () => {
 		onMessages?: (messages: Message[]) => void,
 		xcshApi?: AgentTool,
 		tlsAudit?: AgentTool,
+		withSchemaDocs = false,
 	) {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("fixture model unavailable");
+		const handler = withSchemaDocs ? new InternalDocsProtocolHandler() : undefined;
+		const resolve = (uri: string) => handler!.resolve(parseInternalUrl(uri));
 		const read: AgentTool = {
 			name: "read",
 			label: "Read",
 			description: "Read",
 			parameters: Type.Object({ path: Type.String() }),
-			execute: async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
+			execute: async (_id, args) => ({
+				content: [
+					{
+						type: "text" as const,
+						text: handler ? (await resolve((args as { path: string }).path)).content : "ok",
+					},
+				],
+			}),
 		};
-		const tools = [read, ...(xcshApi ? [xcshApi] : []), ...(tlsAudit ? [tlsAudit] : [])];
+		const docs: AgentTool = {
+			name: "xcsh_docs",
+			label: "Documentation",
+			description: "Read bundled documentation.",
+			parameters: Type.Object({ query: Type.String() }),
+			async execute(_id, args) {
+				const result = await retrieveDocs(args as { query: string }, { fetchEnabled: false, resolve });
+				return { content: [{ type: "text", text: formatDocs(result) }], details: result };
+			},
+		};
+		const tools = [read, ...(handler ? [docs] : []), ...(xcshApi ? [xcshApi] : []), ...(tlsAudit ? [tlsAudit] : [])];
 		const agent = new Agent({
 			getApiKey: () => "test-key",
 			getToolChoice: () => session?.nextToolChoice(),
@@ -98,20 +121,49 @@ describe("AgentSession API catalog preflight", () => {
 				const stream = new MockAssistantStream();
 				queueMicrotask(() => {
 					stream.push({ type: "start", partial: assistant("") });
-					const needsConfiguration = xcshApi && !context.messages.some(message => message.role === "toolResult");
-					const response = assistant(needsConfiguration ? "" : "done");
-					if (needsConfiguration) {
-						response.content = [
-							{
-								type: "toolCall",
-								id: "xcsh-config-read",
-								name: xcshApi.name,
-								arguments: { path: "/api/config/namespaces/example/http_loadbalancers/example-lb" },
-							},
-						];
-						response.stopReason = "toolUse";
+					const user = context.messages.findLastIndex(message => message.role === "user");
+					const turn = context.messages.slice(user + 1);
+					const requests = withSchemaDocs ? turn : context.messages;
+					const needsConfiguration =
+						xcshApi &&
+						!requests.some(
+							message => message.role === "toolResult" && (!withSchemaDocs || message.toolName === "xcsh_api"),
+						);
+					const seconds = turn.some(
+						message =>
+							message.role === "toolResult" &&
+							/spec\.interval[\s\S]+seconds/i.test(JSON.stringify(message.content)),
+					);
+					const response = assistant(seconds ? "The interval is measured in seconds." : "done");
+					const input = context.messages[user];
+					const question =
+						input?.role === "user"
+							? typeof input.content === "string"
+								? input.content
+								: input.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
+							: "";
+					if (
+						withSchemaDocs &&
+						!turn.some(message => message.role === "toolResult" && message.toolName === "xcsh_docs") &&
+						question.includes("Separately,")
+					) {
+						response.content.push({
+							type: "toolCall",
+							id: "xcsh-docs-read",
+							name: "xcsh_docs",
+							arguments: { query: question.split(" Separately,")[0]! },
+						});
 					}
-					stream.push({ type: "done", reason: needsConfiguration ? "toolUse" : "stop", message: response });
+					if (needsConfiguration) {
+						response.content.push({
+							type: "toolCall",
+							id: `xcsh-config-read-${input?.timestamp}`,
+							name: xcshApi.name,
+							arguments: { path: "/api/config/namespaces/example/http_loadbalancers/example-lb" },
+						});
+					}
+					response.stopReason = response.content.some(part => part.type === "toolCall") ? "toolUse" : "stop";
+					stream.push({ type: "done", reason: response.stopReason, message: response });
 				});
 				return stream;
 			},
@@ -174,6 +226,52 @@ describe("AgentSession API catalog preflight", () => {
 		expect(
 			current.messages.some(message => message.role === "custom" && message.customType === "f5-xc-ai-assistant"),
 		).toBe(false);
+	});
+
+	it("keeps both released schema prompts off the tenant and preserves a separate explicit GET", async () => {
+		const calls: unknown[] = [];
+		const xcshApi: AgentTool = {
+			name: "xcsh_api",
+			label: "XC API",
+			description: "Read XC configuration.",
+			parameters: Type.Object({ path: Type.String() }),
+			async execute(_id, args) {
+				calls.push(args);
+				return { content: [{ type: "text", text: "Fixture load balancer." }] };
+			},
+		};
+		const current = createSession(async () => null, undefined, xcshApi, undefined, true);
+		const schemaPrompts = [
+			[
+				"What does the interval field in the F5 XC healthcheck schema control? Use product documentation and state the unit. Do not query the live tenant.",
+				"xcsh_docs",
+			],
+			[
+				"Use the read tool to open xcsh://api-spec/?resource=healthcheck&field=spec.interval. Explain the configured interval and its unit using that schema. Do not query a tenant.",
+				"read",
+			],
+		] as const;
+		for (const [request, tool] of schemaPrompts) {
+			const start = current.messages.length;
+			await current.prompt(request);
+			expect(calls).toHaveLength(0);
+			const turn = current.messages.slice(start);
+			const evidence = turn.find(message => message.role === "toolResult" && message.toolName === tool);
+			expect(JSON.stringify(evidence)).toMatch(/spec\.interval[\s\S]+seconds/i);
+			expect(JSON.stringify(turn.at(-1))).toContain("The interval is measured in seconds.");
+		}
+		const path = "/api/config/namespaces/example/http_loadbalancers/example-lb";
+		await current.prompt(`Use xcsh_api to GET ${path}.`);
+		expect(calls).toEqual([{ path }]);
+
+		const start = current.messages.length;
+		await current.prompt(
+			`What does the interval field in the F5 XC healthcheck schema control? Separately, use xcsh_api to GET ${path}.`,
+		);
+		expect(calls).toEqual([{ path }, { path }]);
+		const mixed = current.messages.slice(start);
+		expect(mixed.some(message => message.role === "toolResult" && message.toolName === "xcsh_docs")).toBe(true);
+		expect(JSON.stringify(mixed.at(-1))).toContain("The interval is measured in seconds.");
 	});
 
 	it("binds inventory and the named PQC follow-up before API catalog discovery", async () => {

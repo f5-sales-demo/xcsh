@@ -1,6 +1,12 @@
 import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
 import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "./cloudstatus-intent";
-import { docsCitationDirective, isDocsFollowup, isDocsQuestion } from "./docs-intent";
+import {
+	apiSchemaQuestionField,
+	docsCitationDirective,
+	explicitApiSpecRead,
+	isDocsFollowup,
+	isDocsQuestion,
+} from "./docs-intent";
 
 export type CapabilityReference = { kind: "tool" | "command" | "skill" | "integration"; name: string };
 
@@ -174,6 +180,21 @@ export function analyzeCapabilityRequest(question: string, docsContext = false):
 		});
 	}
 	return { reason: clauses.length ? "admitted" : "no-operation", clauses };
+}
+
+/** Pure schema turns can use prepared evidence and the tools-disabled answer phase. */
+export function prepareSchemaDocumentationCall(clauses: readonly CapabilityClause[]) {
+	const [clause, ...other] = clauses.filter(
+		clause =>
+			!/^(?:use|cite) (?:the )?(?:product|official|bundled) (?:documentation|docs)(?: and (?:state|include|give) the unit)?[.!?]?$/i.test(
+				clause.positive,
+			),
+	);
+	if (!clause || other.length) return;
+	const path = explicitApiSpecRead(clause.positive);
+	if (path) return { name: "read", arguments: { path } } as const;
+	if (clause.documentation && apiSchemaQuestionField(clause.positive) && Buffer.byteLength(clause.positive) <= 512)
+		return { name: "xcsh_docs", arguments: { query: clause.positive } } as const;
 }
 
 /** ARTEX metadata remains discoverable through marketplace listing only. This classifier supplies no attack route. */
