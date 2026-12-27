@@ -17,7 +17,7 @@
  * - xcsh://api-spec/network-allowlist - Bounded F5 XC network allowlist inventory
  * - xcsh://api-catalog/ - API operation catalog
  * - xcsh://api-catalog/{category} - Category operations with curl templates
- * - xcsh://documentation/ - Pinned offline F5 product and support documentation
+ * - xcsh://docs/f5/ - Pinned offline F5 product and support documentation
  * - xcsh://terraform/ - Terraform provider index
  * - xcsh://terraform/{category} - Category resource list
  * - xcsh://terraform/{category}/{resource} - Self-contained resource doc
@@ -88,8 +88,7 @@ const referenceGuides = new Map([
 	[API_TOOL_REFERENCE_HOST, apiToolReference],
 	["terraform-workflow", terraformWorkflow],
 ]);
-const DOCUMENTATION_HOST = "documentation";
-const TERRAFORM_DOCUMENTATION_HOST = "terraform-documentation";
+const DOCS_HOST = "docs";
 const BRANDING_HOST = "branding";
 const TERRAFORM_HOST = "terraform";
 const REGISTRY_HOST = "registry";
@@ -109,12 +108,14 @@ export function isTenantReadableDocumentation(input: string): boolean {
 	const host = url.rawHost;
 	if (!/^[a-z0-9.-]*$/.test(host)) return false;
 	if (host === API_CATALOG_HOST) return !isLiveApiCatalogRoute(url);
+	if (host === DOCS_HOST) {
+		const pathname = url.rawPathname ?? url.pathname;
+		return /^\/(?:f5|terraform)(?:\/|$)/.test(pathname) && !/^\/terraform\/release(?:\/|$)/.test(pathname);
+	}
 	if (referenceGuides.has(host)) return true;
 	if (
 		[
 			API_SPEC_HOST,
-			DOCUMENTATION_HOST,
-			TERRAFORM_DOCUMENTATION_HOST,
 			TERRAFORM_HOST,
 			BRANDING_HOST,
 			CONSOLE_HOST,
@@ -580,13 +581,17 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			};
 		}
 
-		if (host === TERRAFORM_DOCUMENTATION_HOST) {
+		if (host === DOCS_HOST && /^\/terraform\/release(?:\/|$)/.test(url.rawPathname ?? url.pathname)) {
+			return this.#providerDocumentation.resolve(url);
+		}
+
+		if (host === DOCS_HOST && /^\/terraform(?:\/|$)/.test(url.rawPathname ?? url.pathname)) {
 			if (!this.#terraformDocumentation)
 				throw new Error("Embedded Terraform documentation is unavailable in this build");
 			return this.#terraformDocumentation.resolve(url);
 		}
 
-		if (host === DOCUMENTATION_HOST) {
+		if (host === DOCS_HOST && /^\/f5(?:\/|$)/.test(url.rawPathname ?? url.pathname)) {
 			if (!this.#documentationResolver) throw new Error("Embedded documentation is unavailable in this build");
 			return this.#documentationResolver.resolve(url);
 		}
@@ -598,8 +603,6 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		if (host === TERRAFORM_HOST) {
 			return this.#getTerraformResolver().resolve(url);
 		}
-
-		if (host === "terraform-release") return this.#providerDocumentation.resolve(url);
 
 		if (host === REGISTRY_HOST) {
 			return this.#getRegistryResolver().resolve(url);
@@ -669,7 +672,7 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		const fleetEntry = `- [${FLEET_HOST}](${SCHEME_PREFIX}${FLEET_HOST}) — this repository's class and what you may author here`;
 		const apiSpecEntry = `- [${API_SPEC_HOST}/](${SCHEME_PREFIX}${API_SPEC_HOST}/) — F5 XC API specifications (${specs.index.domains.length} domains, v${specs.version})`;
 		const apiCatalogEntry = `- [${API_CATALOG_HOST}/](${SCHEME_PREFIX}${API_CATALOG_HOST}/) — F5 XC API operation catalog (${catalog.summaries.length} categories, v${catalog.index.version})`;
-		const documentationEntry = `- [${DOCUMENTATION_HOST}/](${SCHEME_PREFIX}${DOCUMENTATION_HOST}/) — pinned offline F5 product and support documentation`;
+		const documentationEntry = "- [docs/f5/](xcsh://docs/f5/) — pinned offline F5 product and support documentation";
 		const brandingEntry = `- [${BRANDING_HOST}](${SCHEME_PREFIX}${BRANDING_HOST}) — F5 XC branding and legacy name mapping (v${branding.version})`;
 		const tf = loadTerraformIndex();
 		const terraformEntry = `- [${TERRAFORM_HOST}/](${SCHEME_PREFIX}${TERRAFORM_HOST}/) — F5 XC Terraform provider (${"schema_version" in tf ? tf.pages.length : tf.resources.length} entries, ${"schema_version" in tf ? tf.providerTag : tf.version})`;
@@ -686,7 +689,7 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			`- [${API_TOOL_REFERENCE_HOST}](${SCHEME_PREFIX}${API_TOOL_REFERENCE_HOST}) — XC API payload examples`,
 			"- [terraform-workflow](xcsh://terraform-workflow) — Terraform evidence and configuration workflow",
 			documentationEntry,
-			`- [terraform-documentation/](xcsh://terraform-documentation/) — pinned offline Terraform provider documentation and HCL guidance`,
+			`- [docs/terraform/](xcsh://docs/terraform/) — pinned offline Terraform provider documentation and HCL guidance`,
 			brandingEntry,
 			terraformEntry,
 			registryEntry,

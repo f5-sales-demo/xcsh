@@ -3,13 +3,13 @@ import { measureCompleteRetrieval } from "./complete-measurement";
 
 test("complete measurement interleaves discovery and exact context with deterministic hashes", async () => {
 	const calls: string[] = [];
-	const uri = "xcsh://terraform-documentation/?search=test";
+	const uri = "xcsh://docs/terraform/?search=test";
 	const read = async (u: string) => {
 		calls.push(u);
 		return {
 			content:
 				u === uri
-					? "Selected leaf;\nRead: xcsh://terraform-documentation/documentation/test.md?view=context#field"
+					? "Selected leaf;\nRead: xcsh://docs/terraform/documentation/test.md?view=context#field"
 					: "Complete field section.",
 		};
 	};

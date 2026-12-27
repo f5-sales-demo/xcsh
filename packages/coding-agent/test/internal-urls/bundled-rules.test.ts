@@ -11,7 +11,7 @@ import { SessionManager } from "../../src/session/session-manager";
 describe("bundled system rules", () => {
 	it("ships every rule referenced directly by the system prompt", () => {
 		const names = getBundledRules().map(rule => rule.name);
-		expect(names).toContain("llms-search");
+		expect(names).not.toContain("llms-search");
 		expect(names).toContain("epistemic-integrity");
 	});
 
@@ -37,19 +37,17 @@ describe("bundled system rules", () => {
 		}
 	});
 
-	it("resolves llms-search without project or user rule discovery", async () => {
+	it("resolves epistemic-integrity without project or user rule discovery", async () => {
 		const router = new InternalUrlRouter();
 		router.register(new RuleProtocolHandler({ getRules: getBundledRules }));
 
-		const resource = await router.resolve("rule://llms-search");
+		const resource = await router.resolve("rule://epistemic-integrity");
 
-		expect(resource.sourcePath).toBe("embedded:llms-search.md");
-		expect(resource.content).toContain("Follow `## Contents` links recursively");
-		expect(resource.content).toContain("/_llms-txt/{locale}/");
-		expect(resource.content).toContain("xcsh-action");
+		expect(resource.sourcePath).toBe("embedded:epistemic-integrity.md");
+		expect(resource.content).toContain("# Epistemic Integrity Dialogue Examples");
 	});
 
-	it("resolves llms-search from an SDK session in a clean directory with discovery disabled", async () => {
+	it("resolves epistemic-integrity from an SDK session in a clean directory with discovery disabled", async () => {
 		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "xcsh-bundled-rule-"));
 		const { session } = await createAgentSession({
 			cwd: tempDir,
@@ -69,9 +67,9 @@ describe("bundled system rules", () => {
 		try {
 			const read = session.getToolByName("read");
 			expect(read).toBeDefined();
-			const result = await read?.execute("bundled-rule-test", { path: "rule://llms-search" });
+			const result = await read?.execute("bundled-rule-test", { path: "rule://epistemic-integrity" });
 			const text = result?.content.find(block => block.type === "text")?.text ?? "";
-			expect(text).toContain("xcsh-action");
+			expect(text).toContain("# Epistemic Integrity Dialogue Examples");
 		} finally {
 			await session.dispose();
 			fs.rmSync(tempDir, { recursive: true, force: true });

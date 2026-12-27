@@ -38,7 +38,7 @@ describe("Terraform documentation", () => {
 				"documentation/guides/reference.md",
 			),
 		).toBe(
-			"[Parent](xcsh://terraform-documentation/documentation/resources/http_loadbalancer/index.md#https) [External](https://example.com/)",
+			"[Parent](xcsh://docs/terraform/documentation/resources/http_loadbalancer/index.md#https) [External](https://example.com/)",
 		);
 	});
 	test("maps canonical Pages links and rejects Registry projection paths", () => {
@@ -48,7 +48,7 @@ describe("Terraform documentation", () => {
 				"documentation/index.md",
 			),
 		).toBe(
-			"[HTTPS](xcsh://terraform-documentation/documentation/resources/http_loadbalancer/properties/https/index.md#section)",
+			"[HTTPS](xcsh://docs/terraform/documentation/resources/http_loadbalancer/properties/https/index.md#section)",
 		);
 		expect(() => rewriteTerraformLinks("[Old](../docs/resources/example.md)", "documentation/index.md")).toThrow(
 			"Unsafe Terraform document path",

@@ -1,5 +1,6 @@
 import { kindResolver, type QuotaCategory } from "@f5-sales-demo/xcsh-f5-core";
 import type { TenantQuotaCheck, TenantQuotaQuery, TenantQuotaRequest } from "./tenant-quotas";
+import { prepareApplicationInventoryRead } from "./xcsh-api-paths";
 
 export type TenantQuotaIntent = { query: TenantQuotaQuery } | { clarification: string; pendingCount?: number };
 
@@ -229,6 +230,7 @@ function combinedCounterEvidence(question: string, selectedNamespace?: string): 
 	const query = { ...base.query };
 	for (const clause of clauses) {
 		const text = clause.toLowerCase();
+		if (query.count !== undefined && remainingCapacityPresentation.test(quotaText(clause))) continue;
 		const scope = inventoryRequest(clause, selectedNamespace);
 		const verifiesLimits = /^(?:compare|verify|check)\b.*\b(?:configured limits?|both (?:quota )?endpoints)\b/.test(
 			text,
@@ -271,6 +273,7 @@ export function resolveTenantQuotaIntent(
 	const text = quotaText(question);
 	if (
 		!text ||
+		prepareApplicationInventoryRead(question) ||
 		text.startsWith("/") ||
 		/["'“”]/.test(text) ||
 		historical.test(text) ||

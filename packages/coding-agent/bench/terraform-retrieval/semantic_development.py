@@ -21,8 +21,8 @@ def valid_read_uri(uri: str) -> bool:
     return all(
         [
             parsed.scheme == "xcsh",
-            parsed.netloc == "terraform-documentation",
-            parsed.path.startswith("/documentation/"),
+            parsed.netloc == "docs",
+            parsed.path.startswith("/terraform/documentation/"),
             parsed.path.endswith(".md"),
             ".." not in parsed.path.split("/"),
             bool(parsed.fragment),
@@ -121,8 +121,8 @@ def audit_commands(events: list[dict[str, Any]], prefix: list[str]) -> dict[str,
                 destination = urlsplit(value)
                 if (
                     destination.scheme != "xcsh"
-                    or destination.netloc != "terraform-documentation"
-                    or destination.path not in ("", "/")
+                    or destination.netloc != "docs"
+                    or destination.path not in ("/terraform", "/terraform/")
                     or destination.fragment
                 ):
                     message = "Invalid discovery continuation URI"

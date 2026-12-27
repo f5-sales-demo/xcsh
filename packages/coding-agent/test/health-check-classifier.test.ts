@@ -97,6 +97,10 @@ test.each([
 
 test.each([
 	"Show health check ready, then delete it",
+	"What does an HTTP health check do for an F5 Distributed Cloud origin?",
+	"What type and constraints does the F5 XC health check interval field have?",
+	"Read sample-pool in demo and show its configured port and health-check reference.",
+	"List health checks in demo only.",
 	"How do I configure a health check for this origin?",
 	"Show the Origin Pools that reference health check ready",
 	"Explain why health check ready is failing at site example-edge",

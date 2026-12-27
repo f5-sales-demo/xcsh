@@ -1,3 +1,6 @@
+import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
+import { docsCitationDirective, isDocsFollowup, isDocsQuestion } from "./docs-intent";
+
 export type CapabilityReference = { kind: "tool" | "command" | "skill" | "integration"; name: string };
 
 export type CapabilityLibraryEntry = {
@@ -45,7 +48,7 @@ const instructional = /\b(?:how to|instructions (?:for|to)|example of how|show m
 const negativeStart =
 	/^\s*(?:please\s+)?(?:no\b|never\b|do not\b|don['’]t\b|avoid\b|skip\b|without\b|(?:i|we) (?:do not|don['’]t) (?:need|want)\b)/i;
 const separators = new RegExp(
-	String.raw`[;\n]+|[.?!](?=\s)|,?\s+(?:and\s+then|then)\s+|,?\s+and\s+(?=(?:please\s+)?(?:also\s+)?(?:${directive.source}|which\b|what\b|can you\b|is\b|are\b))`,
+	String.raw`[;\n]+|[.?!](?=\s)|,?\s+(?:and\s+then|then)\s+|,?\s+and\s+(?=(?:please\s+)?(?:also\s+)?(?:${directive.source}|explain\b|which\b|what\b|where\b|how\b|why\b|can you\b|is\b|are\b))`,
 	"gi",
 );
 const localConstraint =
@@ -62,6 +65,7 @@ export interface CapabilityClause {
 	positive: string;
 	constraints: readonly { start: number; end: number; text: string }[];
 	scope: "user" | "project";
+	documentation?: "question" | "follow-up";
 }
 
 export interface CapabilityRequest {
@@ -132,7 +136,7 @@ function operationalText(text: string): boolean {
 	);
 }
 
-export function analyzeCapabilityRequest(question: string): CapabilityRequest {
+export function analyzeCapabilityRequest(question: string, docsContext = false): CapabilityRequest {
 	if (question.length > questionLimit) return { reason: "too-long", clauses: [] };
 	if (explicitCommand.test(question)) return { reason: "explicit-command", clauses: [] };
 	const clauses: CapabilityClause[] = [];
@@ -143,14 +147,19 @@ export function analyzeCapabilityRequest(question: string): CapabilityRequest {
 		const start = offset + segment.length - segment.trimStart().length;
 		const text = segment.trim();
 		offset = boundary.index + boundary[0].length;
-		if (!operationalText(text)) continue;
+		if (negativeStart.test(text) || docsCitationDirective.test(text)) continue;
 		const constraints = [...text.matchAll(localConstraint)].map(match => ({
 			start: start + match.index,
 			end: start + match.index + match[0].length,
 			text: match[0],
 		}));
 		const positive = text.replace(localConstraint, " ").trim();
-		if (!operationalText(positive)) continue;
+		const documentation = isDocsQuestion(positive)
+			? "question"
+			: docsContext && isDocsFollowup(positive)
+				? "follow-up"
+				: undefined;
+		if (!operationalText(positive) && !documentation) continue;
 		if (clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
 		clauses.push({
 			id: clauses.length + 1,
@@ -160,6 +169,7 @@ export function analyzeCapabilityRequest(question: string): CapabilityRequest {
 			positive,
 			constraints,
 			scope: capabilityInstallScope(positive),
+			...(documentation && { documentation }),
 		});
 	}
 	return { reason: clauses.length ? "admitted" : "no-operation", clauses };
@@ -264,8 +274,12 @@ export function retrieveCapabilities(
 			clause.id,
 			candidates
 				.flatMap(candidate => {
-					if (excluded(clause, candidate)) return [];
-					const direct = anchorScore(clause.positive, candidate);
+					if (excluded(clause, candidate) || (candidate.nativeTool === "xcsh_docs" && !clause.documentation))
+						return [];
+					const direct =
+						candidate.nativeTool === "xcsh_docs" && clause.documentation
+							? 95
+							: anchorScore(clause.positive, candidate);
 					const tool =
 						candidate.nativeTool ?? (candidate.capability?.kind === "tool" ? candidate.capability.name : "");
 					const rank = ranks.indexOf(tool);
@@ -356,13 +370,18 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 				positive = `${positive.slice(0, from)} ${positive.slice(to)}`;
 			}
 			positive = positive.trim();
+			const docsEvidence =
+				tool === "xcsh_docs" &&
+				(isDocsQuestion(positive) || (clause.documentation === "follow-up" && isDocsFollowup(positive)));
 			if (
-				operationalText(positive) &&
-				(directive.test(positive) ||
-					indirect.test(positive) ||
-					collectionQuestion.test(positive) ||
-					(definition.test(positive) && present.test(positive))) &&
-				(anchorScore(positive, candidate) || (tool && retrieval.rankTools?.(positive).includes(tool)))
+				docsEvidence ||
+				(tool !== "xcsh_docs" &&
+					operationalText(positive) &&
+					(directive.test(positive) ||
+						indirect.test(positive) ||
+						collectionQuestion.test(positive) ||
+						(definition.test(positive) && present.test(positive))) &&
+					(anchorScore(positive, candidate) || (tool && retrieval.rankTools?.(positive).includes(tool))))
 			) {
 				grounded = true;
 				break;
@@ -402,10 +421,18 @@ const arithmeticOperators: Record<string, string> = {
 
 export function prepareCapabilityNativeCall(
 	selection: CapabilitySelection,
-): { name: "read" | "calc"; arguments: Record<string, unknown> } | undefined {
+): { name: "read" | "calc" | "xcsh_docs" | "xcsh_api"; arguments: Record<string, unknown> } | undefined {
 	const { candidate, clause } = selection;
-	const text = clause.positive;
+	const text = clause.positive.replace(/^(?:please\s+)?also\s+/i, "");
 	if (clause.constraints.some(constraint => /\b(?:tools?|tool calls?)\b/i.test(constraint.text))) return;
+	if (candidate.nativeTool === "xcsh_api") {
+		const inventory = prepareApplicationInventoryRead(text);
+		return inventory && { name: "xcsh_api", arguments: inventory };
+	}
+	if (candidate.nativeTool === "xcsh_docs" && clause.documentation !== "follow-up") {
+		if (Buffer.byteLength(text) > 512) return;
+		return { name: "xcsh_docs", arguments: { query: text } };
+	}
 	if (candidate.nativeTool === "read") {
 		if (text.includes("://") || /\b(?:or|either)\b/i.test(text)) return;
 		const operands = [...text.matchAll(fileOperand)].map(match => match[1]!);
