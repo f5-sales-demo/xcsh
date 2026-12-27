@@ -523,7 +523,7 @@ class ConversationRun:
             self.check = "support-panel"
             check_support_panel(terminal, profile, self.fixture, turn, index)
             return False, False
-        terminal.send(turn.prompt + "\r")
+        terminal.submit_prompt(turn.prompt)
 
         if turn.interrupt:
             if self.case.fault == "cancel":
