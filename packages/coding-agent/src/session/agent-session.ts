@@ -362,10 +362,19 @@ import { ModelFamilyReviewError } from "../routing/model-family-registry";
 import { nativeClassifications } from "../routing/native-classifications";
 import { loadPluginClassifications, ownsPluginCapability } from "../routing/plugin-classifications";
 import {
+	mayResolveSupportList,
 	resolveSupportList,
 	SUPPORT_LIST_CLASSIFIER_PROMPT,
-	type SupportListIntent,
+	supportReadQuestion,
+	supportRequestsWrite,
 } from "../routing/support-list-intent";
+import { supportQuotaClauses } from "../routing/support-quota-clauses";
+import {
+	mayResolveSupportSummary,
+	prepareSupportSummary,
+	resolveSupportSummary,
+	SUPPORT_SUMMARY_CLASSIFIER_PROMPT,
+} from "../routing/support-summary-intent";
 import {
 	parseTenantOverviewSelection,
 	resolveTenantOverviewIntent,
@@ -385,6 +394,7 @@ import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfu
 import { requestedDocsLocale } from "../services/docs";
 import { isTenantOverviewFieldId, type TenantOverviewFieldId } from "../services/tenant-overview-fields";
 import { ADMIN_LOGIN_OPTIONS_ROUTE } from "../services/tenant-overview-paths";
+import { quotaRequestHasWrite, type TenantQuotaIntent } from "../services/tenant-quota-intent";
 import { prepareTlsAuditReview, prepareTlsAuditStatus, requestsTlsAuditReview } from "../services/tls-audit-review";
 import {
 	preparedLoadBalancerInventory,
@@ -397,7 +407,11 @@ import {
 import { guidanceIntent } from "../services/xc-guidance-intent";
 import { nonblankString } from "../services/xcsh-connected-account";
 import { xcshRequestScope } from "../services/xcsh-request-scope";
-import { type SupportListOutcome, supportMatchesFilter } from "../services/xcsh-support";
+import {
+	SUPPORT_SYNOPSIS_INPUT_BYTES,
+	SUPPORT_SYNOPSIS_PROMPT,
+	type SupportSynopsisInput,
+} from "../services/xcsh-support-synopsis";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -428,7 +442,12 @@ import { ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
 import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
-import { kPrepareLatestSupportReply, kPrepareSupportList, type XcshSupportTool } from "../tools/xcsh-support";
+import {
+	kPrepareLatestSupportReply,
+	kPrepareSupportList,
+	kSupportSummaryReference,
+	type XcshSupportTool,
+} from "../tools/xcsh-support";
 import { tenantOverviewBinding } from "../tools/xcsh-tenant-overview";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
@@ -2901,6 +2920,29 @@ export class AgentSession {
 		return authorized;
 	}
 
+	getSupportSynopsisInputBudget(): number {
+		const family = this.#activeModelFamily();
+		const model = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+		// UTF-8 bytes conservatively bound the text tokens, with room for the prompt and output.
+		return Math.min(SUPPORT_SYNOPSIS_INPUT_BYTES, Math.max(1024, (model?.contextWindow ?? 64 * 1024) - 2048));
+	}
+
+	async requestSupportSynopsis(input: SupportSynopsisInput, signal: AbortSignal): Promise<string | undefined> {
+		const family = this.#activeModelFamily();
+		const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+		if (!utility || signal.aborted) return;
+		const result = await this.#requestRoutingText("", utility, utility, signal, () => {}, {
+			systemPrompt: SUPPORT_SYNOPSIS_PROMPT,
+			input: JSON.stringify(input),
+			timeoutMs: 15_000,
+			outputTokens: 600,
+			authorize: model => this.authorizeFamilyRequest(model),
+			kind: "xcsh_support_synopsis",
+			thinking: ThinkingLevel.Low,
+		});
+		if (!signal.aborted && this.#activeModelFamily() === family) return result;
+	}
+
 	/** Apply the reviewed assignments and publish the selection after persistence. */
 	async applyModelFamily(
 		family: ModelFamilyId,
@@ -4863,6 +4905,7 @@ export class AgentSession {
 			eligibleForLocalRead &&
 			!tenantOverview &&
 			!explicitXcApi &&
+			!supportQuotaClauses(scopedReadText) &&
 			!(
 				preserveNativeRead &&
 				(preserveNativeRead.name === "xcsh_quotas" || preserveNativeRead.name === "tls_audit" || !scopedInventory)
@@ -5876,6 +5919,35 @@ export class AgentSession {
 		return !!this.#identityResources && !this.#toolChoiceQueue.inspect().length && !!exactIdentityIntent(question);
 	}
 
+	async tryLocalSupportList(question: string, text: string): Promise<boolean> {
+		if (this.#planModeState?.enabled || this.#toolChoiceQueue.inspect().length || supportQuotaClauses(question))
+			return false;
+		const support = this.#supportTool();
+		const intent = support?.[kPrepareSupportList]?.(question);
+		if (!support || !intent || this.isStreaming || this.isCompacting || this.#planDecisionInFlight) return false;
+		const generation = this.#promptGeneration;
+		const execution = captureNextContextExecution(this.settings);
+		this.endAIAssistantCarryover();
+		await this.#showLocalReadTurn(text, async () => {
+			const admission = this.#nativeReadAdmission(execution, generation);
+			try {
+				if (!admission.ready() || this.#supportTool() !== support) return;
+				const result = await runWithContextExecution(execution, () =>
+					support.execute(crypto.randomUUID(), intent, admission.signal),
+				);
+				if (!admission.ready() || this.#supportTool() !== support) return;
+				const content = result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+				return { message: inventoryMessage(content, {}) };
+			} catch (error) {
+				if (!admission.ready()) return;
+				return { message: inventoryMessage(error instanceof Error ? error.message : String(error), {}) };
+			} finally {
+				admission.dispose();
+			}
+		});
+		return true;
+	}
+
 	#identityAllowed(subject: IdentitySubject): boolean {
 		if (subject === "clarify") return true;
 		if (subject === "account") return !!this.getPreparedTool("xcsh_api");
@@ -6694,207 +6766,241 @@ export class AgentSession {
 		}
 	}
 
-	async tryInteractiveSupportList(
+	async #classifySupportQuestion(
 		question: string,
-		text: string,
-		open: (
-			intent: SupportListIntent,
-			execution: ContextExecutionSnapshot,
-			onOutcome: (outcome: SupportListOutcome) => void,
-			isCurrent: () => boolean,
-		) => Promise<void>,
-	): Promise<boolean> {
-		const name = "xcsh_support";
-		const tool = this.getPreparedTool(name) as
-			| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareSupportList>>)
-			| undefined;
-		if (
-			!tool?.[kPrepareSupportList] ||
-			this.isStreaming ||
-			this.isCompacting ||
-			this.#planModeState?.enabled ||
-			this.#planDecisionInFlight ||
-			this.#toolChoiceQueue.inspect().length
-		)
-			return false;
+		systemPrompt: string,
+		kind: "xcsh_support_list_classifier" | "xcsh_support_summary_classifier",
+		signal: AbortSignal,
+		hasReference?: boolean,
+	) {
+		const family = this.#activeModelFamily();
+		const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+		if (!utility || signal.aborted) return;
+		const raw = await this.#requestRoutingText(question, utility, utility, signal, () => {}, {
+			systemPrompt,
+			input: JSON.stringify({ question, hasReference }),
+			timeoutMs: 5_000,
+			authorize: model => this.authorizeFamilyRequest(model),
+			kind,
+		});
+		if (!signal.aborted && this.#activeModelFamily() === family) return raw;
+	}
 
-		this.#sessionTransitions.assertAvailable();
-		const generation = this.#promptGeneration;
-		const sessionId = this.sessionId;
-		const leaf = this.sessionManager.getLeafId();
-		const execution = captureNextContextExecution(this.settings);
-		const ownerCurrent = () => this.#isPromptCurrent(generation) && this.sessionId === sessionId;
-		const current = () =>
-			ownerCurrent() && this.getPreparedTool(name) === tool && isUnchangedConsoleExecution(this.settings, execution);
-		const admissionCurrent = () => current() && this.sessionManager.getLeafId() === leaf;
-		await this.#assertTenantWorkspaceContext();
-		if (!admissionCurrent()) return true;
-
-		const started = performance.now();
-		const controller = new AbortController();
+	#nativeReadAdmission(execution: ContextExecutionSnapshot, generation: number, signal?: AbortSignal) {
+		const owner = this.sessionManager;
+		let leaf = owner.getLeafId();
+		const branchLength = owner.getBranch().length;
 		const context = this.contextService;
+		const controller = new AbortController();
+		const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+		const current = () =>
+			!cancellation.aborted &&
+			this.#isPromptCurrent(generation) &&
+			this.sessionManager === owner &&
+			isUnchangedConsoleExecution(this.settings, execution);
+		const onBranch = () => {
+			if (!current()) return false;
+			return !leaf || owner.getLeafId() === leaf || owner.getBranch().some(entry => entry.id === leaf);
+		};
+		const ready = () => current() && owner.getLeafId() === leaf && !this.#toolChoiceQueue.inspect().length;
 		const changed = () => {
-			if (!admissionCurrent()) controller.abort();
+			if (!current()) controller.abort();
 		};
 		context?.onContextChange(changed);
 		this.#holmesIntentControllers.add(controller);
-		let route: Awaited<ReturnType<typeof resolveSupportList>>;
-		try {
-			route = await runWithContextExecution(execution, () =>
-				resolveSupportList(question, async input => {
-					const family = this.#activeModelFamily();
-					const model = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
-					if (!model) return;
-					return this.#requestRoutingText(input, model, model, controller.signal, () => {}, {
-						systemPrompt: SUPPORT_LIST_CLASSIFIER_PROMPT,
-						input: JSON.stringify({ question: input }),
-						timeoutMs: 2_000,
-						authorize: model => this.#getRequestAuthorization(model),
-						kind: "xcsh_support_list_classifier",
-					});
-				}),
-			);
-		} finally {
-			this.#holmesIntentControllers.delete(controller);
-			context?.offContextChange(changed);
-		}
-		const admitted = !controller.signal.aborted && admissionCurrent();
-		const diagnostic = {
-			type: "support_list_routing",
-			source: route.source,
-			decision: !admitted ? "cancelled" : route.intent ? "list" : "ordinary",
-			elapsedMs: performance.now() - started,
+		return {
+			owner,
+			signal: cancellation,
+			ready,
+			adoptToolSelection: () => {
+				const branch = owner.getBranch();
+				if (onBranch() && branch.slice(branchLength).every(entry => entry.type === "tool_selection"))
+					leaf = owner.getLeafId();
+			},
+			atLeaf: () => owner.getLeafId() === leaf,
+			onBranch,
+			current,
+			cancel: () => controller.abort(),
+			dispose: () => {
+				context?.offContextChange(changed);
+				this.#holmesIntentControllers.delete(controller);
+			},
 		};
-		logger.debug("Support list routing", diagnostic);
-		recordRoutingBenchmark(diagnostic);
-		if (!admitted) return true;
-		const intent = route.intent;
-		if (!intent || this.isStreaming || this.isCompacting || this.#toolChoiceQueue.inspect().length) return false;
-
-		this.endAIAssistantCarryover();
-		this.#flushPendingBashMessages();
-		this.#flushPendingPythonMessages();
-		const admittedLeaf = this.sessionManager.getLeafId();
-		const user = { role: "user", content: text, attribution: "user", timestamp: Date.now() } as const;
-		this.#turnPhase.startTurn();
-		const turnId = this.#turnPhase.current.turnId;
-		let committed: Promise<void> | undefined;
-		const publish = (outcome: SupportListOutcome) => {
-			if (committed || !ownerCurrent() || this.sessionManager.getLeafId() !== admittedLeaf) return;
-			if (outcome.status !== "cancelled" && !current()) return;
-			const coverage = outcome.status === "loaded" ? (outcome.list.partial ? "partial" : "complete") : "unavailable";
-			const count =
-				outcome.status === "loaded"
-					? outcome.list.cases.filter(item => supportMatchesFilter(item, intent.filter)).length
-					: undefined;
-			const details = { scope: intent.scope, filter: intent.filter, coverage, outcome: outcome.status, count };
-			const content =
-				count === undefined
-					? `Support requests · ${intent.scope} · ${intent.filter} · ${outcome.status}`
-					: `Support requests · ${intent.scope} · ${intent.filter} · ${count} returned${coverage === "partial" ? " · Partial results" : ""}`;
-			committed = this.#publishLocalTurn(user, {
-				role: "custom",
-				customType: "support_list",
-				attribution: "agent",
-				content,
-				details,
-				display: true,
-				timestamp: Date.now(),
-			});
-			void committed.catch(() => {});
-			if (this.#turnPhase.current.turnId === turnId)
-				this.#turnPhase.settle(
-					outcome.status === "loaded" ? "stop" : outcome.status === "cancelled" ? "aborted" : "error",
-				);
-		};
-		try {
-			await open(
-				intent,
-				execution,
-				publish,
-				() => current() && (!!committed || this.sessionManager.getLeafId() === admittedLeaf),
-			);
-		} finally {
-			publish({ status: "cancelled" });
-			if (this.#turnPhase.current.turnId === turnId && !committed) this.#turnPhase.settle("aborted");
-			await committed;
-		}
-		return true;
 	}
 
-	async #promptSupportList(
+	#supportTool() {
+		const tool = this.getPreparedTool("xcsh_support") as
+			| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareSupportList | typeof kSupportSummaryReference>>)
+			| undefined;
+		return tool?.[kPrepareSupportList] ? tool : undefined;
+	}
+
+	async #prepareSupportRead(
+		tool: NonNullable<ReturnType<AgentSession["getPreparedTool"]>> &
+			Partial<Pick<XcshSupportTool, typeof kPrepareSupportList | typeof kSupportSummaryReference>>,
+		question: string,
+		signal: AbortSignal,
+		local: boolean,
+	) {
+		const reference = tool[kSupportSummaryReference]?.();
+		if (mayResolveSupportSummary(question, reference)) {
+			return (
+				prepareSupportSummary(question, reference) ??
+				(local
+					? undefined
+					: resolveSupportSummary(question, reference, (input, hasReference) =>
+							this.#classifySupportQuestion(
+								input,
+								SUPPORT_SUMMARY_CLASSIFIER_PROMPT,
+								"xcsh_support_summary_classifier",
+								signal,
+								hasReference,
+							),
+						))
+			);
+		}
+		return (
+			tool[kPrepareSupportList]?.(question) ??
+			(!local && mayResolveSupportList(question)
+				? (
+						await resolveSupportList(question, input =>
+							this.#classifySupportQuestion(
+								input,
+								SUPPORT_LIST_CLASSIFIER_PROMPT,
+								"xcsh_support_list_classifier",
+								signal,
+							),
+						)
+					).intent
+				: undefined)
+		);
+	}
+
+	async #promptNativeDomainReads(
 		message: Extract<AgentMessage, { role: "user" }>,
 		question: string,
+		mixed: ReturnType<typeof supportQuotaClauses>,
 		execution: ContextExecutionSnapshot,
 		generation: number,
 		signal: AbortSignal | undefined,
 		onAdmission: () => void,
 	): Promise<boolean> {
-		const name = "xcsh_support";
-		const tool = this.getPreparedTool(name) as
-			| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareSupportList>>)
-			| undefined;
-		const args = tool?.[kPrepareSupportList]?.(question);
-		if (!args) return false;
-		const sessionId = this.sessionId;
-		const context = this.contextService;
-		const controller = new AbortController();
-		const turnSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-		const current = () =>
-			!turnSignal.aborted &&
-			this.#isPromptCurrent(generation) &&
-			this.sessionId === sessionId &&
-			this.getPreparedTool(name) === tool &&
-			isUnchangedConsoleExecution(this.settings, execution);
-		const changed = () => {
-			if (!current()) controller.abort();
-		};
-		const directive = `prepared-support-${this.#turnPhase.current.turnId}`;
-		context?.onContextChange(changed);
+		if (
+			isExplicitDeferredToolDiscovery(question) ||
+			requestsExplicitXcApi(question) ||
+			isHolmesEvidenceOnly(question) ||
+			quotaRequestHasWrite(question) ||
+			supportRequestsWrite(question)
+		)
+			return false;
+		const admission = this.#nativeReadAdmission(execution, generation, signal);
+		const directive = `prepared-domain-read-${this.#turnPhase.current.turnId}`;
+		const plan: { tool: AgentTool; call: ToolCall }[] = [];
+		let quotaIntent: TenantQuotaIntent | undefined;
 		try {
-			if (!current()) return true;
-			if (!this.getActiveToolNames().includes(name)) {
-				const activated = await this.activateDiscoveredTools([name]);
-				if (!current()) return true;
-				if (!activated.includes(name)) return false;
+			if (!admission.ready()) return !admission.current();
+			if (mixed && (!mixed.independent || !supportReadQuestion(question))) return false;
+			const clauses = mixed?.clauses ?? ["support", "quota"].map(domain => ({ domain, text: question }));
+			for (const { domain, text } of clauses) {
+				if (!admission.ready()) return !admission.current();
+				let tool: AgentTool | undefined;
+				let args: Record<string, unknown> | undefined;
+				if (domain === "support") {
+					const support = this.#supportTool();
+					tool = support;
+					const intent = support && (await this.#prepareSupportRead(support, text, admission.signal, !!mixed));
+					if (intent && (!mixed || intent.action !== "summarize" || intent.caseId)) args = { ...intent };
+				} else if (domain === "quota") {
+					const quota = this.getPreparedTool("xcsh_quotas");
+					if (
+						quota &&
+						this.getActiveToolNames().includes(quota.name) &&
+						!this.#extensionRunner?.getAllRegisteredTools().some(entry => entry.definition.name === quota.name)
+					) {
+						tool = quota;
+						quotaIntent = await this.#resolveQuotaRead(
+							text,
+							execution,
+							admission.owner,
+							admission.signal,
+							!!mixed,
+						);
+						if (quotaIntent && (!mixed || "query" in quotaIntent))
+							args = "query" in quotaIntent ? { ...quotaIntent.query } : {};
+					}
+				}
+				if (!admission.ready()) return !admission.current();
+				if (!tool || !args) {
+					if (mixed) return false;
+					continue;
+				}
+				plan.push({
+					tool,
+					call: {
+						type: "toolCall",
+						id: `call_${crypto.randomUUID().replaceAll("-", "")}`,
+						name: tool.name,
+						arguments: args,
+					},
+				});
+				if (!mixed) break;
 			}
-			const leaf = this.sessionManager.getLeafId();
-			const dispatchable = () => current() && this.getActiveToolNames().includes(name);
-			const call: ToolCall = {
-				type: "toolCall",
-				id: `call_support_${crypto.randomUUID().replaceAll("-", "")}`,
-				name,
-				arguments: { ...args },
+			if (!plan.length) return false;
+			const inactive = plan.filter(({ tool }) => !this.getActiveToolNames().includes(tool.name));
+			if (inactive.length) {
+				await this.activateDiscoveredTools(inactive.map(({ tool }) => tool.name));
+				admission.adoptToolSelection();
+			}
+			const onTurn = () => {
+				const lastUser = admission.owner
+					.getBranch()
+					.findLast(entry => entry.type === "message" && entry.message.role === "user");
+				return (
+					admission.onBranch() &&
+					(lastUser?.type !== "message" || lastUser.message.timestamp === message.timestamp || admission.atLeaf())
+				);
 			};
-			const choice = { type: "function", name } as const;
+			const toolsCurrent = () =>
+				plan.every(
+					({ tool }) => this.getPreparedTool(tool.name) === tool && this.getActiveToolNames().includes(tool.name),
+				);
+			if (!admission.ready() || !toolsCurrent()) return !admission.current();
+			if (quotaIntent) rememberQuotaIntent(execution, admission.owner, question, quotaIntent);
 			this.#toolChoiceQueue.push(
 				(function* () {
-					if (dispatchable()) yield choice;
-					else controller.abort();
+					for (const { call } of plan) {
+						if (!onTurn() || !toolsCurrent()) {
+							admission.cancel();
+							return;
+						}
+						yield { choice: { type: "function", name: call.name } as const, preparedCall: call };
+					}
+					if (!onTurn() || !toolsCurrent()) admission.cancel();
 				})(),
-				{ label: directive, preparedCall: call },
+				{ label: directive },
 			);
+			const last = plan.at(-1)!.call;
 			await this.#promptAgentWithIdleRetry(
 				[message],
 				{
-					signal: turnSignal,
+					signal: admission.signal,
 					preparedCallsOnChat: true,
 					preparedToolAnswer: result =>
-						result.toolName === name && result.toolCallId === call.id ? "" : undefined,
+						result.toolName === last.name && result.toolCallId === last.id ? "" : undefined,
 				},
 				() => {
-					if (!dispatchable() || this.sessionManager.getLeafId() !== leaf) controller.abort();
-					turnSignal.throwIfAborted();
+					if (!admission.onBranch() || !toolsCurrent()) admission.cancel();
+					admission.signal.throwIfAborted();
 					onAdmission();
 				},
 			);
 			return true;
 		} catch (error) {
-			if (!current()) return true;
+			if (!admission.current()) return true;
 			throw error;
 		} finally {
 			this.#toolChoiceQueue.removeByLabel(directive);
-			context?.offContextChange(changed);
+			admission.dispose();
 		}
 	}
 
@@ -7039,6 +7145,7 @@ export class AgentSession {
 					: [];
 			const documentationRequested = documentationClauses.some(clause => clause.documentation);
 			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
+			const mixedRead = humanQuestion ? supportQuotaClauses(humanQuestion) : undefined;
 			if (
 				message.role === "user" &&
 				humanQuestion &&
@@ -7075,15 +7182,17 @@ export class AgentSession {
 					agentLoopStarted = true;
 				};
 				if (
-					(await this.#promptSupportList(
+					(await this.#promptNativeDomainReads(
 						message,
 						humanQuestion,
+						mixedRead,
 						execution,
 						generation,
 						options?.signal,
 						onAdmission,
 					)) ||
-					(await this.#promptIam(message, humanQuestion, execution, generation, options?.signal, onAdmission))
+					(!mixedRead &&
+						(await this.#promptIam(message, humanQuestion, execution, generation, options?.signal, onAdmission)))
 				) {
 					if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
 					return;
@@ -7107,6 +7216,7 @@ export class AgentSession {
 				humanQuestion && !options?.beforeAdmission && prepareTlsAuditStatus(humanQuestion, branch, reviewScope);
 			const supportReplyTool =
 				humanQuestion &&
+				!mixedRead &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
@@ -7152,6 +7262,7 @@ export class AgentSession {
 				!evidenceOnly &&
 				!tlsReviewRequested &&
 				!explicitXcApi &&
+				!mixedRead &&
 				!isExplicitDeferredToolDiscovery(humanQuestion)
 					? humanQuestion
 					: undefined;
@@ -7181,8 +7292,7 @@ export class AgentSession {
 			const nativeCall = portReview
 				? { name: "xcsh_api", arguments: portReview }
 				: nativeQuestion
-					? ((await this.#prepareQuotaRead(nativeQuestion, generation, options?.signal)) ??
-						this.#prepareNativeRead(nativeQuestion, false))
+					? this.#prepareNativeRead(nativeQuestion, false)
 					: undefined;
 			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
 			const priorCard = humanQuestion ? this.getInventoryCard(undefined, true) : undefined;
@@ -7200,6 +7310,7 @@ export class AgentSession {
 				!documentationRequested &&
 				!evidenceOnly &&
 				!explicitXcApi &&
+				!mixedRead &&
 				nativeCall?.name !== "xcsh_quotas" &&
 				(nativeCall?.name !== "tls_audit" ||
 					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&
@@ -7392,7 +7503,13 @@ export class AgentSession {
 			const definition = family && getModelFamilyDefinition(family.id);
 			let classifierModel: string | undefined;
 			const holmes =
-				humanQuestion && !documentationRequested && !evidenceOnly && !nativeCall && !tlsReviewRequested && committed
+				humanQuestion &&
+				!mixedRead &&
+				!documentationRequested &&
+				!evidenceOnly &&
+				!nativeCall &&
+				!tlsReviewRequested &&
+				committed
 					? await this.#prepareHolmesIntent(
 							humanQuestion,
 							generation,
@@ -7411,6 +7528,7 @@ export class AgentSession {
 			const capabilityRoute =
 				message.role === "user" &&
 				humanQuestion &&
+				!mixedRead &&
 				!holmes &&
 				!nativeCall &&
 				!evidenceOnly &&
@@ -7692,6 +7810,28 @@ export class AgentSession {
 					display: false,
 					attribution: "agent",
 					content: prompt.render(capabilityRoutePrompt, { capabilities: JSON.stringify(capabilityRoute.hints) }),
+					timestamp: Date.now(),
+				});
+			}
+			if (mixedRead) {
+				const support = this.#supportTool();
+				if (support && !this.getActiveToolNames().includes(support.name)) {
+					await this.activateDiscoveredTools([support.name]);
+					if (
+						!this.#isPromptCurrent(generation) ||
+						options?.signal?.aborted ||
+						(execution && !isUnchangedConsoleExecution(this.settings, execution))
+					)
+						return;
+				}
+				messages.push({
+					role: "custom",
+					customType: "support-quota-routing",
+					contextOnly: true,
+					display: false,
+					attribution: "agent",
+					content:
+						"The user asked for both XC Support and quota information. Handle both parts in the requested order. If a dependency or missing ticket or counter prevents a grounded answer, ask for that information explicitly. For a ticket synopsis or technical outcome, use the summarize action of xcsh_support. For a named quota counter, use xcsh_quotas for that counter. Reuse successful reads in the answer.",
 					timestamp: Date.now(),
 				});
 			}
@@ -8100,6 +8240,8 @@ export class AgentSession {
 				| "xcsh_iam_classifier"
 				| "xcsh_tenant_overview_classifier"
 				| "xcsh_support_list_classifier"
+				| "xcsh_support_summary_classifier"
+				| "xcsh_support_synopsis"
 				| "xcsh_console_classifier"
 				| "xcsh_identity_classifier"
 				| "xcsh_identity_reasoning"
@@ -8128,6 +8270,12 @@ export class AgentSession {
 					? classifyXcContext(currentContextExecution() ?? captureNextContextExecution(this.settings))
 					: undefined;
 				const input = request ? JSON.parse(request.input) : { question };
+				const reasoning = toReasoningEffort(
+					resolveThinkingLevelForModel(model, request?.thinking ?? ThinkingLevel.Low, {
+						strictUnsupported: request?.thinking === undefined,
+					}),
+				);
+				const requestStarted = performance.now();
 				const stream = await this.agent.streamFn(
 					model,
 					{
@@ -8147,13 +8295,16 @@ export class AgentSession {
 						maxTokens: request?.outputTokens ?? (model.provider === VERTEX_FAMILY_PROVIDER ? 768 : 350),
 						signal: cancellation,
 						maxRetries: 0,
-						reasoning: toReasoningEffort(
-							resolveThinkingLevelForModel(model, request?.thinking ?? ThinkingLevel.Low, {
-								strictUnsupported: request?.thinking === undefined,
-							}),
-						),
+						reasoning,
 					},
 				);
+				let firstTextMs: number | undefined;
+				if (request?.kind === "xcsh_support_synopsis") {
+					for await (const event of stream) {
+						if (event.type === "text_delta" && event.delta.trim())
+							firstTextMs ??= performance.now() - requestStarted;
+					}
+				}
 				const response = await stream.result();
 				request?.onResponse?.(response);
 				recordRoutingBenchmark({
@@ -8161,6 +8312,13 @@ export class AgentSession {
 					model: modelSelector(model),
 					stop: cancellation.aborted ? "aborted" : response.stopReason,
 					elapsedMs: performance.now() - started,
+					...(request?.kind === "xcsh_support_synopsis"
+						? {
+								reasoning,
+								firstTextMs,
+								completionMs: performance.now() - requestStarted,
+							}
+						: {}),
 					usage: {
 						input: response.usage.input,
 						output: response.usage.output,
@@ -8690,65 +8848,32 @@ export class AgentSession {
 		};
 	}
 
-	async #prepareQuotaRead(question: string, generation: number, signal?: AbortSignal) {
-		const tool = this.getPreparedTool("xcsh_quotas");
-		if (
-			!tool ||
-			!this.getActiveToolNames().includes("xcsh_quotas") ||
-			this.#extensionRunner?.getAllRegisteredTools().some(entry => entry.definition.name === "xcsh_quotas")
-		)
-			return;
-		const owner = this.sessionManager;
-		const leaf = owner.getLeafId();
-		const execution = captureContextExecution(this.settings);
-		const current = () =>
-			this.#isPromptCurrent(generation) &&
-			!signal?.aborted &&
-			this.sessionManager === owner &&
-			owner.getLeafId() === leaf &&
-			this.getPreparedTool("xcsh_quotas") === tool &&
-			this.getActiveToolNames().includes("xcsh_quotas") &&
-			isUnchangedConsoleExecution(this.settings, execution);
-		let intent = admitTenantQuotaIntent(execution, owner, question);
-		if (!intent) {
-			const input = tenantQuotaClassification(execution, owner, question);
-			if (!input?.choices.length) return;
-			const family = this.#activeModelFamily();
-			const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
-			const controller = new AbortController();
-			const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-			const context = this.contextService;
-			const changed = () => {
-				if (!current()) controller.abort();
-			};
-			context?.onContextChange(changed);
-			this.#holmesIntentControllers.add(controller);
-			try {
-				const raw =
-					utility && current()
-						? await this.#requestRoutingText(question, utility, utility, cancellation, () => {}, {
-								input: JSON.stringify(input),
-								systemPrompt: QUOTA_CLASSIFIER_PROMPT,
-								timeoutMs: 6000,
-								outputTokens: 512,
-								thinking: ThinkingLevel.Low,
-								kind: "xcsh_quota_classifier",
-								authorize: model => this.authorizeFamilyRequest(model),
-							})
-						: undefined;
-				intent = classifyTenantQuotaResponse(
-					current() && this.#activeModelFamily() === family ? raw : undefined,
-					input,
-				);
-			} finally {
-				context?.offContextChange(changed);
-				this.#holmesIntentControllers.delete(controller);
-			}
-		}
-		if (!current())
-			intent = { clarification: "The XC context or conversation changed. Run the quota request again." };
-		rememberQuotaIntent(execution, owner, question, intent);
-		return { name: "xcsh_quotas", arguments: "query" in intent ? { ...intent.query } : {} };
+	async #resolveQuotaRead(
+		question: string,
+		execution: ContextExecutionSnapshot,
+		owner: SessionManager,
+		signal: AbortSignal,
+		local: boolean,
+	): Promise<TenantQuotaIntent | undefined> {
+		const intent = admitTenantQuotaIntent(execution, owner, question, false);
+		if (intent || local) return intent;
+		const input = tenantQuotaClassification(execution, owner, question);
+		if (!input?.choices.length) return;
+		const family = this.#activeModelFamily();
+		const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+		const raw =
+			utility && !signal.aborted
+				? await this.#requestRoutingText(question, utility, utility, signal, () => {}, {
+						input: JSON.stringify(input),
+						systemPrompt: QUOTA_CLASSIFIER_PROMPT,
+						timeoutMs: 6000,
+						outputTokens: 512,
+						thinking: ThinkingLevel.Low,
+						kind: "xcsh_quota_classifier",
+						authorize: model => this.authorizeFamilyRequest(model),
+					})
+				: undefined;
+		if (!signal.aborted && this.#activeModelFamily() === family) return classifyTenantQuotaResponse(raw, input);
 	}
 
 	#prepareNativeRead(

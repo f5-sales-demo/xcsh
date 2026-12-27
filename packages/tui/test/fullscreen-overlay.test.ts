@@ -86,6 +86,46 @@ describe("fullscreen overlay lifecycle", () => {
 		expect(output).toContain("\x1b[?1049l");
 	});
 
+	it("lets an opted-in fullscreen overlay share the real sidebar and route mouse input", async () => {
+		const terminal = new RecordingTerminal();
+		const tui = new TUI(terminal);
+		const editor = new Editor(defaultEditorTheme);
+		const primary = new MouseComponent();
+		const side = new MouseComponent();
+		tui.addChild(editor);
+		tui.setInlineSidePane(
+			{
+				width: () => 14,
+				render: () => ["REPLIES"],
+				hasMouseCapture: false,
+				leaveMouse() {},
+				routeMouse: (event, row, col) => side.routeMouse({ ...event, row, col }),
+			},
+			editor,
+		);
+		let show = true;
+		const overlay = tui.showOverlay(primary, { fullscreen: true, showInlineSidePane: () => show });
+		tui.start();
+		try {
+			await Bun.sleep(0);
+			const output = terminal.writes.join("");
+			expect(output).toMatch(/FULLSCREEN[^\r\n]*│REPLIES/);
+			terminal.input?.("\x1b[<0;3;4M");
+			expect(primary.events[0]).toMatchObject({ col: 2, row: 3 });
+			terminal.input?.("\x1b[<0;29;4M");
+			expect(side.events[0]).toMatchObject({ col: 2, row: 3 });
+			show = false;
+			terminal.writes.length = 0;
+			tui.requestRender();
+			await Bun.sleep(0);
+			expect(terminal.writes.join("")).not.toContain("REPLIES");
+			expect(terminal.writes.join("")).toContain("FULLSCREEN");
+		} finally {
+			overlay.hide();
+			tui.stop();
+		}
+	});
+
 	it("leaves ordinary overlays on the normal screen", async () => {
 		const terminal = new RecordingTerminal();
 		const tui = new TUI(terminal);

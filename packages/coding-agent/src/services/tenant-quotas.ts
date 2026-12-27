@@ -249,10 +249,12 @@ export function tenantQuotaToolIntent(
 	snapshot: ContextExecutionSnapshot,
 	owner: QuotaSession | undefined,
 	question: string,
+	quotaQuestion = question,
 ): TenantQuotaIntent | undefined {
 	const admitted = owner && conversationFor(snapshot, owner).admitted;
 	if (admitted?.snapshot === snapshot && admitted.question === question) return admitted.intent;
-	const intent = admitTenantQuotaIntent(snapshot, owner, question);
+	const intent = admitTenantQuotaIntent(snapshot, owner, quotaQuestion, false);
+	rememberQuotaIntent(snapshot, owner, question, intent);
 	if (owner) conversationFor(snapshot, owner).admitted = undefined;
 	return intent;
 }

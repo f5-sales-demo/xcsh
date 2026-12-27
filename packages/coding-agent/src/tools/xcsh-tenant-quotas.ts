@@ -3,6 +3,7 @@ import { Text } from "@f5-sales-demo/pi-tui";
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { renderQuotaCard } from "../modes/components/tenant-quota-report";
+import { supportQuotaClauses } from "../routing/support-quota-clauses";
 import { captureXcshToolExecution, isUnchangedConsoleExecution } from "../services/context-execution";
 import { constrainQuotaArguments } from "../services/tenant-quota-intent";
 import { formatTenantQuotaSummary } from "../services/tenant-quota-report";
@@ -61,12 +62,18 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const owner = this.session.getSessionManager?.();
 		const question = this.session.getActiveHumanQuestion?.();
-		const intent = question ? tenantQuotaToolIntent(snapshot, owner, question) : undefined;
+		const quotaParts = question
+			? supportQuotaClauses(question)?.clauses.filter(part => part.domain === "quota")
+			: undefined;
+		const quotaQuestion = quotaParts?.length === 1 ? quotaParts[0].text : question;
+		const intent = question
+			? tenantQuotaToolIntent(snapshot, owner, question, quotaQuestion ?? undefined)
+			: undefined;
 		const query =
 			intent && "query" in intent
 				? intent.query
-				: question
-					? constrainQuotaArguments(question, params, snapshot.environment[XCSH_NAMESPACE])
+				: quotaQuestion
+					? constrainQuotaArguments(quotaQuestion, params, snapshot.environment[XCSH_NAMESPACE])
 					: { ...params };
 		// Omit blank optional fields some providers synthesize for unspecified arguments.
 		if (query.key === "") delete query.key;

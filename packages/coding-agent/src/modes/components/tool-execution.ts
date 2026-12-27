@@ -24,8 +24,15 @@ import type { ConsoleLink } from "../../internal-urls/console-links";
 import { theme } from "../../modes/theme/theme";
 import { TENANT_OVERVIEW_TOOL } from "../../routing/tenant-overview-intent";
 import { isCloudstatusReport } from "../../services/cloudstatus/briefing";
-import { quotaDecision, quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
+import {
+	quotaDecision,
+	quotaPressureSummary,
+	quotaReportFromToolResult,
+	quotaRowFields,
+} from "../../services/tenant-quota-report";
 import { hasNamedTlsConfigurationSummary } from "../../services/tls-audit-summary";
+import type { SupportList, SupportTicketSelection } from "../../services/xcsh-support";
+import { supportListSummary } from "../../services/xcsh-support-presentation";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
 import { BASH_DEFAULT_PREVIEW_LINES } from "../../tools/bash";
 import { DOMAIN_CHALLENGE_TOOL } from "../../tools/domain-challenge-pending";
@@ -44,6 +51,7 @@ import {
 import type { ConsoleCardLinks } from "../../tools/xcsh-api-console";
 import { xcshApiToolRenderer, xcshApiTranscriptView } from "../../tools/xcsh-api-renderer";
 import { isIamToolReport } from "../../tools/xcsh-iam";
+import { kPrepareSupportList } from "../../tools/xcsh-support";
 import { xcshTenantQuotasRenderer } from "../../tools/xcsh-tenant-quotas";
 import { F5_TOOL_BORDER_COLOR, type OutputBlockSection, renderOutputBlock, renderStatusLine } from "../../tui";
 import { urlHyperlink } from "../../tui/hyperlink";
@@ -55,6 +63,7 @@ import { renderDiff } from "./diff";
 import { createToolGutter } from "./gutter-block";
 import { editorKey } from "./keybinding-hints";
 import { dataSections, fallbackResultView, guardedComponent, PluginViewComponent } from "./plugin-view";
+import { type SupportListSortField, supportCaseComparators, supportTicketTable } from "./support-table";
 import { safeToolText, safeToolValue, safeToolView } from "./tool-evidence";
 
 function ensureInvalidate(component: unknown): Component {
@@ -88,6 +97,9 @@ type ToolCardResult = {
 };
 
 type DisclosureControl = { row: number; start: number; end: number };
+
+type SupportTableAction = DisclosureControl &
+	({ kind: "sort"; field: SupportListSortField } | { kind: "ticket"; selection: SupportTicketSelection });
 
 export interface ToolExecutionHandle {
 	stopAnimation?(): void;
@@ -143,6 +155,9 @@ export class ToolExecutionComponent extends Container {
 	disclosureControl?: DisclosureControl;
 	disclosureDetailsStart?: number;
 	artifactLink?: MarkdownLinkSpan & { row: number };
+	supportTableActions: SupportTableAction[] = [];
+	#supportSort?: SupportListSortField;
+	#selectedSupportCase?: string;
 	#incomplete = false;
 	#apiCard?: ReturnType<typeof xcshApiTranscriptView>;
 	#disclosureSelected = false;
@@ -449,6 +464,9 @@ export class ToolExecutionComponent extends Container {
 
 	override render(width: number): string[] {
 		if (this.cloudstatusCard) return this.cloudstatusCard.render(width);
+		this.supportTableActions = [];
+		const support = this.#renderSupportResult(width);
+		if (support) return support;
 		if (this.disclosureId) return this.#renderDisclosure(width);
 		const question = questionToolRecap(
 			this.#toolName,
@@ -724,6 +742,63 @@ export class ToolExecutionComponent extends Container {
 		return this.#disclosureDetails(width - indent.length, this.#apiCard).map(line => indent + line);
 	}
 
+	activateSupportTableAction(action: SupportTableAction, open: (selection: SupportTicketSelection) => boolean): void {
+		if (action.kind === "sort") {
+			this.#supportSort = action.field;
+		} else if (open(action.selection)) {
+			this.#selectedSupportCase = action.selection.item.caseId;
+		}
+		this.#ui.requestRender();
+	}
+
+	#renderSupportResult(width: number): string[] | undefined {
+		if (this.#toolName !== "xcsh_support" || !this.#tool || !(kPrepareSupportList in this.#tool)) return;
+		const action = this.#result?.details?.action ?? this.#args?.action;
+		if (action !== "list" && action !== "summarize") return;
+		const details = this.#result?.details as SupportList | undefined;
+		this.disclosureControl = undefined;
+		this.disclosureDetailsStart = undefined;
+		this.artifactLink = undefined;
+		if (width < 1) return [];
+		if (action === "summarize") {
+			if (!this.#result || this.#isPartial) return [truncateToWidth("Preparing Support synopsis…", width)];
+			return safeToolText(this.#getTextOutput())
+				.split("\n")
+				.flatMap(line => wrapTextWithAnsi(line, width));
+		}
+		if (!this.#result || this.#isPartial) return [truncateToWidth("Support tickets · Loading…", width)];
+		if (this.#result.isError || details?.action !== "list" || !Array.isArray(details.cases))
+			return wrapTextWithAnsi(safeToolText(this.#getTextOutput() || "Could not read support tickets."), width);
+		const lines = wrapTextWithAnsi(theme.fg("toolTitle", safeToolText(supportListSummary(details))), width);
+		if (details.partial)
+			lines.push(...wrapTextWithAnsi(theme.fg("warning", "Partial results in the selected scope."), width));
+		if (!details.cases.length) return lines;
+		const items = this.#supportSort
+			? details.cases.toSorted(supportCaseComparators[this.#supportSort])
+			: details.cases;
+		const table = supportTicketTable(items, details.filter, width, this.#supportSort);
+		const headerRow = lines.length;
+		lines.push(truncateToWidth(table.header.content, width));
+		for (const cell of table.sortableCells) {
+			this.supportTableActions.push({ kind: "sort", row: headerRow, ...cell });
+		}
+		for (const item of items) {
+			if (item.caseId) {
+				this.supportTableActions.push({
+					kind: "ticket",
+					row: lines.length,
+					start: 0,
+					end: width,
+					selection: { tenant: details.tenant, item },
+				});
+			}
+			const ticket = table.row(item, !!item.caseId && item.caseId === this.#selectedSupportCase);
+			const fitted = truncateToWidth(ticket.content, width);
+			lines.push(ticket.selected ? theme.bg("selectedBg", fitted) : fitted);
+		}
+		return lines;
+	}
+
 	#renderDisclosure(width: number): string[] {
 		this.disclosureControl = undefined;
 		this.disclosureDetailsStart = undefined;
@@ -786,12 +861,22 @@ export class ToolExecutionComponent extends Container {
 			result && !pending && !this.#incomplete
 				? quotaReportFromToolResult({ ...result, toolName: this.#toolName })
 				: undefined;
+		const quotaSummary = quota?.key
+			? [
+					quota.key,
+					...(quota.rows[0]
+						? quotaRowFields(quota.rows[0], true).map(([label, value]) => `${label} ${value}`)
+						: ["Counter unavailable"]),
+					...quotaDecision(quota),
+				].join(" · ")
+			: quota && (quota.checks ? quotaDecision(quota)[0] : quotaPressureSummary(quota.rows, true));
+
 		const lines =
 			tlsCard || iamCard
 				? []
 				: quota
 					? [
-							`Tenant quotas · ${quota.checks ? quotaDecision(quota)[0] : quotaPressureSummary(quota.rows, true)}`,
+							`Tenant quotas · ${quotaSummary}`,
 							...(quota.completeness.startsWith("Complete") ? [] : [quota.completeness]),
 						].flatMap(text => wrapTextWithAnsi(safeToolText(text).replaceAll(" · ", theme.sep.dot), width))
 					: [truncateToWidth(summary, width)];

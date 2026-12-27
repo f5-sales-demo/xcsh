@@ -48,6 +48,7 @@ import { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
 import type { PlanAction } from "../shared-interactions/conversation-plan";
 import { reviewInteractivePluginInstall } from "../slash-commands/builtin-registry";
+import { openSupportTranscriptTicket } from "../slash-commands/support";
 import { profileMark } from "../startup-profile";
 import { STTController, type SttState } from "../stt";
 import { kPrepareSupportList } from "../tools/xcsh-support";
@@ -56,7 +57,7 @@ import { copyToClipboardWithDelivery } from "../utils/clipboard";
 import type { EventBus } from "../utils/event-bus";
 import type { OpenHttpUrlResult } from "../utils/open";
 import { popTerminalTitle, pushTerminalTitle, setSessionTerminalTitle } from "../utils/title-generator";
-import { ArtifactReader } from "./components/artifact-reader";
+import { type ArtifactConversation, ArtifactReader } from "./components/artifact-reader";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import { backgroundJobsLine } from "./components/background-jobs";
 import type { BashExecutionComponent } from "./components/bash-execution";
@@ -273,6 +274,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		applyHyperlinkSetting();
 		this.ui.setClearOnShrink(settings.get("clearOnShrink"));
 		setMermaidRenderCallback(() => this.ui.requestRender());
+		let supportConversation: ReturnType<typeof openSupportTranscriptTicket>;
+		let supportConversationKey: string | undefined;
 		this.chatContainer = new TranscriptViewport(
 			() => this.session.sessionId,
 			() => this.keybindings.getKeys("app.tools.expand").join("/"),
@@ -312,6 +315,25 @@ export class InteractiveMode implements InteractiveModeContext {
 					);
 				},
 				openResource: target => this.#artifactReader.openResource(target),
+				openSupportTicket: selection => {
+					const key = `${selection.tenant}:${selection.item.caseId}`;
+					if (supportConversationKey === key && supportConversation?.visible()) {
+						supportConversation.focus();
+						return true;
+					}
+					supportConversation?.close();
+					const view = openSupportTranscriptTicket(this, selection, {
+						onClose: () => {
+							if (supportConversation === view) {
+								supportConversation = undefined;
+								supportConversationKey = undefined;
+							}
+						},
+					});
+					supportConversation = view;
+					supportConversationKey = view ? key : undefined;
+					return !!supportConversation;
+				},
 				requestRender: () => this.ui.requestRender(),
 			},
 		);
@@ -342,7 +364,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			openDesktop: (file, reveal, current) =>
 				void this.#commandController.handleArtifactDesktop(file, reveal, current),
 			showImages: () => this.settings.get("terminal.showImages"),
-			focus: reader => this.ui.setFocus(reader ? this.#artifactReader : this.editor),
+			focus: reader => (reader ? this.ui.setFocus(this.#artifactReader) : this.ui.focusOverlayOr(this.editor)),
 			copyOnRelease: !forwardsTerminalCopyShortcut(),
 			copy: copyToClipboardWithDelivery,
 			requestRender: () => this.ui.requestRender(),
@@ -520,7 +542,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		);
 		this.ui.addInputListener(data => {
 			if (
-				this.ui.hasOverlay() ||
+				(this.ui.hasOverlay() && !this.#artifactReader.focused) ||
 				this.editor.inlineQuestion ||
 				this.editor.isShowingAutocomplete() ||
 				isKeyRelease(data)
@@ -2252,9 +2274,13 @@ export class InteractiveMode implements InteractiveModeContext {
 			keybindings: KeybindingsManager,
 			done: (result: T) => void,
 		) => (Component & { dispose?(): void }) | Promise<Component & { dispose?(): void }>,
-		options?: { overlay?: boolean; fullscreen?: boolean },
+		options?: { overlay?: boolean; fullscreen?: boolean; showInlineSidePane?: () => boolean },
 	): Promise<T> {
 		return this.#extensionUiController.showHookCustom(factory, options);
+	}
+
+	openArtifactConversation(label: string, content: ArtifactConversation, onClose: () => void) {
+		return this.#artifactReader.openConversation(label, content, onClose);
 	}
 
 	showExtensionError(extensionPath: string, error: string): void {

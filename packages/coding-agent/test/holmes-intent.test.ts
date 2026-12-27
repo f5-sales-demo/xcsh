@@ -1462,6 +1462,192 @@ function fixtureStream(message: AssistantMessage): AssistantMessageEventStream {
 	return stream;
 }
 
+test.each([
+	[
+		"Which of my tickets have been closed?",
+		{ evidence: "tickets", ownership: "my tickets", status: "closed" },
+		"standard",
+		"closed",
+	],
+	["Which tickets have been closed?", { evidence: "tickets", status: "closed" }, "admin", "closed"],
+	[
+		"I created a ticket about quota. Has it been closed?",
+		{ evidence: "ticket", ownership: "I created", status: "closed", topic: "quota" },
+		"standard",
+		"closed",
+	],
+] as const)("runs %s without a follow-up model request", async (question, decision, scope, filter) => {
+	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false, ["xcsh_support"]);
+	const { session, tiers } = fixture;
+	const origin = "https://support-fixture.console.ves.volterra.io";
+	session.settings.set("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "synthetic-support-token" });
+	session.settings.set("xcsh.contextAuthority", "context");
+	const requests: string[] = [];
+	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async (input: string | URL | Request, init?: RequestInit) => {
+				requests.push(String(input));
+				expect(init?.method).toBe("GET");
+				return Response.json({
+					items: [{ name: "example", get_spec: { tp_id: "7910", status: "closed", subject: "Quota review" } }],
+				});
+			},
+			{ preconnect() {} },
+		),
+	);
+	const modelCalls: string[] = [];
+	try {
+		session.agent.streamFn = (model, context) => {
+			modelCalls.push(model.id);
+			expect(context.systemPrompt).toContain("Classify the JSON question");
+			return fixtureStream(
+				fixtureReply(model, [
+					{
+						type: "text",
+						text: JSON.stringify({ decision: "list", ...decision }),
+					},
+				]),
+			);
+		};
+		await session.prompt(question);
+		expect(modelCalls).toEqual([tiers.utility.id]);
+		const route = scope === "admin" ? "/system/admin/" : "/system/";
+		expect(requests).toEqual([`${origin}/api/web/namespaces${route}customer_supports?report_fields=spec`]);
+		expect(session.messages.findLast(message => message.role === "toolResult")).toMatchObject({
+			toolName: "xcsh_support",
+			isError: false,
+			details: { action: "list", filter, scope, cases: [{ caseId: "7910" }] },
+		});
+	} finally {
+		fetchSpy.mockRestore();
+		await fixture.close();
+	}
+});
+
+test("summarizes filtered Support cases inline and resolves follow-up ticket references", async () => {
+	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false, ["xcsh_support"]);
+	const { session, tiers } = fixture;
+	const origin = "https://support-fixture.console.ves.volterra.io";
+	const caseId = "00007655";
+	const caseSpec = {
+		tp_id: caseId,
+		status: "closed",
+		subject: "Quota review",
+		description: "Request to increase the quota.",
+	};
+	session.settings.set("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "synthetic-support-token" });
+	session.settings.set("xcsh.contextAuthority", "context");
+	const requests: string[] = [];
+	const calls: string[] = [];
+	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async (input: string | URL | Request, init?: RequestInit) => {
+				const path = new URL(String(input)).pathname;
+				requests.push(path);
+				expect(init?.method).toBe("GET");
+				if (path.endsWith("/customer_supports")) {
+					return Response.json({
+						items: [
+							{ name: "fixture-case", get_spec: caseSpec },
+							{ name: "second-case", get_spec: { ...caseSpec, tp_id: "01234567" } },
+						],
+					});
+				}
+				if (path.endsWith(`/${caseId}`))
+					return Response.json({ metadata: { name: "fixture-case" }, spec: caseSpec });
+				expect(path).toEndWith("/customer_support/fixture-case/comments");
+				return Response.json({
+					all_comments_returned: true,
+					comments: [
+						{
+							comment_id: "change",
+							author_name: "Distributed Cloud",
+							created_at: "2026-01-01T01:00:00Z",
+							plain_text:
+								"Hello Example,\n\nThe quota was increased to 200. Please let us know if anything else is needed.\n\nRegards",
+						},
+						{
+							comment_id: "notice",
+							author_name: "SDC Support",
+							created_at: "2026-01-01T02:00:00Z",
+							plain_text:
+								"Your request #00007655 has been marked solved. To reopen this request, you may reply to this email.",
+						},
+					],
+				});
+			},
+			{ preconnect() {} },
+		),
+	);
+	const last = () => session.messages.findLast(message => message.role === "toolResult");
+	try {
+		session.agent.streamFn = (model, context) => {
+			expect(model.id).toBe(tiers.utility.id);
+			const packet = JSON.stringify(context.messages);
+			const classifier = context.systemPrompt?.includes("Classify the JSON question");
+			expect(classifier || context.systemPrompt?.includes("Write a short Support case synopsis")).toBe(true);
+			calls.push(classifier ? "classifier" : "synopsis");
+			if (!classifier) {
+				expect(packet).toContain("The quota was increased to 200.");
+				expect(packet).toContain("Solved");
+				expect(packet).not.toContain("Hello Example");
+				expect(packet).not.toContain("anything else is needed");
+				expect(packet).not.toContain("To reopen this request");
+			}
+			return fixtureStream(
+				fixtureReply(model, [
+					{
+						type: "text",
+						text: classifier
+							? '{"decision":"summarize"}'
+							: '{"synopsis":"Support increased the quota to 200.","engineerReply":null}',
+					},
+				]),
+			);
+		};
+		await session.prompt("Summarize support ticket numer 00007655");
+		expect(last()).toMatchObject({
+			toolName: "xcsh_support",
+			details: {
+				action: "summarize",
+				case: { caseId },
+				synopsis: "Support increased the quota to 200.",
+				coverage: "complete",
+			},
+		});
+		await session.prompt("What was the resolution and what should I do next?");
+		expect(last()).toMatchObject({ details: { action: "summarize", case: { caseId } } });
+		expect(calls).toEqual(["synopsis", "synopsis"]);
+		await session.prompt("Find ticket 00007655 and tell me what was fixed and what I should do next.");
+		expect(last()).toMatchObject({ details: { action: "summarize", case: { caseId } } });
+		expect(calls).toEqual(["synopsis", "synopsis", "classifier", "synopsis"]);
+		expect(requests).toHaveLength(6);
+
+		await session.prompt("Show me closed tickets");
+		await session.prompt("Summarize that ticket");
+		expect(last()).toMatchObject({
+			details: {
+				action: "summarize",
+				synopsis: "Which Support ticket should I summarize? Enter its ticket number.",
+			},
+		});
+		expect(requests).toHaveLength(7);
+		await session.prompt(caseId);
+		expect(last()).toMatchObject({ details: { action: "summarize", case: { caseId } } });
+		expect(requests).toHaveLength(9);
+
+		session.settings.set("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "changed-synthetic-token" });
+		await session.prompt("Summarize that ticket");
+		expect(last()).toMatchObject({
+			details: { action: "summarize", synopsis: expect.stringContaining("Enter its ticket number") },
+		});
+		expect(requests).toHaveLength(9);
+	} finally {
+		fetchSpy.mockRestore();
+		await fixture.close();
+	}
+});
+
 test("shared session routes an ordinary installed capability on the committed utility tier", async () => {
 	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["bash"]);
 	try {

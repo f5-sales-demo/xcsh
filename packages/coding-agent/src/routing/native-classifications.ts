@@ -114,11 +114,15 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 		"published guide",
 	],
 	xcsh_support: [
-		"read F5 support case information",
+		"list, search, or check for F5 Distributed Cloud support tickets, or read a specific support case",
 		"support cases",
 		"case number",
 		"support case",
 		"support tickets",
+		"open tickets",
+		"closed tickets",
+		"my tickets",
+		"tickets",
 	],
 	domain_challenge_pending: [
 		"read pending domain validation challenges",

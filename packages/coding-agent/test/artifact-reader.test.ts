@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseSgrMouse, visibleWidth } from "@f5-sales-demo/pi-tui";
+import xterm from "@xterm/headless";
 import { Settings } from "../src/config/settings";
 import { resolveReaderDestination } from "../src/modes/components/artifact-destination";
 import { ArtifactReader } from "../src/modes/components/artifact-reader";
@@ -58,6 +59,160 @@ function setup(
 		},
 	};
 }
+
+test("renders selectable conversation cards in session tabs and restores the previous artifact", async () => {
+	const { reader, frame, until, switchOwner } = setup(tmpdir(), async () => "An existing artifact");
+	reader.open("artifact://1");
+	await until("An existing artifact");
+	let closed = 0;
+	const conversation = reader.openConversation(
+		"Case fixture",
+		{ status: "Loading replies…", messages: [] },
+		() => closed++,
+	);
+	expect(conversation.visible()).toBeTrue();
+	expect(Bun.stripANSI(frame())).toContain("Loading replies");
+	conversation.update({
+		status: "2 replies",
+		messages: [
+			{ author: "Support", timestamp: "2026-01-01T01:00:00Z", text: "The requested update is complete." },
+			{ author: "Reporter", text: "Thanks for the update." },
+		],
+	});
+	const rendered = frame(160, 20);
+	const lines = rendered.split("\n");
+	for (const content of ["S  Support", "R  Reporter", "The requested update is complete.", "Thanks for the update."]) {
+		const line = lines.find(line => Bun.stripANSI(line).includes(content));
+		expect(line).toBeDefined();
+		expect(line).toMatch(/\x1b\[48[;:]/);
+	}
+	expect(Bun.stripANSI(rendered)).toContain("2026-01-01T01:00:00Z");
+	const terminal = new xterm.Terminal({ cols: reader.width(160), rows: 20, allowProposedApi: true });
+	try {
+		await new Promise<void>(resolve => terminal.write(lines.join("\r\n"), resolve));
+		const background = (label: string, offset = 0) => {
+			for (let index = 0; index < terminal.rows; index++) {
+				const row = terminal.buffer.active.getLine(index)!;
+				const col = row.translateToString().indexOf(label);
+				if (col < 0) continue;
+				const cell = row.getCell(col + offset)!;
+				return [cell.getBgColorMode(), cell.getBgColor()];
+			}
+			throw new Error("Expected styled reply content is absent");
+		};
+		const bodyColor = background("The requested update is complete.");
+		expect(bodyColor[0]).not.toBe(0);
+		expect(background("Support")).toEqual(bodyColor);
+		expect(background("2026-01-01T01:00:00Z")).toEqual(bodyColor);
+		expect(background("S  Support")).not.toEqual(bodyColor);
+	} finally {
+		terminal.dispose();
+	}
+	reader.handleInput("\x1b");
+	expect(closed).toBe(1);
+	expect(conversation.visible()).toBeFalse();
+	expect(Bun.stripANSI(frame())).toContain("An existing artifact");
+	conversation.update({ status: "Late update", messages: [] });
+	expect(Bun.stripANSI(frame())).not.toContain("Late update");
+	const next = reader.openConversation("Other case", { status: "Loading", messages: [] }, () => closed++);
+	switchOwner();
+	expect(reader.width(160)).toBe(0);
+	expect(next.visible()).toBeFalse();
+	expect(closed).toBe(2);
+});
+
+test("shows a case overview before the replies and updates its synopsis", () => {
+	const { reader, frame } = setup(tmpdir());
+	const content = {
+		header: { fields: [["Created", "23 Dec 2026 13:00:00"]] as const, synopsis: "Preparing synopsis…" },
+		status: "1 reply",
+		messages: [{ author: "Support", text: "The pipeline resumed." }],
+	};
+	const conversation = reader.openConversation("Case fixture", content, () => {});
+	const initial = Bun.stripANSI(frame(160, 25));
+	expect(initial).toContain("Created · 23 Dec 2026 13:00:00");
+	expect(initial.indexOf("Synopsis")).toBeLessThan(initial.indexOf("1 reply"));
+	conversation.update({
+		...content,
+		header: { ...content.header, synopsis: "Support verified the pipeline recovered." },
+	});
+	expect(Bun.stripANSI(frame(160, 25))).toContain("Support verified the pipeline recovered.");
+	conversation.close();
+});
+
+test("collapses reminder cards and preserves expansion when older replies load", () => {
+	const { reader, frame } = setup(tmpdir());
+	const reminder = {
+		author: "Support",
+		timestamp: "13 Sep 2026 13:12:46",
+		text: "Please reply before the ticket closes.",
+		disclosure: { key: "reminder-one", label: "RSVP Reminder" },
+	};
+	const conversation = reader.openConversation("Case fixture", { status: "1 reply", messages: [reminder] }, () => {});
+	const screen = () => Bun.stripANSI(frame(160, 24));
+	expect(screen()).toContain("Support");
+	expect(screen()).toContain("13 Sep 2026 13:12:46");
+	expect(screen()).toContain("▸ RSVP Reminder");
+	expect(screen()).not.toContain(reminder.text);
+	reader.handleInput("\t");
+	reader.handleInput("\r");
+	expect(screen()).toContain("▾ RSVP Reminder");
+	expect(screen()).toContain(reminder.text);
+	conversation.update({
+		status: "2 replies",
+		messages: [{ author: "Reporter", text: "The earlier update." }, reminder],
+	});
+	expect(screen()).toContain("▾ RSVP Reminder");
+	expect(screen()).toContain(reminder.text);
+	reader.handleInput("\x1bOR");
+	reader.handleInput("ticket closes");
+	expect(screen()).toContain("1/1");
+	reader.handleInput("\x1b");
+	reader.handleInput("\r");
+	const lines = screen().split("\n");
+	expect(lines.join("\n")).not.toContain(reminder.text);
+	const row = lines.findIndex(line => line.includes("▸ RSVP Reminder"));
+	expect(row).toBeGreaterThan(0);
+	const col = lines[row]!.indexOf("RSVP Reminder");
+	const click = { button: 0, col, row, release: false, wheel: null, motion: false, leftClick: true };
+	reader.routeMouse(click, row, col);
+	reader.routeMouse({ ...click, leftClick: false, release: true }, row, col);
+	expect(screen()).toContain(reminder.text);
+	conversation.close();
+});
+
+test("preserves original separators when finding or copying wrapped replies", async () => {
+	const { reader, copy } = setup(tmpdir());
+	const body =
+		"Contacted the account owner this morning.\nTracking ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.\n\nProceed now.";
+	const conversation = reader.openConversation(
+		"Case fixture",
+		{ status: "1 reply", messages: [{ author: "Support", text: body }] },
+		() => {},
+	);
+	const screen = () => reader.render(28, 22).map(Bun.stripANSI);
+	const lines = screen();
+	const first = lines.findIndex(line => line.includes("Contacted the account"));
+	const last = lines.findIndex(line => line.includes("Proceed now."));
+	expect(first).toBeGreaterThan(0);
+	expect(last).toBeGreaterThan(first);
+	expect(lines[last - 1]?.trim()).toBe("");
+	expect(lines[first]).not.toContain("owner");
+	reader.handleInput("\x1bOR");
+	reader.handleInput("account owner");
+	expect(screen().join("\n")).toContain("1/1");
+	reader.handleInput("\x1b");
+	reader.handleInput("\x1b[H");
+	screen();
+	const start = lines[first]!.indexOf("Contacted");
+	const end = lines[last]!.indexOf("Proceed now.") + "Proceed now.".length - 1;
+	const press = { button: 0, col: start, row: first, release: false, wheel: null, motion: false, leftClick: true };
+	reader.routeMouse(press, first, start);
+	reader.routeMouse({ ...press, col: end, row: last, release: true, leftClick: false }, last, end);
+	await Bun.sleep(10);
+	expect(copy).toEqual([body]);
+	conversation.close();
+});
 
 test("resolves local paths, decoded file URLs, coordinates and session links", () => {
 	const fixtures = join(tmpdir(), "reader-links");
