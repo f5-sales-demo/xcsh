@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Build the separate, offline Natural Earth and metro boundary assets.
+
+Requires DuckDB (httpfs and spatial), numpy, and Shapely. Put these Natural Earth
+v5.1.2 GeoJSON files from https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson
+in an input directory:
+  countries.geojson: ne_50m_admin_0_boundary_lines_land
+  states.geojson: ne_10m_admin_1_states_provinces_lines
+  admin0.geojson: ne_50m_admin_0_countries
+  land.geojson: ne_10m_land
+
+Run with the input directory and the coding-agent src/modes/components directory.
+The metro extraction reads the pinned Overture release and the two official
+supplemental boundaries. It caches only the selected source geometry in the input
+directory so the same assets can be regenerated without querying again.
+"""
+
+from base64 import b64encode
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import urlopen
+from xml.etree import ElementTree
+import gzip
+import json
+import sys
+import textwrap
+
+import duckdb
+import numpy as np
+from shapely import contains_xy, from_wkb, line_merge, make_valid, prepare, union_all
+from shapely.geometry import Point, box, mapping, shape
+from shapely.strtree import STRtree
+
+OVERTURE = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/"
+RELEASE = "2026-12-16.0"
+TIGER = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/5/query"
+ONS = "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Regions_December_2024_Boundaries_EN_BGC/FeatureServer/0/query"
+
+# Pinned division_area IDs, reviewed against names, countries and administrative levels.
+METROS = {
+    "au:melbourne": "0fdfc8e9-0256-4ffd-a866-da1352e99d66",
+    "au:sydney": "888685ca-8ef4-4d14-8c45-b1f2522c6255",
+    "br:sao paulo": "7c96524b-ce3a-47dd-9fa4-8490a8d688fa",
+    "ca:montreal": "63ac3fa3-8d18-45d4-9e43-837071e1bda3",
+    "ca:toronto": "c8009c9c-b552-42d5-8d1f-204c3cc1bd41",
+    "de:frankfurt": "29856a3f-fec2-4f2a-ae9b-29dc7f4db8dc",
+    "es:madrid": "99a28155-b0cb-45a2-812b-2a38005093f9",
+    "fr:paris": "97b66514-3f41-47ac-a348-9cfd51d983d5",
+    "hk:hong kong": "73b0191f-85dd-4400-b371-b19ee3e2baa8",
+    "id:jakarta": "82f3ce1f-402b-4592-97ff-823f297e99f9",
+    "il:tel aviv": "c4d498f5-029e-4b44-a211-d7d429e9d89d",
+    "in:chennai": "f1c1b653-a17d-4e74-a109-5c963c993136",
+    # Greater Mumbai comprises Mumbai City and Mumbai Suburban districts.
+    "in:mumbai": "a0f3cfe8-9a91-4331-a7fb-0e2ec442cc6d 060a00ba-8761-4314-afee-f0a9f3a21f7e",
+    "it:milan": "9bca1250-ac7f-4969-abf0-7cfb095acfa6",
+    "jp:osaka": "302c9a8a-bb73-447e-bd5b-1066a613e7df",
+    "jp:tokyo": "381b1767-967a-4301-924d-e86ebf695066",
+    "kr:seoul": "2d4b9f73-5037-4823-92b9-2084675e7d8d",
+    "mx:queretaro": "961c6fd6-4d04-4bfe-9273-62a1d8ed38eb",
+    "nl:amsterdam": "dbd84987-2831-4b62-a0e0-a3f3d5a237c2",
+    "pt:lisbon": "ea3bebc8-627c-4dc8-bffc-0f22c4037d3d",
+    "se:stockholm": "d8ce38d3-c16e-4ec4-9e6f-5ab76bbb4d0c",
+    "sg:singapore": "f29ee54e-0684-466c-ac6b-38549837eeaa",
+    "us:atlanta": "2a56e228-ffa9-4792-bfde-78f277169031",
+    "us:chicago": "fc805ae0-5e9d-423b-a0be-2a701723df46",
+    "us:dallas": "0c1d131f-f319-4173-b56f-9a7a11d5f481",
+    "us:miami": "a3c82ab0-083c-40f4-aaea-e3595fab589d",
+    "us:new york": "5524c3e4-a7da-4003-892c-119715571b78",
+    "us:san jose": "19475a15-676a-4d3a-9454-629279bef6a3",
+    "us:seattle": "dcd52e4c-b7ec-4038-b56a-155218854624",
+}
+
+# Regional administrative areas with distant offshore islands. Frame the mainland only.
+MAINLAND = {
+    "jp:tokyo": (138.6, 35.2, 140.05, 36.1),
+    "id:jakarta": (106.55, -6.5, 107.04, -6.01),
+}
+
+LABELS = {
+    "gb:london": "Greater London",
+    "hk:hong kong": "Hong Kong SAR",
+    "id:jakarta": "Jakarta (mainland)",
+    "jp:tokyo": "Tokyo (mainland)",
+    "us:ashburn": "Ashburn CDP",
+}
+
+
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def fetch(url):
+    with urlopen(url, timeout=90) as response:
+        return response.read()
+
+
+def overture_shapes(source):
+    snapshot = source / "overture-metros.geojson"
+    if snapshot.exists():
+        return {feature["properties"]["key"]: shape(feature["geometry"]) for feature in read_json(snapshot)["features"]}
+    prefix = f"release/{RELEASE}/theme=divisions/type=division_area/"
+    listing = ElementTree.fromstring(fetch(OVERTURE + "?" + urlencode({"list-type": "2", "prefix": prefix})))
+    files = [OVERTURE + item.findtext("{*}Key") for item in listing.findall("{*}Contents")]
+    ids = [value for values in METROS.values() for value in values.split()]
+    connection = duckdb.connect()
+    extensions = str((source / "extensions").resolve()).replace("'", "''")
+    connection.execute(f"SET extension_directory='{extensions}'")
+    connection.execute("INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial; SET threads=6; SET http_timeout=120")
+    rows = connection.execute(
+        "SELECT id, ST_AsWKB(geometry) FROM read_parquet(?) WHERE id IN (SELECT unnest(?))",
+        [files, ids],
+    ).fetchall()
+    shapes = {id: make_valid(from_wkb(bytes(wkb))) for id, wkb in rows}
+    if len(shapes) != len(ids):
+        raise ValueError(f"Expected {len(ids)} Overture metro records, received {len(shapes)}")
+    result = {key: union_all([shapes[id] for id in values.split()]) for key, values in METROS.items()}
+    snapshot.write_text(json.dumps({
+        "type": "FeatureCollection",
+        "features": [{"type": "Feature", "properties": {"key": key}, "geometry": mapping(value)} for key, value in sorted(result.items())],
+    }, separators=(",", ":")))
+    return result
+
+
+def official_shape(source, file, service, expression, columns):
+    path = source / file
+    if not path.exists():
+        path.write_bytes(fetch(service + "?" + urlencode({"where": expression, "outFields": columns, "outSR": 4326, "f": "geojson"})))
+    features = read_json(path)["features"]
+    if len(features) != 1:
+        raise ValueError(f"Expected one official feature in {file}")
+    return make_valid(shape(features[0]["geometry"]))
+
+
+def packed_paths(geometry, tolerance, precision):
+    if geometry.is_empty:
+        return []
+    if geometry.geom_type in ("LineString", "LinearRing"):
+        line = geometry.simplify(tolerance, preserve_topology=False)
+        coords = [(round(x, precision), round(y, precision)) for x, y in line.coords]
+        if len(set(coords)) < 2:
+            return []
+        bounds = [round(value, precision) for value in line.bounds]
+        return [bounds + [value for point in coords for value in point]]
+    if geometry.geom_type == "Polygon":
+        return packed_paths(geometry.boundary, tolerance, precision)
+    if hasattr(geometry, "geoms"):
+        return [path for part in geometry.geoms for path in packed_paths(part, tolerance, precision)]
+    return []
+
+
+def admin_geometry(source):
+    country = [
+        path
+        for feature in read_json(source / "countries.geojson")["features"]
+        for path in packed_paths(shape(feature["geometry"]), 0.08, 2)
+    ]
+    codes = {
+        feature["properties"]["ADM0_A3"]: feature["properties"]["ISO_A2_EH"]
+        for feature in read_json(source / "admin0.geojson")["features"]
+    }
+    states = {}
+    ontario_quebec = []
+    admin_types = {"Admin-1 boundary", "Admin-1 region boundary", "Unrecognized Admin-1 boundary"}
+    for feature in read_json(source / "states.geojson")["features"]:
+        props = feature["properties"]
+        iso = codes.get(props["ADM0_A3"])
+        if not iso or len(iso) != 2 or not feature["geometry"]:
+            continue
+        # Natural Earth classifies the Ontario–Québec line as statistical.
+        if iso == "CA" and {props.get("NAME_L"), props.get("NAME_R")} == {"Ontario", "Québec"}:
+            ontario_quebec.append(shape(feature["geometry"]))
+        elif props["FEATURECLA"] in admin_types:
+            states.setdefault(iso, []).append(shape(feature["geometry"]))
+    subdivisions = {}
+    for iso, lines in states.items():
+        merged = line_merge(union_all(lines))
+        subdivisions[iso] = packed_paths(merged, 0.04, 2)
+    if ontario_quebec:
+        boundary = line_merge(union_all(ontario_quebec))
+        subdivisions.setdefault("CA", []).extend(packed_paths(boundary, 0.006, 3))
+    return {"countries": country, "subdivisions": subdivisions}
+
+
+def land_raster(city, land, index):
+    west, south, east, north = city.bounds
+    width, height = 256, 160
+    pad_x = max(1.5, (north - south) * 2)
+    pad_y = max(0.8, (east - west) * 0.7)
+    box_bounds = [west - pad_x, south - pad_y, east + pad_x, north + pad_y]
+    frame = box(*box_bounds)
+    local = union_all([land[i].intersection(frame) for i in index.query(frame, predicate="intersects")] + ([city] if city.area else []))
+    if local.covers(frame):
+        return None
+    prepare(local)
+    left, bottom, right, top = box_bounds
+    x = left + (np.arange(width) + 0.5) * (right - left) / width
+    y = top - (np.arange(height) + 0.5) * (top - bottom) / height
+    mask = contains_xy(local, x[np.newaxis, :], y[:, np.newaxis])
+    edges = np.diff(mask, axis=1, prepend=False, append=False)
+    return {"bounds": [round(value, 6) for value in box_bounds], "width": width,
+            "spans": [np.flatnonzero(row).tolist() for row in edges]}
+
+
+def metro_geometry(source):
+    data = overture_shapes(source)
+    data["us:ashburn"] = official_shape(source, "ashburn.geojson", TIGER, "BASENAME='Ashburn' AND STATE='51'", "NAME,GEOID")
+    data["gb:london"] = official_shape(source, "london.geojson", ONS, "RGN24CD='E12000007'", "RGN24CD,RGN24NM")
+    geometries = [shape(feature["geometry"]) for feature in read_json(source / "land.geojson")["features"] if feature["geometry"]]
+    land = [polygon for geometry in geometries for polygon in (geometry.geoms if hasattr(geometry, "geoms") else [geometry])]
+    index = STRtree(land)
+    result = {}
+    for key, city in sorted(data.items()):
+        if key in MAINLAND:
+            city = city.intersection(box(*MAINLAND[key]))
+        paths = packed_paths(city.boundary, 0.00075, 5)
+        if not paths:
+            raise ValueError(f"Empty metro boundary: {key}")
+        entry = {"bounds": [round(v, 6) for v in city.bounds], "paths": paths}
+        if key in LABELS:
+            entry["label"] = LABELS[key]
+        raster = land_raster(city, land, index)
+        if raster:
+            entry["land"] = raster
+        result[key] = entry
+    dubai = land_raster(Point(55.27, 25.20), land, index)
+    if dubai:
+        result["ae:dubai"] = {"land": dubai}
+    return result
+
+
+def write_asset(path, name, provenance, data):
+    payload = json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
+    encoded = b64encode(gzip.compress(payload, mtime=0)).decode()
+    chunks = "\n".join(f'\t"{line}",' for line in textwrap.wrap(encoded, 112))
+    path.write_text(provenance + f'\n// Generated by scripts/generate-regional-edge-boundaries.py.\nexport const {name} = [\n{chunks}\n].join("");\n')
+
+
+if __name__ == "__main__":
+    source, output = map(Path, sys.argv[1:])
+    write_asset(output / "regional-edge-admin-boundary-data.ts", "adminBoundaries",
+                "// Natural Earth v5.1.2 admin-0 and admin-1 boundary lines. Public domain.", admin_geometry(source))
+    write_asset(output / "regional-edge-metro-boundary-data.ts", "metroBoundaries",
+                "// Boundary data derived from Overture Maps (2026-12-16.0), © OpenStreetMap contributors, ODbL 1.0.\n"
+                "// https://docs.overturemaps.org/attribution/ · https://opendatacommons.org/licenses/odbl/1-0/\n"
+                "// Coastal context: Natural Earth v5.1.2 (public domain). Ashburn: U.S. Census Bureau TIGERweb.\n"
+                "// London: Office for National Statistics (Open Government Licence v3.0); contains OS data © Crown copyright and database right.",
+                metro_geometry(source))

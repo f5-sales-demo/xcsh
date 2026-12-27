@@ -1320,6 +1320,7 @@ export class Theme {
 	#fgColors: Record<ThemeColor, string>;
 	#fgHex: Partial<Record<ThemeColor, string>>;
 	#bgColors: Record<ThemeBg, string>;
+	#bgHex: Partial<Record<ThemeBg, string>>;
 	#symbols: SymbolMap;
 
 	constructor(
@@ -1340,8 +1341,10 @@ export class Theme {
 		// gutterError remains optional — neither shipped theme carries it
 		this.#fgColors.gutterError ??= this.#fgColors.error;
 		this.#bgColors = {} as Record<ThemeBg, string>;
+		this.#bgHex = {};
 		for (const [key, value] of Object.entries(bgColors) as [ThemeBg, string | number][]) {
 			this.#bgColors[key] = bgAnsi(value, mode);
+			if (value !== "") this.#bgHex[key] = typeof value === "number" ? ansi256ToHex(value) : value;
 		}
 		// Build symbol map from preset + overrides
 		const baseSymbols = SYMBOL_PRESETS[symbolPreset];
@@ -1411,6 +1414,10 @@ export class Theme {
 		const ansi = this.#bgColors[color];
 		if (!ansi) throw new Error(`Unknown theme background color: ${color}`);
 		return ansi;
+	}
+
+	getBgHex(color: ThemeBg, fallback: string): string {
+		return this.#bgHex[color] ?? fallback;
 	}
 
 	getColorMode(): ColorMode {

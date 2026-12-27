@@ -69,6 +69,7 @@ import {
 } from "./components/image-source-records";
 import { PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
+import { RegionalEdgeExplorer } from "./components/regional-edge-explorer";
 import {
 	modelPromptBlock,
 	renderModelSetup,
@@ -272,6 +273,29 @@ export class InteractiveMode implements InteractiveModeContext {
 				openLink: url => {
 					this.#artifactReader.open(url);
 				},
+				regionalEdgeSidebar: card => ({
+					visible: () => this.#artifactReader.panelVisible(card.id),
+					renderMap: width => {
+						const panel = this.#artifactReader.activePanel(card.id);
+						return panel instanceof RegionalEdgeExplorer
+							? panel.renderMap(width, Math.max(1, this.ui.terminal.rows - 6))
+							: [];
+					},
+					toggle: () =>
+						this.#artifactReader.togglePanel(
+							card.id,
+							"Regional Edge PoPs",
+							() =>
+								new RegionalEdgeExplorer({
+									report: () => card.report,
+									mapStyle: () => this.settings.get("tui.regionalEdgeMapStyle"),
+									reducedMotion: () => this.settings.get("media.reducedMotion"),
+									showImages: () => this.settings.get("terminal.showImages"),
+									requestRender: () => this.ui.requestRender(),
+								}),
+						),
+					close: () => this.#artifactReader.closePanel(card.id),
+				}),
 				openStatusNotice: ({ id, title }) => {
 					const label = title.replace(/^F5 Distributed Cloud(?::|\s+[–—-])\s*/i, "");
 					this.#artifactReader.openMarkdown(`cloudstatus:${id}`, label, async signal =>

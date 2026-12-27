@@ -696,6 +696,10 @@ export class SelectorController {
 				this.ctx.ui.invalidate();
 				this.ctx.ui.requestRender();
 				break;
+			case "tui.regionalEdgeMapStyle":
+				this.ctx.chatContainer.invalidate();
+				this.ctx.ui.requestRender();
+				break;
 
 			case "autocompleteMaxVisible":
 				this.ctx.editor.setAutocompleteMaxVisible(typeof value === "number" ? value : Number(value));

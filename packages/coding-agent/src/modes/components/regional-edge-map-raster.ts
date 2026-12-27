@@ -1,0 +1,120 @@
+import { crc32, deflateSync } from "node:zlib";
+import type { BoundaryRgb, ProjectedBoundary } from "./regional-edge-boundaries";
+
+const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+function pngChunk(type: string, data: Uint8Array = Buffer.alloc(0)): Buffer {
+	const chunk = Buffer.alloc(data.length + 12);
+	chunk.writeUInt32BE(data.length, 0);
+	chunk.write(type, 4, 4, "ascii");
+	chunk.set(data, 8);
+	chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+	return chunk;
+}
+
+function unit(value: number): number {
+	return Math.max(0, Math.min(1, value));
+}
+
+/** Draw the map directly into opaque PNG scanlines. */
+export class RegionalEdgeMapRaster {
+	readonly #stride: number;
+	readonly #pixels: Buffer;
+	#strokeCoverage?: Uint8Array;
+
+	constructor(
+		readonly width: number,
+		readonly height: number,
+		[red, green, blue]: BoundaryRgb,
+	) {
+		this.#stride = width * 3 + 1;
+		this.#pixels = Buffer.alloc(height * this.#stride);
+		// The byte at the start of each PNG scanline selects filter 0.
+		const row = this.#pixels.subarray(0, this.#stride);
+		for (let x = 1; x < row.length; x += 3) {
+			row[x] = red;
+			row[x + 1] = green;
+			row[x + 2] = blue;
+		}
+		for (let y = 1; y < height; y++) this.#pixels.set(row, y * this.#stride);
+	}
+
+	#blend(x: number, y: number, [red, green, blue]: BoundaryRgb, opacity: number): void {
+		const index = y * this.#stride + 1 + x * 3;
+		const pixels = this.#pixels;
+		pixels[index] = Math.round(pixels[index]! * (1 - opacity) + red * opacity);
+		pixels[index + 1] = Math.round(pixels[index + 1]! * (1 - opacity) + green * opacity);
+		pixels[index + 2] = Math.round(pixels[index + 2]! * (1 - opacity) + blue * opacity);
+	}
+
+	dot(left: number, top: number, size: number, color: BoundaryRgb): void {
+		const right = left + size;
+		const bottom = top + size;
+		const endX = Math.min(this.width, Math.ceil(right));
+		const endY = Math.min(this.height, Math.ceil(bottom));
+		for (let y = Math.max(0, Math.floor(top)); y < endY; y++) {
+			const vertical = Math.min(y + 1, bottom) - Math.max(y, top);
+			for (let x = Math.max(0, Math.floor(left)); x < endX; x++) {
+				const horizontal = Math.min(x + 1, right) - Math.max(x, left);
+				this.#blend(x, y, color, horizontal * vertical);
+			}
+		}
+	}
+
+	stroke(layer: ProjectedBoundary, scaleX: number, scaleY: number): void {
+		this.#strokeCoverage ??= new Uint8Array(this.width * this.height);
+		const coverage = this.#strokeCoverage;
+		const touched: number[] = [];
+		const reach = layer.strokeWidth / 2 + 0.5;
+		for (const [x1, y1, x2, y2] of layer.segments) {
+			const left = x1 * scaleX;
+			const top = y1 * scaleY;
+			const dx = (x2 - x1) * scaleX;
+			const dy = (y2 - y1) * scaleY;
+			const lengthSquared = dx * dx + dy * dy || 1;
+			const firstY = Math.max(0, Math.floor(top + Math.min(0, dy) - reach));
+			const lastY = Math.min(this.height, Math.ceil(top + Math.max(0, dy) + reach));
+			for (let y = firstY; y < lastY; y++) {
+				const offsetY = y + 0.5 - top;
+				// Restrict each scanline to the part of the segment close to that row.
+				const a = dy ? left + dx * unit((offsetY - reach) / dy) : left;
+				const b = dy ? left + dx * unit((offsetY + reach) / dy) : left + dx;
+				const firstX = Math.max(0, Math.floor(Math.min(a, b) - reach));
+				const lastX = Math.min(this.width, Math.ceil(Math.max(a, b) + reach));
+				for (let x = firstX; x < lastX; x++) {
+					const offsetX = x + 0.5 - left;
+					const along = unit((offsetX * dx + offsetY * dy) / lengthSquared);
+					const distanceX = offsetX - along * dx;
+					const distanceY = offsetY - along * dy;
+					const distance = Math.sqrt(distanceX * distanceX + distanceY * distanceY);
+					const alpha = Math.round(255 * unit(reach - distance));
+					const index = y * this.width + x;
+					// Blend the layer once so shared segment endpoints do not brighten.
+					if (alpha > coverage[index]!) {
+						if (coverage[index] === 0) touched.push(index);
+						coverage[index] = alpha;
+					}
+				}
+			}
+		}
+		const opacity = layer.opacity / 255;
+		for (const index of touched) {
+			this.#blend(index % this.width, Math.floor(index / this.width), layer.color, coverage[index]! * opacity);
+			coverage[index] = 0;
+		}
+	}
+
+	png(): Buffer {
+		const header = Buffer.alloc(13);
+		header.writeUInt32BE(this.width, 0);
+		header.writeUInt32BE(this.height, 4);
+		header[8] = 8;
+		header[9] = 2; // RGB
+		return Buffer.concat([
+			pngSignature,
+			pngChunk("IHDR", header),
+			pngChunk("IDAT", deflateSync(this.#pixels, { level: 1 })),
+			pngChunk("IEND"),
+		]);
+	}
+}

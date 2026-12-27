@@ -87,8 +87,13 @@ export function handleCloudStatus(args: string, ctx: InteractiveModeContext): vo
 		if (!current()) return;
 		if (card) card.report = report;
 		else {
-			card = new CloudstatusCardComponent(`cloudstatus:${crypto.randomUUID()}`, report, () =>
-				ctx.ui.requestRender(),
+			card = new CloudstatusCardComponent(
+				`cloudstatus:${crypto.randomUUID()}`,
+				report,
+				() => ctx.ui.requestRender(),
+				undefined,
+				() => ctx.settings.get("tui.regionalEdgeMapStyle"),
+				() => ctx.settings.get("terminal.showImages"),
 			);
 			ctx.chatContainer.addChild(new Spacer(1));
 			ctx.chatContainer.addChild(card);

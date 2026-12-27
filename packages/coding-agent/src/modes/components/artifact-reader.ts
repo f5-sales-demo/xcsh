@@ -37,6 +37,7 @@ import {
 const TEXT_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 8 * 1024 * 1024;
 const MIN_SPLIT_WIDTH = 100;
+const MIN_PANEL_SPLIT_WIDTH = 47;
 const imageTypes: Record<string, string> = {
 	".png": "image/png",
 	".jpeg": "image/jpeg",
@@ -47,9 +48,20 @@ const desktopTypes =
 	/^(?:html?|svg|gif|hei[cf]|tiff?|bmp|avif|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp|mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|ogg|flac|aac)$/i;
 const revealTypes = /(?:\.(?:zip|tar|gz|tgz|7z|rar|exe|app|dmg|pkg|msi|msix|command)|\.tar\.xz)$/i;
 
+export interface ArtifactPanel {
+	render(width: number, height: number): string[];
+	handleInput(data: string): void;
+	routeMouse(event: SgrMouseEvent, row: number, col: number): void;
+	leaveMouse(): void;
+	suspend(): void;
+	readonly hasMouseCapture: boolean;
+	readonly footer: string;
+}
+
 type DocumentTarget =
 	| Exclude<ReaderDestination, { kind: "web" }>
-	| { kind: "markdown"; load(signal: AbortSignal): Promise<string> };
+	| { kind: "markdown"; load(signal: AbortSignal): Promise<string> }
+	| { kind: "panel"; panel: ArtifactPanel };
 type Content =
 	| { kind: "text"; text: string }
 	| { kind: "image"; data: string; mime: string }
@@ -172,6 +184,7 @@ export class ArtifactReader implements Focusable {
 	#active?: Tab;
 	#visible = false;
 	#widthRatio = 1 / 3;
+	#panelWidthRatio = 0.34;
 	#terminalWidth = 0;
 	#height = 0;
 	#watch?: () => void;
@@ -202,6 +215,7 @@ export class ArtifactReader implements Focusable {
 		for (const tab of this.#tabs) {
 			tab.loadAbort?.abort();
 			tab.image?.dispose();
+			if (tab.target.kind === "panel") tab.target.panel.suspend();
 		}
 		this.#tabs = [];
 		this.#history = [];
@@ -260,6 +274,31 @@ export class ArtifactReader implements Focusable {
 		this.#activate(tab, true);
 	}
 
+	activePanel(id: string): ArtifactPanel | undefined {
+		const tab = this.#active;
+		if (this.#visible && tab?.key === `panel:${id}` && tab.target.kind === "panel") return tab.target.panel;
+	}
+
+	panelVisible(id: string): boolean {
+		return this.activePanel(id) !== undefined;
+	}
+
+	togglePanel(id: string, label: string, create: () => ArtifactPanel): void {
+		this.#sync();
+		const key = `panel:${id}`;
+		const existing = this.#tabs.find(tab => tab.key === key);
+		if (existing && this.panelVisible(id)) this.#close(existing);
+		else this.#activate(existing ?? this.#tab(key, { kind: "panel", panel: create() }, label), true);
+		this.options.requestRender();
+	}
+
+	closePanel(id: string): void {
+		const tab = this.#tabs.find(tab => tab.key === `panel:${id}`);
+		if (!tab) return;
+		this.#close(tab);
+		this.options.requestRender();
+	}
+
 	#tab(key: string, target: DocumentTarget, label: string): Tab {
 		const existing = this.#tabs.find(tab => tab.key === key);
 		if (existing) return existing;
@@ -281,7 +320,7 @@ export class ArtifactReader implements Focusable {
 	}
 
 	#activate(tab: Tab, focus: boolean): void {
-		if (this.#active !== tab) this.#active?.image?.invalidate();
+		if (this.#active !== tab) this.#suspendActive();
 		this.#active = tab;
 		this.#history = this.#history.filter(entry => entry !== tab);
 		this.#history.push(tab);
@@ -296,6 +335,7 @@ export class ArtifactReader implements Focusable {
 			this.#watch = () => unwatchFile(file, listener);
 		}
 		if (
+			tab.target.kind !== "panel" &&
 			!tab.loading &&
 			(tab.target.kind === "file" ||
 				!tab.content ||
@@ -307,10 +347,11 @@ export class ArtifactReader implements Focusable {
 	}
 
 	async #load(tab: Tab): Promise<void> {
+		const target = tab.target;
+		if (target.kind === "panel") return;
 		const scope = this.#scope!;
 		const generation = ++tab.generation;
 		tab.loading = true;
-		const target = tab.target;
 		const controller = target.kind === "markdown" ? new AbortController() : undefined;
 		tab.loadAbort = controller;
 		let content: Content;
@@ -396,8 +437,8 @@ export class ArtifactReader implements Focusable {
 				this.#close(tab);
 				break;
 			case "app.artifacts.resize":
-				if (!this.#visible || this.#terminalWidth < MIN_SPLIT_WIDTH) return false;
-				this.#resizeStart = this.#widthRatio;
+				if (!this.#visible || !this.#canSplit(this.#terminalWidth)) return false;
+				this.#resizeStart = this.#activeWidthRatio();
 				this.options.focus(true);
 				break;
 			default:
@@ -407,8 +448,13 @@ export class ArtifactReader implements Focusable {
 		return true;
 	}
 
-	#hide(): void {
+	#suspendActive(): void {
 		this.#active?.image?.invalidate();
+		if (this.#active?.target.kind === "panel") this.#active.target.panel.suspend();
+	}
+
+	#hide(): void {
+		this.#suspendActive();
 		this.#visible = false;
 		this.#watch?.();
 		this.#watch = undefined;
@@ -419,6 +465,7 @@ export class ArtifactReader implements Focusable {
 	#close(tab: Tab): void {
 		tab.loadAbort?.abort();
 		tab.image?.dispose();
+		if (tab.target.kind === "panel" && tab !== this.#active) tab.target.panel.suspend();
 		this.#tabs = this.#tabs.filter(entry => entry !== tab);
 		this.#history = this.#history.filter(entry => entry !== tab);
 		if (tab !== this.#active) return;
@@ -437,8 +484,8 @@ export class ArtifactReader implements Focusable {
 			if (!this.#active && this.focused) this.options.focus(false);
 			return 0;
 		}
-		if (columns < MIN_SPLIT_WIDTH) return this.focused ? columns : 0;
-		return Math.max(22, Math.min(columns - 23, Math.round(columns * this.#widthRatio)));
+		if (!this.#canSplit(columns)) return this.focused ? columns : 0;
+		return Math.max(22, Math.min(columns - 23, Math.round(columns * this.#activeWidthRatio())));
 	}
 
 	#layoutDocument(tab: Tab, width: number): DocumentLayout {
@@ -534,6 +581,15 @@ export class ArtifactReader implements Focusable {
 		const header = this.#tabsLine(width, tab);
 		if (height === 1) return [header];
 		const bodyHeight = Math.max(0, height - 2);
+		if (tab.target.kind === "panel") {
+			const lines = tab.target.panel.render(width, bodyHeight);
+			const footer = this.#resizeStart !== undefined ? "Resize · ←/→ · Enter/Esc" : tab.target.panel.footer;
+			return [
+				header,
+				...Array.from({ length: bodyHeight }, (_, row) => lines[row] ?? ""),
+				theme.fg("dim", truncateToWidth(footer, width)),
+			];
+		}
 		const layout = this.#layoutDocument(tab, width);
 		const range = tab.target.kind === "file" ? tab.target.range : undefined;
 		if (tab.jump && range && layout.sourceRows.length) {
@@ -633,8 +689,21 @@ export class ArtifactReader implements Focusable {
 		this.#hover = this.#link = undefined;
 	}
 
+	#canSplit(columns: number): boolean {
+		return columns >= (this.#active?.target.kind === "panel" ? MIN_PANEL_SPLIT_WIDTH : MIN_SPLIT_WIDTH);
+	}
+
+	#activeWidthRatio(): number {
+		return this.#active?.target.kind === "panel" ? this.#panelWidthRatio : this.#widthRatio;
+	}
+
+	#setWidthRatio(ratio: number): void {
+		if (this.#active?.target.kind === "panel") this.#panelWidthRatio = ratio;
+		else this.#widthRatio = ratio;
+	}
+
 	#resize(width: number): void {
-		this.#widthRatio = Math.max(22, Math.min(this.#terminalWidth - 23, width)) / this.#terminalWidth;
+		this.#setWidthRatio(Math.max(22, Math.min(this.#terminalWidth - 23, width)) / this.#terminalWidth);
 	}
 
 	#cycleTab(delta: number): void {
@@ -659,7 +728,7 @@ export class ArtifactReader implements Focusable {
 								? -10
 								: 0;
 			if (step) this.#resize(this.width(this.#terminalWidth) + step);
-			if (is("escape")) this.#widthRatio = this.#resizeStart;
+			if (is("escape")) this.#setWidthRatio(this.#resizeStart);
 			if (is("escape") || is("enter")) this.#resizeStart = undefined;
 		} else if (this.#search) {
 			if (is("escape") || is("enter")) {
@@ -691,7 +760,9 @@ export class ArtifactReader implements Focusable {
 				this.#find(tab, false);
 			} else if (tab.highlight) tab.highlight = false;
 			else this.#close(tab);
-		} else if (is("f3")) {
+		} else if (tab.target.kind === "panel" && !this.#tabFocus) {
+			tab.target.panel.handleInput(data);
+		} else if (is("f3") && tab.target.kind !== "panel") {
 			this.#search = new Input();
 			this.#search.setValue(tab.query);
 		} else if (is("ctrl+n") || is("ctrl+p")) {
@@ -745,11 +816,17 @@ export class ArtifactReader implements Focusable {
 	}
 
 	get hasMouseCapture(): boolean {
-		return !!this.#pressed || !!this.#drag || this.#active?.selection.hasMouseCapture === true;
+		return (
+			!!this.#pressed ||
+			!!this.#drag ||
+			this.#active?.selection.hasMouseCapture === true ||
+			(this.#active?.target.kind === "panel" && this.#active.target.panel.hasMouseCapture)
+		);
 	}
 
 	leaveMouse(): void {
 		this.#hover = undefined;
+		if (this.#active?.target.kind === "panel") this.#active.target.panel.leaveMouse();
 	}
 
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
@@ -764,7 +841,7 @@ export class ArtifactReader implements Focusable {
 			if (event.release) this.#drag = undefined;
 			return;
 		}
-		if (event.wheel !== null) {
+		if (event.wheel !== null && tab.target.kind !== "panel") {
 			this.#move(tab, tab.top + event.wheel * 3);
 			return;
 		}
@@ -775,6 +852,10 @@ export class ArtifactReader implements Focusable {
 				if (col === span.close) this.#close(span.tab);
 				else this.#activate(span.tab, true);
 			}
+			return;
+		}
+		if (tab.target.kind === "panel") {
+			tab.target.panel.routeMouse(event, row - 1, col);
 			return;
 		}
 		const link =

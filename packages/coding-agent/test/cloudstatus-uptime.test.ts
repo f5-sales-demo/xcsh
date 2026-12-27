@@ -1,9 +1,43 @@
 import { expect, test } from "bun:test";
-import { TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { inflateSync } from "node:zlib";
+import {
+	getCellDimensions,
+	getImageDimensions,
+	ImageProtocol,
+	parseSgrMouse,
+	setCellDimensions,
+	setTerminalImageProtocol,
+	TERMINAL,
+	TUI,
+	visibleWidth,
+} from "@f5-sales-demo/pi-tui";
+import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import chalk from "chalk";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
+import { ArtifactReader } from "../src/modes/components/artifact-reader";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
+import {
+	administrativeLayer,
+	metroBoundary,
+	metroWater,
+	projectBoundaries,
+	waterForViewport,
+} from "../src/modes/components/regional-edge-boundaries";
+import { RegionalEdgeExplorer } from "../src/modes/components/regional-edge-explorer";
+import {
+	countryCamera,
+	fitMercatorFrame,
+	fitNorthAnchoredFrame,
+	interpolateCamera,
+	mapAspect,
+	metroCamera,
+	projectLatitude,
+	regionCamera,
+	unprojectLatitude,
+	worldBounds,
+} from "../src/modes/components/regional-edge-geography";
 import { renderRegionalEdgeMap } from "../src/modes/components/regional-edge-map";
+import { RegionalEdgeMapRaster } from "../src/modes/components/regional-edge-map-raster";
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme, theme } from "../src/modes/theme/theme";
@@ -14,6 +48,10 @@ import {
 	type StatusNotice,
 	StatuspageClient,
 } from "../src/services/cloudstatus/statuspage";
+
+function popMarkerInk(): string {
+	return Bun.color("#96ff6c", theme.getColorMode() === "truecolor" ? "ansi-16m" : "ansi-256")!;
+}
 
 const days = Array.from({ length: 90 }, (_, i) => ({
 	date: new Date(Date.UTC(2026, 8, 27 + i)).toISOString().slice(0, 10),
@@ -283,6 +321,7 @@ test("keeps public PoP names and adds normalized rows and a green-dot map with a
 		view,
 		() => {},
 		async () => ({}),
+		() => "quadrants",
 	);
 	const expanded = new Set<string>();
 	card.setExpandedRows(expanded);
@@ -293,6 +332,7 @@ test("keeps public PoP names and adds normalized rows and a green-dot map with a
 			.join("\n");
 	const collapsed = lines();
 	expect(collapsed).toContain("PoPs · 5");
+	expect(collapsed).not.toContain("Observed ");
 	expect(collapsed).not.toContain("Toronto");
 	expect(card.rowDisclosures.some(control => control.id === "cloud:pops")).toBe(true);
 	expanded.add("cloud:pops");
@@ -307,7 +347,7 @@ test("keeps public PoP names and adds normalized rows and a green-dot map with a
 	).toContain("39, -77 · Site state ONLINE");
 	const map = card.render(112);
 	expect(map.some(line => line.includes("Regional Edge map"))).toBe(true);
-	expect(map.some(line => !line.includes("Regional Edge map") && line.includes(theme.fg("success", "●")))).toBe(true);
+	expect(map.some(line => !line.includes("Regional Edge map") && line.includes(`${popMarkerInk()}●`))).toBe(true);
 	expect(map.every(line => visibleWidth(line) <= 112)).toBe(true);
 	expect(map.find(line => line.includes("Miami, FL, United States (Network)"))).toContain(
 		theme.fg("muted", "Miami, FL, United States (Network)"),
@@ -331,23 +371,989 @@ test("keeps public PoP names and adds normalized rows and a green-dot map with a
 	card.unmount();
 });
 
-test("uses quadrant blocks for land detail and keeps the same cropped map in ASCII terminals", async () => {
+test("opens a PoP list sidebar and zooms the main map using keyboard and mouse", async () => {
+	await initTheme(false, "unicode");
+	const tokyo = { id: "tokyo", name: "Tokyo, Japan", status: "operational", description: "" };
+	const phoenix = { id: "phoenix", name: "Phoenix, AZ, United States", status: "operational", description: "" };
+	const view: CloudstatusReport = {
+		...report,
+		operation: "components",
+		briefing: {
+			...report.briefing!,
+			groups: [
+				services,
+				{ ...services, id: "support", name: "Support" },
+				{ ...groups[2]!, members: [tokyo] },
+				{
+					id: "na",
+					name: "North America PoPs",
+					description: "",
+					status: "operational",
+					regional: true,
+					members: [phoenix],
+				},
+			],
+		},
+		enrichment: {
+			matched: {
+				tokyo: { name: "ty8-tky", latitude: 35.67, longitude: 139.65 },
+				phoenix: { name: "phx1-phx", latitude: 33.45, longitude: -112.07 },
+			},
+			unmatched: [],
+		},
+	};
+	const owner = {};
+	let reducedMotion = false;
+	let renders = 0;
+	const requestRender = () => {
+		renders++;
+	};
+	const selection = {
+		copyOnRelease: false,
+		copy: async () => ({ ok: true, delivery: "copied" }) as const,
+		requestRender,
+	};
+	const reader = new ArtifactReader({
+		...selection,
+		scope: () => ({ owner, id: "test", cwd: "/tmp" }),
+		readArtifact: async () => undefined,
+		openWeb: () => {
+			throw new Error("PoP zoom should stay in the application");
+		},
+		openDesktop: () => {
+			throw new Error("PoP zoom should not open a desktop application");
+		},
+		showImages: () => false,
+		focus: focus => {
+			reader.focused = focus;
+		},
+	});
+	const viewport = new TranscriptViewport(
+		() => "test",
+		() => "F4",
+		{
+			...selection,
+			regionalEdgeSidebar: card => ({
+				visible: () => reader.panelVisible(card.id),
+				renderMap: width => {
+					const panel = reader.activePanel(card.id);
+					return panel instanceof RegionalEdgeExplorer ? panel.renderMap(width) : [];
+				},
+				toggle: () =>
+					reader.togglePanel(
+						card.id,
+						"Regional Edge PoPs",
+						() =>
+							new RegionalEdgeExplorer({
+								report: () => card.report,
+								mapStyle: () => "braille",
+								reducedMotion: () => reducedMotion,
+								requestRender,
+							}),
+					),
+				close: () => reader.closePanel(card.id),
+			}),
+		},
+	);
+	const card = new CloudstatusCardComponent("cloud", view, requestRender);
+	viewport.addChild(card);
+	const sidebar = () => reader.render(reader.width(120), 30).map(line => Bun.stripANSI(line));
+	const transcript = () => viewport.render(120 - reader.width(120) - 1).map(line => Bun.stripANSI(line));
+	const map = () => {
+		const lines = transcript();
+		const start = lines.findIndex(line => line.includes("API site"));
+		return start < 0 ? [] : lines.slice(start);
+	};
+	try {
+		viewport.render(120);
+		expect(map()).toEqual([]);
+		expect(viewport.focusActivity()).toBe(true);
+		expect(viewport.navigate("\r", true)).toBe(true);
+		expect(reader.panelVisible("cloud")).toBe(true);
+		expect(reader.width(80)).toBeLessThan(80);
+		expect(transcript().some(line => line.includes("Tokyo"))).toBe(false);
+		const original = map();
+		const initialList = sidebar();
+		expect(original[0]).toContain("World · ● 2 API sites");
+		expect(initialList.some(line => line.includes("Tokyo, ty8-tky"))).toBe(true);
+		expect(initialList.some(line => line.includes("API site") || /[\u2800-\u28ff]/u.test(line))).toBe(false);
+
+		reader.handleInput("\x1b[B");
+		reader.handleInput("\r");
+		expect(map()[0]).toContain("Asia");
+		expect(map().slice(1)).toEqual(original.slice(1));
+		await Bun.sleep(180);
+		const intermediate = map();
+		expect(intermediate.slice(1)).not.toEqual(original.slice(1));
+		await Bun.sleep(300);
+		const region = map();
+		expect(region[0]).toContain("Asia · ● 1 API site");
+		expect(intermediate).toHaveLength(original.length);
+		expect(region).toHaveLength(original.length);
+		expect(region.slice(1)).not.toEqual(intermediate.slice(1));
+		expect(sidebar()).toEqual(initialList);
+
+		reader.handleInput("\x1b[A");
+		reader.handleInput("\r");
+		await Bun.sleep(480);
+		expect(map()).toEqual(original);
+
+		reducedMotion = true;
+		const click = (title: string) => {
+			const row = sidebar().findIndex(line => line.trimStart().startsWith(title));
+			for (const suffix of ["M", "m"]) {
+				const event = parseSgrMouse(`\x1b[<0;6;${row + 1}${suffix}`)!;
+				reader.routeMouse(event, event.row, event.col);
+			}
+		};
+		click("Japan");
+		const country = map();
+		expect(country[0]).toContain("Japan · ● 1 API site");
+		expect(country.slice(1)).not.toEqual(region.slice(1));
+		click("Tokyo, ty8-tky");
+		const metro = map();
+		expect(metro[0]).toContain("Japan · Tokyo (mainland) · ● 1 API site");
+		expect(country).toHaveLength(original.length);
+		expect(metro).toHaveLength(original.length);
+		expect(metro.slice(1)).not.toEqual(country.slice(1));
+
+		reducedMotion = false;
+		reader.handleInput("\x1b[A");
+		reader.handleInput("\r");
+		expect(viewport.toggleFocused()).toBe(true);
+		const afterClose = renders;
+		await Bun.sleep(100);
+		expect(renders).toBe(afterClose);
+		expect(reader.panelVisible("cloud")).toBe(false);
+		expect(map()).toEqual([]);
+
+		card.report = { ...view, enrichment: undefined };
+		viewport.render(120);
+		expect(viewport.toggleFocused()).toBe(true);
+		const publicView = sidebar();
+		expect(publicView.some(line => line.includes("Tokyo, Japan"))).toBe(true);
+		expect(map()).toEqual([]);
+	} finally {
+		viewport.clear();
+		reader.reset();
+	}
+});
+
+test("shades the quadrant coastline and keeps the same cropped map in ASCII terminals", async () => {
 	const sites = [
 		{ name: "sao-paulo", latitude: -23.55, longitude: -46.63 },
 		{ name: "antarctica", latitude: -75, longitude: 101 },
 	];
 	await initTheme(false, "unicode");
-	const [legend, ...land] = renderRegionalEdgeMap(sites, 108);
+	const [legend, ...land] = renderRegionalEdgeMap(sites, 108, "quadrants");
 	expect(Bun.stripANSI(legend!)).toContain("● 1 API site");
 	expect(land.join("\n")).toMatch(/[▘▝▖▗]/u);
+	expect(new Set(land.join("\n").match(/\x1b\[48;(?:2|5);[\d;]+m/g)).size).toBeGreaterThan(2);
 	expect(land.join("\n").match(/●/g)).toHaveLength(1);
 	expect(land.every(line => visibleWidth(line) <= 108)).toBe(true);
 
 	await initTheme(false, "ascii");
-	const [asciiLegend, ...asciiLand] = renderRegionalEdgeMap(sites, 38);
+	const [asciiLegend, ...asciiLand] = renderRegionalEdgeMap(sites, 38, "braille");
 	expect(Bun.stripANSI(asciiLegend!)).toContain("o 1 API site");
 	expect(asciiLand.map(line => Bun.stripANSI(line)).every(line => /^[ .:+#o]*$/.test(line))).toBe(true);
 	expect(asciiLand.join("\n").match(/o/g)).toHaveLength(1);
+});
+
+function worldMapDot(longitude: number, latitude: number, columns: number, rows: number) {
+	const { widthPx, heightPx } = getCellDimensions();
+	const [west, south, east, north] = fitNorthAnchoredFrame(worldBounds(), (columns * widthPx) / (rows * heightPx));
+	const top = projectLatitude(north);
+	return [
+		Math.floor(((longitude - west) / (east - west)) * columns * 2),
+		Math.floor(((top - projectLatitude(latitude)) / (top - projectLatitude(south))) * rows * 4),
+	] as const;
+}
+
+function worldMapCell(map: readonly string[], latitude: number, longitude: number) {
+	const [x, y] = worldMapDot(longitude, latitude, visibleWidth(map[0]!), map.length);
+	return truecolorCell(map[Math.floor(y / 4)]!, Math.floor(x / 2));
+}
+
+test("maps latitude with spherical Mercator and gives both canvas axes the same scale", () => {
+	expect(projectLatitude(0)).toBe(0);
+	expect(projectLatitude(45)).toBeCloseTo(50.4989867, 6);
+	expect(projectLatitude(-60)).toBeCloseTo(-75.4561293, 6);
+	expect(unprojectLatitude(99.4319645)).toBeCloseTo(70, 6);
+	expect(Number.isFinite(projectLatitude(90))).toBe(true);
+
+	const aspect = mapAspect;
+	expect(aspect).toBe(16 / 9);
+	const world = fitNorthAnchoredFrame(worldBounds(), aspect);
+	expect(world[0]).toBeCloseTo(-133, 8);
+	expect(world[1]).toBeCloseTo(-64.537935, 6);
+	expect(world[2]).toBeCloseTo(160, 8);
+	expect(world[3]).toBe(62);
+	expect(360 / (world[2] - world[0])).toBeCloseTo(1.229, 3);
+	const zoom = fitMercatorFrame([5.5, 34.5, 19.5, 48], aspect, false);
+	expect(zoom[0]).toBeLessThan(5.5);
+	expect(zoom[2]).toBeGreaterThan(19.5);
+	for (const [west, south, east, north] of [world, zoom]) {
+		expect((east - west) / (projectLatitude(north) - projectLatitude(south))).toBeCloseTo(aspect, 9);
+	}
+});
+
+test("keeps all four world crop landmarks when terminal cell rounding changes the aspect", () => {
+	for (const aspect of [1.63, mapAspect, 2.03]) {
+		const [west, south, east, north] = fitNorthAnchoredFrame(worldBounds(), aspect);
+		expect(west).toBeLessThan(-131.65); // Ketchikan
+		expect(south).toBeLessThan(-43.65); // Tasmania's south coast
+		expect(east).toBeGreaterThan(158.4); // Yelizovo
+		expect(north).toBe(62); // Tampere at 61.5° N
+	}
+});
+
+test("widens the world frame for a PoP beyond the default crop", async () => {
+	await initTheme(false, "unicode");
+	const sites = [
+		{ name: "Phoenix", latitude: 33.45, longitude: -112.07 },
+		{ name: "Christchurch", latitude: -43.53, longitude: 172.63 },
+	];
+	const [world] = renderRegionalEdgeMap(sites, 108, "braille");
+	expect(Bun.stripANSI(world!)).toContain("● 2 API sites");
+});
+
+test("projects boundary paths at their Mercator row and interpolates zoom in projected space", () => {
+	const water: Parameters<typeof projectBoundaries>[0] = [
+		{
+			layer: {
+				id: "test",
+				kind: "waterways",
+				paths: [
+					[0, 45, 10, 45, 0, 45, 10, 45],
+					[4, 45, 4.02, 45, 4, 45, 4.02, 45],
+				],
+			},
+			opacity: 1,
+		},
+	];
+	const bounds = [0, 0, 10, 60] as const;
+	const [line] = projectBoundaries(water, bounds, 10, 75.4561293);
+	const [moving] = projectBoundaries(water, bounds, 10, 75.4561293, true);
+	expect(line!.segments).toHaveLength(2);
+	expect(line!.color).toEqual([4, 13, 32]);
+	expect(moving!.segments).toEqual([line!.segments[0]!]);
+	const [left, y, right, endY] = line!.segments[0]!;
+	expect([left, right]).toEqual([0, 10]);
+	expect(y).toBeCloseTo(24.9571426, 6);
+	expect(endY).toBe(y);
+
+	const start = [0, -20, 10, 20] as const;
+	const end = [5, 59, 6, 61] as const;
+	const [, south, , north] = interpolateCamera(start, end, 200, 400);
+	const initialSpan = projectLatitude(start[3]) - projectLatitude(start[1]);
+	const endSpan = projectLatitude(end[3]) - projectLatitude(end[1]);
+	expect(projectLatitude(north) - projectLatitude(south)).toBeCloseTo(Math.sqrt(initialSpan * endSpan), 8);
+	expect((projectLatitude(north) + projectLatitude(south)) / 2).toBeCloseTo(
+		(projectLatitude(end[3]) + projectLatitude(end[1])) / 4,
+		8,
+	);
+});
+
+test("fits the 16:9 Mercator map in measured terminal cells and when height is limited", async () => {
+	await initTheme(false, "unicode");
+	const previous = getCellDimensions();
+	const sites = [{ name: "inland", longitude: -100, latitude: 43 }];
+	try {
+		for (const [widthPx, heightPx] of [
+			[9, 18],
+			[8, 17],
+		] as const) {
+			setCellDimensions({ widthPx, heightPx });
+			for (const maxRows of [undefined, 12]) {
+				const [, ...map] = renderRegionalEdgeMap(sites, 76, "braille", undefined, { maxRows });
+				const columns = visibleWidth(map[0]!);
+				expect(columns).toBeLessThanOrEqual(76);
+				expect(map.length).toBeLessThanOrEqual(maxRows ?? Infinity);
+				expect(Math.abs(map.length * heightPx - (columns * widthPx * 9) / 16)).toBeLessThanOrEqual(heightPx / 2);
+			}
+		}
+	} finally {
+		setCellDimensions(previous);
+	}
+});
+
+test("rasterizes fractional map dots and applies each border fade once", () => {
+	const raster = new RegionalEdgeMapRaster(6, 5, [4, 13, 32]);
+	raster.dot(0.25, 0.25, 1, [164, 173, 192]);
+	raster.stroke(
+		{
+			id: "overlapping boundaries",
+			kind: "countries",
+			color: [160, 180, 200],
+			opacity: 0.5,
+			strokeWidth: 1,
+			segments: [
+				[1.5, 3.5, 4.5, 3.5],
+				[1.5, 3.5, 4.5, 3.5],
+			],
+		},
+		1,
+		1,
+	);
+	const png = raster.png();
+	const idat = png.indexOf("IDAT");
+	const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+	const colorAt = (x: number, y: number) => {
+		const index = y * (6 * 3 + 1) + 1 + x * 3;
+		return [...pixels.subarray(index, index + 3)];
+	};
+	expect(colorAt(0, 0)).toEqual([94, 103, 122]);
+	expect(colorAt(1, 0)).toEqual([34, 43, 62]);
+	expect(colorAt(0, 1)).toEqual([34, 43, 62]);
+	expect(colorAt(3, 3)).toEqual([82, 97, 116]);
+	expect(colorAt(5, 4)).toEqual([4, 13, 32]);
+});
+
+test("keeps country outlines during the Asia to India zoom and adds India's subdivisions", async () => {
+	const previous = Bun.env.COLORTERM;
+	const view: CloudstatusReport = {
+		...report,
+		briefing: {
+			...report.briefing!,
+			groups: [
+				{
+					...groups[2]!,
+					members: [{ id: "mumbai", name: "Mumbai, India", status: "operational", description: "" }],
+				},
+			],
+		},
+		enrichment: {
+			matched: { mumbai: { name: "mb2-mum", latitude: 19.08, longitude: 72.88 } },
+			unmatched: [],
+		},
+	};
+	let reducedMotion = true;
+	const explorer = new RegionalEdgeExplorer({
+		report: () => view,
+		mapStyle: () => "braille",
+		reducedMotion: () => reducedMotion,
+		requestRender() {},
+	});
+	const selectNext = () => {
+		explorer.handleInput("\x1b[B");
+		explorer.handleInput("\r");
+	};
+	const countryInk = "\x1b[38;2;111;140;163m";
+	const subdivisionInk = "\x1b[38;2;137;153;175m";
+	Bun.env.COLORTERM = "truecolor";
+	try {
+		await initTheme(false, "unicode");
+		const world = explorer.renderMap(76);
+		expect(world.join("\n")).not.toContain(countryInk);
+
+		selectNext();
+		const asia = explorer.renderMap(76);
+		expect(Bun.stripANSI(asia[0]!)).toStartWith("Asia ·");
+		expect(asia.join("\n")).toContain(countryInk);
+		expect(asia.join("\n")).not.toContain(subdivisionInk);
+
+		reducedMotion = false;
+		selectNext();
+		await Bun.sleep(190);
+		const inFlight = explorer.renderMap(76);
+		expect(inFlight.join("\n")).toContain(countryInk);
+		expect(inFlight).toHaveLength(asia.length);
+
+		await Bun.sleep(300);
+		const india = explorer.renderMap(76);
+		expect(Bun.stripANSI(india[0]!)).toStartWith("India ·");
+		expect(india.join("\n")).toContain(countryInk);
+		expect(india.join("\n")).toContain(subdivisionInk);
+		expect(india).toHaveLength(asia.length);
+	} finally {
+		explorer.suspend();
+		if (previous === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previous;
+	}
+});
+
+test("renders the same 16:9 Kitty canvas from World through a metro and back", async () => {
+	await initTheme(false, "unicode");
+	const previousCells = getCellDimensions();
+	const previousProtocol = TERMINAL.imageProtocol;
+	const view: CloudstatusReport = {
+		...report,
+		briefing: {
+			...report.briefing!,
+			groups: [
+				{
+					...groups[2]!,
+					members: [{ id: "osaka", name: "Osaka, Japan", status: "operational", description: "" }],
+				},
+			],
+		},
+		enrichment: {
+			matched: { osaka: { name: "os1-osa", latitude: 34.69, longitude: 135.5 } },
+			unmatched: [],
+		},
+	};
+	const explorer = new RegionalEdgeExplorer({
+		report: () => view,
+		mapStyle: () => "braille",
+		reducedMotion: () => true,
+		showImages: () => true,
+		requestRender() {},
+	});
+	setCellDimensions({ widthPx: 9, heightPx: 18 });
+	setTerminalImageProtocol(ImageProtocol.Kitty);
+	let lastImage = 0;
+
+	const expectCanvas = async (title: string) => {
+		const deadline = performance.now() + 2000;
+		do {
+			const [label, ...rows] = explorer.renderMap(64);
+			expect(Bun.stripANSI(label!)).toStartWith(title);
+			const marker = rows.at(-1)?.match(/\x1b\]777;xcsh-image-frame;(\d+);\d+;(\d+);(\d+);(\d+)\x07/u);
+			const id = Number(marker?.[1]);
+			if (marker && id !== lastImage) {
+				expect(marker.slice(2).map(Number)).toEqual([18, 576, 324]);
+				expect(rows).toHaveLength(18);
+				const source = inspectionImages().find(image => image.id === id);
+				expect(source).toBeDefined();
+				expect(getImageDimensions(source!.data, source!.mimeType)).toEqual({ widthPx: 576, heightPx: 324 });
+				lastImage = id;
+				return;
+			}
+			await Bun.sleep(10);
+		} while (performance.now() < deadline);
+		throw new Error(`No fresh Kitty image for ${title}`);
+	};
+
+	try {
+		await expectCanvas("World ·");
+		for (const title of ["Asia ·", "Japan · ●", "Japan · Osaka"]) {
+			explorer.handleInput("\x1b[B");
+			explorer.handleInput("\r");
+			await expectCanvas(title);
+		}
+		for (let i = 0; i < 3; i++) explorer.handleInput("\x1b[A");
+		explorer.handleInput("\r");
+		await expectCanvas("World ·");
+	} finally {
+		explorer.suspend();
+		setTerminalImageProtocol(previousProtocol);
+		setCellDimensions(previousCells);
+	}
+});
+
+test("keeps a zoomed map stage the same height and only plots sites in the camera", async () => {
+	await initTheme(false, "unicode");
+	const sites = [
+		{ name: "Phoenix", latitude: 33.45, longitude: -112.07 },
+		{ name: "Tokyo", latitude: 35.67, longitude: 139.65 },
+	];
+	const world = renderRegionalEdgeMap(sites, 60, "braille", undefined, { maxRows: 8 });
+	const japan = renderRegionalEdgeMap(sites, 60, "braille", undefined, {
+		bounds: [125, 28, 150, 47],
+		maxRows: 8,
+	});
+	expect(world).toHaveLength(9);
+	expect(japan).toHaveLength(9);
+	expect(Bun.stripANSI(world[0]!)).toContain("2 API sites");
+	expect(Bun.stripANSI(japan[0]!)).toContain("1 API site");
+	expect(japan.slice(1)).not.toEqual(world.slice(1));
+});
+
+test("zooms in on Asia and North America on the 16:9 canvas while retaining their sites", () => {
+	const [worldWest, , worldEast] = fitNorthAnchoredFrame(worldBounds(), mapAspect);
+	const cases = {
+		Asia: [
+			{ name: "Mumbai", latitude: 19.08, longitude: 72.88 },
+			{ name: "Jakarta", latitude: -6.2, longitude: 106.85 },
+			{ name: "Tokyo", latitude: 35.67, longitude: 139.65 },
+		],
+		"North America": [
+			{ name: "Anchorage fixture", latitude: 61.22, longitude: -149.9 },
+			{ name: "Montréal", latitude: 45.5, longitude: -73.57 },
+			{ name: "Querétaro", latitude: 20.59, longitude: -100.39 },
+		],
+	};
+	for (const [region, sites] of Object.entries(cases)) {
+		const [west, south, east, north] = fitNorthAnchoredFrame(regionCamera(region, sites)!, mapAspect);
+		expect(east - west).toBeLessThan((worldEast - worldWest) * 0.8);
+		expect(north).toBeCloseTo(region === "Asia" ? 46 : 62.22, 8);
+		for (const { latitude, longitude } of sites) {
+			expect(latitude).toBeGreaterThan(south);
+			expect(latitude).toBeLessThan(north);
+			expect(longitude).toBeGreaterThan(west);
+			expect(longitude).toBeLessThan(east);
+		}
+	}
+});
+
+test("renders the Great Lakes and their outlet rivers in country and world maps", async () => {
+	const previous = Bun.env.COLORTERM;
+	Bun.env.COLORTERM = "truecolor";
+	try {
+		await initTheme(false, "unicode");
+		const sites = [
+			{ name: "Toronto", latitude: 43.65, longitude: -79.38 },
+			{ name: "Montréal", latitude: 45.5, longitude: -73.57 },
+		];
+		const bounds = countryCamera("Canada", sites)!;
+		const [label, ...canada] = renderRegionalEdgeMap(sites, 108, "braille", undefined, { bounds });
+		const cells = getCellDimensions();
+		const aspect = (108 * cells.widthPx) / (canada.length * cells.heightPx);
+		const [west, south, east, north] = fitMercatorFrame(bounds, aspect, false);
+		const x = Math.floor(((-77.66 - west) / (east - west)) * 108);
+		const y = Math.floor(
+			((projectLatitude(north) - projectLatitude(43.67)) / (projectLatitude(north) - projectLatitude(south))) *
+				canada.length,
+		);
+		expect(Bun.stripANSI(label!)).toContain("2 API sites");
+		expect(truecolorCell(canada[y]!, x)).toMatchObject({ glyph: " ", paper: [4, 13, 32] });
+		expect(hasDarkWater(canada)).toBe(true);
+
+		const [, ...world] = renderRegionalEdgeMap(sites, 108, "braille");
+		expect(hasDarkWater(world)).toBe(true);
+		const [dotX, dotY] = worldMapDot(-87.9, 47.55, 108, world.length);
+		const { glyph } = truecolorCell(world[Math.floor(dotY / 4)]!, Math.floor(dotX / 2));
+		const mask = glyph === " " ? 0 : glyph!.charCodeAt(0) - 0x2800;
+		const bit = [1, 8, 2, 16, 4, 32, 64, 128][(dotY % 4) * 2 + (dotX % 2)]!;
+		expect(mask & bit).toBe(0);
+	} finally {
+		if (previous === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previous;
+	}
+});
+
+test("shows Lake Simcoe and distinguishes national and provincial borders in Canada", async () => {
+	const previous = Bun.env.COLORTERM;
+	const matched = {
+		toronto: { name: "tr2-tor", latitude: 43.65, longitude: -79.38 },
+		montreal: { name: "mtl7-mon", latitude: 45.5, longitude: -73.57 },
+	};
+	const view: CloudstatusReport = {
+		...report,
+		briefing: {
+			...report.briefing!,
+			groups: [
+				{
+					id: "na",
+					name: "North America PoPs",
+					description: "",
+					status: "operational",
+					regional: true,
+					members: [
+						{ id: "toronto", name: "Toronto, Canada", status: "operational", description: "" },
+						{ id: "montreal", name: "Montreal, Canada", status: "operational", description: "" },
+					],
+				},
+			],
+		},
+		enrichment: { matched, unmatched: [] },
+	};
+	const explorer = new RegionalEdgeExplorer({
+		report: () => view,
+		mapStyle: () => "braille",
+		reducedMotion: () => true,
+		requestRender() {},
+	});
+	Bun.env.COLORTERM = "truecolor";
+	try {
+		await initTheme(false, "unicode");
+		explorer.renderMap(108);
+		explorer.handleInput("\x1b[B");
+		explorer.handleInput("\x1b[B");
+		explorer.handleInput("\r");
+		const [label, ...map] = explorer.renderMap(108);
+		expect(Bun.stripANSI(label!)).toContain("Canada · ● 2 API sites");
+		const { widthPx, heightPx } = getCellDimensions();
+		const aspect = (108 * widthPx) / (map.length * heightPx);
+		const [west, south, east, north] = fitMercatorFrame(
+			countryCamera("Canada", Object.values(matched))!,
+			aspect,
+			false,
+		);
+		const column = Math.floor(((-79.33 - west) / (east - west)) * 108);
+		const row = Math.floor(
+			((projectLatitude(north) - projectLatitude(44.43)) / (projectLatitude(north) - projectLatitude(south))) *
+				map.length,
+		);
+		expect(truecolorCell(map[row]!, column).ink).toEqual([4, 13, 32]);
+		expect(map.some(line => line.includes("\x1b[38;2;227;187;121m"))).toBe(true);
+		expect(map.some(line => line.includes("\x1b[38;2;145;191;229m"))).toBe(true);
+	} finally {
+		explorer.suspend();
+		if (previous === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previous;
+	}
+});
+
+test("fits Canada around Toronto and Montréal when their coordinates are available", () => {
+	const sites = [
+		{ name: "Toronto", latitude: 43.65, longitude: -79.38 },
+		{ name: "Montréal", latitude: 45.5, longitude: -73.57 },
+	];
+	const [west, south, east, north] = fitMercatorFrame(countryCamera("Canada", sites)!, 16 / 9, false);
+	expect(east - west).toBeLessThan(10);
+	for (const { latitude, longitude } of sites) {
+		expect(longitude).toBeGreaterThan(west);
+		expect(longitude).toBeLessThan(east);
+		expect(latitude).toBeGreaterThan(south);
+		expect(latitude).toBeLessThan(north);
+	}
+
+	const [fullWest, , fullEast] = countryCamera("CA", [])!;
+	expect(fullEast - fullWest).toBeGreaterThan(60);
+});
+
+test("uses continent, country, and metro zoom levels with the corresponding borders", async () => {
+	const previous = Bun.env.COLORTERM;
+	Bun.env.COLORTERM = "truecolor";
+	try {
+		await initTheme(false, "unicode");
+		const sites = [{ name: "Ashburn", longitude: -77.49, latitude: 39.04 }];
+		const region = regionCamera("North America", sites)!;
+		const country = countryCamera("United States", sites)!;
+		const ashburn = metroBoundary("US", "Ashburn")!;
+		const city = metroCamera(ashburn.bounds, sites)!;
+		expect(region[2] - region[0]).toBeGreaterThan(country[2] - country[0]);
+		expect(country[2] - country[0]).toBeGreaterThan((city[2] - city[0]) * 20);
+		expect(ashburn.label).toBe("Ashburn CDP");
+		const levels = [
+			{ bounds: region, layer: administrativeLayer()!, tone: [111, 140, 163] },
+			{ bounds: country, layer: administrativeLayer("US")!, tone: [137, 153, 175] },
+			{ bounds: city, layer: ashburn.layer!, tone: [178, 198, 217] },
+		];
+		const world = renderRegionalEdgeMap(sites, 76, "braille");
+		for (const { bounds, layer, tone } of levels) {
+			const [caption, ...rows] = renderRegionalEdgeMap(sites, 76, "braille", undefined, {
+				bounds,
+				maxRows: 14,
+				boundaries: [{ layer, opacity: 1 }],
+			});
+			const ink = `\x1b[38;2;${tone.join(";")}m`;
+			expect(world.join("\n")).not.toContain(ink);
+			expect(rows.join("\n")).toContain(ink);
+			expect(Bun.stripANSI(caption!)).toContain("1 API site");
+			expect(rows).toHaveLength(14);
+		}
+		expect(metroBoundary("AE", "Dubai")?.layer).toBeUndefined();
+		const dubai = metroCamera(undefined, [{ name: "Dubai", longitude: 55.27, latitude: 25.2 }])!;
+		expect(dubai[2] - dubai[0]).toBeLessThan(0.5);
+	} finally {
+		if (previous === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previous;
+	}
+});
+
+test("centers a selected PoP outside the city and includes its complete city limits", () => {
+	const limits = [8.4, 49.98, 8.8, 50.18] as const;
+	const sibling = { name: "city-site", longitude: 8.65, latitude: 50.08 };
+	const outside = { name: "outside-site", longitude: 7.6, latitude: 50.41 };
+	const bounds = metroCamera(limits, [sibling, outside], outside)!;
+	const [west, south, east, north] = fitMercatorFrame(bounds, 16 / 9, true);
+	expect((west + east) / 2).toBeCloseTo(outside.longitude, 8);
+	expect((projectLatitude(south) + projectLatitude(north)) / 2).toBeCloseTo(projectLatitude(outside.latitude), 8);
+	expect(west).toBeLessThan(limits[0]);
+	expect(south).toBeLessThan(limits[1]);
+	expect(east).toBeGreaterThan(limits[2]);
+	expect(north).toBeGreaterThan(limits[3]);
+
+	const siblingBounds = metroCamera(limits, [sibling, outside], sibling)!;
+	expect((siblingBounds[0] + siblingBounds[2]) / 2).toBeCloseTo(sibling.longitude, 8);
+	expect(siblingBounds[2] - siblingBounds[0]).toBeLessThan(east - west);
+});
+
+test("selecting either same-metro PoP puts its green marker at the center of the map", async () => {
+	const previous = Bun.env.COLORTERM;
+	Bun.env.COLORTERM = "truecolor";
+	await initTheme(false, "unicode");
+	const view: CloudstatusReport = {
+		...report,
+		briefing: {
+			...report.briefing!,
+			groups: [
+				{
+					id: "europe",
+					name: "Europe PoPs",
+					description: "",
+					status: "operational",
+					regional: true,
+					members: [
+						{ id: "central", name: "Milan (mil1), Italy", status: "operational", description: "" },
+						{ id: "outlying", name: "Milan (mil2), Italy", status: "operational", description: "" },
+					],
+				},
+			],
+		},
+		enrichment: {
+			matched: {
+				central: { name: "mil1", longitude: 9.19, latitude: 45.465 },
+				outlying: { name: "mil2", longitude: 9.274, latitude: 45.583 },
+			},
+			unmatched: [],
+		},
+	};
+	const explorer = new RegionalEdgeExplorer({
+		report: () => view,
+		mapStyle: () => "braille",
+		reducedMotion: () => true,
+		requestRender() {},
+	});
+	const select = (code: string) => {
+		const rows = explorer.render(56, 20);
+		const row = rows.findIndex(line => Bun.stripANSI(line).includes(code));
+		expect(row).toBeGreaterThanOrEqual(0);
+		for (const suffix of ["M", "m"]) {
+			const event = parseSgrMouse(`\x1b[<0;6;${row + 1}${suffix}`)!;
+			explorer.routeMouse(event, event.row, event.col);
+		}
+		const [label, ...map] = explorer.renderMap(73);
+		expect(Bun.stripANSI(label!)).toContain("Italy · Milan");
+		const middle = (map.length - 1) / 2;
+		expect(
+			map.slice(Math.floor(middle), Math.ceil(middle) + 1).map(line => truecolorCell(line, 36).ink),
+		).toContainEqual([150, 255, 108]);
+		return map;
+	};
+	try {
+		expect(select("Milan, mil1")).not.toEqual(select("Milan, mil2"));
+	} finally {
+		explorer.suspend();
+		if (previous === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previous;
+	}
+});
+
+test("uses ocean blue for detailed metro lakes", async () => {
+	const previous = Bun.env.COLORTERM;
+	Bun.env.COLORTERM = "truecolor";
+	try {
+		await initTheme(false, "unicode");
+		const toronto = { name: "Toronto", latitude: 43.65, longitude: -79.38 };
+		const limits = metroBoundary("CA", "Toronto")!;
+		const water = metroWater("CA", "Toronto")!;
+		expect(water.raster.spans.some(row => row.length > 0)).toBe(true);
+		expect(water.rivers?.paths.length ?? 0).toBeGreaterThan(0);
+		const bounds = metroCamera(limits.bounds, [toronto])!;
+		const lakes = { ...water, rivers: undefined, wide: water.wide && { ...water.wide, rivers: undefined } };
+		const viewport = { bounds, maxRows: 14, boundaries: [{ layer: limits.layer!, opacity: 1 }] };
+		const [label, ...map] = renderRegionalEdgeMap([toronto], 73, "braille", undefined, {
+			...viewport,
+			water: { data: lakes, opacity: 1 },
+		});
+		expect(Bun.stripANSI(label!)).toContain("1 API site");
+		expect(hasDarkWater(map)).toBe(true);
+		expect(map.join("\n")).toContain(popMarkerInk());
+		const [, ...withoutDetail] = renderRegionalEdgeMap([toronto], 73, "braille", undefined, viewport);
+		expect(hasDarkWater(withoutDetail)).toBe(false);
+	} finally {
+		if (previous === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previous;
+	}
+});
+
+test("fills the wider PoP-centered London canvas with waterways beyond the detailed city snapshot", async () => {
+	const previous = Bun.env.COLORTERM;
+	Bun.env.COLORTERM = "truecolor";
+	try {
+		await initTheme(false, "unicode");
+		const london = metroBoundary("GB", "London")!;
+		const water = metroWater("GB", "London")!;
+		const limits = london.bounds!;
+		expect(waterForViewport(water, limits).id).toBe(water.id);
+		const outside = { name: "west-of-london fixture", longitude: -0.63, latitude: 51.51 };
+		const bounds = metroCamera(limits, [outside], outside)!;
+		const frame = fitMercatorFrame(bounds, 16 / 9, true);
+		const expanded = waterForViewport(water, frame);
+		expect(expanded.id).toBe("water:gb:london:wide");
+		expect(expanded.raster.bounds[0]).toBeLessThanOrEqual(frame[0]);
+		expect(expanded.raster.bounds[2]).toBeGreaterThanOrEqual(frame[2]);
+		const [, ...map] = renderRegionalEdgeMap([outside], 73, "braille", undefined, {
+			bounds,
+			keepCenter: true,
+			maxRows: 14,
+			land: london.land,
+			boundaries: [{ layer: london.layer!, opacity: 1 }],
+			water: { data: water, opacity: 1 },
+		});
+		expect(hasDarkWater(map, 16)).toBe(true);
+	} finally {
+		if (previous === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previous;
+	}
+});
+
+test("does not place PoP dots on mapped inland water", async () => {
+	await initTheme(false, "unicode");
+	const sites = [{ name: "submerged fixture", latitude: 39.04, longitude: -77.49 }];
+	const rows = renderRegionalEdgeMap(sites, 60, "braille", undefined, {
+		bounds: [-77.7, 38.9, -77.3, 39.2],
+		maxRows: 10,
+		water: {
+			opacity: 1,
+			data: {
+				id: "water:test",
+				raster: {
+					bounds: [-79, 38, -76, 41],
+					width: 2,
+					spans: [
+						[0, 2],
+						[0, 2],
+					],
+				},
+			},
+		},
+	});
+	expect(Bun.stripANSI(rows[0]!)).toContain("0/1 API site");
+	expect(rows.slice(1).join("\n")).not.toContain(popMarkerInk());
+});
+
+test("fills the country zoom canvas with surrounding geography at both sides", async () => {
+	await initTheme(false, "unicode");
+	const [legend, ...rows] = renderRegionalEdgeMap(
+		[{ name: "Milan", latitude: 45.46, longitude: 9.19 }],
+		76,
+		"braille",
+		undefined,
+		{ bounds: [5.5, 34.5, 19.5, 48], maxRows: 14 },
+	);
+	expect(Bun.stripANSI(legend!)).toContain("1 API site");
+	expect(rows).toHaveLength(14);
+	const northernRows = rows.slice(1, 9).map(line => Bun.stripANSI(line));
+	expect(northernRows.some(row => /[\u2801-\u28ff]/u.test(row.slice(0, 6)))).toBe(true);
+	expect(northernRows.some(row => /[\u2801-\u28ff]/u.test(row.slice(-6)))).toBe(true);
+});
+
+test("gives two land sites in one terminal cell separate green Braille dots", async () => {
+	await initTheme(false, "unicode");
+	const [legend, ...land] = renderRegionalEdgeMap(
+		[
+			{ name: "west", latitude: 43, longitude: -103.1 },
+			{ name: "east", latitude: 44, longitude: -101.8 },
+		],
+		108,
+		"braille",
+	);
+	expect(Bun.stripANSI(legend!)).toContain("● 2 API sites");
+	const [westDotCol, westDotRow] = worldMapDot(-103.1, 43, 108, land.length);
+	const [eastDotCol, eastDotRow] = worldMapDot(-101.8, 44, 108, land.length);
+	expect(Math.floor(eastDotCol / 2)).toBe(Math.floor(westDotCol / 2));
+	const row = Math.floor(westDotRow / 4);
+	expect(Math.floor(eastDotRow / 4)).toBe(row);
+	const bits = [1, 8, 2, 16, 4, 32, 64, 128];
+	const glyph = String.fromCodePoint(0x2800 + (bits[(westDotRow % 4) * 2]! | bits[(eastDotRow % 4) * 2 + 1]!));
+	expect(land[row]).toContain(popMarkerInk() + glyph);
+	expect(land.join("\n")).toMatch(/[⠁-⣿]/u);
+	expect(land.every(line => visibleWidth(line) <= 108)).toBe(true);
+});
+
+test("keeps inland metro PoPs on the Braille dots projected from their coordinates", async () => {
+	await initTheme(false, "unicode");
+	const sites = [
+		{ name: "Phoenix", latitude: 33.4484, longitude: -112.074 },
+		{ name: "Madrid", latitude: 40.4168, longitude: -3.7038 },
+		{ name: "Frankfurt", latitude: 50.1109, longitude: 8.6821 },
+	];
+	const [label, ...map] = renderRegionalEdgeMap(sites, 108, "braille");
+	expect(Bun.stripANSI(label!)).toContain("3 API sites");
+	const dots = [1, 8, 2, 16, 4, 32, 64, 128];
+	for (const site of sites) {
+		const [x, y] = worldMapDot(site.longitude, site.latitude, 108, map.length);
+		const row = map[Math.floor(y / 4)]!;
+		const marker = String.fromCharCode(0x2800 + dots[(y % 4) * 2 + (x % 2)]!);
+		expect(Bun.stripANSI(row)[Math.floor(x / 2)]).toBe(marker);
+		expect(row).toContain(popMarkerInk() + marker);
+	}
+});
+
+function truecolorCell(line: string, column: number) {
+	let ink: number[] = [];
+	let paper: number[] = [];
+	let x = 0;
+	for (const token of line.matchAll(/\x1b\[(\d+);2;(\d+;\d+;\d+)m|\x1b\[[\d;]+m|([^\x1b])/gu)) {
+		if (token[1] === "38") ink = token[2]!.split(";").map(Number);
+		else if (token[1] === "48") paper = token[2]!.split(";").map(Number);
+		else if (token[3] && x++ === column) return { ink, paper, glyph: token[3] };
+	}
+	throw new Error("Missing map cell");
+}
+
+function hasDarkWater(lines: readonly string[], maxColumns = Infinity): boolean {
+	return lines.some(line => {
+		const columns = Math.min(maxColumns, visibleWidth(line));
+		for (let column = 0; column < columns; column++) {
+			const { glyph, ink } = truecolorCell(line, column);
+			if (glyph !== " " && ink.join(";") === "4;13;32") return true;
+		}
+		return false;
+	});
+}
+
+test("blends muted terrain across map cells and keeps the named geographic colors", async () => {
+	const previous = Bun.env.COLORTERM;
+	Bun.env.COLORTERM = "truecolor";
+	try {
+		await initTheme(false, "unicode", undefined, undefined, undefined, "dark");
+		for (const style of ["braille", "quadrants"] as const) {
+			const [, ...rows] = renderRegionalEdgeMap([{ name: "inland", latitude: 43, longitude: -100 }], 108, style);
+			const colorAt = (lat: number, lon: number) => {
+				const { glyph, ink, paper } = worldMapCell(rows, lat, lon);
+				return glyph === " " ? paper : ink;
+			};
+			expect(colorAt(0, -130)).toEqual([4, 13, 32]);
+			const [greenRed, green] = colorAt(-5, -62);
+			const [desertRed, , desertBlue] = colorAt(26, 14);
+			const [rockRed, , rockBlue] = colorAt(32, 89);
+			expect(green! - greenRed!).toBeGreaterThan(3);
+			expect(green! - greenRed!).toBeLessThan(20);
+			expect(green!).toBeLessThanOrEqual(103);
+			expect(desertRed! - desertBlue!).toBeGreaterThan(8);
+			expect(desertRed! - desertBlue!).toBeLessThan(32);
+			expect(desertRed!).toBeLessThanOrEqual(114);
+			expect(Math.abs(rockRed! - rockBlue!)).toBeLessThan(20);
+			const [, ...greenland] = renderRegionalEdgeMap([], 108, style, undefined, {
+				bounds: [-55, 67, -30, 75],
+			});
+			const ice = truecolorCell(greenland[Math.floor(greenland.length / 2)]!, 54);
+			expect(Math.min(...(ice.glyph === " " ? ice.paper : ice.ink))).toBeGreaterThan(190);
+			const africa = [5, 8, 15, 22, 27].map(lat => colorAt(lat, 20));
+			expect(
+				Math.max(
+					...africa.slice(1).flatMap((rgb, i) => rgb.map((channel, c) => Math.abs(channel - africa[i]![c]!))),
+				),
+			).toBeLessThan(24);
+		}
+	} finally {
+		if (previous === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previous;
+	}
+});
+
+test("uses the same Braille backing with and without markers and leaves offshore water dark blue", async () => {
+	const previous = Bun.env.COLORTERM;
+	Bun.env.COLORTERM = "truecolor";
+	try {
+		await initTheme(false, "unicode");
+		const inland = { name: "inland", latitude: 43, longitude: -100 };
+		const reference = { name: "reference", latitude: 33.4484, longitude: -112.074 };
+		const [legend, ...map] = renderRegionalEdgeMap(
+			[inland, reference, { name: "offshore", latitude: 0, longitude: -130 }],
+			108,
+			"braille",
+		);
+		const [, ...withoutMarker] = renderRegionalEdgeMap([reference], 108, "braille");
+		const marker = worldMapCell(map, inland.latitude, inland.longitude);
+		const land = worldMapCell(withoutMarker, inland.latitude, inland.longitude);
+		expect(Bun.stripANSI(legend!)).toContain("2/3 API sites");
+		expect(marker.glyph).not.toBe(land.glyph);
+		expect(marker.paper).toEqual(land.paper);
+		expect(marker.paper).not.toEqual([4, 13, 32]);
+		expect(worldMapCell(map, 0, -130)).toMatchObject({
+			glyph: " ",
+			paper: [4, 13, 32],
+		});
+	} finally {
+		if (previous === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previous;
+	}
 });
 
 test("shows simple notice timing without a second disclosure and keeps unique evidence expandable", async () => {

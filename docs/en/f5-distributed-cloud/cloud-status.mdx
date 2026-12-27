@@ -6,8 +6,7 @@ sidebar:
 ---
 
 Run `/cloud-status` for the public F5 Distributed Cloud briefing. It works
-without a model connection or an F5 context. The briefing shows when xcsh
-observed the public status. Open **Service Status** for groups and component
+without a model connection or an F5 context. Open **Service Status** for groups and component
 health, **Current Incidents** for unresolved notices, or **Scheduled
 Maintenance** for active and upcoming windows. Each notice shows its timing
 in UTC. Open notices with additional updates or affected services for the
@@ -38,6 +37,28 @@ An active authenticated `/context` adds the site's name, published coordinates,
 region, country, available resiliency-zone label, and site state to a matched
 Regional Edge. xcsh lists unmatched tenant sites as inventory. Public PoP health
 and the active context's site state have separate sources.
+
+Open **PoPs** to show the 16:9 Mercator map in the transcript and the
+locations in the sidebar. Choose a region to see country borders. Choose a
+country to add its first administrative subdivisions, or a metro to see its
+available city limits and mapped rivers, lakes, canals, and reservoirs. Choose **World** to reset. Green
+markers use the active context's Regional Edge coordinates. Selecting a PoP
+centers its marker and fits the full available city outline into the view. The
+metro view uses the water snapshot that covers the fitted canvas. Canada’s
+country view adds larger lakes and main river channels around Toronto and
+Montréal.
+
+The boundary and water data are bundled for offline rendering. Major lakes
+and their mapped outflow rivers appear at every zoom level. National and
+subdivision lines, major lake outlines, and river centerlines use [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/).
+Municipal boundaries and detailed regional and metro water use [Overture Maps](https://docs.overturemaps.org/attribution/).
+Supplemental outlet channels and detailed metro water include data from ©
+[OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+Ashburn uses the U.S. Census Bureau's Census Designated Place boundary.
+Greater London is from the Office for National Statistics under the
+[Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+Contains OS data © Crown copyright and database right.
 
 Ask xcsh in chat to locate Regional Edges, show a map, or investigate DNS,
 RDAP, BGP, RPKI, or peering. Regional Edge maps carry a source for each plotted

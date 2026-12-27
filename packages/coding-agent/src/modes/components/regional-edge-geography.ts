@@ -1,0 +1,216 @@
+import type { RegionalEdge } from "../../services/cloudstatus/regional-edges";
+import { countryBounds } from "./regional-edge-country-bounds";
+import { regionalEdgeLand } from "./regional-edge-map-land";
+
+export type MapBounds = readonly [west: number, south: number, east: number, north: number];
+
+export const mapAspect = 16 / 9;
+export const atlasBounds: MapBounds = [-180, regionalEdgeLand.south, 180, regionalEdgeLand.north];
+// Include Ketchikan, Tasmania, Yelizovo, and Tampere.
+const defaultWorldBounds: MapBounds = [-133, -44, 160, 62];
+
+const radians = Math.PI / 180;
+const polarLimit = 89.999999;
+
+/** Spherical Mercator Y in the same units as longitude. */
+export function projectLatitude(latitude: number): number {
+	const clamped = Math.max(-polarLimit, Math.min(polarLimit, latitude));
+	return Math.asinh(Math.tan(clamped * radians)) / radians;
+}
+
+export function unprojectLatitude(y: number): number {
+	return Math.atan(Math.sinh(y * radians)) / radians;
+}
+
+const atlasSouth = projectLatitude(atlasBounds[1]);
+const atlasNorth = projectLatitude(atlasBounds[3]);
+
+export function fitMercatorFrame(
+	[west, south, east, north]: MapBounds,
+	aspect: number,
+	keepCenter: boolean,
+): MapBounds {
+	const bottom = projectLatitude(south);
+	const top = projectLatitude(north);
+	const fitWidth = Math.max(east - west, (top - bottom) * aspect);
+	const x = (west + east) / 2;
+	const y = (bottom + top) / 2;
+	if (keepCenter) {
+		// A site-centered view can extend beyond the source raster.
+		const halfHeight = fitWidth / (2 * aspect);
+		return [x - fitWidth / 2, unprojectLatitude(y - halfHeight), x + fitWidth / 2, unprojectLatitude(y + halfHeight)];
+	}
+	const width = Math.min(360, (atlasNorth - atlasSouth) * aspect, fitWidth);
+	const height = width / aspect;
+	const left = Math.max(-180, Math.min(180 - width, x - width / 2));
+	const base = Math.max(atlasSouth, Math.min(atlasNorth - height, y - height / 2));
+	return [left, unprojectLatitude(base), left + width, unprojectLatitude(base + height)];
+}
+
+export function fitNorthAnchoredFrame([west, south, east, north]: MapBounds, aspect: number): MapBounds {
+	const top = projectLatitude(north);
+	const width = Math.min(360, Math.max(east - west, (top - projectLatitude(south)) * aspect));
+	const left = Math.max(-180, Math.min(180 - width, (west + east - width) / 2));
+	// Hold the northern edge and give any extra viewport height to the south.
+	return [left, unprojectLatitude(top - width / aspect), left + width, north];
+}
+
+// Frame the geography around each region's PoPs. Asia's north edge includes Hokkaido.
+const regions: Readonly<Record<string, MapBounds>> = {
+	africa: [-20, -36, 54, 38],
+	asia: [66, -8, 149, 46],
+	europe: [-13, 35, 31, 62],
+	"middle east": [30, 20, 62, 36],
+	"north america": [-132, 15, -53, 52],
+	oceania: [111, -44, 155, -10],
+	"south america": [-81, -39, -31, 12],
+};
+
+const names = new Intl.DisplayNames(["en"], { type: "region" });
+const countryCodes = new Map(
+	Object.keys(countryBounds).map(code => [names.of(code)?.toLowerCase() ?? code.toLowerCase(), code]),
+);
+countryCodes.set("hong kong", "HK");
+countryCodes.set("united states of america", "US");
+
+function latitudeLongitude(site: RegionalEdge): [latitude: number, longitude: number] | undefined {
+	const { latitude, longitude } = site;
+	if (latitude === undefined || longitude === undefined || !Number.isFinite(latitude) || !Number.isFinite(longitude))
+		return;
+	return [latitude, longitude];
+}
+
+function includeSites(bounds: MapBounds, sites: readonly RegionalEdge[]): MapBounds {
+	let [west, south, east, north] = bounds;
+	const [atlasWest, atlasBottom, atlasEast, atlasTop] = atlasBounds;
+	for (const site of sites) {
+		const point = latitudeLongitude(site);
+		if (!point) continue;
+		const [lat, lon] = point;
+		if (lon < atlasWest || lon > atlasEast || lat < atlasBottom || lat > atlasTop) continue;
+		west = Math.min(west, lon - 1);
+		south = Math.min(south, lat - 1);
+		east = Math.max(east, lon + 1);
+		north = Math.max(north, lat + 1);
+	}
+	return [
+		Math.max(west, atlasWest),
+		Math.max(south, atlasBottom),
+		Math.min(east, atlasEast),
+		Math.min(north, atlasTop),
+	];
+}
+
+export function worldBounds(sites: readonly RegionalEdge[] = []): MapBounds {
+	return includeSites(defaultWorldBounds, sites);
+}
+
+function siteBounds(sites: readonly RegionalEdge[]): MapBounds | undefined {
+	const coordinates = sites.flatMap(site => {
+		const point = latitudeLongitude(site);
+		return point ? [point] : [];
+	});
+	if (!coordinates.length) return;
+	const x = coordinates.map(([, longitude]) => longitude);
+	const y = coordinates.map(([latitude]) => latitude);
+	return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)];
+}
+
+function fitBounds([west, south, east, north]: MapBounds, minWidth = 7, minHeight = 3): MapBounds {
+	const width = Math.min(360, Math.max(minWidth, (east - west) * 1.12));
+	const bottom = projectLatitude(south);
+	const top = projectLatitude(north);
+	const height = Math.min(atlasNorth - atlasSouth, Math.max(minHeight, (top - bottom) * 1.12));
+	const left = Math.max(-180, Math.min(180 - width, (west + east - width) / 2));
+	const base = Math.max(atlasSouth, Math.min(atlasNorth - height, (bottom + top - height) / 2));
+	return [left, unprojectLatitude(base), left + width, unprojectLatitude(base + height)];
+}
+
+export function regionCamera(name: string, sites: readonly RegionalEdge[]): MapBounds | undefined {
+	const key = name.trim().toLowerCase();
+	if (Object.hasOwn(regions, key)) return includeSites(regions[key]!, sites);
+	const points = siteBounds(sites);
+	return points && fitBounds(points);
+}
+
+export function countryCode(name: string): string | undefined {
+	const normalized = name.trim();
+	return (
+		countryCodes.get(normalized.toLowerCase()) ??
+		(/^[a-z]{2}$/i.test(normalized) ? normalized.toUpperCase() : undefined)
+	);
+}
+
+export function countryCamera(name: string, sites: readonly RegionalEdge[]): MapBounds | undefined {
+	const code = countryCode(name);
+	const points = siteBounds(sites);
+	// Canada spans far beyond the geography covered by its Regional Edge sites.
+	if (code === "CA" && points) return fitBounds(points);
+	const country = code ? countryBounds[code] : undefined;
+	const contains = Boolean(
+		country &&
+			(!points ||
+				(points[0] >= country[0] - 1 &&
+					points[1] >= country[1] - 1 &&
+					points[2] <= country[2] + 1 &&
+					points[3] <= country[3] + 1)),
+	);
+	const box = contains ? country : points;
+	return box && fitBounds(box);
+}
+
+export function metroCamera(
+	limits: MapBounds | undefined,
+	sites: readonly RegionalEdge[],
+	selected?: RegionalEdge,
+): MapBounds | undefined {
+	const center = selected && latitudeLongitude(selected);
+	if (center) {
+		const [lat, lon] = center;
+		const y = projectLatitude(lat);
+		const [west, south, east, north] = limits ?? [lon, lat - 0.1, lon, lat + 0.1];
+		// Size each axis by the city edge farthest from the selected site in projected space.
+		const dx = limits ? Math.max(0.08, 1.12 * Math.max(Math.abs(west - lon), Math.abs(east - lon))) : 0.18;
+		const dy = Math.max(0.05, (limits ? 1.12 : 1) * Math.max(y - projectLatitude(south), projectLatitude(north) - y));
+		return [lon - dx, unprojectLatitude(y - dy), lon + dx, unprojectLatitude(y + dy)];
+	}
+	if (!limits) {
+		const nearby = siteBounds(sites);
+		return nearby && fitBounds(nearby, 0.36, 0.2);
+	}
+	let [west, south, east, north] = limits;
+	for (const site of sites) {
+		const point = latitudeLongitude(site);
+		if (!point) continue;
+		const [lat, lon] = point;
+		if (lon < west - 0.65 || lon > east + 0.65 || lat < south - 0.65 || lat > north + 0.65) continue;
+		west = Math.min(west, lon);
+		south = Math.min(south, lat);
+		east = Math.max(east, lon);
+		north = Math.max(north, lat);
+	}
+	return fitBounds([west, south, east, north], 0.16, 0.1);
+}
+
+export function zoomProgress(elapsed: number, duration: number): number {
+	const t = Math.max(0, Math.min(1, elapsed / duration));
+	// Quintic easing, as used for the Codex TUI blossom morph and focus fade.
+	return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+export function interpolateCamera(from: MapBounds, to: MapBounds, elapsed: number, duration: number): MapBounds {
+	const ease = zoomProgress(elapsed, duration);
+	if (ease === 0) return from;
+	if (ease === 1) return to;
+	const mix = (a: number, b: number) => a + (b - a) * ease;
+	const scale = (a: number, b: number) => a * (b / a) ** ease;
+	const cx = mix((from[0] + from[2]) / 2, (to[0] + to[2]) / 2);
+	const fromSouth = projectLatitude(from[1]);
+	const fromNorth = projectLatitude(from[3]);
+	const toSouth = projectLatitude(to[1]);
+	const toNorth = projectLatitude(to[3]);
+	const cy = mix((fromSouth + fromNorth) / 2, (toSouth + toNorth) / 2);
+	const rx = scale(from[2] - from[0], to[2] - to[0]) / 2;
+	const ry = scale(fromNorth - fromSouth, toNorth - toSouth) / 2;
+	return [cx - rx, unprojectLatitude(cy - ry), cx + rx, unprojectLatitude(cy + ry)];
+}

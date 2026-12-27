@@ -11,7 +11,7 @@ import {
 import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/cloudstatus/uptime";
 import { safeRecoveryUrl, terminalWebHyperlink } from "../../tui/hyperlink";
 import { theme } from "../theme/theme";
-import { renderRegionalEdgeMap } from "./regional-edge-map";
+import { RegionalEdgeMapImage, type RegionalEdgeMapStyle, renderRegionalEdgeMap } from "./regional-edge-map";
 import { safeToolText } from "./tool-evidence";
 import type { TranscriptTooltip } from "./transcript-tooltip";
 
@@ -24,6 +24,15 @@ export interface TranscriptRowDisclosure {
 	selectionGroup?: string;
 	keyboardOnly?: true;
 	tooltip?: TranscriptTooltip;
+	activate?: () => void;
+	open?: boolean;
+}
+
+export interface RegionalEdgeSidebar {
+	visible(): boolean;
+	renderMap(width: number): string[];
+	toggle(): void;
+	close(): void;
 }
 
 const uptimeDateFormat = new Intl.DateTimeFormat("en-GB", {
@@ -75,13 +84,13 @@ export function statusNoticeDocument(notice: StatusNotice): string {
 	].join("\n\n");
 }
 
-function statusColor(status: string): "success" | "warning" | "error" | "muted" {
+export function statusColor(status: string): "success" | "warning" | "error" | "muted" {
 	if (status === "operational" || status === "none") return "success";
 	if (/major|critical/.test(status)) return "error";
 	return status === "unknown" || !status ? "muted" : "warning";
 }
 
-function statusGlyph(status: string): string {
+export function statusGlyph(status: string): string {
 	if (status === "operational" || status === "none") return theme.getSymbolPreset() === "ascii" ? "[+]" : "[✓]";
 	if (/major|critical/.test(status)) return theme.status.error;
 	if (/maintenance/.test(status)) return theme.status.pending;
@@ -161,6 +170,8 @@ export class CloudstatusCardComponent implements Component {
 	#uptime?: UptimeTimelines;
 	#fetching?: AbortController;
 	#uptimeError = false;
+	readonly #regionalMap: RegionalEdgeMapImage;
+	#regionalEdgeSidebar?: RegionalEdgeSidebar;
 
 	constructor(
 		readonly id: string,
@@ -168,7 +179,15 @@ export class CloudstatusCardComponent implements Component {
 		private readonly refresh: () => void,
 		private readonly loadUptime: StatuspageClient["uptime"] = (groups, signal) =>
 			new StatuspageClient().uptime(groups, signal),
-	) {}
+		private readonly mapStyle: () => RegionalEdgeMapStyle = () => "auto",
+		showImages: () => boolean = () => false,
+	) {
+		this.#regionalMap = new RegionalEdgeMapImage(refresh, showImages);
+	}
+
+	setRegionalEdgeSidebar(sidebar: RegionalEdgeSidebar): void {
+		this.#regionalEdgeSidebar = sidebar;
+	}
 
 	setExpandedRows(expanded: ReadonlySet<string>): void {
 		this.#expanded = expanded;
@@ -204,6 +223,8 @@ export class CloudstatusCardComponent implements Component {
 	unmount(): void {
 		this.#fetching?.abort();
 		this.#fetching = undefined;
+		this.#regionalMap.dispose();
+		this.#regionalEdgeSidebar?.close();
 	}
 
 	invalidate(): void {}
@@ -303,7 +324,8 @@ export class CloudstatusCardComponent implements Component {
 			const inline =
 				body &&
 				(body.lines.length <= 3 ||
-					(this.#inlineSections.has(key) && body.disclosures.some(child => this.#expanded.has(child.id))));
+					(this.#inlineSections.has(key) &&
+						body.disclosures.some(child => child.open || this.#expanded.has(child.id))));
 			if (inline) this.#inlineSections.add(key);
 			else this.#inlineSections.delete(key);
 			const expandable = !inline;
@@ -540,7 +562,6 @@ export class CloudstatusCardComponent implements Component {
 		const { briefing, history, operation, enrichment, enrichmentPending, warnings } = this.report;
 		if (briefing) {
 			write(`${briefing.page} · ${briefing.status}`, 0, statusColor(briefing.indicator));
-			write(`Observed ${utc(briefing.observedAt)}`, 0, "muted");
 			if (!["incidents", "maintenance"].includes(operation) && !briefing.groups.length) {
 				row("Service Status · No matching components", 0, {});
 			} else if (!["incidents", "maintenance"].includes(operation)) {
@@ -574,36 +595,58 @@ export class CloudstatusCardComponent implements Component {
 						}
 						if (regions.length) {
 							const metros = regions.flatMap(region => region.members);
-							fold(
-								"pops",
-								groupLabel("PoPs", metros),
-								1,
-								() => {
-									if (enrichment) {
-										const mapped = metros.flatMap(metro => enrichment.matched[metro.id] ?? []);
-										for (const line of renderRegionalEdgeMap(mapped, width - indent(2).length))
-											lines.push(indent(2) + line);
-									}
-									for (const region of regions.toSorted((a, b) => placeOrder.compare(a.name, b.name))) {
-										row(
-											groupLabel(region.name.replace(/\s+PoPs$/i, ""), region.members),
-											2,
-											groupOptions(region, f5),
-										);
-										drawUptime(region, 2);
-										const locations = region.members.map(component => {
-											const { country, state, metro, networkOnly } = regionalEdgeLocation(component.name);
-											const site = enrichment?.matched[component.id];
-											const order = [country, state, metro, site?.name].filter(Boolean).join(", ");
-											return { component, order, title: site ? order : component.name, networkOnly };
-										});
-										if (enrichment) locations.sort((a, b) => placeOrder.compare(a.order, b.order));
-										for (const { component, title, networkOnly } of locations)
-											drawComponent(component, 3, title, networkOnly);
-									}
-								},
-								{ minimumLines: regions.length + metros.length },
-							);
+							const sidebar = this.#regionalEdgeSidebar;
+							if (sidebar) {
+								const open = sidebar.visible();
+								const arrow = open ? theme.nav.collapse : theme.nav.expand;
+								const control: TranscriptRowDisclosure = {
+									id: this.#key("pops"),
+									...row(groupLabel("PoPs", metros), 1, {}, `${arrow} `),
+									activate: () => sidebar.toggle(),
+									open,
+								};
+								disclosures.push(control);
+								if (open) {
+									const pad = indent(1);
+									for (const line of sidebar.renderMap(width - pad.length)) lines.push(pad + line);
+									control.detailEnd = lines.length - 1;
+								}
+							} else
+								fold(
+									"pops",
+									groupLabel("PoPs", metros),
+									1,
+									() => {
+										if (enrichment) {
+											const mapped = metros.flatMap(metro => enrichment.matched[metro.id] ?? []);
+											for (const line of renderRegionalEdgeMap(
+												mapped,
+												width - indent(2).length,
+												this.mapStyle(),
+												this.#regionalMap,
+											))
+												lines.push(indent(2) + line);
+										}
+										for (const region of regions.toSorted((a, b) => placeOrder.compare(a.name, b.name))) {
+											row(
+												groupLabel(region.name.replace(/\s+PoPs$/i, ""), region.members),
+												2,
+												groupOptions(region, f5),
+											);
+											drawUptime(region, 2);
+											const locations = region.members.map(component => {
+												const { country, state, metro, networkOnly } = regionalEdgeLocation(component.name);
+												const site = enrichment?.matched[component.id];
+												const order = [country, state, metro, site?.name].filter(Boolean).join(", ");
+												return { component, order, title: site ? order : component.name, networkOnly };
+											});
+											if (enrichment) locations.sort((a, b) => placeOrder.compare(a.order, b.order));
+											for (const { component, title, networkOnly } of locations)
+												drawComponent(component, 3, title, networkOnly);
+										}
+									},
+									{ minimumLines: regions.length + metros.length },
+								);
 						}
 						if (enrichment?.unmatched.length)
 							fold(
@@ -637,6 +680,8 @@ export class CloudstatusCardComponent implements Component {
 		}
 		if (enrichmentPending) write("Reading Regional Edge metadata…", 0, "muted");
 		for (const warning of warnings) write(warning, 0, "warning");
+		if (this.#regionalEdgeSidebar?.visible() && !disclosures.some(item => item.id === this.#key("pops")))
+			this.#regionalEdgeSidebar.close();
 		return lines;
 	}
 }

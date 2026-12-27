@@ -12,7 +12,7 @@ import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { consoleLinkForeground, theme } from "../theme/theme";
 import { isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
-import { CloudstatusCardComponent } from "./cloudstatus-card";
+import { CloudstatusCardComponent, type RegionalEdgeSidebar } from "./cloudstatus-card";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import { InventoryCardComponent } from "./inventory-card";
 import { safeToolText } from "./tool-evidence";
@@ -44,6 +44,7 @@ type Header = {
 	selectionGroup?: string;
 	keyboardOnly?: boolean;
 	tooltip?: TranscriptTooltip;
+	activate?: () => void;
 };
 type Span = { component: Component; start: number; end: number };
 type ReadingPosition = { component: Component; row: number; logical?: number } | number | undefined;
@@ -120,6 +121,7 @@ export class TranscriptViewport extends DisposableContainer {
 		private readonly options: TranscriptSelectionOptions & {
 			openLink?(url: string): void;
 			openStatusNotice?(notice: RelatedStatusNotice): void;
+			regionalEdgeSidebar?(card: CloudstatusCardComponent): RegionalEdgeSidebar;
 		},
 	) {
 		super();
@@ -174,6 +176,8 @@ export class TranscriptViewport extends DisposableContainer {
 					: card?.cloudstatusCard;
 			try {
 				rowCard?.setExpandedRows(this.#expanded);
+				if (rowCard instanceof CloudstatusCardComponent && this.options.regionalEdgeSidebar)
+					rowCard.setRegionalEdgeSidebar(this.options.regionalEdgeSidebar(rowCard));
 				const id = card?.disclosureId;
 				if (card && id)
 					card.setDisclosure(this.#expanded.has(id) || id === this.#searchCard, this.#focused === id, shortcut);
@@ -194,6 +198,7 @@ export class TranscriptViewport extends DisposableContainer {
 						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
 						keyboardOnly: "keyboardOnly" in disclosure && disclosure.keyboardOnly === true,
 						tooltip: "tooltip" in disclosure ? (disclosure.tooltip as TranscriptTooltip | undefined) : undefined,
+						activate: "activate" in disclosure ? (disclosure.activate as (() => void) | undefined) : undefined,
 						selectionGroup:
 							"selectionGroup" in disclosure && typeof disclosure.selectionGroup === "string"
 								? disclosure.selectionGroup
@@ -728,6 +733,10 @@ export class TranscriptViewport extends DisposableContainer {
 		this.#focused = group ?? id;
 		this.#anchor = { id: this.#focused, row: group ? (this.#visibleHeader(group) ?? row) : row };
 		if (id === this.#searchCard) this.#searchCard = undefined;
+		if (header?.activate) {
+			header.activate();
+			return;
+		}
 		if (header?.tooltip && !group) {
 			if (!wasPinned) this.#pinnedTooltip = id;
 			return;

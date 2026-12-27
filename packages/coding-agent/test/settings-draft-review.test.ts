@@ -10,6 +10,16 @@ import { getCurrentThemeName, getThemeByName, setThemeInstance } from "../src/mo
 
 beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
 
+test("offers both Regional Edge map renderers in Appearance settings", () => {
+	const definition = getSettingsForTab("appearance").find(item => item.path === "tui.regionalEdgeMapStyle");
+	expect(definition?.type).toBe("submenu");
+	expect(definition?.type === "submenu" && definition.options.map(option => option.value)).toEqual([
+		"auto",
+		"braille",
+		"quadrants",
+	]);
+});
+
 test("plugin UI changes wait for combined review and persist only after confirmation", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "xcsh-plugin-settings-uat-"));
 	try {

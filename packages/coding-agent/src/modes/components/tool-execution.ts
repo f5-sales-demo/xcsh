@@ -333,6 +333,9 @@ export class ToolExecutionComponent extends Container {
 					this.disclosureId ?? `cloudstatus:${crypto.randomUUID()}`,
 					result.details,
 					() => this.#ui.requestRender(),
+					undefined,
+					() => settings.get("tui.regionalEdgeMapStyle"),
+					() => settings.get("terminal.showImages"),
 				);
 		}
 		this.#consoleLinks = isPartial || result.isError ? undefined : consoleLinks;
