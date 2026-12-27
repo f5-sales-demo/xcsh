@@ -79,7 +79,10 @@ function emptyMarketplacesRegistry(): MarketplacesRegistry {
 	return { version: 2, marketplaces: [] };
 }
 
-export async function readMarketplacesRegistry(filePath: string): Promise<MarketplacesRegistry> {
+export async function readMarketplacesRegistry(
+	filePath: string,
+	persistMigration = true,
+): Promise<MarketplacesRegistry> {
 	try {
 		const content = await Bun.file(filePath).text();
 		const data = tryParseJson<{ version?: unknown; marketplaces?: unknown }>(content);
@@ -101,7 +104,7 @@ export async function readMarketplacesRegistry(filePath: string): Promise<Market
 				builtIn: entry.builtIn === true,
 			})),
 		};
-		if (data.version === 1) await atomicWriteJson(filePath, migrated);
+		if (data.version === 1 && persistMigration) await atomicWriteJson(filePath, migrated);
 		return migrated;
 	} catch (err) {
 		if (isEnoent(err)) return emptyMarketplacesRegistry();

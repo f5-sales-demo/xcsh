@@ -47,7 +47,15 @@ function isProcessAlive(pid: number): boolean {
 
 async function isLockStale(lockPath: string, staleMs: number): Promise<boolean> {
 	const info = await readLockInfo(lockPath);
-	if (!info) return true;
+	if (!info) {
+		try {
+			// A contender may see the directory before its owner writes the metadata.
+			return Date.now() - (await fs.stat(lockPath)).mtimeMs > staleMs;
+		} catch (error) {
+			if (isEnoent(error)) return false;
+			throw error;
+		}
+	}
 
 	if (!isProcessAlive(info.pid)) return true;
 
