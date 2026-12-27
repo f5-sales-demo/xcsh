@@ -1,5 +1,5 @@
 import type { RegionalEdge } from "../../services/cloudstatus/regional-edges";
-import { countryBounds } from "./regional-edge-country-bounds";
+import { countryBounds } from "./regional-edge-country-bounds.generated";
 import { regionalEdgeLand } from "./regional-edge-map-land";
 
 export type MapBounds = readonly [west: number, south: number, east: number, north: number];

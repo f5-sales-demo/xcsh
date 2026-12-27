@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
+# ruff: noqa: PLR2004
 """Build the separate, offline Natural Earth and metro boundary assets.
 
-Requires DuckDB (httpfs and spatial), numpy, and Shapely. Put these Natural Earth
+Requires defusedxml, DuckDB (httpfs and spatial), numpy, and Shapely. Put these Natural Earth
 v5.1.2 GeoJSON files from https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson
 in an input directory:
   countries.geojson: ne_50m_admin_0_boundary_lines_land
@@ -15,26 +16,32 @@ supplemental boundaries. It caches only the selected source geometry in the inpu
 directory so the same assets can be regenerated without querying again.
 """
 
-from base64 import b64encode
-from pathlib import Path
-from urllib.parse import urlencode
-from urllib.request import urlopen
-from xml.etree import ElementTree
+from __future__ import annotations
+
 import gzip
 import json
 import sys
 import textwrap
+from base64 import b64encode
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlencode, urlsplit
+from urllib.request import urlopen
 
 import duckdb
 import numpy as np
+from defusedxml.ElementTree import fromstring
 from shapely import contains_xy, from_wkb, line_merge, make_valid, prepare, union_all
 from shapely.geometry import Point, box, mapping, shape
 from shapely.strtree import STRtree
 
+if TYPE_CHECKING:
+    from shapely.geometry.base import BaseGeometry
+
 OVERTURE = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/"
 RELEASE = "2026-12-16.0"
 TIGER = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/5/query"
-ONS = "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Regions_December_2024_Boundaries_EN_BGC/FeatureServer/0/query"
+NATIONAL_STATISTICS = "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Regions_December_2024_Boundaries_EN_BGC/FeatureServer/0/query"
 
 # Pinned division_area IDs, reviewed against names, countries and administrative levels.
 METROS = {
@@ -85,53 +92,106 @@ LABELS = {
 }
 
 
-def read_json(path):
+def read_json(path: Path) -> dict[str, Any]:
+    """Read a cached GeoJSON snapshot."""
     return json.loads(path.read_text())
 
 
-def fetch(url):
-    with urlopen(url, timeout=90) as response:
+def fetch(url: str) -> bytes:
+    """Read a public HTTPS source."""
+    if urlsplit(url).scheme != "https":
+        message = "Boundary sources must use HTTPS"
+        raise ValueError(message)
+    with urlopen(url, timeout=90) as response:  # noqa: S310
         return response.read()
 
 
-def overture_shapes(source):
+def overture_shapes(source: Path) -> dict[str, BaseGeometry]:
+    """Load the pinned administrative areas and cache the selected features."""
     snapshot = source / "overture-metros.geojson"
     if snapshot.exists():
-        return {feature["properties"]["key"]: shape(feature["geometry"]) for feature in read_json(snapshot)["features"]}
+        return {
+            feature["properties"]["key"]: shape(feature["geometry"])
+            for feature in read_json(snapshot)["features"]
+        }
     prefix = f"release/{RELEASE}/theme=divisions/type=division_area/"
-    listing = ElementTree.fromstring(fetch(OVERTURE + "?" + urlencode({"list-type": "2", "prefix": prefix})))
-    files = [OVERTURE + item.findtext("{*}Key") for item in listing.findall("{*}Contents")]
+    listing = fromstring(
+        fetch(OVERTURE + "?" + urlencode({"list-type": "2", "prefix": prefix}))
+    )
+    files = [
+        OVERTURE + key
+        for item in listing.findall("{*}Contents")
+        if (key := item.findtext("{*}Key"))
+    ]
     ids = [value for values in METROS.values() for value in values.split()]
     connection = duckdb.connect()
     extensions = str((source / "extensions").resolve()).replace("'", "''")
     connection.execute(f"SET extension_directory='{extensions}'")
-    connection.execute("INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial; SET threads=6; SET http_timeout=120")
+    connection.execute(
+        "INSTALL httpfs; LOAD httpfs; INSTALL spatial; LOAD spatial; SET threads=6; SET http_timeout=120"
+    )
     rows = connection.execute(
         "SELECT id, ST_AsWKB(geometry) FROM read_parquet(?) WHERE id IN (SELECT unnest(?))",
         [files, ids],
     ).fetchall()
-    shapes = {id: make_valid(from_wkb(bytes(wkb))) for id, wkb in rows}
+    shapes = {feature_id: make_valid(from_wkb(bytes(wkb))) for feature_id, wkb in rows}
     if len(shapes) != len(ids):
-        raise ValueError(f"Expected {len(ids)} Overture metro records, received {len(shapes)}")
-    result = {key: union_all([shapes[id] for id in values.split()]) for key, values in METROS.items()}
-    snapshot.write_text(json.dumps({
-        "type": "FeatureCollection",
-        "features": [{"type": "Feature", "properties": {"key": key}, "geometry": mapping(value)} for key, value in sorted(result.items())],
-    }, separators=(",", ":")))
+        message = f"Expected {len(ids)} Overture metro records, received {len(shapes)}"
+        raise ValueError(message)
+    result = {
+        key: union_all([shapes[feature_id] for feature_id in values.split()])
+        for key, values in METROS.items()
+    }
+    snapshot.write_text(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"key": key},
+                        "geometry": mapping(value),
+                    }
+                    for key, value in sorted(result.items())
+                ],
+            },
+            separators=(",", ":"),
+        )
+    )
     return result
 
 
-def official_shape(source, file, service, expression, columns):
+def official_shape(
+    source: Path, file: str, service: str, expression: str, columns: str
+) -> BaseGeometry:
+    """Read the selected public feature from an official boundary service."""
     path = source / file
     if not path.exists():
-        path.write_bytes(fetch(service + "?" + urlencode({"where": expression, "outFields": columns, "outSR": 4326, "f": "geojson"})))
+        path.write_bytes(
+            fetch(
+                service
+                + "?"
+                + urlencode(
+                    {
+                        "where": expression,
+                        "outFields": columns,
+                        "outSR": 4326,
+                        "f": "geojson",
+                    }
+                )
+            )
+        )
     features = read_json(path)["features"]
     if len(features) != 1:
-        raise ValueError(f"Expected one official feature in {file}")
+        message = f"Expected one official feature in {file}"
+        raise ValueError(message)
     return make_valid(shape(features[0]["geometry"]))
 
 
-def packed_paths(geometry, tolerance, precision):
+def packed_paths(
+    geometry: BaseGeometry, tolerance: float, precision: int
+) -> list[list[float]]:
+    """Simplify boundary lines and prefix each path with its bounds."""
     if geometry.is_empty:
         return []
     if geometry.geom_type in ("LineString", "LinearRing"):
@@ -144,11 +204,16 @@ def packed_paths(geometry, tolerance, precision):
     if geometry.geom_type == "Polygon":
         return packed_paths(geometry.boundary, tolerance, precision)
     if hasattr(geometry, "geoms"):
-        return [path for part in geometry.geoms for path in packed_paths(part, tolerance, precision)]
+        return [
+            path
+            for part in geometry.geoms
+            for path in packed_paths(part, tolerance, precision)
+        ]
     return []
 
 
-def admin_geometry(source):
+def admin_geometry(source: Path) -> dict[str, Any]:
+    """Assemble the national and subdivision boundary layers."""
     country = [
         path
         for feature in read_json(source / "countries.geojson")["features"]
@@ -158,16 +223,23 @@ def admin_geometry(source):
         feature["properties"]["ADM0_A3"]: feature["properties"]["ISO_A2_EH"]
         for feature in read_json(source / "admin0.geojson")["features"]
     }
-    states = {}
+    states: dict[str, list[BaseGeometry]] = {}
     ontario_quebec = []
-    admin_types = {"Admin-1 boundary", "Admin-1 region boundary", "Unrecognized Admin-1 boundary"}
+    admin_types = {
+        "Admin-1 boundary",
+        "Admin-1 region boundary",
+        "Unrecognized Admin-1 boundary",
+    }
     for feature in read_json(source / "states.geojson")["features"]:
         props = feature["properties"]
         iso = codes.get(props["ADM0_A3"])
         if not iso or len(iso) != 2 or not feature["geometry"]:
             continue
-        # Natural Earth classifies the Ontario–Québec line as statistical.
-        if iso == "CA" and {props.get("NAME_L"), props.get("NAME_R")} == {"Ontario", "Québec"}:
+        # Natural Earth classifies the Ontario-Québec line as statistical.
+        if iso == "CA" and {props.get("NAME_L"), props.get("NAME_R")} == {
+            "Ontario",
+            "Québec",
+        }:
             ontario_quebec.append(shape(feature["geometry"]))
         elif props["FEATURECLA"] in admin_types:
             states.setdefault(iso, []).append(shape(feature["geometry"]))
@@ -181,14 +253,23 @@ def admin_geometry(source):
     return {"countries": country, "subdivisions": subdivisions}
 
 
-def land_raster(city, land, index):
+def land_raster(  # pylint: disable=too-many-locals
+    city: BaseGeometry, land: list[BaseGeometry], index: STRtree
+) -> dict[str, Any] | None:
+    """Sample the land and coastline around the metro bounds."""
     west, south, east, north = city.bounds
     width, height = 256, 160
     pad_x = max(1.5, (north - south) * 2)
     pad_y = max(0.8, (east - west) * 0.7)
     box_bounds = [west - pad_x, south - pad_y, east + pad_x, north + pad_y]
     frame = box(*box_bounds)
-    local = union_all([land[i].intersection(frame) for i in index.query(frame, predicate="intersects")] + ([city] if city.area else []))
+    local = union_all(
+        [
+            land[i].intersection(frame)
+            for i in index.query(frame, predicate="intersects")
+        ]
+        + ([city] if city.area else [])
+    )
     if local.covers(frame):
         return None
     prepare(local)
@@ -197,25 +278,54 @@ def land_raster(city, land, index):
     y = top - (np.arange(height) + 0.5) * (top - bottom) / height
     mask = contains_xy(local, x[np.newaxis, :], y[:, np.newaxis])
     edges = np.diff(mask, axis=1, prepend=False, append=False)
-    return {"bounds": [round(value, 6) for value in box_bounds], "width": width,
-            "spans": [np.flatnonzero(row).tolist() for row in edges]}
+    return {
+        "bounds": [round(value, 6) for value in box_bounds],
+        "width": width,
+        "spans": [np.flatnonzero(row).tolist() for row in edges],
+    }
 
 
-def metro_geometry(source):
+def metro_geometry(source: Path) -> dict[str, Any]:
+    """Assemble the city boundaries and their nearby land masks."""
     data = overture_shapes(source)
-    data["us:ashburn"] = official_shape(source, "ashburn.geojson", TIGER, "BASENAME='Ashburn' AND STATE='51'", "NAME,GEOID")
-    data["gb:london"] = official_shape(source, "london.geojson", ONS, "RGN24CD='E12000007'", "RGN24CD,RGN24NM")
-    geometries = [shape(feature["geometry"]) for feature in read_json(source / "land.geojson")["features"] if feature["geometry"]]
-    land = [polygon for geometry in geometries for polygon in (geometry.geoms if hasattr(geometry, "geoms") else [geometry])]
+    data["us:ashburn"] = official_shape(
+        source,
+        "ashburn.geojson",
+        TIGER,
+        "BASENAME='Ashburn' AND STATE='51'",
+        "NAME,GEOID",
+    )
+    data["gb:london"] = official_shape(
+        source,
+        "london.geojson",
+        NATIONAL_STATISTICS,
+        "RGN24CD='E12000007'",
+        "RGN24CD,RGN24NM",
+    )
+    geometries = [
+        shape(feature["geometry"])
+        for feature in read_json(source / "land.geojson")["features"]
+        if feature["geometry"]
+    ]
+    land = [
+        polygon
+        for geometry in geometries
+        for polygon in (geometry.geoms if hasattr(geometry, "geoms") else [geometry])
+    ]
     index = STRtree(land)
     result = {}
-    for key, city in sorted(data.items()):
-        if key in MAINLAND:
-            city = city.intersection(box(*MAINLAND[key]))
+    for key, geometry in sorted(data.items()):
+        city = (
+            geometry.intersection(box(*MAINLAND[key])) if key in MAINLAND else geometry
+        )
         paths = packed_paths(city.boundary, 0.00075, 5)
         if not paths:
-            raise ValueError(f"Empty metro boundary: {key}")
-        entry = {"bounds": [round(v, 6) for v in city.bounds], "paths": paths}
+            message = f"Empty metro boundary: {key}"
+            raise ValueError(message)
+        entry: dict[str, Any] = {
+            "bounds": [round(v, 6) for v in city.bounds],
+            "paths": paths,
+        }
         if key in LABELS:
             entry["label"] = LABELS[key]
         raster = land_raster(city, land, index)
@@ -228,20 +338,31 @@ def metro_geometry(source):
     return result
 
 
-def write_asset(path, name, provenance, data):
+def write_asset(path: Path, name: str, provenance: str, data: dict[str, Any]) -> None:
+    """Write a deterministic compressed TypeScript data asset."""
     payload = json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
     encoded = b64encode(gzip.compress(payload, mtime=0)).decode()
     chunks = "\n".join(f'\t"{line}",' for line in textwrap.wrap(encoded, 112))
-    path.write_text(provenance + f'\n// Generated by scripts/generate-regional-edge-boundaries.py.\nexport const {name} = [\n{chunks}\n].join("");\n')
+    path.write_text(
+        provenance
+        + f'\n// Generated by scripts/generate_regional_edge_boundaries.py.\nexport const {name} = [\n{chunks}\n].join("");\n'
+    )
 
 
 if __name__ == "__main__":
     source, output = map(Path, sys.argv[1:])
-    write_asset(output / "regional-edge-admin-boundary-data.ts", "adminBoundaries",
-                "// Natural Earth v5.1.2 admin-0 and admin-1 boundary lines. Public domain.", admin_geometry(source))
-    write_asset(output / "regional-edge-metro-boundary-data.ts", "metroBoundaries",
-                "// Boundary data derived from Overture Maps (2026-12-16.0), © OpenStreetMap contributors, ODbL 1.0.\n"
-                "// https://docs.overturemaps.org/attribution/ · https://opendatacommons.org/licenses/odbl/1-0/\n"
-                "// Coastal context: Natural Earth v5.1.2 (public domain). Ashburn: U.S. Census Bureau TIGERweb.\n"
-                "// London: Office for National Statistics (Open Government Licence v3.0); contains OS data © Crown copyright and database right.",
-                metro_geometry(source))
+    write_asset(
+        output / "regional-edge-admin-boundary-data.generated.ts",
+        "adminBoundaries",
+        "// Natural Earth v5.1.2 admin-0 and admin-1 boundary lines. Public domain.",
+        admin_geometry(source),
+    )
+    write_asset(
+        output / "regional-edge-metro-boundary-data.generated.ts",
+        "metroBoundaries",
+        "// Boundary data derived from Overture Maps (2026-12-16.0), © OpenStreetMap contributors, ODbL 1.0.\n"
+        "// https://docs.overturemaps.org/attribution/ · https://opendatacommons.org/licenses/odbl/1-0/\n"
+        "// Coastal context: Natural Earth v5.1.2 (public domain). Ashburn: U.S. Census Bureau TIGERweb.\n"
+        "// London: Office for National Statistics (Open Government Licence v3.0); contains OS data © Crown copyright and database right.",
+        metro_geometry(source),
+    )

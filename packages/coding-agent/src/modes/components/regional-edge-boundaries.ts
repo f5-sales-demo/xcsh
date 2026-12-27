@@ -1,10 +1,10 @@
-import { adminBoundaries } from "./regional-edge-admin-boundary-data";
+import { adminBoundaries } from "./regional-edge-admin-boundary-data.generated";
 import { canadaWaterData } from "./regional-edge-canada-water";
 import { type MapBounds, projectLatitude } from "./regional-edge-geography";
-import { lakeOutflowData } from "./regional-edge-lake-outflows";
+import { lakeOutflowData } from "./regional-edge-lake-outflows.generated";
 import { majorLakeData } from "./regional-edge-major-lakes";
-import { metroBoundaries } from "./regional-edge-metro-boundary-data";
-import { metroWaterData } from "./regional-edge-water-data";
+import { metroBoundaries } from "./regional-edge-metro-boundary-data.generated";
+import { metroWaterData } from "./regional-edge-water-data.generated";
 
 type Path = readonly number[]; // Bounds, followed by longitude/latitude pairs
 type BoundaryKind = "countries" | "subdivisions" | "metro" | "waterways";

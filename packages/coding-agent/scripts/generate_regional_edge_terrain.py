@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ruff: noqa: PLR2004, T201
 """Generate the bundled terrain grid. Requires Pillow.
 
 Download the four inputs into a scratch directory using the names below:
@@ -9,35 +10,44 @@ Download the four inputs into a scratch directory using the names below:
 
 Run this script with the directory as its sole argument and redirect stdout to
 src/modes/components/regional-edge-map-terrain.ts in the coding-agent package.
-Pass --bounds before the directory to generate regional-edge-country-bounds.ts
+Pass --bounds before the directory to generate regional-edge-country-bounds.generated.ts
 from countries.geojson alone. Pass --lakes and the directory containing lakes.geojson
 from https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_lakes.geojson
 to generate regional-edge-major-lakes.ts. For --outlets, use the pinned
 ne_10m_rivers_lake_centerlines.geojson and ne_10m_rivers_europe.geojson as
 rivers.geojson and rivers-europe.geojson. Download the OSM sources listed in
 OUTLET_OSM under their given basename from /api/0.6/{type}/{id}/full.json.
-Redirect --outlets output to regional-edge-lake-outflows.ts.
+Redirect --outlets output to regional-edge-lake-outflows.generated.ts.
 """
 
-from array import array
-from base64 import b64encode
-from itertools import groupby
-from pathlib import Path
+from __future__ import annotations
+
 import gzip
 import json
 import math
 import sys
 import textwrap
+from array import array
+from base64 import b64encode
+from itertools import groupby, pairwise
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from zipfile import ZipFile
 
 from PIL import Image, ImageDraw
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+
+Point = tuple[float, float]
 
 NORTH, SOUTH = 84, -58
 WIDTH, HEIGHT = 432, 168
 WATER, VEGETATION, STEPPE, DESERT, MOUNTAIN, ICE = range(6)
 
 
-def ice_mask(directory):
+def ice_mask(directory: Path) -> Image.Image:
+    """Rasterize the glacier polygons and the Greenland ice mask."""
     mask = Image.new("1", (WIDTH, HEIGHT))
     for file, country in [("ice.geojson", None), ("countries.geojson", "GRL")]:
         data = json.loads((directory / file).read_text())
@@ -49,37 +59,48 @@ def ice_mask(directory):
             if geometry["type"] == "Polygon":
                 polygons = [polygons]
             for outer, *holes in polygons:
-                if min(lat for _, lat in outer) > NORTH or max(lat for _, lat in outer) < SOUTH:
+                if (
+                    min(lat for _, lat in outer) > NORTH
+                    or max(lat for _, lat in outer) < SOUTH
+                ):
                     continue
                 shape = Image.new("1", mask.size)
                 draw = ImageDraw.Draw(shape)
                 for ring, fill in [(outer, 1), *((hole, 0) for hole in holes)]:
                     draw.polygon(
                         [
-                            ((lon + 180) * WIDTH / 360 - 0.5, (NORTH - lat) * HEIGHT / (NORTH - SOUTH) - 0.5)
+                            (
+                                (lon + 180) * WIDTH / 360 - 0.5,
+                                (NORTH - lat) * HEIGHT / (NORTH - SOUTH) - 0.5,
+                            )
                             for lon, lat in ring
                         ],
                         fill=fill,
                     )
                 mask.paste(1, mask=shape)
-    return mask.load()
+    return mask
 
 
-def classify(directory):
-    with ZipFile(directory / "terrain.zip") as archive, archive.open("HYP_50M_SR.tif") as raster:
-        with Image.open(raster) as image:
-            # This raster has 30 pixels/degree with its upper-left edge at 180°W, 90°N.
-            tints = image.crop((0, (90 - NORTH) * 30, 10800, (90 - SOUTH) * 30)).resize(
-                (WIDTH, HEIGHT), Image.Resampling.BOX
-            )
-    ice = ice_mask(directory)
+def classify(directory: Path) -> bytearray:  # pylint: disable=too-many-locals
+    """Classify land colors using the elevation and tint rasters."""
+    with (
+        ZipFile(directory / "terrain.zip") as archive,
+        archive.open("HYP_50M_SR.tif") as raster,
+        Image.open(raster) as image,
+    ):
+        # This raster has 30 pixels/degree with its upper-left edge at 180°W, 90°N.
+        tints = image.crop((0, (90 - NORTH) * 30, 10800, (90 - SOUTH) * 30)).resize(
+            (WIDTH, HEIGHT), Image.Resampling.BOX
+        )
+    ice = ice_mask(directory).load()
     heights = array("h", (directory / "etopo5.dat").read_bytes())
     if sys.byteorder == "little":
         heights.byteswap()
     if len(heights) != 2160 * 4320:
-        raise ValueError("Unexpected ETOPO5 grid dimensions")
+        message = "Unexpected ETOPO5 grid dimensions"
+        raise ValueError(message)
 
-    def elevation(lon, lat):
+    def elevation(lon: float, lat: float) -> int:
         return max(0, heights[round((90 - lat) * 12) * 4320 + (round(lon * 12) % 4320)])
 
     colors = tints.load()
@@ -92,12 +113,20 @@ def classify(directory):
             height = elevation(lon, lat)
             if ice[x, y]:
                 kind = ICE
-            elif min(red, green, blue) >= 245 and max(red, green, blue) - min(red, green, blue) <= 2:
+            elif (
+                min(red, green, blue) >= 245
+                and max(red, green, blue) - min(red, green, blue) <= 2
+            ):
                 kind = WATER
-            elif height >= 2800 or (height >= 950 and height - min(
-                elevation(lon + dx, lat + dy)
-                for dx, dy in [(-0.5, 0), (0.5, 0), (0, -0.5), (0, 0.5)]
-            ) >= 550):
+            elif height >= 2800 or (
+                height >= 950
+                and height
+                - min(
+                    elevation(lon + dx, lat + dy)
+                    for dx, dy in [(-0.5, 0), (0.5, 0), (0, -0.5), (0, 0.5)]
+                )
+                >= 550
+            ):
                 kind = MOUNTAIN
             elif red - green >= 6 and green - blue >= 6:
                 kind = DESERT
@@ -121,15 +150,19 @@ def classify(directory):
             index = y * WIDTH + x
             if terrain[index] == WATER:
                 padded[index] = next(
-                    (terrain[(y + dy) * WIDTH + (x + dx) % WIDTH]
-                     for _, dx, dy in neighbors
-                     if 0 <= y + dy < HEIGHT and terrain[(y + dy) * WIDTH + (x + dx) % WIDTH] != WATER),
+                    (
+                        terrain[(y + dy) * WIDTH + (x + dx) % WIDTH]
+                        for _, dx, dy in neighbors
+                        if 0 <= y + dy < HEIGHT
+                        and terrain[(y + dy) * WIDTH + (x + dx) % WIDTH] != WATER
+                    ),
                     WATER,
                 )
     return padded
 
 
-def main(directory):
+def main(directory: Path) -> None:
+    """Write the run-length-encoded terrain grid to stdout."""
     runs = bytearray()
     for kind, points in groupby(classify(directory)):
         count = sum(1 for _ in points)
@@ -138,7 +171,7 @@ def main(directory):
             runs.append((kind << 5) | (length - 1))
             count -= length
 
-    print("""// Generated by scripts/generate-regional-edge-terrain.py.
+    print("""// Generated by scripts/generate_regional_edge_terrain.py.
 // Natural Earth cross-blended elevation tints (HYP_50M_SR), 1:50m v5.1.2
 // countries and glaciers (public domain), and NOAA ETOPO5 (doi:10.7289/V5D798BF).
 // The equirectangular grid shares the coastline's longitude extent and latitude crop.
@@ -152,7 +185,7 @@ def main(directory):
     print('].join("");')
 
 
-def country_bounds(directory):
+def country_bounds(directory: Path) -> None:
     """Frame the main territory, excluding distant overseas polygons."""
     data = json.loads((directory / "countries.geojson").read_text())
     bounds = {}
@@ -174,33 +207,42 @@ def country_bounds(directory):
             if abs(lon - label_x) < 80
         ]
         if points:
-            xs, ys = zip(*points)
+            xs, ys = zip(*points, strict=True)
             bounds[code] = [min(xs), min(ys), max(xs), max(ys)]
     # Keep the contiguous US in a readable view of the connected regional edges.
     bounds["US"] = [-125, 24, -66, 50]
     bounds["FR"] = [-5, 41, 10, 52]
     print("// Natural Earth 1:50m admin-0 countries v5.1.2 (public domain).")
-    print("// Generated by scripts/generate-regional-edge-terrain.py --bounds.")
-    print("// biome-ignore-all lint/suspicious/noApproximativeNumericConstant: These numbers are geographic coordinates.")
-    print("export const countryBounds: Readonly<Record<string, readonly [number, number, number, number]>> = {")
+    print("// Generated by scripts/generate_regional_edge_terrain.py --bounds.")
+    print(
+        "// biome-ignore-all lint/suspicious/noApproximativeNumericConstant: These numbers are geographic coordinates."
+    )
+    print(
+        "export const countryBounds: Readonly<Record<string, readonly [number, number, number, number]>> = {"
+    )
     for code, box in sorted(bounds.items()):
         print(f"\t{code}: [{', '.join(str(round(v, 3)) for v in box)}],")
     print("};")
 
 
-def ring_area_km2(ring):
+def ring_area_km2(ring: Sequence[Point]) -> float:
     """Area on the sphere, with longitude differences wrapped at the dateline."""
     total = 0.0
-    for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
+    for (x1, y1), (x2, y2) in pairwise(ring):
         longitude_delta = math.radians((x2 - x1 + 180) % 360 - 180)
-        total += longitude_delta * (math.sin(math.radians(y1)) + math.sin(math.radians(y2)))
+        total += longitude_delta * (
+            math.sin(math.radians(y1)) + math.sin(math.radians(y2))
+        )
     return abs(total) * 6371.0088**2 / 2
 
 
-def lake_raster(polygons):
+def lake_raster(polygons: Sequence[Sequence[Sequence[Point]]]) -> dict[str, Any]:  # pylint: disable=too-many-locals
+    """Rasterize lake coverage into horizontal spans."""
     points = [point for outer, *_ in polygons for point in outer]
-    xs, ys = zip(*points)
-    west, south, east, north = [round(value, 6) for value in (min(xs), min(ys), max(xs), max(ys))]
+    xs, ys = zip(*points, strict=True)
+    west, south, east, north = [
+        round(value, 6) for value in (min(xs), min(ys), max(xs), max(ys))
+    ]
     width = math.ceil((east - west) * 80)
     height = math.ceil((north - south) * 80)
     mask = Image.new("1", (width, height))
@@ -210,7 +252,10 @@ def lake_raster(polygons):
         for ring, fill in [(outer, 1), *((hole, 0) for hole in holes)]:
             draw.polygon(
                 [
-                    ((x - west) * width / (east - west) - 0.5, (north - y) * height / (north - south) - 0.5)
+                    (
+                        (x - west) * width / (east - west) - 0.5,
+                        (north - y) * height / (north - south) - 0.5,
+                    )
                     for x, y in ring
                 ],
                 fill=fill,
@@ -233,20 +278,45 @@ def lake_raster(polygons):
 
 
 # Water surfaces between lakes in the Great Lakes, Nile, and Nelson systems.
-CONNECTING_WATER = {"Lake Saint Clair", "St. Marys River", "Lake Kyoga", "Lake Manitoba"}
+CONNECTING_WATER = {
+    "Lake Saint Clair",
+    "St. Marys River",
+    "Lake Kyoga",
+    "Lake Manitoba",
+}
 
 # Natural Earth rivernum values are stable within the pinned v5.1.2 sources.
 OUTLET_RIVERS = {
     "rivers.geojson": {
         89,  # St. Clair
-        4, 5, 9, 14, 16, 17, 19, 20,  # Victoria and Albert to the Mediterranean
-        41, 43, 45, 682, 702,  # Tanganyika and Mweru to the Atlantic via the Congo
-        28, 32, 113,  # Baikal, Angara, and Yenisey to the Kara Sea
-        34, 39,  # Great Bear, Great Slave and Athabasca to the Beaufort Sea
-        70, 71,  # Malawi, Shire, and Zambezi to the Indian Ocean
-        275, 629,  # Winnipeg and Reindeer to Hudson Bay
-        168, 174,  # Ladoga and Onega to the Baltic
-        104, 159, 176, 244,  # Sobradinho, Nicaragua, Volta, and Smallwood
+        4,
+        5,
+        9,
+        14,
+        16,
+        17,
+        19,
+        20,  # Victoria and Albert to the Mediterranean
+        41,
+        43,
+        45,
+        682,
+        702,  # Tanganyika and Mweru to the Atlantic via the Congo
+        28,
+        32,
+        113,  # Baikal, Angara, and Yenisey to the Kara Sea
+        34,
+        39,  # Great Bear, Great Slave and Athabasca to the Beaufort Sea
+        70,
+        71,  # Malawi, Shire, and Zambezi to the Indian Ocean
+        275,
+        629,  # Winnipeg and Reindeer to Hudson Bay
+        168,
+        174,  # Ladoga and Onega to the Baltic
+        104,
+        159,
+        176,
+        244,  # Sobradinho, Nicaragua, Volta, and Smallwood
     },
     "rivers-europe.geojson": {405632, 407848},  # Göta and Vuoksi (Vänern and Saimaa)
 }
@@ -268,7 +338,8 @@ OUTLET_OSM = {
 }
 
 
-def major_lakes(directory):
+def major_lakes(directory: Path) -> None:
+    """Write the largest lakes and their connecting water rasters."""
     features = json.loads((directory / "lakes.geojson").read_text())["features"]
     rasters = []
     for feature in features:
@@ -278,13 +349,18 @@ def major_lakes(directory):
         polygons = geometry["coordinates"]
         if geometry["type"] == "Polygon":
             polygons = [polygons]
-        area = sum(ring_area_km2(outer) - sum(map(ring_area_km2, holes)) for outer, *holes in polygons)
+        area = sum(
+            ring_area_km2(outer) - sum(map(ring_area_km2, holes))
+            for outer, *holes in polygons
+        )
         if area >= 5000 or feature["properties"]["name"] in CONNECTING_WATER:
             rasters.append(lake_raster(polygons))
 
-    payload = gzip.compress(json.dumps(rasters, separators=(",", ":")).encode(), mtime=0)
+    payload = gzip.compress(
+        json.dumps(rasters, separators=(",", ":")).encode(), mtime=0
+    )
     print("""// Natural Earth 1:10m lakes v5.1.2 (public domain), >=5,000 km² and selected connecting waters.
-// Generated by scripts/generate-regional-edge-terrain.py --lakes.
+// Generated by scripts/generate_regional_edge_terrain.py --lakes.
 // Each lake is a geographic raster of horizontal water spans.
 export const majorLakeData = [""")
     for line in textwrap.wrap(b64encode(payload).decode("ascii"), 112):
@@ -292,26 +368,34 @@ export const majorLakeData = [""")
     print('].join("");')
 
 
-def packed_path(points):
+def packed_path(points: Sequence[Point]) -> list[float] | None:
+    """Round a river path and prefix it with its bounds."""
     coords = [(round(x, 6), round(y, 6)) for x, y in points]
     if len(set(coords)) < 2:
         return None
-    xs, ys = zip(*coords)
-    return [min(xs), min(ys), max(xs), max(ys)] + [value for point in coords for value in point]
+    xs, ys = zip(*coords, strict=True)
+    return [min(xs), min(ys), max(xs), max(ys)] + [
+        value for point in coords for value in point
+    ]
 
 
-def osm_outlets(directory):
+def osm_outlets(directory: Path) -> Iterator[list[Point]]:
+    """Read main channels from the pinned OpenStreetMap snapshots."""
     for key, (kind, number, version) in OUTLET_OSM.items():
         elements = json.loads((directory / (key + ".json")).read_text())["elements"]
         data = {(element["type"], element["id"]): element for element in elements}
         source = data[kind, number]
         if source["version"] != version:
-            raise ValueError(f"Expected OSM {kind} {number} version {version}, received {source['version']}")
+            message = f"Expected OSM {kind} {number} version {version}, received {source['version']}"
+            raise ValueError(message)
         if kind == "way":
             ways = [number]
         else:
-            ways = [member["ref"] for member in source["members"]
-                    if member["type"] == "way" and member["role"] in {"main_stream", ""}]
+            ways = [
+                member["ref"]
+                for member in source["members"]
+                if member["type"] == "way" and member["role"] in {"main_stream", ""}
+            ]
             if key == "stlawrence":
                 # This mapped branch closes the main-stream gap at Montréal.
                 ways.append(118630155)
@@ -320,8 +404,9 @@ def osm_outlets(directory):
             yield [(node["lon"], node["lat"]) for node in nodes]
 
 
-def lake_outflows(directory):
-    paths = []
+def lake_outflows(directory: Path) -> None:
+    """Write a layer of the mapped outflows and lake connectors."""
+    paths: list[list[float]] = []
     for filename, numbers in OUTLET_RIVERS.items():
         features = json.loads((directory / filename).read_text())["features"]
         selected = set()
@@ -331,17 +416,22 @@ def lake_outflows(directory):
             if number not in numbers or not geometry:
                 continue
             selected.add(number)
-            lines = [geometry["coordinates"]] if geometry["type"] == "LineString" else geometry["coordinates"]
+            lines = (
+                [geometry["coordinates"]]
+                if geometry["type"] == "LineString"
+                else geometry["coordinates"]
+            )
             paths.extend(path for line in lines if (path := packed_path(line)))
         if selected != numbers:
-            raise ValueError(f"Missing Natural Earth river numbers in {filename}: {sorted(numbers - selected)}")
+            message = f"Missing Natural Earth river numbers in {filename}: {sorted(numbers - selected)}"
+            raise ValueError(message)
     paths.extend(path for line in osm_outlets(directory) if (path := packed_path(line)))
 
     payload = gzip.compress(json.dumps(paths, separators=(",", ":")).encode(), mtime=0)
     print("""// Main lake outlets derived from Natural Earth 1:10m rivers v5.1.2 (public domain).
 // Supplemental channels: © OpenStreetMap contributors, ODbL 1.0.
 // https://www.openstreetmap.org/copyright
-// Generated by scripts/generate-regional-edge-terrain.py --outlets.
+// Generated by scripts/generate_regional_edge_terrain.py --outlets.
 export const lakeOutflowData = [""")
     for line in textwrap.wrap(b64encode(payload).decode("ascii"), 112):
         print(f'	"{line}",')
