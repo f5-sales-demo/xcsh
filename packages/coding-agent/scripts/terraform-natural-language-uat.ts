@@ -87,13 +87,10 @@ async function main(): Promise<void> {
 			const answer: string = messages.at(-1) ?? "";
 			if (!answer) throw new Error(`Missing final answer: ${scenario.id}`);
 			if (scenario.id === "control") {
-				if (
-					reads.some(uri => uri.startsWith("xcsh://terraform-documentation/")) ||
-					/```(?:hcl|terraform)/.test(answer)
-				)
+				if (reads.some(uri => uri.startsWith("xcsh://docs/terraform/")) || /```(?:hcl|terraform)/.test(answer))
 					throw new Error("Non-Terraform question incorrectly activated Terraform");
 			} else {
-				if (!reads.some(uri => uri.startsWith("xcsh://terraform-documentation/?search=")))
+				if (!reads.some(uri => uri.startsWith("xcsh://docs/terraform/?search=")))
 					throw new Error(`Missing natural-language discovery: ${scenario.id}`);
 				if (!reads.some(uri => uri.includes(scenario.leaf!)))
 					throw new Error(`Missing exact leaf read: ${scenario.id}`);
@@ -109,7 +106,7 @@ async function main(): Promise<void> {
 				)
 					throw new Error(`Internal documentation citation: ${scenario.id}`);
 				const leafReads = reads.filter(
-					uri => uri.startsWith("xcsh://terraform-documentation/") && uri.includes(scenario.leaf!),
+					uri => uri.startsWith("xcsh://docs/terraform/") && uri.includes(scenario.leaf!),
 				);
 				const citations = [...visible.matchAll(/https:\/\/[^\s)<>]+/g)].map(match =>
 					match[0].replace(/[.,;]+$/, ""),

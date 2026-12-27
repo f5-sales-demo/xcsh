@@ -502,7 +502,6 @@ export interface BuildSystemPromptOptions {
 	};
 	/** Locale for LLM response language. When set and non-English, a `<language>` block is injected into the system prompt. */
 	locale?: { code: string; name: string };
-	knowledgeTopics?: string;
 	contextSkillDirs?: string[];
 	contextIncludeSkills?: string[];
 	contextExcludeSkills?: string[];
@@ -987,7 +986,6 @@ export function renderSystemPrompt(
 		secretsEnabled,
 		context,
 		locale: options.locale ?? { code: "en", name: "English" },
-		knowledgeTopics: options.knowledgeTopics,
 		startFolder: {
 			isGitHub: startFolder.kind === "github",
 			isGit: startFolder.kind === "git",

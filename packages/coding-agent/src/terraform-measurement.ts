@@ -2,17 +2,16 @@ import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { BUILD_INFO } from "./internal-urls/build-info.generated";
+import { isOfflineMeasurementDocsUrl, parseMeasurementDocsUrl } from "./internal-urls/measurement-docs";
 import { TerraformDocumentationRepository, terraformHash } from "./internal-urls/terraform-documentation";
 import { EMBEDDED_TERRAFORM_DOCUMENTATION } from "./internal-urls/terraform-documentation-assets.generated";
-import type { InternalUrl } from "./internal-urls/types";
 
 export function validateTerraformMeasurementRequests(input: unknown): string[] {
 	if (!Array.isArray(input) || input.length < 1 || input.length > 10000 || input.some(uri => typeof uri !== "string"))
 		throw new Error("Measurement requires one to 10000 request URIs");
 	const requests = input as string[];
 	for (const uri of requests) {
-		const u = new URL(uri);
-		if (u.protocol !== "xcsh:" || u.host !== "terraform-documentation" || u.username || u.password)
+		if (!isOfflineMeasurementDocsUrl(parseMeasurementDocsUrl(uri), "terraform"))
 			throw new Error("Measurement requires Terraform documentation URIs");
 	}
 	return requests;
@@ -44,9 +43,8 @@ export async function measureTerraformRequests(input: unknown, read: (uri: strin
 			context = "";
 			const destination = [...discovery.matchAll(/^Read: (\S+)/gm)][0]?.[1];
 			if (discovery.includes("Selected leaf;") && destination) {
-				const target = new URL(destination);
-				if (target.protocol !== "xcsh:" || target.host !== "terraform-documentation")
-					throw new Error("Invalid measurement destination");
+				const target = parseMeasurementDocsUrl(destination);
+				if (!isOfflineMeasurementDocsUrl(target, "terraform")) throw new Error("Invalid measurement destination");
 				target.searchParams.set("view", "context");
 				const before = performance.now();
 				context = (await read(target.href)).content;
@@ -91,9 +89,7 @@ export async function runTerraformMeasurement(requestFile: string): Promise<stri
 	const db = await repository.database();
 	const materializationMs = performance.now() - cold;
 	try {
-		const results = await measureTerraformRequests(requests, uri =>
-			repository.resolve(Object.assign(new URL(uri), { rawHost: "terraform-documentation" }) as InternalUrl),
-		);
+		const results = await measureTerraformRequests(requests, uri => repository.resolve(parseMeasurementDocsUrl(uri)));
 		return JSON.stringify({
 			schema_version: 1,
 			installed_resolver: true,

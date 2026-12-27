@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { candidatePage, encodeDevelopmentResponse, type DevelopmentCandidate, encodeDiscoveryResponse, resolveDiscoveryResponse } from "./semantic-development-context";
 
 const rows: DevelopmentCandidate[] = Array.from({ length: 20 }, (_, i) => ({
- uri: `xcsh://terraform-documentation/documentation/resources/fixture/properties/index.md#schema-field_${i}`,
+ uri: `xcsh://docs/terraform/documentation/resources/fixture/properties/index.md#schema-field_${i}`,
  schema_path: `field_${i}`,
  description: "Complete quoted description \" with UTF-8 🧪. ".repeat(12),
  parent_uri: null,
@@ -57,7 +57,7 @@ test("oversized consumer notice cannot claim a completed property section", () =
  expect(result.status).toBe("oversized");
 });
 test("oversized discovery retains an executable query continuation", () => {
- const uri = "xcsh://terraform-documentation/?search=hostname&provider_type=resources&node=root";
+ const uri = "xcsh://docs/terraform/?search=hostname&provider_type=resources&node=root";
  const result = encodeDiscoveryResponse("x".repeat(5000), uri);
  expect(result.status).toBe("oversized");
  expect(result.continuation_uri).toBe(uri);
@@ -66,7 +66,7 @@ test("oversized discovery retains an executable query continuation", () => {
 
 test("discovery adapts result limit while preserving filter and cursor state", async () => {
  const seen: string[] = [];
- const initial = "xcsh://terraform-documentation/?search=hostnames&provider_type=resources&node=root&cursor=next";
+ const initial = "xcsh://docs/terraform/?search=hostnames&provider_type=resources&node=root&cursor=next";
  const result = await resolveDiscoveryResponse(new URL(initial), async url => {
   seen.push(url.toString());
   return url.searchParams.get("limit") === "1" ? "Complete candidate and exact destination" : "x".repeat(5000);
