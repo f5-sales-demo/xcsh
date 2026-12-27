@@ -2,9 +2,7 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
-workflow="$repo_root/.github/workflows/release-github-backfill.yml"
 ci_workflow="$repo_root/.github/workflows/ci.yml"
-npm_workflow="$repo_root/.github/workflows/release-npm-backfill.yml"
 script="$repo_root/scripts/ci-release-github-backfill.sh"
 job_validator="$repo_root/scripts/ci-release-source-jobs.jq"
 uploader_bash=${RELEASE_TEST_BASH:-bash}
@@ -14,9 +12,7 @@ fail() {
   exit 1
 }
 
-test -f "$workflow" || fail "backfill workflow is missing"
 test -f "$ci_workflow" || fail "CI workflow is missing"
-test -f "$npm_workflow" || fail "npm backfill workflow is missing"
 test -x "$script" || fail "backfill script is not executable"
 test -f "$job_validator" || fail "source-run job validator is missing"
 
@@ -24,22 +20,18 @@ verifier="$repo_root/.github/workflows/macos-release-verification.yml"
 assembler="$repo_root/scripts/ci-assemble-verified-macos-release.sh"
 handoff="$repo_root/scripts/ci-macos-release-handoff.py"
 test -x "$handoff" || fail "macOS release handoff verifier is missing"
-for caller in "$workflow" "$ci_workflow"; do
-  grep -Eq 'uses: f5-sales-demo/xcsh/\.github/workflows/macos-release-verification\.yml@[a-f0-9]{40}$' "$caller" ||
-    fail "the isolated verifier must be pinned by full commit SHA"
-  grep -Fq 'artifact-ids: ${{ needs.verify-macos-release.outputs.artifact_id }}' "$caller" ||
-    fail "verified macOS files must be downloaded by exact same-run artifact ID"
-  grep -Fq 'name: Confirm immutable publication independently' "$caller" ||
-    fail "the publisher must independently confirm immutable publication"
-  grep -Fq 'python3 scripts/ci-macos-release-handoff.py verify-release' "$caller" ||
-    fail "immutable publication must match the verified Mac payload"
-done
+grep -Eq 'uses: f5-sales-demo/xcsh/\.github/workflows/macos-release-verification\.yml@[a-f0-9]{40}$' "$ci_workflow" ||
+  fail "the isolated verifier must be pinned by full commit SHA"
+grep -Fq 'artifact-ids: ${{ needs.verify-macos-release.outputs.artifact_id }}' "$ci_workflow" ||
+  fail "verified macOS files must be downloaded by exact same-run artifact ID"
+grep -Fq 'name: Confirm immutable publication independently' "$ci_workflow" ||
+  fail "the publisher must independently confirm immutable publication"
+grep -Fq 'python3 scripts/ci-macos-release-handoff.py verify-release' "$ci_workflow" ||
+  fail "immutable publication must match the verified Mac payload"
 for job in create-release update-homebrew; do
   sed -n "/^  $job:/,/^  [a-z][a-z-]*:/p" "$ci_workflow" | grep -F 'runs-on: xcsh-socketless' >/dev/null ||
     fail "$job must publish from the socketless route"
 done
-grep -Fq 'runs-on: xcsh-socketless' "$workflow" || fail "backfill must publish from the socketless route"
-grep -Fq 'environment: release' "$workflow" || fail "backfill must use the release environment"
 grep -Fq 'python3 scripts/ci-macos-release-handoff.py verify-homebrew' "$ci_workflow" ||
   fail "Homebrew must independently hash the downloaded release archives"
 grep -Fq 'RELEASE_TEST_BASH: /bin/bash' "$ci_workflow" || fail "macOS system Bash regression is missing"
@@ -54,17 +46,10 @@ grep -Fq 'ci-qualify-release-source.sh "$GITHUB_REPOSITORY" "$SOURCE_RUN_ID" 1' 
 grep -Fq 'release-recovery-binding.ts verify ' "$verifier" || fail "recovery bytes are not bound to their receipt"
 grep -Fq 'shasum -a 256 -c "$work/first.sha256"' "$assembler" || fail "both deterministic archive passes are required"
 grep -Fq 'xcrun stapler validate' "$assembler" || fail "package notarization verification is missing"
-grep -Fq 'bash scripts/ci-qualify-release-source.sh "$REPOSITORY" "$SOURCE_RUN_ID" "$last_attempt"' "$npm_workflow" ||
-  fail "npm backfill source-run gate is missing"
 qualifier="$repo_root/scripts/ci-qualify-release-source.sh"
 test -x "$qualifier" || fail "source prerequisite qualifier is not executable"
 grep -Fq 'jq -e -f "$script_dir/ci-release-source-jobs.jq"' "$qualifier" ||
   fail "source prerequisite qualifier bypasses the required job policy"
-grep -Fq 'timeout-minutes: 90' "$npm_workflow" || fail "npm backfill timeout cannot cover registry propagation"
-grep -Fq 'npm dist-tag add "@f5-sales-demo/xcsh@${VERSION}" backfill' "$npm_workflow" ||
-  fail "npm backfill must mark the verified immutable version"
-grep -Fq 'release-binaries-linux-win' "$workflow" || fail "Linux/Windows artifacts are missing"
-grep -Fq 'ci-release-github-backfill.sh' "$workflow" || fail "backfill script is not invoked"
 
 (
   scratch=$(mktemp -d)

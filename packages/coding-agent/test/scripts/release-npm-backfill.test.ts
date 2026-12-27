@@ -16,7 +16,6 @@ import {
 const root = path.resolve(import.meta.dir, "../../../..");
 const nativesPackageRoot = path.join(root, "packages/natives");
 const ciWorkflowPath = path.join(root, ".github/workflows/ci.yml");
-const workflowPath = path.join(root, ".github/workflows/release-npm-backfill.yml");
 const runnerPolicyPath = path.join(root, ".github/config/self-hosted-runner-policy.json");
 const sourceJobsPath = path.join(root, "scripts/ci-release-source-jobs.jq");
 const npmInstallerPath = path.join(root, "scripts/ci-install-release-npm.sh");
@@ -272,7 +271,7 @@ describe("release npm backfill publish semantics", () => {
 	});
 });
 
-describe("release npm backfill workflow contract", () => {
+describe("release npm publishing contract", () => {
 	it("uses token-authenticated provenance publishing with a selected Node and verified npm", async () => {
 		const workflow = await fs.readFile(ciWorkflowPath, "utf8");
 		const jobStart = workflow.indexOf("  publish-npm:");
@@ -291,18 +290,6 @@ describe("release npm backfill workflow contract", () => {
 		expect(publishJob).toContain("NODE_AUTH_TOKEN");
 		expect(publishJob).toContain("_authToken");
 
-		const backfillWorkflow = await fs.readFile(workflowPath, "utf8");
-		expect(backfillWorkflow).toContain("runs-on: ubuntu-22.04");
-		expect(backfillWorkflow).toContain("timeout-minutes: 90");
-		expect(backfillWorkflow).toContain("id-token: write");
-		expect(backfillWorkflow).toContain("actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce");
-		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
-		expect(backfillWorkflow).toContain("node-version: ${{ env.NODE_VERSION }}");
-		expect(backfillWorkflow).toContain("bash scripts/ci-install-release-npm.sh");
-		expect(backfillWorkflow).toContain("NPM_TOKEN");
-		expect(backfillWorkflow).toContain("NODE_AUTH_TOKEN");
-		expect(backfillWorkflow).toContain("_authToken");
-
 		const npmInstaller = await fs.readFile(npmInstallerPath, "utf8");
 		const npmInstallerStat = await fs.stat(npmInstallerPath);
 		expect(npmInstallerStat.mode & 0o111).not.toBe(0);
@@ -312,41 +299,15 @@ describe("release npm backfill workflow contract", () => {
 		const runnerPolicy = JSON.parse(await fs.readFile(runnerPolicyPath, "utf8"));
 		const xcshHosted = runnerPolicy.hosted_exceptions["f5-sales-demo/xcsh"];
 		expect(xcshHosted[".github/workflows/ci.yml"]["publish-npm"].runs_on).toBe("ubuntu-22.04");
-		expect(xcshHosted[".github/workflows/release-npm-backfill.yml"].backfill.runs_on).toBe("ubuntu-22.04");
 	});
 
-	it("binds a manual backfill to an immutable tag and original run", async () => {
-		const workflow = await fs.readFile(workflowPath, "utf8");
-		expect(workflow).toContain("workflow_dispatch:");
-		expect(workflow).toContain("tag:");
-		expect(workflow).toContain("source_run_id:");
-		expect(workflow).toContain('event == "push"');
-		expect(workflow).toContain("head_branch == $tag");
-		expect(workflow).toContain("head_sha == $tag_sha");
-		expect(workflow).toContain(".immutable == true");
-
-		expect(workflow).toContain(
-			'bash scripts/ci-qualify-release-source.sh "$REPOSITORY" "$SOURCE_RUN_ID" "$last_attempt"',
-		);
-		expect(workflow).toContain(".run_attempt");
-
+	it("requires successful release source jobs", async () => {
 		const sourceJobs = await fs.readFile(sourceJobsPath, "utf8");
 		expect(sourceJobs).toContain('"check"');
 		expect(sourceJobs).toContain('"test"');
 		expect(sourceJobs).toContain('"Test installation methods"');
 		expect(sourceJobs).toContain('startswith("Native build (")');
 		expect(sourceJobs).toContain('.conclusion == "success"');
-	});
-
-	it("publishes from the isolated tag checkout without moving latest", async () => {
-		const workflow = await fs.readFile(workflowPath, "utf8");
-		expect(workflow).toContain("path: .release-source");
-		expect(workflow).toContain("XCSH_RELEASE_SOURCE_ROOT:");
-		expect(workflow).toContain("bun scripts/ci-release-publish.ts --tag backfill");
-		expect(workflow).toContain("NPM_TOKEN");
-		expect(workflow).toContain("dist-tags.latest");
-		expect(workflow).toContain("LATEST_BEFORE");
-		expect(workflow).toContain("@f5-sales-demo/xcsh@");
 	});
 });
 
@@ -413,10 +374,10 @@ it("keeps the immutable tag's API snapshots during pinned publication", async ()
 	);
 });
 
-it("writes exact newline-terminated npm auth records at publication and verification boundaries", async () => {
-	const workflow = await fs.readFile(workflowPath, "utf8");
+it("writes a newline-terminated npm auth record for release verification", async () => {
+	const workflow = await fs.readFile(ciWorkflowPath, "utf8");
 	const formats = [...workflow.matchAll(/^\s*printf '([^']+)' .*_authToken/gm)].map(match => match[1]!);
-	expect(formats).toHaveLength(2);
+	expect(formats).toHaveLength(1);
 	const record = "synthetic authentication record";
 	for (const format of formats) {
 		const child = Bun.spawnSync(["bash", "-c", 'printf "$1" "$2"', "_", format, record]);
