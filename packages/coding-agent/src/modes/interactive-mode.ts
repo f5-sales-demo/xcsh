@@ -743,7 +743,13 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (action || this.#modelSetupInProgress) {
 			if (!this.#modelSetupInProgress && action !== "discovering" && !matchesKey(data, "ctrl+d")) {
 				const draft = this.editor.getText().trimStart();
-				const slash = draft.startsWith("/") || (!draft && matchesKey(data, "/"));
+				const startsCommand =
+					matchesKey(data, "/") ||
+					data
+						.replace(/^\x1b\[200~/u, "")
+						.trimStart()
+						.startsWith("/");
+				const slash = draft.startsWith("/") || (!draft && startsCommand);
 				if (slash || (this.#canComposeSupportList() && (!enter || draft))) return enter && isKeyRepeat(data);
 			}
 			this.#requireFreshEnter = true;

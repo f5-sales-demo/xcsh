@@ -243,7 +243,10 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect((await input).text).toBe("keep this draft");
 	});
 
-	it("accepts the public Cloudstatus slash command after dismissing model setup", async () => {
+	it.each([
+		["typed", [..."/cloud-status invalid"]],
+		["pasted", ["\x1b[200~/cloud-status invalid\x1b[201~"]],
+	] as const)("accepts the %s Cloudstatus slash command after dismissing model setup", async (_, chunks) => {
 		familyState(undefined, "No qualified model family is connected.", "/login");
 		const usage = Promise.withResolvers<string>();
 		vi.spyOn(mode, "showError").mockImplementation(message => usage.resolve(message));
@@ -254,7 +257,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(mode.editor.focused).toBe(true);
 		expect(render()).toContain("/cloud-status is available");
 
-		for (const key of "/cloud-status invalid") mode.editor.handleInput(key);
+		for (const chunk of chunks) mode.editor.handleInput(chunk);
 		expect(mode.editor.getText()).toBe("/cloud-status invalid");
 		mode.editor.handleInput("\r");
 		expect(await usage.promise).toContain("Use /cloud-status");

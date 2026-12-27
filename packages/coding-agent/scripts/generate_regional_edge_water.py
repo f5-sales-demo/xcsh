@@ -101,8 +101,8 @@ WIDE_COVERAGE = {
 def read_range(offset: int, size: int) -> bytes:
     """Read one byte range from the pinned public PMTiles archive."""
     header = {"Range": f"bytes={offset}-{offset + size - 1}"}
-    request = Request(ATLAS, headers=header)  # noqa: S310 - the archive URL is a pinned HTTPS constant.
-    with urlopen(request, timeout=45) as response:  # noqa: S310
+    # The archive URL is a pinned HTTPS constant.
+    with urlopen(Request(ATLAS, headers=header), timeout=45) as response:  # noqa: S310
         data = response.read(size + 1)
     if response.status != 206 or len(data) != size:
         message = f"Unexpected range response at byte {offset}"
