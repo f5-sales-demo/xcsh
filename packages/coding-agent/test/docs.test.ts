@@ -10,7 +10,7 @@ import {
 } from "../src/routing/capability-classification";
 import { isReportedDocsRequest } from "../src/routing/docs-intent";
 import { nativeClassifications } from "../src/routing/native-classifications";
-import { chooseDocsSource, requestedDocsLocale, retrieveDocs } from "../src/services/docs";
+import { chooseDocsSource, formatDocs, requestedDocsLocale, retrieveDocs } from "../src/services/docs";
 
 const candidates = Object.entries(nativeClassifications).flatMap(([name, entry]) =>
 	entry ? [{ nativeTool: name, id: `native:${name}`, intent: entry[0], anchors: entry.slice(1) }] : [],
@@ -153,6 +153,27 @@ describe("bundled documentation evidence", () => {
 			options,
 		);
 		expect(result.passages.some(passage => passage.citation.includes("/client-side-defense/"))).toBe(true);
+	});
+
+	test("requests Terraform identity when search yields only narrowing choices", async () => {
+		const result = await retrieveDocs(
+			{ query: "Where is the attribute path documented for the Terraform provider schema?", source: "terraform" },
+			{
+				fetchEnabled: false,
+				async resolve(url) {
+					return {
+						url,
+						content:
+							"Narrowing choices; clarify the missing provider role.\nReason: Missing provider identity or role",
+						contentType: "text/markdown",
+					};
+				},
+			},
+		);
+		expect(result.status).toBe("ambiguous");
+		expect(result.passages).toHaveLength(0);
+		expect(formatDocs(result)).toContain("Which Terraform resource or data source and field should I look up?");
+		expect(formatDocs(result)).not.toContain("Cite:");
 	});
 
 	test("Terraform verifies a selected leaf before citing", async () => {
