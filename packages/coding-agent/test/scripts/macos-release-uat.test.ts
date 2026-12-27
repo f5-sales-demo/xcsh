@@ -226,7 +226,7 @@ describe("published macOS UAT execution boundaries", () => {
 		expect(isolated).not.toContain("hdiutil attach");
 
 		const script = await fs.readFile(homebrewVerifier, "utf8");
-		expect(script).toContain('|| stage_cask_for_separate_postflight; } &&');
+		expect(script).toContain("|| stage_cask_for_separate_postflight; } &&");
 		expect(script).toContain('brew install --cask "$cask"');
 		expect(script).toContain('"$installed_link" chrome recycle');
 		expect(script).toContain('"$installed_link" office recycle');
