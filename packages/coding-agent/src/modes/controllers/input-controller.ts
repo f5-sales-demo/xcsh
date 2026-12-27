@@ -14,7 +14,6 @@ import { createPromptActionAutocompleteProvider } from "../../modes/prompt-actio
 import type { InteractiveModeContext, SubmittedUserInput } from "../../modes/types";
 import { reviewClipboardAction } from "../../modes/utils/clipboard-action";
 import { appInterruptHint } from "../../modes/utils/keybinding-matchers";
-import { mayResolveSupportList } from "../../routing/support-list-intent";
 import { admitAIAssistantQuestion } from "../../services/ai-assistant-admission";
 import { parseSignatureIntent } from "../../services/waf-signatures";
 import type { AgentSessionEvent } from "../../session/agent-session";
@@ -23,7 +22,6 @@ import { SlashCommandUsage } from "../../session/slash-command-usage";
 import { executeBuiltinSlashCommand, warnRetiredSlashCommand } from "../../slash-commands/builtin-registry";
 import { isRetiredSlashCommandName } from "../../slash-commands/retired-commands";
 import { runSignatureCommand } from "../../slash-commands/signatures";
-import { openSupportList } from "../../slash-commands/support";
 import { resolveReadPath, resolveToCwd } from "../../tools/path-utils";
 import { WAF_SIGNATURE_TOOL_NAME } from "../../tools/waf-signatures";
 import { readImageFromClipboard } from "../../utils/clipboard";
@@ -521,27 +519,22 @@ export class InputController {
 				const slashName = slashResult === false && text.startsWith("/") ? text.slice(1).split(/\s+/, 1)[0] : "";
 				const registeredSlash = this.#registeredSlashCommands.has(slashName) ? slashName : undefined;
 				const extensionCommand = slashName && runner?.getCommand?.(slashName);
+				const localIdentity =
+					!inputImages?.length && !media.length && this.ctx.session.canAnswerIdentityLocally?.(text);
+				const block = extensionCommand || localIdentity ? undefined : this.ctx.getModelPromptBlock();
 				if (
+					block &&
 					!assistantInput &&
 					!media.length &&
 					!inputImages?.length &&
 					text === userTaskText &&
-					mayResolveSupportList(text) &&
-					(await this.ctx.session.tryInteractiveSupportList(
-						text,
-						submittedText.trim(),
-						(intent, execution, onOutcome, isCurrent) => {
-							this.ctx.editor.addToHistory(text, historyCwd);
-							if (!originalDraft) this.ctx.editor.setText("");
-							this.ctx.flushPendingBashComponents();
-							return openSupportList(this.ctx, intent, execution, onOutcome, isCurrent);
-						},
-					))
-				)
+					(await this.ctx.session.tryLocalSupportList?.(text, submittedText.trim()))
+				) {
+					this.ctx.editor.addToHistory(text, historyCwd);
+					if (!originalDraft) this.ctx.editor.setText("");
+					this.ctx.flushPendingBashComponents();
 					return;
-				const localIdentity =
-					!inputImages?.length && !media.length && this.ctx.session.canAnswerIdentityLocally?.(text);
-				const block = extensionCommand || localIdentity ? undefined : this.ctx.getModelPromptBlock();
+				}
 				if (block) {
 					this.ctx.session.endAIAssistantCarryover();
 					this.ctx.ui.requestRender();

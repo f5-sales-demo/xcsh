@@ -55,6 +55,7 @@ import { type PersonProfileService, personProfileService } from "./person-profil
 import { recordRoutingBenchmark } from "./routing/benchmark-trace";
 import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
 import { isModelFamilyId, type ModelFamilyId } from "./routing/model-families";
+import { supportQuotaClauses } from "./routing/support-quota-clauses";
 import { VERTEX_FAMILY_ID } from "./routing/vertex-family-access";
 import { isRemoteAsk, registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
 import {
@@ -1242,6 +1243,8 @@ async function createAgentSessionInternal(
 			getSessionManager: () => sessionManager,
 			getActiveHumanQuestion: () => session.getActiveHumanQuestion(),
 			getActiveHumanInput: () => session.getActiveHumanInput(),
+			getSupportSynopsisInputBudget: () => session.getSupportSynopsisInputBudget(),
+			requestSupportSynopsis: (input, signal) => session.requestSupportSynopsis(input, signal),
 			resolveSupportModel: async () => {
 				const model = session.model;
 				if (!model) return;
@@ -2207,6 +2210,7 @@ async function createAgentSessionInternal(
 					if (review) return review;
 				}
 				if (result.toolName === "xcsh_quotas") {
+					if (supportQuotaClauses(session?.getActiveHumanQuestion() ?? "")) return;
 					const report = quotaReportFromToolResult(result);
 					if (
 						report?.usage.status === 200 &&

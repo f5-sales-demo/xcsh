@@ -69,7 +69,7 @@ let kindNames: KindNames | undefined;
 
 function names(): KindNames {
 	if (kindNames) return kindNames;
-	const exact = new Set([...kindResolver.getAllKnownKinds(), "namespace"]);
+	const exact = new Set([...kindResolver.getAllKnownKinds(), "namespace", "virtual_host.public"]);
 	const aliases = new Map<string, Set<string>>();
 	let width = 1;
 	const add = (alias: string, key: string) => {
@@ -86,6 +86,8 @@ function names(): KindNames {
 			key,
 		);
 	}
+	add("public virtual host", "virtual_host.public");
+	add("public virtual hosts", "virtual_host.public");
 	add("health check", "healthcheck");
 	add("health checks", "healthcheck");
 	for (const protocol of ["http", "tcp"]) {
@@ -109,7 +111,7 @@ function names(): KindNames {
 
 function catalogQuotaKinds(text: string): { keys: string[]; ambiguous: boolean } {
 	const { exact, aliases, width } = names();
-	const tokens = text.toLowerCase().match(/[a-z0-9_-]+/g) ?? [];
+	const tokens = text.toLowerCase().match(/[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/g) ?? [];
 	const keys = new Set<string>();
 	let ambiguous = false;
 	for (let index = 0; index < tokens.length; ) {
@@ -367,6 +369,10 @@ function quotaClauses(question: string): string[] {
 		)
 		.map(clause => clause.trim().replace(/,+$/, ""))
 		.filter(Boolean);
+}
+
+export function quotaRequestHasWrite(question: string): boolean {
+	return quotaClauses(question).some(clause => mutationClause.test(quotaText(clause)));
 }
 
 function compoundFollowUp(text: string, last?: TenantQuotaQuery): TenantQuotaIntent | undefined {

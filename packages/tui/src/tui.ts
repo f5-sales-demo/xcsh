@@ -268,6 +268,8 @@ function isMultiplexer() {
 export interface OverlayOptions {
 	/** Borrow the alternate screen and render this overlay as a full viewport. */
 	fullscreen?: boolean;
+	/** Allow this fullscreen overlay to share the active inline companion. */
+	showInlineSidePane?: () => boolean;
 	/** Enable SGR mouse reporting while fullscreen. Defaults to whether the component handles mouse input. */
 	mouseTracking?: boolean;
 	// === Sizing ===
@@ -434,7 +436,7 @@ export class TUI extends Container {
 	#inlineViewport?: { component: InlineViewport; canInteract: () => boolean };
 	#viewportProjected = false;
 	#inlineSidePane?: { pane: InlineSidePane; primary: Component };
-	#sideFrame?: { width: number; height: number; divider: number };
+	#sideFrame?: { width: number; height: number; divider: number; overlay?: Component };
 	#fullscreenLines: string[] = [];
 	#fullscreenWidth = 0;
 	#fullscreenHeight = 0;
@@ -465,6 +467,10 @@ export class TUI extends Container {
 
 	setInlineViewport(component: InlineViewport, canInteract: () => boolean): void {
 		this.#inlineViewport = { component, canInteract };
+	}
+
+	focusOverlayOr(component: Component): void {
+		this.setFocus(this.#getTopmostVisibleOverlay()?.component ?? component);
 	}
 
 	setInlineSidePane(pane: InlineSidePane, primary: Component): void {
@@ -941,6 +947,12 @@ export class TUI extends Container {
 			this.#mouseTrackingActive &&
 			routeSgrMouseInput(data, event => {
 				if (this.#sideFrame && this.#routeSideMouse(event)) return true;
+				const overlay = this.#sideFrame?.overlay;
+				if (overlay) {
+					if (event.leftClick) this.setFocus(overlay);
+					overlay.routeMouse?.(event, event.row, event.col);
+					return true;
+				}
 				if (this.#fullscreenActive && !this.#sideFrame) {
 					focusedComponent?.routeMouse?.(event, event.row, event.col);
 					return true;
@@ -1358,20 +1370,21 @@ export class TUI extends Container {
 		const height = this.terminal.rows;
 		const topOverlay = this.#getTopmostVisibleOverlay();
 		if (topOverlay) this.#inlineViewport?.component.cancelInteraction();
+		const companion = this.#inlineSidePane;
 		const wantFullscreen = topOverlay?.options?.fullscreen === true;
+		const showCompanion = !topOverlay || (wantFullscreen && topOverlay.options?.showInlineSidePane?.());
+		const rightWidth = showCompanion ? (companion?.pane.width(width) ?? 0) : 0;
+		if (companion && rightWidth > 0) {
+			this.#enterFullscreen(true);
+			this.#renderSideFrame(companion, width, height, rightWidth, topOverlay?.component);
+			return;
+		}
 		if (wantFullscreen && topOverlay) {
 			const wantMouse = topOverlay.options?.mouseTracking ?? typeof topOverlay.component.routeMouse === "function";
 			this.#sideFrame = undefined;
 			this.terminal.setLinkPointer?.(false);
 			this.#enterFullscreen(wantMouse);
 			this.#renderFullscreen(topOverlay.component, width, height);
-			return;
-		}
-		const companion = this.#inlineSidePane;
-		const rightWidth = topOverlay ? 0 : (companion?.pane.width(width) ?? 0);
-		if (companion && rightWidth > 0) {
-			this.#enterFullscreen(true);
-			this.#renderSideFrame(companion, width, height, rightWidth);
 			return;
 		}
 		const restoredFromFullscreen = this.#fullscreenActive;
@@ -1770,9 +1783,10 @@ export class TUI extends Container {
 		width: number,
 		height: number,
 		rightWidth: number,
+		overlay?: Component,
 	): void {
 		const divider = rightWidth < width ? width - rightWidth - 1 : 0;
-		this.#sideFrame = { width, height, divider };
+		this.#sideFrame = { width, height, divider, overlay };
 		const right = companion.pane.render(rightWidth, height);
 		if (!divider) {
 			this.terminal.setLinkPointer?.(false);
@@ -1782,7 +1796,16 @@ export class TUI extends Container {
 			this.#writeFullscreenFrame(right, width, height, true);
 			return;
 		}
-		const { lines } = this.#renderInline(divider, height, false, companion.primary);
+		if (overlay) {
+			this.#inlineMouseTarget = this.#editorMouseTarget = undefined;
+			this.#updateViewportObservers([], height);
+		}
+		const lines = overlay
+			? overlay
+					.render(divider)
+					.slice(0, height)
+					.map(line => (visibleWidth(line) > divider ? sliceByColumn(line, 0, divider, true) : line))
+			: this.#renderInline(divider, height, false, companion.primary).lines;
 		const dropped = Math.max(0, lines.length - height);
 		for (const target of [this.#inlineMouseTarget, this.#editorMouseTarget]) {
 			if (target) {

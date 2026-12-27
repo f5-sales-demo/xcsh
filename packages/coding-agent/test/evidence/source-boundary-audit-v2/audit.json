@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "974bf3d48863ccda1a4d4ab15d37346a60e59694",
-  "fingerprint": "deb3e36a4813db0cf9330ce0166fb23fe11a5635ecfe248df8b11ba9d5d9ab15",
+  "revision": "0609f5b36e8fe3a433d64f903c8505c5cef3f3ef",
+  "fingerprint": "daf90135db6c774d877639a61c0e9ba01966daad82210018ee6fb15b5f06e6a5",
   "counts": {
     "total": 295,
     "components": 130,
@@ -37,6 +37,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/services/ai-assistant-admission.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
+        "packages/coding-agent/test/xcsh-support.test.ts",
         "packages/tui/test/editor.test.ts"
       ],
       "classification": "packages/coding-agent/src/autoresearch/dashboard.ts is individually classified as runtime-lifecycle in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -337,6 +338,7 @@
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
@@ -1223,6 +1225,7 @@
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-prose-readability.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
         "packages/coding-agent/test/vertex-family-selection.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
@@ -1612,6 +1615,7 @@
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
@@ -4515,6 +4519,7 @@
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
@@ -4614,8 +4619,10 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "225c2a67e0a2f1354492ab0eab8fae9d3a5fce879e65d84b2c6b79bd7d89f2d1",
+      "sha256": "c8b62ebf4dd0b1dc0b0b69636fe7fab64635b70fccd70c1adb511007452ec579",
       "exports": [
+        "ArtifactConversation",
+        "ArtifactConversationHandle",
         "ArtifactPanel",
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -4629,7 +4636,8 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/artifact-reader.test.ts",
-        "packages/coding-agent/test/cloudstatus-uptime.test.ts"
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/xcsh-support.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/artifact-reader.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -5502,6 +5510,7 @@
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
@@ -5870,6 +5879,7 @@
         "packages/coding-agent/test/sanitize-error-message.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/tools/vim.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/fullscreen-overlay.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/footer.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -6410,6 +6420,7 @@
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
@@ -7155,6 +7166,7 @@
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
@@ -7957,7 +7969,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "8ced4d0f57fe02734da3046030bd203ae7c0c1bf82f48e38a6b7c70120bde2d6",
+      "sha256": "30db5a5ca2f4757c8d05c22d480fe90163b84c946f910056214ed735587961c0",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",
@@ -8603,6 +8615,7 @@
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
@@ -8681,6 +8694,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/marketplace/cache.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/scripts/release-staged-guard.test.ts",
@@ -8929,7 +8943,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "719f8c606f1d396134e067603697f666b27820b81addccd9ab6a81cbf135462b",
+      "sha256": "d12e7afea957ac68c3ee4e739c01fdc6b33c889e306a4dff3bb341f66330c2e0",
       "exports": [
         "SupportDetailComponent",
         "SupportListAction",
@@ -9068,7 +9082,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "14378726b1cae9f02f66a9703cb5b618ec188b09918195a7e3000ae67353a073",
+      "sha256": "0545d68715119e4442cafed3e46efa7608d25f9f62e99656a2454a70364d1a27",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -9158,7 +9172,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "9c13938786e307ed94a629ea3370b9d1cc2b81d2ff577b8415405abdb9d7e9cd",
+      "sha256": "c1a16051e39e6fdb127c8d228c90c0e380fce99b767f427720be8ae18e090111",
       "exports": [
         "TranscriptViewport"
       ],
@@ -9571,7 +9585,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "87ca3e115194b2cd5e4ce99eac253ed8befc70792f2282e75ca033828d6d12c4",
+      "sha256": "d6a59ed74cab332ec50d104f23039b3dc4837852b72b7ba0f9e5c5d3e8de957a",
       "exports": [
         "ExtensionUiController"
       ],
@@ -9598,7 +9612,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "51670d94b05bc712e655c3cb41f8468c3944c1d5a5b9a47ee2e7df31706e955a",
+      "sha256": "c456a37752ac93b1fc65edc5c94be851e50b4251b93fb2be3ce568b941a02863",
       "exports": [
         "InputController"
       ],
@@ -10321,6 +10335,7 @@
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/coding-agent/test/xcsh-support.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
@@ -10337,7 +10352,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "b885f8124553284a3923ec0a935c173e2ea8b2751d9c14e1a53710931c4cf72c",
+      "sha256": "167d84195b026d62332b3bc2858920284a77b485bf23af65906a8efdd2b9f969",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11073,6 +11088,7 @@
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
@@ -11420,7 +11436,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "ce751c4a401cbd0f2210009a10c5213e75e632179b655e1e96758c5aeebd31c6",
+      "sha256": "496477656d77ee40b77c2f16006b2df555a8c24fa8d8d18272b94208c8d56c72",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -11815,7 +11831,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "66d0f4fcd7fbfaf1437036b78a74427b9a7f1bdb0d01740a4961dd0249241ce5",
+      "sha256": "06594d11ff1a6f1a9734567cec953ca4a9d243097ac5e73d58f06cf7eee222cf",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12980,10 +12996,10 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "e4a86caca38266addf62397b82b7bfa08ba2a1bbbe7522e09676e16d6cb43456",
+      "sha256": "e037984d281054f67a8b60fc6d459139d6c3ee886abd6268394b74d56a881e2a",
       "exports": [
         "handleSupport",
-        "openSupportList",
+        "openSupportTranscriptTicket",
         "parseSupportArgs"
       ],
       "interactionSignals": [],
@@ -13020,7 +13036,6 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
         "packages/coding-agent/test/image-input-normalization.test.ts",
-        "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/internal-urls/api-spec-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/console-local-routing.test.ts",
@@ -13124,6 +13139,7 @@
         "packages/coding-agent/test/tools/web-search-location.test.ts",
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/vllm-login-transaction.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
@@ -16081,6 +16097,7 @@
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/coding-agent/test/xcsh-support.test.ts",
         "packages/tui/test/image-preview.test.ts",
         "packages/tui/test/image-render.test.ts",
@@ -16739,7 +16756,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "65f5b3eb405971f8e6883dbc05d2479206ec61183b23e19f12becfdf4703f070",
+      "sha256": "1452637e15e1784d280a813b5e7ad6f7f4a05108f7bf0677730aad68340041fc",
       "exports": [
         "XcshTenantQuotasTool",
         "xcshTenantQuotasRenderer"
@@ -18052,6 +18069,7 @@
         "packages/coding-agent/test/xcsh-iam-report.test.ts",
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
+        "packages/coding-agent/test/xcsh-support.test.ts",
         "packages/tui/test/box.test.ts",
         "packages/tui/test/code-presentation.test.ts",
         "packages/tui/test/latex.test.ts",
@@ -18348,6 +18366,7 @@
         "packages/coding-agent/test/utils/image-convert.test.ts",
         "packages/coding-agent/test/utils/image-resize.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor-elements.test.ts",
         "packages/tui/test/image-preview.test.ts",
@@ -19140,6 +19159,7 @@
         "packages/coding-agent/test/agent-storage-sqlite-compat.test.ts",
         "packages/coding-agent/test/archive-install.test.ts",
         "packages/coding-agent/test/args.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/background-poll.test.ts",
@@ -20791,6 +20811,7 @@
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/chord-dispatcher.test.ts",
@@ -21028,6 +21049,7 @@
         "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
+        "packages/coding-agent/test/xcsh-support.test.ts",
         "packages/tui/test/chord-dispatcher.test.ts",
         "packages/tui/test/chord-parser.test.ts",
         "packages/tui/test/editor.test.ts",
@@ -21135,6 +21157,7 @@
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/emergency-fullscreen-restore.test.ts",
         "packages/tui/test/fullscreen-overlay.test.ts",
@@ -21489,6 +21512,7 @@
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
         "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/coding-agent/test/xcsh-support.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
         "packages/tui/test/cursor-position.test.ts",
@@ -21542,7 +21566,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "33c277f83da76a19926a51f1b09b8924f47666a025283eecfd21dfd98822c956",
+      "sha256": "0ba3204fa315ec0d7cb860b82d4655c73e567ffdc73bb19c83f6ecde93a365f3",
       "exports": [
         "CURSOR_MARKER",
         "Component",
@@ -22470,6 +22494,7 @@
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
