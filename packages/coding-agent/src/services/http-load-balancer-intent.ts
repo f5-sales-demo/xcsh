@@ -10,6 +10,7 @@ import {
 	requestsAllInventoryNamespaces,
 	selectedInventoryNamespace,
 } from "./inventory-namespace-intent";
+import { requestsExplicitXcApi } from "./xcsh-api-paths";
 import { isNamespaceName } from "./xcsh-namespace";
 
 export type InventoryAction =
@@ -22,7 +23,7 @@ const documentation =
 const ordinary =
 	/^\s*(?:how (?:do|can|should)|what (?:is|are) (?:an?|the purpose of)|(?:please\s+)?(?:create|update|delete|enable|disable|configure|deploy|change|clone))\b/i;
 const explicitToolRequest =
-	/\b(?:use|using|with)\s+(?:the\s+)?(?:tool\s+)?[\x60"']?(?:xcsh_(?:api|context)|xc(?:sh)?\s+api\s+tool|(?:bash|shell)\s+tool)\b/i;
+	/\b(?:use|using|with)\s+(?:the\s+)?(?:tool\s+)?[\x60"']?(?:xcsh_context|(?:bash|shell)\s+tool)\b/i;
 const fencedCode = /^[ \t]*(?:\x60{3,}|~{3,})/m;
 const loadBalancer = /\b(?:http(?:s)?[ -]+)?load[ -]+balancers?\b/i;
 const readRequest =
@@ -37,6 +38,7 @@ export function mayClassifyInventory(question: string, prior?: InventoryQuery): 
 		question.length > 4000 ||
 		ordinary.test(question) ||
 		documentation.test(question) ||
+		requestsExplicitXcApi(question) ||
 		explicitToolRequest.test(question) ||
 		fencedCode.test(question) ||
 		/^\s*\//.test(question)

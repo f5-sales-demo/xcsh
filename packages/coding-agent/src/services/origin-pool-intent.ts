@@ -22,6 +22,7 @@ const readCue = /\b(?:show|list|display|give|fetch|find|pull|which|what|inventor
 const other =
 	/(?:^|\s)(?:how|why|create|delete|remove|add|update|change|modify|disable|enable|compare|assess|analy[sz]e|diagnose|health|review|troubleshoot|explain|configure|should|can you make)(?=\s|[?.!]|$)/i;
 const startsWithMutation = /^(?:please\s+)?(?:set|make|turn)\b/i;
+const namespaceCondition = /\b(?:in|from|within) (?:the )?empty namespace\b/i;
 const workspaces = [
 	[
 		"web-app-and-api-protection",
@@ -56,6 +57,7 @@ export function mayClassifyOriginPools(question: string): boolean {
 		pool.test(question) &&
 		readCue.test(question) &&
 		!other.test(question) &&
+		!namespaceCondition.test(question) &&
 		!startsWithMutation.test(question.trim())
 	);
 }
