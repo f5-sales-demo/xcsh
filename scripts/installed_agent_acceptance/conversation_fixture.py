@@ -491,8 +491,7 @@ class ConversationFixture(Fixture):
         incoming = text_content(body["messages"][-1])
         if system.startswith(
             (
-                "Classify an xcsh user's request about the read-only "
-                "HTTP load balancer inventory.",
+                "Classify an xcsh user's request about the read-only HTTP load balancer inventory.",
                 "Classify a read-only XC Health Checks inventory request.",
                 "Classify a read-only XC Origin Pools request.",
             )
