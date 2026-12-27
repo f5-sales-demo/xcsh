@@ -2063,6 +2063,23 @@
     },
     {
       "audience": "xcsh users",
+      "classification": "reference",
+      "evidence": [
+        "source-authority"
+      ],
+      "headings": [],
+      "path": "docs/en/f5-distributed-cloud/map.mdx",
+      "purpose": "Explain how to explore Regional Edges and generate or export maps.",
+      "readerNeed": "How do I explore Regional Edges and plot coordinates in xcsh?",
+      "sourceAuthority": [
+        "packages/coding-agent/src/slash-commands/map.ts",
+        "packages/coding-agent/src/map/regional-edge-explorer.ts",
+        "packages/coding-agent/src/tools/xcsh-map.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts"
+      ]
+    },
+    {
+      "audience": "xcsh users",
       "classification": "procedure",
       "evidence": [
         "source-authority"
@@ -3612,7 +3629,9 @@
           "text": "How do I read the active keyboard map?"
         },
         {
-          "evidence": ["source-authority"],
+          "evidence": [
+            "source-authority"
+          ],
           "legacyConceptIds": [],
           "purpose": "Explain opening, navigating, and closing local documents and retained tool output.",
           "readerQuestion": "How do I read an artifact?",

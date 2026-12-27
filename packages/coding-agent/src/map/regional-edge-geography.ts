@@ -1,4 +1,4 @@
-import type { RegionalEdge } from "../../services/cloudstatus/regional-edges";
+import type { RegionalEdge } from "../services/regional-edges";
 import { countryBounds } from "./regional-edge-country-bounds.generated";
 import { regionalEdgeLand } from "./regional-edge-map-land";
 
@@ -124,6 +124,11 @@ function fitBounds([west, south, east, north]: MapBounds, minWidth = 7, minHeigh
 	const left = Math.max(-180, Math.min(180 - width, (west + east - width) / 2));
 	const base = Math.max(atlasSouth, Math.min(atlasNorth - height, (bottom + top - height) / 2));
 	return [left, unprojectLatitude(base), left + width, unprojectLatitude(base + height)];
+}
+
+export function matchingSitesCamera(sites: readonly RegionalEdge[]): MapBounds | undefined {
+	const bounds = siteBounds(sites);
+	return bounds && fitBounds(bounds);
 }
 
 export function regionCamera(name: string, sites: readonly RegionalEdge[]): MapBounds | undefined {

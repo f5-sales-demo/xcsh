@@ -1,0 +1,51 @@
+---
+title: "Map"
+description: "Explore F5 Regional Edges and generate maps from coordinates."
+sidebar:
+  order: 66
+---
+
+Run `/map` to open the Regional Edge explorer at World. It works before model
+setup. Run `/map regional-edges Canada` to focus Canada, or replace the query with
+a continent, metro, or site code. Multiple matches appear together. The
+viewport is in the transcript and the scrollable PoP list is in the sidebar.
+
+Public sessions show published PoP names by continent. With an authenticated
+F5 context, the explorer adds country and metro grouping, site codes, and green
+markers for API coordinates. Choose a region to see country borders. Choose a
+country to add its first administrative subdivisions, or a metro to see its
+available city limits and mapped rivers, lakes, canals, and reservoirs. Choose **World** to reset. Green
+markers use the active context's Regional Edge coordinates. Selecting a PoP
+centers its marker and fits the full available city outline into the view. The
+metro view uses the water snapshot that covers the fitted canvas. Canada’s
+country view adds larger lakes and main river channels around Toronto and
+Montréal.
+
+The boundary and water data are bundled for offline rendering. Major lakes
+and their mapped outflow rivers appear at every zoom level. National and
+subdivision lines, major lake outlines, and river centerlines use [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/).
+Municipal boundaries and detailed regional and metro water use [Overture Maps](https://docs.overturemaps.org/attribution/).
+Supplemental outlet channels and detailed metro water include data from ©
+[OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+Ashburn uses the U.S. Census Bureau's Census Designated Place boundary.
+Greater London is from the Office for National Statistics under the
+[Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+Contains OS data © Crown copyright and database right.
+
+Use the mouse or the arrow keys and Enter to select a location. Escape closes
+the sidebar. **Regional Edge Map Style** under **Appearance** switches between
+Braille and shaded quadrants. Reduced motion skips the zoom animation.
+
+For a static PNG, ask for a Regional Edge map or call `xcsh_map` with
+`operation: "regional_edges"` and an optional `query`. The result includes the
+source for each plotted point. Facility candidates and metro coordinates are
+approximate evidence of location.
+
+For arbitrary plotting, call `xcsh_map` with `operation: "plot"` or pass the
+same plotting parameters as JSON to `/map plot`. Include a title and a list of
+locations with coordinates, precision, resolution, confidence, and sources.
+Set `savePath` to export the PNG and GeoJSON and `overwrite` to replace
+existing files. Existing `render_map` callers can keep using its original
+parameters. For Cloudstatus callers, `xcsh_map` with `regional_edges` replaces
+the former `xcsh_cloudstatus` map operation.

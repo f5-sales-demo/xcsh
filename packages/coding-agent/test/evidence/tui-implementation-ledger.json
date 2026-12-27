@@ -3837,6 +3837,45 @@
     },
     {
       "surface": {
+        "id": "/map",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/map <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/map"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "/media",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -8922,6 +8961,44 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/map/regional-edge-explorer.ts",
+        "source": "packages/coding-agent/src/map/regional-edge-explorer.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/map/regional-edge-map.ts",
+        "source": "packages/coding-agent/src/map/regional-edge-map.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/media/markdown-resolver.ts",
         "source": "packages/coding-agent/src/media/markdown-resolver.ts",
         "kind": "integration"
@@ -9681,6 +9758,25 @@
       "surface": {
         "id": "source:packages/coding-agent/src/modes/components/cloudstatus-card.ts",
         "source": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts",
+        "source": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts",
         "kind": "component"
       },
       "status": "required",
@@ -12268,272 +12364,6 @@
     },
     {
       "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-admin-boundary-data.generated.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-admin-boundary-data.generated.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-boundaries.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-boundaries.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-canada-water.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-canada-water.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-country-bounds.generated.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-country-bounds.generated.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-explorer.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-explorer.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-geography.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-geography.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-lake-outflows.generated.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-lake-outflows.generated.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-major-lakes.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-major-lakes.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-map-land.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-map-land.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-map-raster.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-map-raster.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-map-terrain.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-map-terrain.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-map.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-map.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-metro-boundary-data.generated.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-metro-boundary-data.generated.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/components/regional-edge-water-data.generated.ts",
-        "source": "packages/coding-agent/src/modes/components/regional-edge-water-data.generated.ts",
-        "kind": "component"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/request-user-input.ts",
         "source": "packages/coding-agent/src/modes/components/request-user-input.ts",
         "kind": "component"
@@ -12776,6 +12606,25 @@
       "notes": [
         "Layout and input regressions plus 200 directly inspected actual-terminal report states pass. The shared component has additional selector consumers that remain independently classified, so complete-candidate acceptance remains pending.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/service-status-symbols.ts",
+        "source": "packages/coding-agent/src/modes/components/service-status-symbols.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {
@@ -17256,6 +17105,25 @@
       "visualVerdicts": [],
       "fingerprint": null,
       "notes": []
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/slash-commands/map.ts",
+        "source": "packages/coding-agent/src/slash-commands/map.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
     },
     {
       "surface": {

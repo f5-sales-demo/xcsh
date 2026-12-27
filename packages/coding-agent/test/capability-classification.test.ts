@@ -9,6 +9,7 @@ import {
 	type CapabilityCandidate,
 	isRestrictedCapabilityRequest,
 	parseCapabilityLibrary,
+	prepareCapabilityNativeCall,
 	retrieveCapabilities as retrieve,
 	validateCapabilitySelection,
 } from "../src/routing/capability-classification";
@@ -347,6 +348,30 @@ test("reserves space for a second operation and verifies tool search matches aga
 			JSON.stringify({ operations: [{ clause: 2, id: calc.id, evidence: "show the value" }] }),
 		).reason,
 	).toBe("ungrounded");
+});
+
+test("retrieves and prepares a direct read of one named local file", () => {
+	const [intent, ...anchors] = nativeClassifications.read!;
+	const read = { id: "native:read", nativeTool: "read", intent, anchors };
+	const question = "Please read read-acceptance.txt and return its exact contents.";
+	const result = select(question, [read], [{ clause: 1, id: read.id, evidence: question }]);
+	expect(result.reason).toBe("accepted");
+	if (result.reason !== "accepted") throw new Error("Missing grounded named file read");
+	expect(prepareCapabilityNativeCall(result.operations[0]!)).toEqual({
+		name: "read",
+		arguments: { path: "read-acceptance.txt" },
+	});
+	for (const other of [
+		"Read report.txt or notes.txt.",
+		"Read report.txt or a different file.",
+		"Read report.txt alongside notes.txt.",
+		"Read ../private.txt.",
+		"Read https://example.com/report.txt.",
+		"Edit report.txt.",
+		"Read report.txt but do not use read.",
+	]) {
+		expect(retrieveCapabilities(other, [read]), other).toEqual([]);
+	}
 });
 
 test("rejects a quote taken from an excluded span", () => {

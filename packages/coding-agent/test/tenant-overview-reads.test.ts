@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolveTenantOverviewIntent } from "../src/routing/tenant-overview-intent";
 import type { ContextExecutionSnapshot } from "../src/services/context-execution";
 import { type OverviewUpdate, TenantOverview } from "../src/services/tenant-overview";
 import {
@@ -93,6 +94,19 @@ describe("Tenant Overview loopback reads", () => {
 			expect((await view().query({ mode: "fields", fields: ["ipv4"] })).fields).toEqual([
 				{ id: "ipv4", value: "192.0.2.1" },
 			]);
+			gets(requests, [NAMESPACE_PATH, summary]);
+		});
+	});
+
+	test.each([
+		["For Tenant Overview, where do event records persist?", false],
+		["In which geography do event records persist?", true],
+	] as const)("reads only the tenant summary for the residency question %s", async (question, explicit) => {
+		const intent = resolveTenantOverviewIntent(question, undefined, explicit);
+		expect(intent).toHaveProperty("query");
+		if (!intent || !("query" in intent)) throw new Error("Expected a prepared Tenant Overview query");
+		await fixture(async (view, requests) => {
+			expect((await view().query(intent.query)).fields).toEqual([{ id: "logStorageRegion", value: "US" }]);
 			gets(requests, [NAMESPACE_PATH, summary]);
 		});
 	});

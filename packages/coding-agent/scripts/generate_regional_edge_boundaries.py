@@ -10,7 +10,7 @@ in an input directory:
   admin0.geojson: ne_50m_admin_0_countries
   land.geojson: ne_10m_land
 
-Run with the input directory and the coding-agent src/modes/components directory.
+Run with the input directory and the coding-agent src/map directory.
 The metro extraction reads the pinned Overture release and the two official
 supplemental boundaries. It caches only the selected source geometry in the input
 directory so the same assets can be regenerated without querying again.

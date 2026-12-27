@@ -1,3 +1,6 @@
+import { cloudstatusIntent } from "./cloudstatus-intent";
+import { regionalEdgeMapIntent, regionalEdgeSubject } from "./regional-edge-intent";
+
 export const docsCitationDirective =
 	/^\s*(?:please\s+)?cite (?:the )?(?:(?:pinned|published|official|provider|product|F5)\s+)*(?:sources?|docs?|documentation|references?)[.!?]?\s*$/i;
 
@@ -23,12 +26,23 @@ export function apiSchemaQuestionField(text: string): string | undefined {
 
 export function isDocsQuestion(text: string): boolean {
 	const prose = text.replace(/"[^"]*"|“[^”]*”|\x60[^\x60]*\x60/g, " ");
-	if (!question.test(prose) || (live.test(prose) && !documentation.test(prose))) return false;
+	const explicitDocs = documentation.test(prose);
+	if (!question.test(prose)) return false;
+	const status = regionalEdgeSubject(prose) ? cloudstatusIntent(prose, false) : undefined;
+	const explicitLocation = /\b(?:where|locate|location of|list)\b/i.test(prose);
+	if (
+		!explicitDocs &&
+		(live.test(prose) ||
+			regionalEdgeMapIntent(prose) ||
+			status?.operation === "components" ||
+			(status?.operation === "locations" && explicitLocation))
+	)
+		return false;
 	if (/\b(?:the|this|a|local)\s+(?:file|checkout|workspace)\b|\b[\w-]+\.(?:md|txt|ts)\b/i.test(prose)) return false;
-	if (/\b(?:support cases?|support tickets?|inventory)\b/i.test(prose) && !documentation.test(prose)) return false;
+	if (/\b(?:support cases?|support tickets?|inventory)\b/i.test(prose) && !explicitDocs) return false;
 	return (
 		subject.test(prose) &&
-		(documentation.test(prose) ||
+		(explicitDocs ||
 			/^(?:\s*(?:also\s+)?(?:explain|how|what|which|where|when|why|does|is|are|tell me|compare)\b)/i.test(prose))
 	);
 }

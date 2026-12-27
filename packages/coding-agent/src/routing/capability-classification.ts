@@ -7,6 +7,7 @@ import {
 	isDocsFollowup,
 	isDocsQuestion,
 } from "./docs-intent";
+import { MAP_TOOL_NAME, mapExcluded, regionalEdgeMapIntent } from "./regional-edge-intent";
 
 export type CapabilityReference = { kind: "tool" | "command" | "skill" | "integration"; name: string };
 
@@ -228,6 +229,7 @@ function excluded(clause: CapabilityClause, candidate: CapabilityCandidate): boo
 	const name = terms(candidate.plugin?.name ?? candidateIdentity(candidate) ?? "");
 	if (!catalogQualifier(clause.positive, candidate)) return true;
 	if (candidate.nativeTool === CLOUDSTATUS_TOOL_NAME && !cloudstatusIntent(clause.text)) return true;
+	if (candidate.nativeTool === MAP_TOOL_NAME && mapExcluded(clause.text)) return true;
 	const excludedSubject = clause.constraints.some(({ text }) => {
 		const subject = text
 			.replace(
@@ -252,7 +254,22 @@ function excluded(clause: CapabilityClause, candidate: CapabilityCandidate): boo
 	);
 }
 
+const fileOperand = /(?:^|[\s`"'])((?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)+)(?=$|[\s`"'?.,])/gu;
+const directFileRead = /^\s*(?:(?:please|also)\s+)*read\s+/i;
+
+function singleFileOperand(text: string): RegExpMatchArray | undefined {
+	if (text.includes("://") || /\b(?:or|either)\b/i.test(text)) return;
+	const operands = [...text.matchAll(fileOperand)];
+	const [operand] = operands;
+	if (operands.length !== 1 || operand?.[1]?.split("/").includes("..")) return;
+	return operand;
+}
+
 function anchorScore(text: string, candidate: CapabilityCandidate): number {
+	if (candidate.nativeTool === "read") {
+		const action = directFileRead.exec(text);
+		if (action && singleFileOperand(text.slice(action[0].length))?.index === 0) return 80;
+	}
 	const query = terms(text);
 	const id = candidate.plugin && `${candidate.plugin.name}@${candidate.plugin.marketplace}`;
 	if (id && containsPhrase(query, terms(id))) return 100;
@@ -404,6 +421,7 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 				(tool !== "xcsh_docs" &&
 					operationalText(positive) &&
 					((tool === CLOUDSTATUS_TOOL_NAME && cloudstatusIntent(positive)) ||
+						(tool === MAP_TOOL_NAME && regionalEdgeMapIntent(positive)) ||
 						directive.test(positive) ||
 						indirect.test(positive) ||
 						collectionQuestion.test(positive) ||
@@ -431,7 +449,6 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 	return { reason: "accepted", operations: [...operations.values()].sort((a, b) => a.clause.start - b.clause.start) };
 }
 
-const fileOperand = /(?:^|[\s`"'])((?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)+)(?=$|[\s`"'?.,])/gu;
 const numberOperand = String.raw`(-?\d+(?:\.\d+)?)`;
 const difference = new RegExp(String.raw`\bdifference between ${numberOperand} and ${numberOperand}\b`, "i");
 const arithmetic = new RegExp(
@@ -461,11 +478,8 @@ export function prepareCapabilityNativeCall(
 		return { name: "xcsh_docs", arguments: { query: text } };
 	}
 	if (candidate.nativeTool === "read") {
-		if (text.includes("://") || /\b(?:or|either)\b/i.test(text)) return;
-		const operands = [...text.matchAll(fileOperand)].map(match => match[1]!);
-		if (operands.length !== 1) return;
-		const path = operands[0]!;
-		if (path.split("/").includes("..")) return;
+		const path = singleFileOperand(text)?.[1];
+		if (!path) return;
 		return { name: "read", arguments: { path, ...(/\bfirst line\b/i.test(text) && { limit: 1 }) } };
 	}
 	if (candidate.nativeTool !== "calc" || /\b(?:or|either)\b/i.test(text)) return;

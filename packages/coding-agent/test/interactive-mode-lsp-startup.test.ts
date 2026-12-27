@@ -255,12 +255,25 @@ describe("InteractiveMode welcome banner status checks", () => {
 		await Bun.sleep(0);
 		mode.editorContainer.children[0].handleInput?.("\x1b");
 		expect(mode.editor.focused).toBe(true);
-		expect(render()).toContain("/cloud-status is available");
+		expect(render()).toContain("/map and /cloud-status are available");
 
 		for (const chunk of chunks) mode.editor.handleInput(chunk);
 		expect(mode.editor.getText()).toBe("/cloud-status invalid");
 		mode.editor.handleInput("\r");
 		expect(await usage.promise).toContain("Use /cloud-status");
+	});
+
+	it("dispatches the Map slash command before model setup", async () => {
+		familyState(undefined, "No qualified model family is connected.", "/login");
+		const opened = Promise.withResolvers<unknown>();
+		vi.spyOn(mode, "openRegionalEdgeMap").mockImplementation(request => opened.resolve(request));
+		await mode.init();
+		mode.getUserInput();
+		await Bun.sleep(0);
+		mode.editorContainer.children[0].handleInput?.("\x1b");
+		for (const char of "/map regional-edges Montréal") mode.editor.handleInput(char);
+		mode.editor.handleInput("\r");
+		expect(await opened.promise).toEqual({ query: "Montréal" });
 	});
 
 	it("opens login automatically in quiet mode and lets Ctrl+D exit with a restored draft", async () => {

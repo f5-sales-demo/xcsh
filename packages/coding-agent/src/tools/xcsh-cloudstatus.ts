@@ -1,21 +1,16 @@
 import type { AgentTool, AgentToolResult, AgentToolUpdateCallback } from "@f5-sales-demo/pi-agent-core";
 import { type Static, Type } from "@sinclair/typebox";
-import {
-	CLOUDSTATUS_TOOL_NAME,
-	cloudstatusMapRequested,
-	cloudstatusPathRequested,
-} from "../routing/cloudstatus-intent";
+import { CLOUDSTATUS_TOOL_NAME, cloudstatusPathRequested } from "../routing/cloudstatus-intent";
 import {
 	cloudstatusSummary,
 	collectCloudstatus,
 	type StatusOperation,
 	statusOperations,
 } from "../services/cloudstatus/briefing";
-import { collectNetwork, type NetworkOperation, networkOperations } from "../services/cloudstatus/network";
-import { StatuspageClient, statuspageForRequest } from "../services/cloudstatus/statuspage";
 import { captureXcshToolExecution } from "../services/context-execution";
+import { collectNetwork, type NetworkOperation, networkOperations } from "../services/network-evidence/collector";
+import { StatuspageClient, statuspageForRequest } from "../services/statuspage/statuspage";
 import type { ToolSession } from "./index";
-import { RenderMapTool } from "./render-map";
 
 const schema = Type.Object(
 	{
@@ -36,7 +31,7 @@ export class XcshCloudstatusTool implements AgentTool<typeof schema, unknown> {
 	readonly parameters = schema;
 	readonly description =
 		"Read F5 public service status, current incidents, maintenance, component health or explicit notice history. " +
-		"Use locations for Regional Edge facts and map only for an explicitly requested visual. Inspect performs DNS and RDAP " +
+		"Use locations for Regional Edge facts. Use xcsh_map for requested maps. Inspect performs DNS and RDAP " +
 		"with routing evidence, route reads BGP and RPKI, peering accepts an ASN, and path requires an explicit active diagnostic request. " +
 		"Use provider=configured only for the locally configured alternative Statuspage.";
 	readonly strict = false;
@@ -44,7 +39,7 @@ export class XcshCloudstatusTool implements AgentTool<typeof schema, unknown> {
 	constructor(private readonly session: ToolSession) {}
 
 	async execute(
-		id: string,
+		_id: string,
 		{ operation, query = "", provider }: Static<typeof schema>,
 		signal?: AbortSignal,
 		onUpdate?: AgentToolUpdateCallback<unknown>,
@@ -65,19 +60,12 @@ export class XcshCloudstatusTool implements AgentTool<typeof schema, unknown> {
 			});
 			return result(cloudstatusSummary(report), report);
 		}
+		if (String(operation) === "map") throw new Error("Use xcsh_map with operation regional_edges.");
 		if (!(networkOperations as readonly string[]).includes(operation))
 			throw new Error("Unsupported Cloudstatus operation.");
 		if (operation === "path" && question && !cloudstatusPathRequested(question))
 			return result("Path diagnostics require an explicit request for an active network probe.");
-		const selected = operation === "map" && question && !cloudstatusMapRequested(question) ? "locations" : operation;
-		const evidence = await collectNetwork(selected as NetworkOperation, query, signal);
-		const summary = JSON.stringify(evidence.report);
-		if (selected !== "map" || !evidence.locations?.length) return result(summary, evidence.report);
-		const map = await new RenderMapTool(this.session).execute(
-			id,
-			{ title: "F5 Regional Edges", locations: evidence.locations },
-			signal,
-		);
-		return { ...map, content: [...map.content, { type: "text", text: summary }] };
+		const evidence = await collectNetwork(operation as NetworkOperation, query, signal);
+		return result(JSON.stringify(evidence), evidence);
 	}
 }

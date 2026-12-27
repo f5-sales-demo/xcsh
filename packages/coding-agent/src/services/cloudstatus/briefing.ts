@@ -1,6 +1,6 @@
 import type { Settings } from "../../config/settings";
 import { type ContextExecutionSnapshot, isUnchangedConsoleExecution } from "../context-execution";
-import { joinRegionalEdges, type RegionalEdgeEnrichment, readRegionalEdges } from "./regional-edges";
+import { joinRegionalEdges, type RegionalEdgeEnrichment, readRegionalEdges } from "../regional-edges";
 import {
 	findComponents,
 	findNotices,
@@ -9,7 +9,7 @@ import {
 	type StatusBriefing,
 	type StatusNotice,
 	type StatuspageClient,
-} from "./statuspage";
+} from "../statuspage/statuspage";
 
 export const statusOperations = [
 	"briefing",
