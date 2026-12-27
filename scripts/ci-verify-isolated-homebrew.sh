@@ -14,20 +14,13 @@ x64)
 esac
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-system_brew=/opt/homebrew
-test "$("$system_brew/bin/brew" --repository)" = "$system_brew"
-brew_commit=$(git -c safe.directory="$system_brew" -C "$system_brew" rev-parse 'HEAD^{commit}')
-
+# Homebrew runs cask postflight commands as children of its portable Ruby.
+# A prefix on the runner's USB storage gives those children a removable-volume
+# access check attributed to that disposable Ruby path. Keep this test on the
+# internal volume and hand the encrypted receipts back to the runner separately.
 umask 077
-temp_parent=$(cd "$RUNNER_TEMP" && pwd -P)
-if [[ "$temp_parent" != /Volumes/* ]]; then
-  temp_parent=/private/var/tmp
-fi
-scratch=$(mktemp -d "$temp_parent/xcsh-homebrew.XXXXXXXX")
-root="$scratch"
-brew_volume=
-brew_sandbox_temp=
-private_evidence=
+scratch=$(mktemp -d /private/var/tmp/xcsh-homebrew.XXXXXXXX)
+private_evidence="$scratch/home/xcsh-installed-agent-evidence"
 
 preserve_evidence() {
   bash "$script_dir/ci-package-installed-agent-evidence.sh" \
@@ -50,58 +43,44 @@ cleanup() {
   if [[ -d "$private_evidence" ]] && ! preserve_evidence; then
     status=1
   fi
-  local mounts
-  mounts=$(/sbin/mount)
-  if [[ -n "$brew_volume" && "$mounts" == *" on $brew_volume ("* ]]; then
-    /usr/sbin/diskutil eject "$brew_volume" >/dev/null || status=1
-    mounts=$(/sbin/mount)
+  if [[ "$(/sbin/mount)" == *" on $scratch/"* ]]; then
+    printf '::error::A disk image is still mounted beneath %s\n' "$scratch" >&2
+    status=1
+  elif ! /bin/rm -rf -- "$scratch" || [[ -e "$scratch" ]]; then
+    printf '::error::Could not remove temporary Homebrew directory %s\n' "$scratch" >&2
+    status=1
   fi
-  local directory
-  for directory in "$scratch" "$brew_sandbox_temp"; do
-    [[ -n "$directory" ]] || continue
-    if [[ "$mounts" == *" on $directory/"* ]]; then
-      printf '::error::A disk image is still mounted beneath %s\n' "$directory" >&2
-      status=1
-    elif ! /bin/rm -rf -- "$directory" || [[ -e "$directory" ]]; then
-      printf '::error::Could not remove temporary Homebrew directory %s\n' "$directory" >&2
-      status=1
-    fi
-  done
   exit "$status"
 }
 trap cleanup EXIT
 
-if [[ "$scratch" == /Volumes/* ]]; then
-  # Homebrew's sandbox needs a readable prefix. The sparse image keeps it on
-  # the SSD. Homebrew mounts its DMGs from a separate internal temporary path.
-  brew_volume="$scratch/volume"
-  mkdir "$brew_volume"
-  /usr/bin/hdiutil create -quiet -size 8g -type SPARSE -fs APFS -volname xcsh-homebrew "$scratch/brew"
-  /usr/bin/hdiutil attach -quiet -nobrowse -mountpoint "$brew_volume" "$scratch/brew.sparseimage"
-  root="$brew_volume"
-  brew_sandbox_temp=$(mktemp -d /private/tmp/xcsh-homebrew-sandbox.XXXXXXXX)
-  export HOMEBREW_TEMP="$brew_sandbox_temp"
-fi
+export HOME="$scratch/home" TMPDIR="$scratch/tmp" HOMEBREW_CACHE="$scratch/cache"
+export HOMEBREW_TEMP="$scratch/brew-tmp" SQLITE_TMPDIR="$TMPDIR"
+export XCSH_UAT_SEPARATE_POSTFLIGHT=1
+printf 'Isolated Homebrew directory: %s\n' "$scratch"
+mkdir -p "$HOME" "$TMPDIR" "$HOMEBREW_TEMP"
+cd "$scratch"
 
-export HOME="$root/home" TMPDIR="$scratch/tmp" HOMEBREW_CACHE="$root/cache"
-private_evidence="$HOME/xcsh-installed-agent-evidence"
-mkdir -p "$HOME" "$TMPDIR"
-git init --quiet "$root/brew"
-git -C "$root/brew" fetch --quiet --depth 1 https://github.com/Homebrew/brew.git "$brew_commit"
-git -C "$root/brew" checkout --quiet --detach FETCH_HEAD
-test "$(git -C "$root/brew" rev-parse HEAD)" = "$brew_commit"
-export PATH="$root/brew/bin:$PATH" HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1
+system_brew=/opt/homebrew
+test "$("$system_brew/bin/brew" --repository)" = "$system_brew"
+brew_commit=$(git -c safe.directory="$system_brew" -C "$system_brew" rev-parse 'HEAD^{commit}')
+
+git init --quiet "$scratch/brew"
+git -C "$scratch/brew" fetch --quiet --depth 1 https://github.com/Homebrew/brew.git "$brew_commit"
+git -C "$scratch/brew" checkout --quiet --detach FETCH_HEAD
+test "$(git -C "$scratch/brew" rev-parse HEAD)" = "$brew_commit"
+export PATH="$scratch/brew/bin:$PATH" HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1
 if [[ "$RELEASE_ARCH" == x64 ]]; then
   # Run Homebrew under Rosetta and keep the package verifier and Apple tools native.
-  export XCSH_UAT_BREW="$root/brew/bin/brew"
-  mkdir "$root/shims"
-  cat >"$root/shims/brew" <<'SHIM'
+  export XCSH_UAT_BREW="$scratch/brew/bin/brew"
+  mkdir "$scratch/shims"
+  cat >"$scratch/shims/brew" <<'SHIM'
 #!/bin/bash
 exec /usr/bin/arch -x86_64 "$XCSH_UAT_BREW" "$@"
 SHIM
-  chmod 700 "$root/shims/brew"
-  export PATH="$root/shims:$PATH"
+  chmod 700 "$scratch/shims/brew"
+  export PATH="$scratch/shims:$PATH"
   brew config | grep -Fx 'Rosetta 2: true'
 fi
-test "$(brew --prefix)" = "$root/brew"
+test "$(brew --prefix)" = "$scratch/brew"
 bash "$script_dir/ci-verify-homebrew-cask.sh"
