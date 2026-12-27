@@ -249,7 +249,8 @@ describe("system Handlebars prompt templates", () => {
 		expect(template).toContain("Use `xcsh_docs` for documentation questions.");
 		expect(template).toContain("Honor an explicit source.");
 		expect(template).toContain("Support case records, live Inventory, local files, and API specifications");
-		expect(template).toContain("Ground the answer in the returned passages and citations.");
+		expect(template).toContain("Ground the answer in the returned passages.");
+		expect(template).toContain("Include the verified citation in the final answer.");
 		expect(template).toContain("f5-sales-demo/xcsh-action");
 		expect(template).not.toContain("rule://llms-search");
 		expect(template).toContain("Render documentation images only when the user explicitly asks");

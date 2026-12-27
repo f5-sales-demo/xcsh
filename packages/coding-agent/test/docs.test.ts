@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseInternalUrl } from "../src/internal-urls/parse";
+import { EMBEDDED_TERRAFORM_DOCUMENTATION } from "../src/internal-urls/terraform-documentation-assets.generated";
 import { InternalDocsProtocolHandler } from "../src/internal-urls/xcsh-protocol";
 import {
 	analyzeCapabilityRequest,
@@ -154,19 +155,55 @@ describe("bundled documentation evidence", () => {
 		expect(result.passages.some(passage => passage.citation.includes("/client-side-defense/"))).toBe(true);
 	});
 
-	test("Terraform reads the selected field before citing", async () => {
+	test("Terraform verifies a selected leaf before citing", async () => {
+		const subject = "Which field sets the server port in the xcsh_origin_pool resource in Terraform?";
+		const leaf = "xcsh://docs/terraform/documentation/resources/origin_pool/properties/index.md#schema-port";
+		const citation = "https://f5-sales-demo.github.io/terraform-provider-xcsh/resources/origin_pool/properties/";
+		const reads: string[] = [];
 		const result = await retrieveDocs(
+			{ query: `${subject} Cite the pinned documentation.`, source: "terraform" },
 			{
-				query: "Which field sets the server port in the xcsh_origin_pool resource in Terraform? Cite the pinned documentation.",
-				source: "terraform",
+				fetchEnabled: false,
+				async resolve(url) {
+					reads.push(url);
+					const request = new URL(url);
+					const content =
+						url === leaf ? `Cite: ${citation}\n### port\nServer port.` : `Selected leaf;\nRead: ${leaf}`;
+					if (url !== leaf) {
+						expect(request.pathname).toBe("/terraform/");
+						expect(request.searchParams.get("search")).toBe(subject);
+					}
+					return { url, content, contentType: "text/markdown" };
+				},
 			},
-			options,
 		);
+		expect(reads).toHaveLength(2);
+		expect(reads[1]).toBe(leaf);
 		expect(result.status).toBe("pinned");
-		expect(result.passages[0]?.citation).toStartWith("https://f5-sales-demo.github.io/terraform-provider-xcsh/");
-		expect(result.passages[0]?.readUri).toMatch(/schema-port/);
-		expect(result.passages[0]?.text).toMatch(/\bport\b/);
-	}, 30_000);
+		expect(result.passages[0]).toMatchObject({
+			citation,
+			readUri: leaf,
+			text: expect.stringContaining("Server port."),
+		});
+	});
+
+	test.skipIf(!EMBEDDED_TERRAFORM_DOCUMENTATION)(
+		"embedded Terraform search selects the port field",
+		async () => {
+			const result = await retrieveDocs(
+				{
+					query: "Which field sets the server port in the xcsh_origin_pool resource in Terraform? Cite the pinned documentation.",
+					source: "terraform",
+				},
+				options,
+			);
+			expect(result.status).toBe("pinned");
+			expect(result.passages[0]?.citation).toStartWith("https://f5-sales-demo.github.io/terraform-provider-xcsh/");
+			expect(result.passages[0]?.readUri).toMatch(/schema-port/);
+			expect(result.passages[0]?.text).toMatch(/\bport\b/);
+		},
+		30_000,
+	);
 
 	test("explicit source overrides inferred source and release reads honor disabled fetch", async () => {
 		const wrongSource = await retrieveDocs({ query: "Canada topology", source: "f5" }, options);

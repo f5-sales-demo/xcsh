@@ -5,6 +5,13 @@ test("installed corpus measurement restricts reads to offline corpus routes", ()
 	expect(() => validateCorpusMeasurementRequests(["https://example.com/"])).toThrow();
 	expect(() => validateCorpusMeasurementRequests(["xcsh://registry/provider/f5-sales-demo/xcsh"])).toThrow();
 	expect(() => validateCorpusMeasurementRequests([])).toThrow();
+	expect(() => validateCorpusMeasurementRequests(["xcsh://api-catalog/namespace-inventory"])).toThrow();
+	expect(() =>
+		validateCorpusMeasurementRequests(["xcsh://docs/terraform/release/v1.2.3/documentation/index.md"]),
+	).toThrow();
+	expect(validateCorpusMeasurementRequests(["xcsh://documentation/", "xcsh://terraform-documentation/"])).toHaveLength(
+		2,
+	);
 	expect(
 		validateCorpusMeasurementRequests([
 			"xcsh://docs/f5/",

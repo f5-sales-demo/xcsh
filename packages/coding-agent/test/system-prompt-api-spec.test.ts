@@ -77,11 +77,17 @@ describe("system prompt API spec integration", () => {
 	});
 
 	it("routes API metadata through deterministic internal discovery before public docs", async () => {
-		const rendered = await buildSystemPrompt({ tools: new Map() });
+		const rendered = await buildSystemPrompt({
+			tools: new Map([["xcsh_docs", { label: "Documentation", description: "Retrieve cited documentation" }]]),
+			loadingMode: "progressive",
+		});
+		const api = "Use deterministic internal discovery first for API metadata";
+		const docs = "Use `xcsh_docs` for documentation questions.";
 		expect(rendered).toContain("api-catalog-preflight");
-		expect(rendered).toContain("Use deterministic internal discovery first for API metadata");
-		expect(rendered).toContain("Limit public `llms.txt` and web search to conceptual or operational gaps");
-		expect(rendered).toContain("`xcsh://docs/f5/` first for concepts");
+		expect(rendered).toContain(api);
+		expect(rendered).toContain(docs);
+		expect(rendered.indexOf(api)).toBeLessThan(rendered.indexOf(docs));
+		expect(rendered).toContain("Use f5 for general F5 product or support documentation");
 	});
 
 	it("scopes on-demand API spec reading to schema-first generation", async () => {

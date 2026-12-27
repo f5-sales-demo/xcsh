@@ -6,7 +6,7 @@ import { BUILD_INFO } from "./internal-urls/build-info.generated";
 import { EMBEDDED_DOCUMENTATION_ASSETS } from "./internal-urls/documentation-assets.generated";
 import { createEmbeddedDocumentationRepository } from "./internal-urls/documentation-repository";
 import { createDocumentationResolver } from "./internal-urls/documentation-resolve";
-import type { InternalUrl } from "./internal-urls/types";
+import { isOfflineMeasurementDocsUrl, parseMeasurementDocsUrl } from "./internal-urls/measurement-docs";
 
 function hash(text: string | Uint8Array): string {
 	return createHash("sha256").update(text).digest("hex");
@@ -15,8 +15,7 @@ export function validateDocumentationMeasurementRequests(input: unknown): string
 	if (!Array.isArray(input) || input.length < 1 || input.length > 10000 || input.some(uri => typeof uri !== "string"))
 		throw new Error("Measurement requires one to 10000 request URIs");
 	for (const uri of input) {
-		const u = new URL(uri);
-		if (u.protocol !== "xcsh:" || u.host !== "documentation" || u.username || u.password)
+		if (!isOfflineMeasurementDocsUrl(parseMeasurementDocsUrl(uri), "f5"))
 			throw new Error("Measurement requires general documentation URIs");
 	}
 	return input;
@@ -62,7 +61,7 @@ export async function runDocumentationMeasurement(requestFile: string): Promise<
 	const materializationMs = performance.now() - start;
 	const resolver = createDocumentationResolver(repository);
 	const results = await measureDocumentationRequests(JSON.parse(bytes.toString()), async uri => {
-		const resource = await resolver.resolve(Object.assign(new URL(uri), { rawHost: "documentation" }) as InternalUrl);
+		const resource = await resolver.resolve(parseMeasurementDocsUrl(uri));
 		if (typeof resource.content !== "string") throw new Error("Measurement requires text resources");
 		return { content: resource.content };
 	});
