@@ -65,6 +65,18 @@ describe("shared capability classification", () => {
 		}
 	});
 
+	test("keeps explicit bundled reference reads out of marketplace capability routing", () => {
+		for (const request of [
+			"Use the read tool on xcsh://terraform-workflow. Report how to check an exact schema field.",
+			"Use the read tool on xcsh://api-tool-reference, then say what API resource a SecureMesh Site v2 creation targets.",
+			"Please use `read` to open 'xcsh://api-tool-reference' and summarize the API guidance.",
+			"Read xcsh://terraform-workflow and summarize it.",
+		]) {
+			expect(analyzeCapabilityRequest(request, true)).toEqual({ reason: "explicit-command", clauses: [] });
+		}
+		expect(analyzeCapabilityRequest("Read xcsh://api-spec/sample").reason).toBe("admitted");
+	});
+
 	test("separates Terraform from an Azure operation", () => {
 		const terraform = plugin("terraform", ["terraform"]);
 		const azure = plugin("azure", ["azure"]);

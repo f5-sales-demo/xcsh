@@ -40,6 +40,8 @@ const candidateLimit = 10;
 const clauseLimit = 10;
 const explicitCommand =
 	/^\s*(?:[/!]|(?:(?:please\s+)?(?:call|invoke|use|run)\s+(?:the\s+)?`?[a-z][a-z0-9]*(?:_[a-z0-9]+)+`?\b))/i;
+const explicitBundledReferenceRead =
+	/^\s*(?:please\s+)?(?:(?:call|invoke|use|run)\s+(?:the\s+)?\x60?read\x60?(?:\s+tool)?(?:\s+(?:on|(?:to\s+)?(?:open|read)))?|open|read)\s+[\x60"']?xcsh:\/\/(?:api-tool-reference|terraform-workflow)(?=[.,;!?]?(?:[\s\x60"'<>]|$))/i;
 const directive =
 	/\b(?:activate|add|assess|audit|build|calculate|cancel|change|check|classify|compare|compute|configure|confirm|convert|count|create|delegate|describe|display|draft|edit|extract|fetch|find|flag|gather|get|give|grab|halt|hand off|inspect|launch|list|look (?:at|over|up)|map|open|pause|plan|plot|poll|prepare|preview|pull up|read|render|restore|review|revise|run|save|scan|scrape|seal|search|send|show|sort|spin up|start|stop|summarize|surface|syntax-check|take a look|tell me (?:whether|if|which|what)|test|update|validate|verify|wait|walk through|write)\b/i;
 const requestLead = /^\s*(?:please\s+)?(?:i|we) (?:need|want|would like)\b/i;
@@ -146,7 +148,8 @@ function operationalText(text: string): boolean {
 
 export function analyzeCapabilityRequest(question: string, docsContext = false): CapabilityRequest {
 	if (question.length > questionLimit) return { reason: "too-long", clauses: [] };
-	if (explicitCommand.test(question)) return { reason: "explicit-command", clauses: [] };
+	if (explicitCommand.test(question) || explicitBundledReferenceRead.test(question))
+		return { reason: "explicit-command", clauses: [] };
 	const clauses: CapabilityClause[] = [];
 	let offset = 0;
 	const boundaries = [...question.matchAll(separators), { index: question.length, 0: "" }];
