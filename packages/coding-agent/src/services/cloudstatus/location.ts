@@ -6,7 +6,9 @@ import {
 } from "../context-execution";
 import { collectNetwork } from "../network-evidence/collector";
 import { joinRegionalEdgeComponents, readRegionalEdges } from "../regional-edges";
-import { object, text } from "../statuspage/statuspage";
+import { F5_STATUSPAGE, object, text } from "../statuspage/statuspage";
+
+const inventorySource = "F5 Distributed Cloud Regional Edge inventory API (active context)";
 
 interface AuthenticatedInventoryLocation {
 	component_id: string;
@@ -88,7 +90,7 @@ export async function collectCloudstatusLocations(
 		return coordinates.length
 			? {
 					authenticated_inventory: {
-						source: "F5 Distributed Cloud Regional Edge inventory API (active context)",
+						source: inventorySource,
 						sites: coordinates,
 					},
 					...publicReport,
@@ -97,4 +99,69 @@ export async function collectCloudstatusLocations(
 	} finally {
 		inventoryController.abort();
 	}
+}
+
+// The installed client presents authenticated coordinates directly for prepared location requests.
+export function cloudstatusLocationAnswer(value: unknown): string | undefined {
+	const report = object(value);
+	const inventory = object(report.authenticated_inventory);
+	const sites = Array.isArray(inventory.sites) ? inventory.sites.map(object) : [];
+	if (!sites.length || inventory.source !== inventorySource) return undefined;
+
+	const coordinates = sites.flatMap(site => {
+		const { latitude, longitude } = site;
+		const name = text(site.name);
+		const code = text(site.site_code);
+		if (!name || !code || typeof latitude !== "number" || typeof longitude !== "number") return [];
+		return [`| ${literal(name)} | ${literal(code)} | ${latitude} | ${longitude} |`];
+	});
+	if (!coordinates.length) return undefined;
+
+	const facts = object(report.facts);
+	const records = Array.isArray(facts.location_records) ? facts.location_records.map(object) : [];
+	const components = records.length
+		? records.map(record => object(record.component))
+		: Array.isArray(facts.edge_components)
+			? facts.edge_components.map(object)
+			: [];
+	const published = components.flatMap(component => {
+		const name = text(component.name);
+		const status = text(component.status);
+		return name ? [status ? `${literal(name)} (${literal(status)})` : literal(name)] : [];
+	});
+	const facilities = new Map<string, string>();
+	const candidates = [...records, facts].flatMap(record =>
+		Array.isArray(record.direct_metro_facilities) ? record.direct_metro_facilities.map(object) : [],
+	);
+	for (const facility of candidates) {
+		const id = String(facility.id ?? "");
+		const name = text(facility.name);
+		if (/^\d+$/.test(id) && name) facilities.set(id, `[${literal(name)}](https://www.peeringdb.com/fac/${id})`);
+	}
+
+	return [
+		`**${inventorySource}**`,
+		"",
+		"| Public PoP | API site code | Latitude | Longitude |",
+		"| --- | --- | ---: | ---: |",
+		...coordinates,
+		"",
+		"**Public evidence**",
+		"",
+		`F5 lists these PoPs. [F5 public status feed](${F5_STATUSPAGE}/api/v2/components.json)`,
+		"",
+		...published.map(component => `- ${component}`),
+		...(facilities.size
+			? [
+					"",
+					"PeeringDB records F5 network presence at these facilities.",
+					"",
+					...[...facilities.values()].map(facility => `- ${facility}`),
+				]
+			: []),
+	].join("\n");
+}
+
+function literal(value: string): string {
+	return value.replace(/\p{Cc}/gu, " ").replace(/[\\\x60*_{}[\]<>|]/g, "\\$&");
 }

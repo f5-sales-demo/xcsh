@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import { Settings } from "../src/config/settings";
-import { collectCloudstatusLocations, publicLocationEvidenceOnly } from "../src/services/cloudstatus/location";
+import {
+	cloudstatusLocationAnswer,
+	collectCloudstatusLocations,
+	publicLocationEvidenceOnly,
+} from "../src/services/cloudstatus/location";
 import { captureContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import type { RegionalEdge } from "../src/services/regional-edges";
 
@@ -14,6 +18,7 @@ const publicReport = {
 		location_records: canada.map(component => ({
 			component,
 			coordinate_evidence: { latitude: 40, longitude: -70, precision: "metro" },
+			direct_metro_facilities: [{ id: 9999, name: "Registry sample facility" }],
 		})),
 	},
 };
@@ -53,6 +58,14 @@ test("uses the active API coordinates for matched Canada PoPs and retains distin
 		],
 	});
 	expect(result.facts).toEqual(publicReport.facts);
+	expect(cloudstatusLocationAnswer(result)).toContain("| Toronto, Canada | tr2-tor | 43.12 | -79.34 |");
+	expect(cloudstatusLocationAnswer(result)).toContain("| Montréal, Canada | mtl7-mon | 45.12 | -73.34 |");
+	expect(cloudstatusLocationAnswer(result)).toContain("F5 public status feed");
+	expect(cloudstatusLocationAnswer(result)).toContain(
+		"[Registry sample facility](https://www.peeringdb.com/fac/9999)",
+	);
+	expect(cloudstatusLocationAnswer(publicReport)).toBeUndefined();
+
 	expect(JSON.stringify(result)).not.toContain("tenant.example");
 	expect(JSON.stringify(result)).not.toContain("ONLINE");
 });

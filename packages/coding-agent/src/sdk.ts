@@ -58,6 +58,7 @@ import { isModelFamilyId, type ModelFamilyId } from "./routing/model-families";
 import { supportQuotaClauses } from "./routing/support-quota-clauses";
 import { VERTEX_FAMILY_ID } from "./routing/vertex-family-access";
 import { isRemoteAsk, registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
+import { cloudstatusLocationAnswer } from "./services/cloudstatus/location";
 import {
 	captureNextContextExecution,
 	connectedAccountForExecution,
@@ -2225,6 +2226,10 @@ async function createAgentSessionInternal(
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				}
 				if (!clientPrepared) return;
+				if (result.toolName === "xcsh_cloudstatus") {
+					const location = cloudstatusLocationAnswer(result.details);
+					if (location) return location;
+				}
 				if (
 					result.toolName === "xcsh_cloudstatus" &&
 					result.details &&
