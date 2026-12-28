@@ -48,6 +48,7 @@ import {
 	inventoryBreadcrumbs,
 	inventoryCardRowNamespace,
 	inventoryObjectPath,
+	inventoryResourceType,
 	inventoryTitle,
 	isHealthCheckRoute,
 	isOriginPoolRoute,
@@ -5635,6 +5636,7 @@ export class AgentSession {
 		if (/\b(?:only|filter|where|with|without|except|sort|count)\b/i.test(query.query))
 			return explain("Give the Console destination first, then filter the returned inventory.");
 		if (exact?.kind === "clarify") return explain(exact.message);
+		if (exact?.kind === "query") return this.#readInventoryTurn({ kind: "list", query: exact.query }, signal);
 		let id = exact?.kind === "list" ? exact.routeId : undefined;
 		if (!id) {
 			const execution = captureNextContextExecution(this.settings);
@@ -5805,7 +5807,7 @@ export class AgentSession {
 		const boundScope = inventoryScope(status);
 		const columns = card?.query.columns ?? [];
 		const row = card?.rows[target.row];
-		const name = row?.[columns.indexOf("name")];
+		const name = card?.rowNames?.[target.row] ?? row?.[columns.indexOf("name")];
 		const namespace = card && inventoryCardRowNamespace(card, target.row, route);
 		if (
 			!client ||
@@ -5813,8 +5815,8 @@ export class AgentSession {
 			!status ||
 			!boundScope ||
 			!card ||
-			route?.reader?.kind !== "collection" ||
-			route.reader.path !== target.resourceType ||
+			!route?.reader ||
+			inventoryResourceType(route) !== target.resourceType ||
 			target.context !== boundScope ||
 			target.tenant !== card.tenant ||
 			target.name !== name ||

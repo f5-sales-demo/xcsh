@@ -18,6 +18,7 @@ import {
 	type SurveyIdentity,
 	type SurveyVisit,
 	surveyAttempts,
+	surveyGap,
 } from "../src/services/chrome-console/survey-queue";
 import { visitSurveyResponse } from "../src/services/chrome-console/survey-response";
 import {
@@ -174,8 +175,14 @@ async function run() {
 			...(values.responses ? { responseAudit: true as const } : {}),
 			...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
 		};
-		const survey = await openSurvey(dir, identity, catalog);
+		const survey = await openSurvey(dir, identity, catalog).catch(error => {
+			if (error instanceof Error && /^The survey (?:checkpoint|directory)/.test(error.message))
+				throw new SurveyError(error.message);
+			throw error;
+		});
 		try {
+			if (Object.values(survey.state.results).some(result => result.retryAt && result.retryAt > Date.now()))
+				throw new SurveyError("The saved rate-limit retry window has not ended.");
 			const selectedJob: SurveyVisit | undefined = values.route
 				? survey.state.jobs.find(job => job.template === values.route)
 				: undefined;
@@ -249,9 +256,11 @@ async function run() {
 				const browser = await launchConsoleBrowser({ proxy, signal, onClosed: stop });
 				try {
 					let completed = 0;
+					const attempted = new Set<string>();
 					while (completed < max) {
-						const job = selectedJob || survey.next();
+						const job = selectedJob || survey.next(attempted);
 						if (!job) break;
+						attempted.add(job.scan ? `scan:${job.template}` : job.template);
 						assertCurrent();
 						const retryAt = survey.state.results[job.template]?.retryAt;
 						if (retryAt && retryAt > Date.now())
@@ -263,40 +272,60 @@ async function run() {
 							continue;
 						}
 						const visit = async (phase: "initial" | "replay" | "discovery") => {
-							if (phase === "replay")
-								await browser.page.goto("about:blank", { waitUntil: "domcontentloaded", signal });
+							const progressByRoute = job.scan ? survey.state.scanProgress : survey.state.progress;
+							const savedResult = survey.state.results[job.template];
+							const retryFullCoverage =
+								!job.scan &&
+								savedResult?.coverage?.responses === "gap" &&
+								savedResult.coverage.interactions === "complete";
 							return surveyAttempts(async attempt => {
 								assertCurrent();
+								await browser.page.goto("about:blank", { waitUntil: "domcontentloaded", signal });
 								const receipt = await visitSurveyPage({
 									...target,
 									page: browser.page,
-									origin: proxy.origin,
+									proxy,
 									prefix,
 									template: job.template,
 									catalog,
-									expected: catalog.labels(job.template, mode),
+									mode,
 									signal,
 									discover: phase !== "replay",
+									...(phase !== "replay"
+										? {
+												progress: retryFullCoverage ? undefined : progressByRoute[job.template],
+												onProgress: (progress, found) => survey.saveProgress(job, progress, found),
+											}
+										: {}),
 								});
 								assertCurrent();
-								await survey.trace({ mode, template: job.template, phase, attempt, ...receipt });
+								const { progress: _progress, ...trace } = receipt;
+								await survey.trace({ mode, template: job.template, phase, attempt, ...trace });
 								return receipt;
 							}, signal);
 						};
 						const first = await visit(job.scan ? "discovery" : "initial");
-						const baselineStatus = catalog.routes.get(job.template)?.evidence?.[mode]?.status;
-						if (
+						first.result.coverage = first.coverage;
+						const discoveries = [...first.discovered];
+						const needsReplay =
 							!job.scan &&
-							baselineStatus !== first.result.outcome &&
-							["page-rendered", "subject-verified", "redirect"].includes(first.result.outcome)
-						) {
+							["page-rendered", "subject-verified", "subject-unconfirmed", "redirect", "unavailable"].includes(
+								first.result.outcome,
+							);
+						if (needsReplay) {
 							const replay = await visit("replay");
-							first.result.replay =
-								replay.result.outcome === "redirect" && first.result.landing !== replay.result.landing
-									? "inconclusive"
-									: replay.result.outcome;
+							first.result.replay = replay.result.outcome;
+							first.result.replayLanding = replay.result.landing;
+							first.result.replayCoverage = replay.coverage;
+							if (
+								first.result.outcome !== replay.result.outcome ||
+								first.result.landing !== replay.result.landing
+							)
+								first.result.replayConflict = true;
+							if (replay.result.retryAt) first.result.retryAt = replay.result.retryAt;
+							discoveries.push(...replay.discovered);
 						}
-						await survey.record(job.template, first.result, first.discovered, job.scan);
+						await survey.record(job.template, first.result, discoveries, job.scan);
 						completed++;
 						if (!job.scan && job.template === HOME && first.result.outcome !== "page-rendered") {
 							console.log(
@@ -311,7 +340,7 @@ async function run() {
 								"Console Home could not be verified. Inspect the private trace before continuing.",
 							);
 						}
-						if (first.result.outcome === "rate-limited")
+						if (first.result.outcome === "rate-limited" || first.result.replay === "rate-limited")
 							throw new SurveyError(
 								"The rate-limit retry budget was exhausted. Resume after the service permits reads.",
 							);
@@ -321,7 +350,8 @@ async function run() {
 						JSON.stringify({
 							mode,
 							completed,
-							pending: survey.state.jobs.length - Object.keys(survey.state.results).length,
+							pending: survey.state.jobs.filter(job => surveyGap(survey.state.results[job.template])).length,
+							discoveryPassPending: survey.state.scan?.templates.length ?? 0,
 							discoveryComplete: Boolean(survey.state.discoveryComplete),
 							outcomes: counts(survey.state.results),
 						}),

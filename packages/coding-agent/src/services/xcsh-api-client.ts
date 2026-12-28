@@ -14,6 +14,7 @@ import {
 	TENANT_SUPPORT_ACCESS_PATH,
 	VIRTUAL_SITE_REFERENCES_FORMAT,
 } from "./tenant-overview-paths";
+import { OPENAPI_FILES_PATH } from "./waap-inventory-fields";
 import { WHOAMI_PATH } from "./xcsh-api-paths";
 import { assertDelegatedRequest, type DelegatedTenant, isManagedTenantId } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
@@ -182,6 +183,32 @@ export class XCSHApiClient {
 			options,
 		);
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
+	/** List Swagger metadata or query one qualified name without downloading the file. */
+	async readOpenApiFiles(namespace: string, signal: AbortSignal, exact?: { namespace: string; name: string }) {
+		if (
+			!isNamespaceName(namespace) ||
+			(exact &&
+				((exact.namespace !== namespace && exact.namespace !== "shared") || !isInventoryObjectName(exact.name)))
+		)
+			throw new Error("OpenAPI inventory requires a valid namespace and an exact file name.");
+		const collection = OPENAPI_FILES_PATH.replace("{namespace}", namespace);
+		const query = exact
+			? "?" + new URLSearchParams({ name: exact.namespace + "/" + exact.name, query_type: "EXACT_MATCH" })
+			: "";
+		const response = await this.#jsonOnce(
+			collection + query,
+			"GET",
+			undefined,
+			signal,
+			8 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+		const tenant = this.#delegatedTenant?.routeName;
+		const origin = tenant ? `https://${tenant}.console.ves.volterra.io` : new URL(this.#apiUrl).origin;
+		return { ...response, origin };
 	}
 
 	/** Read one documented Tenant Overview section on the bound route. */

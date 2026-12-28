@@ -26,10 +26,17 @@ import { readInventoryDependencyChain } from "./inventory-resource-dependencies"
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
 import { readOriginPoolChildren } from "./origin-pool-children";
 import { ORIGIN_POOL_COLLECTION_PATH } from "./origin-pool-inventory";
+import { isWaapProfilePath, OPENAPI_FILES_PATH } from "./waap-inventory-fields";
+import { readWaapResourceDocument } from "./waap-resource-read";
 import type { XCSHApiClient } from "./xcsh-api-client";
 
 export function hasInventoryResourceReader(path: string | undefined): boolean {
-	return path === ORIGIN_POOL_COLLECTION_PATH || path === HEALTH_CHECK_COLLECTION_PATH;
+	return (
+		path === ORIGIN_POOL_COLLECTION_PATH ||
+		path === HEALTH_CHECK_COLLECTION_PATH ||
+		path === OPENAPI_FILES_PATH ||
+		isWaapProfilePath(path)
+	);
 }
 
 export async function readInventoryResourceDocument(
@@ -54,6 +61,11 @@ export async function readInventoryResourceDocument(
 		analyze?: AnalyzeInventory;
 	} = {},
 ): Promise<InventoryResourceDocument | undefined> {
+	if (
+		route.reader?.kind === "openapi-files" ||
+		(route.reader?.kind === "collection" && isWaapProfilePath(route.reader.path))
+	)
+		return readWaapResourceDocument(client, route, name, scope, checkCurrent, signal, console);
 	if (route.reader?.kind !== "collection") return;
 	const { path } = route.reader;
 	if (path === ORIGIN_POOL_COLLECTION_PATH)

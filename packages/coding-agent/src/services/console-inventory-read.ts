@@ -18,6 +18,8 @@ import { type InventoryQuery, type InventoryResults, isInventoryObjectName } fro
 import { inventoryConfigurationRequested, inventoryConfigurationSchema } from "./inventory-configuration";
 import { readOriginPoolInventory } from "./origin-pool-inventory-read";
 import { queryTenantQuotas } from "./tenant-quotas";
+import { isWaapProfilePath } from "./waap-inventory-fields";
+import { readOpenApiInventory, readWaapProfileInventory } from "./waap-inventory-read";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { parseIamInventory } from "./xcsh-iam";
 import { iamListPath } from "./xcsh-iam-paths";
@@ -33,6 +35,8 @@ export async function readConsoleInventoryRoute(
 	signal: AbortSignal,
 ): Promise<InventoryResults> {
 	switch (route.reader?.kind) {
+		case "openapi-files":
+			return readOpenApiInventory(client, query, { ...subject, namespace: query.namespace }, signal);
 		case "namespaces": {
 			const inventory = await client.readNamespaceInventory(signal);
 			return projectConsoleRows(
@@ -44,6 +48,8 @@ export async function readConsoleInventoryRoute(
 		}
 		case "collection": {
 			if (isOriginPoolRoute(route)) return readOriginPoolInventory(client, route, query, subject, signal);
+			if (isWaapProfilePath(route.reader.path))
+				return readWaapProfileInventory(client, route, query, { ...subject, namespace: query.namespace }, signal);
 			const healthCheck = isHealthCheckRoute(route);
 			const name = query.filters.exactName;
 			if (healthCheck && isInventoryObjectName(name)) {
@@ -147,6 +153,7 @@ export async function readInventoryAcrossNamespaces(
 	checkCurrent();
 	signal.throwIfAborted();
 	const rowNamespaces: string[] = [];
+	const verifiedFiles = new Map<string, (string | null)[]>();
 	const result: InventoryResults = {
 		rows: [],
 		rowNamespaces,
@@ -175,8 +182,21 @@ export async function readInventoryAcrossNamespaces(
 			const inventory = outcome.value;
 			if (inventory.rowConfigurations) result.rowConfigurations ??= result.rows.map(() => null);
 			for (const [rowIndex, row] of inventory.rows.entries()) {
+				const namespace = inventory.rowNamespaces?.[rowIndex] || names[offset + index]!;
+				const file = inventory.rowNames?.[rowIndex];
+				if (file !== undefined) {
+					result.rowNames ??= [];
+					const key = namespace + "/" + file;
+					const previous = verifiedFiles.get(key);
+					if (previous) {
+						result.incomplete ||= previous.some((cell, id) => cell !== row[id]);
+						continue;
+					}
+					verifiedFiles.set(key, row);
+					result.rowNames.push(file);
+				}
 				result.rows.push(row);
-				rowNamespaces.push(names[offset + index]!);
+				rowNamespaces.push(namespace);
 				result.rowConfigurations?.push(inventory.rowConfigurations?.[rowIndex] ?? null);
 			}
 			result.matched += inventory.matched;
@@ -185,6 +205,7 @@ export async function readInventoryAcrossNamespaces(
 			result.incomplete ||= inventory.incomplete;
 		}
 	}
+	if (result.rowNames) result.matched = result.rows.length;
 	if (failures && failures === names.length) throw firstFailure;
 	if (failures) {
 		result.incomplete = true;
