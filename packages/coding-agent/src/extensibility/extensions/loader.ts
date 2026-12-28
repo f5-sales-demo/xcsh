@@ -140,6 +140,7 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 	readonly host = host;
 	readonly software = software;
 	readonly chromeConsoleHost = chromeConsoleHost;
+	readonly chromeDiagnosticsAvailable = true as const;
 	readonly personProfile: ExtensionAPI["personProfile"];
 	readonly integrations: ExtensionAPI["integrations"];
 	readonly advisories: ExtensionAPI["advisories"];
