@@ -383,7 +383,13 @@ class Pane:
             visible = True
         except RuntimeError:
             visible = False
-        answered = bool(rounds) and desired in rounds[-1].get("answer", "").casefold()
+        response = rounds[-1].get("answer", "").casefold() if rounds else ""
+        # The routing trace joins separate text blocks with newlines.
+        answered = (
+            "".join(response.split()) == desired
+            if label == "startup-marker"
+            else desired in response
+        )
         # Tool preview and input echo can include a marker, so inference cases
         # require it in the terminal assistant round as well.
         journal = "\n".join(
