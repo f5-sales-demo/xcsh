@@ -8,7 +8,7 @@ import type { InteractiveModeContext } from "../src/modes/types";
 import { resolveSupportList } from "../src/routing/support-list-intent";
 import { resolveSupportSummary } from "../src/routing/support-summary-intent";
 import { captureContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
-import type { FetchFn } from "../src/services/xcsh-api-client";
+import { type FetchFn, XCSHApiClient } from "../src/services/xcsh-api-client";
 import { readSupportThread, type SupportReplyText, SupportService } from "../src/services/xcsh-support";
 import { supportThreadLines } from "../src/services/xcsh-support-presentation";
 import { handleSupport, openSupportTranscriptTicket, parseSupportArgs } from "../src/slash-commands/support";
@@ -19,6 +19,7 @@ const base = "https://example-tenant.console.ves.volterra.io";
 const token = "synthetic-sensitive-context-value";
 const collection = "/api/web/namespaces/system/customer_supports";
 const adminCollection = "/api/web/namespaces/system/admin/customer_supports";
+const managedCollection = "/api/web/namespaces/system/managed_client/customer_supports";
 const commentsRoute = "/api/web/namespaces/system/customer_support/example-object/comments";
 const cursor = "2026-01-01T00:00:00.123456Z";
 const caseSpec = { tp_id: "12345", subject: "Synthetic case", status: "STATUS_OPEN" };
@@ -660,6 +661,60 @@ describe("Support tool", () => {
 			response.resolve(Response.json({ items: [] }));
 			await expect(request).rejects.toThrow("XC context changed");
 		}
+	});
+
+	it("lists tenant-wide Support cases through the managed client collection", async () => {
+		const delegated = { routeName: "managed-example", tenantId: "expected-fixture-id" };
+		const prefix = `/managed_tenant/${delegated.routeName}`;
+		const { settings, tool, calls } = fixture(url =>
+			url.pathname === prefix + managedCollection
+				? Response.json({
+						items: [
+							{ ...row, tenant: "unrelated-fixture-id" },
+							{ ...row, tenant: delegated.tenantId },
+						],
+						errors: [],
+					})
+				: new Response(null, { status: 403 }),
+		);
+		setContextExecutionDelegatedTenant(settings, base + prefix, delegated);
+		const result = await tool.execute("list", { action: "list", scope: "admin" });
+		expect(result.details).toMatchObject({
+			tenant: delegated.routeName,
+			scope: "admin",
+			partial: true,
+			cases: [expect.objectContaining({ caseId: "12345" })],
+		});
+		expect(calls.map(url => url.pathname + url.search)).toEqual([prefix + managedCollection + "?report_fields=spec"]);
+	});
+
+	it("reads the exact case and preserves the reply denial within the managed route", async () => {
+		const delegated = { routeName: "managed-example", tenantId: "expected-fixture-id" };
+		const prefix = `/managed_tenant/${delegated.routeName}`;
+		const detailPath = `${prefix}${managedCollection}/12345`;
+		const { settings, fetch, calls } = fixture(url =>
+			url.pathname === detailPath
+				? Response.json({
+						metadata: { name: row.name, namespace: "system" },
+						system_metadata: { tenant: delegated.tenantId },
+						spec: caseSpec,
+					})
+				: new Response(null, { status: url.pathname === prefix + commentsRoute ? 403 : 500 }),
+		);
+		setContextExecutionDelegatedTenant(settings, base + prefix, delegated);
+		const service = new SupportService(settings, captureContextExecution(settings), fetch);
+		const detail = await service.execute({ action: "get", caseId: "12345" });
+		expect(detail.case).toMatchObject({ caseId: "12345", objectName: row.name, tenantId: delegated.tenantId });
+		const thread = await readSupportThread(service, detail.case, new AbortController().signal);
+		expect(thread).toMatchObject({ coverage: "unavailable", problem: expect.stringContaining("HTTP 403") });
+		expect(calls.map(url => url.pathname)).toEqual([detailPath, prefix + commentsRoute]);
+	});
+
+	it("rejects the managed client Support collection on an operating API client", () => {
+		const { fetch, calls } = fixture(() => Response.json({ items: [] }));
+		const client = new XCSHApiClient({ apiUrl: base, apiToken: token, fetch });
+		expect(() => client.readSupport(managedCollection + "?report_fields=spec")).toThrow("Unsupported");
+		expect(calls).toHaveLength(0);
 	});
 
 	it("keeps delegated reads on the managed route and withholds mismatched rows", async () => {

@@ -456,11 +456,13 @@ export class SupportService {
 			this.#assertApiUrl();
 			return this.#draft(query, signal);
 		}
+		const managedClient = this.snapshot.delegatedTenant ? `${basePath}/managed_client` : undefined;
 		if (query.action === "list") {
 			const scope = query.scope ?? "standard";
 			const filter = query.filter ?? "all";
 			const search = this.redact(query.search?.trim());
-			const path = `${basePath}${scope === "admin" ? "/admin" : ""}/customer_supports?report_fields=spec`;
+			const collectionBase = scope === "admin" ? (managedClient ?? `${basePath}/admin`) : basePath;
+			const path = `${collectionBase}/customer_supports?report_fields=spec`;
 			const body = await this.#read(
 				path,
 				scope === "admin" ? "tenant-wide support tickets" : "your support tickets",
@@ -500,7 +502,7 @@ export class SupportService {
 			};
 		}
 		if (query.action === "get") {
-			const path = `${basePath}/customer_supports/${exactId(query.caseId, "provider case ID")}`;
+			const path = `${managedClient ?? basePath}/customer_supports/${exactId(query.caseId, "provider case ID")}`;
 			if (!this.#id(query.caseId)) throw new Error("Provide an exact provider case ID.");
 			const body = await this.#read(path, "support case detail", signal);
 			const spec = apiFields(body.spec);
@@ -607,12 +609,16 @@ export async function readSupportThread(
 				signal,
 				replyText,
 			)
-			.catch(() => {
+			.catch((error: unknown) => {
 				service.assertCurrent(signal);
-				return undefined;
+				return error instanceof SupportAccessDeniedError ? error : undefined;
 			});
-		if (!result)
-			return finish(seen.size ? "partial" : "unavailable", cutoff, "Comments request failed. Retry comments.");
+		if (!result || result instanceof SupportAccessDeniedError)
+			return finish(
+				seen.size ? "partial" : "unavailable",
+				cutoff,
+				result?.message ?? "Comments request failed. Retry comments.",
+			);
 		let rejected = 0;
 		for (const comment of result.comments) {
 			if (supportUtcTimestamp(comment.createdAt) && compareSupportTime(comment.createdAt, cutoff) > 0) rejected++;
