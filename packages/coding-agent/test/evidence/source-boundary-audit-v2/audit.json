@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a63595379fc703cc49286118f34780cce30aceee",
-  "fingerprint": "f61c2bb3d2ed6e8737b078059fc517d35305ff17a9fef6418e33d1629c75cba9",
+  "revision": "24734b77a6713c9396af6c69f6a06c21bda72990",
+  "fingerprint": "8c2bcccf15c08fdb3541b9f5068390ac03fbf19bde03cd5ee9cf5fe90229dd8f",
   "counts": {
-    "total": 304,
-    "components": 136,
-    "integrations": 168
+    "total": 306,
+    "components": 137,
+    "integrations": 169
   },
   "audits": [
     {
@@ -507,6 +507,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction-hooks-example.test.ts",
         "packages/coding-agent/test/compaction-provider-boundary.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
@@ -1267,7 +1268,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "9d35e39885882bb8f8e8ef079f035dfc6047b8f1b7d028812a33442f84ef9f05",
+      "sha256": "78603f37586ead2176a1db4589d87708147f84a8910e6bc1ada23e98a85bc66c",
       "exports": [
         "AppKeybinding",
         "KEYBINDINGS",
@@ -3877,6 +3878,7 @@
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -4915,6 +4917,25 @@
       "classification": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/command-center.ts",
+      "kind": "component",
+      "ownership": "read-only-renderer",
+      "domain": "core",
+      "sha256": "fb677c750dfdbbbd02dba566b500f1595d05777ce4cde93ceb0d9da98b789d8c",
+      "exports": [
+        "CommandCenter"
+      ],
+      "interactionSignals": [
+        "render",
+        "async-progress"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/command-center.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/command-center.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/compaction-summary-message.ts",
       "kind": "component",
       "ownership": "read-only-renderer",
@@ -5078,7 +5099,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "reports",
-      "sha256": "d0a1d2e2bccd225282662a1c336986f69fea7b0e2a576a0efef3ed7a0f0f79c0",
+      "sha256": "c9e18054ff934439d1ef4c5c890b9958ec07809ba6a5300d27444231e17e9377",
       "exports": [
         "CustomEditor"
       ],
@@ -9809,7 +9830,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "defce08e20ad71ce7b3b35224ac8a25a3b923180b2c2edd7cc916f4205f30066",
+      "sha256": "2e626d24a7a33f2ace4f80306a180253692cccc5c682713c196f05d95a1bca14",
       "exports": [
         "InputController"
       ],
@@ -10550,7 +10571,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c16157638b899340510356b5e2bb1f26cb5d6bd0a2fc770749d2954847db99d1",
+      "sha256": "b10288a363e7f89bf392b7405db7b47f72e486b8acd46121c2c0dba3b58e2790",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11418,6 +11439,7 @@
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/command-controller-status-icon.test.ts",
         "packages/coding-agent/test/compaction-hooks.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
@@ -11908,7 +11930,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "287c1af8a966e93157acb6d7331aed5bb2da35569c0cc763c28b26bf610c2280",
+      "sha256": "3fcc6f7b9b11bd9855ed4832342eff9382fd14e5cd57421ddc01adb911c2c4a0",
       "exports": [
         "HotkeysMarkdownBindings",
         "buildHotkeysMarkdown"
@@ -13955,6 +13977,7 @@
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -17935,6 +17958,40 @@
       "classification": "packages/coding-agent/src/tui/utils.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/utils/clipboard.ts",
+      "kind": "integration",
+      "ownership": "runtime-lifecycle",
+      "domain": "core",
+      "sha256": "1a4d1b55600a132086a9ccad63a575a4e8526f82a15a53b228aa7b654bc2bf5f",
+      "exports": [
+        "ClipboardDeliveryResult",
+        "CopyToClipboardResult",
+        "copyToClipboard",
+        "copyToClipboardWithDelivery",
+        "copyToClipboardWithResult",
+        "readImageFromClipboard"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
+        "packages/coding-agent/test/keybindings-display.test.ts",
+        "packages/coding-agent/test/modes/components/login-dialog.test.ts",
+        "packages/coding-agent/test/modes/controllers/command-controller-dump.test.ts",
+        "packages/coding-agent/test/modes/controllers/command-controller-export.test.ts",
+        "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
+        "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
+        "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/slash-commands/login.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
+        "packages/coding-agent/test/utils/clipboard-result.test.ts",
+        "packages/coding-agent/test/utils/clipboard-x11.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/utils/clipboard.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/vim/render.ts",
       "kind": "integration",
       "ownership": "runtime-lifecycle",
@@ -17981,6 +18038,7 @@
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -18318,6 +18376,7 @@
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -21940,6 +21999,7 @@
       "testCandidates": [
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/artifact-reader.test.ts",
+        "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -22373,12 +22433,13 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "0ba3204fa315ec0d7cb860b82d4655c73e567ffdc73bb19c83f6ecde93a365f3",
+      "sha256": "4748eca20b0f98f74c12f3aba75087f3cbdf82f0d60276f42ffa83cab0157b02",
       "exports": [
         "CURSOR_MARKER",
         "Component",
         "Container",
         "Focusable",
+        "InlineLeftSidePane",
         "InlineSidePane",
         "InlineViewport",
         "OverlayAnchor",
