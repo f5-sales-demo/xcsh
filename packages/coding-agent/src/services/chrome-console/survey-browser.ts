@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import type { ConsoleProxy } from "./proxy";
-import { consolePageLink, HOME, withoutDrawerTab } from "./routes";
+import { consolePageLink, HOME, withoutSurveyViewState } from "./routes";
 import {
 	retryAfterMs,
 	type SurveyCatalog,
@@ -63,7 +63,8 @@ const controlSelector =
 	"datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
 const controlLimit = 40;
 const pageLimit = 12;
-type Point = { x: number; y: number };
+type ControlPoint = { x: number; y: number; control: Control };
+type BlockedControl = { blocked: "missing" | "ambiguous" | "changed-action" | "occluded" };
 type ObservedControl = Omit<Control, "href" | "action" | "open" | "panelVisible" | "panel"> & { destination?: string };
 type Branch = { control: Control; key: string }[];
 export type SurveyProgress = {
@@ -79,6 +80,8 @@ type Readiness = {
 	settled: boolean;
 	pendingRequests: string[];
 	observed?: Pick<Structure, "headings" | "breadcrumbs" | "tableHeaders" | "loading">;
+	controlState?: { found: boolean; selected: boolean; panelVisible: boolean; panelDeclared: boolean };
+	blockedControl?: BlockedControl["blocked"];
 };
 type ResponseEvidence = {
 	action: string;
@@ -113,18 +116,33 @@ interface BrowserElement extends BrowserParent {
 
 declare const document: BrowserParent & {
 	title: string;
+	readyState: string;
 	getElementById(id: string): BrowserElement | null;
 	elementFromPoint(x: number, y: number): BrowserElement | null;
 };
 declare const location: { origin: string };
+declare const innerWidth: number;
+declare const innerHeight: number;
 declare function getComputedStyle(element: BrowserElement): { visibility: string };
+
+function controlIdentity(control: Control): string {
+	return JSON.stringify([control.role, control.label, control.hierarchy, control.href]);
+}
+
+function locateControl(controls: Control[], wanted: Control, identity: typeof controlIdentity): Control | undefined {
+	const matches = controls.filter(control => identity(control) === identity(wanted));
+	const exact = matches.filter(control => control.selector === wanted.selector && control.panel === wanted.panel);
+	return exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : undefined;
+}
 
 function inspectDocument(
 	selector: string,
-	subject?: Subject,
-	workspaceLabels?: string[],
-	click?: Control,
-): Structure | false | Point {
+	subject: Subject | undefined,
+	workspaceLabels: string[],
+	click: Control | undefined,
+	identify: typeof controlIdentity,
+	locate: typeof locateControl,
+): Structure | BlockedControl | ControlPoint {
 	const label = (element: BrowserElement) =>
 		(element.getAttribute("aria-label") || element.textContent?.trim() || element.getAttribute("title") || "")
 			.trim()
@@ -158,21 +176,31 @@ function inspectDocument(
 		const open = element.getAttribute("aria-expanded") === "true" || Boolean(details?.matches("[open]"));
 		const next = /^(?:next|next page|go to next page)$/i.test(text);
 		const popup = element.getAttribute("aria-haspopup");
-		const panelVisible = Boolean((linkedPanel && visible(linkedPanel)) || details?.matches("[open]"));
+		const panelVisible = Boolean(
+			(linkedPanel && visible(linkedPanel)) ||
+				details?.matches("[open]") ||
+				(role === "tab" &&
+					element.getAttribute("id") &&
+					Array.from(document.querySelectorAll('[role="tabpanel"][aria-labelledby]')).some(
+						panel =>
+							visible(panel) &&
+							panel.getAttribute("aria-labelledby")?.split(/\s+/).includes(element.getAttribute("id")!),
+					)),
+		);
 		let action: Control["action"];
 		if (next && (pager || element.matches("[rel~=next]") || /paginat/i.test(nav?.getAttribute("aria-label") || ""))) {
 			action = "page";
 		} else if (role === "tab" && element.getAttribute("aria-selected") === "false") {
 			action = "select";
-		} else if (nav && !open && !panelVisible && !panel && (popup === "menu" || popup === "true")) {
-			action = "hover";
 		} else if (
-			(nav || (panel && linkedPanel) || details) &&
+			(nav || popup === "menu" || (panel && linkedPanel) || details) &&
 			!open &&
 			!panelVisible &&
 			(element.getAttribute("aria-expanded") === "false" || details)
 		) {
 			action = "expand";
+		} else if (nav && !open && !panelVisible && !panel && (popup === "menu" || popup === "true")) {
+			action = "hover";
 		}
 		const linked = element.tagName === "A" ? element.href : undefined;
 		const href = linked?.startsWith(`${location.origin}/`) ? linked.slice(location.origin.length) : linked;
@@ -198,22 +226,39 @@ function inspectDocument(
 		return [{ element, control }];
 	});
 	if (click) {
-		const matching = candidates.filter(
-			({ control }) =>
-				control.role === click.role &&
-				control.label === click.label &&
-				control.selector === click.selector &&
-				control.panel === click.panel &&
-				control.href === click.href &&
-				control.action === click.action &&
-				JSON.stringify(control.hierarchy) === JSON.stringify(click.hierarchy),
-		);
-		if (matching.length !== 1) return false;
-		const { element } = matching[0]!;
+		const controls = candidates.map(({ control }) => control);
+		const control = locate(controls, click, identify);
+		if (!control)
+			return {
+				blocked: controls.some(candidate => identify(candidate) === identify(click)) ? "ambiguous" : "missing",
+			};
+		if (control.action !== click.action) return { blocked: "changed-action" };
+		const element = candidates[controls.indexOf(control)]!.element;
 		element.scrollIntoView({ block: "nearest", inline: "nearest" });
-		const rect = element.getBoundingClientRect();
-		const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-		return element.contains(document.elementFromPoint(point.x, point.y)) ? point : false;
+		const point = () => {
+			const rect = element.getBoundingClientRect();
+			const left = Math.max(0, rect.left);
+			const right = Math.min(innerWidth, rect.left + rect.width);
+			const top = Math.max(0, rect.top);
+			const bottom = Math.min(innerHeight, rect.top + rect.height);
+			if (right <= left || bottom <= top) return undefined;
+			for (const vertical of [0.5, 0.25, 0.75]) {
+				for (const horizontal of [0.5, 0.25, 0.75]) {
+					const x = left + (right - left) * horizontal;
+					const y = top + (bottom - top) * vertical;
+					if (element.contains(document.elementFromPoint(x, y))) return { x, y, control };
+				}
+			}
+			return undefined;
+		};
+		const visiblePoint = point();
+		if (visiblePoint) return visiblePoint;
+		if (control.action !== "hover") {
+			element.scrollIntoView({ block: "center", inline: "nearest" });
+			const centeredPoint = point();
+			if (centeredPoint) return centeredPoint;
+		}
+		return { blocked: "occluded" };
 	}
 	const controls = candidates.map(({ control }) => control);
 	const mainElement = document.querySelector("main,[role=main]");
@@ -311,6 +356,7 @@ function inspectDocument(
 		homeWorkspaceSection,
 		tableState,
 		loading:
+			document.readyState === "loading" ||
 			mainElement?.getAttribute("aria-busy") === "true" ||
 			Array.from(main.querySelectorAll('[aria-busy="true"],[role="progressbar"]:not([aria-valuenow])')).some(
 				visible,
@@ -393,10 +439,14 @@ function routePath(href: string, target: Target): string | undefined {
 	const origin = target.proxy.origin;
 	const absolute = href.startsWith("/") && !href.startsWith("//") ? origin + href : href;
 	const url = consolePageLink(absolute, origin, target.prefix, true);
-	return url ? withoutDrawerTab(url.pathname.slice(target.prefix.length)) : undefined;
+	return url ? withoutSurveyViewState(url.pathname.slice(target.prefix.length)) : undefined;
 }
 
-async function inspect(cdp: CDPSession, target: Target, click?: Control): Promise<Structure | false | Point> {
+async function inspect(
+	cdp: CDPSession,
+	target: Target,
+	click?: Control,
+): Promise<Structure | BlockedControl | ControlPoint> {
 	target.signal.throwIfAborted();
 	const { frameTree } = await cdp.send("Page.getFrameTree");
 	const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
@@ -410,10 +460,10 @@ async function inspect(cdp: CDPSession, target: Target, click?: Control): Promis
 	const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", {
 		contextId: executionContextId,
 		returnByValue: true,
-		expression: `(${inspectDocument.toString()})(${args})`,
+		expression: `(${inspectDocument.toString()})(${args}, ${controlIdentity.toString()}, ${locateControl.toString()})`,
 	});
 	if (exceptionDetails || result.value === undefined) throw new Error("Chrome could not inspect the survey page.");
-	return result.value as Structure | false | Point;
+	return result.value as Structure | BlockedControl | ControlPoint;
 }
 
 function controlKey(control: Control): string {
@@ -431,17 +481,22 @@ function sameControl(left: Control, right: Control): boolean {
 	return controlKey(left) === controlKey(right);
 }
 
-function notFound(current: Structure): boolean {
-	return current.headings.some(heading => /^(?:404[ :–-]+)?page not found[.!]?$/i.test(heading));
+function terminalView(current: Structure): "unavailable" | "access-denied" | undefined {
+	for (const heading of current.headings.map(comparable)) {
+		if (/^(?:(?:404 )?page not found|the page you requested doesn t exist)$/.test(heading)) return "unavailable";
+		if (/^(?:403 )?(?:access denied|forbidden)$/.test(heading)) return "access-denied";
+	}
+	return undefined;
 }
 
 function actionSignal(choice: Control, before: Structure, after: Structure): boolean {
-	const control = after.controls.find(control => sameControl(control, choice));
+	const control = locateControl(after.controls, choice, controlIdentity);
 	if (choice.action === "page") return after.tableState !== before.tableState;
 	if (choice.action === "select") return Boolean(control?.selected && (!choice.panel || control.panelVisible));
 	// A flyout's expanded attribute can flip before a portal renders its contents.
 	const newChildren = after.controls.some(candidate => {
-		const inGroup = choice.hierarchy.every((label, index) => candidate.hierarchy[index] === label);
+		const inGroup =
+			choice.hierarchy.length > 0 && choice.hierarchy.every((label, index) => candidate.hierarchy[index] === label);
 		const inMenu = candidate.role === "menuitem" || candidate.hierarchy.includes(choice.label);
 		return (inGroup || inMenu) && !before.controls.some(prior => sameControl(prior, candidate));
 	});
@@ -618,7 +673,7 @@ export async function visitSurveyPage(target: Target) {
 		const { controls: candidates, tableState: _tableState, ...details } = current;
 		structure.push(details);
 		for (const candidate of candidates) {
-			const prior = before?.controls.find(control => sameControl(control, candidate));
+			const prior = before && locateControl(before.controls, candidate, controlIdentity);
 			if (prior && prior.selected === candidate.selected) continue;
 			const { href, action: _action, open: _open, panelVisible: _visible, panel: _panel, ...control } = candidate;
 			if (noAction.test(control.label)) continue;
@@ -626,7 +681,12 @@ export async function visitSurveyPage(target: Target) {
 			const destination = found ? catalog.normalize(found) : undefined;
 			if (found && destination) add({ template: destination, path: found });
 			const hierarchy = [...control.hierarchy];
-			const context = prior ? [] : trail;
+			const activated = trail.at(-1)?.control;
+			const context = !prior
+				? trail
+				: activated && controlIdentity(activated) === controlIdentity(candidate)
+					? trail.slice(0, -1)
+					: [];
 			for (const parent of context) {
 				const label = parent.control.label;
 				if (parent.control.action !== "page" && label !== control.label && !hierarchy.includes(label))
@@ -643,6 +703,7 @@ export async function visitSurveyPage(target: Target) {
 		budget: number,
 		wanted: string,
 		match: (structure: Structure, route: string) => boolean,
+		choice?: Control,
 	) => {
 		let prior: string | undefined;
 		let stableSince = performance.now();
@@ -650,18 +711,32 @@ export async function visitSurveyPage(target: Target) {
 		let reached = false;
 		let current: Structure | undefined;
 		let observed: Readiness["observed"];
+		let controlState: Readiness["controlState"];
 		while (performance.now() < started + budget) {
 			signal.throwIfAborted();
 			if (rateLimit()) break;
 			const route = landing();
 			if (!route) break;
+			const address = page.url();
 			try {
 				const snapshot = (await inspect(cdp, target)) as Structure;
-				if (landing() !== route) continue;
+				if (page.url() !== address) {
+					prior = undefined;
+					continue;
+				}
 				const { headings, breadcrumbs, tableHeaders, loading } = snapshot;
 				observed = { headings, breadcrumbs, tableHeaders, loading };
+				if (choice) {
+					const control = locateControl(snapshot.controls, choice, controlIdentity);
+					controlState = {
+						found: Boolean(control),
+						selected: Boolean(control?.selected),
+						panelVisible: Boolean(control?.panelVisible),
+						panelDeclared: Boolean(control?.panel),
+					};
+				}
 				const now = performance.now();
-				const signature = JSON.stringify([route, snapshot]);
+				const signature = JSON.stringify([address, snapshot]);
 				if (prior !== signature) stableSince = now;
 				prior = signature;
 				reached = !snapshot.loading && match(snapshot, route);
@@ -690,7 +765,7 @@ export async function visitSurveyPage(target: Target) {
 			elapsedMs: Math.round(performance.now() - started),
 			settled,
 			pendingRequests: [...new Set([...pending].map(request => request.resourceType()))].sort(),
-			...(settled ? {} : { observed }),
+			...(settled ? {} : { observed, controlState }),
 		});
 		if (settled && !currentResponseGap) responseGaps.delete(responseEvidenceKey);
 		return current;
@@ -716,57 +791,80 @@ export async function visitSurveyPage(target: Target) {
 			target.timeout?.navigation ?? 30_000,
 			target.subject ? "verified-subject" : "destination-marker",
 			(snapshot, route) =>
-				notFound(snapshot) || hasMarker(snapshot, landingTemplate(route), target, exactObjectRead),
+				terminalView(snapshot) !== undefined ||
+				hasMarker(snapshot, landingTemplate(route), target, exactObjectRead),
 		);
 		const finalPath = landing();
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
-		if (!current) {
-			const denied = requests.some(
-				request => request.resource !== "image" && (request.status === 401 || request.status === 403),
-			);
-			return {
-				outcome: denied ? "access-denied" : target.subject ? "subject-unconfirmed" : "inconclusive",
-			} as const;
-		}
+		if (!current) return { outcome: target.subject ? "subject-unconfirmed" : "inconclusive" } as const;
+
 		const normalized = landingTemplate(finalPath);
 		if (normalized !== template) {
 			add({ template: normalized, path: finalPath });
 			return { outcome: "redirect", landing: normalized, current } as const;
 		}
-		if (notFound(current)) return { outcome: "unavailable", current } as const;
+		const terminal = terminalView(current);
+		if (terminal) return { outcome: terminal, current } as const;
 		return { outcome: target.subject ? "subject-verified" : "page-rendered", current } as const;
 	};
 
 	const activate = async (choice: Control, before: Structure, trail: Branch) => {
 		if (!choice.action || noAction.test(choice.label) || (choice.href && !routePath(choice.href, target)))
 			return undefined;
-		const live = before.controls.filter(control => control.action && sameControl(control, choice));
-		if (live.length === 1) choice = live[0]!;
 		const from = landing();
 		const started = performance.now();
 		action = JSON.stringify(trail.map(({ control }) => control.label));
 		responseEvidenceKey = trail.at(-1)!.key;
 		currentResponseGap = false;
-		const activated = await inspect(cdp, target, choice);
-		if (typeof activated === "object" && "x" in activated) {
-			if (choice.action === "hover") await page.mouse.move(activated.x, activated.y);
-			else await page.mouse.click(activated.x, activated.y);
-		} else {
+		const actionBudget = target.timeout?.action ?? 15_000;
+		const locateUntil = started + Math.min(actionBudget / 2, 5_000);
+		let point: ControlPoint | undefined;
+		let blockedControl: BlockedControl["blocked"] | undefined;
+		do {
+			signal.throwIfAborted();
+			if (landing() !== from || rateLimit()) break;
+			try {
+				const activated = await inspect(cdp, target, choice);
+				if ("blocked" in activated) blockedControl = activated.blocked;
+				if ("x" in activated) {
+					point = activated;
+					break;
+				}
+			} catch (error) {
+				if (!/context|frame|navigat/i.test(String(error))) throw error;
+			}
+			await delay(Math.min(150, Math.max(0, locateUntil - performance.now())), undefined, { signal });
+		} while (performance.now() < locateUntil);
+		if (!point) {
 			readiness.push({
 				action,
 				signal: "unique-visible-control",
+				blockedControl,
 				elapsedMs: Math.round(performance.now() - started),
 				settled: false,
-				pendingRequests: [],
+				pendingRequests: [...new Set([...pending].map(request => request.resourceType()))].sort(),
 			});
 			return undefined;
 		}
+		choice = point.control;
+		if (choice.action === "hover") await page.mouse.move(point.x, point.y);
+		else await page.mouse.click(point.x, point.y);
 		const wanted =
 			choice.action === "page" ? "changed-table" : choice.action === "select" ? "selected-panel" : "open-flyout";
-		return waitFor(started, target.timeout?.action ?? 15_000, wanted, (snapshot, route) =>
-			route !== from
-				? notFound(snapshot) || hasMarker(snapshot, catalog.normalize(route), target, false)
-				: actionSignal(choice, before, snapshot),
+		return waitFor(
+			started,
+			actionBudget,
+			wanted,
+			(snapshot, route) => {
+				const settledAction = actionSignal(choice, before, snapshot);
+				if (route === from) return settledAction;
+				return (
+					(choice.action === "select" && settledAction) ||
+					terminalView(snapshot) !== undefined ||
+					hasMarker(snapshot, catalog.normalize(route), target, false)
+				);
+			},
+			choice,
 		);
 	};
 
@@ -831,7 +929,7 @@ export async function visitSurveyPage(target: Target) {
 			let before = current;
 			if (
 				landing() === path &&
-				current.controls.some(control => control.action && sameControl(control, step.control)) &&
+				locateControl(current.controls, step.control, controlIdentity)?.action === step.control.action &&
 				parents.length === trail.length &&
 				parents.every((parent, index) => parent.key === trail[index]?.key)
 			) {

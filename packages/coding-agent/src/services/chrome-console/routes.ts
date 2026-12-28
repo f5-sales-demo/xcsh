@@ -47,8 +47,10 @@ const viewOverlay =
 	/^\(overlay:object-editor;mode=view;name=[\w.~-]+;namespace=[\w.~-]+;objectType=[\w.~-]+(?:;initialActiveTab=(?:Form|JSON))?\)$/;
 const writeFlow = /(?:^|\/)(?:add|create|edit|new|delete|remove|clone|duplicate|import)(?:\/|$)/i;
 
-export function withoutDrawerTab(path: string): string {
-	return path.replace(/;initialActiveTab=(?:Form|JSON)\)$/, ")");
+const alertsTab = /^(\/web\/workspaces\/[\w.-]+\/namespaces\/[\w.-]+\/notifications\/alerts);scope=(?:all|active)$/;
+
+export function withoutSurveyViewState(path: string): string {
+	return path.replace(/;initialActiveTab=(?:Form|JSON)\)$/, ")").replace(alertsTab, "$1");
 }
 
 export function surveyConsoleRequest(
@@ -68,6 +70,7 @@ export function surveyConsoleRequest(
 	if (
 		overlayIndex < 0 &&
 		matrixIndex >= 0 &&
+		!alertsTab.test(scoped) &&
 		!/^(?:;dateTime=\d+(?:,\d+)?|;logsFilter=[\w%.,:~-]+|;events=securityEvents)+$/.test(path.slice(matrixIndex))
 	)
 		return undefined;
