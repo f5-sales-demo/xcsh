@@ -7237,40 +7237,6 @@
     },
     {
       "surface": {
-        "id": "dialog:packages/coding-agent/src/autoresearch/dashboard.ts:custom:1",
-        "source": "packages/coding-agent/src/autoresearch/dashboard.ts",
-        "kind": "extension-dialog"
-      },
-      "status": "verified",
-      "adapter": "ExtensionUIContext.custom overlay with extension-owned read-only dashboard rendering",
-      "reviewPolicy": "No persistent action; Escape and q close, navigation remains local to the overlay",
-      "states": [
-        "results",
-        "running indicator",
-        "scroll bounds",
-        "Escape close",
-        "dispose"
-      ],
-      "tests": [
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts"
-      ],
-      "persistence": [
-        "Read-only dashboard; no persistent state is changed by opening or closing it"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/extension-dialogs-v1"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/extension-dialogs-v1/visual-review.md"
-      ],
-      "fingerprint": "718ee37113ddfdb857dfd5e754af2ba5bc6390b0cfd83a3be1698415fb9ba242",
-      "notes": [
-        "Direct inspection found and repaired process-global terminal sizing; all required viewport variants now fit.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
         "id": "dialog:packages/coding-agent/src/extensibility/custom-commands/bundled/review/index.ts:editor:1",
         "source": "packages/coding-agent/src/extensibility/custom-commands/bundled/review/index.ts",
         "kind": "extension-dialog"
@@ -7529,8 +7495,7 @@
         "cleanup failure"
       ],
       "tests": [
-        "packages/coding-agent/test/reviewed-action-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts"
+        "packages/coding-agent/test/reviewed-action-dialog.test.ts"
       ],
       "persistence": [
         "Documentation-only example; persistence policy belongs to the extension operation"
@@ -7654,262 +7619,6 @@
       "fingerprint": null,
       "notes": [
         "Automated approval and cancellation tests cover the selection contract. Physical terminal and phone interaction evaluation remains pending."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/autoresearch/dashboard.ts",
-        "source": "packages/coding-agent/src/autoresearch/dashboard.ts",
-        "kind": "integration"
-      },
-      "status": "verified",
-      "adapter": "public extension contract plus first-party plugin and extension lifecycle; packages/coding-agent/src/autoresearch/dashboard.ts is individually classified as runtime-lifecycle in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract.",
-      "reviewPolicy": "Lifecycle orchestration does not bypass caller authority; applicable mutations retain Cancel-first review, revalidation, and truthful outcomes.",
-      "states": [
-        "browse",
-        "details",
-        "draft",
-        "review",
-        "cancelled",
-        "running",
-        "success",
-        "failure",
-        "reopen",
-        "render",
-        "keyboard-input",
-        "async-progress"
-      ],
-      "tests": [
-        "packages/coding-agent/test/agent-dashboard.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
-        "packages/coding-agent/test/discovery/disabled-extensions.test.ts",
-        "packages/coding-agent/test/extension-dashboard.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
-        "packages/coding-agent/test/component-boundary-contract.test.ts"
-      ],
-      "persistence": [
-        "Lifecycle orchestration does not bypass caller authority; applicable mutations retain Cancel-first review, revalidation, and truthful outcomes.",
-        "Applicable domain matrices prove isolated cancellation/no-op, truthful outcomes, and reopen behavior."
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/source-boundary-audit-v1/audit.json · packages/coding-agent/src/autoresearch/dashboard.ts · sha256 ad4687068b6075b4697c7682194bb3c4249a3f78d0b0e541190417ab43e3e887",
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1 · complete 16-variant actual-terminal domain matrix"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md · pass-actual-terminal"
-      ],
-      "fingerprint": "5b9c1b3b7723ac6c43b17621e95904c8d5d01a80622fba4211c6863e1a4b36b9",
-      "notes": [
-        "Individually classified from current source SHA-256 ad4687068b6075b4697c7682194bb3c4249a3f78d0b0e541190417ab43e3e887.",
-        "Ownership: runtime-lifecycle; domain: extensions; direct tests: 7.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/autoresearch/index.ts",
-        "source": "packages/coding-agent/src/autoresearch/index.ts",
-        "kind": "integration"
-      },
-      "status": "verified",
-      "adapter": "public extension contract plus first-party plugin and extension lifecycle; packages/coding-agent/src/autoresearch/index.ts is individually classified as runtime-lifecycle in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract.",
-      "reviewPolicy": "Lifecycle orchestration does not bypass caller authority; applicable mutations retain Cancel-first review, revalidation, and truthful outcomes.",
-      "states": [
-        "browse",
-        "details",
-        "draft",
-        "review",
-        "cancelled",
-        "running",
-        "success",
-        "failure",
-        "reopen",
-        "render",
-        "settings-mutation"
-      ],
-      "tests": [
-        "packages/coding-agent/test/acp-agent.test.ts",
-        "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
-        "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
-        "packages/coding-agent/test/boxed-gutter-integration.test.ts",
-        "packages/coding-agent/test/branding-lowercase.test.ts",
-        "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
-        "packages/coding-agent/test/browser/chat-handler.server-tools.test.ts",
-        "packages/coding-agent/test/browser/chat-handler.tool-turn.test.ts",
-        "packages/coding-agent/test/browser/extension-reference.test.ts",
-        "packages/coding-agent/test/browser/stealth-bundle.test.ts",
-        "packages/coding-agent/test/browser/user-agent-override.test.ts",
-        "packages/coding-agent/test/compaction.test.ts",
-        "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
-        "packages/coding-agent/test/core/apply-patch-regression.test.ts",
-        "packages/coding-agent/test/core/apply-patch.test.ts",
-        "packages/coding-agent/test/core/chunk-tree.test.ts",
-        "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
-        "packages/coding-agent/test/component-boundary-contract.test.ts"
-      ],
-      "persistence": [
-        "Lifecycle orchestration does not bypass caller authority; applicable mutations retain Cancel-first review, revalidation, and truthful outcomes.",
-        "Applicable domain matrices prove isolated cancellation/no-op, truthful outcomes, and reopen behavior."
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/source-boundary-audit-v1/audit.json · packages/coding-agent/src/autoresearch/index.ts · sha256 64fd2053b4c50786ebd701780514962b6b4412c0cc01079c547a41773a1f205f",
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1 · complete 16-variant actual-terminal domain matrix"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md · pass-actual-terminal"
-      ],
-      "fingerprint": "40c7e6185eb16528d7a4ccaae766633873c591cba57b08da36c09cfe534ee42c",
-      "notes": [
-        "Individually classified from current source SHA-256 64fd2053b4c50786ebd701780514962b6b4412c0cc01079c547a41773a1f205f.",
-        "Ownership: runtime-lifecycle; domain: extensions; direct tests: 20.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/autoresearch/tools/init-experiment.ts",
-        "source": "packages/coding-agent/src/autoresearch/tools/init-experiment.ts",
-        "kind": "integration"
-      },
-      "status": "verified",
-      "adapter": "public extension contract plus first-party plugin and extension lifecycle; packages/coding-agent/src/autoresearch/tools/init-experiment.ts is individually classified as tool-authority-boundary in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract.",
-      "reviewPolicy": "Tool invocation authority is explicit and separate from rendering; displayed success follows the actual tool result and never authorizes work.",
-      "states": [
-        "browse",
-        "details",
-        "draft",
-        "review",
-        "cancelled",
-        "running",
-        "success",
-        "failure",
-        "reopen",
-        "render",
-        "file-write"
-      ],
-      "tests": [
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
-        "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
-        "packages/coding-agent/test/component-boundary-contract.test.ts"
-      ],
-      "persistence": [
-        "Tool invocation authority is explicit and separate from rendering; displayed success follows the actual tool result and never authorizes work.",
-        "Applicable domain matrices prove isolated cancellation/no-op, truthful outcomes, and reopen behavior."
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/source-boundary-audit-v1/audit.json · packages/coding-agent/src/autoresearch/tools/init-experiment.ts · sha256 02b2cf2b5539ed91beb90abe5c35351f1f538bc1707a9fa7067c18fe64b55381",
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1 · complete 16-variant actual-terminal domain matrix"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md · pass-actual-terminal"
-      ],
-      "fingerprint": "aa21d94cf7c9cb1289c8675ac0cb463baab92fe3eb929a8efba2f29e66418e1d",
-      "notes": [
-        "Individually classified from current source SHA-256 02b2cf2b5539ed91beb90abe5c35351f1f538bc1707a9fa7067c18fe64b55381.",
-        "Ownership: tool-authority-boundary; domain: extensions; direct tests: 1.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/autoresearch/tools/log-experiment.ts",
-        "source": "packages/coding-agent/src/autoresearch/tools/log-experiment.ts",
-        "kind": "integration"
-      },
-      "status": "verified",
-      "adapter": "public extension contract plus first-party plugin and extension lifecycle; packages/coding-agent/src/autoresearch/tools/log-experiment.ts is individually classified as tool-authority-boundary in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract.",
-      "reviewPolicy": "Tool invocation authority is explicit and separate from rendering; displayed success follows the actual tool result and never authorizes work.",
-      "states": [
-        "browse",
-        "details",
-        "draft",
-        "review",
-        "cancelled",
-        "running",
-        "success",
-        "failure",
-        "reopen",
-        "render",
-        "file-write",
-        "session-persistence",
-        "settings-mutation"
-      ],
-      "tests": [
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
-        "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
-        "packages/coding-agent/test/component-boundary-contract.test.ts"
-      ],
-      "persistence": [
-        "Tool invocation authority is explicit and separate from rendering; displayed success follows the actual tool result and never authorizes work.",
-        "Applicable domain matrices prove isolated cancellation/no-op, truthful outcomes, and reopen behavior."
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/source-boundary-audit-v1/audit.json · packages/coding-agent/src/autoresearch/tools/log-experiment.ts · sha256 978ce1004a85078cbd6f45471f87b39f610ca7a343127f1ae069289ddc346c83",
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1 · complete 16-variant actual-terminal domain matrix"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md · pass-actual-terminal"
-      ],
-      "fingerprint": "6a4d899e0272eb16d53928032f73a92c427af82895de334ac1231b3dc4cd66cf",
-      "notes": [
-        "Individually classified from current source SHA-256 978ce1004a85078cbd6f45471f87b39f610ca7a343127f1ae069289ddc346c83.",
-        "Ownership: tool-authority-boundary; domain: extensions; direct tests: 2.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/autoresearch/tools/run-experiment.ts",
-        "source": "packages/coding-agent/src/autoresearch/tools/run-experiment.ts",
-        "kind": "integration"
-      },
-      "status": "verified",
-      "adapter": "public extension contract plus first-party plugin and extension lifecycle; packages/coding-agent/src/autoresearch/tools/run-experiment.ts is individually classified as tool-authority-boundary in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract.",
-      "reviewPolicy": "Tool invocation authority is explicit and separate from rendering; displayed success follows the actual tool result and never authorizes work.",
-      "states": [
-        "browse",
-        "details",
-        "draft",
-        "review",
-        "cancelled",
-        "running",
-        "success",
-        "failure",
-        "reopen",
-        "render",
-        "async-progress",
-        "file-write",
-        "file-replace",
-        "external-process"
-      ],
-      "tests": [
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
-        "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
-        "packages/coding-agent/test/component-boundary-contract.test.ts"
-      ],
-      "persistence": [
-        "Tool invocation authority is explicit and separate from rendering; displayed success follows the actual tool result and never authorizes work.",
-        "Applicable domain matrices prove isolated cancellation/no-op, truthful outcomes, and reopen behavior."
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/source-boundary-audit-v1/audit.json · packages/coding-agent/src/autoresearch/tools/run-experiment.ts · sha256 32d2926c741fb5f67246e5e3eaa57d537192376d3abf501d860dd698bb8619e3",
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1 · complete 16-variant actual-terminal domain matrix"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md · pass-actual-terminal"
-      ],
-      "fingerprint": "dee7c59bc3b532d9fd998351f3dfdcf4cf50ffa331d07334d65ee9678b403dff",
-      "notes": [
-        "Individually classified from current source SHA-256 32d2926c741fb5f67246e5e3eaa57d537192376d3abf501d860dd698bb8619e3.",
-        "Ownership: tool-authority-boundary; domain: extensions; direct tests: 1.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
       ]
     },
     {
@@ -8076,7 +7785,6 @@
         "settings-mutation"
       ],
       "tests": [
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
@@ -8384,7 +8092,6 @@
         "packages/coding-agent/test/agent-session-force-tool-choice.test.ts",
         "packages/coding-agent/test/agent-session-openai-responses-replay.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
         "packages/coding-agent/test/browser/dt-context.test.ts",
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
@@ -8587,8 +8294,6 @@
         "packages/coding-agent/test/agent-session-turn-phase.test.ts",
         "packages/coding-agent/test/agent-session-user-shortcut-hooks.test.ts",
         "packages/coding-agent/test/args.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts"
       ],
@@ -8643,8 +8348,6 @@
         "packages/coding-agent/test/agent-session-retry-fallback.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/agent-session-turn-phase.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
         "packages/coding-agent/test/browser/chat-handler.tool-turn.test.ts",
         "packages/coding-agent/test/browser/dt-context.test.ts",
@@ -8826,8 +8529,6 @@
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/async-job-manager.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
@@ -9119,8 +8820,6 @@
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/branding-lowercase.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -9658,6 +9357,25 @@
       "notes": [
         "The 16-variant actual-terminal matrix covers media autocomplete and playback, BTW loading/Escape/completion/interruption/failure/retry, normal conversation progress and persistence, debug selector/search/system report/report creation/log viewing/reviewed copy, report paging, themes, symbols, and responsive widths. Focused tests cover deterministic component and lifecycle boundaries. Complete-candidate convergence remains pending.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/chrome-screenshot-preview.ts",
+        "source": "packages/coding-agent/src/modes/components/chrome-screenshot-preview.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {
@@ -10256,8 +9974,6 @@
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/branding-lowercase.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -10379,9 +10095,6 @@
         "packages/coding-agent/test/agent-session-routing-turn.test.ts",
         "packages/coding-agent/test/agent-session-user-shortcut-hooks.test.ts",
         "packages/coding-agent/test/args.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/bench-instant-extension.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
         "packages/coding-agent/test/browser/dt-context.test.ts",
@@ -10962,8 +10675,6 @@
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/branding-lowercase.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -13187,8 +12898,6 @@
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/branding-lowercase.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -13450,7 +13159,6 @@
         "packages/coding-agent/test/agent-session-force-tool-choice.test.ts",
         "packages/coding-agent/test/agent-session-openai-responses-replay.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
         "packages/coding-agent/test/browser/dt-context.test.ts",
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
@@ -15372,8 +15080,6 @@
         "packages/coding-agent/test/agent-session-force-tool-choice.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/branding-lowercase.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -15967,8 +15673,6 @@
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/branding-lowercase.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -16118,8 +15822,6 @@
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/agent-storage-sqlite-compat.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-execution-sixel.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
@@ -17300,8 +17002,6 @@
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/async-job-manager.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
@@ -17605,8 +17305,6 @@
         "packages/coding-agent/test/agent-session-user-shortcut-hooks.test.ts",
         "packages/coding-agent/test/args.test.ts",
         "packages/coding-agent/test/async-job-manager.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-execution-sixel.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
@@ -17982,8 +17680,6 @@
         "packages/coding-agent/test/agent-session-routing-rejection.test.ts",
         "packages/coding-agent/test/agent-session-tree-navigation.test.ts",
         "packages/coding-agent/test/auto-config-websearch.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bench-instant-extension.test.ts",
         "packages/coding-agent/test/bench-routing-matrix.test.ts",
@@ -18250,7 +17946,6 @@
       "tests": [
         "packages/coding-agent/test/agent-session-python-cleanup.test.ts",
         "packages/coding-agent/test/agent-session-user-shortcut-hooks.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/core/python-executor-lifecycle.test.ts",
@@ -18328,8 +18023,6 @@
         "packages/coding-agent/test/auto-config-read.test.ts",
         "packages/coding-agent/test/auto-config.test.ts",
         "packages/coding-agent/test/autocomplete-max-visible.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
@@ -18509,7 +18202,6 @@
         "packages/coding-agent/test/auth-profile-rpc-uat.test.ts",
         "packages/coding-agent/test/auto-config-read.test.ts",
         "packages/coding-agent/test/auto-config.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts"
       ],
@@ -18844,8 +18536,6 @@
         "packages/coding-agent/test/auto-config-read.test.ts",
         "packages/coding-agent/test/auto-config.test.ts",
         "packages/coding-agent/test/autocomplete-max-visible.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/background-terminal.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/block-images.test.ts",
@@ -19294,8 +18984,6 @@
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/async-job-manager.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
@@ -19359,8 +19047,6 @@
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/async-job-manager.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
@@ -19731,7 +19417,6 @@
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/agent-session-tree-navigation.test.ts",
         "packages/coding-agent/test/autocomplete-max-visible.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/compaction-hooks.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
@@ -19796,7 +19481,6 @@
         "packages/coding-agent/test/auth-profile-rpc-uat.test.ts",
         "packages/coding-agent/test/auto-config-websearch.test.ts",
         "packages/coding-agent/test/auto-config.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/bash-execution-sixel.test.ts",
         "packages/coding-agent/test/bench-routing-matrix.test.ts",
         "packages/coding-agent/test/block-images.test.ts",
@@ -20367,7 +20051,6 @@
         "keyboard-input"
       ],
       "tests": [
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts"
@@ -20658,8 +20341,6 @@
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/branding-lowercase.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -20718,7 +20399,6 @@
         "settings-mutation"
       ],
       "tests": [
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
@@ -20784,7 +20464,6 @@
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/auto-config.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser/bridge-cert.test.ts",
         "packages/coding-agent/test/catalog-workflow-runner-embedded.test.ts",
@@ -21274,8 +20953,6 @@
       "tests": [
         "packages/coding-agent/test/agent-session-retry-fallback.test.ts",
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/background-terminal.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-execution-sixel.test.ts",
@@ -21389,8 +21066,6 @@
       ],
       "tests": [
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
-        "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-execution-sixel.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
@@ -21520,8 +21195,6 @@
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
-        "packages/coding-agent/test/autoresearch-state.test.ts",
-        "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/branding-lowercase.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
