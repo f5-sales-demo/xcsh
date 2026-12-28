@@ -64,6 +64,15 @@ describe("stagedPathsOutsideVersionBump", () => {
 		).toEqual(["packages/coding-agent/src/internal-urls/sitecli-index.generated.ts"]);
 	});
 
+	it("allows only prepared TUI inventory and audit evidence", () => {
+		const ledger = "packages/coding-agent/test/evidence/tui-implementation-ledger.json";
+		const audit = "packages/coding-agent/test/evidence/source-boundary-audit-v2/audit.json";
+		const unrelated = "packages/coding-agent/test/evidence/manual-review.json";
+		const paths = ["package.json", ledger, audit, unrelated];
+		expect(stagedPathsOutsideVersionBump(paths, true)).toEqual([ledger, audit, unrelated]);
+		expect(stagedPathsOutsideVersionBump(paths, true, true)).toEqual([unrelated]);
+	});
+
 	it("rejects source and workflow changes hiding in a release commit", () => {
 		expect(
 			stagedPathsOutsideVersionBump([

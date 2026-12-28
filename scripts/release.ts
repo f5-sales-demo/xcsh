@@ -30,6 +30,12 @@ const packageJsonGlob = new Glob("packages/*/package.json");
 const platformPackageJsonGlob = new Glob("packages/natives/npm/*/package.json");
 const cargoTomlGlob = new Glob("crates/*/Cargo.toml");
 const bunLauncher = "packages/coding-agent/bin/xcsh.ts";
+const tuiLedgerScript = "packages/coding-agent/scripts/reconcile-tui-ledger.ts";
+const tuiAuditScript = "packages/coding-agent/scripts/audit-tui-source-boundaries.ts";
+const releaseTuiEvidenceFiles = [
+	"packages/coding-agent/test/evidence/tui-implementation-ledger.json",
+	"packages/coding-agent/test/evidence/source-boundary-audit-v2/audit.json",
+];
 
 // =============================================================================
 // Shared functions
@@ -408,6 +414,15 @@ async function prepareReleaseCorpus(): Promise<void> {
 	await $`${process.execPath} scripts/prepare-verified-corpora.ts`.cwd(directory).env(env);
 }
 
+async function prepareReleaseTuiEvidence(): Promise<void> {
+	await $`${process.execPath} ${tuiLedgerScript}`;
+	const audit = await $`${process.execPath} ${tuiAuditScript} --check`.nothrow().quiet();
+	if (audit.exitCode !== 0) {
+		await $`${process.execPath} ${tuiAuditScript}`;
+		await $`${process.execPath} ${tuiAuditScript} --check`;
+	}
+}
+
 async function openReleasePR(version: string, commits: string[]): Promise<void> {
 	const branch = `release/v${version}`;
 
@@ -444,14 +459,15 @@ async function openReleasePR(version: string, commits: string[]): Promise<void> 
 	await $`./node_modules/.bin/biome check --write --no-errors-on-unmatched ${releaseCorpusFiles}`;
 	await recordReleaseCorpus(process.cwd(), `v${version}`);
 
-	console.log("Committing version bump and corpus receipt…");
+	await prepareReleaseTuiEvidence();
+
+	console.log("Committing version bump and verified evidence…");
 	await $`git add .`;
 	const staged = (await $`git diff --cached --name-only`.text()).trim();
-	// Local checks can run other generators. Only the verified corpus outputs
-	// and the version changes belong in the release commit.
-	const unexpected = stagedPathsOutsideVersionBump(staged.split("\n"), true);
+	// Only version changes and evidence verified by release preparation may be staged.
+	const unexpected = stagedPathsOutsideVersionBump(staged.split("\n"), true, true);
 	if (unexpected.length > 0) {
-		console.error("Error: the version bump staged files outside the version bump and generated corpus allowlist:");
+		console.error("Error: the version bump staged files outside the version bump and verified release evidence allowlist:");
 		for (const changedPath of unexpected) console.error(`  ${changedPath}`);
 		console.error("\nInspect the unexpected paths before generating a new release commit.");
 		console.error("a generator run by `bun run check` has probably rewritten committed content.");
@@ -467,6 +483,9 @@ async function openReleasePR(version: string, commits: string[]): Promise<void> 
 	// Verify the committed content after hooks have had a chance to change it.
 	await $`git diff --exit-code HEAD -- ${releaseCorpusReceipt} ${releaseCorpusFiles}`;
 	await verifyReleaseCorpus(process.cwd(), `v${version}`);
+	await $`${process.execPath} ${tuiLedgerScript}`;
+	await $`git diff --exit-code HEAD -- ${releaseTuiEvidenceFiles}`;
+	await $`${process.execPath} ${tuiAuditScript} --check`;
 
 	console.log(`Pushing ${branch} to origin…`);
 	await $`git push --set-upstream origin ${branch}`;
@@ -929,11 +948,16 @@ if (import.meta.main) {
  *
  * Allowed by shape rather than by an enumerated list, so adding a workspace package does not need a change
  * here: manifests (`package.json`, `Cargo.toml`), lockfiles, and changelogs, at any depth.
- * Only release preparation can add the verified corpus files and receipt.
+ * Only release preparation can add verified corpus and TUI evidence.
  */
-export function stagedPathsOutsideVersionBump(stagedPaths: readonly string[], verifiedCorpus = false): string[] {
-	const allowedCorpus = new Set<string>(verifiedCorpus ? [...releaseCorpusFiles, releaseCorpusReceipt] : []);
-	return stagedPaths.map(entry => entry.trim()).filter(entry => entry !== "" && !isVersionBumpPath(entry) && !allowedCorpus.has(entry));
+export function stagedPathsOutsideVersionBump(
+	stagedPaths: readonly string[],
+	verifiedCorpus = false,
+	verifiedTuiEvidence = false,
+): string[] {
+	const allowed = new Set<string>(verifiedCorpus ? [...releaseCorpusFiles, releaseCorpusReceipt] : []);
+	if (verifiedTuiEvidence) for (const path of releaseTuiEvidenceFiles) allowed.add(path);
+	return stagedPaths.map(entry => entry.trim()).filter(entry => entry !== "" && !isVersionBumpPath(entry) && !allowed.has(entry));
 }
 
 export function isKnownBunLauncherModeOnlyChange(summary: string, numstat: string): boolean {
