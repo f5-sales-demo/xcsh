@@ -11,6 +11,13 @@ const confirmContext = "Which load balancer and namespace should I audit in the 
 export const inventoryContextQuestion = "Should I start a new load balancer inventory in the current XC context?";
 export const TLS_AUDIT_STATUS = "tls-audit-status";
 
+const nameFirstLoadBalancer =
+	/\bthe\s+(?!(?:same|current|selected|previous|prior|other)\s)([a-z0-9][a-z0-9.-]*)\s+load balancer(?=$|[,.!?]|\s+(?:for|and|or)\b)/gi;
+
+function namesDifferentLoadBalancer(question: string, loadBalancer: string | undefined): boolean {
+	return Array.from(question.matchAll(nameFirstLoadBalancer)).some(([, name]) => name!.toLowerCase() !== loadBalancer);
+}
+
 function writesConfiguration(question: string): boolean {
 	return /(?:^|[.!?]\s+|\b(?:and|then)\s+)(?:please\s+)?(?:create|delete|remove|update|change|replace|disable|enable|configure|set|apply|deploy)\s/i.test(
 		question,
@@ -268,14 +275,11 @@ export function preparedTlsAuditArguments(
 				: undefined;
 		if (entries) {
 			let unresolved = false;
-			namedQuestion = question.replace(
-				/\bthe\s+([a-z0-9][a-z0-9.-]*)\s+load balancer(?=$|[,.!?]|\s+(?:for|and|or)\b)/gi,
-				(_, candidate: string) => {
-					const name = candidate.toLowerCase();
-					if (!entries.some(entry => entry.name === name && entry.kind !== "tcp_loadbalancer")) unresolved = true;
-					return `load balancer ${name}`;
-				},
-			);
+			namedQuestion = question.replace(nameFirstLoadBalancer, (_, candidate: string) => {
+				const name = candidate.toLowerCase();
+				if (!entries.some(entry => entry.name === name && entry.kind !== "tcp_loadbalancer")) unresolved = true;
+				return `load balancer ${name}`;
+			});
 			if (unresolved) return {};
 		}
 	}
@@ -296,6 +300,7 @@ export function preparedTlsAuditArguments(
 	const loadBalancer =
 		[...candidates][0] ??
 		(candidate && mode === "live" ? undefined : (prior.loadBalancer ?? previousNamedBalancer(question, branch)));
+	if (mode === "configuration" && namesDifferentLoadBalancer(question, loadBalancer)) return {};
 	const namespace =
 		explicitNamespace(question) ?? (candidates.size ? activeNamespace : (prior.namespace ?? activeNamespace));
 	if (mode === "live" && loadBalancer && explicitOrigin)
@@ -787,6 +792,7 @@ export function clarifyTlsAuditTarget(
 			return;
 		return "Which failed TLS audit should I verify in the current XC context?";
 	}
+	if (mode === "configuration" && namesDifferentLoadBalancer(question, loadBalancer)) return chooseLoadBalancer;
 	const bare = barePqcBalancer(question);
 	if (bare && (loadBalancer !== bare || endpoint || origin)) return chooseLoadBalancer;
 	const current = endpointsIn(question);
