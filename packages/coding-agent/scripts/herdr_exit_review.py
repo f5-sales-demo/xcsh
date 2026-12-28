@@ -660,7 +660,7 @@ def review_default(
     observations: Callable[[], tuple[dict[str, bool], ...]],
     record: Callable[..., None],
 ) -> None:
-    """Compare the exit summaries with the observed Codex local-session baseline."""
+    """Verify default exit summaries and exact resume behavior in Herdr."""
     summary = pane.exit(pane.launch())
     require(
         len(summary) == 1 and summary[0].startswith("Session ID: "),
@@ -685,11 +685,9 @@ def review_default(
     )
     sid = ids[0]
     command = resume_command(summary, sid)
-    usage_line = "Token usage: total=13 input=9 (+ 3 cached) output=4"
     require(
         summary
         == [
-            usage_line,
             CONTINUE,
             f"  xcsh resume {sid}",
             f"Or run xcsh resume --all and select {COMPLETED}.",
@@ -698,9 +696,8 @@ def review_default(
     )
     status = pane.launch(command, REPLY)
     record(
-        "codex_baseline_completed_summary_and_resume",
+        "completed_summary_without_token_usage_and_resume",
         journal_id=sid,
-        token_usage=usage_line,
     )
     pane.exit(status)
 
@@ -764,14 +761,15 @@ def main() -> None:
     )
     receipt = {
         "schema": 1,
-        "purpose": "Interactive xcsh review for PR #6738",
+        "purpose": "Interactive xcsh exit and resume review",
         "owner": "xcsh-exit task",
-        "release_condition": "Remove after Homebrew acceptance in issue #6739",
+        "release_condition": "Remove after release acceptance for this candidate",
         "prototype": identity,
         "exit_summary_reference": {
             "cli": "Codex CLI v0.180.0",
             "mode": "local-session",
             "source": "Observed Herdr baseline in PR #6738",
+            "xcsh_difference": "Exit summaries omit token usage",
         },
         "herdr_version": server["version"],
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),

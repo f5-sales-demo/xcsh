@@ -30,29 +30,12 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /** Format the shell-visible summary of a successfully closed interactive session. */
 export async function getSessionExitSummary(manager: SessionManager): Promise<string> {
-	const lines: string[] = [];
-	const usage = manager.getUsageStatistics();
-	const input = usage.input + usage.cacheWrite;
-	if (input || usage.output || usage.cacheRead) {
-		const reasoning = manager.getEntries().reduce((sum, entry) => {
-			return entry.type === "message" && entry.message.role === "assistant"
-				? sum + (entry.message.usage.reasoningTokens ?? 0)
-				: sum;
-		}, 0);
-		const count = (tokens: number) => tokens.toLocaleString("en-US");
-		const cached = usage.cacheRead > 0 ? ` (+ ${count(usage.cacheRead)} cached)` : "";
-		const reasoned = reasoning > 0 ? ` (reasoning ${count(reasoning)})` : "";
-		lines.push(
-			`Token usage: total=${count(input + usage.output)} input=${count(input)}${cached} output=${count(usage.output)}${reasoned}`,
-		);
-	}
-	if (!manager.isPersisted()) return lines.join("\n");
+	if (!manager.isPersisted()) return "";
 
 	const id = manager.getSessionId();
 	const file = manager.getSessionFile();
 	if (!file || !manager.hasPersistedSessionFile() || (!manager.hasConversation() && !manager.hasSavedDraft())) {
-		lines.push(`Session ID: ${id}`);
-		return lines.join("\n");
+		return `Session ID: ${id}`;
 	}
 
 	const absolute = path.resolve(file);
@@ -68,7 +51,7 @@ export async function getSessionExitSummary(manager: SessionManager): Promise<st
 		);
 	}
 	const command = `xcsh resume ${catalogMatch ? id : shellQuote(absolute)}`;
-	lines.push("To continue this session, run:", `  ${chalk.cyan(command)}`);
+	const lines = ["To continue this session, run:", `  ${chalk.cyan(command)}`];
 	const title = Bun.stripANSI(manager.getResumePickerTitle() ?? "")
 		.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")
 		.trim();
