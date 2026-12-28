@@ -34,7 +34,7 @@ export async function getSessionExitSummary(manager: SessionManager): Promise<st
 
 	const id = manager.getSessionId();
 	const file = manager.getSessionFile();
-	if (!file || !manager.hasPersistedSessionFile() || (!manager.hasConversation() && !manager.hasSavedDraft())) {
+	if (!file || !manager.hasNonemptySessionFile()) {
 		return `Session ID: ${id}`;
 	}
 
@@ -52,7 +52,7 @@ export async function getSessionExitSummary(manager: SessionManager): Promise<st
 	}
 	const command = `xcsh resume ${catalogMatch ? id : shellQuote(absolute)}`;
 	const lines = ["To continue this session, run:", `  ${chalk.cyan(command)}`];
-	const title = Bun.stripANSI(manager.getResumePickerTitle() ?? "")
+	const title = Bun.stripANSI(manager.getSessionName() ?? "")
 		.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")
 		.trim();
 	if (title) {
