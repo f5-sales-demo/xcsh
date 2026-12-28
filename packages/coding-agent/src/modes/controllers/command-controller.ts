@@ -694,7 +694,7 @@ export class CommandController {
 			info += `${theme.fg("dim", t("controller.session.systemPrompt"))} ${systemPrompt.toLocaleString()}\n`;
 			info += `${theme.fg("dim", t("controller.session.toolSchemas"))} ${tools.toLocaleString()}\n`;
 			info += `${theme.fg("dim", t("controller.session.messageTokens"))} ${messages.toLocaleString()}\n`;
-			info += `${theme.fg("dim", t("controller.session.total"))} ${estimate.tokens.toLocaleString()}/${estimate.contextWindow.toLocaleString()} (~${estimate.percent.toFixed(1)}%)\n\n`;
+			info += `${theme.fg("dim", t("controller.session.total"))} ${estimate.tokens.toLocaleString()}/${estimate.contextWindow.toLocaleString()} (${estimate.percent.toFixed(1)}%)\n\n`;
 		}
 		info += `${theme.bold(t("controller.session.providerTokens"))}\n`;
 		info += `${theme.fg("dim", t("controller.session.input"))} ${stats.tokens.input.toLocaleString()}\n`;
