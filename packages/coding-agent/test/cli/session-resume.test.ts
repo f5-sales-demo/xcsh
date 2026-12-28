@@ -398,11 +398,20 @@ test.skipIf(process.platform === "win32")(
 		try {
 			const local = join(profile.agent, "sessions", "-project");
 			const defaultFile = await writeSession(local, profile.cwd, "catalog-target", "Default history", 100);
+			const ambiguousFile = await writeSession(local, profile.cwd, "ambiguous-target", "Local history", 100);
+			await writeSession(
+				join(profile.agent, "sessions", "-project-next"),
+				profile.sibling,
+				"ambiguous-target",
+				"Other history",
+				200,
+			);
 			const customFile = await writeSession(profile.custom, profile.cwd, "custom-target", "Custom history", 200);
 			const external = join(profile.home, "external journals");
 			const externalFile = await writeSession(external, profile.cwd, "external-target", "External history", 300);
 			for (const [args, id, file, expectedCommand] of [
 				[["resume", "catalog-target"], "catalog-target", defaultFile, "xcsh resume catalog-target"],
+				[["resume", ambiguousFile], "ambiguous-target", ambiguousFile, `xcsh resume ${shellQuote(ambiguousFile)}`],
 				[
 					["resume", "custom-target", "--session-dir", profile.custom],
 					"custom-target",
@@ -460,19 +469,24 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-	"/exit omits empty and in-memory sessions and reports save failures after terminal restoration",
+	"/exit offers a saved startup journal, stays quiet in memory, and reports save failures after terminal restoration",
 	async () => {
 		const profile = await fixture();
 		try {
-			for (const args of [[], ["--no-session"]]) {
-				await runTerminal(profile, args, async (output, send, child) => {
-					await child.waitForInput();
-					send("/exit\r");
-					expect(await child.exited).toBe(0);
-					expect(output()).not.toContain("xcsh resume");
-					expect(output().includes("Session ID: ")).toBe(args.length === 0);
-				});
-			}
+			await runTerminal(profile, [], async (output, send, child) => {
+				await child.waitForInput();
+				send("/exit\r");
+				expect(await child.exited).toBe(0);
+				expect(printedResume(output())).toMatch(/^xcsh resume [a-zA-Z0-9_-]+$/);
+				expect(output()).not.toContain("Or run xcsh resume");
+			});
+			await runTerminal(profile, ["--no-session"], async (output, send, child) => {
+				await child.waitForInput();
+				send("/exit\r");
+				expect(await child.exited).toBe(0);
+				expect(output()).not.toContain("xcsh resume");
+				expect(output()).not.toContain("Session ID: ");
+			});
 			await runTerminal(profile, ["--session-dir", profile.custom], async (output, send, child) => {
 				await child.waitForInput();
 				await rename(profile.custom, `${profile.custom}.original`);
@@ -496,7 +510,7 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-	"the printed tenant resume command reopens the exact journal under its saved binding",
+	"the printed tenant resume commands reopen a settings-only journal under its saved binding",
 	async () => {
 		const profile = await fixture();
 		try {
@@ -530,7 +544,6 @@ const saved = await service.createContext({ apiUrl: origin, apiToken: "synthetic
 const binding = createTenantSessionBinding(process.cwd(), saved.name, origin, { kind: "operating" });
 const workspace = prepareTenantWorkspace(binding, { agentDir: getAgentDir(), delegated: false, label: "fixture" });
 const journal = await SessionManager.forTenantWorkspace(workspace, false);
-journal.appendMessage({ role: "user", content: "Saved tenant conversation", timestamp: 1 });
 await journal.ensureOnDisk();
 await journal.close();
 console.log(JSON.stringify({ id: journal.getSessionId(), file: journal.getSessionFile(), binding }));
@@ -547,21 +560,44 @@ console.log(JSON.stringify({ id: journal.getSessionId(), file: journal.getSessio
 			const argv = profile.argv;
 			profile.argv = (...args: string[]) => [process.execPath, "--preload", preload, ...argv(...args).slice(1)];
 			let command = "";
+			const waitForEditor = (output: () => string) =>
+				eventually(() => output().includes(" idle "), "tenant journal editor");
 			await runTerminal(profile, ["resume", saved.file], async (output, send, child) => {
-				await eventually(
-					() => output().includes("idle") && output().includes("Saved tenant conversation"),
-					"tenant journal",
-				);
+				await waitForEditor(output);
 				send("/exit\r");
-				await eventually(() => output().includes(`xcsh resume ${saved.id}`), "tenant resume hint");
 				expect(await child.exited).toBe(0);
 				command = printedResume(output());
+				expect(command).toBe(`xcsh resume ${saved.id}`);
+				expect(output()).not.toContain("Or run xcsh resume");
 			});
 			const result = await executePrintedResume(profile, command);
 			expect(result.state).toMatchObject({ sessionId: saved.id, sessionFile: saved.file });
-			expect(result.messages).toEqual([expect.objectContaining({ content: "Saved tenant conversation" })]);
+			expect(result.messages).toEqual([]);
+			await runTerminal(profile, ["resume", saved.id], async (output, send, child) => {
+				await waitForEditor(output);
+				send("/rename Settings journal\r");
+				await eventually(() => output().includes("Review session rename"), "rename review");
+				send("\x1b[B\r");
+				await eventually(
+					async () => (await Bun.file(saved.file).text()).includes('"title":"Settings journal"'),
+					"saved tenant title",
+				);
+				send("/exit\r");
+				expect(await child.exited).toBe(0);
+				expect(printedResume(output())).toBe(command);
+				expect(output()).toContain("Or run xcsh resume --all and select Settings journal.");
+			});
+			await runTerminal(profile, ["resume", "--all"], async (output, send, child) => {
+				await eventually(() => output().includes("Settings journal"), "named tenant in picker");
+				send("\r");
+				await waitForEditor(output);
+				send("/exit\r");
+				expect(await child.exited).toBe(0);
+				expect(printedResume(output())).toBe(command);
+			});
 			const header = JSON.parse((await Bun.file(saved.file).text()).split("\n")[0]);
 			expect(header.contextBinding).toEqual(saved.binding);
+			expect(header.title).toBe("Settings journal");
 		} finally {
 			profile.stop();
 			await rm(profile.home, { recursive: true, force: true });

@@ -69,10 +69,12 @@ tool can write files, start processes, or call a service. Inspect `git diff` or 
 system for actual changes.
 
 Submit `/exit` to return to the shell. It interrupts the active response, clears queued submissions,
-and waits for outstanding jobs to settle. After saving your conversation and restoring the terminal,
-xcsh prints a command you can copy to resume the saved session.
-With session storage enabled, it prints the session ID if there is no conversation or draft to
-reopen. Use `/background` to keep working in the same process while returning to the shell.
+and waits for outstanding jobs to settle. After saving the session and restoring the terminal,
+xcsh prints a command you can copy to resume any nonempty session journal, including a tenant
+session saved before the first prompt. If the session has a saved title, the summary also shows
+how to find it in the resume picker. An unsaved session prints its session ID. With
+`--no-session`, xcsh returns to the shell without a session summary. Use `/background` to keep
+working in the same process while returning to the shell.
 
 ## Attach audio or video
 
