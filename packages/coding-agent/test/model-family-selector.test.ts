@@ -251,7 +251,7 @@ test("a blocked ChatGPT row opens its setup from Enter and a rendered mouse clic
 	}
 });
 
-test("clicking a ready family highlights it and only a fresh Enter after rendering can apply", async () => {
+test("clicking a ready family selects it without another confirmation", async () => {
 	const h = setup(["litellm"], { rows: 32 });
 	const row = h
 		.render()
@@ -260,10 +260,9 @@ test("clicking a ready family highlights it and only a fresh Enter after renderi
 	expect(row).toBeGreaterThan(-1);
 	h.selector.routeMouse(parseSgrMouse(`\x1b[<0;5;${row + 1}M`)!, row, 4);
 	h.selector.handleInput(enter);
-	expect(h.prepare).not.toHaveBeenCalled();
-	expect(h.render()).toContain("fixture/litellm/openai");
-	h.selector.handleInput(enter);
 	await Bun.sleep(0);
+	expect(h.prepare).toHaveBeenCalledTimes(1);
+	expect(h.apply).toHaveBeenCalledTimes(1);
 	expect(h.apply).toHaveBeenCalledWith("litellm/openai", h.inspect("litellm/openai"));
 });
 

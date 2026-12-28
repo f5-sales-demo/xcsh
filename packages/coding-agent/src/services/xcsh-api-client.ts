@@ -130,6 +130,39 @@ export class XCSHApiClient {
 		throw new Error("Unsupported XC Assistant read path.");
 	}
 
+	/** The Chrome workspace reads only the CSD collections for its admitted namespace. */
+	readClientSideDefense(
+		namespace: string,
+		section:
+			| "status"
+			| "js_configuration"
+			| "protected_domains"
+			| "detected_domains"
+			| "mitigated_domains"
+			| "scripts"
+			| "alert_policies",
+		signal: AbortSignal,
+		window?: { startTime: string; endTime: string },
+	) {
+		if (!isNamespaceName(namespace)) throw new Error("Choose a valid active XC namespace.");
+		const path =
+			section === "alert_policies"
+				? `/api/config/namespaces/${namespace}/alert_policys`
+				: `/api/shape/csd/namespaces/${namespace}/${section}`;
+		let query = "";
+		if (section === "scripts") {
+			if (
+				!window ||
+				!/^\d{9,11}$/.test(window.startTime) ||
+				!/^\d{9,11}$/.test(window.endTime) ||
+				Number(window.endTime) <= Number(window.startTime)
+			)
+				throw new Error("CSD script inventory requires a valid observation window.");
+			query = `?${new URLSearchParams({ startTime: window.startTime, endTime: window.endTime })}`;
+		}
+		return this.#jsonOnce(path + query, "GET", undefined, signal, 4 * 1024 * 1024, Math.min(this.#timeoutMs, 6000));
+	}
+
 	/** Read one exact configuration object for administrative guidance. */
 	readGuidanceObject(path: string, signal?: AbortSignal, inventory = false) {
 		if (

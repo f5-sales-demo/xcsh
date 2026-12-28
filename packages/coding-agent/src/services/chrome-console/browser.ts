@@ -122,6 +122,8 @@ async function startDisplay(dir: string, env: NodeJS.ProcessEnv, signal: AbortSi
 
 export interface ConsoleBrowser {
 	page: Page;
+	version: string;
+	display: ConsoleDisplay;
 	close(): Promise<void>;
 }
 
@@ -129,6 +131,7 @@ export async function launchConsoleBrowser(options: {
 	signal: AbortSignal;
 	display?: ConsoleDisplay;
 	proxy?: ConsoleProxy;
+	diagnostics?: { fixtureOrigin?: string };
 	onClosed?: () => void;
 }): Promise<ConsoleBrowser> {
 	const display = options.display ?? defaultDisplay;
@@ -141,7 +144,7 @@ export async function launchConsoleBrowser(options: {
 	const signal = AbortSignal.any([options.signal, owner.signal]);
 	signal.throwIfAborted();
 	const env = browserEnvironment();
-	const dir = await mkdtemp(join(tmpdir(), "xcsh-chrome-console-"));
+	const dir = await mkdtemp(join(tmpdir(), options.diagnostics ? "xcsh-chrome-diagnostics-" : "xcsh-chrome-console-"));
 	let browser: Browser | undefined;
 	let stopDisplay: (() => Promise<void>) | undefined;
 	let closing: Promise<void> | undefined;
@@ -174,15 +177,23 @@ export async function launchConsoleBrowser(options: {
 		// Puppeteer Core accepts the discovered executable without loading project configuration.
 		const { default: puppeteer } = await import("puppeteer-core");
 		const proxyUrl = proxy ? new URL(proxy.origin) : undefined;
+		const fixtureOrigin = options.diagnostics?.fixtureOrigin;
+		const restricted = !options.diagnostics || fixtureOrigin !== undefined;
+		const allowedOrigin = proxyUrl?.origin ?? fixtureOrigin;
+		const allowedHost = allowedOrigin ? new URL(allowedOrigin).hostname : undefined;
 		const args = [
 			"--app=about:blank",
 			"--disable-extensions",
 			"--disable-quic",
 			"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-			`--host-resolver-rules=MAP * ~NOTFOUND${proxyUrl ? `, EXCLUDE ${proxyUrl.hostname}` : ""}`,
-			`--proxy-server=http://127.0.0.1:${proxyUrl?.port ?? "1"}`,
-			`--proxy-bypass-list=<-loopback>${proxyUrl ? `;${proxyUrl.origin}` : ""}`,
 		];
+		if (restricted) {
+			args.push(
+				`--host-resolver-rules=MAP * ~NOTFOUND${allowedHost ? `, EXCLUDE ${allowedHost}` : ""}`,
+				`--proxy-server=http://127.0.0.1:${proxyUrl?.port ?? "1"}`,
+				`--proxy-bypass-list=<-loopback>${allowedOrigin ? `;${allowedOrigin}` : ""}`,
+			);
+		}
 		if (display === "wayland") args.push("--ozone-platform=wayland");
 		if (display === "xorg" || display === "isolated") args.push("--ozone-platform=x11");
 		browser = await puppeteer.launch({
@@ -205,15 +216,17 @@ export async function launchConsoleBrowser(options: {
 		const [page, ...otherPages] = await browser.pages();
 		if (!page) throw new Error("Chrome did not create a Console window.");
 		await Promise.all(otherPages.map(other => other.close()));
-		await page.setBypassServiceWorker(true);
-		await page.setCacheEnabled(false);
-		await page.setRequestInterception(true);
-		page.on("request", request => {
-			const url = request.url();
-			const allowed =
-				url === "about:blank" || (proxyUrl && URL.canParse(url) && new URL(url).origin === proxyUrl.origin);
-			void (allowed ? request.continue() : request.abort("blockedbyclient")).catch(() => {});
-		});
+		if (!options.diagnostics) {
+			await page.setBypassServiceWorker(true);
+			await page.setCacheEnabled(false);
+			await page.setRequestInterception(true);
+			page.on("request", request => {
+				const url = request.url();
+				const allowed =
+					url === "about:blank" || (proxyUrl && URL.canParse(url) && new URL(url).origin === proxyUrl.origin);
+				void (allowed ? request.continue() : request.abort("blockedbyclient")).catch(() => {});
+			});
+		}
 		browser.on("targetcreated", target => {
 			if (target.type() === "page")
 				void target
@@ -238,7 +251,7 @@ export async function launchConsoleBrowser(options: {
 		};
 		page.once("close", closed);
 		browser.once("disconnected", closed);
-		return { page, close };
+		return { page, close, display, version: options.diagnostics ? await browser.version() : "" };
 	} catch (error) {
 		await close();
 		if (signal.aborted) signal.throwIfAborted();

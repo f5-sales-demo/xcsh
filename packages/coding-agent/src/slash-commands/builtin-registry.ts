@@ -619,6 +619,19 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		allowArgs: true,
 		handle: async (command, runtime) => {
 			runtime.ctx.editor.setText("");
+			const diagnostics = /^diagnostics(?:\s+|$)/i.exec(command.args.trim());
+			if (diagnostics) {
+				const runner = runtime.ctx.session.extensionRunner;
+				const handler = runner?.getCommand("chrome-diagnostics");
+				if (runner && handler) {
+					await handler.handler(command.args.trim().slice(diagnostics[0].length), runner.createCommandContext());
+				} else {
+					runtime.ctx.showStatus(
+						"Chrome diagnostics unavailable. Install or enable the Chrome Marketplace plugin, or upgrade it if installed.",
+					);
+				}
+				return;
+			}
 			const { handleChromeCommand } = await import("./browser-command");
 			await handleChromeCommand(runtime.ctx, command.args);
 		},

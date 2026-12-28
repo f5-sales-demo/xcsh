@@ -367,7 +367,12 @@ export class ModelFamilySelectorComponent extends Container {
 		if (!hit || !this.#view().ids.includes(hit.id)) return;
 		this.#selection.selectResult(hit.id);
 		this.#clearSelectionRender();
-		if (hit.recovery) this.#recover(hit.id, hit.recovery);
+		if (hit.recovery) {
+			this.#recover(hit.id, hit.recovery);
+		} else {
+			const state = this.options.inspect(hit.id);
+			if (!state.recovery && completeFamilyReview(state.review)) void this.#selectFamily(hit.id);
+		}
 		this.tui.requestRender();
 	}
 
