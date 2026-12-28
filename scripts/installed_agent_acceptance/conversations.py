@@ -520,7 +520,9 @@ class ConversationRun:
         )
         if self.case.fault == "support-list":
             self.check = "support-panel"
-            check_support_panel(terminal, self.fixture, turn, index)
+            check_support_panel(
+                terminal, self.fixture, turn, index, cold_start=self.scripted
+            )
             return False, False
         terminal.paste_prompt(turn.prompt)
         network_start = len(self.fixture.events.requests)

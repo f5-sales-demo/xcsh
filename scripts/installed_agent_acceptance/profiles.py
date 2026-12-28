@@ -267,7 +267,9 @@ def qualify_scripted_family(
     fixture.state.model_ids = list(transport_by_model)
     config_path = agent / "config.yml"
     config = json.loads(config_path.read_text())
-    if not select_family:
+    if select_family:
+        config.get("routing", {}).pop("defaultModelFamily", None)
+    else:
         config["routing"] = {"defaultModelFamily": "litellm/anthropic"}
     config["modelProviderAllowlist"] = ["litellm", "anthropic"]
     write_json(config_path, config)
