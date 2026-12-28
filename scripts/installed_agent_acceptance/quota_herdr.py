@@ -508,7 +508,7 @@ class Audit:
             "failed refresh", "Refresh failed", "HTTP 403", "Not applicable"
         )
         self.expect(
-            observed and observed[0] in denied,
+            observed and observed[1] in denied,
             "A failed refresh retains the earlier observation",
         )
         self.begin(fixture="browse-changed")
