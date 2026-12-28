@@ -22,6 +22,7 @@ Use UTC and the requested namespace under `/api/data/namespaces/{namespace}/`.
 - On request, POST only the latest `securityEventContinuation` for another event page. Restart the query if expired.
 - POST `audit_logs` with `scroll: true` and use its `scroll_id` at `audit_logs/scroll`. Other log types also support documented `search_after` with `sort_values: last_sort_values`. Omit cursor values in replies.
 - POST `audit: { namespace, kind, name, startTime, endTime }` for exact object changes in whole-second UTC. Omit both times for the last hour. Ask if the target or change is unclear. Report requested and queried windows, scan and diff coverage.
+- POST `auditActivity: { startTime, endTime }` for a bounded summary of who changed configuration. Use whole-second UTC. Add `tenantWide: true` only for an explicitly tenant-wide request. Report scan coverage and count failed writes separately. Audit USER aggregation counts records, including reads. XC audit aggregation does not support NAMESPACE.
 - POST `app_security/metrics` with the UTC window, `step` and `group_by`. Use `VH_NAME` for virtual host labels. Report the returned step and configuration-audit coverage separately.
 - GET `alerts/history?start_time=…&end_time=…` or `dns_load_balancers/health_status`. For alerts, use `startsAt`, labels and status.
 

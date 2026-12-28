@@ -582,14 +582,14 @@
       "40a991e9"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
-      "d41cff04",
-      "779d0b21",
-      "1a6da36c",
-      "79068046",
-      "33e3104f",
-      "55cc2ed9",
-      "9c403294",
-      "2c841a6e"
+      "c856a26c",
+      "a3f9bc56",
+      "1c98a132",
+      "29d408cc",
+      "711f7ead",
+      "ce993154",
+      "99bc9373",
+      "8d925dd7"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
@@ -832,14 +832,14 @@
       "823b9507"
     ],
     "packages/coding-agent/src/tools/xcsh-api-renderer.ts": [
-      "9cc68227",
-      "16ea3225",
-      "3a56f05b",
-      "2b61732d",
-      "bb416a61",
-      "a667d71b",
-      "0807d4a9",
-      "c1b77ec9"
+      "3ca4eff7",
+      "1b11bc55",
+      "1224555f",
+      "d5b4425f",
+      "63d6ec16",
+      "866ee81c",
+      "fe884632",
+      "172d7055"
     ],
     "packages/coding-agent/src/tools/xcsh-context-renderer.ts": [
       "e9b11edb",
@@ -2563,13 +2563,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 914,
+      "line": 915,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 938,
+      "line": 939,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -3229,19 +3229,19 @@
     },
     {
       "file": "packages/coding-agent/src/tools/xcsh-api-renderer.ts",
-      "line": 897,
+      "line": 991,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/xcsh-api-renderer.ts",
-      "line": 898,
+      "line": 992,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/xcsh-api-renderer.ts",
-      "line": 945,
+      "line": 1042,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },

@@ -357,10 +357,10 @@ export class XCSHApiClient {
 	}
 
 	/** Audit POSTs are queries and scrolls on the verified namespace. */
-	readSupportAudit(namespace: string, path: string, body: unknown, signal: AbortSignal) {
+	readAudit(namespace: string, path: string, body: unknown, signal: AbortSignal) {
 		const root = `/api/data/namespaces/${namespace}/audit_logs`;
 		if (!isNamespaceName(namespace) || (path !== root && path !== `${root}/scroll`))
-			throw new Error("Unsupported Support audit read.");
+			throw new Error("Unsupported audit read.");
 		const requestId = crypto.randomUUID();
 		return this.#jsonOnce(path, "POST", body, signal, 12 * 1024 * 1024, this.#timeoutMs, requestId).then(
 			response => ({ ...response, requestId }),

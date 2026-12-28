@@ -38,6 +38,7 @@ import {
 	captureContextExecution,
 	captureXcshToolExecution,
 	connectedAccountForExecution,
+	consoleContextChangeSignal,
 	contextExecutionScope,
 	currentContextExecution,
 	isCurrentXcshExecution,
@@ -48,21 +49,29 @@ import { XCSHApiClient } from "../services/xcsh-api-client";
 import {
 	isXcshAssistantQueryPath,
 	isXcshAuditQueryPath,
+	normalizedOperationPath,
 	resolveWhoamiPath,
 	WHOAMI_NAMESPACE_GUIDANCE,
 	WHOAMI_PATH,
 	xcshPathname,
 	xcshQueryKind,
 } from "../services/xcsh-api-paths";
+import { type AuditActivity, auditActivityFacts, readAuditActivity } from "../services/xcsh-audit-activity";
 import { auditContinuationLines, type XcshAuditContinuation, XcshAuditCursors } from "../services/xcsh-audit-cursors";
 import { readXcshAuditHistory, type XcshAuditHistory } from "../services/xcsh-audit-history";
-import { lastHourAuditWindow } from "../services/xcsh-audit-window";
+import {
+	boundAuditWindow,
+	isUtcAuditTime,
+	lastHourAuditWindow,
+	requestsTenantAudit,
+} from "../services/xcsh-audit-window";
 import { nonblankString } from "../services/xcsh-connected-account";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
 import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "../services/xcsh-env";
 import type { IamRead } from "../services/xcsh-iam";
 import { isIamReadPath } from "../services/xcsh-iam-paths";
+import { isNamespaceName } from "../services/xcsh-namespace";
 import {
 	formatXcshRequestScope,
 	type XcshRequestScope,
@@ -334,6 +343,20 @@ const xcshApiSchema = Type.Object({
 			},
 		),
 	),
+	auditActivity: Type.Optional(
+		Type.Object(
+			{
+				startTime: Type.String(),
+				endTime: Type.String(),
+				tenantWide: Type.Optional(Type.Literal(true)),
+			},
+			{
+				additionalProperties: false,
+				description:
+					"Read-only POST summary of recorded XC configuration writes and actors. Supply UTC bounds. Uses the active namespace unless the user explicitly asks for tenant-wide audit activity.",
+			},
+		),
+	),
 	expandDiscovery: Type.Optional(
 		Type.Boolean({
 			description:
@@ -463,6 +486,7 @@ export interface XcshApiToolDetails {
 	traffic?: XcshTrafficReport;
 	trace?: XcshRequestTrace;
 	audit?: XcshAuditHistory;
+	auditActivity?: AuditActivity;
 	auditContinuation?: XcshAuditContinuation;
 	securityEvents?: SecurityEventPage;
 	securityMetrics?: SecurityMetrics;
@@ -1768,6 +1792,77 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					details: details && { ...details, trace: result.trace },
 				});
 			}
+			if (params.auditActivity !== undefined) {
+				const { auditActivity, method, ...options } = params;
+				if (method !== "POST" || Object.values(options).some(value => value !== undefined))
+					return this.#errorResult("Use only method POST and auditActivity to read the active XC context.");
+				const { tenantWide, startTime, endTime } = auditActivity;
+				const human = this.session.getActiveHumanInput?.()?.text;
+				if (tenantWide && human && !requestsTenantAudit(human))
+					return this.#errorResult("An explicit tenant-wide audit request is required for the system stream.");
+				const active = env[XCSH_NAMESPACE];
+				const namespace = tenantWide ? "system" : active;
+				if (!isNamespaceName(namespace) || (!tenantWide && namespace === "system"))
+					return this.#errorResult(
+						"Select a concrete XC namespace or explicitly request tenant-wide audit activity.",
+					);
+				if (this.#readScope && namespace !== this.#readScope.namespace) {
+					this.#readScope.blocked();
+					return this.#errorResult(this.#readScope.explanation);
+				}
+				if (!isUtcAuditTime(startTime) || !isUtcAuditTime(endTime) || startTime >= endTime)
+					return this.#errorResult("Use increasing UTC timestamps (YYYY-MM-DDTHH:mm:ssZ).");
+				const window = { startTime, endTime };
+				const bounded = boundAuditWindow(window, Date.now());
+				if ("error" in bounded) return this.#errorResult(bounded.error);
+				if (bounded.requestedWindow) return this.#errorResult("Choose a window of up to 720 hours.");
+
+				const [apiBase, apiToken] = this.#resolveCredentials();
+				if (!apiBase || !apiToken) return this.#errorResult("Activate an XC context with a standard API token.");
+				if (!isUnchangedConsoleExecution(this.session.settings, snapshot))
+					return this.#errorResult("The active XC context changed. Run the audit summary again.");
+				const contextSignal = consoleContextChangeSignal(this.session.settings);
+				const readSignal = signal ? AbortSignal.any([signal, contextSignal]) : contextSignal;
+				const client = new XCSHApiClient({
+					apiUrl: apiBase,
+					apiToken,
+					delegatedTenant: snapshot.delegatedTenant,
+					fetch: (url, init) => this.#fetch(apiBase, String(url), init ?? {}),
+				});
+				try {
+					const report = await readAuditActivity(
+						{ ...window, namespace },
+						(path, payload, requestSignal) => client.readAudit(namespace, path, payload, requestSignal),
+						this.#readScope
+							? undefined
+							: async (path, requestSignal) => {
+									const requestId = crypto.randomUUID();
+									const response = await client.readIam(path, requestId, requestSignal);
+									return { status: response.status, body: response.body, requestId };
+								},
+						readSignal,
+					);
+					if (!isUnchangedConsoleExecution(this.session.settings, snapshot))
+						return this.#errorResult("The active XC context changed. Run the audit summary again.");
+					const receipt = report.receipts[0];
+					const reportScope = xcshRequestScope(snapshot, receipt ? [receipt.path] : []);
+					return this.#maskOutput({
+						content: [{ type: "text", text: auditActivityFacts(report) }],
+						details: {
+							method,
+							url: "",
+							status: receipt?.status ?? 0,
+							requestId: receipt?.requestId ?? "",
+							resolvedPath: receipt?.path,
+							scope: reportScope,
+							auditActivity: report,
+						},
+						isError: report.coverage === "unavailable" || undefined,
+					});
+				} catch {
+					return this.#errorResult("The audit summary was interrupted.");
+				}
+			}
 			if (params.audit !== undefined) {
 				const { audit, method, contextName, ...options } = params;
 				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
@@ -2189,6 +2284,22 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		) {
 			return this.#errorResult("An expected certificate UID requires one named HTTP load balancer GET.");
 		}
+		if (
+			params.method === "POST" &&
+			requestPaths.some(path =>
+				/\/audit_logs\/aggregation\/?$/i.test(normalizedOperationPath(resolvePath(path), apiBase || undefined)),
+			) &&
+			Object.values(apiFields(apiFields(params.payload)?.aggs) ?? {}).some(aggregation => {
+				const field = apiFields(apiFields(aggregation)?.field_aggregation)?.field;
+				return (
+					typeof field === "string" &&
+					this.#contextEnv.resolvePayloadVars(field).trim().toUpperCase() === "NAMESPACE"
+				);
+			})
+		)
+			return this.#errorResult(
+				"XC audit aggregation does not support NAMESPACE. Use a namespace-scoped audit query.",
+			);
 		if (
 			execution?.requiresTypedAudit &&
 			params.method === "POST" &&

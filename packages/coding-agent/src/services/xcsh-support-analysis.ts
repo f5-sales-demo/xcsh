@@ -432,9 +432,7 @@ export class SupportCaseAnalysis {
 							{ ...window, namespace, kind: auditKinds[target.kind], name: target.name },
 							async (path, payload) => {
 								scope();
-								const reply = await client
-									.readSupportAudit(namespace, path, payload, signal)
-									.catch(() => undefined);
+								const reply = await client.readAudit(namespace, path, payload, signal).catch(() => undefined);
 								scope();
 								this.#state.requests.push({
 									method: "POST",

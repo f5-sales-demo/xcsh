@@ -112,6 +112,7 @@ import { sameTenantSessionBinding } from "../services/tenant-session-binding";
 import { resolveTenantWorkspacePath } from "../services/tenant-workspace";
 import { XCSHApiError } from "../services/xcsh-api-client";
 import { prepareApplicationInventoryRead, requestsExplicitXcApi } from "../services/xcsh-api-paths";
+import { prepareAuditActivity } from "../services/xcsh-audit-window";
 import type { ContextService } from "../services/xcsh-context";
 import { isIamToolReport } from "../services/xcsh-iam";
 import { coordinateSessionTitle } from "../utils/title-generator";
@@ -4911,6 +4912,7 @@ export class AgentSession {
 		const routeLocally =
 			eligibleForLocalRead &&
 			!tenantOverview &&
+			!(this.getPreparedTool("xcsh_api") && prepareAuditActivity(scopedReadText, Date.now())) &&
 			!explicitXcApi &&
 			!supportQuotaClauses(scopedReadText) &&
 			!(
@@ -6660,6 +6662,67 @@ export class AgentSession {
 		}
 	}
 
+	async #promptAuditActivity(
+		message: Extract<AgentMessage, { role: "user" }>,
+		question: string,
+		execution: ContextExecutionSnapshot,
+		generation: number,
+		signal: AbortSignal | undefined,
+		onAdmission: () => void,
+	): Promise<boolean> {
+		const tool = this.getPreparedTool("xcsh_api");
+		const intent = tool && prepareAuditActivity(question, message.timestamp);
+		if (!intent) return false;
+		const admission = this.#nativeReadAdmission(execution, generation, signal);
+		const directive = `prepared-audit-activity-${this.#turnPhase.current.turnId}`;
+		try {
+			if (!admission.ready()) return !admission.current();
+			const options: AgentPromptOptions = { signal: admission.signal };
+			const messages: AgentMessage[] = [message];
+			if ("error" in intent) options.preparedResponse = () => intent.error;
+			else {
+				const call: ToolCall = {
+					type: "toolCall",
+					id: `call_audit_activity_${crypto.randomUUID().replaceAll("-", "")}`,
+					name: "xcsh_api",
+					arguments: { method: "POST", auditActivity: intent.query },
+				};
+				this.#toolChoiceQueue.push(
+					(function* () {
+						if (admission.onBranch()) yield { type: "function", name: "xcsh_api" } as const;
+					})(),
+					{ label: directive, preparedCall: call },
+				);
+				options.preparedCallsOnChat = true;
+				if (intent.remainder) {
+					options.continueAfterPreparedCalls = true;
+					messages.unshift({
+						role: "custom",
+						customType: "xcsh-audit-activity-remainder",
+						content: `The audit summary is shown in a local report. Its tool result contains counts and coverage only. Continue with the remaining request:\n${intent.remainder}`,
+						display: false,
+						contextOnly: true,
+						attribution: "agent",
+						timestamp: message.timestamp,
+					});
+				} else options.preparedToolAnswer = result => (result.toolCallId === call.id ? "" : undefined);
+			}
+			await this.#promptAgentWithIdleRetry(messages, options, () => {
+				if (!admission.atLeaf() || !admission.current() || this.getPreparedTool("xcsh_api") !== tool)
+					admission.cancel();
+				admission.signal.throwIfAborted();
+				onAdmission();
+			});
+			return true;
+		} catch (error) {
+			if (!admission.current()) return true;
+			throw error;
+		} finally {
+			this.#toolChoiceQueue.removeByLabel(directive);
+			admission.dispose();
+		}
+	}
+
 	async #promptIam(
 		message: Extract<AgentMessage, { role: "user" }>,
 		question: string,
@@ -7167,6 +7230,20 @@ export class AgentSession {
 				!this.#extensionToolNames.has(schemaDocumentation.name);
 			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
 			const mixedRead = humanQuestion ? supportQuotaClauses(humanQuestion) : undefined;
+			if (
+				message.role === "user" &&
+				humanQuestion &&
+				execution &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				!this.#planModeState?.enabled &&
+				(await this.#promptAuditActivity(message, humanQuestion, execution, generation, options?.signal, () => {
+					agentLoopStarted = true;
+				}))
+			) {
+				if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
+				return;
+			}
 			if (
 				message.role === "user" &&
 				humanQuestion &&

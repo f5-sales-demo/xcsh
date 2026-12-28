@@ -502,6 +502,36 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("rejects NAMESPACE aggregation without dispatch and allows USER", async () => {
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(async () => Response.json({ aggs: {} }), { preconnect() {} }),
+		);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "fixture-token",
+					XCSH_NAMESPACE: "demo",
+				}),
+			);
+			const path = "/api/data/namespaces/{namespace}/audit_logs/aggregation?fixture=1";
+			const aggregation = (field: string) => ({
+				method: "POST" as const,
+				path,
+				fresh: true,
+				payload: { aggs: { activity: { field_aggregation: { field } } } },
+			});
+			const rejected = await tool.execute("namespace", aggregation("NAMESPACE"));
+			expect(rejected.isError).toBe(true);
+			expect(rejected.content[0]).toMatchObject({ text: expect.stringContaining("does not support NAMESPACE") });
+			expect(fetcher).toHaveBeenCalledTimes(0);
+			expect((await tool.execute("user", aggregation("USER"))).isError).toBeUndefined();
+			expect(fetcher).toHaveBeenCalledTimes(1);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("rejects unbound audit requests for the last-hour turn before dispatch", async () => {
 		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
 		let timestamp = Date.parse("2026-12-21T09:06:04Z");
