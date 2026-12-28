@@ -18,18 +18,18 @@ export interface LiteLLMLoginModelChoice extends LoginModelChoice {
 
 export const LITELLM_LOGIN_MODEL_CHOICES: readonly LiteLLMLoginModelChoice[] = [
 	{
-		label: "GPT-6.1 Sol",
+		label: "GPT-6.1 Terra",
 		description: "OpenAI Responses model with medium reasoning",
 		provider: "litellm",
-		modelId: "gpt-6.1-sol",
+		modelId: "gpt-6.1-terra",
 		thinkingLevel: ThinkingLevel.Medium,
 	},
 	{
-		label: "Claude Opus 5.5",
-		description: "Anthropic Messages model with high reasoning",
+		label: "Claude Sonnet 5.6",
+		description: "Anthropic Messages model with medium reasoning",
 		provider: "anthropic",
-		modelId: "claude-opus-5-5",
-		thinkingLevel: ThinkingLevel.High,
+		modelId: "claude-sonnet-5-6",
+		thinkingLevel: ThinkingLevel.Medium,
 	},
 ];
 
@@ -42,10 +42,10 @@ export const GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE: LoginModelChoice = {
 };
 
 export const OPENAI_CODEX_LOGIN_MODEL_CHOICE: LoginModelChoice = {
-	label: "GPT-6.1 Sol",
+	label: "GPT-6.1 Terra",
 	description: "OpenAI Codex subscription model with medium reasoning",
 	provider: "openai-codex",
-	modelId: "gpt-6.1-sol",
+	modelId: "gpt-6.1-terra",
 	thinkingLevel: ThinkingLevel.Medium,
 };
 
@@ -59,14 +59,16 @@ export const ANTHROPIC_LOGIN_MODEL_CHOICE: LoginModelChoice = {
 
 export function getAvailableLiteLLMLoginModelChoices(availableModelIds: readonly string[]): LiteLLMLoginModelChoice[] {
 	return LITELLM_LOGIN_MODEL_CHOICES.flatMap(choice => {
-		const family = choice.provider === "anthropic" ? "opus" : "sol";
+		const family = choice.provider === "anthropic" ? "sonnet" : "terra";
 		const id = findAutomaticModel(`${choice.provider}/latest-${family}`, availableModelIds, id => ({
 			provider: choice.provider,
 			id,
 		}));
 		if (!id) return [];
-		const version = family === "sol" ? id.split("-")[1] : id.split("-").slice(2, 4).join(".");
-		return [{ ...choice, modelId: id, label: family === "sol" ? `GPT-${version} Sol` : `Claude Opus ${version}` }];
+		const version = family === "terra" ? id.split("-")[1] : id.split("-").slice(2, 4).join(".");
+		return [
+			{ ...choice, modelId: id, label: family === "terra" ? `GPT-${version} Terra` : `Claude Sonnet ${version}` },
+		];
 	});
 }
 
@@ -235,7 +237,12 @@ function resolveAvailableLoginChoice(
 	advertised?: readonly string[],
 ): LoginModelChoice | undefined {
 	const available = models.filter(
-		model => model.provider === choice.provider && (!advertised || advertised.includes(model.id)),
+		model =>
+			model.provider === choice.provider &&
+			model.visibility !== "hide" &&
+			(!advertised || advertised.includes(model.id)) &&
+			(choice.provider !== "litellm" || model.litellmAudit?.capability === "agent") &&
+			(choice.provider !== "openai-codex" || model.api === "openai-codex-responses"),
 	);
 	const family =
 		choice.provider === "anthropic"
@@ -243,7 +250,7 @@ function resolveAvailableLoginChoice(
 				? "sonnet"
 				: "opus"
 			: ["litellm", "openai-codex"].includes(choice.provider)
-				? "sol"
+				? "terra"
 				: undefined;
 	const selected = family
 		? findAutomaticModel(`${choice.provider}/latest-${family}`, available, model => model)

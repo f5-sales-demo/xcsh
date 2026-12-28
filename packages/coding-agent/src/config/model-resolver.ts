@@ -26,16 +26,35 @@ import type { Settings } from "./settings";
 export const defaultModelPerProvider: Record<KnownProvider, string> = {
 	...DEFAULT_MODEL_PER_PROVIDER,
 	anthropic: "latest-sonnet",
-	litellm: "latest-sol",
+	litellm: "latest-terra",
 	openai: "latest-sol",
-	"openai-codex": "latest-sol",
+	"openai-codex": "latest-terra",
 };
 
-export function findProviderDefaultModel(provider: string, candidates: Model<Api>[]): Model<Api> | undefined {
+type AutomaticCatalog = Partial<Pick<ModelRegistry, "getAutomaticModelCandidates">>;
+
+function resolveAutomaticModel(
+	selector: string,
+	provider: string,
+	candidates: Model<Api>[],
+	registry?: AutomaticCatalog,
+): Model<Api> | undefined {
+	return findAutomaticModel(
+		selector,
+		registry?.getAutomaticModelCandidates?.(provider, candidates) ?? candidates,
+		model => model,
+	);
+}
+
+export function findProviderDefaultModel(
+	provider: string,
+	candidates: Model<Api>[],
+	registry?: AutomaticCatalog,
+): Model<Api> | undefined {
 	const id = defaultModelPerProvider[provider as KnownProvider];
 	const selector = `${provider}/${id}`;
 	return parseAutomaticModelSelector(selector)
-		? findAutomaticModel(selector, candidates, model => model)
+		? resolveAutomaticModel(selector, provider, candidates, registry)
 		: candidates.find(model => model.provider === provider && model.id === id);
 }
 
@@ -228,13 +247,14 @@ export interface ModelMatchPreferences {
 
 export type CanonicalModelRegistry = Partial<
 	Pick<ModelRegistry, "resolveCanonicalModel" | "getCanonicalVariants" | "getCanonicalId">
->;
+> &
+	AutomaticCatalog;
 export type ModelLookupRegistry = Pick<ModelRegistry, "getAvailable"> & Partial<CanonicalModelRegistry>;
 type CliModelRegistry = Pick<ModelRegistry, "getAll"> &
 	Partial<Pick<ModelRegistry, "getAvailable" | "getProviderAccessState">> &
 	Partial<CanonicalModelRegistry>;
-type InitialModelRegistry = Pick<ModelRegistry, "getAvailable" | "find">;
-type RestorableModelRegistry = Pick<ModelRegistry, "getAvailable" | "find" | "getApiKey">;
+type InitialModelRegistry = Pick<ModelRegistry, "getAvailable" | "find"> & AutomaticCatalog;
+type RestorableModelRegistry = Pick<ModelRegistry, "getAvailable" | "find" | "getApiKey"> & AutomaticCatalog;
 
 interface ModelPreferenceContext {
 	modelUsageRank: Map<string, number>;
@@ -364,8 +384,9 @@ function tryMatchModel(
 	context: ModelPreferenceContext,
 	options?: { modelRegistry?: CanonicalModelRegistry },
 ): Model<Api> | undefined {
-	if (parseAutomaticModelSelector(modelPattern)) {
-		return findAutomaticModel(modelPattern, availableModels, model => model);
+	const automatic = parseAutomaticModelSelector(modelPattern);
+	if (automatic) {
+		return resolveAutomaticModel(modelPattern, automatic.provider, availableModels, options?.modelRegistry);
 	}
 	// Explicit provider/model selectors always bypass canonical coalescing.
 	const exactRefMatch = findExactModelReferenceMatch(modelPattern, availableModels);
@@ -1364,7 +1385,7 @@ export async function findInitialModel(options: {
 	if (defaultProvider && defaultModelId) {
 		const selector = `${defaultProvider}/${defaultModelId}`;
 		const found = parseAutomaticModelSelector(selector)
-			? findAutomaticModel(selector, modelRegistry.getAvailable(), model => model)
+			? resolveAutomaticModel(selector, defaultProvider, modelRegistry.getAvailable(), modelRegistry)
 			: modelRegistry.find(defaultProvider, defaultModelId);
 		if (found && found.litellmAudit?.capability !== "chat") {
 			model = found;
@@ -1379,7 +1400,7 @@ export async function findInitialModel(options: {
 	if (availableModels.length > 0) {
 		// Try to find a default model from known providers
 		for (const provider of Object.keys(defaultModelPerProvider) as KnownProvider[]) {
-			const match = findProviderDefaultModel(provider, availableModels);
+			const match = findProviderDefaultModel(provider, availableModels, modelRegistry);
 			if (match) {
 				return { model: match, thinkingLevel: undefined, fallbackMessage: undefined };
 			}
@@ -1440,7 +1461,7 @@ export async function restoreModelFromSession(
 		// Try to find a default model from known providers
 		let fallbackModel: Model<Api> | undefined;
 		for (const provider of Object.keys(defaultModelPerProvider) as KnownProvider[]) {
-			const match = findProviderDefaultModel(provider, availableModels);
+			const match = findProviderDefaultModel(provider, availableModels, modelRegistry);
 			if (match) {
 				fallbackModel = match;
 				break;

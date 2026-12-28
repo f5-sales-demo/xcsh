@@ -136,15 +136,17 @@ describe("Settings", () => {
 
 	it("persists the independent LiteLLM context tier", async () => {
 		const settings = await Settings.init({ cwd: projectDir, agentDir });
-		expect(settings.get("providers.litellmContextTier")).toBe("standard");
+		expect(settings.get("providers.litellmContextTier")).toBe("provider-max");
 
-		settings.set("providers.litellmContextTier", "provider-max");
+		settings.set("providers.litellmContextTier", "codex-max");
+		settings.set("providers.openaiContextTier", "standard");
 		await settings.flush();
 		_resetSettingsForTest();
 
 		const reloaded = await Settings.init({ cwd: projectDir, agentDir });
-		expect(reloaded.get("providers.litellmContextTier")).toBe("provider-max");
-		expect((await readSettings()).providers).toMatchObject({ litellmContextTier: "provider-max" });
+		expect(reloaded.get("providers.litellmContextTier")).toBe("codex-max");
+		expect(reloaded.get("providers.openaiContextTier")).toBe("standard");
+		expect((await readSettings()).providers).toMatchObject({ litellmContextTier: "codex-max" });
 	});
 
 	it("migrates the exact generated v8 LiteLLM roles and preserves custom roles", async () => {
@@ -159,8 +161,8 @@ describe("Settings", () => {
 
 		const settings = await Settings.init({ cwd: projectDir, agentDir });
 		expect(settings.get("modelRoles")).toEqual({
-			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/latest-sol:medium",
+			smol: "litellm/latest-luna:low",
+			default: "litellm/latest-terra:medium",
 			slow: "litellm/latest-sol:high",
 			plan: "litellm/latest-sol:high",
 		});
@@ -179,7 +181,7 @@ describe("Settings", () => {
 		expect((await readSettings()).modelRoles).toEqual(customRoles);
 	});
 
-	it("migrates saved LiteLLM role efforts once and preserves later exact selections", async () => {
+	it("preserves explicitly pinned LiteLLM roles and efforts through migration", async () => {
 		await writeSettings({
 			modelRoles: {
 				default: "litellm/gpt-6.1-sol:high",
@@ -190,9 +192,9 @@ describe("Settings", () => {
 		});
 		const settings = await Settings.init({ cwd: projectDir, agentDir });
 		expect(settings.getModelRoles()).toMatchObject({
-			default: "litellm/latest-sol:high",
-			slow: "litellm/latest-sol:xhigh",
-			plan: "litellm/latest-sol",
+			default: "litellm/gpt-6.1-sol:high",
+			slow: "litellm/gpt-6.1-sol:xhigh",
+			plan: "litellm/gpt-6.1-sol",
 			reviewer: "litellm/gpt-6.1-sol:medium",
 		});
 		settings.setModelRole("default", "litellm/gpt-6.1-sol:medium");

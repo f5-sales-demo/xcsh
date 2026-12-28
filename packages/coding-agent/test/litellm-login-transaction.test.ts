@@ -24,7 +24,7 @@ function createPaths() {
 
 function createSession(options?: { failModelApply?: boolean; failRoleApply?: boolean; selectedModel?: Model }) {
 	const previousModel = { id: "previous", provider: "previous-provider" } as Model;
-	const selectedModel = options?.selectedModel ?? ({ id: "gpt-6.1-sol", provider: "litellm" } as Model);
+	const selectedModel = options?.selectedModel ?? ({ id: "gpt-6.1-terra", provider: "litellm" } as Model);
 	const refresh = vi.fn(async () => {});
 	let modelRoles: Record<string, string> = { default: "previous-provider/previous:medium", smol: "other/smol" };
 	let modelProviderAllowlist = ["existing-provider"];
@@ -69,8 +69,8 @@ function createSession(options?: { failModelApply?: boolean; failRoleApply?: boo
 	};
 }
 
-const GPT = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "gpt-6.1-sol")!;
-const OPUS = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "claude-opus-5-5")!;
+const GPT = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "gpt-6.1-terra")!;
+const SONNET = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "claude-sonnet-5-6")!;
 
 describe("commitLiteLLMLogin", () => {
 	it("preserves both files when the temporary connection write fails", async () => {
@@ -111,7 +111,7 @@ describe("commitLiteLLMLogin", () => {
 		await commitLiteLLMLogin({
 			...paths,
 			credentials: { baseUrl: "https://litellm.example.test", apiKey: "sk-test" },
-			probe: { reachable: true, models: ["gpt-6.1-sol"], apiBasePath: "/api/v1" },
+			probe: { reachable: true, models: ["gpt-6.1-terra"], apiBasePath: "/api/v1" },
 			choice: GPT,
 			session: state.session,
 		});
@@ -125,12 +125,12 @@ describe("commitLiteLLMLogin", () => {
 		expect(fs.existsSync(paths.configPath)).toBe(true);
 		expect(state.refresh).toHaveBeenCalledWith("online");
 		expect(state.setModel).toHaveBeenCalledWith(state.selectedModel, "default", {
-			selector: "litellm/gpt-6.1-sol",
+			selector: "litellm/gpt-6.1-terra",
 			thinkingLevel: ThinkingLevel.Medium,
 		});
 		expect(state.getModelRoles()).toEqual({
-			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/latest-sol:medium",
+			smol: "litellm/latest-luna:low",
+			default: "litellm/latest-terra:medium",
 			slow: "litellm/latest-sol:high",
 			plan: "litellm/latest-sol:high",
 		});
@@ -143,7 +143,7 @@ describe("commitLiteLLMLogin", () => {
 		await commitLiteLLMLogin({
 			...paths,
 			credentials: { baseUrl: "https://litellm.example.test", apiKey: "sk-test" },
-			probe: { reachable: true, models: ["gpt-6.1-sol"], apiBasePath: "/v1" },
+			probe: { reachable: true, models: ["gpt-6.1-terra"], apiBasePath: "/v1" },
 			choice: GPT,
 			restrictPicker: true,
 			session: state.session,
@@ -159,7 +159,7 @@ describe("commitLiteLLMLogin", () => {
 		await commitLiteLLMLogin({
 			...paths,
 			credentials: { baseUrl: "https://litellm.example.test", apiKey: "sk-test" },
-			probe: { reachable: true, models: ["gpt-6.1-sol"], apiBasePath: "/v1" },
+			probe: { reachable: true, models: ["gpt-6.1-terra"], apiBasePath: "/v1" },
 			choice: GPT,
 			restrictPicker: false,
 			session: state.session,
@@ -180,14 +180,14 @@ describe("commitLiteLLMLogin", () => {
 		await commitLiteLLMLogin({
 			...paths,
 			credentials: { baseUrl: "https://litellm.example.test", apiKey: "sk-test" },
-			probe: { reachable: true, models: ["gpt-6.1-sol"], apiBasePath: "/v1" },
+			probe: { reachable: true, models: ["gpt-6.1-terra"], apiBasePath: "/v1" },
 			choice: GPT,
 			session: state.session,
 		});
 
 		expect(state.getModelRoles()).toEqual({
-			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/latest-sol:medium",
+			smol: "litellm/latest-luna:low",
+			default: "litellm/latest-terra:medium",
 			slow: "litellm/latest-sol:high",
 			plan: "litellm/latest-sol:high",
 		});
@@ -195,13 +195,13 @@ describe("commitLiteLLMLogin", () => {
 
 	it("applies Claude family defaults without relying on the OAuth entitlement manifest", async () => {
 		const paths = createPaths();
-		const state = createSession({ selectedModel: { id: "claude-opus-5-5", provider: "anthropic" } as Model });
+		const state = createSession({ selectedModel: { id: "claude-sonnet-5-6", provider: "anthropic" } as Model });
 
 		await commitLiteLLMLogin({
 			...paths,
 			credentials: { baseUrl: "https://litellm.example.test", apiKey: "sk-test" },
-			probe: { reachable: true, models: ["claude-opus-5-5"], apiBasePath: "/v1" },
-			choice: OPUS,
+			probe: { reachable: true, models: ["claude-sonnet-5-6"], apiBasePath: "/v1" },
+			choice: SONNET,
 			session: state.session,
 		});
 
@@ -215,7 +215,7 @@ describe("commitLiteLLMLogin", () => {
 
 	it("removes non-Claude role models when applying the latest Claude family", async () => {
 		const paths = createPaths();
-		const state = createSession({ selectedModel: { id: "claude-opus-5-5", provider: "anthropic" } as Model });
+		const state = createSession({ selectedModel: { id: "claude-sonnet-5-6", provider: "anthropic" } as Model });
 		state.settings.set("modelRoles", {
 			default: "openai/gpt-4.1-mini",
 			smol: "openai/gpt-5-nano",
@@ -225,8 +225,8 @@ describe("commitLiteLLMLogin", () => {
 		await commitLiteLLMLogin({
 			...paths,
 			credentials: { baseUrl: "https://litellm.example.test", apiKey: "sk-test" },
-			probe: { reachable: true, models: ["claude-opus-5-5"], apiBasePath: "/v1" },
-			choice: OPUS,
+			probe: { reachable: true, models: ["claude-sonnet-5-6"], apiBasePath: "/v1" },
+			choice: SONNET,
 			session: state.session,
 		});
 
@@ -250,7 +250,7 @@ describe("commitLiteLLMLogin", () => {
 			commitLiteLLMLogin({
 				...paths,
 				credentials: { baseUrl: "https://litellm.example.test", apiKey: "sk-test" },
-				probe: { reachable: true, models: ["gpt-6.1-sol"], apiBasePath: "/v1" },
+				probe: { reachable: true, models: ["gpt-6.1-terra"], apiBasePath: "/v1" },
 				choice: GPT,
 				session: state.session,
 			}),
@@ -276,7 +276,7 @@ describe("commitLiteLLMLogin", () => {
 			commitLiteLLMLogin({
 				...paths,
 				credentials: { baseUrl: "https://litellm.example.test", apiKey: "sk-test" },
-				probe: { reachable: true, models: ["gpt-6.1-sol"], apiBasePath: "/v1" },
+				probe: { reachable: true, models: ["gpt-6.1-terra"], apiBasePath: "/v1" },
 				choice: GPT,
 				session: state.session,
 			}),
@@ -296,7 +296,7 @@ describe("commitLiteLLMLogin", () => {
 			commitLiteLLMLogin({
 				...paths,
 				credentials: { baseUrl: "https://litellm.example.test", apiKey: "sk-test" },
-				probe: { reachable: true, models: ["gpt-6.1-sol"], apiBasePath: "/v1" },
+				probe: { reachable: true, models: ["gpt-6.1-terra"], apiBasePath: "/v1" },
 				choice: GPT,
 				session: state.session,
 			}),

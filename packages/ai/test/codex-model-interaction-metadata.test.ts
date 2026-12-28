@@ -9,8 +9,21 @@ import {
 import type { Model } from "../src/types";
 
 const EXPECTED = {
+	"gpt-6.2-sol": {
+		standard: 500_000,
+		defaultEffort: "low",
+		efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
+		tier: "default",
+	},
 	"gpt-6.1-sol": {
+		standard: 500_000,
 		defaultEffort: "medium",
+		efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
+		tier: "default",
+	},
+	"gpt-6.1-terra": {
+		standard: 500_000,
+		defaultEffort: "low",
 		efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
 		tier: "default",
 	},
@@ -62,12 +75,12 @@ describe("pinned Codex model-interaction metadata", () => {
 		expect(applyCodexInteractionMetadata(model)).toEqual(model);
 	});
 
-	it("covers the exact eight-model interaction contract", () => {
+	it("covers the pinned model interaction contract", () => {
 		expect(Object.keys(CODEX_MODEL_INTERACTION_METADATA)).toEqual(Object.keys(EXPECTED));
 		for (const [id, expected] of Object.entries(EXPECTED)) {
 			const metadata = CODEX_MODEL_INTERACTION_METADATA[id]!;
 			expect(metadata).toMatchObject({
-				standardContextWindow: 272_000,
+				standardContextWindow: "standard" in expected ? expected.standard : 272_000,
 				maxContextWindow: id === "gpt-5.5" ? 272_000 : 872_000,
 				outputLimit: 128_000,
 				effectiveContextWindowPercent: 95,
@@ -107,7 +120,7 @@ describe("pinned Codex model-interaction metadata", () => {
 	it("covers every provider, model, and context tier", () => {
 		for (const provider of ["openai-codex", "litellm"] as const) {
 			for (const [id, interaction] of Object.entries(CODEX_MODEL_INTERACTION_METADATA)) {
-				const advertisedLimit = /^gpt-6(?:\.1)?-/.test(id) ? 922_000 : 1_050_000;
+				const advertisedLimit = /^gpt-6(?:\.[12])?-/.test(id) ? 922_000 : 1_050_000;
 				const api = provider === "openai-codex" ? "openai-codex-responses" : "openai-responses";
 				const model = applyCodexInteractionMetadata(
 					{
@@ -127,7 +140,7 @@ describe("pinned Codex model-interaction metadata", () => {
 				expect(model.providerContextWindow).toBe(advertisedLimit);
 
 				for (const [tier, expectedWindow] of [
-					["standard", 272_000],
+					["standard", interaction.standardContextWindow],
 					["codex-max", interaction.maxContextWindow],
 					["provider-max", advertisedLimit],
 				] as const) {

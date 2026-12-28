@@ -34,7 +34,7 @@ describe("GPT-6.1 Sol contract", () => {
 			cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 		});
 		expect(getBundledModel("openai-codex", "gpt-6.1-sol")).toMatchObject({
-			contextWindow: 272_000,
+			contextWindow: 500_000,
 			maxContextWindow: 872_000,
 			defaultServiceTier: "default",
 		});

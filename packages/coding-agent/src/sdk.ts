@@ -1570,7 +1570,7 @@ async function createAgentSessionInternal(
 								configuredProviders.has(candidate.provider) && candidate.litellmAudit?.capability !== "chat",
 						);
 			const defaults = new Set(
-				[...configuredProviders].map(provider => findProviderDefaultModel(provider, candidates)),
+				[...configuredProviders].map(provider => findProviderDefaultModel(provider, candidates, modelRegistry)),
 			);
 			const isProviderDefault = (candidate: Model): boolean => defaults.has(candidate);
 			const orderedCandidates = [

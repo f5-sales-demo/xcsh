@@ -155,6 +155,28 @@ test("requires an online agent-qualified model for all tiers and previews the ne
 	});
 });
 
+test("uses the newest agent-qualified Terra and reports its series when no eligible route remains", async () => {
+	await withFamilyFixture(async ({ registry, session, available }) => {
+		const terra = gatewayModel("gpt-6.1-terra");
+		const unaudited = { ...gatewayModel("gpt-6.10-terra"), litellmAudit: undefined };
+		const expired = gatewayModel("gpt-7-terra");
+		expired.litellmAudit!.expiresAt = 0;
+		const chat = gatewayModel("gpt-8-terra");
+		chat.litellmAudit!.capability = "chat";
+		available.push(terra, unaudited, expired, chat);
+		expect((await previewLiteLLMFamilyModels(registry, session.sessionId, openaiFamily)).models.balanced).toBe(terra);
+		available.splice(available.indexOf(terra), 1);
+		expect((await previewLiteLLMFamilyModels(registry, session.sessionId, openaiFamily)).models.balanced).toBe(
+			models.balanced,
+		);
+		available.splice(available.indexOf(models.balanced), 1);
+		expect(await previewLiteLLMFamilyModels(registry, session.sessionId, openaiFamily)).toMatchObject({
+			unavailable: ["balanced"],
+			error: expect.stringContaining("Terra"),
+		});
+	});
+});
+
 test("commits the family and restores exact journaled routes on resume", async () => {
 	await withFamilyFixture(async ({ session, settings, registry, manager }) => {
 		await session.applyModelFamily(openaiFamily, { models }, true);
@@ -650,7 +672,8 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 			api: "openai-codex-responses",
 			id,
 		});
-		const sol = codex("gpt-6-sol");
+		const sol = codex("gpt-6.2-sol");
+		const terra = codex("gpt-6.1-terra");
 		const luna = codex("gpt-6-luna");
 		const access = registry.getProviderAccessState.bind(registry);
 		vi.spyOn(registry, "getProviderAccessState").mockImplementation(provider =>
@@ -658,12 +681,26 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 				? { ...access(provider), configured: true, selectable: true, credentialSource: "stored-oauth" }
 				: access(provider),
 		);
-		available.push(codex("gpt-6-astra"));
+		available.push(sol, codex("gpt-6-astra"));
 		expect((await reviewModelFamily(registry, session.sessionId, family)).error).toContain("approved OpenAI default");
-		available.push(sol);
+		available.push(terra);
+		const unavailableTerra = codex("gpt-6.10-terra");
+		available.push(unavailableTerra);
+		vi.spyOn(registry, "getProviderDiscoveryState").mockImplementation(
+			provider =>
+				({
+					provider,
+					status: "ok",
+					stale: false,
+					optional: false,
+					models: available
+						.filter(model => model.provider === provider && model !== unavailableTerra)
+						.map(model => model.id),
+				}) satisfies ProviderDiscoveryState,
+		);
 		const limited = await reviewModelFamily(registry, session.sessionId, family);
 		expect(limited.fallback).toEqual(["utility"]);
-		expect(limited.models).toEqual({ utility: sol, balanced: sol, frontier: sol });
+		expect(limited.models).toEqual({ utility: terra, balanced: terra, frontier: sol });
 		available.push(luna);
 		await expect(session.applyModelFamily(family, limited, true)).rejects.toThrow("routes changed");
 		expect(session.model).toBe(base);
@@ -682,7 +719,7 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 		await session.prompt("Define DNS TTL.");
 		expect(answered).toEqual([luna]);
 		{
-			available.push(codex("gpt-7-sol"));
+			available.push(codex("gpt-7-sol"), codex("gpt-6.11-terra"));
 			const reopened = await SessionManager.open(manager.getSessionFile()!);
 			const resumed = new AgentSession({
 				agent: new Agent({ initialState: { model: base, tools: [], messages: [] } }),
@@ -700,9 +737,10 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 			try {
 				await resumed.initializeModelFamily();
 				await fresh.initializeModelFamily();
-				expect(resumed.model).toBe(sol);
+				expect(resumed.model).toBe(terra);
 				expect(resumed.resolveRoleModel("plan")).toBe(sol);
-				expect(fresh.model?.id).toBe("gpt-7-sol");
+				expect(fresh.model?.id).toBe("gpt-6.11-terra");
+				expect(fresh.resolveRoleModel("plan")?.id).toBe("gpt-7-sol");
 			} finally {
 				await resumed.dispose();
 				await fresh.dispose();

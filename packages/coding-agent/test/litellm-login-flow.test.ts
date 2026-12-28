@@ -11,10 +11,10 @@ const CREDENTIALS: LiteLLMLoginCredentials = {
 	baseUrl: "https://litellm.example.test",
 	apiKey: "sk-test",
 };
-const GPT = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "gpt-6.1-sol")!;
+const GPT = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "gpt-6.1-terra")!;
 const SUCCESS: ProbeResult = {
 	reachable: true,
-	models: ["claude-opus-5-5", "unrelated", "gpt-6.1-sol"],
+	models: ["claude-sonnet-5-6", "unrelated", "gpt-6.1-terra"],
 	apiBasePath: "/v1",
 };
 

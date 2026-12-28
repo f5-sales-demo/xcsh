@@ -362,14 +362,14 @@
       "69542595"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
-      "0584e2c0",
-      "73eea816",
-      "6ad02c62",
-      "11876334",
-      "f0239329",
-      "438ce129",
-      "89c984d9",
-      "c3d3f1eb"
+      "9e491bc1",
+      "abeba723",
+      "72002113",
+      "3d1905d2",
+      "fb06121a",
+      "08af3919",
+      "b25ad4fd",
+      "cdf95a36"
     ],
     "packages/coding-agent/src/modes/components/namespace-picker.ts": [
       "bc6d55a8",
@@ -1875,19 +1875,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 602,
+      "line": 603,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 621,
-      "sink": "selectorProse",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 657,
+      "line": 622,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
@@ -1899,61 +1893,67 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 733,
-      "sink": "selectorRow",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 748,
-      "sink": "selectorRow",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 751,
+      "line": 659,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 757,
-      "sink": "selectorFrame",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1728,
+      "line": 734,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1730,
-      "sink": "selectorFrame",
+      "line": 749,
+      "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1768,
-      "sink": "selectorFrame",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1774,
+      "line": 752,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1782,
+      "line": 758,
       "sink": "selectorFrame",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1788,
+      "line": 1732,
+      "sink": "selectorRow",
+      "entry": "models-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
+      "line": 1734,
+      "sink": "selectorFrame",
+      "entry": "models-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
+      "line": 1772,
+      "sink": "selectorFrame",
+      "entry": "models-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
+      "line": 1778,
+      "sink": "selectorProse",
+      "entry": "models-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
+      "line": 1786,
+      "sink": "selectorFrame",
+      "entry": "models-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
+      "line": 1792,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
