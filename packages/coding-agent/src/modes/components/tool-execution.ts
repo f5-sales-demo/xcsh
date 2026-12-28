@@ -879,10 +879,12 @@ export class ToolExecutionComponent extends Container {
 		const summary =
 			(!this.#incomplete && (api?.summary(width, theme) || context)) ||
 			truncateToWidth(summaryText, Math.max(1, width - visibleWidth(suffix))) + theme.fg(tone, suffix);
-		const quota =
-			result && !pending && !this.#incomplete
-				? quotaReportFromToolResult({ ...result, toolName: this.#toolName })
-				: undefined;
+		const complete = !pending && !this.#incomplete ? result : undefined;
+		const quota = complete && quotaReportFromToolResult({ ...complete, toolName: this.#toolName });
+		if (this.#toolName === "xcsh_quotas" && complete && !complete.isError && !quota) {
+			const clarification = safeToolText(this.#getTextOutput()).trim();
+			if (clarification) return clarification.split("\n").flatMap(line => wrapTextWithAnsi(line, width));
+		}
 		const quotaSummary = quota?.key
 			? [
 					quota.key,

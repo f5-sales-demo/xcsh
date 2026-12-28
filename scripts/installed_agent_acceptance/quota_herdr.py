@@ -360,6 +360,13 @@ class Audit:
             == classifier_calls,
             f"{prompt} classifier count",
         )
+        if not reads:
+            clarification = text_content(reports[0]).strip()
+            self.expect(
+                clarification.startswith("Which") and not reports[0].get("details"),
+                f"{prompt} asks for missing information without a quota report",
+            )
+            pane.see(f"{prompt} visible clarification", clarification)
         return reports[0]
 
     def conversations(self) -> None:
