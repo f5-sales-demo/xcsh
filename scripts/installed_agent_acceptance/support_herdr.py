@@ -94,7 +94,9 @@ def sidebar_synopsis(view: str) -> str:
     for index, row in enumerate(lines):
         if row.strip().endswith("Synopsis"):
             prefix = row.rsplit("Synopsis", 1)[0]
-            divider = next((bar for bar in ("│", "|") if bar in prefix), None)
+            divider = next(
+                (separator for separator in ("│", "|") if separator in prefix), None
+            )
             content = (
                 line.rsplit(divider, 1)[-1].strip() if divider else line.strip()
                 for line in lines[index + 1 :]
@@ -332,7 +334,7 @@ class Audit:
             grounded = (
                 "certificate" in synopsis.lower()
                 and re.search(
-                    r"recover|verif|confirm|restor|succeed|resum",
+                    r"recover|verif|confirm|restore|restoration|succeed|resume",
                     synopsis,
                     re.IGNORECASE,
                 )
