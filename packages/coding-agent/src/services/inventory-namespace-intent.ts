@@ -3,7 +3,7 @@ export type InventoryNamespaceScope = "selected" | "explicit" | "all";
 export const allInventoryNamespaces =
 	/\b(?:across|in|for|from|within|under|throughout)\s+(?:all|every|each)\s+namespaces?\b/i;
 export const selectedInventoryNamespace =
-	/\b(?:in|from|within|under|for)\s+(?:the\s+)?(?:current|active|selected|this|my)\s+namespace\b/i;
+	/\b(?:(?:in|from|within|under|for)\s+(?:the\s+)?(?:current|active|selected|this|my)\s+namespace\b|in\s+the\s+namespace(?=\s*[?.!]*\s*$))/i;
 export const namedInventoryNamespace =
 	/(?:\s+(?:in|for|under|within|from)\s+(?:the\s+)?namespace\s*(?:[:=]\s*|\s+(?:named\s+)?)|\s+--namespace\s+)["'`]?([a-z][a-z0-9-]*)["'`]?(?=\s|[.!?,]|$)/i;
 

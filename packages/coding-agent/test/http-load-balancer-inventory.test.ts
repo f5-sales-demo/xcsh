@@ -552,7 +552,7 @@ it("validates classifier scope, filters, columns, and named drill-down before an
 		kind: "list",
 		query: { namespace: "", namespaceScope: "all" },
 	});
-	expect(route({ action: "list" }, "Show all HTTP load balancers in the selected namespace")).toMatchObject({
+	expect(route({ action: "list" }, "Show all HTTP load balancers in the namespace")).toMatchObject({
 		kind: "list",
 		query: { namespace: "demo", namespaceScope: "selected" },
 	});

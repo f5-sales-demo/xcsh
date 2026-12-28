@@ -29,6 +29,12 @@ test.each([
 		{ namespaceScope: "all", filters: {} },
 	],
 	[
+		"Could you fetch all health checks in the namespace?",
+		"list",
+		"all health checks in the namespace",
+		{ namespaceScope: "selected", filters: {} },
+	],
+	[
 		"Could you retrieve health checks where the name contains ready in namespace demo?",
 		"list",
 		"health checks where the name contains ready in namespace demo",
