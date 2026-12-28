@@ -89,6 +89,61 @@ function failureText(text: string): string {
 
 type Result = { content: Array<{ type: string; text?: string }>; details?: unknown; isError?: boolean };
 
+export function blindfoldPresentation(result: Result, pending: boolean, theme: Theme, args?: unknown) {
+	const operation = asRecord(args)?.operation as BlindfoldOperation | undefined;
+	const raw = result.content.find(part => part.type === "text")?.text ?? "";
+	const report = resultRecord(result.details) ?? resultRecord(parseApiJson(raw));
+	const target = asRecord(report?.target);
+	const summary: string[] = [];
+	const evidence: string[] = [];
+	const add = (lines: string[], label: string, value: unknown) => {
+		const text = publicText(value);
+		if (text) lines.push(`${theme.fg("dim", label)} ${theme.fg("toolOutput", text)}`);
+	};
+	const create = asRecord(report?.createOutcome);
+	if (report) {
+		add(summary, report.operation === "ensure" ? "Resource" : "Certificate", target?.name);
+		add(summary, "Tenant", target?.tenant);
+		add(summary, "Namespace", target?.namespace);
+		if (
+			report.readiness === "unverified" ||
+			(report.status === "accepted" && (report.operation === "create" || report.operation === "replace"))
+		) {
+			summary.push(theme.fg("warning", "TLS readiness unverified"));
+		}
+		if (Array.isArray(create?.warnings)) {
+			for (const warning of create.warnings) {
+				const message = publicText(warning);
+				if (message) summary.push(theme.fg("warning", message));
+			}
+		}
+		if (Array.isArray(report.artifacts)) {
+			for (const artifact of report.artifacts) add(summary, "Artifact", artifact);
+		}
+		if (typeof report.fingerprint === "string" && /^[0-9a-f]{64}$/i.test(report.fingerprint)) {
+			add(evidence, "SHA-256 fingerprint", report.fingerprint);
+		}
+		add(evidence, "Expires", report.expiresAt);
+		add(evidence, "Algorithm", report.algorithm);
+		if (report.materialSource === "supplied") evidence.push("Used supplied public material");
+		if (report.materialSource === "retrieved") evidence.push("Retrieved public material from the tenant");
+	}
+	const failed = !pending && (result.isError === true || report?.status === "error");
+	const title = pending
+		? operation && Object.hasOwn(PROGRESS, operation)
+			? PROGRESS[operation]
+			: "Running Blindfold"
+		: failed
+			? "Blindfold operation stopped"
+			: ((report && statusTitle(report.status, report.operation)) ?? "Blindfold result unavailable");
+	return {
+		title,
+		failed,
+		summary: pending ? [] : failed ? [(create && publicText(create.message)) || failureText(raw)] : summary,
+		evidence: pending || failed ? [] : evidence,
+	};
+}
+
 export const xcshBlindfoldRenderer = {
 	inline: true,
 	mergeCallAndResult: true,
@@ -98,66 +153,17 @@ export const xcshBlindfoldRenderer = {
 	},
 
 	renderResult(result: Result, options: RenderResultOptions, theme: Theme, args?: unknown) {
-		const operation = asRecord(args)?.operation as BlindfoldOperation | undefined;
-		const raw = result.content.find(part => part.type === "text")?.text ?? "";
-		const report = resultRecord(result.details) ?? resultRecord(parseApiJson(raw));
-		const target = asRecord(report?.target);
 		const block = new CachedOutputBlock();
-		const summary: string[] = [];
-		const evidence: string[] = [];
-		const add = (lines: string[], label: string, value: unknown) => {
-			const text = publicText(value);
-			if (text) lines.push(`${theme.fg("dim", label)} ${theme.fg("toolOutput", text)}`);
-		};
-		const create = asRecord(report?.createOutcome);
-		if (report) {
-			add(summary, report.operation === "ensure" ? "Resource" : "Certificate", target?.name);
-			add(summary, "Tenant", target?.tenant);
-			add(summary, "Namespace", target?.namespace);
-			if (
-				report.readiness === "unverified" ||
-				(report.status === "accepted" && (report.operation === "create" || report.operation === "replace"))
-			) {
-				summary.push(theme.fg("warning", "TLS readiness unverified"));
-			}
-			if (Array.isArray(create?.warnings)) {
-				for (const warning of create.warnings) {
-					const message = publicText(warning);
-					if (message) summary.push(theme.fg("warning", message));
-				}
-			}
-			if (Array.isArray(report.artifacts)) {
-				for (const artifact of report.artifacts) add(summary, "Artifact", artifact);
-			}
-			if (typeof report.fingerprint === "string" && /^[0-9a-f]{64}$/i.test(report.fingerprint)) {
-				add(evidence, "SHA-256 fingerprint", report.fingerprint);
-			}
-			add(evidence, "Expires", report.expiresAt);
-			add(evidence, "Algorithm", report.algorithm);
-			if (report.materialSource === "supplied") evidence.push("Used supplied public material");
-			if (report.materialSource === "retrieved") evidence.push("Retrieved public material from the tenant");
-		}
-
 		return {
 			render(width: number): string[] {
-				const pending = options.isPartial;
-				const failed = !pending && result.isError === true;
-				const title = pending
-					? operation && Object.hasOwn(PROGRESS, operation)
-						? PROGRESS[operation]
-						: "Running Blindfold"
-					: failed
-						? "Blindfold operation stopped"
-						: ((report && statusTitle(report.status, report.operation)) ?? "Blindfold result unavailable");
+				const view = blindfoldPresentation(result, options.isPartial, theme, args);
 				const sections: OutputBlockSection[] = [];
-				if (failed) sections.push({ lines: [(create && publicText(create.message)) || failureText(raw)] });
-				else if (!pending && summary.length) sections.push({ lines: summary });
-				if (!pending && !failed && options.expanded && evidence.length)
-					sections.push({ label: "Details", lines: evidence });
+				if (view.summary.length) sections.push({ lines: view.summary });
+				if (options.expanded && view.evidence.length) sections.push({ label: "Details", lines: view.evidence });
 				return block.render(
 					{
-						header: theme.fg("toolTitle", title),
-						state: pending ? "pending" : failed ? "error" : undefined,
+						header: theme.fg("toolTitle", view.title),
+						state: options.isPartial ? "pending" : view.failed ? "error" : undefined,
 						width,
 						sections,
 					},
