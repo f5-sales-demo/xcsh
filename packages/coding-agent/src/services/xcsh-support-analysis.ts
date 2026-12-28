@@ -151,6 +151,33 @@ function containsName(quote: string, name: string): boolean {
 	return new RegExp(`(?<![a-z0-9.-])${escaped}(?![a-z0-9.-])`).test(quote);
 }
 
+const resourceFields = new Map<string, GuidanceKind>([
+	["lb", "listener"],
+	["load balancer", "listener"],
+	["http load balancer", "listener"],
+	["origin pool", "pool"],
+	["health check", "health-check"],
+	["app firewall", "waf-policy"],
+	["application firewall", "waf-policy"],
+	["waf policy", "waf-policy"],
+]);
+
+// Pair fields only within the same case entry, with the namespace immediately before the resource.
+function reportedFieldTargets(evidence: readonly SupportEvidence[]): GuidanceTarget[] {
+	return evidence.flatMap(entry => {
+		const lines = entry.text.split("\n");
+		return lines.flatMap((line, index) => {
+			const namespace = /^\s*namespace\s*:\s*([`"']?)([a-z0-9.-]+)\1\s*$/i.exec(line)?.[2];
+			if (!isNamespaceName(namespace)) return [];
+			const resource = /^\s*([a-z ]+?)\s*:\s*([`"']?)([a-z0-9.-]+)\2\s*$/i.exec(lines[index + 1] ?? "");
+			if (!resource) return [];
+			const kind = resourceFields.get(resource[1]!.toLowerCase());
+			const name = resource[3];
+			return kind && guidanceName(name) ? [{ kind, name, namespace }] : [];
+		});
+	});
+}
+
 function evidenceFor(detail: SupportDetail, thread: SupportThread): SupportEvidence[] {
 	const item = detail.case;
 	const original = [item.subject, detail.productData, detail.description, detail.timeline]
@@ -289,6 +316,12 @@ export class SupportCaseAnalysis {
 						const target = { kind: clue.kind, name: clue.name, namespace: clue.namespace };
 						candidates.set(supportTargetLabel(target), target);
 						requiresConfirmation ||= !containsName(clue.quote, clue.namespace);
+					}
+					for (const target of reportedFieldTargets(this.#state.evidence)) {
+						const label = supportTargetLabel(target);
+						if (candidates.has(label)) continue;
+						candidates.set(label, target);
+						requiresConfirmation = true;
 					}
 					const targets = [...candidates.values()];
 					if (!targets.length)
