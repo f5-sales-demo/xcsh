@@ -323,7 +323,6 @@ export class TenantQuotaReportComponent extends Container {
 		private readonly report: TenantQuotaReport,
 		private readonly done: (action?: TenantQuotaReportAction) => void,
 		private readonly height: () => number,
-		private readonly returnToPicker = false,
 	) {
 		super();
 		this.#categories = quotaCategories(report);
@@ -480,7 +479,7 @@ export class TenantQuotaReportComponent extends Container {
 					];
 			footer = [
 				...(inspect ? [] : [`${selectorKeys("confirm")} to open quota details`, "F4 export"]),
-				selectorCancelHint(inspect ? "counters" : this.returnToPicker ? "quota categories" : "close"),
+				selectorCancelHint(inspect ? "counters" : "close"),
 			];
 			const capacity = Math.max(1, height - 4 - navigation.length - wrap(footer, inner).length);
 			if (lines.length > capacity) footer.push(`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: more`);

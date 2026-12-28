@@ -3,14 +3,17 @@ import { exportTenantQuotaReport } from "../export/tenant-quota";
 import { BorderedLoader } from "../modes/components/bordered-loader";
 import { ConnectionChoiceComponent } from "../modes/components/selector-frame";
 import { type TenantQuotaReportAction, TenantQuotaReportComponent } from "../modes/components/tenant-quota-report";
+import { TenantQuotaTable, type TenantQuotaTableAction } from "../modes/components/tenant-quota-table";
 import type { InteractiveModeContext } from "../modes/types";
 import {
 	type ContextExecutionSnapshot,
 	captureNextContextExecution,
+	consoleContextChangeSignal,
 	isUnchangedConsoleExecution,
 } from "../services/context-execution";
 import type { QuotaExportFormat } from "../services/tenant-quota-report";
 import {
+	endpointStatus,
 	latestTenantQuotaReport,
 	parseTenantQuotaArgs,
 	queryTenantQuotas,
@@ -18,6 +21,8 @@ import {
 	type TenantQuotaQuery,
 	type TenantQuotaReport,
 } from "../services/tenant-quotas";
+
+import { deriveTenantFromUrl, XCSH_API_URL, XCSH_CONTEXT_NAME } from "../services/xcsh-env";
 
 async function collectReport(
 	query: TenantQuotaQuery,
@@ -28,10 +33,11 @@ async function collectReport(
 	const result = await ctx.showHookCustom<Awaited<ReturnType<typeof queryTenantQuotas>> | undefined>(
 		(ui, theme, _keys, done) => {
 			const loader = new BorderedLoader(ui, theme, "Reading tenant quotas");
-			void queryTenantQuotas(snapshot, query, undefined, loader.signal, current).then(
+			const signal = AbortSignal.any([loader.signal, consoleContextChangeSignal(ctx.settings)]);
+			void queryTenantQuotas(snapshot, query, undefined, signal, current).then(
 				report => done(report),
 				() => {
-					if (!loader.signal.aborted && current()) ctx.showError("Tenant quota report failed.");
+					if (!signal.aborted && current()) ctx.showError("Tenant quota report failed.");
 					done(undefined);
 				},
 			);
@@ -46,31 +52,7 @@ async function collectReport(
 	return result.report;
 }
 
-const categories = [
-	{ label: "All", description: "Overview across categories" },
-	{ label: "Objects", description: "Object counts and remaining capacity", category: QUOTA_CATEGORIES[0] },
-	{ label: "Resources", description: "Resource consumption and ceilings", category: QUOTA_CATEGORIES[1] },
-	{ label: "API Limits", description: "Request rates and bursts", category: QUOTA_CATEGORIES[2] },
-];
-
-function chooseCategory(ctx: InteractiveModeContext, selected: number): Promise<number | undefined> {
-	return ctx.showHookCustom<number | undefined>(
-		(ui, _theme, _keys, done) =>
-			new ConnectionChoiceComponent(
-				"Quota categories",
-				"Browse tenant-wide counters",
-				categories,
-				index => done(index),
-				() => done(undefined),
-				() => ui.terminal.rows,
-				{ selected, confirm: "open category", cancel: "close" },
-			),
-		{ overlay: true, fullscreen: true },
-	);
-}
-
-function categoryReport(report: TenantQuotaReport, category?: QuotaCategory): TenantQuotaReport {
-	if (!category) return report;
+function categoryReport(report: TenantQuotaReport, category: QuotaCategory): TenantQuotaReport {
 	const rows = report.rows.filter(row => row.category === category);
 	const missingCategories = report.missingCategories?.filter(item => item === category);
 	const partial =
@@ -149,29 +131,110 @@ export async function handleTenantQuotas(args: string, ctx: InteractiveModeConte
 		else await showReport(ctx, report, current);
 		return;
 	}
-	if (query) {
-		const report = await collectReport(query, ctx, snapshot, current);
-		if (report && current()) {
-			rememberSlashQuotaReport(owner, report);
-			await showReport(ctx, report, current);
-		}
+	if (
+		!query ||
+		(query.category && QUOTA_CATEGORIES.includes(query.category) && !query.key && query.count === undefined)
+	) {
+		const selected = await browseTables(ctx, snapshot, current, query?.category ?? "objects");
+		if (selected && current()) rememberSlashQuotaReport(owner, selected);
 		return;
 	}
-	let captured: TenantQuotaReport | undefined;
-	let selectedReport: TenantQuotaReport | undefined;
-	let selection = 0;
-	while (current()) {
-		const selected = await chooseCategory(ctx, selection);
-		if (!current()) return;
-		if (selected === undefined) {
-			if (selectedReport) rememberSlashQuotaReport(owner, selectedReport);
-			return;
+	const report = await collectReport(query, ctx, snapshot, current);
+	if (report && current()) {
+		rememberSlashQuotaReport(owner, report);
+		await showReport(ctx, report, current);
+	}
+}
+
+async function browseTables(
+	ctx: InteractiveModeContext,
+	snapshot: ContextExecutionSnapshot,
+	current: () => boolean,
+	category: QuotaCategory,
+): Promise<TenantQuotaReport | undefined> {
+	const closed = new AbortController();
+	const signal = AbortSignal.any([closed.signal, consoleContextChangeSignal(ctx.settings)]);
+	const env = snapshot.environment;
+	const tenant =
+		snapshot.delegatedTenant?.tenantId ??
+		deriveTenantFromUrl(env[XCSH_API_URL] ?? "") ??
+		env[XCSH_CONTEXT_NAME] ??
+		"no active tenant";
+	let complete: (action?: TenantQuotaTableAction) => void;
+	let requestRender: () => void;
+	let height = () => 24;
+	const table = new TenantQuotaTable(
+		category,
+		tenant,
+		action => complete(action),
+		() => void refresh(),
+		() => height(),
+	);
+	const active = () => !signal.aborted && current();
+	async function refresh(): Promise<void> {
+		if (table.refreshing || !active()) return;
+		table.refreshing = true;
+		table.notice = "";
+		const fail = (message: string) => {
+			table.refreshError = `${table.report ? "Refresh failed" : "Usage unavailable"} · ${message}`;
+		};
+		try {
+			const result = await queryTenantQuotas(snapshot, {}, undefined, signal, active);
+			if (!active()) return;
+			if ("clarification" in result) fail(result.clarification);
+			else if (result.report.usage.status !== 200) fail(endpointStatus(result.report.usage));
+			else if (result.report.missingCategories?.length === QUOTA_CATEGORIES.length)
+				fail("No quota categories in the response");
+			else {
+				table.update(result.report);
+				table.refreshError = "";
+			}
+		} catch {
+			if (active()) fail("request failed");
+		} finally {
+			table.refreshing = false;
+			if (active()) requestRender();
+			else complete();
 		}
-		captured ??= await collectReport({}, ctx, snapshot, current);
-		if (!captured || !current()) return;
-		selection = selected;
-		selectedReport = categoryReport(captured, categories[selected].category);
-		await showReport(ctx, selectedReport, current, true);
+	}
+
+	try {
+		let start = true;
+		while (active()) {
+			const close = () => complete();
+			const action = await ctx
+				.showHookCustom<TenantQuotaTableAction | undefined>(
+					(ui, _theme, _keys, done) => {
+						complete = done;
+						height = () => ui.terminal.rows;
+						requestRender = () => ui.requestRender();
+						if (!active()) done(undefined);
+						else {
+							signal.addEventListener("abort", close, { once: true });
+							if (start) {
+								start = false;
+								void refresh();
+							}
+						}
+						return table;
+					},
+					{ overlay: true, fullscreen: true },
+				)
+				.finally(() => signal.removeEventListener("abort", close));
+			if (!active() || !table.report) return;
+			if (!action) return categoryReport(table.report, table.category);
+			if (action === "pressure") await showReport(ctx, table.report, active);
+			else {
+				try {
+					const path = await chooseExport(ctx, categoryReport(table.report, table.category), active);
+					table.notice = path ? `Quota report saved · ${path}` : "";
+				} catch (error) {
+					table.notice = error instanceof Error ? error.message : String(error);
+				}
+			}
+		}
+	} finally {
+		closed.abort();
 	}
 }
 
@@ -179,7 +242,6 @@ async function showReport(
 	ctx: InteractiveModeContext,
 	report: TenantQuotaReport,
 	current: () => boolean,
-	returnToPicker = false,
 ): Promise<void> {
 	let complete: (action?: TenantQuotaReportAction) => void;
 	let rows = () => 24;
@@ -187,7 +249,6 @@ async function showReport(
 		report,
 		action => complete(action),
 		() => rows(),
-		returnToPicker,
 	);
 	while (current()) {
 		const action = await ctx.showHookCustom<TenantQuotaReportAction | undefined>(
