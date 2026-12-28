@@ -1,5 +1,5 @@
 import type { ContextExecutionSnapshot } from "./context-execution";
-import { object, type StatusGroup, text } from "./statuspage/statuspage";
+import { object, type StatusComponent, type StatusGroup, text } from "./statuspage/statuspage";
 import { XCSHApiClient } from "./xcsh-api-client";
 import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME } from "./xcsh-env";
 
@@ -118,21 +118,28 @@ export function joinRegionalEdges(
 	groups: readonly StatusGroup[],
 	sites: readonly RegionalEdge[],
 ): RegionalEdgeEnrichment {
-	const proposed = groups
-		.filter(group => group.regional)
-		.flatMap(group => group.members)
-		.flatMap(component => {
-			const code = edgeCode.exec(component.name.toLowerCase())?.[1];
-			const alias = reviewedAlias(component.name);
-			const matches = sites.filter(site =>
-				alias
-					? site.name === alias
-					: code &&
-						(site.name === code ||
-							(site.name.startsWith(`${code}-`) && /^[a-z]+$/.test(site.name.slice(code.length + 1)))),
-			);
-			return matches.length === 1 ? [{ id: component.id, site: matches[0]! }] : [];
-		});
+	return joinRegionalEdgeComponents(
+		groups.filter(group => group.regional).flatMap(group => group.members),
+		sites,
+	);
+}
+
+export function joinRegionalEdgeComponents(
+	components: readonly Pick<StatusComponent, "id" | "name">[],
+	sites: readonly RegionalEdge[],
+): RegionalEdgeEnrichment {
+	const proposed = components.flatMap(component => {
+		const code = edgeCode.exec(component.name.toLowerCase())?.[1];
+		const alias = reviewedAlias(component.name);
+		const matches = sites.filter(site =>
+			alias
+				? site.name === alias
+				: code &&
+					(site.name === code ||
+						(site.name.startsWith(`${code}-`) && /^[a-z]+$/.test(site.name.slice(code.length + 1)))),
+		);
+		return matches.length === 1 ? [{ id: component.id, site: matches[0]! }] : [];
+	});
 	const counts = new Map<string, number>();
 	for (const { site } of proposed) counts.set(site.name, (counts.get(site.name) ?? 0) + 1);
 	const matched = Object.fromEntries(
