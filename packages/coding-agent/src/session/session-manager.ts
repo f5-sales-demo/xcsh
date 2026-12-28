@@ -1629,7 +1629,6 @@ export async function resolveResumableSession(
 }
 interface SessionManagerStateSnapshot {
 	sessionId: string;
-	openedSessionId: string | undefined;
 	sessionName: string | undefined;
 	titleSource: "auto" | "user" | undefined;
 	sessionFile: string | undefined;
@@ -1640,7 +1639,6 @@ interface SessionManagerStateSnapshot {
 
 export class SessionManager {
 	#sessionId: string = "";
-	#openedSessionId: string | undefined;
 	#titleRevision = 0;
 	#sessionName: string | undefined;
 	#titleSource: "auto" | "user" | undefined;
@@ -1703,7 +1701,6 @@ export class SessionManager {
 	captureState(): SessionManagerStateSnapshot {
 		return {
 			sessionId: this.#sessionId,
-			openedSessionId: this.#openedSessionId,
 			sessionName: this.#sessionName,
 			titleSource: this.#titleSource,
 			sessionFile: this.#sessionFile,
@@ -1718,7 +1715,6 @@ export class SessionManager {
 	restoreState(snapshot: SessionManagerStateSnapshot): void {
 		this.#titleRevision++;
 		this.#sessionId = snapshot.sessionId;
-		this.#openedSessionId = snapshot.openedSessionId;
 		this.#sessionName = snapshot.sessionName;
 		this.#titleSource = snapshot.titleSource;
 		this.#sessionFile = snapshot.sessionFile;
@@ -1791,7 +1787,6 @@ export class SessionManager {
 			const header = this.#fileEntries.find(e => e.type === "session") as SessionHeader | undefined;
 			this.#titleRevision++;
 			this.#sessionId = header?.id ?? Snowflake.next();
-			this.#openedSessionId = this.#sessionId;
 			this.#sessionName = header?.title;
 			this.#titleSource = header?.titleSource;
 
@@ -2281,6 +2276,17 @@ export class SessionManager {
 		return this.#flushed;
 	}
 
+	/** Check the stored journal itself since it may have been removed or truncated. */
+	hasNonemptySessionFile(): boolean {
+		if (!this.#sessionFile) return false;
+		try {
+			const { isFile, size } = this.storage.statSync(this.#sessionFile);
+			return isFile && size > 0;
+		} catch {
+			return false;
+		}
+	}
+
 	isPersisted(): boolean {
 		return this.persist;
 	}
@@ -2367,26 +2373,8 @@ export class SessionManager {
 		);
 	}
 
-	hasSavedDraft(): boolean {
-		return [this.#draftPath(), this.#draftSnapshotPath()].some(
-			file => file !== null && this.storage.existsSync(file),
-		);
-	}
-
 	getCwd(): string {
 		return this.cwd;
-	}
-
-	/** Offer the saved title, or use the first prompt as the name of a new conversation. */
-	getResumePickerTitle(): string | undefined {
-		if (this.#sessionName?.trim()) return this.#sessionName;
-		if (this.#openedSessionId === this.#sessionId) return undefined;
-		for (const entry of this.#fileEntries) {
-			if (entry.type !== "message" || entry.message.role !== "user") continue;
-			const text = extractTextFromContent(entry.message.content).trim();
-			if (text) return text;
-		}
-		return undefined;
 	}
 
 	/** Get usage statistics across all assistant messages in the session. */
