@@ -112,6 +112,7 @@ export function getBuiltinSlashCommandDiscoveryCandidates(
 	tenant?: Pick<TenantSelectionController, "available" | "complete">,
 	namespace?: Pick<NamespaceController, "complete">,
 	inventoryStatus?: () => { activeManagedTenant?: unknown; activeContextNamespace?: string | null } | undefined,
+	chromeDiagnostics?: () => boolean,
 ): SlashCommandDiscoveryCandidate[] {
 	return BUILTIN_SLASH_COMMANDS.map(command => ({
 		...command,
@@ -119,6 +120,19 @@ export function getBuiltinSlashCommandDiscoveryCandidates(
 			isAvailable: () => tenant?.available === true,
 			getArgumentCompletions: (prefix: string, signal?: AbortSignal) => tenant?.complete(prefix, signal) ?? null,
 		}),
+		...(command.name === "chrome" &&
+			chromeDiagnostics && {
+				getArgumentCompletions: (prefix: string) =>
+					completeSubcommands(
+						[
+							...(command.subcommands ?? []),
+							...(chromeDiagnostics()
+								? [{ name: "diagnostics", description: "Capture and inspect browser evidence" }]
+								: []),
+						],
+						prefix,
+					),
+			}),
 		...(command.name === "namespace" &&
 			namespace && {
 				getArgumentCompletions: (prefix: string, signal?: AbortSignal) => namespace.complete(prefix, signal),
