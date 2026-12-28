@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
+import re
+import shlex
 import tempfile
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from . import quota
-from .common import Json, fail, text_content, write_json
+from .common import AcceptanceError, Json, fail, text_content, write_json
+from .credentials import stage_provider_credential
 from .herdr_session import (
+    ROOT,
     activate_fixture,
     herdr,
     run_session,
@@ -37,6 +42,21 @@ ADMIN = f"{BASE}/admin/customer_supports?report_fields=spec"
 DETAIL = f"{BASE}/customer_supports/{TICKET}"
 COMMENTS = f"{BASE}/customer_support/fixture-case/comments"
 SUBJECT = "Synthetic connection incident"
+SYNOPSIS_PROMPT = "Write a short Support case synopsis"
+SYNOPSIS_UNAVAILABLE = "Synopsis unavailable."
+SCRIPTED_UTILITY = "claude-haiku-5-5"
+LIVE_FAMILIES = {
+    "abliteration": (
+        "Abliteration",
+        "Abliteration · Chat Completions",
+        "abliteration/abliterated-model-large-flash",
+    ),
+    "openai-codex": (
+        "ChatGPT Plus/Pro",
+        "OpenAI · ChatGPT Plus/Pro",
+        "openai-codex/gpt-6-luna",
+    ),
+}
 SYNOPSIS = "Support documented recovery after replacing the synthetic test certificate."
 QUOTA_PROMPT = "show the public virtual host quota"
 SUPPORT_PROMPT = f"summarize ticket {TICKET}"
@@ -68,6 +88,28 @@ REPLIES = [
 ]
 
 
+def sidebar_synopsis(view: str) -> str:
+    """Read the synopsis card without interleaving the picker in split layouts."""
+    lines = view.splitlines()
+    for index, row in enumerate(lines):
+        if row.strip().endswith("Synopsis"):
+            prefix = row.rsplit("Synopsis", 1)[0]
+            divider = next(
+                (separator for separator in ("│", "|") if separator in prefix), None
+            )
+            content = (
+                line.rsplit(divider, 1)[-1].strip() if divider else line.strip()
+                for line in lines[index + 1 :]
+            )
+            synopsis = []
+            for line in content:
+                if not line:
+                    break
+                synopsis.append(line)
+            return " ".join(synopsis)
+    return ""
+
+
 class SupportFixture(quota.QuotaFixture):
     """Script Support evidence and route both requested reads through the provider on fallback."""
 
@@ -75,6 +117,7 @@ class SupportFixture(quota.QuotaFixture):
     denied = False
     partial = False
     hold = False
+    unavailable_synopsis = False
 
     def __init__(self, root: pathlib.Path, options: RunOptions) -> None:
         """Provide an exact public virtual host quota for mixed turns."""
@@ -120,10 +163,12 @@ class SupportFixture(quota.QuotaFixture):
     def provider_response(self, body: Json) -> list[tuple[str, Json]]:
         """Use the production request's purpose and the current turn's tool results."""
         system = json.dumps(body.get("system", ""))
-        if "Write a short Support case synopsis" in system:
+        if SYNOPSIS_PROMPT in system:
             return message_events(
                 body["model"],
-                text=json.dumps({"synopsis": SYNOPSIS, "engineerReply": None}),
+                text="Fixture response without a synopsis"
+                if self.unavailable_synopsis
+                else json.dumps({"synopsis": SYNOPSIS, "engineerReply": None}),
             )
         if (
             "Classify the JSON question for an F5 Distributed Cloud Support conversation"
@@ -210,16 +255,16 @@ class Audit:
         self.fixture.order = names if fallback else ()
         start = len(self.wire())
         provider_start = len(self.fixture.events.provider)
-        before = self.pane.submit(prompt)
-        self.pane.see(prompt, last_label, before=before)
+        self.pane.submit(prompt)
         self.pane.wait(
             prompt + " done",
             lambda _: any(
                 message.get("stopReason") == "stop"
                 for message in quota.current_messages(self.profile, prompt)
             ),
-            before=before,
         )
+        # A short viewport can show identical results for consecutive turns.
+        self.pane.see(f"{prompt}: rendered result", last_label)
         messages = quota.current_messages(self.profile, prompt)
         results = [message for message in messages if message["role"] == "toolResult"]
         if tuple(result["toolName"] for result in results) != names:
@@ -242,13 +287,125 @@ class Audit:
                 fail(f"{prompt}: extra answer")
             calls = self.fixture.events.provider[provider_start:]
             if not all(
-                "Write a short Support case synopsis"
-                in json.dumps(call.get("system", ""))
-                for call in calls
+                SYNOPSIS_PROMPT in json.dumps(call.get("system", "")) for call in calls
             ):
                 fail(f"{prompt}: unexpected model request")
         self.checks.append(prompt)
         return results
+
+    def sidebar(
+        self, utility: str = SCRIPTED_UTILITY, trace: pathlib.Path | None = None
+    ) -> None:
+        """Require the selected sidebar's terminal synopsis and its scoped request evidence."""
+        before = self.pane.submit("/support")
+        self.pane.see(
+            "Support selector", "Support Tickets", "My Tickets", before=before
+        )
+        read_start = len(self.fixture.events.requests)
+        provider_start = len(self.fixture.events.provider)
+        before = self.pane.keys("enter")
+        try:
+            frame = self.pane.wait(
+                "Completed sidebar synopsis",
+                lambda view: (
+                    "2 replies" in self.pane.visible_text(view)
+                    and "Synopsis" in self.pane.visible_text(view)
+                    and "Preparing synopsis" not in self.pane.visible_text(view)
+                ),
+                before=before,
+            )
+            synopsis = sidebar_synopsis(frame)
+            self.chronology(frame, before)
+            reads = self.fixture.events.requests[read_start:]
+            if [urlsplit(event["path"]).path for event in reads] != [
+                DETAIL,
+                COMMENTS,
+            ] or not all(
+                event["method"] == "GET"
+                and event["endpoint"] == "context-a"
+                and event["credentialMatches"]
+                and event["status"] == HTTPStatus.OK
+                for event in reads
+            ):
+                fail("The sidebar did not issue the scoped case and comment reads")
+            self.sidebar_request(utility, trace, provider_start)
+            if SYNOPSIS_UNAVAILABLE in synopsis:
+                fail(SYNOPSIS_UNAVAILABLE)
+            grounded = (
+                "certificate" in synopsis.lower()
+                and re.search(
+                    r"recover|verif|confirm|restore|restoration|succeed|resume",
+                    synopsis,
+                    re.IGNORECASE,
+                )
+                if trace
+                else SYNOPSIS in synopsis
+            )
+            if not grounded:
+                fail("The sidebar synopsis omitted the fixture's certificate recovery")
+        finally:
+            before = self.pane.keys("esc")
+            self.pane.see(
+                "Conversation sidebar closed",
+                "Support Tickets",
+                absent=("Recovery was verified",),
+                before=before,
+            )
+            before = self.pane.keys("esc")
+            self.pane.see(
+                "Support picker closed", absent=("Support Tickets",), before=before
+            )
+        self.checks.append(
+            "Support sidebar shows a grounded synopsis and chronological replies"
+        )
+
+    def sidebar_request(
+        self, utility: str, trace: pathlib.Path | None, start: int
+    ) -> None:
+        """Match one completed utility call to the approved family."""
+        calls = self.fixture.events.provider[start:]
+        if trace is not None:
+            timings = [
+                event
+                for line in (trace.read_text().splitlines() if trace.is_file() else [])
+                if (event := json.loads(line))["type"] == "xcsh_support_synopsis"
+            ]
+            if (
+                calls
+                or len(timings) != 1
+                or timings[0]["model"] != utility
+                or timings[0]["stop"] != "stop"
+            ):
+                summary = [
+                    (row["model"], row["stop"], row["usage"]["output"])
+                    for row in timings
+                ]
+                fail(
+                    f"Support utility request did not complete on {utility}: {summary}"
+                )
+        elif (
+            len(calls) != 1
+            or calls[0]["model"] != utility
+            or SYNOPSIS_PROMPT not in json.dumps(calls[0].get("system", ""))
+        ):
+            fail("Expected one Support synopsis request on the selected utility model")
+
+    def chronology(self, frame: str, before: str) -> None:
+        """Check both replies in chronological order, scrolling on narrow terminals."""
+        if "The test certificate" not in self.pane.visible_text(frame):
+            before = self.pane.keys("down", "down", "down", "down")
+        first = self.pane.see(
+            "First sidebar reply", "The test certificate", before=before
+        )
+        visible = self.pane.visible_text(first)
+        if "Recovery was verified" in visible:
+            if visible.index("The test certificate") >= visible.index(
+                "Recovery was verified"
+            ):
+                fail("Support replies were not chronological")
+        else:
+            before = self.pane.keys("end")
+            self.pane.see("Later sidebar reply", "Recovery was verified", before=before)
 
     def support(self) -> None:
         """Verify list scopes, selector navigation, sidebar chronology, and follow-ups."""
@@ -262,38 +419,20 @@ class Audit:
             "01234568",
         )
         self.turn("List closed support tickets", [ADMIN], ("xcsh_support",), TICKET)
-        before = self.pane.submit("/support")
-        self.pane.see(
-            "Support selector", "Support Tickets", "My Tickets", before=before
-        )
-        before = self.pane.keys("enter")
-        sidebar = self.pane.see("Conversation sidebar", "2 replies", before=before)
-        if "The test certificate" not in self.pane.visible_text(sidebar):
-            before = self.pane.keys("down", "down", "down", "down")
-        first_reply = self.pane.see(
-            "First sidebar reply", "The test certificate", before=before
-        )
-        visible = self.pane.visible_text(first_reply)
-        if "Recovery was verified" in visible:
-            if visible.index("The test certificate") >= visible.index(
-                "Recovery was verified"
-            ):
-                fail("Support replies were not chronological")
+        self.fixture.unavailable_synopsis = True
+        try:
+            self.sidebar()
+        except AcceptanceError as error:
+            if str(error) != SYNOPSIS_UNAVAILABLE:
+                raise
+            self.checks.append(
+                "The synopsis gate rejects an unavailable result with readable replies"
+            )
         else:
-            before = self.pane.keys("end")
-            self.pane.see("Later sidebar reply", "Recovery was verified", before=before)
-        self.checks.append("Support selector opens chronological sidebar replies")
-        before = self.pane.keys("esc")
-        self.pane.see(
-            "Conversation sidebar closed",
-            "Support Tickets",
-            absent=("Recovery was verified",),
-            before=before,
-        )
-        before = self.pane.keys("esc")
-        self.pane.see(
-            "Support picker closed", absent=("Support Tickets",), before=before
-        )
+            fail("The synopsis gate accepted an unavailable result")
+        finally:
+            self.fixture.unavailable_synopsis = False
+        self.sidebar()
         self.turn(
             f"Summarize ticket {TICKET}",
             [DETAIL, COMMENTS],
@@ -444,14 +583,69 @@ class Audit:
             fail("The read-only run attempted a tenant write")
 
 
-def in_pane(root: pathlib.Path) -> None:
+def select_family(pane: Pane, provider: str) -> str:
+    """Select and confirm the requested live model family through /model."""
+    query, label, utility = LIVE_FAMILIES[provider]
+    before = pane.submit("/model")
+    pane.see("Model families picker", "Model families", before=before)
+    pane.text(query)
+    pane.see("Qualified family", label, utility, "apply and save")
+    before = pane.keys("enter")
+    pane.see("Applied family", "idle", absent=("Model families",), before=before)
+    before = pane.submit("/model")
+    pane.wait(
+        "Selected family and utility",
+        lambda view: (
+            re.search(r"Current(?: and default)? · " + re.escape(label), view)
+            is not None
+            and utility in view
+        ),
+        before=before,
+    )
+    before = pane.keys("esc")
+    pane.see("Model picker closed", "idle", absent=("Model families",), before=before)
+    return utility
+
+
+def start_installed(
+    pane: Pane,
+    root: pathlib.Path,
+    project: pathlib.Path,
+    env: dict[str, str],
+    args: list[str],
+) -> None:
+    """Launch the supplied, separately verified executable in the private mock tenant."""
+    launcher = root / "launch-support"
+    command = shlex.join(
+        [
+            "env",
+            "-i",
+            *(f"{key}={value}" for key, value in env.items()),
+            args[0],
+            "--cd",
+            str(project),
+            *args[1:],
+        ]
+    )
+    launcher.write_text("#!/bin/sh\nexec " + command + "\n")
+    launcher.chmod(0o700)
+    herdr("pane", "run", pane.pane, shlex.quote(str(launcher)))
+    pane.see("Installed editor", "idle")
+
+
+def in_pane(
+    root: pathlib.Path,
+    executable: pathlib.Path | None,
+    provider: str | None,
+    credential_db: pathlib.Path | None,
+) -> None:
     """Run Support and mixed turns from an actual managed Herdr pane."""
     pane, tab = source_pane("Support source audit")
     tls = root / "tls"
     fixture = SupportFixture(
         root,
         RunOptions(
-            pathlib.Path("bun"),
+            executable or pathlib.Path("bun"),
             root,
             "deterministic",
             {"version": "Ubuntu source"},
@@ -465,27 +659,44 @@ def in_pane(root: pathlib.Path) -> None:
         profile, project, env, args = quota.make_profile(
             root,
             fixture,
-            pathlib.Path("bun"),
+            executable or pathlib.Path("bun"),
             "deterministic",
             tls,
             None,
-            scripted_family=True,
+            scripted_family=provider is None,
         )
         configuration = profile / "config/agent/config.yml"
         config = json.loads(configuration.read_text())
         config.update(json.loads((root / "appearance.json").read_text()))
+        trace = root / "routing.jsonl"
+        if provider and credential_db:
+            config["modelProviderAllowlist"] = [provider]
+            agent = profile / "config/agent"
+            stage_provider_credential(credential_db, agent / "agent.db", provider, ROOT)
+            (agent / "models.yml").unlink()
+            env.pop("ANTHROPIC_API_KEY")
+            env["XCSH_ROUTING_BENCHMARK_TRACE"] = str(trace)
+            args = args[: args.index("--provider")]
         write_json(configuration, config)
         args[args.index("--tools") + 1] = "xcsh_support,xcsh_quotas"
-        start_source(pane, project, env, args)
+        if executable:
+            start_installed(pane, root, project, env, args)
+        else:
+            start_source(pane, project, env, args)
         activate_fixture(pane, quota.CONTEXT_A, fixture.events.requests)
 
         audit = Audit(pane, fixture, profile)
         audit.checks = checks
-        audit.support()
-        audit.mixed()
-        audit.failures()
-        audit.writes()
-        audit.cancel_and_switch()
+        if provider:
+            utility = select_family(pane, provider)
+            audit.sidebar(utility, trace)
+            checks.append(f"Selected and observed one completed request on {utility}")
+        else:
+            audit.support()
+            audit.mixed()
+            audit.failures()
+            audit.writes()
+            audit.cancel_and_switch()
     except Exception as error:
         write_json(
             root / "result.json",
@@ -505,19 +716,41 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inside", type=pathlib.Path, help=argparse.SUPPRESS)
     parser.add_argument("--size", action="append", default=[])
+    parser.add_argument("--executable", type=lambda path: pathlib.Path(path).resolve())
+    parser.add_argument("--family", choices=LIVE_FAMILIES)
+    parser.add_argument(
+        "--credential-db", type=lambda path: pathlib.Path(path).resolve()
+    )
     args = parser.parse_args()
+    if bool(args.family) != bool(args.credential_db):
+        parser.error("--family and --credential-db are required together")
     if args.inside:
-        in_pane(args.inside)
+        in_pane(args.inside, args.executable, args.family, args.credential_db)
         return 0
     failed = False
-    for size in args.size or ["150x42", "100x30", "68x22", "90x17"]:
+    os.umask(0o077)
+    forwarded: list[str] = []
+    if args.executable:
+        forwarded.extend(("--executable", str(args.executable)))
+    if args.family:
+        forwarded.extend(
+            ("--family", args.family, "--credential-db", str(args.credential_db))
+        )
+    sizes = ["150x42"] if args.family else ["150x42", "100x30", "68x22", "90x17"]
+    for size in args.size or sizes:
         columns, rows = map(int, size.split("x"))
         theme, symbols = (
             ("light", "ascii") if columns <= COMPACT_COLUMNS else ("dark", "unicode")
         )
         with tempfile.TemporaryDirectory(prefix="xcsh-support-herdr-") as temporary:
             report = run_session(
-                pathlib.Path(temporary), columns, rows, theme, symbols, DRIVER
+                pathlib.Path(temporary),
+                columns,
+                rows,
+                theme,
+                symbols,
+                DRIVER,
+                tuple(forwarded),
             )
         print(json.dumps({"size": size, **report}), flush=True)
         failed |= "error" in report
