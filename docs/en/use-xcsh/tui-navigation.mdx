@@ -21,6 +21,21 @@ Use `/tree` to open the branch navigator. Arrow keys move between visible nodes,
 
 Open `/hotkeys` for the bindings registered by the running build. The prompt editor handles text navigation before global shortcuts, while overlays receive keys while focused. Treat the displayed map as current, because terminal key encodings and extension-provided actions change the available set between builds.
 
+## How do I open the Command Center?
+
+Click `← Command Center` above the composer, or press `Ctrl+X`, then `A`. With
+an empty composer, press `Left` when the transcript has no action for that key.
+The Command Center starts closed and opens on the left.
+
+Press `Right` or `Ctrl+X`, then `C`, to return to the composer and leave the pane
+open. You can also click chat, then click the Command Center to focus it again.
+Press `Escape` while the pane is focused or click `×` to close it.
+
+Drag its divider to resize the pane for the current TUI. Below 86 columns,
+the Command Center fills the terminal while focused. When the Command Center
+and artifact reader compete for space, the most recently focused sidebar takes
+priority. Widen the terminal to see both again.
+
 ## How do I read an artifact?
 
 Click a local file link or expand a tool card and select **Full output**. Press

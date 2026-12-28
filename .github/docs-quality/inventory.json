@@ -3633,6 +3633,15 @@
             "source-authority"
           ],
           "legacyConceptIds": [],
+          "purpose": "Document how to open, focus, resize, and close the Command Center.",
+          "readerQuestion": "How do I open and navigate the Command Center?",
+          "text": "How do I open the Command Center?"
+        },
+        {
+          "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
           "purpose": "Explain opening, navigating, and closing local documents and retained tool output.",
           "readerQuestion": "How do I read an artifact?",
           "text": "How do I read an artifact?"
