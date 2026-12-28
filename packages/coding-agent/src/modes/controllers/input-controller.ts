@@ -128,11 +128,14 @@ export class InputController {
 		return this.#dispatcher;
 	}
 
-	/** The reader owns these chords only while it has tabs to act on. */
-	handleArtifactChord(data: string, available: boolean, dispatch: (action: string) => void): boolean {
+	handleSidePaneChord(
+		data: string,
+		enabled: (action: string) => boolean,
+		dispatch: (action: string) => void,
+	): boolean {
 		const key = parseKey(data) as KeyId | undefined;
 		if (!key || !this.#dispatcher) return false;
-		const result = this.#dispatcher.feedKey(key, action => available && action.startsWith("app.artifacts."));
+		const result = this.#dispatcher.feedKey(key, enabled);
 		if (result.kind === "dispatched") dispatch(result.action);
 		return result.kind !== "passthrough";
 	}

@@ -14,7 +14,7 @@ import {
 
 const CLI = resolve(import.meta.dir, "../src/cli.ts");
 const ROWS = 26;
-const COLS = 135;
+const COLS = 152;
 
 test.skipIf(process.platform === "win32")(
 	"opens artifact links in split and narrow PTY views without leaking to the transcript",
@@ -38,8 +38,8 @@ test.skipIf(process.platform === "win32")(
 			throw new Error(`Expected ${marker} present=${present}:\n${lines().join("\n")}`);
 		};
 		let keyboardReady = false;
-		terminal.parser.registerCsiHandler({ prefix: ">", final: "m" }, params => {
-			if (params[0] === 4 && params[1] === 2) keyboardReady = true;
+		terminal.parser.registerCsiHandler({ prefix: ">", final: "u" }, params => {
+			if (params[0] === 7) keyboardReady = true;
 			return false;
 		});
 		try {
@@ -52,6 +52,10 @@ test.skipIf(process.platform === "win32")(
 			const pty = child.terminal!;
 			const send = (text: string) => pty.write(text);
 			const response = terminal.onData(send);
+			terminal.parser.registerCsiHandler({ prefix: "?", final: "u" }, () => {
+				send("\x1b[?0u");
+				return true;
+			});
 			const click = (frame: string[], label: string) => {
 				const row = frame.findIndex(line => line.includes(label));
 				expect(row, label).toBeGreaterThanOrEqual(0);
@@ -62,8 +66,68 @@ test.skipIf(process.platform === "win32")(
 				await until("Connect a provider", true, 30000);
 				for (let i = 0; i < 150 && !keyboardReady; i++) await Bun.sleep(20);
 				expect(keyboardReady).toBeTrue();
-				send("\x1b");
+				send("\x18a");
+				await until("Connect a provider");
+				expect(lines()[0]).not.toContain("Command Center");
+				send("\x1b[27;1u\x1b[27;1u");
 				await until("Connect a provider", false);
+				const center = "Command Center features are coming";
+				const left = "\x1b[D";
+				const right = "\x1b[C";
+				const chord = (key: string) => send(`\x18${key}`);
+				const resize = (cols: number) => {
+					terminal.resize(cols, ROWS);
+					pty.resize(cols, ROWS);
+				};
+				const mouse = (button: number, col: number, release = false) =>
+					send(`\x1b[<${button};${col + 1};1${release ? "m" : "M"}`);
+				const divider = () => lines()[0]!.indexOf("│");
+				const waitFor = async (predicate: () => boolean) => {
+					for (let i = 0; i < 200; i++) {
+						if (predicate()) return;
+						await Bun.sleep(10);
+					}
+					throw new Error(`Unexpected Command Center frame:\n${lines().join("\n")}`);
+				};
+				expect(terminal.buffer.active.type).toBe("normal");
+				send(left);
+				send("!");
+				await until("DRAFT-PRESERV!E");
+				send("\x7f");
+				click(await until("DRAFT-PRESERVE"), "← Command Center");
+				await until("Command Center features");
+				await waitFor(() => divider() === 36);
+				await Bun.sleep(180);
+				expect(terminal.buffer.active.type as string).toBe("alternate");
+				mouse(0, 36);
+				mouse(32, 40);
+				mouse(0, 44, true);
+				await waitFor(() => divider() === 44);
+				mouse(0, 44);
+				mouse(32, 28);
+				mouse(0, 28, true);
+				await waitFor(() => divider() === 28);
+				send(right);
+				send("\x1b[1;1:2C\x1b[1;1:3C");
+				send("!");
+				await until("DRAFT-PRESERV!E");
+				send("\x7f");
+				chord("a");
+				resize(85);
+				const narrow = await until(center);
+				expect(narrow.join("\n")).not.toContain("DRAFT-PRESERVE");
+				send("\x1b[27;1u");
+				send("\x1b[27;1:2u\x1b[27;1:3u");
+				await until("DRAFT-PRESERVE");
+				expect(terminal.buffer.active.type as string).toBe("normal");
+				send("\x03");
+				send(left);
+				await until(center);
+				chord("c");
+				await until(center, false);
+				send("/DRAFT-PRESERVE");
+				resize(COLS);
+				await waitFor(() => divider() === 28);
 				click(await until("DRAFT-PRESERVE"), "Artifact notes");
 				expect((await until(DOCUMENT_MARKER)).some(line => line.includes("│"))).toBeTrue();
 				expect(terminal.buffer.active.type).toBe("alternate");
@@ -71,10 +135,9 @@ test.skipIf(process.platform === "win32")(
 				await until("export const line5");
 				send("\x18w");
 				await until(DOCUMENT_MARKER);
-				const resize = (cols: number) => {
-					terminal.resize(cols, ROWS);
-					pty.resize(cols, ROWS);
-				};
+				click(lines(), "×");
+				await waitFor(() => !lines()[0]!.includes("Command Center") && lines()[0]!.split("│").length === 2);
+				chord("s");
 				const oldDivider = lines()
 					.find(line => line.includes(DOCUMENT_MARKER))!
 					.indexOf("│");
@@ -85,10 +148,32 @@ test.skipIf(process.platform === "win32")(
 						.find(line => line.includes(DOCUMENT_MARKER))!
 						.indexOf("│"),
 				).toBe(oldDivider - 1);
+				chord("a");
+				const threePanes = () => divider() === 28 && lines()[0]!.split("│").length === 3;
+				await waitFor(threePanes);
+				send(right);
+				click(lines(), "Command Center");
+				chord("s");
+				send("\t\r");
+				await until("export const line5");
+				send("\x1b[F");
+				await until("export const line40");
+				chord("a");
+				resize(85);
+				await until(center);
+				expect(lines().join("\n")).not.toContain("export const");
+				resize(COLS);
+				await waitFor(threePanes);
+				await until("export const line40");
+				click(lines(), "×");
+				await waitFor(() => !lines()[0]!.includes("Command Center") && lines()[0]!.split("│").length === 2);
+				chord("s");
+				chord("w");
+				await until(DOCUMENT_MARKER);
 				resize(88);
 				await until("DRAFT-PRESERVE", false);
 				await until("│", false);
-				expect(lines().join("\n")).toContain(DOCUMENT_MARKER);
+				await until(DOCUMENT_MARKER);
 				resize(COLS);
 				await until("DRAFT-PRESERVE");
 				send("\x18o");
@@ -126,6 +211,10 @@ test.skipIf(process.platform === "win32")(
 				const journal = await Bun.file(fixture.session).text();
 				expect(journal).not.toContain(FULL_OUTPUT_MARKER);
 				expect(journal).not.toContain(DOCUMENT_MARKER);
+				send("\x03\x04");
+				expect(await child.exited).toBe(0);
+				await waitFor(() => terminal.modes.mouseTrackingMode === "none");
+				expect(terminal.buffer.active.type).toBe("normal");
 			} finally {
 				response.dispose();
 				if (child.exitCode === null) child.kill("SIGKILL");
