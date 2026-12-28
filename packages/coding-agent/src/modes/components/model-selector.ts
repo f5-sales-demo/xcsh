@@ -10,6 +10,7 @@ import {
 	type Model,
 	modelsAreEqual,
 	ReasoningEffort,
+	resolveCodexContextBudget,
 } from "@f5-sales-demo/pi-ai";
 import {
 	Container,
@@ -1571,23 +1572,26 @@ export class ModelSelectorComponent extends Container {
 	}> {
 		const setting = this.#contextSettingFor(model);
 		if (!setting || !model.maxContextWindow) return [];
-		// The registry has already clamped this to the safe advertised provider limit.
 		const providerMaximum = model.providerContextWindow ?? model.maxContextWindow;
-		const standard = Math.min(272_000, providerMaximum);
-		const codexMaximum = Math.min(model.maxContextWindow, providerMaximum);
-		const effectivePercent = model.effectiveContextWindowPercent ?? 95;
-		const compactPercent = model.autoCompactThresholdPercent ?? 90;
-		const current = this.#settings.get(setting) as CodexContextTier;
-		return [
-			["standard", "Standard", standard],
-			["codex-max", "Codex maximum", codexMaximum],
-			["provider-max", "Provider maximum", providerMaximum],
-		].map(([tier, label, size]) => ({
-			tier: tier as CodexContextTier,
-			label: `${label} — ${formatContextSize(size as number)}${tier === current ? " (current/default)" : ""}`,
-			effectiveContextWindow: Math.floor(((size as number) * effectivePercent) / 100),
-			autoCompactTokenLimit: Math.floor(((size as number) * compactPercent) / 100),
-		}));
+		const current = this.#settings.get(setting);
+		return (
+			[
+				["standard", "Standard"],
+				["codex-max", "Codex maximum"],
+				["provider-max", "Provider maximum"],
+			] as const
+		).flatMap(([tier, label]) => {
+			const budget = resolveCodexContextBudget(model.id, tier, providerMaximum);
+			return budget
+				? [
+						{
+							...budget,
+							tier,
+							label: `${label} — ${formatContextSize(budget.contextWindow)}${tier === current ? " (current/default)" : ""}`,
+						},
+					]
+				: [];
+		});
 	}
 
 	#contextPreselectIndex(model: Model): number {

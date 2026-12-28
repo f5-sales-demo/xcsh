@@ -6,7 +6,7 @@ import {
 	type AbliterationRoute,
 	type Model,
 } from "@f5-sales-demo/pi-ai";
-import { findAutomaticModel, parseAutomaticModelSelector } from "../config/model-catalog";
+import { findAutomaticModel, getGPTModelSeries } from "../config/model-catalog";
 import type { ModelRegistry } from "../config/model-registry";
 import {
 	inspectLiteLLMFamilyModels,
@@ -41,30 +41,24 @@ const ABLITERATION_FAMILY_TIERS = {
 
 const SUBSCRIPTION_PROVIDER = "openai-codex";
 const subscriptionAssignments = {
-	utility: "openai-codex/gpt-6-luna",
-	balanced: "openai-codex/latest-sol",
+	utility: "openai-codex/latest-luna",
+	balanced: "openai-codex/latest-terra",
 	frontier: "openai-codex/latest-sol",
 } satisfies Record<RoutingTier, string>;
 
-function approvedSubscriptionModel(selector: string, candidates: Model[]): Model | undefined {
-	return parseAutomaticModelSelector(selector)
-		? findAutomaticModel(selector, candidates, model => model)
-		: candidates.find(model => modelSelector(model) === selector);
-}
-
-function subscriptionReview(balanced?: Model, utility?: Model, frontier?: Model, plan?: Model): ModelFamilyReview {
+function subscriptionReview(balanced?: Model, utility?: Model, frontier?: Model): ModelFamilyReview {
 	if (!balanced)
 		return {
 			models: { utility, frontier },
-			error: "The catalog is missing the approved OpenAI default (latest Sol). Check your ChatGPT model access.",
+			unavailable: ["balanced"],
+			error: "The catalog is missing the approved OpenAI default (Terra). Check your ChatGPT model access.",
 		};
 	const fallback: NonNullable<ModelFamilyReview["fallback"]>[number][] = [];
 	if (!utility) fallback.push("utility");
-	if (!frontier) fallback.push("frontier");
-	if (!plan) fallback.push("plan");
+	if (!frontier) fallback.push("frontier", "plan");
 	return {
 		models: { utility: utility ?? balanced, balanced, frontier: frontier ?? balanced },
-		plan: plan ?? balanced,
+		plan: frontier ?? balanced,
 		fallback,
 	};
 }
@@ -75,11 +69,11 @@ function inspectSubscriptionFamily(registry: ModelRegistry): ModelFamilyReview {
 		return { models: {}, error: "Sign in to ChatGPT Plus/Pro with /model." };
 	if (access.failureReason) return { models: {}, error: access.failureReason };
 	const candidates = qualifiedSubscriptionModels(registry, SUBSCRIPTION_PROVIDER);
+	const frontier = findAutomaticModel(subscriptionAssignments.frontier, candidates, model => model);
 	return subscriptionReview(
-		approvedSubscriptionModel(subscriptionAssignments.balanced, candidates),
-		approvedSubscriptionModel(subscriptionAssignments.utility, candidates),
-		approvedSubscriptionModel(subscriptionAssignments.frontier, candidates),
-		approvedSubscriptionModel(subscriptionAssignments.frontier, candidates),
+		findAutomaticModel(subscriptionAssignments.balanced, candidates, model => model),
+		findAutomaticModel(subscriptionAssignments.utility, candidates, model => model),
+		frontier,
 	);
 }
 
@@ -87,38 +81,22 @@ function inspectSubscriptionFamily(registry: ModelRegistry): ModelFamilyReview {
 async function resolveSubscriptionFamily(registry: ModelRegistry, sessionId: string): Promise<ModelFamilyReview> {
 	const candidates = qualifiedSubscriptionModels(registry, SUBSCRIPTION_PROVIDER);
 	const authorize = async (selector: string) => {
-		const model = approvedSubscriptionModel(selector, candidates);
+		const model = findAutomaticModel(selector, candidates, model => model);
 		return model && (await registry.getApiKey(model, sessionId).catch(() => undefined)) ? model : undefined;
 	};
 	const balanced = await authorize(subscriptionAssignments.balanced);
 	if (!balanced) return subscriptionReview();
-	const [utility, frontier, plan] = await Promise.all([
+	const [utility, frontier] = await Promise.all([
 		authorize(subscriptionAssignments.utility),
 		authorize(subscriptionAssignments.frontier),
-		authorize(subscriptionAssignments.frontier),
 	]);
-	return subscriptionReview(balanced, utility, frontier, plan);
+	return subscriptionReview(balanced, utility, frontier);
 }
 
 function qualifiedSubscriptionModels(registry: ModelRegistry, provider: string): Model[] {
-	const discovery = registry.getProviderDiscoveryState(provider);
-	if (
-		discovery?.status !== "ok" ||
-		discovery.stale ||
-		registry.getProviderAccessState(provider).credentialSource !== "stored-oauth"
-	)
-		return [];
-	const entitled = new Set(discovery.models);
 	return registry
-		.getAvailable()
-		.filter(
-			model =>
-				model.provider === provider &&
-				model.visibility !== "hide" &&
-				model.api === "openai-codex-responses" &&
-				entitled.has(model.id) &&
-				Object.values(subscriptionAssignments).some(selector => approvedSubscriptionModel(selector, [model])),
-		);
+		.getAutomaticModelCandidates(provider, registry.getAvailable())
+		.filter(model => getGPTModelSeries(model.id) !== undefined);
 }
 
 function qualifiedAbliterationFamilyModels(registry: ModelRegistry): Model[] {
@@ -203,6 +181,7 @@ export const MODEL_FAMILIES = {
 	"openai-codex/openai": {
 		name: "OpenAI",
 		label: "OpenAI · ChatGPT Plus/Pro",
+		tierLabels: LITELLM_MODEL_FAMILIES["litellm/openai"].tiers,
 		connection: "ChatGPT Plus/Pro",
 		group: { id: SUBSCRIPTION_PROVIDER, label: "ChatGPT Plus/Pro", subscription: true },
 		provider: () => SUBSCRIPTION_PROVIDER,

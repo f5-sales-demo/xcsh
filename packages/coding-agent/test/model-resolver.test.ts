@@ -116,6 +116,21 @@ test("resolves the newest available Sol within the requested provider and preser
 	expect(parseModelPattern("litellm/gpt-6.2-sol", candidates).model?.id).toBe("gpt-6.2-sol");
 });
 
+test.each(["luna", "terra"])("resolves latest %s numerically within the eligible series", series => {
+	const model = (id: string, provider = "litellm"): Model => ({ ...mockModels[1], provider, id });
+	const selected = model(`gpt-6.10-${series}`);
+	const chat = {
+		...model(`gpt-7-${series}`),
+		litellmAudit: { capability: "chat" as const, credential: "fixture", expiresAt: Date.now() + 60_000 },
+	};
+	const candidates = [model(`gpt-6.2-${series}`), selected, chat, model(`gpt-8-${series}`, "openai-codex")];
+	expect(parseModelPattern(`litellm/latest-${series}:medium`, candidates)).toMatchObject({
+		model: selected,
+		thinkingLevel: "medium",
+	});
+	expect(parseModelPattern(`anthropic/latest-${series}`, candidates).model).toBeUndefined();
+});
+
 const fableModel = getBundledModel("anthropic", "claude-fable-5-1") as Model<"anthropic-messages">;
 
 // Mock OpenRouter models with colons in IDs

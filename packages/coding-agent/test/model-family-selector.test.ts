@@ -305,6 +305,7 @@ test("picker diagnosis distinguishes credentials, catalog states and a fresh unq
 	const registry = {
 		getProviderAccessState: () => access,
 		getProviderDiscoveryState: () => ({ status: "ok", stale: false, models: [] }),
+		getAutomaticModelCandidates: () => [],
 		getLiteLLMAnthropicMessagesRoute: () => undefined,
 		getAvailable,
 		authStorage: { hasOAuth },

@@ -15,6 +15,7 @@ import { DEFAULT_MODEL_ROLE, SETTINGS_SCHEMA } from "../src/config/settings-sche
 import { filterCurrentBrowserModels } from "../src/modes/components/model-selector";
 import { getLiteLLMLoginModelRoles, LITELLM_LOGIN_MODEL_CHOICES } from "../src/modes/controllers/login-model";
 import { AuthStorage } from "../src/session/auth-storage";
+import { DEFAULT_COMPACTION_SETTINGS, shouldCompact } from "../src/session/compaction/compaction";
 import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -28,8 +29,8 @@ const LEGACY_OPENAI_IDS = [
 	"gpt-5.6-sol",
 	"gpt-5.5",
 ];
-const CLAUDE_IDS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
-const CURRENT_OPENAI_IDS = [...LEGACY_OPENAI_IDS, "gpt-6.2-sol", "gpt-6.2-astra"];
+const CLAUDE_IDS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6"];
+const CURRENT_OPENAI_IDS = [...LEGACY_OPENAI_IDS, "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"];
 const CATALOG = [...CURRENT_OPENAI_IDS, ...CLAUDE_IDS];
 
 describe("current internal LiteLLM model contract", () => {
@@ -69,7 +70,7 @@ describe("current internal LiteLLM model contract", () => {
 		return spyOn(globalThis, "fetch").mockImplementation(Object.assign(handler, { preconnect: fetch.preconnect }));
 	}
 
-	function mockCatalog(ids = CATALOG, status = 200) {
+	function mockCatalog(ids = CATALOG, status = 200, openAIInput = 922_000) {
 		return mockFetch(async input => {
 			expect(String(input)).toBe("https://proxy.example.com/openai/v1/models");
 			return Response.json(
@@ -77,7 +78,7 @@ describe("current internal LiteLLM model contract", () => {
 					data: ids.map(id => ({
 						id,
 						mode: "chat",
-						max_input_tokens: id.startsWith("claude-") ? 1_000_000 : 922_000,
+						max_input_tokens: id.startsWith("claude-") ? 1_000_000 : openAIInput,
 						max_output_tokens: 128_000,
 					})),
 				},
@@ -113,7 +114,7 @@ describe("current internal LiteLLM model contract", () => {
 		expect(registry.find("anthropic", "claude-opus-5-5")).toBeUndefined();
 
 		const live = await discover([...CATALOG, "gpt-6.2-embedding", "text-embedding-3-small", "claude-fable-5"]);
-		for (const id of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+		for (const id of ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]) {
 			const model = live.find("litellm", id);
 			expect(model).toMatchObject({
 				api: "openai-responses",
@@ -135,8 +136,17 @@ describe("current internal LiteLLM model contract", () => {
 				cost: ZERO_COST,
 				contextWindow: 1_000_000,
 				maxTokens: 128_000,
+				input: ["text", "image"],
+				thinking: { mode: "anthropic-adaptive" },
 			});
-			expect(live.find("litellm", id)?.api).toBe("anthropic-messages");
+			const model = live.find("litellm", id)!;
+			expect(model.api).toBe("anthropic-messages");
+			expect(
+				shouldCompact(850_000, model.contextWindow, DEFAULT_COMPACTION_SETTINGS, model.autoCompactTokenLimit),
+			).toBe(false);
+			expect(
+				shouldCompact(850_001, model.contextWindow, DEFAULT_COMPACTION_SETTINGS, model.autoCompactTokenLimit),
+			).toBe(true);
 		}
 		const visible = filterCurrentBrowserModels(live.getAvailable()).filter(model => model.provider === "litellm");
 		expect(visible.map(model => model.id).sort()).toEqual([...CATALOG].sort());
@@ -371,20 +381,20 @@ describe("current internal LiteLLM model contract", () => {
 	});
 
 	it("assigns current LiteLLM login roles and native Anthropic routing", () => {
-		expect(DEFAULT_MODEL_ROLE).toBe("litellm/latest-sol:medium");
+		expect(DEFAULT_MODEL_ROLE).toBe("litellm/latest-terra:medium");
 		expect(SETTINGS_SCHEMA.modelRoles.default).toEqual({
-			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/latest-sol:medium",
+			smol: "litellm/latest-luna:low",
+			default: "litellm/latest-terra:medium",
 			slow: "litellm/latest-sol:high",
 			plan: "litellm/latest-sol:high",
 		});
 		expect(LITELLM_LOGIN_MODEL_CHOICES.map(choice => `${choice.provider}/${choice.modelId}`)).toEqual([
-			"litellm/gpt-6.1-sol",
-			"anthropic/claude-opus-5-5",
+			"litellm/gpt-6.1-terra",
+			"anthropic/claude-sonnet-5-6",
 		]);
 		expect(getLiteLLMLoginModelRoles(LITELLM_LOGIN_MODEL_CHOICES[0]!)).toEqual({
-			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/latest-sol:medium",
+			smol: "litellm/latest-luna:low",
+			default: "litellm/latest-terra:medium",
 			slow: "litellm/latest-sol:high",
 			plan: "litellm/latest-sol:high",
 		});
@@ -396,16 +406,52 @@ describe("current internal LiteLLM model contract", () => {
 		});
 	});
 
+	it("clamps all tiers to the live input limit and keeps the derived budgets", async () => {
+		const registry = await discover();
+		const ids = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6.2-sol"];
+		for (const [tier, windows] of [
+			["standard", [272_000, 500_000, 500_000, 500_000]],
+			["codex-max", [872_000, 872_000, 872_000, 872_000]],
+			["provider-max", [922_000, 922_000, 922_000, 922_000]],
+		] as const) {
+			registry.setLiteLLMContextTier(tier);
+			for (const [index, id] of ids.entries()) {
+				const window = windows[index];
+				expect(registry.find("litellm", id)).toMatchObject({
+					contextWindow: window,
+					effectiveContextWindow: Math.floor(window * 0.95),
+					autoCompactTokenLimit: Math.floor(window * 0.9),
+				});
+			}
+		}
+		const fetch = mockCatalog(ids, 200, 240_000);
+		try {
+			await registry.refreshProvider("litellm", "online");
+			for (const tier of ["standard", "codex-max", "provider-max"] as const) {
+				registry.setLiteLLMContextTier(tier);
+				for (const id of ids) {
+					expect(registry.find("litellm", id)).toMatchObject({
+						contextWindow: 240_000,
+						effectiveContextWindow: 228_000,
+						autoCompactTokenLimit: 216_000,
+					});
+				}
+			}
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+
 	it("keeps maximum-context controls independent across discovery refreshes", async () => {
 		expect(SETTINGS_SCHEMA["providers.litellmContextTier"]).toMatchObject({
 			type: "enum",
-			default: "standard",
+			default: "provider-max",
 			ui: { tab: "providers", label: "LiteLLM Context Tier" },
 		});
 		expect(SETTINGS_SCHEMA["providers.openaiContextTier"].default).toBe("standard");
 
 		const registry = await discover();
-		for (const id of LEGACY_OPENAI_IDS) expect(registry.find("litellm", id)?.contextWindow).toBe(272_000);
+		for (const id of CURRENT_OPENAI_IDS) expect(registry.find("litellm", id)?.contextWindow).toBe(922_000);
 		expect(registry.find("anthropic", "claude-opus-5-5")?.contextWindow).toBe(1_000_000);
 		await registry.refreshProvider("litellm", "offline");
 		for (const id of LEGACY_OPENAI_IDS) expect(registry.find("litellm", id)).toBeUndefined();
