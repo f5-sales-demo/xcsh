@@ -70,8 +70,13 @@ describe("interactive input status line", () => {
 		return "東京:開発環境";
 	}
 
-	function topBorder(): string {
-		return Bun.stripANSI(mode.editor.render(columns)[0]);
+	function topBorder(width = columns): string {
+		const border = mode.editor
+			.render(width)
+			.map(line => Bun.stripANSI(line))
+			.find(line => line.startsWith(theme.boxRound.topLeft));
+		if (!border) throw new Error("The editor did not render its top border");
+		return border;
 	}
 
 	it("expands the configured Plan segment only when the review hint fits", async () => {
@@ -125,7 +130,7 @@ describe("interactive input status line", () => {
 		mode.updateEditorTopBorder();
 
 		const splitWidth = 48;
-		const border = Bun.stripANSI(mode.editor.render(splitWidth)[0]);
+		const border = topBorder(splitWidth);
 		expect(visibleWidth(border)).toBe(splitWidth - 1);
 		expect(border).toContain(label);
 		expect(border).not.toContain("…");
