@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { OpenAIResponseMedia } from "@f5-sales-demo/pi-ai";
@@ -19,8 +20,7 @@ import { parseSignatureIntent } from "../../services/waf-signatures";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { SlashCommandUsage } from "../../session/slash-command-usage";
-import { executeBuiltinSlashCommand, warnRetiredSlashCommand } from "../../slash-commands/builtin-registry";
-import { isRetiredSlashCommandName } from "../../slash-commands/retired-commands";
+import { executeBuiltinSlashCommand, isBuiltinSlashCommand } from "../../slash-commands/builtin-registry";
 import { runSignatureCommand } from "../../slash-commands/signatures";
 import { resolveReadPath, resolveToCwd } from "../../tools/path-utils";
 import { WAF_SIGNATURE_TOOL_NAME } from "../../tools/waf-signatures";
@@ -310,6 +310,27 @@ export class InputController {
 		};
 	}
 
+	#rejectUnknownSlashCommand(text: string): boolean {
+		const token = text.split(/\s+/, 1)[0];
+		if (!/^\/[a-z0-9_-]+(?::[a-z0-9_-]*)*$/i.test(token) || isBuiltinSlashCommand(text)) return false;
+
+		// These dispatchers separate the exact name from arguments at a space.
+		const name = text.slice(1).split(" ", 1)[0];
+		if (
+			this.#registeredSlashCommands.has(name) ||
+			this.ctx.skillCommands?.has(name) ||
+			this.ctx.fileSlashCommands?.has(name) ||
+			this.ctx.session.extensionRunner?.getCommand?.(name) ||
+			this.ctx.session.promptTemplates?.some(template => template.name === name) ||
+			existsSync(token) ||
+			(token !== text && existsSync(text))
+		)
+			return false;
+
+		this.ctx.showWarning("Unknown slash command. Type / to see available commands.");
+		return true;
+	}
+
 	setupEditorSubmitHandler(): void {
 		this.ctx.editor.onSubmit = async (text: string) => {
 			const historyCwd = this.ctx.editor.historyScope?.cwd;
@@ -324,6 +345,10 @@ export class InputController {
 			try {
 				if (snapshot && this.ctx.imageDraft) originalDraft = this.ctx.imageDraft.snapshot(snapshot);
 				text = text.trim();
+				if (this.#rejectUnknownSlashCommand(text)) {
+					if (originalDraft?.attachments.length) await this.restoreImageDraft(attachmentsOnlyDraft(originalDraft));
+					return;
+				}
 				const userTaskText = text;
 				const assistantInput =
 					admitAIAssistantQuestion(userTaskText, {
@@ -674,10 +699,16 @@ export class InputController {
 	/** Send editor text as a follow-up message (queued behind current stream). */
 	async handleFollowUp(): Promise<void> {
 		if (this.ctx.editor.disableSubmit) return;
-		if (warnRetiredSlashCommand(this.ctx.editor.getText().trim(), this.ctx)) return;
-		if (this.ctx.imageDraft && !this.ctx.session.isStreaming) {
-			this.ctx.editor.submit();
-			return;
+		const snapshot = this.ctx.imageDraft ? this.ctx.editor.getSnapshot() : undefined;
+		const text = snapshot ? this.ctx.editor.getSubmissionText(snapshot) : this.ctx.editor.getExpandedText().trim();
+		if (this.#rejectUnknownSlashCommand(text)) return;
+		const name = text.startsWith("/") ? text.slice(1).split(" ", 1)[0] : "";
+		if (
+			isBuiltinSlashCommand(text) ||
+			this.ctx.skillCommands?.has(name) ||
+			(this.ctx.imageDraft && !this.ctx.session.isStreaming)
+		) {
+			return this.ctx.editor.submit();
 		}
 		const historyCwd = this.ctx.editor.historyScope?.cwd;
 		const block = this.ctx.getModelPromptBlock();
@@ -685,8 +716,7 @@ export class InputController {
 			this.ctx.ui.requestRender();
 			return;
 		}
-		if (!this.ctx.imageDraft) {
-			const text = this.ctx.editor.getText().trim();
+		if (!snapshot || !this.ctx.imageDraft) {
 			if (!text) return;
 			if (this.ctx.session.isCompacting) {
 				this.ctx.queueCompactionMessage(text, "followUp", historyCwd);
@@ -702,8 +732,6 @@ export class InputController {
 			this.ctx.ui.requestRender();
 			return;
 		}
-		const snapshot = this.ctx.editor.getSnapshot();
-		const text = this.ctx.editor.getSubmissionText(snapshot);
 		if (!text && !snapshot.elements.length) return;
 		if (this.ctx.session.isCompacting) {
 			if (snapshot.elements.length) {
@@ -1115,7 +1143,7 @@ export class InputController {
 					const { usage, storage } = this.#slashCommandHistory();
 					return usage.counts(storage);
 				},
-				isRetiredName: isRetiredSlashCommandName,
+				submitUnmatchedSlashNames: true,
 			},
 			keybindings: this.ctx.keybindings,
 			copyCurrentLine: () => this.handleCopyCurrentLine(),

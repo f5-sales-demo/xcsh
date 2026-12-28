@@ -292,7 +292,7 @@ async function handleEnvSubcommand(ctx: CommandContext, service: ContextService,
 		case "unset":
 			return handleEnvUnset(ctx, service, arg);
 		default:
-			ctx.showError(t("context.env.unknownAction", { action: action ?? "" }));
+			ctx.showError("Usage: /context env [list | set KEY=VALUE | unset KEY]");
 	}
 }
 

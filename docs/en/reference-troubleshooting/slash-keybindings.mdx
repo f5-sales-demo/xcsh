@@ -24,6 +24,9 @@ Use Up, Down, Ctrl+P, or Ctrl+N to move through the menu. Tab completes the high
 | Capabilities | `/tools`, `/agents`, `/plugins`, `/extensions` |
 | Session state | `/settings`, `/hotkeys`, `/memory`, `/usage`, `/plan` |
 
+Use `/export` for the default HTML destination or `/export PATH.html` to choose a file.
+Use `/dump` to copy the transcript to the clipboard.
+
 - `/new` starts an empty conversation. `/fork` creates a saved copy of the current conversation.
 - `/resume` opens the session picker. Press Enter on a saved session to resume it in the current working directory. If switching would discard an in-memory conversation, xcsh asks you first.
 - `/exit` starts graceful shutdown on submission, even during a response. Use the printed `xcsh resume` command to return to the saved session. Sessions started with `--no-session` have no resume command.

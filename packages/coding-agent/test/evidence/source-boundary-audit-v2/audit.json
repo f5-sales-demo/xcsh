@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4ca24abf5758c70035f3bfab0c78fbd782e3ac2e",
-  "fingerprint": "5757e93694d0f7f98b398e4ccaad3a4be7133709b91de3e6b3ef40d30bfa4257",
+  "revision": "ce38d8b34c8ce75e1e6d5dd568915e2b36bcaa1b",
+  "fingerprint": "c7c1bba05afdae68872e9abbccb1272b941b5df943308239ef81e92674e73f71",
   "counts": {
-    "total": 305,
+    "total": 304,
     "components": 136,
-    "integrations": 169
+    "integrations": 168
   },
   "audits": [
     {
@@ -1739,7 +1739,6 @@
         "packages/coding-agent/test/scripts/api-catalog-integrity.test.ts",
         "packages/coding-agent/test/scripts/api-specs-version.test.ts",
         "packages/coding-agent/test/scripts/sanitize-generated-content.test.ts",
-        "packages/coding-agent/test/scripts/terraform-index-delivery.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
         "packages/coding-agent/test/task/executor-warnings.test.ts",
         "packages/coding-agent/test/tools/bash-normalize.test.ts",
@@ -3935,7 +3934,6 @@
         "packages/coding-agent/test/internal-urls/public-citations.test.ts",
         "packages/coding-agent/test/internal-urls/request-logging-e2e.test.ts",
         "packages/coding-agent/test/internal-urls/source-resolve.test.ts",
-        "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
         "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
@@ -9625,7 +9623,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "7801f87587ca3964fdc393b50ad1b62b7f278d17badbb10687c73f2e043aef1c",
+      "sha256": "c6151c60d5bfe7445c37118c5b062773db25ecafb90b8724746c0074dde71cb0",
       "exports": [
         "CommandController",
         "renderProviderSection",
@@ -9672,7 +9670,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "75e69af492daa2a12a915b3e1cca2280e7f72efec1f75c4e0b14219e77ec72a0",
+      "sha256": "aabd17964536d7a2d434b83bc5649a8354abb7cf2360efb07ba1c876353f7e55",
       "exports": [
         "ContextCommandController"
       ],
@@ -9809,7 +9807,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c456a37752ac93b1fc65edc5c94be851e50b4251b93fb2be3ce568b941a02863",
+      "sha256": "defce08e20ad71ce7b3b35224ac8a25a3b923180b2c2edd7cc916f4205f30066",
       "exports": [
         "InputController"
       ],
@@ -10550,7 +10548,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6312fc2a7c534b03524f7940738ca517c5ed7ba3ba05267aaa167ea6367420b3",
+      "sha256": "c16157638b899340510356b5e2bb1f26cb5d6bd0a2fc770749d2954847db99d1",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10966,7 +10964,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "4d08f5a813b958c5769bdaaf587f52d38e93a28da803dc088a16ca45e5572f45",
+      "sha256": "54b8519d49346f80cff42acf2d51a593bcf80a28af7552c646f78523c4b46833",
       "exports": [
         "SlashCommandBehavior",
         "SlashCommandDiscoveryCandidate",
@@ -11640,7 +11638,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "1a9580bd2701b3ee605a365a09a7d3d4460590a80757a15b195c78875a063bdb",
+      "sha256": "5d6c477b2de0aa972b5f2758e231ea3cb4f4c70a54a325a6903bf822d3195c0b",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -12656,7 +12654,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "f8e1abae8fa5e8f1a7e237565ad3c5e91be72fe6667ae16b37fd1f0b49b0b014",
+      "sha256": "96ab7db0b719818c07db8d1af149ac809fe34a3a9e7a138b60be4eb0f9aab7a1",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -12667,8 +12665,8 @@
         "completeSubcommands",
         "executeBuiltinSlashCommand",
         "getBuiltinSlashCommandInventory",
-        "reviewInteractivePluginInstall",
-        "warnRetiredSlashCommand"
+        "isBuiltinSlashCommand",
+        "reviewInteractivePluginInstall"
       ],
       "interactionSignals": [
         "terminal-control"
@@ -12809,7 +12807,6 @@
         "packages/coding-agent/test/qmd-dependency-contract.test.ts",
         "packages/coding-agent/test/qmd-optional-vector-current.test.ts",
         "packages/coding-agent/test/references-event.test.ts",
-        "packages/coding-agent/test/resource-cli.test.ts",
         "packages/coding-agent/test/resource-management/integration/05-tcp-loadbalancer.integration.test.ts",
         "packages/coding-agent/test/scripts/console-catalog-predecessor.test.ts",
         "packages/coding-agent/test/scripts/local-vertex-credentials.test.ts",
@@ -13243,7 +13240,6 @@
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
         "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-source-records.test.ts",
-        "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/integration-configuration.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
@@ -13691,21 +13687,6 @@
       "classification": "packages/coding-agent/src/slash-commands/resource-commands.ts is individually classified as reviewed-mutation-adapter in the resources domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
-      "source": "packages/coding-agent/src/slash-commands/retired-commands.ts",
-      "kind": "integration",
-      "ownership": "runtime-lifecycle",
-      "domain": "core",
-      "sha256": "d4a854969d10b346c77fa180bf9b63df3821a59960277f999046c481d4bd88de",
-      "exports": [
-        "isRetiredSlashCommandName",
-        "retiredSlashCommandReplacement"
-      ],
-      "interactionSignals": [],
-      "persistenceSignals": [],
-      "testCandidates": [],
-      "classification": "packages/coding-agent/src/slash-commands/retired-commands.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
-    },
-    {
       "source": "packages/coding-agent/src/slash-commands/signatures.ts",
       "kind": "integration",
       "ownership": "runtime-lifecycle",
@@ -13842,6 +13823,7 @@
         "packages/coding-agent/test/scripts/arc-runner-workflow-contract.test.ts",
         "packages/coding-agent/test/scripts/release-ci-watcher.test.ts",
         "packages/coding-agent/test/scripts/terminal-uat-profile.test.ts",
+        "packages/coding-agent/test/scripts/terraform-index-delivery.test.ts",
         "packages/coding-agent/test/scripts/verify-pkcs12.test.ts",
         "packages/coding-agent/test/scripts/vertex-development-defaults.test.ts",
         "packages/coding-agent/test/sdk-profile-builder.test.ts",
@@ -14029,7 +14011,6 @@
         "packages/coding-agent/test/internal-urls/public-citations.test.ts",
         "packages/coding-agent/test/internal-urls/request-logging-e2e.test.ts",
         "packages/coding-agent/test/internal-urls/source-resolve.test.ts",
-        "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
         "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
@@ -18056,7 +18037,6 @@
         "packages/coding-agent/test/internal-urls/public-citations.test.ts",
         "packages/coding-agent/test/internal-urls/request-logging-e2e.test.ts",
         "packages/coding-agent/test/internal-urls/source-resolve.test.ts",
-        "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
         "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
@@ -18394,7 +18374,6 @@
         "packages/coding-agent/test/internal-urls/public-citations.test.ts",
         "packages/coding-agent/test/internal-urls/request-logging-e2e.test.ts",
         "packages/coding-agent/test/internal-urls/source-resolve.test.ts",
-        "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
         "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
@@ -18631,7 +18610,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "reports",
-      "sha256": "d1e1e4414841e63a9587ffcad5c18ff16e8a3ff54f679cce161c6e3fc284287a",
+      "sha256": "835bb5ffe831c837f7507fdf457e018d22d13d798dab9ea9adde14c0ef3946e3",
       "exports": [
         "AutocompleteItem",
         "AutocompleteProvider",
@@ -19344,6 +19323,7 @@
         "packages/coding-agent/test/internal-urls/terraform-branch-choices.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-choice-edges.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
+        "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
         "packages/coding-agent/test/issue-3461-repro.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
@@ -19988,7 +19968,6 @@
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
-        "packages/coding-agent/test/cli/herdr-native-flags.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
@@ -20046,7 +20025,6 @@
         "packages/coding-agent/test/internal-urls/source-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-enum-index.test.ts",
-        "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
         "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/linux-self-update.test.ts",
@@ -20762,7 +20740,6 @@
         "packages/coding-agent/test/scripts/terminal-uat-profile.test.ts",
         "packages/coding-agent/test/scripts/terraform-documentation-loader-format.test.ts",
         "packages/coding-agent/test/scripts/terraform-index-bun-only-format.test.ts",
-        "packages/coding-agent/test/scripts/terraform-index-delivery.test.ts",
         "packages/coding-agent/test/scripts/verified-corpus-asset.test.ts",
         "packages/coding-agent/test/scripts/verified-corpus-deadline.test.ts",
         "packages/coding-agent/test/scripts/verify-pkcs12.test.ts",

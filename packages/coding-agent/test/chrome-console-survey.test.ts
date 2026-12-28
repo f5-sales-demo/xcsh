@@ -66,6 +66,14 @@ test("the survey proxy forwards only scoped GET and HEAD and strips view-only UR
 		expect(await send(list + drawerTab("Form"))).toBe(204);
 		expect(await send(api, "HEAD")).toBe(204);
 		expect(forwarded).toEqual([...Array(3).fill(`GET ${upstream}${list}`), `HEAD ${upstream}${api}`]);
+		const alerts = `${prefix}/web/workspaces/fixture/namespaces/default/notifications/alerts`;
+		expect(await send(`${alerts};scope=all`)).toBe(204);
+		expect(await send(`${alerts};scope=active`)).toBe(204);
+		expect(forwarded.slice(-2)).toEqual([`GET ${upstream}${alerts}`, `GET ${upstream}${alerts}`]);
+		expect(await send(`${alerts};scope=other`)).toBe(403);
+		expect(await send(`${list};scope=all`)).toBe(403);
+		expect(await send(`${alerts.replace(prefix, "/managed_tenant/other")};scope=all`)).toBe(403);
+		expect(await send(`${alerts};scope=all`, "POST")).toBe(405);
 		for (const location of ["https://other.example.test/web/home", `/managed_tenant/other${HOME}`]) {
 			redirect = location;
 			expect(await send(prefix + HOME)).toBe(502);

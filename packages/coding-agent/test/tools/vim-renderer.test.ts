@@ -1,7 +1,9 @@
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import { sanitizeText } from "@f5-sales-demo/pi-natives";
-import { getThemeByName } from "../../src/modes/theme/theme";
+import { setTheme, theme } from "../../src/modes/theme/theme";
 import { vimToolRenderer } from "../../src/tools/vim";
+
+beforeAll(() => setTheme("xcsh-dark"));
 
 const GLYPH_REGEX = /[✓✔✗✘⚠ⓘ]/;
 
@@ -21,24 +23,22 @@ function buildDetails() {
 }
 
 describe("vim renderResult header has no terminal status glyph", () => {
-	it("success renderResult header contains no ✓/✗/⚠ after ANSI strip", async () => {
-		const theme = await getThemeByName("xcsh-dark");
+	it("success renderResult header contains no ✓/✗/⚠ after ANSI strip", () => {
 		const component = vimToolRenderer.renderResult(
 			{ content: [{ type: "text", text: "" }], details: buildDetails(), isError: false },
 			{ expanded: false, isPartial: false, spinnerFrame: 0 },
-			theme!,
+			theme,
 		);
 		const rendered = sanitizeText(component.render(200).join("\n"));
 		const headerLine = rendered.split("\n")[0] ?? "";
 		expect(headerLine).not.toMatch(GLYPH_REGEX);
 	});
 
-	it("error renderResult header contains no ✓/✗/⚠ after ANSI strip", async () => {
-		const theme = await getThemeByName("xcsh-dark");
+	it("error renderResult header contains no ✓/✗/⚠ after ANSI strip", () => {
 		const component = vimToolRenderer.renderResult(
 			{ content: [{ type: "text", text: "" }], details: buildDetails(), isError: true },
 			{ expanded: false, isPartial: false, spinnerFrame: 0 },
-			theme!,
+			theme,
 		);
 		const rendered = sanitizeText(component.render(200).join("\n"));
 		const headerLine = rendered.split("\n")[0] ?? "";

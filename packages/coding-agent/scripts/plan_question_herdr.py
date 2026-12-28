@@ -301,7 +301,6 @@ def launch(pane: str, root: Path, executable: Path, fixture: QuestionFixture) ->
         f"--session-dir={root / 'sessions'}",
         "--no-extensions",
         "--no-lsp",
-        "--no-mcp",
         "--no-skills",
         "--no-rules",
         "--no-memories",

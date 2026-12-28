@@ -1855,8 +1855,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	// Command handling
-	handleExportCommand(text: string): Promise<void> {
-		return this.#commandController.handleExportCommand(text);
+	handleExportCommand(args: string): Promise<void> {
+		return this.#commandController.handleExportCommand(args);
 	}
 
 	handleDumpCommand() {

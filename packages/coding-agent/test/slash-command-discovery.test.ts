@@ -66,7 +66,7 @@ describe("slash command discovery", () => {
 		expect(resolved?.getInlineHint).toBe(getInlineHint);
 	});
 
-	it("reserves retired names and keeps case-insensitive built-in precedence", () => {
+	it("discovers registered extensions and templates while keeping built-in precedence", () => {
 		const builtins = getBuiltinSlashCommandDiscoveryCandidates();
 		expect(builtins.find(command => command.name === "tenant-overview")?.discovery).toMatchObject({
 			scope: "native",
@@ -79,7 +79,13 @@ describe("slash command discovery", () => {
 			candidate("models", "execution", "extension", "project"),
 			candidate("plugin", "prompt expansion", "template", "project"),
 		]);
-		expect(resolved).toHaveLength(builtins.length);
+		expect(resolved).toHaveLength(builtins.length + 2);
+		expect(resolved.find(command => command.name === "models")).toMatchObject({
+			discovery: { provenance: "extension" },
+		});
+		expect(resolved.find(command => command.name === "plugin")).toMatchObject({
+			discovery: { provenance: "template" },
+		});
 		const model = resolved.find(command => command.name === "model") as SlashCommandDiscoveryCandidate;
 		expect(model.discovery).toMatchObject({
 			scope: "native",

@@ -106,15 +106,15 @@ describe("background execution transfer", () => {
 		expect(idle.stop).not.toHaveBeenCalled();
 	});
 
-	it("dispatches /background and gives local guidance for /bg", async () => {
+	it("dispatches /background and leaves an unregistered /bg for input admission", async () => {
 		const setText = vi.fn();
 		const showWarning = vi.fn();
 		const handleBackgroundCommand = vi.fn();
 		const ctx = { editor: { setText }, showWarning } as unknown as InteractiveModeContext;
 		const runtime = { ctx, handleBackgroundCommand };
 
-		expect(await executeBuiltinSlashCommand("/bg", runtime)).toBe(true);
-		expect(showWarning).toHaveBeenCalledTimes(1);
+		expect(await executeBuiltinSlashCommand("/bg", runtime)).toBe(false);
+		expect(showWarning).not.toHaveBeenCalled();
 		expect(setText).not.toHaveBeenCalled();
 		expect(handleBackgroundCommand).not.toHaveBeenCalled();
 

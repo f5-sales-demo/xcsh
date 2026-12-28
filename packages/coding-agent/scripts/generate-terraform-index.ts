@@ -1,40 +1,20 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
+import { type CanonicalTerraformIndex, isCanonicalTerraformIndex } from "../src/internal-urls/terraform-types";
 import { requireVerifiedCorpusSources } from "./corpus-sources";
 
 const OUTPUT_FILE = path.join(import.meta.dir, "..", "src", "internal-urls", "terraform-index.generated.ts");
 
-const LOCAL_JSON_PATH = path.resolve(
-	import.meta.dir,
-	"..",
-	"..",
-	"..",
-	"..",
-	"terraform-provider-xcsh",
-	"docs",
-	"terraform-llms-index.json",
-);
-
-const GITHUB_RAW_URL =
-	"https://raw.githubusercontent.com/f5-sales-demo/terraform-provider-xcsh/main/documentation/terraform-llms-index.json";
 const PROVIDER_REPOSITORY = "f5-sales-demo/terraform-provider-xcsh";
 const PROVIDER_TAG_PATTERN = /^v\d+\.\d+\.\d+$/;
 
 type Fetcher = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 interface LoadedTerraformIndex {
-	data: unknown;
-	providerCommit?: string;
-	providerTag?: string;
-}
-
-interface FileError extends Error {
-	code: string;
-}
-
-function isEnoent(error: unknown): error is FileError {
-	return error instanceof Error && "code" in error && error.code === "ENOENT";
+	data: CanonicalTerraformIndex;
+	providerCommit: string;
+	providerTag: string;
 }
 
 export function exactProviderIndexUrl(providerCommit: string): string {
@@ -44,10 +24,9 @@ export function exactProviderIndexUrl(providerCommit: string): string {
 	return `https://raw.githubusercontent.com/${PROVIDER_REPOSITORY}/${providerCommit}/documentation/terraform-llms-index.json`;
 }
 
-function exactProviderIdentity(env: Record<string, string | undefined>): { commit: string; tag: string } | undefined {
+function exactProviderIdentity(env: Record<string, string | undefined>): { commit: string; tag: string } {
 	const tag = env.TERRAFORM_PROVIDER_TAG;
 	const commit = env.TERRAFORM_PROVIDER_COMMIT;
-	if (tag === undefined && commit === undefined) return undefined;
 	if (tag === undefined || commit === undefined) {
 		throw new Error("TERRAFORM_PROVIDER_TAG and TERRAFORM_PROVIDER_COMMIT must be provided together");
 	}
@@ -64,42 +43,21 @@ export async function loadTerraformIndex(
 	env: Record<string, string | undefined> = process.env,
 	fetcher: Fetcher = globalThis.fetch,
 ): Promise<LoadedTerraformIndex> {
-	const exact = exactProviderIdentity(env);
-	if (exact) {
-		const exactUrl = exactProviderIndexUrl(exact.commit);
-		console.log(`Fetching Terraform index from provider release ${exact.tag} at ${exact.commit}`);
-		const headers: Record<string, string> = {};
-		const token = env.GITHUB_TOKEN ?? env.GH_TOKEN;
-		if (token) headers.Authorization = `token ${token}`;
-		const response = await fetcher(exactUrl, { headers });
-		if (!response.ok) {
-			throw new Error(
-				`Failed to fetch terraform-llms-index.json from provider release ${exact.tag} at ${exact.commit}: ${response.status} ${response.statusText}`,
-			);
-		}
-		return { data: await response.json(), providerCommit: exact.commit, providerTag: exact.tag };
-	}
-
-	try {
-		const data = await Bun.file(LOCAL_JSON_PATH).json();
-		console.log(`Reading from local checkout: ${LOCAL_JSON_PATH}`);
-		return { data };
-	} catch (error) {
-		if (!isEnoent(error)) throw error;
-	}
-
-	console.log(`Local not found, fetching from ${GITHUB_RAW_URL}`);
+	const { commit, tag } = exactProviderIdentity(env);
+	const url = exactProviderIndexUrl(commit);
+	console.log(`Fetching Terraform index from provider release ${tag} at ${commit}`);
 	const headers: Record<string, string> = {};
 	const token = env.GITHUB_TOKEN ?? env.GH_TOKEN;
-	if (token) {
-		headers.Authorization = `token ${token}`;
-	}
-
-	const response = await fetcher(GITHUB_RAW_URL, { headers });
+	if (token) headers.Authorization = `token ${token}`;
+	const response = await fetcher(url, { headers });
 	if (!response.ok) {
-		throw new Error(`Failed to fetch terraform-llms-index.json: ${response.status} ${response.statusText}`);
+		throw new Error(
+			`Failed to fetch terraform-llms-index.json from provider release ${tag} at ${commit}: ${response.status} ${response.statusText}`,
+		);
 	}
-	return { data: await response.json() };
+	const data: unknown = await response.json();
+	if (!isCanonicalTerraformIndex(data)) throw new Error("Unsupported canonical Terraform index");
+	return { data, providerCommit: commit, providerTag: tag };
 }
 
 export function generateTypeScript(
@@ -107,45 +65,31 @@ export function generateTypeScript(
 	providerTag: string | undefined,
 	providerCommit: string | undefined,
 ): string {
-	if (data && typeof data === "object" && "schema_version" in data && "pages" in data) {
-		const canonical = data as { schema_version: number; provider: string; pages: Array<Record<string, unknown>> };
-		if (canonical.schema_version !== 1 || !Array.isArray(canonical.pages))
-			throw new Error("Unsupported canonical Terraform index");
-		// Embed deterministic navigation hints; full source documents remain at exact indexed URLs.
-		const hints = {
-			schema_version: 1,
-			provider: canonical.provider,
-			providerTag,
-			providerCommit,
-			pages: canonical.pages.map(page =>
-				Object.fromEntries(
-					[
-						"id",
-						"title",
-						"summary",
-						"category",
-						"provider_name",
-						"provider_type",
-						"role",
-						"source_url",
-						"body_sha256",
-					].map(key => [key, page[key]]),
-				),
+	if (!isCanonicalTerraformIndex(data)) throw new Error("Unsupported canonical Terraform index");
+	// Embed deterministic navigation hints; full source documents remain at exact indexed URLs.
+	const hints = {
+		schema_version: 1,
+		provider: data.provider,
+		providerTag,
+		providerCommit,
+		pages: data.pages.map(page =>
+			Object.fromEntries(
+				[
+					"id",
+					"title",
+					"summary",
+					"category",
+					"provider_name",
+					"provider_type",
+					"role",
+					"source_url",
+					"body_sha256",
+				].map(key => [key, page[key as keyof typeof page]]),
 			),
-		};
-		const encoded = gzipSync(JSON.stringify(hints), { level: 9 }).toString("base64");
-		return `// AUTO-GENERATED canonical Terraform navigation hints.\nimport { gunzipSync } from "node:zlib";\nimport type { CanonicalTerraformIndex } from "./terraform-types";\n\n// biome-ignore format: generated compressed navigation metadata\nconst payload = "${encoded}";\nexport const TERRAFORM_INDEX: CanonicalTerraformIndex = JSON.parse(gunzipSync(Buffer.from(payload, "base64")).toString("utf8"));\n`;
-	}
-	const lines = [
-		"// AUTO-GENERATED — do not edit. Run `bun generate-terraform-index` to regenerate.",
-		providerTag && providerCommit ? `// Source: ${PROVIDER_REPOSITORY} ${providerTag} ${providerCommit}` : undefined,
-		"",
-		'import type { TerraformIndex } from "./terraform-types";',
-		"",
-		`export const TERRAFORM_INDEX: TerraformIndex = ${JSON.stringify(data, null, "\t")} as const;`,
-		"",
-	];
-	return lines.filter(line => line !== undefined).join("\n");
+		),
+	};
+	const encoded = gzipSync(JSON.stringify(hints), { level: 9 }).toString("base64");
+	return `// AUTO-GENERATED canonical Terraform navigation hints.\nimport { gunzipSync } from "node:zlib";\nimport type { CanonicalTerraformIndex } from "./terraform-types";\n\n// biome-ignore format: generated compressed navigation metadata\nconst payload = "${encoded}";\nexport const TERRAFORM_INDEX: CanonicalTerraformIndex = JSON.parse(gunzipSync(Buffer.from(payload, "base64")).toString("utf8"));\n`;
 }
 
 export async function formatTerraformIndex(outputFile: string): Promise<void> {

@@ -46,10 +46,11 @@ describe("resource CLI automation contract", () => {
 			join(config, "default_context.json"),
 			JSON.stringify({ id: globalId, origin: "https://operating.example.invalid" }),
 		);
-		const resourceModule = new URL("../src/cli/resource-cli.ts", import.meta.url).pathname;
-		const readModule = new URL("../src/cli/read-cli.ts", import.meta.url).pathname;
-		const probe = `
-			import { runResourceCli } from ${JSON.stringify(resourceModule)};
+		const preload = join(project, "mock-api.ts");
+		writeFileSync(
+			preload,
+			`
+			import { writeFileSync } from "node:fs";
 			const calls = [];
 			globalThis.fetch = async (input, init) => {
 				const { origin, pathname } = new URL(input);
@@ -59,28 +60,19 @@ describe("resource CLI automation contract", () => {
 				}
 				return Response.json({ items: [] });
 			};
-			if (process.argv[1] === "read") {
-				const { runReadCommand } = await import(${JSON.stringify(readModule)});
-				await runReadCommand({ path: "xcsh://api-catalog/namespace-inventory" });
-			} else {
-				await runResourceCli({
-					operation: process.argv[1],
-					kind: "app_firewall",
-					namespace: process.argv[2] === "explicit" ? "explicit-ns" : undefined,
-					context: process.argv[2] === "explicit" ? "operating" : undefined,
-					outputFormat: "json",
-					outputFile: "report.json",
-				});
-			}
-			console.log(JSON.stringify(calls));
-		`;
-		for (const [operation, mode, namespace] of [
-			["get", "default", "default"],
-			["export", "explicit", "explicit-ns"],
-			["read", "default", "default"],
+			process.on("exit", () => writeFileSync(process.env.FIXTURE_CALLS, JSON.stringify(calls)));
+		`,
+		);
+		const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+		for (const [args, namespace] of [
+			[["get", "app_firewall", "-o", "json"], "default"],
+			[["get", "app_firewall", "--context", "operating", "-n", "explicit-ns", "-o", "json"], "explicit-ns"],
+			[["export", "app_firewall", "--context", "operating", "-n", "explicit-ns", "-o", "json"], "explicit-ns"],
+			[["read", "xcsh://api-catalog/namespace-inventory"], "default"],
 		] as const) {
+			const callsFile = join(project, `${args[0]}-${namespace}-calls.json`);
 			const result = Bun.spawn({
-				cmd: [process.execPath, "--no-env-file", "--eval", probe, "--", operation, mode],
+				cmd: [process.execPath, "--no-env-file", "--preload", preload, cli, ...args],
 				cwd: project,
 				env: {
 					...process.env,
@@ -89,36 +81,54 @@ describe("resource CLI automation contract", () => {
 					XCSH_API_URL: "https://inherited.example.invalid",
 					XCSH_API_TOKEN: "synthetic-inherited-token",
 					XCSH_NAMESPACE: "inherited-ns",
+					FIXTURE_CALLS: callsFile,
 				},
 				stdout: "pipe",
 				stderr: "pipe",
 			});
-			const [exit, stdout] = await Promise.all([result.exited, new Response(result.stdout).text()]);
-			expect(exit).toBe(namespace ? 0 : 2);
-			const calls = JSON.parse(stdout.trimEnd().split("\n").at(-1)!);
-			if (operation === "read") {
-				expect(calls.length).toBeGreaterThan(2);
-				expect(
-					calls.every(
-						(call: { origin: string; pathname: string; profileToken: boolean }) =>
-							call.origin === "https://operating.example.invalid" &&
-							call.profileToken &&
-							(call.pathname === "/api/web/namespaces" ||
-								call.pathname === "/api/web/custom/namespaces/system/whoami" ||
-								call.pathname.startsWith(`/api/config/namespaces/default/`)),
-					),
-				).toBe(true);
+			const [exit, stdout, stderr] = await Promise.all([
+				result.exited,
+				new Response(result.stdout).text(),
+				new Response(result.stderr).text(),
+			]);
+			expect(exit, stderr).toBe(0);
+			const calls = await Bun.file(callsFile).json();
+			if (args[0] === "read") {
+				expect(stdout).toContain("Category not found: namespace-inventory");
+				expect(calls).toEqual([]);
 				continue;
 			}
 			expect(calls).toEqual(
 				[
 					`/api/web/namespaces`,
-					...(namespace
-						? ["/api/web/custom/namespaces/system/whoami", `/api/config/namespaces/${namespace}/app_firewalls`]
-						: []),
+					"/api/web/custom/namespaces/system/whoami",
+					`/api/config/namespaces/${namespace}/app_firewalls`,
 				].map(pathname => ({ origin: "https://operating.example.invalid", pathname, profileToken: true })),
 			);
 		}
+	}, 40_000);
+
+	test("rejects read --context through the public CLI", () => {
+		const result = Bun.spawnSync(
+			[
+				process.execPath,
+				"--no-env-file",
+				new URL("../src/cli.ts", import.meta.url).pathname,
+				"read",
+				"xcsh://api-catalog/namespace-inventory",
+				"--context",
+				"fixture",
+			],
+			{
+				cwd: contextless.cwd,
+				env: { ...process.env, ...contextless.env },
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		);
+		expect(result.exitCode).toBe(2);
+		expect(result.stderr.toString()).toMatch(/unknown option.*--context/i);
+		expect(result.stdout.toString()).not.toContain("Category not found");
 	}, 40_000);
 
 	test("runs credential-free validation through the public CLI without starting an agent", () => {

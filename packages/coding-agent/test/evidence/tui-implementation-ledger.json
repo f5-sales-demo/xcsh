@@ -17314,25 +17314,6 @@
     },
     {
       "surface": {
-        "id": "source:packages/coding-agent/src/slash-commands/retired-commands.ts",
-        "source": "packages/coding-agent/src/slash-commands/retired-commands.ts",
-        "kind": "integration"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
         "id": "source:packages/coding-agent/src/slash-commands/signatures.ts",
         "source": "packages/coding-agent/src/slash-commands/signatures.ts",
         "kind": "integration"

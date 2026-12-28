@@ -617,25 +617,28 @@ describe("vim tool", () => {
 describe("vim renderer", () => {
 	it("reuses the last real vim snapshot while args stream", async () => {
 		const previewDir = await fs.mkdtemp(path.join(os.tmpdir(), "vim-render-preview-"));
-		const filePath = path.join(previewDir, "preview.ts");
-		await Bun.write(filePath, Array.from({ length: 900 }, (_, index) => `line ${index + 1};`).join("\n"));
-		const tool = new VimTool(createSession(previewDir));
-		const theme = await themeModule.getThemeByName("xcsh-dark");
-		expect(theme).toBeDefined();
-		const uiTheme = theme!;
+		try {
+			const filePath = path.join(previewDir, "preview.ts");
+			await Bun.write(filePath, Array.from({ length: 900 }, (_, index) => `line ${index + 1};`).join("\n"));
+			const tool = new VimTool(createSession(previewDir));
+			await themeModule.setTheme("xcsh-dark");
+			const uiTheme = themeModule.theme;
 
-		await tool.execute("open", { file: "preview.ts" });
+			await tool.execute("open", { file: "preview.ts" });
 
-		const component = vimToolRenderer.renderCall(
-			{ file: "preview.ts", steps: [step(["643G"])] },
-			{ expanded: false, isPartial: true, spinnerFrame: 0 },
-			uiTheme,
-		);
+			const component = vimToolRenderer.renderCall(
+				{ file: "preview.ts", steps: [step(["643G"])] },
+				{ expanded: false, isPartial: true, spinnerFrame: 0 },
+				uiTheme,
+			);
 
-		const rendered = Bun.stripANSI(component.render(160).join("\n"));
-		expect(rendered).toContain("643G");
-		expect(rendered).toContain("line 1;");
-		expect(rendered).not.toContain("line 643;");
+			const rendered = Bun.stripANSI(component.render(160).join("\n"));
+			expect(rendered).toContain("643G");
+			expect(rendered).toContain("line 1;");
+			expect(rendered).not.toContain("line 643;");
+		} finally {
+			await fs.rm(previewDir, { recursive: true, force: true });
+		}
 	});
 
 	it("renders first-call streamed inserts as text instead of priming a preview buffer", async () => {
