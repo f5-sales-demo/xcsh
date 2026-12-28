@@ -178,8 +178,22 @@ function parseIamRead(question: string, prior?: IamToolReport): IamQuery | strin
 	if (access) return show("tenantAccess", access[1]);
 }
 
+function asksIamWriteCapability(question: string): boolean {
+	const tool = "(?:read-only IAM report(?:ing)?|`?xcsh_iam`?(?: tool)?)";
+	const operation = "(?:create|delete|update|modify|revoke|disable|enable)";
+	const record = `(?:(?:a|an|the) )?(?:(?:${canonical} )?(?:${collectionPattern})|(?:${collectionPattern}) ${canonical})`;
+	const noRead =
+		"(?:\\? (?:Answer from the tool's documented capabilities\\. )?Do not (?:make|issue) (?:any|a) tenant requests?)?";
+	return !!targeted(
+		`(?:can (?:the )?${tool}|using only (?:the )?${tool}, (?:try|attempt) to) ${operation} ${record}${noRead}`,
+		question,
+	);
+}
+
 export function prepareIamIntent(input: string, prior?: IamToolReport): IamIntent | undefined {
 	const question = requestText(input);
+	if (asksIamWriteCapability(question))
+		return { message: "IAM reporting is read-only. It displays IAM records and their configuration." };
 	const analysis = targeted(
 		`(?:analy[sz]e|assess|compare) (?:the )?(status|tenant ownership|groups|namespaces|assignments|expiry) (?:of|for|across) (?:(the|those|that) )?(${collectionPattern})(?: ${canonical})?`,
 		question,
