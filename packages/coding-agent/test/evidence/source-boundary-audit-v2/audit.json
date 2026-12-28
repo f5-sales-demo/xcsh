@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4598540cce5a252c162fdc6f0301bb38e5adf989",
-  "fingerprint": "67dd3988cb328f1c2b33bf28922aaf68cc9395cd417c1e39e1879e75ba740060",
+  "revision": "f609e48e7bf03d0503f9f02f63b0de7b76075abd",
+  "fingerprint": "8c2bcccf15c08fdb3541b9f5068390ac03fbf19bde03cd5ee9cf5fe90229dd8f",
   "counts": {
-    "total": 304,
-    "components": 136,
-    "integrations": 168
+    "total": 306,
+    "components": 137,
+    "integrations": 169
   },
   "audits": [
     {
@@ -4916,6 +4916,25 @@
         "packages/coding-agent/test/cloudstatus-uptime.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/components/command-center.ts",
+      "kind": "component",
+      "ownership": "read-only-renderer",
+      "domain": "core",
+      "sha256": "fb677c750dfdbbbd02dba566b500f1595d05777ce4cde93ceb0d9da98b789d8c",
+      "exports": [
+        "CommandCenter"
+      ],
+      "interactionSignals": [
+        "render",
+        "async-progress"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/command-center.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/command-center.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/compaction-summary-message.ts",
@@ -13249,6 +13268,7 @@
         "packages/coding-agent/test/integration-configuration.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
+        "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -14958,6 +14978,7 @@
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
+        "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/internal-urls/api-spec-integration.test.ts",
         "packages/coding-agent/test/internal-urls/build-info-factory.test.ts",
         "packages/coding-agent/test/internal-urls/bundled-rules.test.ts",
@@ -17938,6 +17959,40 @@
         "packages/tui/test/wrap-ansi.test.ts"
       ],
       "classification": "packages/coding-agent/src/tui/utils.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/utils/clipboard.ts",
+      "kind": "integration",
+      "ownership": "runtime-lifecycle",
+      "domain": "core",
+      "sha256": "1a4d1b55600a132086a9ccad63a575a4e8526f82a15a53b228aa7b654bc2bf5f",
+      "exports": [
+        "ClipboardDeliveryResult",
+        "CopyToClipboardResult",
+        "copyToClipboard",
+        "copyToClipboardWithDelivery",
+        "copyToClipboardWithResult",
+        "readImageFromClipboard"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
+        "packages/coding-agent/test/keybindings-display.test.ts",
+        "packages/coding-agent/test/modes/components/login-dialog.test.ts",
+        "packages/coding-agent/test/modes/controllers/command-controller-dump.test.ts",
+        "packages/coding-agent/test/modes/controllers/command-controller-export.test.ts",
+        "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
+        "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
+        "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/slash-commands/login.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
+        "packages/coding-agent/test/utils/clipboard-result.test.ts",
+        "packages/coding-agent/test/utils/clipboard-x11.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/utils/clipboard.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/vim/render.ts",
