@@ -1,13 +1,11 @@
 import { expect, spyOn, test } from "bun:test";
-import type { TUI } from "@f5-sales-demo/pi-tui";
+import { parseSgrMouse, type TUI } from "@f5-sales-demo/pi-tui";
 import { QUOTA_LIMITS_PATH, QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { Settings } from "../src/config/settings";
-import { BorderedLoader } from "../src/modes/components/bordered-loader";
-import { ConnectionChoiceComponent } from "../src/modes/components/selector-frame";
-import { TenantQuotaReportComponent } from "../src/modes/components/tenant-quota-report";
+import { TenantQuotaTable } from "../src/modes/components/tenant-quota-table";
 import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
-import type { ContextExecutionSnapshot } from "../src/services/context-execution";
+import { type ContextExecutionSnapshot, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import {
 	classifyTenantQuotaResponse,
 	quotaClassification,
@@ -23,6 +21,7 @@ import {
 	validateTenantQuotaQuery,
 } from "../src/services/tenant-quotas";
 import { handleTenantQuotas } from "../src/slash-commands/tenant-quotas";
+import consoleUsage from "./fixtures/tenant-quotas/console-usage.json";
 
 test("combines categories, quantities, and explicitly scoped inventory", () => {
 	expect(
@@ -122,10 +121,10 @@ test("validates the entire compound argument before a read", () => {
 	).toBeDefined();
 });
 
-test("the expanded quota classifier covers 120 development turns and the frozen holdout", async () => {
+test("the expanded quota classifier covers 126 development turns and the frozen holdout", async () => {
 	const root = `${import.meta.dir}/fixtures/tenant-quotas/`;
 	for (const [name, size, required] of [
-		["development", 120, 120],
+		["development", 126, 126],
 		["holdout", 60, 57],
 	] as const) {
 		const entries = (await Bun.file(`${root}browsing-${name}.json`).json()) as {
@@ -353,30 +352,37 @@ function withPreconnect(implementation: (...args: Parameters<typeof fetch>) => R
 	return Object.assign(implementation, { preconnect() {} });
 }
 
-test("the quota picker does not read on cancel and switches categories with one observation", async () => {
+test("quota browsing opens the Console tabs, shares reads and preserves tab state on refresh", async () => {
 	await Settings.init({ inMemory: true });
 	const theme = (await getThemeByName("xcsh-dark"))!;
 	setThemeInstance(theme);
-	const calls: string[] = [];
+	let calls = 0;
 	const fetcher = spyOn(globalThis, "fetch").mockImplementation(
 		withPreconnect(async (input, init) => {
 			expect(init?.method).toBe("GET");
-			calls.push(new URL(String(input)).pathname);
-			return Response.json({
-				objects: { healthcheck: { usage: { current: 2 }, limit: { maximum: 5 } } },
-				resources: { compute: { usage: { current: 0.5 }, limit: { maximum: 2.0 } } },
-				apis: {},
-			});
+			expect(new URL(String(input)).pathname).toBe(QUOTA_USAGE_PATH);
+			calls++;
+			return calls === 2
+				? new Response(null, { status: 403 })
+				: Response.json(
+						calls === 1
+							? consoleUsage
+							: {
+									...consoleUsage,
+									objects: {
+										...consoleUsage.objects,
+										zeta_check: { ...consoleUsage.objects.zeta_check, display_name: "Updated check" },
+									},
+								},
+					);
 		}),
 	);
-	const ui = { terminal: { rows: 35 }, requestRender() {} } as TUI;
+	const ui = { terminal: { rows: 34 }, requestRender() {} } as TUI;
 	const manager = {
-		getSessionId: () => "picker",
+		getSessionId: () => "browser",
 		getLeafId: () => null,
 		appendCustomEntry() {},
 	};
-	const actions: Array<"escape" | "objects" | "resources"> = [];
-	const seen: string[] = [];
 	const ctx = {
 		settings: {
 			get: (key: string) =>
@@ -384,40 +390,107 @@ test("the quota picker does not read on cancel and switches categories with one 
 		},
 		sessionManager: manager,
 		showHookCustom<T>(factory: Parameters<InteractiveModeContext["showHookCustom"]>[0]): Promise<T> {
-			return new Promise(resolve => {
-				const component = factory(ui, theme, {} as never, value => {
-					if (component instanceof BorderedLoader) component.dispose();
-					resolve(value as T);
-				});
-				if (component instanceof ConnectionChoiceComponent) {
-					const screen = Bun.stripANSI(component.render(120).join("\n"));
-					expect(screen).toContain("Quota categories");
-					expect(screen).toContain("API Limits");
-					expect(screen).toContain("Enter: open category");
-					const action = actions.shift();
-					if (action === "escape") component.handleInput("\x1b");
-					else {
-						component.handleInput("\x1b[B");
-						if (action === "resources") expect(screen).toContain("Object counts and remaining capacity");
-						component.handleInput("\r");
-					}
-				} else if (component instanceof TenantQuotaReportComponent) {
-					seen.push(Bun.stripANSI(component.render(120).join("\n")));
-					component.handleInput("\x1b");
-				}
+			return new Promise((resolve, reject) => {
+				const component = factory(ui, theme, {} as never, value => resolve(value as T));
+				Promise.resolve(component)
+					.then(async view => {
+						if (!(view instanceof TenantQuotaTable)) throw new Error("Expected the quota table");
+						const screen = () => Bun.stripANSI(view.render(120).join("\n"));
+						const wait = async (text: string) => {
+							for (let attempt = 0; attempt < 20 && !screen().includes(text); attempt++) await Bun.sleep(5);
+							expect(screen()).toContain(text);
+						};
+						await wait("zeta_check");
+						expect(screen()).toContain("[Object Limits]");
+						for (const label of [
+							"Quota Type",
+							"Object Name",
+							"Quota Value",
+							"Current Usage",
+							"Quota Used",
+							"Description",
+						])
+							expect(screen()).toContain(label);
+						expect(screen().indexOf("alpha_check")).toBeLessThan(screen().indexOf("zeta_check"));
+						view.routeMouse(parseSgrMouse("\x1b[<65;10;10M")!);
+						expect(screen()).toContain("Selected 2");
+						view.routeMouse(parseSgrMouse("\x1b[<64;10;10M")!);
+						expect(screen()).toContain("Selected 1");
+						view.handleInput?.("zeta_check");
+						expect(screen()).toContain("zeta_check");
+						expect(screen()).not.toContain("alpha_check");
+						view.handleInput?.("\t");
+						expect(screen()).toContain("[API Limits]");
+						expect(screen()).toContain("60 per minute");
+						view.handleInput?.("\t");
+						expect(screen()).toContain("[Resource Limits]");
+						expect(screen()).toContain("Not applicable");
+						expect(screen()).toContain("N/A");
+						view.handleInput?.("\x1b[Z");
+						view.handleInput?.("\x1b[Z");
+						expect(screen()).toContain("Search > zeta_check");
+						expect(calls).toBe(1);
+						view.handleInput?.("\x1b[15~");
+						await wait("Refresh failed");
+						expect(screen()).toContain("zeta_check");
+						view.handleInput?.("\x1b[15~");
+						await wait("Updated");
+						expect(screen()).not.toContain("Refresh failed");
+						view.handleInput?.("\r");
+						expect(screen()).toContain("Exact key");
+						expect(screen()).toContain("zeta_check");
+						view.handleInput?.("\x1b");
+						expect(screen()).toContain("Search > zeta_check");
+						view.handleInput?.("\x1b");
+						view.handleInput?.("\x1b");
+					})
+					.catch(reject);
 			});
 		},
 	} as unknown as InteractiveModeContext;
 	try {
-		actions.push("escape");
 		await handleTenantQuotas("", ctx);
-		expect(calls).toEqual([]);
-		actions.push("objects", "resources", "escape");
-		await handleTenantQuotas("", ctx);
-		expect(seen[0]).toContain("Object quotas");
-		expect(seen[1]).toContain("Resource quotas");
-		expect(calls).toEqual([QUOTA_USAGE_PATH]);
+		expect(calls).toBe(3);
 	} finally {
+		fetcher.mockRestore();
+	}
+});
+
+test("changing the quota context closes the table and aborts its pending observation", async () => {
+	await Settings.init({ inMemory: true });
+	const theme = (await getThemeByName("xcsh-dark"))!;
+	const response = Promise.withResolvers<Response>();
+	const started = Promise.withResolvers<AbortSignal | null | undefined>();
+	const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+		withPreconnect(async (_input, init) => {
+			started.resolve(init?.signal);
+			return response.promise;
+		}),
+	);
+	const ui = { terminal: { rows: 34 }, requestRender() {} } as TUI;
+	const appendCustomEntry = spyOn({ appendCustomEntry() {} }, "appendCustomEntry");
+	const ctx = {
+		settings: {
+			get: (key: string) =>
+				key === "xcsh.contextAuthority" ? "context" : key === "bash.environment" ? snapshot.environment : [],
+		},
+		sessionManager: { getSessionId: () => "browser", getLeafId: () => null, appendCustomEntry },
+		showHookCustom<T>(factory: Parameters<InteractiveModeContext["showHookCustom"]>[0]): Promise<T> {
+			return new Promise(resolve => factory(ui, theme, {} as never, value => resolve(value as T)));
+		},
+	} as unknown as InteractiveModeContext;
+	try {
+		const table = handleTenantQuotas("--category apis", ctx);
+		const signal = await started.promise;
+		expect(signal?.aborted).toBeFalse();
+		setContextExecutionDelegatedTenant(ctx.settings, "https://new-tenant.example.test");
+		await table;
+		expect(signal?.aborted).toBeTrue();
+		response.resolve(Response.json(consoleUsage));
+		await Bun.sleep(0);
+		expect(appendCustomEntry).not.toHaveBeenCalled();
+	} finally {
+		response.resolve(Response.json(consoleUsage));
 		fetcher.mockRestore();
 	}
 });

@@ -34,7 +34,23 @@ from .scenarios import RunOptions
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMPACT_COLUMNS = 100
+# The private Herdr configuration includes the default sidebar and tab bar.
+HERDR_SIDEBAR_COLUMNS = 26
+HERDR_TAB_ROWS = 1
 COMPOUND_SECTIONS = 3
+
+
+def shows_rate_with_unit(view: str) -> bool:
+    """Read the rate and unit from one cell even when the table wraps."""
+    if "60 per minute" in Pane.visible_text(view):
+        return True
+    lines = view.splitlines()
+    for index, header in enumerate(lines):
+        if all(label in header for label in ("API Endpoint", "Rate Limit", "Burst")):
+            start, end = header.index("Rate Limit"), header.index("Burst")
+            cell = " ".join(line[start:end].strip() for line in lines[index + 2 :])
+            return "60 per minute" in cell
+    return False
 
 
 class Fixture(quota.QuotaFixture):
@@ -52,12 +68,26 @@ class Fixture(quota.QuotaFixture):
                 "usage": {"current": index},
                 "limit": {"maximum": 36},
             }
+        body = browse["usage"]["body"]
+        counters["healthcheck"]["description"] = (
+            "A synthetic health check description used to demonstrate wrapping. "
+            "The quota details preserve the full text: this description keeps its final sentence."
+        )
         self.responses["browse"] = browse
         for scenario in ("compound-normal", "compound-conflict"):
             for category in ("apis", "resources"):
-                self.responses[scenario]["usage"]["body"][category] = browse["usage"][
-                    "body"
-                ][category]
+                self.responses[scenario]["usage"]["body"][category] = deepcopy(
+                    body[category]
+                )
+
+        console_usage = json.loads((quota.DIALOGUES / "console-usage.json").read_text())
+        for category, items in console_usage.items():
+            body[category].update(items)
+        changed = deepcopy(browse)
+        changed["usage"]["body"]["resources"]["example.unlimited"]["display_name"] = (
+            "Updated uncapped compute"
+        )
+        self.responses["browse-changed"] = changed
 
     def provider_response(self, body: Json) -> list[tuple[str, Json]]:
         """Let the utility choose its first validated option deterministically."""
@@ -119,8 +149,8 @@ class Audit:
             },
         )
 
-    def picker(self) -> None:
-        """Visit all category summaries and drill into each counter layout."""
+    def browse(self) -> None:
+        """Visit all three Console tabs and the pressure overview using one read."""
         pane = self.pane
         self.begin(fixture="browse")
         start = len(self.wire())
@@ -129,146 +159,166 @@ class Audit:
         pane.keys("esc", "ctrl+u")
         pane.submit("/quotas")
         pane.see(
-            "picker", "Quota categories", "All", "Objects", "Resources", "API Limits"
+            "default quota tab",
+            "[Object Limits]",
+            "API Limits",
+            "Resource Limits",
+            "Selected 1",
         )
-        self.expect(
-            "Enter: open category" in pane.read(), "Picker shows its primary action"
-        )
+        self.navigation()
+        pane.keys("f6")
+        pane.see("pressure overview", "Tenant quotas", "to open quota details")
         pane.keys("esc")
-        pane.see("cancel picker", absent=("Quota categories",))
-        self.expect(
-            len(self.wire()) == start, "Cancellation before selecting sends zero reads"
-        )
+        pane.see("return from pressure overview", "[Object Limits]", "Selected 1")
 
-        pane.submit("/quotas")
-        pane.see("reopen picker", "Quota categories")
-        descriptions = (
-            "Overview across categories",
-            "Object counts and remaining capacity",
-            "Resource consumption and ceilings",
-            "Request rates and bursts",
-        )
-        categories = (
-            ("All", "Object quotas", "healthcheck"),
-            ("Objects", "Object quotas", "healthcheck"),
-            ("Resources", "Resource quotas", "compute"),
-            ("API Limits", "API limits", "search"),
-        )
-        for index, (label, detail, key) in enumerate(categories):
-            previous = pane.wait(
-                f"picker focus before {label}",
-                lambda view: (
-                    "Quota categories" in view
-                    and any(text in view for text in descriptions)
+        for label, key, columns in (
+            (
+                "Object Limits",
+                "healthcheck",
+                (
+                    "Quota Type",
+                    "Object Name",
+                    "Quota Value",
+                    "Current Usage",
+                    "Quota Used",
+                    "Description",
                 ),
-            )
-            focused = next(i for i, text in enumerate(descriptions) if text in previous)
-            if steps := (index - focused) % len(categories):
-                pane.keys(*(["down"] * steps))
-            pane.see(f"focus {label}", "Quota categories", descriptions[index])
-            pane.keys("enter")
-            pane.see(f"{label} summary", "Tenant quotas", "to open quota details")
-            pane.keys("enter")
-            pane.see(f"{label} table", "Tenant quota details", detail)
-            self.details(label, key)
-            pane.keys("esc")
-            pane.see(
-                f"{label} back to summary", "Tenant quotas", "to open quota details"
-            )
-            pane.keys("esc")
-            view = pane.see(f"{label} back to picker", "Quota categories")
-            if index == 1:
-                self.expect(
-                    "Object counts and remaining capacity" in view,
-                    "Picker restores the selected category",
-                )
+            ),
+            (
+                "API Limits",
+                "example.schema.QueryAPI.List",
+                ("API Endpoint", "Object Name", "Rate Limit", "Burst", "Description"),
+            ),
+            (
+                "Resource Limits",
+                "example.compute",
+                (
+                    "Resource Name",
+                    "Object Name",
+                    "Quota Value",
+                    "Current Usage",
+                    "Quota Used",
+                    "Description",
+                ),
+            ),
+        ):
+            pane.see(f"open {label}", f"[{label}]", "Selected 1")
+            self.table(label, key, columns)
+            pane.keys("tab")
+        pane.see(
+            "return to first tab", "[Object Limits]", "healthcheck", "Rows 1-1 of 1"
+        )
+        pane.keys("shift+tab")
+        pane.see(
+            "restore resource search", "[Resource Limits]", "Search > example.compute"
+        )
+        pane.keys("shift+tab")
+        pane.see(
+            "restore API search",
+            "[API Limits]",
+            "Search > example.schema.QueryAPI.List",
+        )
+        pane.keys("shift+tab")
+        pane.see("restore object search", "[Object Limits]", "Search > healthcheck")
+        pane.keys("f4")
+        pane.see("table export", "Export quota report")
         pane.keys("esc")
-        pane.see("exit browsing", absent=("Quota categories",))
+        pane.see(
+            "table export cancellation restores search",
+            "[Object Limits]",
+            "Search > healthcheck",
+        )
+        pane.keys("esc", "esc")
+        pane.see("exit browsing", "127:default", absent=("[Object Limits]",))
         self.expect(
             self.wire()[start:] == [f"GET {quota.USAGE}"],
-            "All four categories share one usage observation",
+            "All three tabs share one usage observation",
         )
 
-    def details(self, label: str, key: str) -> None:
-        """Exercise search, inspection, sorting, filtering, and category navigation."""
+    def navigation(self) -> None:
+        """Exercise row and page boundaries plus the existing sort and status controls."""
         pane = self.pane
-        self.expect(
-            all(x in pane.read() for x in ("F2", "F3", "F4")),
-            f"{label} shows action hints",
+        pane.keys("pageup")
+        pane.see("first page boundary", "Selected 1")
+        pane.keys("pagedown")
+        pane.wait(
+            "second object page",
+            lambda view: bool(re.search(r"Selected (?:[2-9]|[1-9][0-9]+)\b", view)),
         )
-        if label == "All":
-            pane.keys("tab")
-            pane.see("Tab changes category", "Resource quotas")
-            pane.keys("shift+tab")
-            pane.see("Shift+Tab returns", "Object quotas")
-            pane.see("first object row", "1/19")
-            pane.keys("pagedown")
-            pane.wait(
-                "next object page",
-                lambda view: bool(
-                    re.search(r"Object quotas[^0-9]+(?:[2-9]|1[0-9])/19", view)
-                ),
+        pane.keys("pageup")
+        pane.see("previous object page", "Selected 1")
+        pane.keys("down")
+        pane.see("next object row", "Selected 2")
+        pane.keys("up")
+        pane.see("previous object row", "Selected 1")
+        for mode in ("Used / rate", "Limit / burst", "Priority", "Key"):
+            pane.keys("f2")
+            pane.see(f"sort {mode}", f"F2 sort: {mode}")
+        for status in (
+            "Usage above zero limit",
+            "Exhausted",
+            "Tight",
+            "Conflict",
+            "Unknown",
+            "Available",
+            "No quota allocated",
+            "No finite cap",
+            "Reported",
+            "All",
+        ):
+            pane.keys("f3")
+            pane.see(f"filter {status}", f"F3 filter: {status}")
+            if status == "Exhausted":
+                pane.see("no exhausted counters", "No matching counters")
+
+    def table(self, label: str, key: str, columns: tuple[str, ...]) -> None:
+        """Check Console column order and inspect an exact searchable counter."""
+        pane = self.pane
+        view = pane.see(f"{label} headings", *columns)
+        positions = [view.index(column) for column in columns]
+        self.expect(
+            positions == sorted(positions), f"{label} columns are in Console order"
+        )
+        header = next(line for line in view.splitlines() if columns[0] in line)
+        aligned = all(column in header for column in columns)
+        self.layouts[label] = "aligned" if aligned else "stacked"
+        if aligned:
+            self.expect(
+                "  " in header.strip(" │|"), f"{label} has separate aligned columns"
             )
-            pane.keys("pageup")
-            pane.see("previous object page", "1/19")
-            pane.keys("down")
-            pane.see("next object row", "2/19")
-            pane.keys("up")
-            pane.see("previous object row", "1/19")
-            for mode in ("Key", "Used / rate", "Limit / burst", "Priority"):
-                pane.keys("f2")
-                pane.see(f"sort {mode}", f"F2 sort: {mode}")
-                if mode == "Key":
-                    pane.see("sort by exact key", "Fixture object 01")
-            for status in (
-                "Usage above zero limit",
-                "Exhausted",
-                "Tight",
-                "Conflict",
-                "Unknown",
-                "Available",
-                "No quota allocated",
-                "No finite cap",
-                "Reported",
-                "All",
-            ):
-                pane.keys("f3")
-                pane.see(f"filter {status}", f"F3 filter: {status}")
-                if status == "Exhausted":
-                    pane.see("no exhausted counters", "No matching counters")
+        else:
+            self.expect(
+                all(f"{column}:" in view for column in columns),
+                f"{label} stacks labeled fields",
+            )
         self.expect(
-            "Enter to inspect" in pane.read(), f"{label} shows the inspect action"
-        )
-        table = pane.read()
-        self.layouts[label] = "aligned" if "Counter" in table else "stacked"
-        figures = ("Rate", "Burst", "Unit") if key == "search" else ("Used", "Limit")
-        self.expect(
-            all(value in table for value in figures),
-            f"{label} table shows labeled figures",
+            "Enter to inspect" in pane.visible_text(view), f"{label} offers inspection"
         )
         pane.text("missing-fixture-counter")
-        pane.see(f"{label} empty search", "No matching counters")
+        pane.see(f"{label} empty search", "No matching counters", "0 rows")
         pane.keys("esc")
         pane.see(
-            f"{label} clear search",
-            "Tenant quota details",
-            absent=("No matching counters", "missing-fixture-counter"),
+            f"{label} clear search", f"[{label}]", absent=("No matching counters",)
         )
         pane.text(key)
-        pane.see(f"{label} exact search", "1/1")
-        pane.keys("enter")
-        pane.see(f"{label} inspect", "Quota counter")
-        view = pane.read()
-        if key not in view:
+        pane.see(f"{label} exact search", "Rows 1-1 of 1")
+        if label == "API Limits":
+            pane.wait("combined rate and unit", shows_rate_with_unit)
             pane.keys("pagedown")
-            pane.see(f"{label} inspect key", key)
-        pane.keys("esc")
-        pane.see(f"{label} back to list", "Tenant quota details", "1/1")
+            pane.see("last page boundary", "Selected 1")
+        pane.keys("enter")
+        pane.see(f"{label} inspect", "Quota details", "Exact key", key)
+        if label == "Object Limits":
+            pane.keys("pagedown")
+            pane.see("full object description", "description keeps its final sentence.")
+            pane.keys("pageup")
+            pane.see("return to exact key", "Exact key healthcheck")
         pane.keys("esc")
         pane.see(
-            f"{label} clear retained search",
-            "Tenant quota details",
-            absent=(f"Search {key}",),
+            f"{label} restores table focus",
+            f"[{label}]",
+            "Rows 1-1 of 1",
+            f"Search > {key}",
         )
 
     def chat(
@@ -326,6 +376,13 @@ class Audit:
             == classifier_calls,
             f"{prompt} classifier count",
         )
+        if not reads:
+            clarification = text_content(reports[0]).strip()
+            self.expect(
+                clarification.startswith("Which") and not reports[0].get("details"),
+                f"{prompt} asks for missing information without a quota report",
+            )
+            pane.see(f"{prompt} visible clarification", clarification)
         return reports[0]
 
     def conversations(self) -> None:
@@ -456,42 +513,53 @@ class Audit:
                 )
 
     def error_recovery(self) -> None:
-        """Check denied evidence and recovery through a fresh picker observation."""
+        """Retain successful rows on refresh failure and recover on the same tab."""
         pane = self.pane
-        self.begin(fixture="forbidden")
+        self.begin(fixture="browse")
         start = len(self.wire())
-        pane.submit("/quotas")
-        pane.see("picker before denied read", "Quota categories")
-        pane.keys("enter")
+        pane.submit("/quotas --category resources")
+        view = pane.see(
+            "open directly on resources", "[Resource Limits]", "Observed", "Selected 1"
+        )
+        observed = re.search(r"Observed (\S+)", pane.visible_text(view))
+        self.expect(observed is not None, "The initial observation has a timestamp")
+        pane.text("example.unlimited")
+        pane.see("uncapped resource", "Not applicable", "N/A")
+        self.begin(fixture="forbidden")
+        pane.keys("f5")
+        denied = pane.see(
+            "failed refresh", "Refresh failed", "HTTP 403", "Not applicable"
+        )
+        self.expect(
+            observed and observed[1] in denied,
+            "A failed refresh retains the earlier observation",
+        )
+        self.begin(fixture="browse-changed")
+        pane.keys("f5")
         pane.see(
-            "denied usage", "Usage unavailable", "HTTP 403", "Check quota read access"
+            "successful refresh",
+            "Updated uncapped compute",
+            absent=("Refresh failed", "Refreshing"),
         )
         pane.keys("enter")
-        pane.see("denied details", "Tenant quota details", "Unavailable")
-        pane.keys("esc")
-        pane.see("denied summary", "to open quota details")
-        pane.keys("esc")
-        pane.see("denied back to picker", "Quota categories")
-        pane.keys("down")
-        pane.keys("enter")
-        pane.see("denied observation reused", "Usage unavailable")
-        pane.keys("esc")
-        pane.see("denied close picker", "Quota categories")
-        pane.keys("esc")
-        pane.see("denied editor", "127:default", absent=("Quota categories",))
+        pane.see("refresh retains exact selection", "Exact key example.unlimited")
+        pane.keys("esc", "esc", "esc")
+        pane.see("recovered editor", "127:default", absent=("[Resource Limits]",))
         self.expect(
-            self.wire()[start:] == [f"GET {quota.USAGE}"],
-            "Denied observation performs one usage read",
+            self.wire()[start:] == [f"GET {quota.USAGE}"] * 3,
+            "Open and each refresh read usage exactly once",
         )
 
-        self.begin(fixture="browse")
-        pane.submit("/quotas --category resources")
-        pane.see("fresh resource recovery", "Resource quotas", "1 captured")
+        self.begin(fixture="forbidden")
+        pane.submit("/quotas")
+        pane.see("initial denial", "[Object Limits]", "Usage unavailable", "HTTP 403")
+        pane.keys("tab")
+        pane.see("denied observation reused", "[API Limits]", "Usage unavailable")
         pane.keys("esc")
-        pane.see("recovered editor", "127:default", absent=("to open quota details",))
+        pane.see("denied editor", "127:default", absent=("[API Limits]",))
         self.expect(
-            self.wire()[start:] == [f"GET {quota.USAGE}"] * 2,
-            "A fresh report recovers after denial",
+            self.wire()[start:] == [f"GET {quota.USAGE}"] * 4,
+            "An initial denial sends one usage read",
         )
 
     def revalidate_scope(self) -> None:
@@ -549,7 +617,7 @@ class Audit:
     def run(self) -> None:
         """Run the menu and conversation journeys from the connected editor."""
         pane = self.pane
-        self.picker()
+        self.browse()
         self.conversations()
         self.independent_requests()
         self.error_recovery()
@@ -611,7 +679,7 @@ class Audit:
         pane.see(
             "direct exit",
             "127:default",
-            absent=("to open quota details", "Quota categories"),
+            absent=("to open quota details", "[Object Limits]"),
         )
         self.expect(
             self.wire()[start:] == [f"GET {quota.USAGE}"],
@@ -629,7 +697,7 @@ class Audit:
         )
 
 
-def in_pane(root: pathlib.Path) -> None:
+def in_pane(root: pathlib.Path, expected_viewport: str | None = None) -> None:
     """Start one xcsh pane from an actual managed Herdr pane."""
     pane, tab = source_pane("Quota source audit")
     tls = root / "tls"
@@ -662,6 +730,13 @@ def in_pane(root: pathlib.Path) -> None:
         write_json(configuration, config)
         args[args.index("--tools") + 1] = "xcsh_quotas"
         start_source(pane, project, env, args)
+        layout = json.loads(herdr("pane", "layout", "--pane", pane.pane))["result"][
+            "layout"
+        ]
+        rect = next(p["rect"] for p in layout["panes"] if p["pane_id"] == pane.pane)
+        viewport = f"{rect['width']}x{rect['height']}"
+        if expected_viewport and viewport != expected_viewport:
+            fail(f"Herdr viewport {viewport}, expected {expected_viewport}")
         audit = Audit(pane, fixture, profile, project)
         audit.begin()
         activate_fixture(pane, quota.CONTEXT_A, fixture.events.requests)
@@ -686,6 +761,7 @@ def in_pane(root: pathlib.Path) -> None:
                 "findings": audit.findings,
                 "frames": pane.frames,
                 "layouts": audit.layouts,
+                "viewport": viewport,
             },
         )
     finally:
@@ -697,11 +773,12 @@ def main() -> int:
     """Run one or more terminal sizes and emit synthetic acceptance evidence."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inside", type=pathlib.Path, help=argparse.SUPPRESS)
+    parser.add_argument("--expected-viewport", help=argparse.SUPPRESS)
     parser.add_argument("--size", action="append", default=[])
     parser.add_argument("--output", type=pathlib.Path)
     args = parser.parse_args()
     if args.inside:
-        in_pane(args.inside)
+        in_pane(args.inside, args.expected_viewport)
         return 0
     git = shutil.which("git")
     if git is None:
@@ -722,11 +799,12 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="xcsh-quota-herdr-") as temporary:
             report = run_session(
                 pathlib.Path(temporary),
-                columns,
-                rows,
+                columns + HERDR_SIDEBAR_COLUMNS,
+                rows + HERDR_TAB_ROWS,
                 theme,
                 symbols,
                 "scripts.installed_agent_acceptance.quota_herdr",
+                ("--expected-viewport", size),
             )
         reports.append(
             {
@@ -742,6 +820,7 @@ def main() -> int:
             json.dumps(
                 {
                     "size": size,
+                    "viewport": report.get("viewport"),
                     "checks": len(report.get("checks", [])),
                     "frames": len(report.get("frames", {})),
                     "layouts": report.get("layouts"),

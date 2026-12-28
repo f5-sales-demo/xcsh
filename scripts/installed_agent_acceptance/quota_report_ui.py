@@ -48,6 +48,8 @@ def slash_verdict_matches(expected: str, visible: str) -> bool:
         "resource": "Resource quotas",
         "API limit": "API limits",
     }
+    if len(counts) == 1 and "F5 refresh" in text:
+        return bool(re.search(rf"\bRows \d+-\d+ of {counts[0][0]}\b", text))
     return bool(counts) and all(
         f"{category[kind]} {count} captured" in text for count, kind in counts
     )
@@ -57,13 +59,28 @@ def slash_turn(terminal: Terminal, turn: Json) -> Json:
     """Run a slash report and return to the editor before the next turn."""
     terminal.settle(0.08)
     old_size = len(terminal.raw)
-    terminal.send(turn["user"] + "\r")
-    picker = turn["user"].strip() == "/quotas"
-    if picker:
+    command = turn["user"].strip()
+    terminal.send(command + "\r")
+    bare = command == "/quotas"
+    picker = False
+    overview = False
+    if bare:
         terminal.wait(
-            lambda: "Quota categories" in terminal.screen.text(), "quota-picker"
+            lambda: (
+                "Quota categories" in terminal.screen.text()
+                or "[Object Limits]" in terminal.screen.text()
+            ),
+            "quota-browser",
         )
-        terminal.send("\r")
+        picker = "Quota categories" in terminal.screen.text()
+        if picker:
+            terminal.send("\r")
+        elif "Usage unavailable" not in turn["verdict"]:
+            terminal.wait(
+                lambda: "Observed " in terminal.screen.text(), "quota-observation"
+            )
+            terminal.send("\x1b[17~")  # F6
+            overview = True
     terminal.wait(
         lambda: (
             len(terminal.raw) > old_size
@@ -72,25 +89,23 @@ def slash_turn(terminal: Terminal, turn: Json) -> Json:
         "quota-slash-verdict",
         seconds=15,
     )
-    if turn["allowedCalls"]:
-        terminal.wait(
-            lambda: "to open quota details" in terminal.screen.text(), "quota-summary"
-        )
-        terminal.send("\x1b")
-        terminal.wait(
-            lambda: "to open quota details" not in terminal.screen.text(),
-            "quota-summary-dismissed",
-        )
-    if picker:
-        terminal.wait(
-            lambda: "Quota categories" in terminal.screen.text(), "quota-picker-return"
-        )
-        terminal.send("\x1b")
-        terminal.wait(
-            lambda: "Quota categories" not in terminal.screen.text(),
-            "quota-picker-dismissed",
-        )
+    screen = terminal.screen.text()
+    if "F5 refresh" in screen and "to open quota details" not in screen:
+        dismiss_quota_view(terminal, "F5 refresh")
+    elif turn["allowedCalls"]:
+        dismiss_quota_view(terminal, "to open quota details")
+        if picker:
+            dismiss_quota_view(terminal, "Quota categories")
+        if overview:
+            dismiss_quota_view(terminal, "F5 refresh")
     return {"slash": True}
+
+
+def dismiss_quota_view(terminal: Terminal, marker: str) -> None:
+    """Wait for the view to receive Escape before sending another action."""
+    terminal.wait(lambda: marker in terminal.screen.text(), "quota-view")
+    terminal.send("\x1b")
+    terminal.wait(lambda: marker not in terminal.screen.text(), "quota-view-dismissed")
 
 
 def verify_quota_discovery(terminal: Terminal) -> None:

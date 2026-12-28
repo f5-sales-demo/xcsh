@@ -205,6 +205,35 @@ test.each([
 	expect(transcript).toContain("Health check configuration");
 });
 
+test("quota clarification stays visible in the collapsed transcript after completion and restore", async () => {
+	const question = "Which exact object quota key should I check for that quantity?";
+	const clarification: ToolResultMessage = {
+		...result,
+		details: undefined,
+		content: [{ type: "text", text: question }],
+	};
+	const live = fixture();
+	const card = new ToolExecutionComponent(call.name, {}, {}, undefined, live.ui, "/tmp", call.id);
+	live.children.push(card);
+	live.pendingTools.set(call.id, card);
+	const controller = new EventController(live.ctx);
+	await controller.handleEvent({
+		type: "tool_execution_end",
+		toolCallId: call.id,
+		toolName: call.name,
+		result: clarification,
+		isError: false,
+	});
+	const visible = (children: Component[]) =>
+		Bun.stripANSI(quotaTranscript(children).render(42).join(" ")).replace(/\s+/g, " ");
+	expect(visible(live.children)).toContain(question);
+	const restored = fixture();
+	new UiHelpers(restored.ctx).renderSessionContext({
+		messages: [{ ...makeReply(""), content: [call], stopReason: "toolUse" }, clarification],
+	} as SessionContext);
+	expect(visible(restored.children)).toContain(question);
+});
+
 test("an earlier quota report stays complete after a later user turn", () => {
 	const { ctx, children } = fixture();
 	const sender: AssistantMessage = { ...makeReply(""), content: [call], stopReason: "toolUse", timestamp: 1 };

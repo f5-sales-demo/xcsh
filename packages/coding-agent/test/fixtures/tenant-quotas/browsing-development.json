@@ -1426,5 +1426,29 @@
 				"category": "resources"
 			}
 		]
+	},
+	{
+		"prompt": "Read the current tenant Object Limits.",
+		"expected": { "query": { "category": "objects" } }
+	},
+	{
+		"prompt": "Show Resource Limits for the active tenant.",
+		"expected": { "query": { "category": "resources" } }
+	},
+	{
+		"prompt": "List the tenant's API Limits.",
+		"expected": { "query": { "category": "apis" } }
+	},
+	{
+		"prompt": "What does Quota Used mean?",
+		"expected": null
+	},
+	{
+		"prompt": "Where is the Console documentation for Resource Limits?",
+		"expected": null
+	},
+	{
+		"prompt": "How is Quota Used calculated in Object Limits?",
+		"expected": null
 	}
 ]

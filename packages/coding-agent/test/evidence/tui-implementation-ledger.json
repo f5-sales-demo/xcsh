@@ -13652,6 +13652,37 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/tenant-quota-table.ts",
+        "source": "packages/coding-agent/src/modes/components/tenant-quota-table.ts",
+        "kind": "component"
+      },
+      "status": "in-progress",
+      "adapter": "Console-ordered quota tabs with aligned tables and labeled narrow rows",
+      "reviewPolicy": "Tenant reads are scoped to the active context. Local exports use Cancel-first file review.",
+      "states": [
+        "loading",
+        "browsing",
+        "search",
+        "inspection",
+        "refreshing",
+        "refresh failure",
+        "export"
+      ],
+      "tests": [
+        "test/tenant-quota-browsing.test.ts"
+      ],
+      "persistence": [
+        "The session keeps the last successful slash observation. CSV and JSON use the existing reviewed export workflow."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Console parity and terminal acceptance are tracked in #6865."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/theme-selector.ts",
         "source": "packages/coding-agent/src/modes/components/theme-selector.ts",
         "kind": "component"

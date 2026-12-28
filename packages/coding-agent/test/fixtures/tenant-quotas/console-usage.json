@@ -1,0 +1,44 @@
+{
+	"objects": {
+		"zeta_check": {
+			"display_name": "A synthetic check",
+			"description": "A synthetic description long enough to wrap in the table while preserving the complete text in quota details.",
+			"usage": { "current": 0 },
+			"limit": { "maximum": 40 }
+		},
+		"alpha_check": {
+			"display_name": "Z synthetic check",
+			"usage": { "current": 3 },
+			"limit": { "maximum": 12 }
+		}
+	},
+	"apis": {
+		"example.schema.QueryAPI.List": {
+			"display_name": "List Queries",
+			"description": "List synthetic queries.",
+			"api_limit": { "rate": 60, "burst": 15, "unit": "per-minute" }
+		}
+	},
+	"resources": {
+		"example.compute": {
+			"display_name": "Available compute",
+			"usage": { "current": 0.5 },
+			"limit": { "maximum": 2 }
+		},
+		"example.unassigned": {
+			"display_name": "Unassigned compute",
+			"usage": { "current": 0 },
+			"limit": { "maximum": 0 }
+		},
+		"example.missing": {
+			"display_name": "Unmeasured compute",
+			"usage": { "current": -1 },
+			"limit": { "maximum": 0 }
+		},
+		"example.unlimited": {
+			"display_name": "Uncapped compute",
+			"usage": { "current": -1 },
+			"limit": { "maximum": -1 }
+		}
+	}
+}
