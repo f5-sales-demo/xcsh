@@ -15,8 +15,8 @@ const esc = "\x1b";
 const authUrl = "https://login.example.test/authorize?state=synthetic-state&code_challenge=synthetic-challenge";
 
 const codexModel = {
-	...getBundledModel("openai-codex", "gpt-6-sol")!,
-	id: "gpt-6-sol",
+	...getBundledModel("openai-codex", "gpt-6.1-terra")!,
+	id: "gpt-6.1-terra",
 	provider: "openai-codex",
 	api: "openai-codex-responses",
 } satisfies Model;
@@ -76,6 +76,8 @@ function harness(initialConnections: string[] = []) {
 				refreshProvider,
 				getConfiguredProviderIds: () => new Set<string>(),
 				getAvailable: () => (stored.has("openai-codex") ? [codexModel] : []),
+				getAutomaticModelCandidates: (provider: string, models: Model[]) =>
+					models.filter(model => model.provider === provider),
 				getApiKey: async () => "synthetic-entitlement",
 				getLiteLLMAnthropicMessagesRoute: () => undefined,
 				getProviderDiscoveryState: () => ({ status: "ok", stale: false, models: [codexModel.id] }),
