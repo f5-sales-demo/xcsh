@@ -4,6 +4,7 @@ import { isContextId } from "@f5-sales-demo/pi-utils";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import type { Theme } from "../modes/theme/theme";
 import { WHOAMI_PATH, xcshPathname, xcshQueryKind } from "../services/xcsh-api-paths";
+import type { AuditActivity } from "../services/xcsh-audit-activity";
 import { auditContinuationLines } from "../services/xcsh-audit-cursors";
 import { formatXcshRequestScope, xcshPathIsTenantWide, xcshPathNamespace } from "../services/xcsh-request-scope";
 import {
@@ -46,6 +47,7 @@ type Args = {
 	trace?: { requestId?: string };
 	watch?: { namespace?: string; loadBalancer?: string };
 	audit?: { kind?: string; name?: string };
+	auditActivity?: { tenantWide?: true };
 };
 type Result = {
 	content: Array<{ type: string; text?: string }>;
@@ -60,6 +62,7 @@ type Card = {
 	outcome: string;
 	compactOutcome?: string;
 	tone: "muted" | "success" | "warning" | "error";
+	preview?: Section[];
 	sections: () => Section[];
 };
 type Options = Pick<RenderResultOptions, "expanded" | "isPartial"> & { shortcut?: string; selected?: boolean };
@@ -178,7 +181,98 @@ function securityCard(args: Args, result: Result | undefined, pending: boolean):
 	};
 }
 
+const AUDIT_ACTOR_PREVIEW = 10;
+
+function auditActorTable(actors: AuditActivity["actors"]): Section {
+	return {
+		columns: ["Recorded actor", "IAM account", "Writes", "Failed", "Changed resources"],
+		rows: actors.map(actor => [
+			[...new Set([actor.uid, actor.label])].filter(Boolean).join(" · ") || "Unavailable",
+			actor.account ?? (actor.match === "ambiguous" ? "Ambiguous" : "—"),
+			String(actor.successful),
+			String(actor.failed),
+			actor.examples
+				.map(change => `${change.operation} ${change.kind} ${change.namespace}/${change.name}`)
+				.join("; ") || "—",
+		]),
+	};
+}
+
+function auditActivityCard(result: Result | undefined, pending: boolean): Card {
+	const report = result?.details?.auditActivity;
+	const purpose = "XC configuration activity";
+	if (!report)
+		return {
+			purpose,
+			compactPurpose: purpose,
+			outcome: pending || !result ? "Pending" : "Unavailable",
+			tone: pending || !result ? "muted" : "error",
+			preview: result?.content[0]?.text ? [{ lines: [result.content[0].text] }] : undefined,
+			sections: () => [],
+		};
+	const scope = report.namespace === "system" ? "Tenant-wide" : `Namespace ${report.namespace}`;
+	const lines = [
+		`${scope} · ${report.startTime} to ${report.endTime}`,
+		`Scanned ${report.scanned} of ${report.total ?? "unknown"} audit records · ${report.coverage}`,
+	];
+	if (report.coverage === "unavailable") lines.push("Audit records unavailable.");
+	else {
+		if (report.successful === 0 && report.failed === 0 && report.unknown === 0)
+			lines.push(
+				report.coverage === "complete"
+					? "No configuration writes recorded."
+					: "No writes observed in the scanned records.",
+			);
+		if (report.failed) lines.push(`Failed write attempts: ${report.failed}.`);
+		if (report.unknown) lines.push(`Write attempts with unknown outcome: ${report.unknown}.`);
+		if (report.iam === "unavailable") lines.push("IAM Users attribution unavailable.");
+		else if (report.iam === "complete") {
+			const unmatched = report.actors.filter(actor => actor.match !== "matched").length;
+			if (unmatched)
+				lines.push(
+					`No unique IAM Users match for ${unmatched} recorded actor ${unmatched === 1 ? "entry" : "entries"}.`,
+				);
+		}
+	}
+	const preview: Section[] = [{ lines }];
+	if (report.actors.length) preview.push(auditActorTable(report.actors.slice(0, AUDIT_ACTOR_PREVIEW)));
+	if (report.actors.length > AUDIT_ACTOR_PREVIEW)
+		preview.push({ lines: [`${report.actors.length - AUDIT_ACTOR_PREVIEW} more actor entries in details.`] });
+	return {
+		purpose,
+		compactPurpose: "XC activity",
+		outcome:
+			report.coverage === "unavailable"
+				? "Unavailable"
+				: `${report.successful} successful ${report.successful === 1 ? "write" : "writes"}`,
+		tone: report.coverage === "complete" ? "success" : report.coverage === "partial" ? "warning" : "error",
+		preview,
+		sections: () => [
+			...(report.actors.length > AUDIT_ACTOR_PREVIEW
+				? [auditActorTable(report.actors.slice(AUDIT_ACTOR_PREVIEW))]
+				: []),
+			{
+				label: "Request evidence",
+				lines: report.receipts.map(
+					receipt =>
+						`${receipt.method} ${receipt.path} · ${receipt.status ? `HTTP ${receipt.status}` : "Unavailable"}${receipt.requestId ? ` · ${receipt.requestId}` : ""}`,
+				),
+			},
+		],
+	};
+}
+
+export function formatAuditActivityText(result: Result, width: number): string | undefined {
+	if (!result.details?.auditActivity) return;
+	const card = auditActivityCard(result, false);
+	return [
+		`${card.purpose} · ${card.outcome}`,
+		...(card.preview ?? []).flatMap(section => sectionLines(section, width)),
+	].join("\n");
+}
+
 function makeCard(args: Args, result?: Result, pending = false): Card {
+	if (args.auditActivity || result?.details?.auditActivity) return auditActivityCard(result, pending);
 	const telemetry = securityCard(args, result, pending);
 	if (telemetry) return telemetry;
 	const d = result?.details;
@@ -903,6 +997,9 @@ function component(card: Card, options: Options, theme: Theme): Component {
 					),
 				);
 			}
+			for (const section of card.preview ?? []) {
+				for (const line of sectionLines(section, Math.max(1, width - 2))) lines.push(`  ${line}`);
+			}
 			if (options.expanded) {
 				const contentWidth = Math.max(1, width - 2);
 				for (const section of card.sections()) {
@@ -943,6 +1040,9 @@ export function xcshApiTranscriptView(args: Args = {}, result?: Result, pending 
 			const available = Math.max(1, width - visibleWidth(outcome));
 			const purpose = visibleWidth(card.purpose) <= available ? card.purpose : card.compactPurpose;
 			return `${truncateToWidth(purpose, available)}${theme.fg(card.tone, outcome)}`;
+		},
+		preview(width: number): string[] {
+			return (card.preview ?? []).flatMap(section => sectionLines(section, width));
 		},
 		details(width: number, theme: Theme): string[] {
 			return card

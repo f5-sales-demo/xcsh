@@ -361,18 +361,34 @@ function availabilityWarning(status: number, failure?: IamReadResult["failure"])
 	return status ? `HTTP ${status}` : "request failed";
 }
 
-export function parseIamInventory(collection: IamCollection, value: unknown, now = Date.now()): Inventory {
+function projectIamInventory<Row>(
+	collection: IamCollection,
+	value: unknown,
+	project: (item: Fields, name: string) => Row,
+): { rows: Row[]; completeness: Coverage } {
 	const collectionRows = fields(value)?.[collection === "groups" ? "user_groups" : "items"];
 	if (!Array.isArray(collectionRows)) return { rows: [], completeness: "unavailable" };
 	const rows = collectionRows.flatMap(item => {
 		const object = fields(item);
 		const name = object && canonicalName(object);
-		return name ? [normalize(collection, object, name, now)] : [];
+		return name ? [project(object, name)] : [];
 	});
 	const errors = fields(value)?.errors;
 	const incomplete =
 		rows.length !== collectionRows.length || (errors != null && (!Array.isArray(errors) || errors.length > 0));
 	return { rows, completeness: incomplete ? "partial" : "complete" };
+}
+
+export function parseIamInventory(collection: IamCollection, value: unknown, now = Date.now()): Inventory {
+	return projectIamInventory(collection, value, (item, name) => normalize(collection, item, name, now));
+}
+
+export function parseIamUserAccounts(value: unknown) {
+	return projectIamInventory("users", value, (item, name) => ({
+		name,
+		email: text(item.email),
+		uid: text(item.uid) ?? text(fields(item.metadata)?.uid),
+	}));
 }
 
 export async function readIamReport(

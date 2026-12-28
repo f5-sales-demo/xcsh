@@ -902,6 +902,7 @@ export class ToolExecutionComponent extends Container {
 							...(quota.completeness.startsWith("Complete") ? [] : [quota.completeness]),
 						].flatMap(text => wrapTextWithAnsi(safeToolText(text).replaceAll(" · ", theme.sep.dot), width))
 					: [truncateToWidth(summary, width)];
+		if (!pending && !this.#incomplete && api) lines.push(...api.preview(width));
 		const namedLink = this.#consoleLinks?.named;
 		if (namedLink && !this.#incomplete) lines.push(...this.#renderConsoleLink(namedLink, width, false));
 		this.#appendDisclosureControl(lines, width);
