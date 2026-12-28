@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFile, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { HOME } from "./routes";
+import { HOME, withoutDrawerTab } from "./routes";
 import type { SurveyProgress } from "./survey-browser";
 
 type Mode = "direct" | "managed_support";
@@ -111,6 +111,7 @@ export class SurveyCatalog {
 	}
 
 	normalize(path: string): string {
+		path = withoutDrawerTab(path);
 		if (this.routes.has(path)) return path;
 		const known = this.#patterns.find(({ pattern }) => pattern.test(path));
 		if (known) return known.template;

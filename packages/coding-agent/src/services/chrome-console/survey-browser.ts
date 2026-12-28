@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import type { ConsoleProxy } from "./proxy";
-import { consolePageLink, HOME } from "./routes";
+import { consolePageLink, HOME, withoutDrawerTab } from "./routes";
 import {
 	retryAfterMs,
 	type SurveyCatalog,
@@ -60,7 +60,7 @@ type Target = {
 const noAction =
 	/^(?:add|create|edit|new|delete|remove|clone|duplicate|import|apply|submit|save|reset|log out|sign out|update|deploy|enable|disable|rotate|revoke|approve|publish)\b/i;
 const controlSelector =
-	"a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
+	"datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
 const controlLimit = 40;
 const pageLimit = 12;
 type Point = { x: number; y: number };
@@ -78,6 +78,7 @@ type Readiness = {
 	elapsedMs: number;
 	settled: boolean;
 	pendingRequests: string[];
+	observed?: Pick<Structure, "headings" | "breadcrumbs" | "tableHeaders" | "loading">;
 };
 type ResponseEvidence = {
 	action: string;
@@ -125,7 +126,10 @@ function inspectDocument(
 	click?: Control,
 ): Structure | false | Point {
 	const label = (element: BrowserElement) =>
-		(element.getAttribute("aria-label") || element.textContent || "").trim().replace(/\s+/g, " ").slice(0, 180);
+		(element.getAttribute("aria-label") || element.textContent?.trim() || element.getAttribute("title") || "")
+			.trim()
+			.replace(/\s+/g, " ")
+			.slice(0, 180);
 	const visible = (element: BrowserElement) =>
 		element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
 	const labels = (query: string, root: BrowserParent = document) =>
@@ -137,8 +141,12 @@ function inspectDocument(
 		}
 		return undefined;
 	};
+	const dialog = Array.from(document.querySelectorAll('[role="dialog"],dialog[open]')).filter(visible).at(-1);
 	const candidates = Array.from(document.querySelectorAll(selector)).flatMap(element => {
+		if (subject && dialog && !dialog.contains(element)) return [];
 		if (!visible(element) || element.matches(':disabled,[aria-disabled="true"],[type="submit"]')) return [];
+		const pager = element.closest("datatable-pager,vsui-pagination");
+		if (pager && element.closest('.disabled,[aria-disabled="true"]')) return [];
 		if (element.closest('[hidden],[inert],[aria-hidden="true"]')) return [];
 		const text = label(element);
 		if (!text) return [];
@@ -152,7 +160,7 @@ function inspectDocument(
 		const popup = element.getAttribute("aria-haspopup");
 		const panelVisible = Boolean((linkedPanel && visible(linkedPanel)) || details?.matches("[open]"));
 		let action: Control["action"];
-		if (next && (element.matches("[rel~=next]") || /paginat/i.test(nav?.getAttribute("aria-label") || ""))) {
+		if (next && (pager || element.matches("[rel~=next]") || /paginat/i.test(nav?.getAttribute("aria-label") || ""))) {
 			action = "page";
 		} else if (role === "tab" && element.getAttribute("aria-selected") === "false") {
 			action = "select";
@@ -213,7 +221,6 @@ function inspectDocument(
 	const fields = Array.from(main.querySelectorAll("input,textarea,select,[role=combobox]"))
 		.filter(visible)
 		.slice(0, 120);
-	const dialog = Array.from(document.querySelectorAll('[role="dialog"],dialog[open]')).filter(visible).at(-1);
 	const subjectScope = dialog ?? main;
 	const subjectFields = Array.from(subjectScope.querySelectorAll("input,dd,[data-field-value]")).filter(visible);
 	const fieldValues = (key: RegExp) =>
@@ -239,7 +246,9 @@ function inspectDocument(
 			if (!value || !want.has(value) || !visible(element)) continue;
 			if (
 				value !== subject.name ||
-				element.matches("input[readonly],input:disabled,[data-field-value],h1,h2,h3,[role=heading]")
+				element.matches(
+					"input[readonly],input:disabled,[data-field-value],h1,h2,h3,[role=heading],.label-object.active .label-object__header-name",
+				)
 			)
 				exact.add(value);
 		}
@@ -275,7 +284,7 @@ function inspectDocument(
 		title: document.title.trim().slice(0, 180),
 		headings: labels("h1,h2,h3,[role=heading]", main),
 		breadcrumbs: labels(
-			'[aria-label*="breadcrumb" i] a,[aria-label*="breadcrumb" i] [aria-current],.breadcrumb-item',
+			'[aria-label*="breadcrumb" i] a,[aria-label*="breadcrumb" i] [aria-current],.breadcrumb-item,vsui-breadcrumbs .breadcrumb-item-title',
 		),
 		tableHeaders: labels("th,[role=columnheader]", main),
 		fields: fields
@@ -358,7 +367,14 @@ function hasMarker(structure: Structure, template: string, target: Target, exact
 		.map(comparable)
 		.filter(value => value.length > 2);
 	const markers = [...structure.headings, ...structure.breadcrumbs.slice(-1)].map(comparable);
-	const pageReady = expected.some(value => markers.some(marker => marker === value || marker.startsWith(`${value} `)));
+	const pageReady = expected.some(value =>
+		markers.some(
+			marker =>
+				marker === value ||
+				marker.startsWith(`${value} `) ||
+				marker.replaceAll(" ", "") === value.replaceAll(" ", ""),
+		),
+	);
 	if (!pageReady) return false;
 	const duration = /;dateTime=(3600|604800)(?:;|$)/.exec(template)?.[1];
 	if (duration) {
@@ -377,7 +393,7 @@ function routePath(href: string, target: Target): string | undefined {
 	const origin = target.proxy.origin;
 	const absolute = href.startsWith("/") && !href.startsWith("//") ? origin + href : href;
 	const url = consolePageLink(absolute, origin, target.prefix, true);
-	return url?.pathname.slice(target.prefix.length);
+	return url ? withoutDrawerTab(url.pathname.slice(target.prefix.length)) : undefined;
 }
 
 async function inspect(cdp: CDPSession, target: Target, click?: Control): Promise<Structure | false | Point> {
@@ -557,6 +573,7 @@ export async function visitSurveyPage(target: Target) {
 		};
 	});
 	const landing = () => routePath(page.url(), target);
+	const landingTemplate = (route: string) => (route === path ? template : catalog.normalize(route));
 	const rateLimit = () => requests.find(request => request.status === 429);
 	const finish = (result: SurveyResult, interactions: "complete" | "pending" | "unavailable" = "unavailable") => {
 		const limited = rateLimit();
@@ -632,6 +649,7 @@ export async function visitSurveyPage(target: Target) {
 		let settled = false;
 		let reached = false;
 		let current: Structure | undefined;
+		let observed: Readiness["observed"];
 		while (performance.now() < started + budget) {
 			signal.throwIfAborted();
 			if (rateLimit()) break;
@@ -640,6 +658,8 @@ export async function visitSurveyPage(target: Target) {
 			try {
 				const snapshot = (await inspect(cdp, target)) as Structure;
 				if (landing() !== route) continue;
+				const { headings, breadcrumbs, tableHeaders, loading } = snapshot;
+				observed = { headings, breadcrumbs, tableHeaders, loading };
 				const now = performance.now();
 				const signature = JSON.stringify([route, snapshot]);
 				if (prior !== signature) stableSince = now;
@@ -670,6 +690,7 @@ export async function visitSurveyPage(target: Target) {
 			elapsedMs: Math.round(performance.now() - started),
 			settled,
 			pendingRequests: [...new Set([...pending].map(request => request.resourceType()))].sort(),
+			...(settled ? {} : { observed }),
 		});
 		if (settled && !currentResponseGap) responseGaps.delete(responseEvidenceKey);
 		return current;
@@ -695,7 +716,7 @@ export async function visitSurveyPage(target: Target) {
 			target.timeout?.navigation ?? 30_000,
 			target.subject ? "verified-subject" : "destination-marker",
 			(snapshot, route) =>
-				notFound(snapshot) || hasMarker(snapshot, catalog.normalize(route), target, exactObjectRead),
+				notFound(snapshot) || hasMarker(snapshot, landingTemplate(route), target, exactObjectRead),
 		);
 		const finalPath = landing();
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
@@ -707,7 +728,7 @@ export async function visitSurveyPage(target: Target) {
 				outcome: denied ? "access-denied" : target.subject ? "subject-unconfirmed" : "inconclusive",
 			} as const;
 		}
-		const normalized = catalog.normalize(finalPath);
+		const normalized = landingTemplate(finalPath);
 		if (normalized !== template) {
 			add({ template: normalized, path: finalPath });
 			return { outcome: "redirect", landing: normalized, current } as const;

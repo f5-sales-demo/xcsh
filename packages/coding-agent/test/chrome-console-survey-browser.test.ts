@@ -11,7 +11,15 @@ const late = "/web/workspaces/late-json";
 const vanished = "/web/workspaces/vanished";
 const flyout = "/web/workspaces/flyout";
 const bootstrap = "/web/workspaces/bootstrap";
-const catalog = new SurveyCatalog({ routes: [], controls: [{ type: "tile", label: "Fixture workspace" }] });
+const parameterized = "/web/workspaces/fixture/namespaces/{ns}/some_items";
+const concrete = parameterized.replace("{ns}", "default");
+const catalog = new SurveyCatalog({
+	routes: [
+		{ template: concrete, labels: [], kinds: [] },
+		{ template: parameterized, labels: ["Some Items"], kinds: [] },
+	],
+	controls: [{ type: "tile", label: "Fixture workspace" }],
+});
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"discovers pagination and selected same-page controls without activating a write control",
@@ -37,9 +45,14 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				if (path === "/api/web/large") return Response.json({ payload: "x".repeat(surveyResponseLimit) });
 				if (path === late)
 					return new Response(
-						"<main><h1>Late JSON</h1></main><script>" +
+						'<main><vsui-breadcrumbs><span class="breadcrumb-item-title">Late JSON</span></vsui-breadcrumbs></main><script>' +
 							'fetch("/api/web/malformed").then(res => res.text());' +
 							'fetch("/api/web/large").then(res => res.text());</script>',
+						{ headers: { "content-type": "text/html" } },
+					);
+				if (path === concrete)
+					return new Response(
+						'<main><vsui-breadcrumbs><span class="breadcrumb-item-title">Some Items</span></vsui-breadcrumbs></main>',
 						{ headers: { "content-type": "text/html" } },
 					);
 				if (path === vanished)
@@ -131,6 +144,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				expect(result.discovered.some(job => job.template.includes("/create"))).toBeFalse();
 				expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
 				expect((await visit(vanished)).result.outcome).toBe("unavailable");
+				expect((await visit(concrete, { template: parameterized })).result.outcome).toBe("page-rendered");
 				const responseGaps = await visit(late);
 				expect(responseGaps.result.outcome).toBe("page-rendered");
 				expect(responseGaps.coverage.responses).toBe("gap");
@@ -186,10 +200,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				const subjectUrl = `/api/config/namespaces/default/origin_pools/${variant === "other-get" ? "other" : "sample"}`;
 				return new Response(
 					'<vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay><section role="dialog"><span>View</span><span>Form</span>' +
-						`<span>JSON</span><input readonly value="${variant === "other-visible" ? "other" : "sample"}"></section>` +
+						`<button role="tab" id="jsonView" aria-selected="false">JSON</button><div class="label-object active"><span class="label-object__header-name">${variant === "other-visible" ? "other" : "sample"}</span></div></section>` +
 						"<script>fetch(" +
 						JSON.stringify(subjectUrl) +
-						").then(res => res.json())</script>",
+						").then(res => res.json()); " +
+						'jsonView.onclick = () => { jsonView.setAttribute("aria-selected", "true"); ' +
+						'history.replaceState(null, "", location.pathname.slice(0, -1) + ";initialActiveTab=JSON)"); }; </script>',
 					{ headers: { "content-type": "text/html" } },
 				);
 			}) as typeof fetch,
@@ -208,11 +224,15 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						mode: "direct",
 						timeout: { navigation: 2_500, action: 3_000 },
 						signal: controller.signal,
-						discover: false,
+						discover: true,
 					});
 				const confirmed = await visit();
 				expect(confirmed.exactObjectRead).toBe(true);
 				expect(confirmed.result.outcome).toBe("subject-verified");
+				expect(confirmed.coverage.interactions).toBe("complete");
+				expect(confirmed.controls).toContainEqual(expect.objectContaining({ label: "JSON", selected: true }));
+				expect(confirmed.discovered).toEqual([]);
+				expect(browser.page.url()).toEndWith(";initialActiveTab=JSON)");
 				variant = "other-get";
 				await browser.page.goto("about:blank");
 				const other = await visit();
