@@ -286,17 +286,6 @@ class ConversationRun:
                 args, env, cwd, self.private, rows=rows, columns=columns
             )
             wait_for_input(terminal)
-            if self.scripted and self.case.fault == "support-list":
-                self.check = "support-model-setup"
-                terminal.wait(
-                    lambda: "Add Model Provider" in terminal.screen.text(),
-                    "support-startup-model-picker",
-                )
-                terminal.send("\x1b")
-                terminal.wait(
-                    lambda: "Enter to reopen setup" in terminal.screen.text(),
-                    "support-composer-without-model",
-                )
             self.select_workspace(terminal)
             for index, turn in enumerate(self.case.turns, 1):
                 self.check = "session-control"
@@ -531,7 +520,9 @@ class ConversationRun:
         )
         if self.case.fault == "support-list":
             self.check = "support-panel"
-            check_support_panel(terminal, self.fixture, turn, index)
+            check_support_panel(
+                terminal, self.fixture, turn, index, cold_start=self.scripted
+            )
             return False, False
         terminal.paste_prompt(turn.prompt)
         network_start = len(self.fixture.events.requests)

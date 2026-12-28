@@ -37,8 +37,20 @@ def check_support_panel(
     fixture: ConversationFixture,
     turn: Turn,
     index: int,
+    *,
+    cold_start: bool,
 ) -> None:
     """Check the slash-command browser, local search and request scope."""
+    if cold_start:
+        terminal.wait(
+            lambda: "Add Model Provider" in terminal.screen.text(),
+            "support-startup-model-picker",
+        )
+        terminal.send("\x1b")
+        terminal.wait(
+            lambda: "Enter to reopen setup" in terminal.screen.text(),
+            "support-composer-without-model",
+        )
     terminal.paste_prompt(turn.prompt)
     provider_start = len(fixture.events.provider)
     request_start = len(fixture.events.requests)
