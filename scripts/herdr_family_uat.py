@@ -646,11 +646,12 @@ def select_family(app: Pane, target: str) -> dict[str, str]:
         if selected.search(frame):
             break
         herdr("pane", "send-keys", app.pane, "Down")
-        wait_for(
-            lambda previous=frame: visible() != previous,
-            "provider navigation",
-            seconds=5,
-        )
+
+        def navigation_changed(previous: str = frame) -> bool:
+            return visible() != previous
+
+        wait_for(navigation_changed, "provider navigation", seconds=5)
+
     if not selected.search(visible()):
         message = "Configured provider is missing from the model wizard"
         raise RuntimeError(message)
