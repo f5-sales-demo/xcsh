@@ -49,7 +49,7 @@ const execution = {
 const familyIds = {
 	"litellm/anthropic": { utility: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", frontier: "claude-opus-5-5" },
 	"litellm/openai": { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6.2-sol" },
-	"openai-codex/openai": { utility: "gpt-6-luna", balanced: "gpt-6.2-sol", frontier: "gpt-6.2-sol" },
+	"openai-codex/openai": { utility: "gpt-6-luna", balanced: "gpt-6.1-terra", frontier: "gpt-6.1-terra" },
 	[ABLITERATION_FAMILY_ID]: {
 		utility: "abliterated-model-large-flash",
 		balanced: "abliterated-model-large-flash-v2",
