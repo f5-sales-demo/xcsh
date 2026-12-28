@@ -8,6 +8,9 @@ import { surveyResponseLimit } from "../src/services/chrome-console/survey-respo
 const home = "/web/home";
 const workspace = "/web/workspaces/fixture";
 const late = "/web/workspaces/late-json";
+const alerts = "/web/workspaces/fixture/namespaces/default/notifications/alerts";
+const unconfirmed = "/web/workspaces/unconfirmed";
+const denied = "/web/workspaces/denied";
 const vanished = "/web/workspaces/vanished";
 const flyout = "/web/workspaces/flyout";
 const bootstrap = "/web/workspaces/bootstrap";
@@ -55,11 +58,29 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						'<main><vsui-breadcrumbs><span class="breadcrumb-item-title">Some Items</span></vsui-breadcrumbs></main>',
 						{ headers: { "content-type": "text/html" } },
 					);
+				if (path === alerts)
+					return new Response(
+						'<main><h1>Alerts</h1><button role="tab" id="allAlerts" aria-selected="false">All Alerts</button>' +
+							'<button role="tab" id="activeAlerts" aria-selected="true">Active Alerts</button>' +
+							"<script>const alerts = location.pathname; const select = (scope, active, inactive) => {" +
+							'history.replaceState(null, "", alerts + ";scope=" + scope);' +
+							'setTimeout(() => { active.setAttribute("aria-selected", "true"); inactive.setAttribute("aria-selected", "false"); }, 850); };' +
+							'allAlerts.onclick = () => select("all", allAlerts, activeAlerts);' +
+							'activeAlerts.onclick = () => select("active", activeAlerts, allAlerts);</script></main>',
+						{ headers: { "content-type": "text/html" } },
+					);
+				if (path === "/api/web/optional") return new Response(null, { status: 403 });
+				if (path === unconfirmed)
+					return new Response('<main><h1>Shell</h1><script>fetch("/api/web/optional");</script></main>', {
+						headers: { "content-type": "text/html" },
+					});
+				if (path === denied)
+					return new Response("<main><h1>Access Denied</h1></main>", { headers: { "content-type": "text/html" } });
 				if (path === vanished)
 					return new Response(
 						'<main aria-busy="true"><h1>Vanished</h1></main><script>setTimeout(() => {' +
 							'document.querySelector("main").removeAttribute("aria-busy");' +
-							'document.querySelector("h1").textContent = "Page Not Found";' +
+							'document.querySelector("h1").textContent = "The page you requested doesn’t exist";' +
 							"}, 1200)</script>",
 						{ headers: { "content-type": "text/html" } },
 					);
@@ -79,18 +100,22 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						'<button role="tab" id="create" aria-selected="false">Create item</button></div><section id="items" hidden>' +
 						"<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td>First row</td></tr></tbody></table>" +
 						'<nav aria-label="Pagination"><button id="more" aria-label="Next page">Next</button></nav></section></main>' +
-						'<script>const panel = document.querySelector("section");' +
+						'<script>const panel = document.querySelector("section"); const items = document.querySelector("#itemsTab");' +
 						"setTimeout(() => { tile.hidden = false; }, 800);" +
 						'setInterval(() => fetch("/api/web/namespaces/system/heartbeat").then(res => res.json()), 300);' +
 						'group.onclick = () => { group.setAttribute("aria-expanded", "true"); setTimeout(() => {' +
-						'outer.hidden = false; outer.innerHTML = "<button aria-haspopup=menu>Protocols</button>";' +
+						'outer.hidden = false; outer.innerHTML = "<button aria-haspopup=menu>Protocols</button><button aria-haspopup=menu aria-expanded=false>Products</button>";' +
 						'outer.firstElementChild.onmouseenter = () => setTimeout(() => outer.insertAdjacentHTML("beforeend",' +
 						JSON.stringify(
 							`<a href="${flyout}">Same route</a><a href="${flyout}" aria-label="Alias">Same route</a>`,
 						) +
-						"), 650); }, 650); };" +
-						'itemsTab.onclick = () => { itemsTab.setAttribute("aria-selected", "true");' +
-						'fetch("/api/web/namespaces/system/navigations").then(res => res.json()); setTimeout(() => { panel.hidden = false; }, 700); };' +
+						"), 650); const products = outer.querySelector('[aria-expanded]'); products.onclick = () => { products.setAttribute('aria-expanded', 'true');" +
+						"setTimeout(() => outer.insertAdjacentHTML('beforeend', '<a href=/web/workspaces/product>Product</a>'), 850); }; }, 650); };" +
+						'items.onclick = () => { fetch("/api/web/namespaces/system/navigations").then(res => res.json());' +
+						'setTimeout(() => { const replacement = items.cloneNode(true); replacement.id = "renderedTab";' +
+						'replacement.setAttribute("aria-selected", "true"); replacement.setAttribute("aria-controls", "old-panel");' +
+						'items.replaceWith(replacement); panel.setAttribute("role", "tabpanel");' +
+						'panel.setAttribute("aria-labelledby", "renderedTab"); panel.hidden = false; }, 700); };' +
 						'create.onclick = () => fetch("/api/config/namespaces", { method: "POST" });' +
 						"more.onclick = () => { setTimeout(() => { more.disabled = true;" +
 						'document.querySelector("td").textContent = "Second row"; panel.insertAdjacentHTML("beforeend",' +
@@ -131,6 +156,13 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				expect(result.discovered).toContainEqual({ template: workspace, path: workspace });
 				expect(result.discovered).toContainEqual({ template: late, path: late });
 				expect(result.discovered).toContainEqual({ template: flyout, path: flyout });
+				expect(result.controls).toContainEqual(
+					expect.objectContaining({
+						label: "Product",
+						hierarchy: ["Workspace menu", "Workspaces", "Products"],
+						destination: "/web/workspaces/product",
+					}),
+				);
 				expect(
 					result.controls.filter(control => control.destination === flyout).map(control => control.label),
 				).toEqual(["Same route", "Alias"]);
@@ -144,6 +176,16 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				expect(result.discovered.some(job => job.template.includes("/create"))).toBeFalse();
 				expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
 				expect((await visit(vanished)).result.outcome).toBe("unavailable");
+				expect((await visit(denied)).result.outcome).toBe("access-denied");
+				const unknown = await visit(unconfirmed, { timeout: { navigation: 1_500, action: 4_000 } });
+				expect(unknown.requests).toContainEqual(expect.objectContaining({ status: 403, resource: "fetch" }));
+				expect(unknown.result.outcome).toBe("inconclusive");
+				const alertView = await visit(alerts);
+				expect(alertView.result.outcome).toBe("page-rendered");
+				expect(alertView.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(alertView.controls).toContainEqual(expect.objectContaining({ label: "All Alerts", selected: true }));
+				expect(alertView.discovered).toEqual([]);
+				expect(browser.page.url()).toEndWith(";scope=active");
 				expect((await visit(concrete, { template: parameterized })).result.outcome).toBe("page-rendered");
 				const responseGaps = await visit(late);
 				expect(responseGaps.result.outcome).toBe("page-rendered");
