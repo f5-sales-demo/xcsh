@@ -135,7 +135,7 @@ describe("shell exit summary", () => {
 		expect(await getSessionExitSummary(SessionManager.inMemory())).toBe("");
 	});
 
-	it("includes usage and the exact command before the named picker alternative", async () => {
+	it("shows the exact command and picker alternative without token usage", async () => {
 		const storage = new MemorySessionStorage();
 		const manager = SessionManager.create("/project", "/journals", storage);
 		manager.appendMessage({ role: "user", content: "Inspect the synthetic test", timestamp: 1 });
@@ -160,7 +160,6 @@ describe("shell exit summary", () => {
 		await manager.ensureOnDisk();
 		await manager.close();
 		expect(Bun.stripANSI(await getSessionExitSummary(manager)).split("\n")).toEqual([
-			"Token usage: total=13 input=9 (+ 3 cached) output=4 (reasoning 2)",
 			"To continue this session, run:",
 			`  xcsh resume '${manager.getSessionFile()}'`,
 			"Or run xcsh resume --all --session-dir '/journals' and select Inspect the synthetic test.",

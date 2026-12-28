@@ -259,7 +259,27 @@ export function preparedTlsAuditArguments(
 	const inventory = inventoryTlsIntent(question, !!previousTlsInventory(branch), mode);
 	if (inventory) return { inventory };
 
-	const candidates = namedBalancersIn(question);
+	let namedQuestion = question;
+	if (mode === "configuration") {
+		const saved = previousTlsInventory(branch, question);
+		const entries =
+			saved?.changed === false && saved.inventory?.namespace === activeNamespace
+				? saved.inventory?.entries
+				: undefined;
+		if (entries) {
+			let unresolved = false;
+			namedQuestion = question.replace(
+				/\bthe\s+([a-z0-9][a-z0-9.-]*)\s+load balancer(?=$|[,.!?]|\s+(?:for|and|or)\b)/gi,
+				(_, candidate: string) => {
+					const name = candidate.toLowerCase();
+					if (!entries.some(entry => entry.name === name && entry.kind !== "tcp_loadbalancer")) unresolved = true;
+					return `load balancer ${name}`;
+				},
+			);
+			if (unresolved) return {};
+		}
+	}
+	const candidates = namedBalancersIn(namedQuestion);
 	const candidate = otherTlsAuthority(question, branch) ?? explicitTlsAuthority(question, candidates);
 	const explicitEndpoint = candidate ? parseAuditEndpoint(`https://${candidate}`) : undefined;
 	const explicitOrigin = explicitEndpoint && identifiesDirectTlsOrigin(question, explicitEndpoint);
@@ -698,7 +718,11 @@ export function* precedingTlsTurnEntries(
 ): Generator<[number, SessionEntry]> {
 	const userIndex = currentQuestion === undefined ? -1 : branch.findLastIndex(entry => userText(entry) !== undefined);
 	const end =
-		userIndex >= 0 && userText(branch[userIndex]!)?.trim() === currentQuestion?.trim() ? userIndex : branch.length;
+		userIndex >= 0 &&
+		userText(branch[userIndex]!)?.trim() === currentQuestion?.trim() &&
+		!branch.slice(userIndex + 1).some(entry => entry.type === "context_change")
+			? userIndex
+			: branch.length;
 	let status = false;
 	for (let index = end - 1; index >= 0; index--) {
 		const entry = branch[index]!;
