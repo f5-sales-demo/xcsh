@@ -495,7 +495,8 @@ export class TranscriptViewport extends DisposableContainer {
 			const end = popup ? Math.max(popup.top + popup.lines.length, (popup.pointer?.row ?? -1) + 1) : 0;
 			if (end > visible.length) visible = visible.concat(Array<string>(end - visible.length).fill(""));
 		}
-		if (bar) visible.push(this.#bar(visible.length, width, showReturn, target, earlierPrompt));
+		// The TUI only applies the projection when it differs from the source array.
+		if (bar) return visible.concat(this.#bar(visible.length, width, showReturn, target, earlierPrompt));
 		return visible;
 	}
 
