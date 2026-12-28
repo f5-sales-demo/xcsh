@@ -302,6 +302,24 @@ class Pane:
             and bool(self.screen("visible").strip())
         )
 
+    def startup_context(self, require_estimate: bool) -> str:
+        """Capture the context indicator from the editor before any prompt."""
+        estimate = r"(?:~\d+%|Est\. \d+\.\d+%/\S+)"
+        pattern = estimate if require_estimate else rf"(?:{estimate}|\d+%)"
+        editor = re.compile(rf"^╭─.*?({pattern})\s+\S", re.MULTILINE)
+        context = ""
+
+        def capture() -> bool:
+            nonlocal context
+            match = editor.search(self.screen())
+            if match is None:
+                return False
+            context = match[1]
+            return True
+
+        wait_for(capture, "selected model editor and context estimate", seconds=35)
+        return context
+
     def turns(self) -> list[dict[str, Any]]:
         """Return the private routing trace for this test app."""
         return jsonl(self.root / "routing.jsonl")
@@ -423,7 +441,6 @@ class Pane:
 
 
 CASES = (
-    ("startup-marker", "", "", None, None),
     ("exact-assistant", "Who are you?", "I\u2019m xcsh", "assistant", None),
     ("exact-mission", "What is your mission?", "sales engineers", "mission", None),
     ("exact-model", "Which model is active?", "The active model is", "model", None),
@@ -730,6 +747,17 @@ def switch_family(app: Pane, target: str) -> dict:
     }
 
 
+def selected_cases(selection: list[str]) -> list[tuple]:
+    """Use a unique marker to correlate each validated startup request."""
+    cases = [case for case in CASES if not selection or case[0] in selection]
+    if "startup-marker" in selection:
+        marker = "XCSH" + secrets.token_hex(4).upper()
+        cases.insert(
+            0, ("startup-marker", f"Reply with exactly {marker}.", marker, None, None)
+        )
+    return cases
+
+
 def run_family(  # pylint: disable=too-many-locals
     family: str, args: argparse.Namespace, launcher: list[str]
 ) -> dict:
@@ -757,40 +785,12 @@ def run_family(  # pylint: disable=too-many-locals
             app = Pane(pane_id, root)
             wait_for(app.shell_ready, "new pane shell", seconds=16)
             app.send(launch_command(root, args.repo, family, launcher))
-            context_pattern = r"(?:~\d+%|Est\. \d+\.\d+%/\S+)"
-            if not args.require_context_estimate:
-                context_pattern = rf"(?:{context_pattern}|\d+%)"
-            editor = re.compile(rf"^╭─.*?({context_pattern})\s+\S", re.MULTILINE)
-
-            def capture_startup_context() -> bool:
-                match = editor.search(app.screen())
-                if match is None:
-                    return False
-                report["startupContext"] = match[1]
-                return True
-
-            wait_for(
-                capture_startup_context,
-                "selected model editor and context estimate",
-                seconds=35,
+            report["startupContext"] = app.startup_context(
+                args.require_context_estimate
             )
             assignments = review_family(app, family) if not selected else {}
             report["assignments"] = assignments
-            for fixture_case in CASES:
-                case = fixture_case
-                if selected and case[0] not in selected:
-                    continue
-                if case[0] == "startup-marker":
-                    if "startup-marker" not in selected:
-                        continue
-                    marker = "XCSH" + secrets.token_hex(4).upper()
-                    case = (
-                        case[0],
-                        f"Reply with exactly {marker}.",
-                        marker,
-                        None,
-                        None,
-                    )
+            for case in selected_cases(selected):
                 try:
                     result = app.roundtrip(*case[:3])
                     result["pass"] = matches(case, result)
@@ -825,8 +825,8 @@ def run_family(  # pylint: disable=too-many-locals
                     ),
                     flush=True,
                 )
-            expected_count = len(selected) if selected else len(CASES)
-            if not selected and len(report["cases"]) == len(CASES) - 1:
+            expected_count = len(selected) if selected else len(CASES) + 1
+            if not selected and len(report["cases"]) == len(CASES):
                 report["cases"].append(
                     verify_plan(app, assignments.get("plan", assignments["frontier"]))
                 )
@@ -855,7 +855,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--family", action="append", choices=FAMILIES, required=True)
     parser.add_argument(
-        "--case", action="append", choices=[case[0] for case in CASES], default=[]
+        "--case",
+        action="append",
+        choices=["startup-marker", *[case[0] for case in CASES]],
+        default=[],
     )
     parser.add_argument("--switch-to", choices=FAMILIES)
     parser.add_argument("--require-context-estimate", action="store_true")
