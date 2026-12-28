@@ -5,12 +5,10 @@
  * and delegates URL reads through the read tool pipeline.
  */
 import * as path from "node:path";
-import { getXCSHConfigDir, t } from "@f5-sales-demo/pi-utils";
-import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
+import { t } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { Settings } from "../config/settings";
 import { formatChunkedRead, resolveAnchorStyle } from "../edit/modes/chunk";
-import { parseInternalUrl } from "../internal-urls/parse";
 import { InternalUrlRouter } from "../internal-urls/router";
 import { InternalDocsProtocolHandler } from "../internal-urls/xcsh-protocol";
 import { getLanguageFromPath } from "../modes/theme/theme";
@@ -21,7 +19,6 @@ import { ReadTool } from "../tools/read";
 export interface ReadCommandArgs {
 	path: string;
 	sel?: string;
-	context?: string;
 }
 
 function createCliReadSession(cwd: string, settings: Settings): ToolSession {
@@ -41,19 +38,8 @@ function createCliReadSession(cwd: string, settings: Settings): ToolSession {
 export async function runReadCommand(cmd: ReadCommandArgs): Promise<void> {
 	const cwd = process.cwd();
 	const parsedUrlTarget = parseReadUrlTarget(cmd.path, cmd.sel);
-	const location = parsedUrlTarget?.path ?? cmd.path;
-	const internal = /^xcsh:\/\//i.test(location) ? parseInternalUrl(location) : undefined;
-	const isInventory =
-		internal?.hostname === "api-catalog" &&
-		/^\/namespace-inventory\/?$/.test(internal.rawPathname ?? internal.pathname);
-	if (cmd.context !== undefined && !isInventory)
-		throw new CliUsageError("--context applies to XC namespace inventory reads.");
-	if (parsedUrlTarget || internal) {
+	if (parsedUrlTarget || /^xcsh:\/\//i.test(cmd.path)) {
 		const settings = await Settings.init({ cwd });
-		if (isInventory) {
-			const { ContextService } = await import("../services/xcsh-context");
-			await ContextService.init(getXCSHConfigDir()).activateSavedSelection(cwd, cmd.context);
-		}
 		const tool = new ReadTool(createCliReadSession(cwd, settings));
 		const result = await tool.execute("cli-read", { path: cmd.path, sel: cmd.sel });
 		const text = result.content.find((content): content is { type: "text"; text: string } => content.type === "text");

@@ -54,7 +54,6 @@ import {
 	preparePluginUpgrade,
 	preparePluginUpgradeAll,
 } from "./plugin-reviewed-actions";
-import { retiredSlashCommandReplacement } from "./retired-commands";
 
 const forceSelectors = new WeakSet<InteractiveModeContext>();
 const pluginMetadataRefreshes = new WeakSet<InteractiveModeContext>();
@@ -123,6 +122,8 @@ interface ParsedBuiltinSlashCommand {
 
 interface BuiltinSlashCommandSpec extends BuiltinSlashCommand {
 	allowArgs?: boolean;
+	argumentUsageError?: (args: string) => string | undefined;
+	requireKnownSubcommands?: boolean;
 	/**
 	 * Handle the command. Return a string to pass remaining text through as prompt input.
 	 * Return void/undefined to consume the input entirely.
@@ -429,6 +430,56 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 	{ name: "wizard", description: t("commands.context.sub.wizard.description") },
 ];
 
+function unknownSubcommandUsage(
+	name: string,
+	args: readonly string[],
+	subcommands: readonly SubcommandDef[] | undefined,
+): string | undefined {
+	if (!args.length || !subcommands?.length) return;
+	const [action, ...rest] = args;
+	const sub = subcommands.find(command => command.name === action.toLowerCase());
+	if (!sub) return `Usage: /${name} [${subcommands.map(command => command.name).join("|")}]`;
+	return unknownSubcommandUsage(`${name} ${sub.name}`, rest, sub.subcommands);
+}
+
+function contextArgumentUsageError(args: string): string | undefined {
+	const [action, ...rest] = args.split(/\s+/);
+	const sub = action.toLowerCase();
+	if (!sub) return;
+	if (sub === "-" && rest.length === 0) return;
+	if (!CONTEXT_SUBCOMMANDS.some(command => command.name === sub)) {
+		return "Usage: /context or /context activate SELECTOR";
+	}
+	if (sub === "env") {
+		const [action, ...values] = rest;
+		if (!action) return;
+		switch (action.toLowerCase()) {
+			case "list":
+				if (!values.length) return;
+				break;
+			case "set":
+				if (values.every(value => /^[A-Za-z_][A-Za-z0-9_]*=\S+$/.test(value))) return;
+				break;
+			case "unset":
+				if (values.every(value => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value))) return;
+				break;
+		}
+		return "Usage: /context env [list | set KEY=VALUE | unset KEY]";
+	}
+	if (["create", "wizard", "list", "status"].includes(sub) && rest.length) return `Usage: /context ${sub}`;
+	if (["activate", "edit", "show", "validate", "delete", "export"].includes(sub)) {
+		const flag = sub === "export" ? "--include-token" : sub === "delete" ? "--confirm" : undefined;
+		const selectors = rest.filter(value => value !== flag);
+		if (
+			selectors.length > 1 ||
+			rest.length - selectors.length > 1 ||
+			selectors.some(value => value.startsWith("--") || value.includes("="))
+		) {
+			return `Usage: /context ${sub} [SELECTOR]${flag ? ` [${flag}]` : ""}`;
+		}
+	}
+}
+
 const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	{
 		name: "attach",
@@ -509,7 +560,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		inlineHint: t("commands.export.inlineHint"),
 		allowArgs: true,
 		handle: async (command, runtime) => {
-			await runtime.ctx.handleExportCommand(command.text);
+			await runtime.ctx.handleExportCommand(command.args);
 			runtime.ctx.editor.setText("");
 		},
 	},
@@ -547,6 +598,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			},
 		],
 		allowArgs: true,
+		requireKnownSubcommands: true,
 		handle: async (command, runtime) => {
 			runtime.ctx.editor.setText("");
 			const { handleBrowserModeCommand } = await import("./browser-command");
@@ -885,6 +937,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			{ name: "help", description: t("commands.ssh.sub.help.description") },
 		],
 		allowArgs: true,
+		requireKnownSubcommands: true,
 		handle: async (command, runtime) => {
 			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
 			runtime.ctx.editor.setText("");
@@ -1013,6 +1066,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			},
 		],
 		allowArgs: true,
+		requireKnownSubcommands: true,
 		handle: async (command, runtime) => {
 			runtime.ctx.editor.setText("");
 			await runtime.ctx.handleMemoryCommand(command.text);
@@ -1115,6 +1169,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			{ name: "help", description: t("commands.plugin.sub.help.description") },
 		],
 		allowArgs: true,
+		requireKnownSubcommands: true,
 		handle: async (command, runtime) => {
 			const pluginStatus = (message: string) => runtime.ctx.showStatus(message, { plugin: true });
 			const pluginError = (message: string) => runtime.ctx.showError(message, { plugin: true });
@@ -1951,11 +2006,11 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		description: t("commands.context.description"),
 		allowArgs: true,
 		getArgumentCompletions: completeContextArguments,
+		argumentUsageError: contextArgumentUsageError,
 		subcommands: CONTEXT_SUBCOMMANDS,
 		handle: async (command, runtime) => {
 			const subcommand = command.args.trim().split(/\s+/)[0]?.toLowerCase();
-			const mayContainCredential =
-				subcommand === "create" || subcommand === "import" || /^env\s+set\b/i.test(command.args);
+			const mayContainCredential = subcommand === "import" || /^env\s+set\b/i.test(command.args);
 			runtime.ctx.editor.addToHistory(
 				mayContainCredential ? `/context ${subcommand === "env" ? "env set" : subcommand}` : command.text,
 				runtime.historyCwd,
@@ -2224,19 +2279,9 @@ export const BUILTIN_SLASH_COMMAND_DEFS: ReadonlyArray<BuiltinSlashCommand> = BU
 	}),
 );
 
-/** Report retired interactive syntax before command dispatch or prompt processing. */
-export function warnRetiredSlashCommand(text: string, ctx: InteractiveModeContext): boolean {
+export function isBuiltinSlashCommand(text: string): boolean {
 	const parsed = parseBuiltinSlashCommand(text);
-	return parsed ? warnRetiredCommand(parsed, ctx) : false;
-}
-
-function warnRetiredCommand(parsed: ParsedBuiltinSlashCommand, ctx: InteractiveModeContext): boolean {
-	const name = parsed.name.toLowerCase();
-	const command = BUILTIN_SLASH_COMMAND_LOOKUP.get(name === "plugin" ? "plugins" : name);
-	const replacement = retiredSlashCommandReplacement(name, parsed.args, command?.subcommands);
-	if (!replacement) return false;
-	ctx.showWarning(t("commands.retired.use", { replacement }));
-	return true;
+	return parsed !== null && BUILTIN_SLASH_COMMAND_LOOKUP.has(parsed.name.toLowerCase());
 }
 
 /**
@@ -2256,10 +2301,17 @@ export async function executeBuiltinSlashCommand(
 	parsed.text = `/${parsed.name.toLowerCase()}${parsed.text.slice(parsed.name.length + 1)}`;
 	parsed.name = parsed.name.toLowerCase();
 	const command = BUILTIN_SLASH_COMMAND_LOOKUP.get(parsed.name);
-	if (warnRetiredCommand(parsed, runtime.ctx)) return true;
 	if (!command) return false;
 	if (parsed.args.length > 0 && !command.allowArgs) {
-		runtime.ctx.showWarning(t("commands.retired.use", { replacement: `/${command.name}` }));
+		runtime.ctx.showWarning(`Usage: /${command.name}`);
+		return true;
+	}
+
+	const usageError = command.requireKnownSubcommands
+		? unknownSubcommandUsage(command.name, parsed.args.split(/\s+/).filter(Boolean), command.subcommands)
+		: command.argumentUsageError?.(parsed.args);
+	if (usageError) {
+		runtime.ctx.showWarning(usageError);
 		return true;
 	}
 

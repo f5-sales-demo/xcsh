@@ -1,6 +1,5 @@
 import * as path from "node:path";
 import type { SlashCommand } from "@f5-sales-demo/pi-tui";
-import { isRetiredSlashCommandName } from "../slash-commands/retired-commands";
 
 export type SlashCommandBehavior = "execution" | "prompt expansion";
 export type SlashCommandScope = "native" | "session" | "project" | "user" | "path";
@@ -28,7 +27,6 @@ export function resolveSlashCommandDiscovery(candidates: readonly SlashCommandDi
 	const winners = new Map<string, { candidate: SlashCommandDiscoveryCandidate; shadowed: string[] }>();
 
 	for (const candidate of candidates) {
-		if (isRetiredSlashCommandName(candidate.name)) continue;
 		const canonical = winners.get(candidate.name.toLowerCase());
 		const winner = (canonical?.candidate.caseInsensitive ? canonical : undefined) ?? winners.get(candidate.name);
 		if (!winner) {

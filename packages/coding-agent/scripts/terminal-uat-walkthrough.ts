@@ -3996,9 +3996,9 @@ try {
 		await wait(() => !screen().includes("Review memory consolidation"), "cancelled memory enqueue");
 		if (inspectMemoryConsolidation(profile.agentDir, profile.cwd).revision !== queueBefore.revision)
 			throw new Error("Cancelled memory enqueue changed the queue");
-		send("/memory rebuild\r", "Review the rebuild compatibility alias");
-		await wait(() => screen().includes("Review memory consolidation"), "memory rebuild review");
-		await capture("memory-rebuild-review");
+		send("/memory enqueue\r", "Reopen the memory consolidation review");
+		await wait(() => screen().includes("Review memory consolidation"), "reopened memory consolidation review");
+		await capture("memory-enqueue-reopened");
 		send("\x1b[B\r", "Confirm the reviewed memory consolidation request");
 		await wait(
 			() => screen().includes("Memory consolidation request saved for this project."),

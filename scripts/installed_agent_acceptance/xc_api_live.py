@@ -712,7 +712,6 @@ def case_pane(args, lab, root, *, journal_fallback=False):
         getattr(lab, "tools", "xcsh_api" if fixtures else "xcsh_api,read"),
         "--no-extensions",
         "--no-lsp",
-        "--no-mcp",
         "--no-skills",
         "--no-rules",
         "--no-memories",

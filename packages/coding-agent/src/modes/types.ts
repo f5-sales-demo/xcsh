@@ -202,7 +202,7 @@ export interface InteractiveModeContext {
 	toggleTodoExpansion(): void;
 
 	// Command handling
-	handleExportCommand(text: string): Promise<void>;
+	handleExportCommand(args: string): Promise<void>;
 	handleShareCommand(): Promise<void>;
 	handleCopyCommand(sub?: string): Promise<void>;
 	handleOpenCommand(args?: string): Promise<void>;

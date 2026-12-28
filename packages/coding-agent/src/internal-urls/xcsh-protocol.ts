@@ -43,7 +43,7 @@ import apiToolReference from "../prompts/tools/xcsh-api-reference.md" with { typ
 import type { ContainmentStatus } from "../sandbox/containment";
 import type { ContextStatus } from "../services/xcsh-context";
 import type { ActiveModelSnapshot } from "../session/active-model";
-import { type ApiCatalogResolver, createApiCatalogResolver, isLiveApiCatalogRoute } from "./api-catalog-resolve";
+import { type ApiCatalogResolver, createApiCatalogResolver } from "./api-catalog-resolve";
 import type { ApiCatalogCategory, ApiCatalogCategorySummary, ApiCatalogIndex } from "./api-catalog-types";
 import { type ApiSpecResolver, createApiSpecResolver } from "./api-spec-resolve";
 import type {
@@ -76,7 +76,7 @@ import { createSourceResolver, type SourceResolver } from "./source-resolve";
 import { TerraformDocumentationRepository } from "./terraform-documentation";
 import { EMBEDDED_TERRAFORM_DOCUMENTATION } from "./terraform-documentation-assets.generated";
 import { createTerraformResolver, type TerraformResolver } from "./terraform-resolve";
-import type { CanonicalTerraformIndex, TerraformIndex } from "./terraform-types";
+import { type CanonicalTerraformIndex, isCanonicalTerraformIndex } from "./terraform-types";
 import type { InternalResource, InternalUrl, ProtocolHandler } from "./types";
 
 const SCHEME_PREFIX = "xcsh://";
@@ -107,7 +107,7 @@ export function isTenantReadableDocumentation(input: string): boolean {
 	// Match the router's raw host. Reject credentials and other authority syntax.
 	const host = url.rawHost;
 	if (!/^[a-z0-9.-]*$/.test(host)) return false;
-	if (host === API_CATALOG_HOST) return !isLiveApiCatalogRoute(url);
+	if (host === API_CATALOG_HOST) return true;
 	if (host === DOCS_HOST) {
 		const pathname = url.rawPathname ?? url.pathname;
 		return /^\/(?:f5|terraform)(?:\/|$)/.test(pathname) && !/^\/terraform\/release(?:\/|$)/.test(pathname);
@@ -142,33 +142,22 @@ const EMPTY_CATALOG_INDEX: ApiCatalogIndex = {
 	defaults: {},
 };
 
-const EMPTY_TERRAFORM_INDEX: TerraformIndex = {
-	version: "unavailable",
-	provider: { source: "", registry: "", required_block: "", config_block: "", auth_methods: [], syntax_rules: [] },
-	categories: [],
-	resources: [],
-};
+let _terraformCache: CanonicalTerraformIndex | null | undefined;
 
-let _terraformCache: { index: TerraformIndex | CanonicalTerraformIndex } | null = null;
-
-function loadTerraformIndex(): TerraformIndex | CanonicalTerraformIndex {
-	if (_terraformCache) return _terraformCache.index;
+function loadTerraformIndex(): CanonicalTerraformIndex | undefined {
+	if (_terraformCache !== undefined) return _terraformCache ?? undefined;
 	try {
-		const mod = require("./terraform-index.generated") as {
-			TERRAFORM_INDEX?: TerraformIndex | CanonicalTerraformIndex;
-		};
-		const index = mod.TERRAFORM_INDEX ?? EMPTY_TERRAFORM_INDEX;
-		if (("schema_version" in index ? index.pages.length : index.resources.length) === 0) {
-			logger.warn("terraform index loaded but contains 0 resources");
-		}
-		_terraformCache = { index };
+		const mod = require("./terraform-index.generated") as { TERRAFORM_INDEX?: unknown };
+		if (!isCanonicalTerraformIndex(mod.TERRAFORM_INDEX) || mod.TERRAFORM_INDEX.pages.length === 0)
+			throw new Error("Expected a nonempty canonical Terraform index");
+		_terraformCache = mod.TERRAFORM_INDEX;
 	} catch (err) {
-		logger.warn("terraform index unavailable, terraform protocol disabled", {
+		logger.warn("terraform navigation index unavailable", {
 			error: err instanceof Error ? err.message : String(err),
 		});
-		_terraformCache = { index: EMPTY_TERRAFORM_INDEX };
+		_terraformCache = null;
 	}
-	return _terraformCache.index;
+	return _terraformCache ?? undefined;
 }
 
 let _apiSpecCache: {
@@ -675,7 +664,8 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		const documentationEntry = "- [docs/f5/](xcsh://docs/f5/) — pinned offline F5 product and support documentation";
 		const brandingEntry = `- [${BRANDING_HOST}](${SCHEME_PREFIX}${BRANDING_HOST}) — F5 XC branding and legacy name mapping (v${branding.version})`;
 		const tf = loadTerraformIndex();
-		const terraformEntry = `- [${TERRAFORM_HOST}/](${SCHEME_PREFIX}${TERRAFORM_HOST}/) — F5 XC Terraform provider (${"schema_version" in tf ? tf.pages.length : tf.resources.length} entries, ${"schema_version" in tf ? tf.providerTag : tf.version})`;
+		const terraformStatus = tf ? `${tf.pages.length} entries, ${tf.providerTag ?? tf.provider}` : "index unavailable";
+		const terraformEntry = `- [${TERRAFORM_HOST}/](${SCHEME_PREFIX}${TERRAFORM_HOST}/) — F5 XC Terraform provider (${terraformStatus})`;
 		const registryEntry = `- [${REGISTRY_HOST}/provider/<namespace>/<type>](${SCHEME_PREFIX}${REGISTRY_HOST}/provider/hashicorp/random) — live Terraform provider and module Registry metadata`;
 		const entries = [
 			"- [user](xcsh://user) — local person profile; [schema](xcsh://user/schema)",
@@ -926,7 +916,7 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			throw new Error(`Path traversal (..) is not allowed in ${SCHEME_PREFIX} URLs`);
 		}
 
-		if (normalized === ABOUT_ROUTE || normalized === `${ABOUT_ROUTE}.md`) {
+		if (normalized === ABOUT_ROUTE) {
 			const info = await this.getBuildIdentity();
 			const context = this.#getContextStatus?.() ?? null;
 			const activeModel = this.getActiveModelIdentity();

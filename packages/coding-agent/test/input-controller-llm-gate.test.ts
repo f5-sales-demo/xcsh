@@ -20,6 +20,8 @@ function createContext(opts: { hasProvider: boolean; block?: string }) {
 		historyScope: { cwd: string };
 		setText(text: string): void;
 		getText(): string;
+		getExpandedText(): string;
+		submit(): Promise<void> | undefined;
 		addToHistory: ReturnType<typeof vi.fn>;
 	} = {
 		historyScope: { cwd: "/a" },
@@ -28,6 +30,12 @@ function createContext(opts: { hasProvider: boolean; block?: string }) {
 		},
 		getText() {
 			return editorText;
+		},
+		getExpandedText() {
+			return editorText;
+		},
+		submit() {
+			return this.onSubmit?.(editorText);
 		},
 		addToHistory: vi.fn(),
 	};
@@ -219,63 +227,101 @@ it("keeps media local when the model is incompatible or a stream is active", asy
 	}
 });
 
-const marketplaceRetirements = ["marketplace", "plugins"].flatMap(command =>
-	["add", "remove", "rm", "update"].map(
-		action => [`/${command} ${action} demo`, `/plugins marketplace ${action === "rm" ? "remove" : action}`] as const,
-	),
-);
-const environmentRetirements = [
-	...["set", "add"].map(action => [`/context ${action} PASSWORD=synthetic`, "/context env set KEY=VALUE"] as const),
-	...["unset", "remove", "clear"].map(action => [`/context ${action} PASSWORD`, "/context env unset KEY"] as const),
-	...["remove", "delete", "clear"].map(
-		action => [`/context env ${action} PASSWORD`, "/context env unset KEY"] as const,
-	),
-];
-
 it.each([
-	["/models", "/model"],
-	["/STATUS", "/extensions"],
-	["/bg", "/background"],
-	["/quit", "/exit"],
-	["/plugin", "/plugins"],
-	["/plugin setup demo", "/plugins setup"],
-	["/marketplace", "/plugins"],
-	...marketplaceRetirements,
-	["/plugins marketplace rm demo", "/plugins marketplace remove"],
-	["/plugins installed", "/plugins list"],
-	["/browser hidden", "/browser headless"],
-	["/browser show", "/browser visible"],
-	["/browser headful", "/browser visible"],
-	["/memory reset", "/memory clear"],
-	["/memory rebuild", "/memory enqueue"],
-	["/ssh rm demo", "/ssh remove"],
-	...environmentRetirements,
-	["/context env add PASSWORD=synthetic", "/context env set KEY=VALUE"],
-	["/context PASSWORD=synthetic", "/context env set KEY=VALUE"],
-	["/context env PASSWORD=synthetic", "/context env set KEY=VALUE"],
-	["/context demo", "/context activate NAME"],
-	["/export --copy", "/dump"],
-	["/export clipboard", "/dump"],
-	["/export copy", "/dump"],
-])("routes retired syntax %s to local guidance for %s", async (input, replacement) => {
+	["/models", "Unknown slash command"],
+	["/STATUS", "Unknown slash command"],
+	["/bg", "Unknown slash command"],
+	["/quit", "Unknown slash command"],
+	["/plugin setup demo", "Unknown slash command"],
+	["/marketplace add demo", "Unknown slash command"],
+	["/skill:unregistered", "Unknown slash command"],
+	["/custom:unregistered", "Unknown slash command"],
+	["/ssh rm demo", "Usage: /ssh"],
+	["/plugins add demo", "Usage: /plugins"],
+	["/plugins installed", "Usage: /plugins"],
+	["/plugins marketplace rm demo", "Usage: /plugins marketplace"],
+	["/browser hidden", "Usage: /browser"],
+	["/browser headful", "Usage: /browser"],
+	["/memory reset", "Usage: /memory"],
+	["/memory rebuild", "Usage: /memory"],
+	["/context env add PASSWORD=SYNTHETIC_SECRET", "Usage: /context env"],
+	["/context env list PASSWORD=SYNTHETIC_SECRET", "Usage: /context env"],
+	["/context env set invalid PASSWORD=SYNTHETIC_SECRET", "Usage: /context env"],
+	["/context env PASSWORD=SYNTHETIC_SECRET", "Usage: /context env"],
+	["/context PASSWORD=SYNTHETIC_SECRET", "Usage: /context"],
+	["/context add PASSWORD=SYNTHETIC_SECRET", "Usage: /context"],
+	["/context activate PASSWORD=SYNTHETIC_SECRET", "Usage: /context activate"],
+	["/context create URL SYNTHETIC_SECRET", "Usage: /context create"],
+	["/context demo", "Usage: /context"],
+])("rejects %s locally on submit and follow-up", async (input, warning) => {
 	const { ctx, editor, spies } = createContext({ hasProvider: true });
 	const emitInput = vi.fn();
 	const recordSlashCommand = vi.fn();
-	Object.assign(ctx.session, { extensionRunner: { hasHandlers: () => true, emitInput } });
+	Object.assign(ctx.session, { isStreaming: true, extensionRunner: { hasHandlers: () => true, emitInput } });
 	Object.assign(ctx, { historyStorage: { recordSlashCommand } });
 	const controller = new InputController(ctx);
 	controller.setupEditorSubmitHandler();
 	await editor.onSubmit?.(input);
-	expect(spies.showWarning).toHaveBeenLastCalledWith(`Use ${replacement}.`);
+	expect(spies.showWarning).toHaveBeenLastCalledWith(expect.stringContaining(warning));
 	editor.setText(input);
 	await controller.handleFollowUp();
 	expect(spies.showWarning).toHaveBeenCalledTimes(2);
-	expect(spies.showWarning).toHaveBeenLastCalledWith(`Use ${replacement}.`);
+	expect(spies.showWarning).toHaveBeenLastCalledWith(expect.stringContaining(warning));
+	expect(spies.showWarning).not.toHaveBeenCalledWith(expect.stringContaining("SYNTHETIC_SECRET"));
 	expect(emitInput).not.toHaveBeenCalled();
 	expect(spies.onInputCallback).not.toHaveBeenCalled();
 	expect(spies.prompt).not.toHaveBeenCalled();
 	expect(recordSlashCommand).not.toHaveBeenCalled();
 	expect(editor.addToHistory).not.toHaveBeenCalled();
+});
+
+it.each(["/models argument", "/example:custom", "/file-command value", "/tmp", "/tmp/example.txt", "/new-file.txt"])(
+	"keeps registered commands and absolute paths eligible for their existing dispatch: %s",
+	async input => {
+		const { ctx, editor, spies } = createContext({ hasProvider: true });
+		Object.assign(ctx.session, {
+			extensionRunner: {
+				getCommand: (name: string) => ["models", "example:custom"].includes(name),
+				hasHandlers: () => false,
+			},
+		});
+		Object.assign(ctx, { fileSlashCommands: new Set(["file-command"]) });
+		const controller = new InputController(ctx);
+		controller.setupEditorSubmitHandler();
+
+		await editor.onSubmit?.(input);
+		expect(spies.onInputCallback).toHaveBeenCalledWith(expect.objectContaining({ text: input }));
+
+		Object.assign(ctx.session, { isStreaming: true });
+		editor.setText(input);
+		await controller.handleFollowUp();
+		expect(spies.prompt).toHaveBeenCalledWith(input, { streamingBehavior: "followUp" });
+		expect(spies.showWarning).not.toHaveBeenCalled();
+	},
+);
+
+it("expands a registered skill locally", async () => {
+	const directory = TempDir.createSync("@xcsh-skill-command-");
+	try {
+		const skill = path.join(directory.path(), "SKILL.md");
+		await Bun.write(skill, "Synthetic skill content");
+		const { ctx, editor, spies } = createContext({ hasProvider: true });
+		const promptCustomMessage = vi.fn();
+		Object.assign(ctx, { skillCommands: new Map([["skill:fixture", skill]]) });
+		Object.assign(ctx.session, { promptCustomMessage });
+		new InputController(ctx).setupEditorSubmitHandler();
+		await editor.onSubmit?.("/skill:fixture fixture argument");
+		expect(promptCustomMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				content: expect.stringContaining("Synthetic skill content"),
+				details: expect.objectContaining({ name: "fixture", args: "fixture argument" }),
+			}),
+			{ streamingBehavior: "followUp" },
+		);
+		expect(spies.onInputCallback).not.toHaveBeenCalled();
+	} finally {
+		directory.removeSync();
+	}
 });
 
 it("dispatches the previous-context shortcut locally without a provider", async () => {
@@ -311,7 +357,7 @@ it("keeps a built-in name reserved when an extension or template shares it", asy
 	const controller = new InputController(ctx);
 	controller.setupEditorSubmitHandler();
 	await editor.onSubmit?.("/MODEL extra");
-	expect(spies.showWarning).toHaveBeenCalledWith("Use /model.");
+	expect(spies.showWarning).toHaveBeenCalledWith("Usage: /model");
 	expect(emitInput).not.toHaveBeenCalled();
 	expect(spies.onInputCallback).not.toHaveBeenCalled();
 });

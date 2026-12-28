@@ -155,12 +155,16 @@ export class CommandController {
 		return openPathWithResult(target);
 	}
 
-	async handleExportCommand(text: string): Promise<void> {
+	async handleExportCommand(args: string): Promise<void> {
 		if (this.#exportingSession) {
 			this.ctx.showWarning("A session export is already open or running.");
 			return;
 		}
-		const arg = text.replace(/^\S+\s*/, "").trim();
+		const arg = stripOuterDoubleQuotes(args.trim());
+		if (args && path.extname(arg).toLowerCase() !== ".html") {
+			this.ctx.showWarning("Usage: /export [path.html]");
+			return;
+		}
 
 		this.#exportingSession = true;
 		try {
@@ -170,7 +174,7 @@ export class CommandController {
 			const sessionFile = manager.getSessionFile();
 			if (!sessionFile) throw new Error("Cannot export in-memory session to HTML");
 			const requested = arg || `${APP_NAME}-session-${path.basename(sessionFile, ".jsonl")}.html`;
-			const outputPath = resolveToCwd(stripOuterDoubleQuotes(requested), manager.getCwd());
+			const outputPath = resolveToCwd(requested, manager.getCwd());
 			const current = () =>
 				this.ctx.session === session && this.ctx.sessionManager === manager && manager.getSessionId() === sessionId;
 			const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");

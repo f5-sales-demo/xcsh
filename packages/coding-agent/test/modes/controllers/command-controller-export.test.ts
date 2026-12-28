@@ -81,12 +81,23 @@ function expectTerminalValue(text: string, value: string): void {
 	expect(terminalValue(text)).toContain(terminalValue(value));
 }
 
+test.each(["--copy", "clipboard", "copy", "session.txt", '""'])(
+	"rejects a non-HTML export argument before opening a review: %s",
+	async argument => {
+		const h = await harness();
+		await h.controller.handleExportCommand(argument);
+		expect(h.ctx.showWarning).toHaveBeenCalledWith("Usage: /export [path.html]");
+		expect(h.text()).toBe("");
+		expect(h.open).not.toHaveBeenCalled();
+	},
+);
+
 test.each([false, true])(
 	"HTML export reviews its complete quoted destination before writing (confirm: %s)",
 	async confirm => {
 		const h = await harness();
 		const destination = join(h.root, "export with spaces.html");
-		const pending = h.controller.handleExportCommand(`/export "${destination}"`);
+		const pending = h.controller.handleExportCommand(`"${destination}"`);
 		await waitFor(() => h.text().includes("Review session export"));
 		expectTerminalValue(h.text(), destination);
 		expect(h.text()).toContain("Absent");
@@ -108,13 +119,13 @@ test.each([false, true])(
 test("identical export review accurately discloses no file writes", async () => {
 	const h = await harness();
 	const destination = join(h.root, "unchanged.html");
-	const initial = h.controller.handleExportCommand(`/export ${destination}`);
+	const initial = h.controller.handleExportCommand(destination);
 	await waitFor(() => h.text().includes("Review session export"));
 	h.input("\x1b[B");
 	h.input("\r");
 	await initial;
 	const before = await fs.stat(destination);
-	const repeated = h.controller.handleExportCommand(`/export ${destination}`);
+	const repeated = h.controller.handleExportCommand(destination);
 	await waitFor(() => terminalValue(h.text()).includes(terminalValue("unchanged; no write")));
 	expectTerminalValue(h.text(), "All export files already match; no files or directories will be written.");
 	expect(h.text()).not.toContain("Existing files are replaced.");
@@ -130,7 +141,7 @@ test("changed export destination requires renewed Cancel-first review", async ()
 	const h = await harness();
 	const destination = join(h.root, "existing.html");
 	await writeFile(destination, "Original export");
-	const pending = h.controller.handleExportCommand(`/export ${destination}`);
+	const pending = h.controller.handleExportCommand(destination);
 	await waitFor(() => h.text().includes("Review session export"));
 	await writeFile(destination, "Concurrent replacement");
 	h.input("\x1b[B");
@@ -147,8 +158,8 @@ test("duplicate export commands cannot start a second review or file write", asy
 	const h = await harness();
 	const first = join(h.root, "first.html");
 	const second = join(h.root, "second.html");
-	const pending = h.controller.handleExportCommand(`/export ${first}`);
-	await h.controller.handleExportCommand(`/export ${second}`);
+	const pending = h.controller.handleExportCommand(first);
+	await h.controller.handleExportCommand(second);
 	await waitFor(() => h.text().includes("Review session export"));
 	expectTerminalValue(h.text(), first);
 	expect(h.ctx.showWarning).toHaveBeenCalled();
@@ -186,7 +197,7 @@ test("partial media export retries only unresolved files after renewed review", 
 		}
 		await rename(source, target);
 	});
-	const pending = h.controller.handleExportCommand(`/export ${destination}`);
+	const pending = h.controller.handleExportCommand(destination);
 	await waitFor(() => h.text().includes("Review session export"));
 	expectTerminalValue(h.text(), "media-media/");
 	expect(h.text()).toContain(`${blob.hash.slice(-12)}.mp4`);
@@ -219,7 +230,7 @@ test("partial media export retries only unresolved files after renewed review", 
 test("session changes invalidate export before writing", async () => {
 	const h = await harness();
 	const destination = join(h.root, "stale.html");
-	const pending = h.controller.handleExportCommand(`/export ${destination}`);
+	const pending = h.controller.handleExportCommand(destination);
 	await waitFor(() => h.text().includes("Review session export"));
 	await h.manager.newSession();
 	h.input("\x1b[B");
@@ -240,7 +251,7 @@ test("failed temporary export write preserves the destination and removes its ow
 		await write(file, bytes, options);
 		throw new Error("Synthetic write failure after bytes reached disk");
 	});
-	const pending = h.controller.handleExportCommand(`/export ${destination}`);
+	const pending = h.controller.handleExportCommand(destination);
 	await waitFor(() => h.text().includes("Review session export"));
 	h.input("\x1b[B");
 	h.input("\r");

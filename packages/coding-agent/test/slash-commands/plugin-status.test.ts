@@ -28,14 +28,16 @@ function integration(id: string, state: IntegrationState = "ready", plugin = id)
 function runtime(handles: IntegrationHandle<unknown>[] = []) {
 	const showStatus = vi.fn();
 	const showError = vi.fn();
+	const showWarning = vi.fn();
 	const ctx = {
 		editor: { setText: vi.fn() },
 		sessionManager: { getCwd: () => "/tmp" },
 		session: { extensionRunner: { getAllRegisteredIntegrations: () => handles } },
 		showStatus,
 		showError,
+		showWarning,
 	} as unknown as InteractiveModeContext;
-	return { ctx, handleBackgroundCommand() {}, showStatus, showError };
+	return { ctx, handleBackgroundCommand() {}, showStatus, showError, showWarning };
 }
 
 describe("/plugins status", () => {
@@ -115,7 +117,7 @@ describe("/plugins status", () => {
 	it("refuses unknown plugin subcommands instead of silently showing summary", async () => {
 		const r = runtime();
 		await executeBuiltinSlashCommand("/plugins status-typo gcloud", r);
-		expect(r.showError.mock.calls[0]?.[0]).toContain("Unknown plugin subcommand: status-typo");
+		expect(r.showWarning.mock.calls[0]?.[0]).toContain("Usage: /plugins");
 		expect(r.showStatus).not.toHaveBeenCalled();
 	});
 });

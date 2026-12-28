@@ -216,7 +216,8 @@ export interface AutocompleteProvider {
 
 export interface SlashCommandAutocompleteOptions {
 	getUsage?: () => ReadonlyMap<string, number>;
-	isRetiredName?: (name: string) => boolean;
+	/** Submit an unmatched name literally unless the user selects a suggestion. */
+	submitUnmatchedSlashNames?: boolean;
 }
 
 // Combined provider that handles both slash commands and file paths.
@@ -262,8 +263,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		const lowerPrefix = prefix.toLowerCase();
 
 		const exactCommand = this.#findCommand(prefix);
-		const submitTyped =
-			this.slashOptions.isRetiredName?.(prefix) || (exactCommand && !this.#isAvailable(exactCommand));
+		const submitTyped = exactCommand && !this.#isAvailable(exactCommand);
 		const usage = this.slashOptions.getUsage?.();
 		const matches = this.#commands
 			.filter(
@@ -276,7 +276,9 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 					? "submit-typed"
 					: !exact && "requiresExplicitSelection" in command && command.requiresExplicitSelection
 						? "wait"
-						: undefined;
+						: prefix && !exactCommand && this.slashOptions.submitUnmatchedSlashNames
+							? "submit-typed"
+							: undefined;
 				return {
 					exact,
 					count: usage?.get(name) ?? 0,
