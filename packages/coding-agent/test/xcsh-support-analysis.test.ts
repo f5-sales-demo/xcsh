@@ -1145,6 +1145,68 @@ describe("Support case workflow", () => {
 		]);
 	});
 
+	it.each([
+		{ replies: ["Namespace: demo\nLB: web-b"], confirm: true },
+		{ replies: ["Namespace: demo", "LB: web-b"], confirm: false },
+		{ replies: ["Namespace: demo\n\nLB: web-b"], confirm: false },
+		{ replies: ["Namespace: outside\nLB: web-b"], confirm: false, structured: true },
+	])(
+		"uses adjacent resource fields when the planner omits them ($replies)",
+		async ({ replies, confirm, structured }) => {
+			const listenerPath = `${config}/http_loadbalancers/web-b`;
+			const { service, requests } = fixture(url => {
+				switch (url.pathname) {
+					case detailPath:
+						return Response.json({
+							...detailFixture,
+							spec: { ...detailSpec, namespace: structured ? detailSpec.namespace : [] },
+						});
+					case commentsPath:
+						return Response.json({
+							comments: replies.map((plain_text, index) => ({ comment_id: String(index), plain_text })),
+							all_comments_returned: true,
+						});
+					case namespacePath:
+						return Response.json({ metadata: { name: "demo" }, system_metadata: { tenant: tenantId } });
+					case listenerPath:
+						return Response.json({
+							metadata: { name: "web-b", namespace: "demo", tenant: tenantId },
+							spec: { domains: ["web.fixture.invalid"] },
+						});
+					case audit:
+						return Response.json({ total_hits: 0, logs: [] });
+					default:
+						throw new Error("Unexpected request");
+				}
+			});
+			const detail = await service.execute({ action: "get", caseId: "412" });
+			const thread = await readSupportThread(service, detail.case, signal());
+			const model: SupportModel = async phase => (phase === "plan" ? { clues: [] } : successfulReport);
+			const analysis = new SupportCaseAnalysis(service, detail, thread, model, () => now);
+			const first = await analysis.run(signal());
+			expect(requests.map(row => row.url.pathname)).toEqual([detailPath, commentsPath]);
+			if (!confirm) {
+				expect(first.status).toBe("complete");
+				expect(first.evidence.some(row => row.source === "configuration")).toBeFalse();
+				return;
+			}
+			expect(first.status).toBe("choice");
+			expect(first.choices).toEqual([{ kind: "listener", name: "web-b", namespace: "demo" }]);
+			const result = await analysis.run(signal(), undefined, "listener demo/web-b");
+			expect(result.status).toBe("complete");
+			expect(result.evidence).toContainEqual(
+				expect.objectContaining({ label: "listener demo/web-b", source: "configuration" }),
+			);
+			expect(requests.map(row => [row.method, row.url.pathname])).toEqual([
+				["GET", detailPath],
+				["GET", commentsPath],
+				["GET", namespacePath],
+				["GET", listenerPath],
+				["POST", audit],
+			]);
+		},
+	);
+
 	it("defers ambiguous inspection, uses only the verified namespace, and separates configuration and audit times", async () => {
 		const { service, requests } = fixture(url => {
 			switch (url.pathname) {

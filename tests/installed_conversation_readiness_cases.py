@@ -79,7 +79,9 @@ class ConversationReadinessTest(unittest.TestCase):
 
         terminal.wait.side_effect = wait
         with suppress(StopIteration):
-            check_support_panel(terminal, fixture, CASES["support-recent"].turns[0], 1)
+            check_support_panel(
+                terminal, fixture, CASES["support-recent"].turns[0], 1, cold_start=False
+            )
         terminal.capture.assert_called_once_with(
             "turn-1", required=("FixtureCase", "My Tickets")
         )
