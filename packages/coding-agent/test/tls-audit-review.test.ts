@@ -9,7 +9,7 @@ import * as natives from "@f5-sales-demo/pi-natives";
 import { Settings } from "../src/config/settings";
 import { createAgentSessionFixture } from "../src/sdk";
 import { prepareTlsAuditStatus, requestsTlsAuditReview } from "../src/services/tls-audit-review";
-import { preparedTlsAuditArguments } from "../src/services/tls-audit-target";
+import { clarifyTlsAuditTarget, preparedTlsAuditArguments } from "../src/services/tls-audit-target";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { auditSummaryText } from "../src/tools/tls-audit";
@@ -110,6 +110,49 @@ test("name-first configuration requests resolve only an unambiguous current HTTP
 	manager.appendContextChange("other-connection", "other-tenant", namespace);
 	expect(preparedTlsAuditArguments(request, manager.getBranch(), namespace)).toEqual({});
 	expect(preparedTlsAuditArguments(request, branch, "other-namespace")).toEqual({});
+});
+
+test("name-first configuration requests never reuse a different previously audited load balancer", () => {
+	const manager = SessionManager.inMemory();
+	const namespace = "demo-app";
+	manager.appendContextChange("example-corp", "example-corp", namespace);
+	manager.appendMessage({ role: "user", content: "Assess configured TLS and PQC.", timestamp: Date.now() });
+	manager.appendMessage({
+		role: "toolResult",
+		toolName: "tls_audit",
+		toolCallId: "configuration-inventory",
+		isError: false,
+		timestamp: Date.now(),
+		content: [],
+		details: { ...report, live: [] },
+	});
+	const question =
+		"For the edge load balancer, check configured TLS 1.3, hybrid PQC, HSTS, and HTTP redirect using configuration only.";
+	const target = { loadBalancer: "edge", namespace };
+	expect(preparedTlsAuditArguments(question, manager.getBranch(), namespace)).toEqual(target);
+	manager.appendMessage({ role: "user", content: question, timestamp: Date.now() });
+	manager.appendMessage({
+		role: "toolResult",
+		toolName: "tls_audit",
+		toolCallId: "configured-edge",
+		isError: false,
+		timestamp: Date.now(),
+		content: [],
+		details: namedReport,
+	});
+
+	const branch = manager.getBranch();
+	const missing = question.replace("the edge load balancer", "the missing load balancer");
+	expect(preparedTlsAuditArguments(missing, branch, namespace)).toEqual({});
+	expect(
+		clarifyTlsAuditTarget(missing, branch, { ...target, activeNamespace: namespace, mode: "configuration" }),
+	).toBe("Which XC load balancer should I audit?");
+	for (const followUp of [question, "Check the same load balancer."]) {
+		expect(preparedTlsAuditArguments(followUp, branch, namespace)).toEqual(target);
+		expect(
+			clarifyTlsAuditTarget(followUp, branch, { ...target, activeNamespace: namespace, mode: "configuration" }),
+		).toBeUndefined();
+	}
 });
 
 for (const capability of ["agent", "chat"] as const) {
