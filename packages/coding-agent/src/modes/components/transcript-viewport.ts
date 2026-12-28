@@ -71,7 +71,7 @@ type Layout = {
 	lines: string[];
 	rows: Map<number, MarkdownTranscriptRow>;
 	headers: Map<string, Header>;
-	resources: Map<number, InventoryResourceLink & { owner: Span }>;
+	resources: Map<number, (InventoryResourceLink & { owner: Span })[]>;
 	actions: Map<string, Control & { row: number }>;
 	spans: Span[];
 	targets: CopyTarget[];
@@ -232,12 +232,10 @@ export class TranscriptViewport extends DisposableContainer {
 					});
 				}
 				for (const link of inventory?.resourceLinks ?? []) {
-					rendered.resources.set(start + link.row, {
-						...link,
-						start: offset + link.start,
-						end: offset + link.end,
-						owner: span,
-					});
+					const row = start + link.row;
+					const links = rendered.resources.get(row) ?? [];
+					links.push({ ...link, start: offset + link.start, end: offset + link.end, owner: span });
+					rendered.resources.set(row, links);
 				}
 				for (const action of inventory?.rowActions ?? []) {
 					rendered.actions.set(`${action.id}:${action.row}`, {
@@ -684,11 +682,13 @@ export class TranscriptViewport extends DisposableContainer {
 		for (let row = 0; row < visible; row++) {
 			const line = lines[row]!;
 			const sourceRow = this.#sourceTop + row;
-			const resource = this.#projected.resources.get(sourceRow);
-			if (resource && this.options.openResource) {
-				const { owner, target, start, end } = resource;
+			const resources = this.#projected.resources
+				.get(sourceRow)
+				?.toSorted((left, right) => left.start - right.start);
+			for (const { column, owner, target, start, end } of resources ?? []) {
+				if (!this.options.openResource) break;
 				this.#addControl(row, {
-					id: `${LINK}resource:${owner.start}:${target.row}`,
+					id: `${LINK}resource:${owner.start}:${target.row}:${column ?? "name"}`,
 					start,
 					end: Math.min(end, this.#width),
 					component: owner.component,
