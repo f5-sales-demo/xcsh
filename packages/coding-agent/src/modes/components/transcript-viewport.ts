@@ -621,7 +621,9 @@ export class TranscriptViewport extends DisposableContainer {
 			// Selection and find highlights have precedence over link hover.
 			if (line && painted[point.row] === line) {
 				const hoveredLink = resource?.resource
-					? line.replace(inventoryNameLinkStyle(), inventoryNameLinkStyle(true))
+					? line.replaceAll(inventoryNameLinkStyle(), (style, offset) =>
+							visibleWidth(line.slice(0, offset)) === resource.start ? inventoryNameLinkStyle(true) : style,
+						)
 					: line.includes("\x1b]8;") && this.#hasTerminalConsoleLinks(this.#sourceTop + point.row)
 						? this.#paintConsoleLink(line, point.col)
 						: line;

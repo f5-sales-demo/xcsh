@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import { parseSgrMouse } from "@f5-sales-demo/pi-tui";
-import { InventoryCardComponent } from "../src/modes/components/inventory-card";
+import { InventoryCardComponent, inventoryNameLinkStyle } from "../src/modes/components/inventory-card";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme } from "../src/modes/theme/theme";
 import { consoleInventoryRoute, newConsoleInventoryQuery } from "../src/services/console-inventory";
@@ -307,6 +307,15 @@ it("opens both OpenAPI cells on the same painted row with the same verified owne
 	viewport.paint(viewport.project(viewport.render(120), 30), 0, 120, 30);
 	expect(card.resourceLinks).toHaveLength(2);
 	expect(card.resourceLinks[0]!.row).toBe(card.resourceLinks[1]!.row);
+	const versionLink = card.resourceLinks.find(link => link.column === "versionCount")!;
+	viewport.routeMouse(
+		parseSgrMouse(`\x1b[<35;${versionLink.start + 1};${versionLink.row + 1}M`)!,
+		versionLink.row,
+		versionLink.start,
+	);
+	const hovered = viewport.paint(viewport.project(viewport.render(120), 30), 0, 120, 30)[versionLink.row];
+	expect(hovered).toContain(inventoryNameLinkStyle() + fixtureFile);
+	expect(hovered).toContain(inventoryNameLinkStyle(true) + "2");
 	for (const { row, start } of card.resourceLinks) {
 		for (const suffix of ["M", "m"])
 			viewport.routeMouse(parseSgrMouse(`\x1b[<0;${start + 1};${row + 1}${suffix}`)!, row, start);

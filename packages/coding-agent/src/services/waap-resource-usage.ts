@@ -16,7 +16,7 @@ type Match = { label: string; path: string; item: Fields; detail?: string };
 type Target = { name: string; item: Fields };
 
 const ROUTES = "route-2f9f0bb3a8c6b7b3df6c";
-const API_DEFINITIONS = "route-355ce173f606d1956419";
+const DEFINITION_INVENTORY_ROUTE = "route-355ce173f606d1956419";
 
 function matchesFirewall(value: unknown, namespace: string, scope: Scope, target: Target) {
 	const ref = apiFields(value);
@@ -69,7 +69,7 @@ export async function readWaapUsage(
 		const outcomes = await Promise.allSettled(
 			coverage.namespaces.slice(offset, offset + 4).map(async namespace => {
 				const response = await (target.kind === "openapi"
-					? client.readConsoleInventory(API_DEFINITIONS, namespace, deadline, options)
+					? client.readConsoleInventory(DEFINITION_INVENTORY_ROUTE, namespace, deadline, options)
 					: client.readHttpLoadBalancerInventory(namespace, options, crypto.randomUUID(), deadline));
 				available();
 				const collection = scopedInventoryCollection(response, { ...scope, namespace }, deadline);
