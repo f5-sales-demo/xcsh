@@ -164,6 +164,10 @@ describe("createAgentSession context tracking", () => {
 			async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
 				const url = String(input);
 				requests.push({ url, redirect: init?.redirect });
+				if (url.endsWith("/f5xc-delegated-access-standard/activation-status"))
+					return Response.json({ state: "AS_SUBSCRIBED" });
+				if (new URL(url).pathname.endsWith("/managed_tenants_by_user"))
+					return Response.json({ access_config: [{ name: tenantId, link: { name: route } }] });
 				return Response.json({ items: url === endpoint ? [{ name: "managed-only", tenant: tenantId }] : [] });
 			},
 			{ preconnect() {} },

@@ -698,7 +698,13 @@ export class InteractiveMode implements InteractiveModeContext {
 				this.ui.requestRender();
 			};
 			const service = ContextService.instance;
+			let activeGeneration = service.getStatus().activationGeneration;
 			const onContextChange = () => {
+				const generation = service.getStatus().activationGeneration;
+				if (generation !== activeGeneration) {
+					activeGeneration = generation;
+					TenantSelectionController.for(this).refreshAvailability();
+				}
 				if (service.activeTarget) this.#startupGuidance?.retireContext();
 				namespaces.refresh();
 			};
@@ -911,7 +917,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			validateInteractiveStartupContext(service, undefined, () => this.session.isDisposing),
 		);
 		this.updateEditorTopBorder();
-		TenantSelectionController.for(this).refreshAvailability();
 		await this.session.refreshBaseSystemPrompt();
 		NamespaceController.for(this).refresh();
 		if (this.session.messages.some(message => message.role === "assistant")) this.finishStartupGuidance();

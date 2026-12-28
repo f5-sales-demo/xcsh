@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextService } from "../src/services/xcsh-context";
+import { DELEGATED_ACCESS_STANDARD_PATH, MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { SessionManager } from "../src/session/session-manager";
 
 const apiUrl = "https://operating.example.test";
@@ -14,6 +15,8 @@ let root: string;
 let project: string;
 let svc: ContextService;
 let tenantAtRoute: string;
+let discoveredRoute: string;
+let standard: string;
 let requests: string[];
 let fetchMock: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 
@@ -26,10 +29,16 @@ beforeEach(async () => {
 	await Settings.init({ cwd: project, agentDir: path.join(root, "agent"), inMemory: true });
 	svc = ContextService.init(path.join(root, "config"));
 	tenantAtRoute = scope.tenantId;
+	discoveredRoute = scope.routeName;
+	standard = "AS_SUBSCRIBED";
 	requests = [];
 	fetchMock = spyOn(globalThis, "fetch").mockImplementation((async input => {
 		const request = String(input);
 		requests.push(request);
+		const { pathname } = new URL(request);
+		if (pathname === DELEGATED_ACCESS_STANDARD_PATH) return Response.json({ state: standard });
+		if (pathname === MANAGED_TENANTS_PATH)
+			return Response.json({ access_config: [{ name: scope.tenantId, link: { name: discoveredRoute } }] });
 		return Response.json({ items: [{ name: "default", tenant: tenantAtRoute }] });
 	}) as typeof fetch);
 });
@@ -98,6 +107,7 @@ it("keeps journal ownership across key rotation, route rename, and namespace cha
 	await svc.saveTarget(global, { ...connection, apiToken: "rotated-key" }, fs.readFileSync(file, "utf8"));
 
 	const renamed = { ...scope, routeName: "renamed" };
+	discoveredRoute = renamed.routeName;
 	await svc.activate(
 		global,
 		{ scope: renamed, expectedBinding: owner, restore: { namespace: "new-namespace" } },
@@ -155,4 +165,20 @@ it("keeps journal ownership across key rotation, route rename, and namespace cha
 	});
 	expect(session.getHeader()?.contextBinding).toEqual(owner);
 	expect(session.getContextBinding()).toBeUndefined();
+});
+
+it("blocks a recalled managed session if Standard was revoked and leaves the operating scope intact", async () => {
+	const saved = await svc.createContext({ apiUrl, apiToken, defaultNamespace: "default" });
+	const target = { name: saved.name };
+	await svc.activate(target, { scope }, project);
+	const managed = svc.getStatus().activeContextBinding;
+	await svc.activate(target, { scope: { kind: "operating" } }, project);
+	const operating = svc.getStatus().activeContextBinding;
+	requests.length = 0;
+	standard = "AS_NONE";
+	await expect(svc.activate(target, { scope, expectedBinding: managed }, project)).rejects.toThrow(
+		"Standard is inactive",
+	);
+	expect(requests).toEqual([apiUrl + DELEGATED_ACCESS_STANDARD_PATH]);
+	expect(svc.getStatus().activeContextBinding).toEqual(operating);
 });

@@ -229,8 +229,9 @@ export class ContextCommandController {
 						);
 						const base = choices[index];
 						if (!base) continue;
-						if (base.context?.delegatedAccess) choices.push({ ...base, scope: record.scope });
-						else if (record.scope.kind === "operating") choices[index] = { ...base, earlierSession: true };
+						if (record.scope.kind === "managed" || base.context?.delegatedAccess)
+							choices.push({ ...base, scope: record.scope });
+						else choices[index] = { ...base, earlierSession: true };
 					}
 				}
 				const result = await this.#ctx.showHookCustom<
@@ -386,7 +387,7 @@ export class ContextCommandController {
 		if (index === undefined) return;
 		if (index === 0 || index === 1) {
 			const context = service.resolveTarget(target);
-			if (context.apiUrl !== origin || (managed && !context.delegatedAccess))
+			if (context.apiUrl !== origin)
 				throw new ContextError("The profile changed. Reopen /context and select it again.");
 			return this.#profileReport(index === 0 ? "show" : "validate", target, managed);
 		}
@@ -592,10 +593,7 @@ export class ContextCommandController {
 		);
 		if (applyAfterEdit) {
 			const edited = service.resolveTarget(target);
-			const retained =
-				edited.apiUrl === context.apiUrl && (activeScope?.kind !== "managed" || edited.delegatedAccess)
-					? activeScope
-					: undefined;
+			const retained = edited.apiUrl === context.apiUrl ? activeScope : undefined;
 			await this.#activate(target, false, true, retained, edited.apiUrl);
 		}
 	}

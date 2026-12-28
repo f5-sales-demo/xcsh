@@ -7,7 +7,7 @@ import {
 	VIRTUAL_SITE_REFERENCES_FORMAT,
 } from "../src/services/tenant-overview-paths";
 import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
-import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
+import { DELEGATED_ACCESS_STANDARD_PATH, MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
 
 const routes = {
@@ -86,7 +86,7 @@ export function namespaceFixture(cert: string, key: string) {
 		deniedConsoleDetail: false,
 		invalidConsoleClassification: false,
 		familyCatalog: false,
-		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged",
+		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged" | "empty-first-page",
 		inventory: "normal" as "normal" | "empty" | "builtins" | "partial" | "denied" | "malformed",
 		inventoryGate: undefined as Promise<void> | undefined,
 		overviewGate: undefined as { route: Route; wait: Promise<void> } | undefined,
@@ -235,7 +235,12 @@ export function namespaceFixture(cert: string, key: string) {
 			if (!Object.hasOwn(routes, routeName) || credential === "unknown") return unexpected();
 			const route = routeName as Route;
 			const { id } = routes[route];
+			if (path === DELEGATED_ACCESS_STANDARD_PATH && route === "operating" && request.method === "GET") {
+				return Response.json({ state: credential === "plain" ? "AS_NONE" : "AS_SUBSCRIBED" });
+			}
 			if (path === MANAGED_TENANTS_PATH && route === "operating" && request.method === "GET") {
+				if (options.discovery === "empty-first-page" && !search && !cursor)
+					return Response.json({ access_config: [], next_page: "second" });
 				if (credential === "plain" || options.discovery === "denied") return new Response(null, { status: 403 });
 				if (options.discovery === "offline") return new Response(null, { status: 503 });
 				if (options.discovery === "malformed") return Response.json({ access_config: "invalid" });

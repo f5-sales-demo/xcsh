@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "aecc52ffa9bc5f4bfe9ffabb92a04fe1476f3686",
-  "fingerprint": "21d2521182f64f8762efcf47f8c6bbe32f8b0f01e2968ab0cc7cef1a53d674cd",
+  "revision": "6560277035982cfaf62033c67a4086020d1af3ad",
+  "fingerprint": "3f3f389e1434a980957f6d858ca34c6275ea4018e5c4718b548c1824169ed597",
   "counts": {
     "total": 305,
     "components": 137,
@@ -4965,7 +4965,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "8d4440238a3360745c6e132e88d39ccbd4d10a6c1774bac0b730d9ee611f5703",
+      "sha256": "57df2ef73d4486d5a55dad31b90eda498c7f8f47a517a0c925b0dddd8dc311fa",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -4991,7 +4991,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "b94dd9381e0c7ba09bc18ae90cf91e6d39426ad9206c2275b35d1688e9beb3bd",
+      "sha256": "349de7bd81a45b617ec612c34b8c52a6165b5f51008dbb3d625681ac61b7ef1b",
       "exports": [
         "ContextProfileChoice",
         "cleanProfileText",
@@ -9658,7 +9658,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "aabd17964536d7a2d434b83bc5649a8354abb7cf2360efb07ba1c876353f7e55",
+      "sha256": "26b1cde292180589e9e692b020d366255408c825919c7c3c50620575d617c26b",
       "exports": [
         "ContextCommandController"
       ],
@@ -10059,7 +10059,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "bdc66c43834c3d6d88f017c80d60fd093583092b05e921343d693bc90b1c8892",
+      "sha256": "5d2d71268636e6cca1e44a71d180cbbb189c0d7139e11e834b3426feff756d85",
       "exports": [
         "TenantSelectionController",
         "activeTenantScope"
@@ -10498,7 +10498,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "9b887c78b4d81651c50484de5b319302806d160a3cc778681c3a6da4c4689f02",
+      "sha256": "49f863c405d094d3cb963d43e09f65d332f13df5bb03497f5123b88863462092",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -13726,6 +13726,7 @@
         "packages/coding-agent/test/model-selection-scope.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/modes/components/tree-selector-navigation.test.ts",
+        "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/print-mode-required-tool.test.ts",
         "packages/coding-agent/test/native-host-install.test.ts",

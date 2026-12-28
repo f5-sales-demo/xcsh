@@ -4,10 +4,10 @@ import { ContextError, type ProfileStore } from "./profile-store";
 import { savedContextOrigin } from "./saved-context-schema";
 import {
 	type DelegatedTenant,
-	findManagedTenantById,
 	hasDiscoverableManagedTenants,
 	isManagedTenantId,
 	validateDelegatedNamespaces,
+	verifyManagedTenantRoute,
 } from "./xcsh-delegated-access";
 import { isNamespaceName } from "./xcsh-namespace";
 
@@ -99,17 +99,13 @@ export async function verifyProfileSelection(
 	if (context.apiUrl !== selection.origin) throw new ContextError("Saved endpoint changed. Select the profile again.");
 	let delegatedTenant: DelegatedTenant | undefined;
 	if (selection.tenant.kind === "managed") {
-		if (context.delegatedAccess) {
-			delegatedTenant = await findManagedTenantById(
-				context.apiUrl,
-				context.apiToken,
-				selection.tenant.tenantId,
-				options.signal,
-			);
-		}
-		if (!delegatedTenant || (options.expectedRoute && delegatedTenant.routeName !== options.expectedRoute)) {
-			throw new ContextError("The managed tenant route changed or is unavailable. Select the tenant again.");
-		}
+		delegatedTenant = await verifyManagedTenantRoute(
+			context.apiUrl,
+			context.apiToken,
+			selection.tenant.tenantId,
+			options.expectedRoute,
+			options.signal,
+		);
 	}
 	const validation = delegatedTenant
 		? await validateDelegatedNamespaces(context.apiUrl, context.apiToken, delegatedTenant, {

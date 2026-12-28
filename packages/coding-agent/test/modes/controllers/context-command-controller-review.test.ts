@@ -19,6 +19,7 @@ import { captureContextExecution, runWithContextExecution } from "../../../src/s
 import { recentTenantSelections } from "../../../src/services/tenant-session";
 import { WHOAMI_PATH } from "../../../src/services/xcsh-api-paths";
 import { ContextService } from "../../../src/services/xcsh-context";
+import { DELEGATED_ACCESS_STANDARD_PATH } from "../../../src/services/xcsh-delegated-access";
 import type { AgentSession } from "../../../src/session/agent-session";
 import { SessionManager } from "../../../src/session/session-manager";
 import { executeBuiltinSlashCommand } from "../../../src/slash-commands/builtin-registry";
@@ -753,7 +754,7 @@ test("the first creator-filtered WAF request joins discovery started by connecti
 			origin: "https://waf.example.test",
 		});
 		const pending = wafApi()();
-		expect(requests).toEqual([WHOAMI_PATH]);
+		expect(requests).toEqual([DELEGATED_ACCESS_STANDARD_PATH, WHOAMI_PATH]);
 		discovery.resolve(Response.json(account));
 		const result = await pending;
 		expect(result.isError).toBeUndefined();
@@ -773,6 +774,7 @@ test("the first creator-filtered WAF request joins discovery started by connecti
 			},
 		]);
 		expect(requests).toEqual([
+			DELEGATED_ACCESS_STANDARD_PATH,
 			WHOAMI_PATH,
 			wafCollection,
 			`${wafCollection}?page_token=second+%26+final`,
@@ -932,12 +934,13 @@ test("context and tenant share the initial discovery page and cancel without a h
 	const h = harness([["\u001b"], ["\u001b"]]);
 	const sessionManager = SessionManager.create(getProjectDir(), join(directory, "sessions"));
 	Object.assign(h.ctx, { switchTenantContext, sessionManager });
-	const fetch = vi
-		.spyOn(globalThis, "fetch")
-		.mockImplementation((async input =>
-			String(input).includes("/managed_tenants_by_user")
-				? Response.json({ access_config: [{ name: "id-Alpha", link: { name: "alpha" } }], next_page: "second" })
-				: Response.json({ items: [] })) as typeof globalThis.fetch);
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async input =>
+		new URL(String(input)).pathname === DELEGATED_ACCESS_STANDARD_PATH
+			? Response.json({ state: "AS_SUBSCRIBED" })
+			: Response.json({
+					access_config: [{ name: "id-Alpha", link: { name: "alpha" } }],
+					next_page: "second",
+				})) as typeof globalThis.fetch);
 	const discoveryCalls = () =>
 		fetch.mock.calls.filter(([input]) => String(input).includes("/managed_tenants_by_user")).length;
 	try {
@@ -977,8 +980,10 @@ test.each(["operating", "managed"] as const)(
 		const h = harness([[]]);
 		const switchTenantContext = vi.fn(async () => {});
 		Object.assign(h.ctx, { switchTenantContext });
-		const fixtureFetch = async () =>
-			Response.json({ access_config: [{ name: "example-alpha-id", link: { name: "alpha" } }] });
+		const fixtureFetch = async (input: Parameters<typeof fetch>[0]) =>
+			new URL(String(input)).pathname === DELEGATED_ACCESS_STANDARD_PATH
+				? Response.json({ state: "AS_SUBSCRIBED" })
+				: Response.json({ access_config: [{ name: "example-alpha-id", link: { name: "alpha" } }] });
 		const fetch = vi
 			.spyOn(globalThis, "fetch")
 			.mockImplementation(Object.assign(fixtureFetch, { preconnect: () => {} }));
@@ -995,15 +1000,14 @@ test.each(["operating", "managed"] as const)(
 				expectedOrigin: profile.apiUrl,
 				showOverview: true,
 			});
-			if (kind === "operating") expect(service.reviewTarget(target).raw).toBe(original);
-			else expect(service.resolveTarget(target).delegatedAccess).toBe(true);
+			expect(service.reviewTarget(target).raw).toBe(original);
 		} finally {
 			fetch.mockRestore();
 		}
 	},
 );
 
-test("discovery failure offers retry and explicit operating selection while empty discovery applies operating", async () => {
+test("discovery failure and confirmed empty inventory leave the operating tenant usable", async () => {
 	const service = ContextService.instance;
 	const profile = await service.createContext({
 		apiUrl: "https://operator.example.test",
@@ -1012,36 +1016,30 @@ test("discovery failure offers retry and explicit operating selection while empt
 		defaultNamespace: "default",
 	});
 	const switchTenantContext = vi.fn(async () => {});
-	const h = harness([[]]);
+	const h = harness([]);
 	Object.assign(h.ctx, { switchTenantContext });
-	const fetch = vi
-		.spyOn(globalThis, "fetch")
-		.mockResolvedValueOnce(new Response(null, { status: 503 }))
-		.mockResolvedValueOnce(Response.json({ access_config: [{ name: "example-alpha-id", link: { name: "alpha" } }] }))
-		.mockResolvedValueOnce(Response.json({ access_config: [] }));
+	let denied = true;
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async input => {
+		if (new URL(String(input)).pathname === DELEGATED_ACCESS_STANDARD_PATH)
+			return Response.json({ state: "AS_SUBSCRIBED" });
+		return denied ? new Response(null, { status: 403 }) : Response.json({ access_config: [] });
+	}) as typeof globalThis.fetch);
 	try {
 		const controller = TenantSelectionController.for(h.ctx);
 		const target = { name: profile.name };
-		const apply = controller.applyProfile(service, target);
-		await waitFor(() => h.text().includes("Retry discovery"));
-		expect(h.text()).toContain("Operating tenant");
-		expect(switchTenantContext).not.toHaveBeenCalled();
-		h.input("\t");
-		h.input("\r");
-		await waitFor(() => h.text().includes("alpha"));
-		h.input("\x1b[Z");
-		h.input("\x1b[B");
-		h.input("\r");
-		expect(await apply).toBe(true);
-		expect(switchTenantContext).toHaveBeenCalledWith({
+		expect(await controller.applyProfile(service, target)).toBe(true);
+		expect(h.screens).toHaveLength(0);
+		expect(switchTenantContext).toHaveBeenLastCalledWith({
 			target,
 			expectedOrigin: profile.apiUrl,
 			showOverview: true,
-			scope: { kind: "managed", routeName: "alpha", tenantId: "example-alpha-id" },
+			scope: { kind: "operating" },
+			statusMessage: expect.stringContaining("discovery was denied"),
 		});
 
+		denied = false;
 		expect(await controller.applyProfile(service, target)).toBe(true);
-		expect(h.screens).toHaveLength(1);
+		expect(h.screens).toHaveLength(0);
 		expect(switchTenantContext).toHaveBeenLastCalledWith({
 			target,
 			expectedOrigin: profile.apiUrl,
@@ -1071,6 +1069,7 @@ test("tenant routes require a unique live match and Tab pins the immutable ID", 
 	let ambiguous = false;
 	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async input => {
 		const url = new URL(String(input));
+		if (url.pathname === DELEGATED_ACCESS_STANDARD_PATH) return Response.json({ state: "AS_SUBSCRIBED" });
 		if (url.pathname.endsWith("/managed_tenants_by_user")) {
 			const second = url.searchParams.has("page_start");
 			return Response.json({
@@ -1133,6 +1132,7 @@ test("tenant completion started before a scope handoff cannot populate the repla
 	const searchStarted = Promise.withResolvers<void>();
 	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async input => {
 		const url = new URL(String(input));
+		if (url.pathname === DELEGATED_ACCESS_STANDARD_PATH) return Response.json({ state: "AS_SUBSCRIBED" });
 		if (url.searchParams.get("search_keyword") === "al") {
 			searchStarted.resolve();
 			return pendingSearch.promise;
@@ -1164,12 +1164,11 @@ test("tenant completion started before a scope handoff cannot populate the repla
 	}
 });
 
-test("successful discovery after startup recovery exposes /tenant in the existing viewport", async () => {
+test("typing /tenant rechecks a failed startup probe and exposes command discovery after recovery", async () => {
 	const service = ContextService.instance;
 	const profile = await service.createContext({
 		apiUrl: "https://operator.example.test",
 		apiToken: "synthetic-delegation-key",
-		delegatedAccess: true,
 		defaultNamespace: "default",
 	});
 	await service.activate(profile.name);
@@ -1180,21 +1179,92 @@ test("successful discovery after startup recovery exposes /tenant in the existin
 	const fetch = vi
 		.spyOn(globalThis, "fetch")
 		.mockResolvedValueOnce(new Response(null, { status: 503 }))
-		.mockResolvedValueOnce(new Response(null, { status: 503 }))
+		.mockResolvedValueOnce(Response.json({ state: "AS_SUBSCRIBED" }))
 		.mockResolvedValueOnce(Response.json({ access_config: [{ name: "example-Alpha-ID", link: { name: "alpha" } }] }));
 	try {
 		controller.refreshAvailability();
-		const selecting = controller.handle("");
-		await waitFor(() => h.text().includes("Retry discovery"));
 		expect(controller.available).toBe(false);
-		h.input("\t");
-		h.input("\r");
+		const selecting = controller.handle("");
 		await waitFor(() => controller.available && h.text().includes("alpha"));
 		h.input("\x1b");
 		await selecting;
 		expect(h.ctx.switchTenantContext).not.toHaveBeenCalled();
 		expect(controller.available).toBe(true);
 	} finally {
+		controller.dispose();
+		fetch.mockRestore();
+		await sessionManager.close();
+	}
+});
+
+test("Support-only profile ignores a stale saved flag and rejects typed and completed tenant commands", async () => {
+	const service = ContextService.instance;
+	const profile = await service.createContext({
+		apiUrl: "https://operator.example.test",
+		apiToken: "synthetic-support-key",
+		defaultNamespace: "default",
+		delegatedAccess: true,
+	});
+	await service.activate(profile.name);
+	const h = harness([]);
+	const sessionManager = SessionManager.create(getProjectDir(), join(directory, "sessions"));
+	Object.assign(h.ctx, { switchTenantContext: vi.fn(async () => {}), sessionManager });
+	const controller = TenantSelectionController.for(h.ctx);
+	const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ state: "AS_NONE" }));
+	try {
+		await controller.handle("");
+		expect(controller.available).toBe(false);
+		expect(await controller.complete("")).toBeNull();
+		expect(h.screens).toHaveLength(0);
+		expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("Standard is inactive"));
+		expect(fetch.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+			DELEGATED_ACCESS_STANDARD_PATH,
+		]);
+	} finally {
+		controller.dispose();
+		fetch.mockRestore();
+		await sessionManager.close();
+	}
+});
+
+test("an obsolete credential result cannot enable tenant switching after profile rotation", async () => {
+	const service = ContextService.instance;
+	const profile = await service.createContext({
+		apiUrl: "https://operator.example.test",
+		apiToken: "old-key",
+		defaultNamespace: "default",
+	});
+	const target = { name: profile.name };
+	await service.activate(target);
+	const h = harness([]);
+	const sessionManager = SessionManager.create(getProjectDir(), join(directory, "sessions"));
+	Object.assign(h.ctx, { switchTenantContext: vi.fn(async () => {}), sessionManager });
+	const controller = TenantSelectionController.for(h.ctx);
+	const started = Promise.withResolvers<void>();
+	const delayed = Promise.withResolvers<Response>();
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+		if (new Headers(init?.headers).get("Authorization") === "APIToken new-key")
+			return Response.json({ state: "AS_NONE" });
+		if (new URL(String(input)).pathname === DELEGATED_ACCESS_STANDARD_PATH)
+			return Response.json({ state: "AS_SUBSCRIBED" });
+		started.resolve();
+		return delayed.promise;
+	}) as typeof globalThis.fetch);
+	try {
+		const selecting = controller.handle("");
+		await started.promise;
+		const { raw } = service.reviewTarget(target);
+		await service.saveTarget(target, { ...profile, apiToken: "new-key" }, raw);
+		await service.activate(target);
+		controller.refreshAvailability();
+		delayed.resolve(Response.json({ access_config: [{ name: "alpha-1", link: { name: "alpha" } }] }));
+		await selecting;
+		expect(controller.available).toBe(false);
+		expect(h.screens).toHaveLength(0);
+		expect(h.ctx.switchTenantContext).not.toHaveBeenCalled();
+		expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("active profile changed"));
+	} finally {
+		delayed.resolve(new Response(null, { status: 500 }));
 		controller.dispose();
 		fetch.mockRestore();
 		await sessionManager.close();
