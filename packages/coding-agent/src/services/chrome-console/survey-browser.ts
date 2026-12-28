@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
+import type { ConsoleProxy } from "./proxy";
 import { consolePageLink, HOME } from "./routes";
 import {
 	retryAfterMs,
@@ -9,16 +10,19 @@ import {
 	type SurveyJob,
 	type SurveyResult,
 } from "./survey-queue";
+import { collectConsoleResponseReferences } from "./survey-response";
 
 type Subject = SurveyFixture & { kind?: string };
 type Control = {
-	index: number;
 	role: string;
 	label: string;
 	hierarchy: string[];
 	href?: string;
 	selector?: string;
-	action?: "select" | "expand" | "page";
+	action?: "select" | "expand" | "hover" | "page";
+	panel?: string;
+	open: boolean;
+	panelVisible: boolean;
 	selected: boolean;
 };
 type Structure = {
@@ -33,27 +37,54 @@ type Structure = {
 	filterRestored: boolean;
 	homeWorkspaceSection?: string[];
 	tableState: number;
+	loading: boolean;
 };
 type RequestStatus = { method: string; resource: string; status?: number; retryAfter?: string; refusedPath?: string };
 type Target = {
 	page: Page;
-	origin: string;
+	proxy: ConsoleProxy;
 	prefix: string;
 	path: string;
 	template: string;
 	catalog: SurveyCatalog;
-	expected: string[];
+	mode: "direct" | "managed_support";
 	subject?: Subject;
 	signal: AbortSignal;
 	discover?: boolean;
+	progress?: SurveyProgress;
+	onProgress?: (progress: SurveyProgress, discovered: SurveyJob[]) => Promise<void>;
+	// A shorter budget can be supplied by the Chrome fixtures.
+	timeout?: { navigation: number; action: number };
 };
 
 const noAction =
-	/^(?:add|create|edit|new|delete|remove|clone|duplicate|import|apply|submit|save|reset|log out|sign out)\b/i;
+	/^(?:add|create|edit|new|delete|remove|clone|duplicate|import|apply|submit|save|reset|log out|sign out|update|deploy|enable|disable|rotate|revoke|approve|publish)\b/i;
 const controlSelector =
-	"a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],summary,[aria-expanded],[rel~=next]";
+	"a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
 const controlLimit = 40;
 const pageLimit = 12;
+type Point = { x: number; y: number };
+type ObservedControl = Omit<Control, "href" | "action" | "open" | "panelVisible" | "panel"> & { destination?: string };
+type Branch = { control: Control; key: string }[];
+export type SurveyProgress = {
+	pending: Branch[];
+	done: string[];
+	controls: ObservedControl[];
+	responseGaps?: string[];
+};
+type Readiness = {
+	action: string;
+	signal: string;
+	elapsedMs: number;
+	settled: boolean;
+	pendingRequests: string[];
+};
+type ResponseEvidence = {
+	action: string;
+	category: string;
+	outcome: "inspected" | "truncated" | "stream-failed" | "parse-failed";
+	references?: Awaited<ReturnType<typeof collectConsoleResponseReferences>>["references"];
+};
 
 // These globals exist only inside Chrome's isolated execution world.
 interface BrowserParent {
@@ -74,10 +105,17 @@ interface BrowserElement extends BrowserParent {
 	getClientRects(): { length: number };
 	matches(selector: string): boolean;
 	closest(selector: string): BrowserElement | null;
-	click(): void;
+	scrollIntoView(options: { block: string; inline: string }): void;
+	getBoundingClientRect(): { left: number; top: number; width: number; height: number };
+	contains(element: BrowserElement | null): boolean;
 }
 
-declare const document: BrowserParent & { title: string };
+declare const document: BrowserParent & {
+	title: string;
+	getElementById(id: string): BrowserElement | null;
+	elementFromPoint(x: number, y: number): BrowserElement | null;
+};
+declare const location: { origin: string };
 declare function getComputedStyle(element: BrowserElement): { visibility: string };
 
 function inspectDocument(
@@ -85,7 +123,7 @@ function inspectDocument(
 	subject?: Subject,
 	workspaceLabels?: string[],
 	click?: Control,
-): Structure | boolean {
+): Structure | false | Point {
 	const label = (element: BrowserElement) =>
 		(element.getAttribute("aria-label") || element.textContent || "").trim().replace(/\s+/g, " ").slice(0, 180);
 	const visible = (element: BrowserElement) =>
@@ -99,77 +137,97 @@ function inspectDocument(
 		}
 		return undefined;
 	};
-	const controls = Array.from(document.querySelectorAll(selector)).flatMap((element, index): Control[] => {
+	const candidates = Array.from(document.querySelectorAll(selector)).flatMap(element => {
 		if (!visible(element) || element.matches(':disabled,[aria-disabled="true"],[type="submit"]')) return [];
+		if (element.closest('[hidden],[inert],[aria-hidden="true"]')) return [];
 		const text = label(element);
 		if (!text) return [];
 		const role = element.getAttribute("role") || element.tagName.toLowerCase();
 		const nav = element.closest('nav,aside,[role="navigation"],[role="menu"],[role="tree"]');
+		const panel = element.getAttribute("aria-controls") || undefined;
+		const linkedPanel = panel ? document.getElementById(panel) : undefined;
+		const details = element.tagName === "SUMMARY" ? element.closest("details") : undefined;
+		const open = element.getAttribute("aria-expanded") === "true" || Boolean(details?.matches("[open]"));
 		const next = /^(?:next|next page|go to next page)$/i.test(text);
+		const popup = element.getAttribute("aria-haspopup");
+		const panelVisible = Boolean((linkedPanel && visible(linkedPanel)) || details?.matches("[open]"));
 		let action: Control["action"];
 		if (next && (element.matches("[rel~=next]") || /paginat/i.test(nav?.getAttribute("aria-label") || ""))) {
 			action = "page";
 		} else if (role === "tab" && element.getAttribute("aria-selected") === "false") {
 			action = "select";
-		} else if (nav && element.getAttribute("aria-expanded") === "false") {
+		} else if (nav && !open && !panelVisible && !panel && (popup === "menu" || popup === "true")) {
+			action = "hover";
+		} else if (
+			(nav || (panel && linkedPanel) || details) &&
+			!open &&
+			!panelVisible &&
+			(element.getAttribute("aria-expanded") === "false" || details)
+		) {
 			action = "expand";
 		}
-		const href = element.tagName === "A" ? element.href : undefined;
+		const linked = element.tagName === "A" ? element.href : undefined;
+		const href = linked?.startsWith(`${location.origin}/`) ? linked.slice(location.origin.length) : linked;
 		const hierarchy: string[] = [];
 		for (let parent = element.parentElement; parent && hierarchy.length < 6; parent = parent.parentElement) {
-			const name = parent.getAttribute("aria-label");
+			const labelledBy = parent.getAttribute("aria-labelledby");
+			const namedBy = labelledBy ? document.getElementById(labelledBy) : undefined;
+			const name = parent.getAttribute("aria-label") || (namedBy ? label(namedBy) : "");
 			if (name) hierarchy.unshift(name.trim().slice(0, 180));
 		}
-		return [
-			{
-				index,
-				role,
-				label: text,
-				hierarchy,
-				href,
-				selector: stableSelector(element),
-				action,
-				selected: element.matches('[aria-selected="true"],[aria-expanded="true"],[aria-current="page"]'),
-			},
-		];
+		const control: Control = {
+			role,
+			label: text,
+			hierarchy,
+			href,
+			selector: stableSelector(element),
+			action,
+			panel,
+			open,
+			panelVisible,
+			selected: element.matches('[aria-selected="true"],[aria-expanded="true"],[aria-current="page"]'),
+		};
+		return [{ element, control }];
 	});
 	if (click) {
-		const current = controls.find(control => control.index === click.index);
-		const element = document.querySelectorAll(selector)[click.index];
-		if (
-			!element ||
-			current?.label !== click.label ||
-			current.role !== click.role ||
-			current.action !== click.action ||
-			current.href !== click.href
-		)
-			return false;
-		element.click();
-		return true;
+		const matching = candidates.filter(
+			({ control }) =>
+				control.role === click.role &&
+				control.label === click.label &&
+				control.selector === click.selector &&
+				control.panel === click.panel &&
+				control.href === click.href &&
+				control.action === click.action &&
+				JSON.stringify(control.hierarchy) === JSON.stringify(click.hierarchy),
+		);
+		if (matching.length !== 1) return false;
+		const { element } = matching[0]!;
+		element.scrollIntoView({ block: "nearest", inline: "nearest" });
+		const rect = element.getBoundingClientRect();
+		const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+		return element.contains(document.elementFromPoint(point.x, point.y)) ? point : false;
 	}
-	const main = document.querySelector("main,[role=main]") ?? document;
+	const controls = candidates.map(({ control }) => control);
+	const mainElement = document.querySelector("main,[role=main]");
+	const main = mainElement ?? document;
 	const fields = Array.from(main.querySelectorAll("input,textarea,select,[role=combobox]"))
 		.filter(visible)
 		.slice(0, 120);
-	const subjectScope = document.querySelector('[role="dialog"],dialog[open]') ?? main;
+	const dialog = Array.from(document.querySelectorAll('[role="dialog"],dialog[open]')).filter(visible).at(-1);
+	const subjectScope = dialog ?? main;
 	const subjectFields = Array.from(subjectScope.querySelectorAll("input,dd,[data-field-value]")).filter(visible);
-	const subjectValue = (key: RegExp, value: string | undefined) =>
-		Boolean(
-			value &&
-				subjectFields.some(element => {
-					const field = element.labels?.[0] ?? element.previousElementSibling;
-					return (
-						field &&
-						key.test(label(field)) &&
-						(element.tagName === "INPUT" ? element.value?.trim() : label(element)) === value
-					);
-				}),
-		);
+	const fieldValues = (key: RegExp) =>
+		subjectFields.flatMap(element => {
+			const field = element.labels?.[0] ?? element.previousElementSibling;
+			if (!field || !key.test(label(field))) return [];
+			const value = element.tagName === "INPUT" ? element.value?.trim() : label(element);
+			return value ? [value] : [];
+		});
+	const namespaceValues = fieldValues(/^(?:object )?namespace$/i);
+	const nameValues = fieldValues(/^(?:object )?name$/i);
+	const kindValues = fieldValues(/^(?:object )?(?:kind|type)$/i);
 	// The object editor portal renders the visible dialog outside its host element.
-	const drawer =
-		subject &&
-		document.querySelector("vs-stellar-object-editor-overlay") &&
-		document.querySelector('[role="dialog"],dialog[open]');
+	const drawer = subject && document.querySelector("vs-stellar-object-editor-overlay") && dialog;
 	let readOnlyDrawerSubject = false;
 	if (subject && drawer && visible(drawer)) {
 		const want = new Set([subject.name, "View", "Form", "JSON"]);
@@ -178,15 +236,25 @@ function inspectDocument(
 			const value = element.matches("input[readonly],input:disabled")
 				? element.value?.trim()
 				: element.textContent?.trim();
-			if (value && want.has(value) && visible(element)) exact.add(value);
+			if (!value || !want.has(value) || !visible(element)) continue;
+			if (
+				value !== subject.name ||
+				element.matches("input[readonly],input:disabled,[data-field-value],h1,h2,h3,[role=heading]")
+			)
+				exact.add(value);
 		}
 		// The exact documented GET binds the namespace and resource kind when
 		// the visible dialog renders only the name.
-		readOnlyDrawerSubject = exact.has("View") && exact.has("Form") && exact.has("JSON") && exact.has(subject.name);
+		readOnlyDrawerSubject =
+			exact.has("View") &&
+			exact.has("Form") &&
+			exact.has("JSON") &&
+			exact.has(subject.name) &&
+			(!namespaceValues.length || namespaceValues.every(value => value === subject.namespace));
 	}
 
 	let tableState = 0;
-	for (const row of Array.from(main.querySelectorAll("tbody tr,[role=row]")).slice(0, 100)) {
+	for (const row of Array.from(main.querySelectorAll("tbody tr,[role=row]")).filter(visible).slice(0, 100)) {
 		for (const char of label(row)) tableState = (Math.imul(31, tableState) + char.charCodeAt(0)) | 0;
 	}
 	let homeWorkspaceSection: string[] | undefined;
@@ -217,12 +285,15 @@ function inspectDocument(
 				selector: stableSelector(element),
 			}))
 			.filter(field => field.label),
-		controls: controls.slice(0, 800),
+		controls,
 		subjectVerified: Boolean(
 			subject &&
-				subjectValue(/^(?:object )?name$/i, subject.name) &&
-				subjectValue(/^(?:object )?namespace$/i, subject.namespace) &&
-				subjectValue(/^(?:object )?(?:kind|type)$/i, subject.kind),
+				nameValues.length &&
+				nameValues.every(value => value === subject.name) &&
+				namespaceValues.length &&
+				namespaceValues.every(value => value === subject.namespace) &&
+				kindValues.length &&
+				kindValues.every(value => value === subject.kind),
 		),
 		readOnlyDrawerSubject,
 		filterRestored: labels('[role="status"],[data-testid*="chip"],.mat-chip,.filter-chip', main).some(text =>
@@ -230,6 +301,11 @@ function inspectDocument(
 		),
 		homeWorkspaceSection,
 		tableState,
+		loading:
+			mainElement?.getAttribute("aria-busy") === "true" ||
+			Array.from(main.querySelectorAll('[aria-busy="true"],[role="progressbar"]:not([aria-valuenow])')).some(
+				visible,
+			),
 	};
 }
 
@@ -269,40 +345,49 @@ async function subjectReads(target: Target): Promise<Set<string>> {
 	);
 }
 
-function hasMarker(structure: Structure, target: Target, exactObjectRead: boolean): boolean {
-	if (target.subject) return structure.subjectVerified || (exactObjectRead && structure.readOnlyDrawerSubject);
-	if (target.template === HOME && structure.homeWorkspaceSection?.length) return true;
-	const tail = target.template.split(/[;(]/, 1)[0]!.split("/").filter(Boolean).at(-1);
-	const expected = [...target.expected, tail ?? ""].map(comparable).filter(value => value.length > 2);
-	const markers = [...structure.headings, ...structure.breadcrumbs].map(comparable);
+function hasMarker(structure: Structure, template: string, target: Target, exactObjectRead: boolean): boolean {
+	if (structure.loading) return false;
+	if (template === target.template && target.subject) {
+		if (target.path.includes("(overlay:object-editor;mode=view;"))
+			return exactObjectRead && (structure.subjectVerified || structure.readOnlyDrawerSubject);
+		return structure.subjectVerified;
+	}
+	if (template === HOME) return Boolean(structure.homeWorkspaceSection?.length);
+	const tail = template.split(/[;(]/, 1)[0]!.split("/").filter(Boolean).at(-1);
+	const expected = [...target.catalog.labels(template, target.mode), tail ?? ""]
+		.map(comparable)
+		.filter(value => value.length > 2);
+	const markers = [...structure.headings, ...structure.breadcrumbs.slice(-1)].map(comparable);
 	const pageReady = expected.some(value => markers.some(marker => marker === value || marker.startsWith(`${value} `)));
 	if (!pageReady) return false;
-	const duration = /;dateTime=(3600|604800)(?:;|$)/.exec(target.template)?.[1];
+	const duration = /;dateTime=(3600|604800)(?:;|$)/.exec(template)?.[1];
 	if (duration) {
 		const range = duration === "3600" ? /^(?:last )?1 hour$/i : /^(?:last )?7 days$/i;
 		if (!structure.controls.some(control => range.test(control.label))) return false;
 	}
 	if (
-		target.template.includes(";events=securityEvents") &&
+		template.includes(";events=securityEvents") &&
 		!structure.controls.some(control => control.selected && comparable(control.label) === "security events")
 	)
 		return false;
-	return !target.template.includes(";logsFilter=") || structure.filterRestored;
+	return !template.includes(";logsFilter=") || structure.filterRestored;
 }
 
 function routePath(href: string, target: Target): string | undefined {
-	const url = consolePageLink(href, target.origin, target.prefix, true);
+	const origin = target.proxy.origin;
+	const absolute = href.startsWith("/") && !href.startsWith("//") ? origin + href : href;
+	const url = consolePageLink(absolute, origin, target.prefix, true);
 	return url?.pathname.slice(target.prefix.length);
 }
 
-async function inspect(cdp: CDPSession, target: Target, click?: Control): Promise<Structure | boolean> {
+async function inspect(cdp: CDPSession, target: Target, click?: Control): Promise<Structure | false | Point> {
 	target.signal.throwIfAborted();
 	const { frameTree } = await cdp.send("Page.getFrameTree");
 	const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
 		frameId: frameTree.frame.id,
 		worldName: "xcsh-console-survey",
 	});
-	const workspaceLabels = target.template === HOME ? target.catalog.workspaceLabels() : [];
+	const workspaceLabels = target.catalog.workspaceLabels();
 	const args = [controlSelector, target.subject ?? null, workspaceLabels, click ?? null]
 		.map(item => JSON.stringify(item))
 		.join(",");
@@ -312,34 +397,99 @@ async function inspect(cdp: CDPSession, target: Target, click?: Control): Promis
 		expression: `(${inspectDocument.toString()})(${args})`,
 	});
 	if (exceptionDetails || result.value === undefined) throw new Error("Chrome could not inspect the survey page.");
-	return result.value as Structure | boolean;
+	return result.value as Structure | false | Point;
+}
+
+function controlKey(control: Control): string {
+	return JSON.stringify([
+		control.role,
+		control.label,
+		control.hierarchy,
+		control.selector,
+		control.panel,
+		control.href,
+	]);
+}
+
+function sameControl(left: Control, right: Control): boolean {
+	return controlKey(left) === controlKey(right);
+}
+
+function notFound(current: Structure): boolean {
+	return current.headings.some(heading => /^(?:404[ :–-]+)?page not found[.!]?$/i.test(heading));
+}
+
+function actionSignal(choice: Control, before: Structure, after: Structure): boolean {
+	const control = after.controls.find(control => sameControl(control, choice));
+	if (choice.action === "page") return after.tableState !== before.tableState;
+	if (choice.action === "select") return Boolean(control?.selected && (!choice.panel || control.panelVisible));
+	// A flyout's expanded attribute can flip before a portal renders its contents.
+	const newChildren = after.controls.some(candidate => {
+		const inGroup = choice.hierarchy.every((label, index) => candidate.hierarchy[index] === label);
+		const inMenu = candidate.role === "menuitem" || candidate.hierarchy.includes(choice.label);
+		return (inGroup || inMenu) && !before.controls.some(prior => sameControl(prior, candidate));
+	});
+	return Boolean(control?.panelVisible || newChildren);
+}
+
+function isHeartbeat(path: string, prefix: string): boolean {
+	return /^\/api\/web\/namespaces\/system\/(?:heartbeat|keepalive)\/?$/.test(path.slice(prefix.length));
 }
 
 export async function visitSurveyPage(target: Target) {
-	const { page, origin, prefix, path, template, catalog, signal } = target;
+	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
-	let exactObjectRead = false;
 	const cdp = await page.createCDPSession();
 	const requests: RequestStatus[] = [];
+	const responses: ResponseEvidence[] = [];
+	const readiness: Readiness[] = [];
 	const discovered = new Map<string, SurveyJob>();
-	const controls = new Map<string, Omit<Control, "index" | "href" | "action"> & { destination?: string }>();
+	const progress = structuredClone(target.progress ?? { pending: [], done: [], controls: [] });
+	const observationKey = (control: ObservedControl) => JSON.stringify({ ...control, selected: undefined });
+	const controls = new Map(progress.controls.map(control => [observationKey(control), control]));
 	const structure: Omit<Structure, "controls" | "tableState">[] = [];
+	const pending = new Set<HTTPRequest>();
+	const captures = new Set<Promise<void>>();
+	let activity = performance.now();
+	let exactObjectRead = false;
 	let requestsTruncated = false;
+	let collecting = true;
+	let action = "navigation";
+	const responseGaps = new Set(progress.responseGaps);
+	let currentResponseGap = false;
+	let responseEvidenceKey = "navigation";
+
 	const privatePath = (request: HTTPRequest) => {
 		if (!URL.canParse(request.url())) return undefined;
 		const url = new URL(request.url());
-		return url.origin === origin ? url.pathname : undefined;
+		return url.origin === proxy.origin ? url.pathname : undefined;
 	};
 	const record = (entry: RequestStatus) => {
 		if (requests.length < 2000) requests.push(entry);
 		else requestsTruncated = true;
 	};
+	const track = (request: HTTPRequest) => {
+		const path = privatePath(request);
+		if (
+			!path ||
+			isHeartbeat(path, prefix) ||
+			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
+		)
+			return;
+		pending.add(request);
+		activity = performance.now();
+	};
+	const completed = (request: HTTPRequest) => {
+		if (pending.delete(request)) activity = performance.now();
+		if (
+			request.method() === "GET" &&
+			request.response()?.status() === 200 &&
+			objectReads.has(privatePath(request) ?? "")
+		)
+			exactObjectRead = true;
+	};
 	const response = (reply: HTTPResponse) => {
 		const request = reply.request();
-		if (request.method() === "GET" && reply.status() === 200) {
-			const requested = privatePath(request);
-			if (requested && objectReads.has(requested)) exactObjectRead = true;
-		}
 		record({
 			method: request.method(),
 			resource: request.resourceType(),
@@ -347,156 +497,378 @@ export async function visitSurveyPage(target: Target) {
 			...(reply.status() === 405 ? { refusedPath: privatePath(request) } : {}),
 			...(reply.status() === 429 ? { retryAfter: reply.headers()["retry-after"] } : {}),
 		});
+		if (reply.status() >= 400 && pending.delete(request)) activity = performance.now();
 	};
 	const failed = (request: HTTPRequest) => {
+		if (pending.delete(request)) activity = performance.now();
 		record({ method: request.method(), resource: request.resourceType() });
 	};
-	const finish = (result: SurveyResult) => ({
-		result,
-		discovered: [...discovered.values()],
-		controls: [...controls.values()],
-		structure,
-		requests,
-		requestsTruncated,
-		exactObjectRead,
-		...(URL.canParse(page.url()) && new URL(page.url()).origin === origin
-			? { privateLandingPath: new URL(page.url()).pathname }
-			: {}),
-		landingScope: !URL.canParse(page.url())
-			? "invalid"
-			: new URL(page.url()).origin === origin
-				? routePath(page.url(), target)
-					? "scoped"
-					: "local-outside-scope"
-				: new URL(page.url()).protocol === "chrome-error:"
-					? "browser-error"
-					: "external",
+	const add = (job: SurveyJob) => {
+		if (job.template !== template && !catalog.routes.has(job.template)) discovered.set(job.template, job);
+	};
+	const attributed = new WeakSet<HTTPRequest>();
+	const unobserve = proxy.observeResponses?.((source, method) => {
+		if (isHeartbeat(source.pathname, prefix)) return undefined;
+		const local = proxy.origin + source.pathname + source.search;
+		const request = [...pending].find(
+			item => !attributed.has(item) && item.url() === local && item.method() === method,
+		);
+		if (request) attributed.add(request);
+		const issuedBy = action;
+		const issuedKey = responseEvidenceKey;
+		const category = source.pathname.slice(prefix.length).split("/", 2)[1] ?? "";
+		return reply => {
+			if (!collecting) return;
+			// The proxy has sent the response even if the renderer leaves a fetch body
+			// unread and Chrome does not emit requestfinished for it.
+			if (request && pending.delete(request)) activity = performance.now();
+			if (
+				method === "GET" &&
+				reply.status === 200 &&
+				reply.gap !== "stream-failed" &&
+				objectReads.has(source.pathname)
+			)
+				exactObjectRead = true;
+			const capture = (async () => {
+				if (reply.gap) {
+					responseGaps.add(issuedKey);
+					if (issuedKey === responseEvidenceKey) currentResponseGap = true;
+					responses.push({ action: issuedBy, category, outcome: reply.gap });
+					return;
+				}
+				try {
+					const evidence = await collectConsoleResponseReferences(
+						reply.body?.toString("utf8") ?? "",
+						reply.contentType,
+						{ source, prefix, catalog },
+						reply.location,
+					);
+					if (!collecting) return;
+					for (const job of evidence.discovered) add(job);
+					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
+				} catch {
+					responseGaps.add(issuedKey);
+					if (issuedKey === responseEvidenceKey) currentResponseGap = true;
+					responses.push({ action: issuedBy, category, outcome: "parse-failed" });
+				}
+			})();
+			captures.add(capture);
+			void capture.then(() => captures.delete(capture));
+		};
 	});
-	const collect = (current: Structure) => {
+	const landing = () => routePath(page.url(), target);
+	const rateLimit = () => requests.find(request => request.status === 429);
+	const finish = (result: SurveyResult, interactions: "complete" | "pending" | "unavailable" = "unavailable") => {
+		const limited = rateLimit();
+		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
+		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
+		return {
+			result,
+			coverage: {
+				interactions,
+				responses:
+					!proxy.observeResponses ||
+					responseGaps.size ||
+					requestsTruncated ||
+					captures.size ||
+					pending.size ||
+					readiness.some(step => !step.settled)
+						? ("gap" as const)
+						: ("complete" as const),
+			},
+			progress,
+			discovered: [...discovered.values()],
+			controls: [...controls.values()],
+			structure,
+			requests,
+			requestsTruncated,
+			exactObjectRead,
+			responses,
+			readiness,
+			...(finalUrl?.origin === proxy.origin ? { privateLandingPath: finalUrl.pathname } : {}),
+			landingScope: !finalUrl
+				? "invalid"
+				: finalUrl.origin === proxy.origin
+					? landing()
+						? "scoped"
+						: "local-outside-scope"
+					: finalUrl.protocol === "chrome-error:"
+						? "browser-error"
+						: "external",
+		};
+	};
+	const collect = (current: Structure, trail: Branch, before?: Structure) => {
 		const { controls: candidates, tableState: _tableState, ...details } = current;
 		structure.push(details);
 		for (const candidate of candidates) {
-			const { index, href, action: _action, ...control } = candidate;
+			const prior = before?.controls.find(control => sameControl(control, candidate));
+			if (prior && prior.selected === candidate.selected) continue;
+			const { href, action: _action, open: _open, panelVisible: _visible, panel: _panel, ...control } = candidate;
 			if (noAction.test(control.label)) continue;
 			const found = href && routePath(href, target);
 			const destination = found ? catalog.normalize(found) : undefined;
-			const key = JSON.stringify([
-				control.role,
-				control.label,
-				control.hierarchy,
-				destination,
-				control.selector ?? index,
-			]);
-			if (destination && destination !== template)
-				discovered.set(destination, { template: destination, path: found });
-			controls.set(key, {
-				...control,
-				selected: Boolean(control.selected || controls.get(key)?.selected),
-				destination: destination !== template ? destination : undefined,
-			});
+			if (found && destination) add({ template: destination, path: found });
+			const hierarchy = [...control.hierarchy];
+			const context = prior ? [] : trail;
+			for (const parent of context) {
+				const label = parent.control.label;
+				if (parent.control.action !== "page" && label !== control.label && !hierarchy.includes(label))
+					hierarchy.push(label);
+			}
+			const observation = { ...control, hierarchy, destination: destination !== template ? destination : undefined };
+			const key = observationKey(observation);
+			controls.set(key, { ...observation, selected: Boolean(control.selected || controls.get(key)?.selected) });
 		}
 	};
-	const rateLimit = () => requests.find(request => request.status === 429);
-	const landing = () => routePath(page.url(), target);
-	page.on("response", response);
-	page.on("requestfailed", failed);
-	try {
-		if (consolePageLink(origin + prefix + path, origin, prefix, true) === undefined)
-			return finish({ outcome: "policy-blocked" });
-		const response = await page.goto(origin + prefix + path, {
+
+	const waitFor = async (
+		started: number,
+		budget: number,
+		wanted: string,
+		match: (structure: Structure, route: string) => boolean,
+	) => {
+		let prior: string | undefined;
+		let stableSince = performance.now();
+		let settled = false;
+		let reached = false;
+		let current: Structure | undefined;
+		while (performance.now() < started + budget) {
+			signal.throwIfAborted();
+			if (rateLimit()) break;
+			const route = landing();
+			if (!route) break;
+			try {
+				const snapshot = (await inspect(cdp, target)) as Structure;
+				if (landing() !== route) continue;
+				const now = performance.now();
+				const signature = JSON.stringify([route, snapshot]);
+				if (prior !== signature) stableSince = now;
+				prior = signature;
+				reached = !snapshot.loading && match(snapshot, route);
+				if (!reached) stableSince = now;
+				if (
+					reached &&
+					!pending.size &&
+					!captures.size &&
+					now - Math.max(stableSince, activity) >= 1000 &&
+					now <= started + budget
+				) {
+					settled = true;
+					current = snapshot;
+					break;
+				}
+			} catch (error) {
+				// A document replacement destroys its isolated execution world.
+				if (!/context|frame|navigat/i.test(String(error))) throw error;
+				prior = undefined;
+			}
+			await delay(Math.min(150, Math.max(0, started + budget - performance.now())), undefined, { signal });
+		}
+		readiness.push({
+			action,
+			signal: reached && !settled ? "stable-dom-and-requests" : wanted,
+			elapsedMs: Math.round(performance.now() - started),
+			settled,
+			pendingRequests: [...new Set([...pending].map(request => request.resourceType()))].sort(),
+		});
+		if (settled && !currentResponseGap) responseGaps.delete(responseEvidenceKey);
+		return current;
+	};
+
+	const navigate = async () => {
+		action = "navigation";
+		responseEvidenceKey = action;
+		currentResponseGap = false;
+		exactObjectRead = false;
+		const started = performance.now();
+		const reply = await page.goto(proxy.origin + prefix + path, {
 			waitUntil: "domcontentloaded",
-			timeout: 20_000,
+			timeout: target.timeout?.navigation ?? 30_000,
 			signal,
 		});
-		const documentStatus = response?.status();
-		if (documentStatus === 401 || documentStatus === 403) return finish({ outcome: "access-denied" });
-		if (documentStatus === 404 || documentStatus === 410) return finish({ outcome: "unavailable" });
-		if (documentStatus && documentStatus >= 400 && documentStatus !== 429) return finish({ outcome: "inconclusive" });
-		let current: Structure | undefined;
-		let previous: Structure | undefined;
-		let observedPath: string | undefined;
-		const deadline = performance.now() + 6000;
-		do {
-			const limited = rateLimit();
-			if (limited) return finish({ outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) });
-			current = (await inspect(cdp, target)) as Structure;
-			const loaded = landing();
-			if (
-				loaded &&
-				loaded === observedPath &&
-				(hasMarker(current, target, exactObjectRead) || (loaded !== path && current.headings.length > 0)) &&
-				JSON.stringify(current) === JSON.stringify(previous)
-			)
-				break;
-			previous = current;
-			observedPath = loaded;
-			await delay(225, undefined, { signal });
-		} while (performance.now() < deadline);
-
+		const status = reply?.status();
+		if (status === 401 || status === 403) return { outcome: "access-denied" } as const;
+		if (status === 404 || status === 410) return { outcome: "unavailable" } as const;
+		if (status && status >= 400) return { outcome: "inconclusive" } as const;
+		const current = await waitFor(
+			started,
+			target.timeout?.navigation ?? 30_000,
+			target.subject ? "verified-subject" : "destination-marker",
+			(snapshot, route) =>
+				notFound(snapshot) || hasMarker(snapshot, catalog.normalize(route), target, exactObjectRead),
+		);
 		const finalPath = landing();
-		if (!finalPath) return finish({ outcome: "policy-blocked" });
-		const normalizedLanding = catalog.normalize(finalPath);
-		collect(current);
-		if (normalizedLanding !== template) {
-			discovered.set(normalizedLanding, { template: normalizedLanding, path: finalPath });
-			return finish({ outcome: "redirect", landing: normalizedLanding });
-		}
-		if (!hasMarker(current, target, exactObjectRead)) {
+		if (!finalPath) return { outcome: "policy-blocked" } as const;
+		if (!current) {
 			const denied = requests.some(
 				request => request.resource !== "image" && (request.status === 401 || request.status === 403),
 			);
-			return finish({ outcome: denied ? "access-denied" : target.subject ? "subject-unconfirmed" : "inconclusive" });
+			return {
+				outcome: denied ? "access-denied" : target.subject ? "subject-unconfirmed" : "inconclusive",
+			} as const;
 		}
-		if (target.discover !== false) {
-			const acted = new Set<string>();
-			let pages = 0;
-			for (let step = 0; step < controlLimit; step++) {
-				const choice = current.controls.find(control => {
-					if (
-						!control.action ||
-						noAction.test(control.label) ||
-						(control.href && !routePath(control.href, target))
-					)
-						return false;
-					if (control.action === "page") return pages < pageLimit;
-					return !acted.has(JSON.stringify([control.role, control.label, control.hierarchy]));
-				});
-				if (!choice) break;
-				acted.add(JSON.stringify([choice.role, choice.label, choice.hierarchy]));
-				if (choice.action === "page") pages++;
-				const activated = await inspect(cdp, target, choice);
-				if (!activated) break;
-				await delay(350, undefined, { signal });
-				const after = landing();
-				if (!after) break;
-				if (after !== finalPath) {
-					const destination = catalog.normalize(after);
-					discovered.set(destination, { template: destination, path: after });
-					break;
+		const normalized = catalog.normalize(finalPath);
+		if (normalized !== template) {
+			add({ template: normalized, path: finalPath });
+			return { outcome: "redirect", landing: normalized, current } as const;
+		}
+		if (notFound(current)) return { outcome: "unavailable", current } as const;
+		return { outcome: target.subject ? "subject-verified" : "page-rendered", current } as const;
+	};
+
+	const activate = async (choice: Control, before: Structure, trail: Branch) => {
+		if (!choice.action || noAction.test(choice.label) || (choice.href && !routePath(choice.href, target)))
+			return undefined;
+		const live = before.controls.filter(control => control.action && sameControl(control, choice));
+		if (live.length === 1) choice = live[0]!;
+		const from = landing();
+		const started = performance.now();
+		action = JSON.stringify(trail.map(({ control }) => control.label));
+		responseEvidenceKey = trail.at(-1)!.key;
+		currentResponseGap = false;
+		const activated = await inspect(cdp, target, choice);
+		if (typeof activated === "object" && "x" in activated) {
+			if (choice.action === "hover") await page.mouse.move(activated.x, activated.y);
+			else await page.mouse.click(activated.x, activated.y);
+		} else {
+			readiness.push({
+				action,
+				signal: "unique-visible-control",
+				elapsedMs: Math.round(performance.now() - started),
+				settled: false,
+				pendingRequests: [],
+			});
+			return undefined;
+		}
+		const wanted =
+			choice.action === "page" ? "changed-table" : choice.action === "select" ? "selected-panel" : "open-flyout";
+		return waitFor(started, target.timeout?.action ?? 15_000, wanted, (snapshot, route) =>
+			route !== from
+				? notFound(snapshot) || hasMarker(snapshot, catalog.normalize(route), target, false)
+				: actionSignal(choice, before, snapshot),
+		);
+	};
+
+	const saveProgress = async () => {
+		signal.throwIfAborted();
+		progress.controls = [...controls.values()];
+		progress.responseGaps = [...responseGaps];
+		await target.onProgress?.(progress, [...discovered.values()]);
+	};
+	const done = new Set(progress.done);
+	const queued = new Set(progress.pending.map(branch => branch.at(-1)!.key));
+	const enqueue = (current: Structure, trail: Branch, before?: Structure) => {
+		const branches: Branch[] = [];
+		for (const control of current.controls) {
+			if (!control.action || noAction.test(control.label) || (control.href && !routePath(control.href, target)))
+				continue;
+			if (
+				control.action !== "page" &&
+				before?.controls.some(prior => prior.action === control.action && sameControl(prior, control))
+			)
+				continue;
+			const key = JSON.stringify([
+				controlKey(control),
+				control.action === "page" ? current.tableState : undefined,
+				trail
+					.filter(step => step.control.action === "expand" || step.control.action === "hover")
+					.map(step => controlKey(step.control)),
+			]);
+			if (queued.has(key) || done.has(key)) continue;
+			queued.add(key);
+			branches.push([...trail, { control, key }]);
+		}
+		progress.pending.unshift(...branches);
+	};
+
+	page.on("request", track);
+	page.on("requestfinished", completed);
+	page.on("response", response);
+	page.on("requestfailed", failed);
+	try {
+		if (!consolePageLink(proxy.origin + prefix + path, proxy.origin, prefix, true))
+			return finish({ outcome: "policy-blocked" });
+		const { current: initial, ...result } = await navigate();
+		if (!initial) return finish(result);
+		collect(initial, []);
+		if ((result.outcome !== "page-rendered" && result.outcome !== "subject-verified") || target.discover === false)
+			return finish(result, "complete");
+
+		let current = initial;
+		let trail: Branch = [];
+		let steps = 0;
+		let pages = 0;
+		const deferred: Branch[] = [];
+		enqueue(current, trail);
+		await saveProgress();
+		while (progress.pending.length && steps < controlLimit && !rateLimit()) {
+			const branch = progress.pending[0]!;
+			const step = branch.at(-1)!;
+			const parents = branch.slice(0, -1);
+			if (step.control.action === "page" && pages >= pageLimit) break;
+			let next: Structure | undefined;
+			let before = current;
+			if (
+				landing() === path &&
+				current.controls.some(control => control.action && sameControl(control, step.control)) &&
+				parents.length === trail.length &&
+				parents.every((parent, index) => parent.key === trail[index]?.key)
+			) {
+				next = await activate(step.control, current, branch);
+				steps++;
+			} else {
+				// Return to a known starting state before reopening a sibling branch.
+				await page.goto("about:blank", { waitUntil: "domcontentloaded", signal });
+				const restored = await navigate();
+				next = restored.outcome === result.outcome ? restored.current : undefined;
+				const replayed: Branch = [];
+				for (const item of branch) {
+					if (!next || rateLimit()) break;
+					replayed.push(item);
+					before = next;
+					next = await activate(item.control, before, replayed);
 				}
-				const next = (await inspect(cdp, target)) as Structure;
-				if (
-					choice.action === "page" &&
-					next.tableState === current.tableState &&
-					JSON.stringify(next.controls) === JSON.stringify(current.controls)
-				)
-					break;
-				collect(next);
-				current = next;
+				steps++;
 			}
+			if (step.control.action === "page") pages++;
+			progress.pending.shift();
+			if (next && !rateLimit()) {
+				done.add(step.key);
+				progress.done.push(step.key);
+				current = next;
+				trail = branch;
+				collect(next, branch, before);
+				const after = landing();
+				if (after && after !== path) add({ template: catalog.normalize(after), path: after });
+				else enqueue(next, branch, before);
+			} else {
+				deferred.push(branch);
+				trail = [];
+			}
+			// Include deferred branches in the durable checkpoint before more interaction.
+			progress.pending.push(...deferred);
+			await saveProgress();
+			progress.pending.length -= deferred.length;
 		}
-		const limited = rateLimit();
-		if (limited) return finish({ outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) });
-		return finish({ outcome: target.subject ? "subject-verified" : "page-rendered" });
+		progress.pending.push(...deferred);
+		return finish(result, progress.pending.length ? "pending" : "complete");
 	} catch {
 		signal.throwIfAborted();
-		const limited = rateLimit();
-		return finish(
-			limited
-				? { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) }
-				: { outcome: "inconclusive" },
-		);
+		if (!readiness.length) {
+			readiness.push({
+				action,
+				signal: "navigation",
+				elapsedMs: target.timeout?.navigation ?? 30_000,
+				settled: false,
+				pendingRequests: [...new Set([...pending].map(request => request.resourceType()))],
+			});
+		}
+		return finish({ outcome: "inconclusive" }, progress.pending.length ? "pending" : "unavailable");
 	} finally {
+		collecting = false;
+		unobserve?.();
+		page.off("request", track);
+		page.off("requestfinished", completed);
 		page.off("response", response);
 		page.off("requestfailed", failed);
 		await cdp.detach().catch(() => {});

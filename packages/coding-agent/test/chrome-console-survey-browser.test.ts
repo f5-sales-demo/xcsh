@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { visitSurveyPage } from "../src/services/chrome-console/survey-browser";
+import { type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
+import { surveyResponseLimit } from "../src/services/chrome-console/survey-response";
 
 const home = "/web/home";
 const workspace = "/web/workspaces/fixture";
+const late = "/web/workspaces/late-json";
+const vanished = "/web/workspaces/vanished";
+const flyout = "/web/workspaces/flyout";
 const bootstrap = "/web/workspaces/bootstrap";
 const catalog = new SurveyCatalog({ routes: [], controls: [{ type: "tile", label: "Fixture workspace" }] });
 
@@ -23,6 +27,29 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			fetch: (async (url, init) => {
 				forwarded.push(init?.method ?? "");
 				const path = new URL(String(url)).pathname;
+				if (path === "/api/web/namespaces/system/navigations") {
+					await Bun.sleep(850);
+					return Response.json({ links: [late, "/web/workspaces/create", "/managed_tenant/other/web/home"] });
+				}
+				if (path === "/api/web/namespaces/system/heartbeat") return Response.json({});
+				if (path === "/api/web/malformed")
+					return new Response("{", { headers: { "content-type": "application/json" } });
+				if (path === "/api/web/large") return Response.json({ payload: "x".repeat(surveyResponseLimit) });
+				if (path === late)
+					return new Response(
+						"<main><h1>Late JSON</h1></main><script>" +
+							'fetch("/api/web/malformed").then(res => res.text());' +
+							'fetch("/api/web/large").then(res => res.text());</script>',
+						{ headers: { "content-type": "text/html" } },
+					);
+				if (path === vanished)
+					return new Response(
+						'<main aria-busy="true"><h1>Vanished</h1></main><script>setTimeout(() => {' +
+							'document.querySelector("main").removeAttribute("aria-busy");' +
+							'document.querySelector("h1").textContent = "Page Not Found";' +
+							"}, 1200)</script>",
+						{ headers: { "content-type": "text/html" } },
+					);
 				if (path === workspace) return new Response(null, { status: 302, headers: { location: home } });
 				if (path === bootstrap)
 					return new Response(
@@ -32,17 +59,30 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					);
 				if (path !== home) return new Response(null, { status: 404 });
 				return new Response(
-					'<main><h1>Workspace portal</h1><p>Your workspaces</p><p>Fixture workspace</p><div role="tablist"><button role="tab" aria-controls="items" aria-selected="false">Items</button>' +
-						'<button role="tab" aria-selected="false">Create item</button></div><section id="items" hidden>' +
+					'<main><h1>Workspace portal</h1><p>Your workspaces</p><p id="tile" hidden>Fixture workspace</p>' +
+						'<nav aria-label="Workspace menu"><button id="group" aria-controls="outer" aria-expanded="false">Workspaces</button>' +
+						'<div id="outer" hidden></div></nav>' +
+						'<div role="tablist"><button role="tab" id="itemsTab" aria-controls="items" aria-selected="false">Items</button>' +
+						'<button role="tab" id="create" aria-selected="false">Create item</button></div><section id="items" hidden>' +
 						"<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td>First row</td></tr></tbody></table>" +
-						'<nav aria-label="Pagination"><button aria-label="Next page">Next</button></nav></section></main>' +
-						'<script>const [items, create, more] = document.querySelectorAll("button");' +
-						'const panel = document.querySelector("section");' +
-						'items.onclick = () => { items.setAttribute("aria-selected", "true"); panel.hidden = false; };' +
+						'<nav aria-label="Pagination"><button id="more" aria-label="Next page">Next</button></nav></section></main>' +
+						'<script>const panel = document.querySelector("section");' +
+						"setTimeout(() => { tile.hidden = false; }, 800);" +
+						'setInterval(() => fetch("/api/web/namespaces/system/heartbeat").then(res => res.json()), 300);' +
+						'group.onclick = () => { group.setAttribute("aria-expanded", "true"); setTimeout(() => {' +
+						'outer.hidden = false; outer.innerHTML = "<button aria-haspopup=menu>Protocols</button>";' +
+						'outer.firstElementChild.onmouseenter = () => setTimeout(() => outer.insertAdjacentHTML("beforeend",' +
+						JSON.stringify(
+							`<a href="${flyout}">Same route</a><a href="${flyout}" aria-label="Alias">Same route</a>`,
+						) +
+						"), 650); }, 650); };" +
+						'itemsTab.onclick = () => { itemsTab.setAttribute("aria-selected", "true");' +
+						'fetch("/api/web/namespaces/system/navigations").then(res => res.json()); setTimeout(() => { panel.hidden = false; }, 700); };' +
 						'create.onclick = () => fetch("/api/config/namespaces", { method: "POST" });' +
-						'more.onclick = () => { more.disabled = true; panel.insertAdjacentHTML("beforeend",' +
+						"more.onclick = () => { setTimeout(() => { more.disabled = true;" +
+						'document.querySelector("td").textContent = "Second row"; panel.insertAdjacentHTML("beforeend",' +
 						JSON.stringify(`<a href="${workspace}">Fixture workspace</a>`) +
-						"); };</script>",
+						"); }, 700); };</script>",
 					{ headers: { "content-type": "text/html" } },
 				);
 			}) as typeof fetch,
@@ -50,21 +90,53 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		try {
 			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
 			try {
-				const visit = (path: string) =>
+				const visit = (path: string, extra?: Partial<Parameters<typeof visitSurveyPage>[0]>) =>
 					visitSurveyPage({
 						page: browser.page,
-						origin: proxy.origin,
+						proxy,
 						prefix: "",
 						path,
 						template: path,
 						catalog,
-						expected: [],
+						mode: "direct",
 						signal: controller.signal,
+						timeout: { navigation: 5_000, action: 4_000 },
+						...extra,
 					});
-				const result = await visit(home);
+				const interrupted = new AbortController();
+				let progress: SurveyProgress | undefined;
+				const retain = async (saved: SurveyProgress) => {
+					progress = structuredClone(saved);
+					if (saved.done.length === 1) interrupted.abort();
+				};
+				await expect(visit(home, { signal: interrupted.signal, onProgress: retain })).rejects.toThrow();
+				expect(progress?.pending.length).toBeGreaterThan(0);
+				await browser.page.goto("about:blank");
+				const result = await visit(home, { progress });
 				expect(result.result.outcome).toBe("page-rendered");
 				expect(result.structure[0]?.homeWorkspaceSection).toEqual(["Fixture workspace"]);
 				expect(result.discovered).toContainEqual({ template: workspace, path: workspace });
+				expect(result.discovered).toContainEqual({ template: late, path: late });
+				expect(result.discovered).toContainEqual({ template: flyout, path: flyout });
+				expect(
+					result.controls.filter(control => control.destination === flyout).map(control => control.label),
+				).toEqual(["Same route", "Alias"]);
+				expect(result.controls.find(control => control.label === "Alias")?.hierarchy).toContain("Protocols");
+				expect(result.responses).toContainEqual(
+					expect.objectContaining({
+						action: JSON.stringify(["Items"]),
+						references: expect.arrayContaining([expect.objectContaining({ template: late, scoped: true })]),
+					}),
+				);
+				expect(result.discovered.some(job => job.template.includes("/create"))).toBeFalse();
+				expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect((await visit(vanished)).result.outcome).toBe("unavailable");
+				const responseGaps = await visit(late);
+				expect(responseGaps.result.outcome).toBe("page-rendered");
+				expect(responseGaps.coverage.responses).toBe("gap");
+				expect(responseGaps.responses.map(reply => reply.outcome)).toEqual(
+					expect.arrayContaining(["truncated", "parse-failed"]),
+				);
 				expect(result.controls).toContainEqual(
 					expect.objectContaining({ role: "tab", label: "Items", selected: true }),
 				);
@@ -86,7 +158,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			proxy.close();
 		}
 	},
-	30_000,
+	60_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
@@ -100,7 +172,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			controls: [],
 		});
 		const plan = plans.plan({ template }, "default", { origin_pool: { name: "sample", namespace: "default" } })!;
-		let wrong = false;
+		let variant: "correct" | "other-get" | "other-visible" = "correct";
 		const proxy = await startConsoleProxy({
 			upstream: "https://fixture.example.test",
 			prefix: "",
@@ -111,13 +183,13 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				const path = new URL(String(url)).pathname;
 				if (path.startsWith("/api/config/")) return Response.json({});
 				if (path !== list) return new Response(null, { status: 404 });
-				const subjectUrl = `/api/config/namespaces/default/origin_pools/${wrong ? "other" : "sample"}`;
+				const subjectUrl = `/api/config/namespaces/default/origin_pools/${variant === "other-get" ? "other" : "sample"}`;
 				return new Response(
 					'<vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay><section role="dialog"><span>View</span><span>Form</span>' +
-						'<span>JSON</span><input readonly value="sample"></section>' +
+						`<span>JSON</span><input readonly value="${variant === "other-visible" ? "other" : "sample"}"></section>` +
 						"<script>fetch(" +
 						JSON.stringify(subjectUrl) +
-						")</script>",
+						").then(res => res.json())</script>",
 					{ headers: { "content-type": "text/html" } },
 				);
 			}) as typeof fetch,
@@ -129,22 +201,29 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					visitSurveyPage({
 						...plan,
 						page: browser.page,
-						origin: proxy.origin,
+						proxy,
 						prefix: "",
 						template,
 						catalog: plans,
-						expected: [],
+						mode: "direct",
+						timeout: { navigation: 2_500, action: 3_000 },
 						signal: controller.signal,
 						discover: false,
 					});
 				const confirmed = await visit();
 				expect(confirmed.exactObjectRead).toBe(true);
 				expect(confirmed.result.outcome).toBe("subject-verified");
-				wrong = true;
+				variant = "other-get";
 				await browser.page.goto("about:blank");
 				const other = await visit();
 				expect(other.exactObjectRead).toBe(false);
 				expect(other.result.outcome).toBe("subject-unconfirmed");
+				variant = "other-visible";
+				await browser.page.goto("about:blank");
+				const mismatch = await visit();
+				expect(mismatch.exactObjectRead).toBeTrue();
+				expect(mismatch.result.outcome).toBe("subject-unconfirmed");
+				expect(mismatch.readiness.at(-1)).toMatchObject({ signal: "verified-subject", settled: false });
 			} finally {
 				await browser.close();
 			}

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openSurvey, retryAfterMs, SurveyCatalog, surveyAttempts } from "../src/services/chrome-console/survey-queue";
@@ -134,6 +134,51 @@ test("response checkpoints continue after Home and revisit fixture gaps linked b
 		}
 		const { responseAudit: _, ...browserIdentity } = identity;
 		await expect(openSurvey(root, browserIdentity, catalog)).rejects.toThrow("identity");
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("legacy browser observations and unfinished coverage cannot complete a discovery pass", async () => {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
+	const identity = { mode: "direct" as const, target: "fixture", baseline: "fixture", fixtureRevision: "fixture" };
+	const homeOnly = new SurveyCatalog({ routes: [], controls: [] });
+	try {
+		await writeFile(
+			join(root, "checkpoint.json"),
+			JSON.stringify({
+				version: 1,
+				identity,
+				jobs: [{ template: home }],
+				results: { [home]: { outcome: "page-rendered", replay: "page-rendered" } },
+				discoveryComplete: true,
+			}),
+			{ mode: 0o600 },
+		);
+		const survey = await openSurvey(root, identity, homeOnly);
+		try {
+			expect(survey.state.legacyResults?.[home]?.replay).toBe("page-rendered");
+			expect(survey.state.discoveryComplete).toBeUndefined();
+			expect(survey.next()).toEqual({ template: home });
+			await survey.record(home, {
+				outcome: "page-rendered",
+				coverage: { interactions: "pending", responses: "gap" },
+			});
+			expect(survey.next()).toEqual({ template: home });
+			const attempt = new Set([home]);
+			expect(survey.next(attempt)).toEqual({ template: home, scan: true });
+			await survey.record(
+				home,
+				{ outcome: "page-rendered", coverage: { interactions: "complete", responses: "gap" } },
+				[],
+				true,
+			);
+			expect(survey.next(new Set([home, `scan:${home}`]))).toBeUndefined();
+			expect(survey.state.discoveryComplete).toBeUndefined();
+			expect(survey.state.scan?.templates).toEqual([home]);
+		} finally {
+			await survey.close();
+		}
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

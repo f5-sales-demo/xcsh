@@ -50,6 +50,13 @@ to investigate one queued route independently. An optional private `--fixtures`
 JSON file maps a resource kind or exact route template to an approved existing
 object's `name` and `namespace`.
 
+The Chrome survey waits for a view or control to settle before collecting its
+structure and scoped HTML, JSON, and redirect references. It opens new route
+templates in fresh navigations and records matching or conflicting replays.
+The private checkpoint keeps unfinished control branches and response gaps
+available on resume. Older Chrome checkpoints retain their observations and
+repeat visits that lack settled evidence.
+
 Use `--responses` with a separate state directory to audit HTTP document responses
 when the browser cannot verify a view. The runner starts from the pinned templates
 and follows in-scope Console links in HTML and JSON responses and redirect headers.
