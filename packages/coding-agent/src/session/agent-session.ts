@@ -344,6 +344,7 @@ import {
 	summarizeHolmesXcRead,
 } from "../routing/holmes-reads";
 import {
+	ABLITERATION_FAMILY_ID,
 	authorizeCommittedFamily,
 	authorizeModelFamilyRequest,
 	completeFamilyReview,
@@ -2943,7 +2944,8 @@ export class AgentSession {
 			systemPrompt: SUPPORT_SYNOPSIS_PROMPT,
 			input: JSON.stringify(input),
 			timeoutMs: 15_000,
-			outputTokens: 600,
+			// Abliteration counts reasoning against the completion budget before emitting the JSON.
+			outputTokens: family?.id === ABLITERATION_FAMILY_ID ? 2048 : 600,
 			authorize: model => this.authorizeFamilyRequest(model),
 			kind: "xcsh_support_synopsis",
 			thinking: ThinkingLevel.Low,

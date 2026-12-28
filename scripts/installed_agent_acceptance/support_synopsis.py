@@ -7,8 +7,6 @@ import hashlib
 import json
 import os
 import pathlib
-import shutil
-import subprocess
 import tempfile
 import time
 from typing import TYPE_CHECKING
@@ -20,7 +18,7 @@ if TYPE_CHECKING:
 
 from . import quota
 from .common import fail, write_json
-from .credentials import load_enabled_credential_record
+from .credentials import stage_provider_credential
 from .herdr_session import (
     ROOT,
     activate_fixture,
@@ -93,38 +91,6 @@ class SynopsisFixture(SupportFixture):
                 ],
             }
         return super().tenant_response(route)
-
-
-def stage_subscription(db: pathlib.Path, target: pathlib.Path) -> None:
-    """Bind one enabled subscription to the temporary profile via the source storage API."""
-    bun = shutil.which("bun")
-    if bun is None:
-        fail("Bun is required for source qualification")
-    credential = load_enabled_credential_record(db)
-    result = subprocess.run(  # noqa: S603 - fixed source and one private fixture path
-        [
-            bun,
-            "-e",
-            (
-                'import { AuthStorage } from "./packages/ai/src/auth-storage";'
-                "const storage = await AuthStorage.create(process.argv[1]);"
-                'await storage.set("openai-codex", { ...(await Bun.stdin.json()), type: "oauth" });'
-                "storage.close();"
-            ),
-            str(target),
-        ],
-        cwd=ROOT,
-        input=json.dumps(credential),
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=60,
-    )
-    if result.returncode:
-        fail(
-            "The qualified native OAuth record could not be staged in the temporary profile"
-        )
-    target.chmod(0o600)
 
 
 def observe_summary(pane: Pane, profile: pathlib.Path, prompt: str) -> tuple[Json, int]:
@@ -205,7 +171,9 @@ def in_pane(root: pathlib.Path, db: pathlib.Path, split: str) -> None:
         (profile / "config/agent/models.yml").unlink()
         trace = root / "routing.jsonl"
         env["XCSH_ROUTING_BENCHMARK_TRACE"] = str(trace)
-        stage_subscription(db, profile / "config/agent/agent.db")
+        stage_provider_credential(
+            db, profile / "config/agent/agent.db", "openai-codex", ROOT
+        )
         start_source(pane, project, env, args)
         activate_fixture(pane, quota.CONTEXT_A, fixture.events.requests)
         repeats = 2 if split == "heldout" else 1

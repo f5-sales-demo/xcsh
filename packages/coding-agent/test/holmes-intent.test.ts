@@ -12,8 +12,12 @@ import {
 	type ToolResultMessage,
 } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import type { TUI } from "@f5-sales-demo/pi-tui";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
+import type { ArtifactConversation } from "../src/modes/components/artifact-reader";
+import { initTheme, theme } from "../src/modes/theme/theme";
+import type { InteractiveModeContext } from "../src/modes/types";
 import {
 	evaluateHolmesIntent,
 	holmesAnswerTier,
@@ -28,6 +32,7 @@ import { captureNextContextExecution, setContextExecutionDelegatedTenant } from 
 import { ContextService } from "../src/services/xcsh-context";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
+import { handleSupport } from "../src/slash-commands/support";
 import { fixtureContextId, saveContextFixture } from "./context-fixture";
 
 const question = "What differs between origin pool iris and origin pool orchid in namespace demo?";
@@ -122,6 +127,229 @@ function enableFamily(
 	});
 	return tiers;
 }
+
+test.each(["reasoning headroom", "provider recovery", "sidebar close", "context switch"])(
+	"handles the Support sidebar synopsis with %s",
+	async scenario => {
+		await initTheme();
+		const cwd = await mkdtemp(join(tmpdir(), "xcsh-support-sidebar-"));
+		const auth = await AuthStorage.create(":memory:");
+		const manager = SessionManager.inMemory(cwd);
+		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		try {
+			const settings = Settings.isolated({
+				"bash.environment": {
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "synthetic-tenant-token",
+				},
+			});
+			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
+			const { utility } = enableFamily(registry, ABLITERATION_FAMILY_ID);
+			({ session } = await createAgentSession({
+				cwd,
+				agentDir: join(cwd, "agent"),
+				sessionManager: manager,
+				useDefaultContext: false,
+				authStorage: auth,
+				modelRegistry: registry,
+				modelFamily: ABLITERATION_FAMILY_ID,
+				settings,
+				disableExtensionDiscovery: true,
+				contextFiles: [],
+				skills: [],
+				rules: [],
+				promptTemplates: [],
+				slashCommands: [],
+				toolNames: ["xcsh_support"],
+			}));
+
+			const collection = "/api/web/namespaces/system/customer_supports";
+			const caseSpec = { tp_id: "01234567", subject: "Synthetic connection incident", status: "STATUS_RESOLVED" };
+			const nextCase = { ...caseSpec, tp_id: "01234568", subject: "Synthetic retry incident" };
+			const first = "Support replaced the test certificate.";
+			const last = "Recovery was verified.";
+			const paragraph = "Support replaced the test certificate and verified recovery.";
+			const reads: string[] = [];
+			const requests: { model: string; input: unknown }[] = [];
+			const updates: { label: string; content: ArtifactConversation }[] = [];
+			const opened = new Map<string, () => void>();
+			let final = Promise.withResolvers<ArtifactConversation>();
+			const pending = Promise.withResolvers<{ signal: AbortSignal | undefined; finish: () => void }>();
+			session.agent.streamFn = (model, context, options) => {
+				const input = context.messages[0];
+				requests.push({
+					model: model.id,
+					input: input?.role === "user" ? JSON.parse(String(input.content)) : null,
+				});
+				const firstRequest = requests.length === 1;
+				const held = firstRequest && (scenario === "sidebar close" || scenario === "context switch");
+				const failed = firstRequest && scenario === "provider recovery";
+				const exhausted = (options?.maxTokens ?? 0) < 800;
+				const stopReason = failed ? "error" : exhausted ? "length" : "stop";
+				const result = held ? "Stale synopsis from the original ticket." : paragraph;
+				const message: AssistantMessage = {
+					role: "assistant",
+					content: failed
+						? []
+						: [
+								{
+									type: "text",
+									text: exhausted ? '{"synopsis":"Support replaced' : JSON.stringify({ synopsis: result }),
+								},
+							],
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					timestamp: Date.now(),
+					stopReason,
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+				};
+				const stream = new AssistantMessageEventStream();
+				const finish = () => {
+					if (stopReason === "error") stream.push({ type: "error", reason: "error", error: message });
+					else stream.push({ type: "done", reason: stopReason, message });
+				};
+				if (held) pending.resolve({ signal: options?.signal, finish });
+				else finish();
+				return stream;
+			};
+			const errors: string[] = [];
+			const context = {
+				settings,
+				session,
+				sessionManager: manager,
+				showError: (error: string) => errors.push(error),
+				async showHookCustom<T>(factory: Parameters<InteractiveModeContext["showHookCustom"]>[0]) {
+					const complete = Promise.withResolvers<T>();
+					const ui = { terminal: { rows: 42 }, requestRender() {} } as TUI;
+					const view = await factory(ui, theme, {} as never, value => complete.resolve(value as T));
+					try {
+						for (let attempt = 0; attempt < 100; attempt++) {
+							if (view.render(110).join("\n").includes(caseSpec.subject)) break;
+							await Bun.sleep(2);
+						}
+						for (const digit of caseSpec.tp_id) view.handleInput?.(digit);
+						view.handleInput?.("\r");
+						if (scenario === "context switch" || scenario === "sidebar close") {
+							const request = await pending.promise;
+							expect(updates.at(-1)?.content.messages.map(reply => reply.text)).toEqual([first, last]);
+							if (scenario === "context switch") {
+								setContextExecutionDelegatedTenant(settings, "https://fixture.example.test", {
+									routeName: "other",
+									tenantId: "different-tenant",
+								});
+								await complete.promise;
+							} else {
+								opened.get(`Case ${caseSpec.tp_id}`)?.();
+								view.handleInput?.("\x15");
+								for (const digit of nextCase.tp_id) view.handleInput?.(digit);
+								view.handleInput?.("\r");
+								expect((await final.promise).header?.synopsis).toBe(paragraph);
+							}
+							expect(request.signal?.aborted).toBe(true);
+							const count = updates.length;
+							request.finish();
+							await Bun.sleep(0);
+							expect(updates).toHaveLength(count);
+							if (scenario === "context switch") return await complete.promise;
+						} else {
+							const result = await final.promise;
+							if (scenario === "provider recovery") {
+								expect(result.header?.synopsis).toBe("Synopsis unavailable.");
+								expect(result.messages.map(reply => reply.text)).toEqual([first, last]);
+								final = Promise.withResolvers<ArtifactConversation>();
+								opened.get(`Case ${caseSpec.tp_id}`)?.();
+								view.handleInput?.("\r");
+								await final.promise;
+							}
+						}
+						view.handleInput?.("\x1b");
+						return await complete.promise;
+					} finally {
+						if ("dispose" in view) view.dispose?.();
+					}
+				},
+				openArtifactConversation(label: string, _content: ArtifactConversation, close: () => void) {
+					opened.set(label, close);
+					return {
+						update(content: ArtifactConversation) {
+							updates.push({ label, content });
+							if (content.header?.synopsis !== "Preparing synopsis…" && content.messages.length)
+								final.resolve(content);
+						},
+						close,
+						focus() {},
+						visible: () => true,
+					};
+				},
+			} as unknown as InteractiveModeContext;
+			await handleSupport("", context, async input => {
+				const { pathname } = new URL(String(input));
+				reads.push(pathname);
+				if (pathname === collection)
+					return Response.json({
+						items: [
+							{ name: "fixture-case", get_spec: caseSpec },
+							{ name: "other-case", get_spec: nextCase },
+						],
+					});
+				if (pathname === `${collection}/${caseSpec.tp_id}`)
+					return Response.json({ metadata: { name: "fixture-case" }, spec: caseSpec });
+				if (pathname === `${collection}/${nextCase.tp_id}`)
+					return Response.json({ metadata: { name: "other-case" }, spec: nextCase });
+				return Response.json({
+					all_comments_returned: true,
+					comments: [
+						{ comment_id: "later", created_at: "2026-11-22T12:00:00Z", plain_text: last },
+						{ comment_id: "earlier", created_at: "2026-11-21T12:00:00Z", plain_text: first },
+					],
+				});
+			});
+
+			const firstReads = [
+				`${collection}/${caseSpec.tp_id}`,
+				"/api/web/namespaces/system/customer_support/fixture-case/comments",
+			];
+			const otherReads = [
+				`${collection}/${nextCase.tp_id}`,
+				"/api/web/namespaces/system/customer_support/other-case/comments",
+			];
+			expect(errors).toEqual([]);
+			expect(reads).toEqual([
+				collection,
+				...firstReads,
+				...(scenario === "provider recovery" ? firstReads : scenario === "sidebar close" ? otherReads : []),
+			]);
+			const expectedRequest = {
+				model: utility.id,
+				input: expect.objectContaining({
+					replies: [expect.objectContaining({ text: first }), expect.objectContaining({ text: last })],
+				}),
+			};
+			expect(requests).toEqual(
+				scenario === "provider recovery" || scenario === "sidebar close"
+					? [expectedRequest, expectedRequest]
+					: [expectedRequest],
+			);
+			expect(updates.at(-1)?.content.messages.map(reply => reply.text)).toEqual([first, last]);
+			if (scenario === "sidebar close") expect(updates.at(-1)?.label).toBe(`Case ${nextCase.tp_id}`);
+			expect(updates.at(-1)?.content.header?.synopsis).toBe(
+				scenario === "context switch" ? "Preparing synopsis…" : paragraph,
+			);
+		} finally {
+			await session?.dispose();
+			auth.close();
+			await rm(cwd, { recursive: true, force: true });
+		}
+	},
+);
 
 const linkedHealthcheckQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
 const configurationHandoff =

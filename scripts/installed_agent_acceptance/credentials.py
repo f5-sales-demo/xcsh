@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import shutil
 import sqlite3
 import subprocess
 import time
@@ -65,6 +66,57 @@ def load_enabled_credential_record(database: pathlib.Path) -> Json:
     if len(valid) != 1:
         fail("exactly one valid enabled openai-codex credential is required")
     return valid[0]
+
+
+def stage_provider_credential(
+    database: pathlib.Path, target: pathlib.Path, provider: str, cwd: pathlib.Path
+) -> None:
+    """Stage only the selected provider credential in an owned fixture profile."""
+    if provider == "openai-codex":
+        credential = {**load_enabled_credential_record(database), "type": "oauth"}
+    elif provider == "abliteration":
+        try:
+            with contextlib.closing(
+                sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+            ) as connection:
+                rows = connection.execute(
+                    "SELECT data FROM auth_credentials WHERE provider = ? AND credential_type = ? AND disabled_cause IS NULL",
+                    (provider, "api_key"),
+                ).fetchall()
+            if len(rows) != 1:
+                fail("exactly one enabled Abliteration API key is required")
+            credential = {**json.loads(rows[0][0]), "type": "api_key"}
+        except (sqlite3.Error, ValueError, OSError) as error:
+            fail("enabled Abliteration credential store could not be read", cause=error)
+    else:
+        fail("unsupported Support qualification provider")
+
+    bun = shutil.which("bun")
+    if bun is None:
+        fail("Bun is required to stage the qualification credential")
+    result = subprocess.run(  # noqa: S603 - fixed source and owned profile
+        [
+            bun,
+            "-e",
+            (
+                'import { AuthStorage } from "./packages/ai/src/auth-storage";'
+                "const storage = await AuthStorage.create(process.argv[1]);"
+                "await storage.set(process.argv[2], await Bun.stdin.json());"
+                "storage.close();"
+            ),
+            str(target),
+            provider,
+        ],
+        cwd=cwd,
+        input=json.dumps(credential),
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    if result.returncode:
+        fail("The selected provider credential could not be staged in the fixture")
+    target.chmod(0o600)
 
 
 def check_live_token(token: str | None) -> None:
