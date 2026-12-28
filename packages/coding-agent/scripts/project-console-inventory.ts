@@ -5,6 +5,7 @@ import type {
 	InventoryRouteScope,
 } from "../src/internal-urls/console-inventory-types";
 import type { ApiConsoleMapping, ConsoleRoute } from "../src/internal-urls/console-link-types";
+import { WAAP_INVENTORY_ROUTES } from "../src/services/waap-inventory-fields";
 import { iamCollectionNames, iamCollections } from "../src/services/xcsh-iam-paths";
 
 type Binding = { type: "absent" | "parameter" } | { type: "fixed"; value: string };
@@ -117,6 +118,8 @@ export function projectConsoleInventory(
 		let reader: ConsoleInventoryReader | undefined;
 		let unavailable: string | undefined;
 		if (collection) reader = { kind: "iam", collection, modes };
+		else if (id === WAAP_INVENTORY_ROUTES.files)
+			reader = { kind: "openapi-files", operation: "ves.io.schema.stored_object.CustomAPI.ListObjects", modes };
 		else if (quotas.has(id)) reader = { kind: "quotas", modes };
 		else if (id === "route-787f890160c85845dc89") reader = { kind: "support", modes };
 		else {
