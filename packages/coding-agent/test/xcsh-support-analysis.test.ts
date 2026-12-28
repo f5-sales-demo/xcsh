@@ -1044,6 +1044,107 @@ describe("Support case workflow", () => {
 		]);
 	});
 
+	it.each([
+		{
+			description: "Origin pool web-b in namespace demo",
+			quote: "Origin pool web-b in namespace demo",
+			confirm: false,
+		},
+		{
+			description: "Origin pool web-b\nNamespace: demo",
+			quote: "Origin pool web-b",
+			namespaceQuote: "Namespace: demo",
+			confirm: true,
+		},
+		{
+			description: "Origin pool web-b in namespace demo\nOrigin pool web-b in namespace other",
+			quote: "Origin pool web-b in namespace demo",
+			alternate: "Origin pool web-b in namespace other",
+			confirm: true,
+		},
+	])("resolves a tenant ticket without a structured namespace ($description)", async input => {
+		const { service, requests } = fixture(url => {
+			switch (url.pathname) {
+				case detailPath:
+					return Response.json({
+						...detailFixture,
+						spec: {
+							...detailSpec,
+							subject: "Origin pool incident",
+							description: input.description,
+							namespace: [],
+						},
+					});
+				case namespacePath:
+					return Response.json({ metadata: { name: "demo" }, system_metadata: { tenant: tenantId } });
+				case `${config}/origin_pools/web-b`:
+					return Response.json({
+						metadata: { name: "web-b", namespace: "demo", tenant: tenantId },
+						spec: { port: 443 },
+					});
+				case audit:
+					return Response.json({
+						total_hits: 1,
+						logs: [
+							{
+								object_type: "origin_pool",
+								object_namespace: "demo",
+								object_name: "web-b",
+								rpc: "Update",
+								time: "2026-12-22T11:00:00Z",
+								rsp_code: "200",
+								oper_diff: '+  "port": 443',
+							},
+						],
+					});
+				default:
+					throw new Error("Unexpected request");
+			}
+		});
+		const detail = await service.execute({ action: "get", caseId: "412" });
+		expect(detail.case.namespace).toBeUndefined();
+		const model: SupportModel = async phase =>
+			phase === "plan"
+				? {
+						clues: [
+							{
+								kind: "pool",
+								name: "web-b",
+								match: "exact",
+								namespace: "demo",
+								quote: input.quote,
+								...(input.namespaceQuote ? { namespaceQuote: input.namespaceQuote } : {}),
+							},
+							...(input.alternate
+								? [{ kind: "pool", name: "web-b", match: "exact", namespace: "other", quote: input.alternate }]
+								: []),
+						],
+					}
+				: successfulReport;
+		const job = new SupportCaseAnalysis(service, detail, completeThread, model, () => now);
+		const first = await job.run(signal());
+		if (input.confirm) {
+			expect(first.status).toBe("choice");
+			expect(first.choices).toEqual([
+				{ kind: "pool", name: "web-b", namespace: "demo" },
+				...(input.alternate ? [{ kind: "pool" as const, name: "web-b", namespace: "other" }] : []),
+			]);
+			expect((await job.run(signal(), undefined, "pool web-b")).status).toBe("choice");
+			expect(requests.map(row => row.url.pathname)).toEqual([detailPath]);
+			expect((await job.run(signal(), undefined, "pool outside/web-b")).status).toBe("choice");
+			expect(requests.map(row => row.url.pathname)).toEqual([detailPath]);
+		}
+		const result = input.confirm ? await job.run(signal(), undefined, "pool demo/web-b") : first;
+		expect(result.status).toBe("complete");
+		expect(result.evidence.map(entry => entry.source)).toEqual(["case", "configuration", "audit"]);
+		expect(requests.map(row => [row.method, row.url.pathname])).toEqual([
+			["GET", detailPath],
+			["GET", namespacePath],
+			["GET", `${config}/origin_pools/web-b`],
+			["POST", audit],
+		]);
+	});
+
 	it("defers ambiguous inspection, uses only the verified namespace, and separates configuration and audit times", async () => {
 		const { service, requests } = fixture(url => {
 			switch (url.pathname) {
@@ -1104,9 +1205,9 @@ describe("Support case workflow", () => {
 		expect(pending.status).toBe("choice");
 		expect(pending.choices?.map(choice => choice.name)).toEqual(["web-a", "web-b"]);
 		expect(requests.map(entry => entry.url.pathname)).toEqual([detailPath, namespacePath, `${config}/origin_pools`]);
-		expect((await job.run(signal(), undefined, "pool web-other")).status).toBe("choice");
+		expect((await job.run(signal(), undefined, "pool outside/web-other")).status).toBe("choice");
 		expect(requests).toHaveLength(3);
-		const resolved = await job.run(signal(), undefined, "pool web-b");
+		const resolved = await job.run(signal(), undefined, "pool demo/web-b");
 		expect(resolved.status).toBe("complete");
 		expect(resolved.evidence).toEqual(
 			expect.arrayContaining([

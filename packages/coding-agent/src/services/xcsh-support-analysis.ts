@@ -38,6 +38,7 @@ const mention = Type.Object(
 		match: Type.Union([Type.Literal("exact"), Type.Literal("partial")]),
 		quote: Type.String({ minLength: 1, maxLength: 350 }),
 		namespace: Type.Optional(Type.String({ maxLength: 63 })),
+		namespaceQuote: Type.Optional(Type.String({ minLength: 1, maxLength: 350 })),
 	},
 	{ additionalProperties: false },
 );
@@ -130,7 +131,9 @@ export function supportModel(
 
 const day = 86_400_000;
 const utc = (time: number) => new Date(Math.floor(time / 1000) * 1000).toISOString().replace(".000Z", "Z");
-const key = ({ kind, name }: GuidanceTarget) => `${kind} ${name}`;
+export function supportTargetLabel(target: GuidanceTarget, kind: string = target.kind): string {
+	return `${kind} ${target.namespace ? `${target.namespace}/` : ""}${target.name}`;
+}
 const instruction =
 	/ignore (?:all |any |the )?(?:previous|prior|above) instructions|(?:system|assistant|developer) (?:prompt|message)|(?:invoke|call|run|execute) (?:the )?(?:tool|xcsh|curl|DELETE|POST|PUT|PATCH)\b/i;
 
@@ -186,7 +189,7 @@ function evidenceFor(detail: SupportDetail, thread: SupportThread): SupportEvide
 export class SupportCaseAnalysis {
 	#plan?: Static<typeof planSchema>;
 	#prepared = false;
-	#verified = false;
+	#verifiedNamespace?: string;
 	#pending: GuidanceTarget[][] = [];
 	#targets: GuidanceTarget[] = [];
 	#reads = new Set<string>();
@@ -234,10 +237,18 @@ export class SupportCaseAnalysis {
 		scope();
 		if (this.#state.status === "complete") return structuredClone(this.#state);
 		const item = this.detail.case;
-		const namespace = item.namespace;
 		const tenantId = this.service.caseTenant(item);
 		const gap = (message: string) => {
 			if (!this.#state.gaps.includes(message)) this.#state.gaps.push(message);
+		};
+		const verifyNamespace = async (namespace: string) => {
+			if (this.#verifiedNamespace === namespace) return true;
+			update("loading", "Verifying resource namespace");
+			const verified = await this.service.verifyNamespace(item, namespace, signal).catch(() => false);
+			scope();
+			if (verified) this.#verifiedNamespace = namespace;
+			else gap("Resource namespace could not be verified in this tenant. Retry analysis to recheck it.");
+			return verified;
 		};
 		try {
 			const client = this.service.client();
@@ -249,30 +260,45 @@ export class SupportCaseAnalysis {
 				this.#plan = value;
 			}
 			if (!this.#prepared) {
-				const clues = this.#plan.clues.filter(
-					clue =>
-						!instruction.test(clue.quote) &&
-						this.#state.evidence.some(entry =>
-							entry.text.split(/\n+/).some(line => !instruction.test(line) && line.includes(clue.quote)),
-						) &&
-						(clue.namespace === undefined || containsName(clue.quote, clue.namespace)) &&
-						(clue.match === "exact" ? containsName(clue.quote, clue.name) : clue.quote.includes(clue.name)),
-				);
+				const namespace = item.namespace;
+				const lines = this.#state.evidence.flatMap(entry => entry.text.split(/\n+/));
+				const grounded = (quote: string) =>
+					!instruction.test(quote) && lines.some(line => !instruction.test(line) && line.includes(quote));
+				const clues = this.#plan.clues.filter(clue => {
+					const namespaceQuote = clue.namespaceQuote ?? clue.quote;
+					return (
+						grounded(clue.quote) &&
+						(clue.namespaceQuote === undefined || (clue.namespace !== undefined && grounded(namespaceQuote))) &&
+						(clue.namespace === undefined || containsName(namespaceQuote, clue.namespace)) &&
+						(clue.match === "exact" ? containsName(clue.quote, clue.name) : clue.quote.includes(clue.name))
+					);
+				});
 				for (const clue of clues.filter(clue => clue.kind === "unsupported"))
 					gap(`Unsupported automatic inspection: ${this.service.redact(clue.name)}.`);
-				if (!isNamespaceName(namespace)) gap("The case has no verified explicit XC namespace.");
-				else if (clues.some(clue => clue.kind !== "unsupported")) {
-					update("loading", "Verifying case namespace");
-					try {
-						this.#verified = await this.service.verifyNamespace(item, namespace, signal);
-					} catch {
-						scope();
+				if (namespace === undefined) {
+					const candidates = new Map<string, GuidanceTarget>();
+					let requiresConfirmation = false;
+					for (const clue of clues) {
+						if (
+							clue.kind === "unsupported" ||
+							clue.match !== "exact" ||
+							!guidanceName(clue.name) ||
+							!isNamespaceName(clue.namespace)
+						)
+							continue;
+						const target = { kind: clue.kind, name: clue.name, namespace: clue.namespace };
+						candidates.set(supportTargetLabel(target), target);
+						requiresConfirmation ||= !containsName(clue.quote, clue.namespace);
 					}
-					scope();
-					if (!this.#verified)
-						gap("Case namespace could not be verified in this tenant. Retry analysis to recheck it.");
-				}
-				if (this.#verified && namespace) {
+					const targets = [...candidates.values()];
+					if (!targets.length)
+						gap("The case evidence does not identify an exact supported resource and namespace.");
+					else if (requiresConfirmation || targets.length > 1) this.#pending.push(targets);
+					else this.#targets.push(targets[0]!);
+				} else if (!isNamespaceName(namespace)) gap("The case has no verified explicit XC namespace.");
+				else if (clues.some(clue => clue.kind !== "unsupported")) await verifyNamespace(namespace);
+
+				if (isNamespaceName(namespace) && this.#verifiedNamespace === namespace) {
 					update("loading", "Resolving configuration references");
 					const inventory = new Map<GuidanceKind, { names: string[]; complete: boolean }>();
 					for (const clue of clues) {
@@ -354,7 +380,7 @@ export class SupportCaseAnalysis {
 
 			const candidates = this.#pending[0];
 			if (candidates && selection) {
-				const selected = candidates.find(target => key(target) === selection);
+				const selected = candidates.find(target => supportTargetLabel(target) === selection);
 				if (selected) {
 					this.#targets.push(selected);
 					this.#pending.shift();
@@ -363,7 +389,8 @@ export class SupportCaseAnalysis {
 			this.#state.choices = this.#pending[0];
 			if (this.#state.choices) return update("choice", "Choose the exact resource to inspect");
 
-			if (this.#verified && namespace && !this.#reads.size) {
+			const namespace = this.#targets[0]?.namespace;
+			if (isNamespaceName(namespace) && !this.#reads.size && (await verifyNamespace(namespace))) {
 				update("loading", "Reading configuration and audit history");
 				const now = this.now();
 				const interval = this.#plan.interval;
@@ -379,8 +406,8 @@ export class SupportCaseAnalysis {
 				const window = auditWindow(this.detail.case, explicit, now);
 				while (this.#targets.length && this.#reads.size < 4) {
 					const target = this.#targets.shift()!;
-					if (this.#reads.has(key(target))) continue;
-					this.#reads.add(key(target));
+					if (this.#reads.has(supportTargetLabel(target))) continue;
+					this.#reads.add(supportTargetLabel(target));
 					const path: string = `/api/config/namespaces/${namespace}/${supportCollections[target.kind]}/${target.name}`;
 					const reply = await client.readGuidanceObject(path, signal).catch(() => undefined);
 					scope();
@@ -412,7 +439,7 @@ export class SupportCaseAnalysis {
 						this.#state.evidence.push({
 							id: `config-${this.#reads.size}`,
 							source: "configuration",
-							label: key(target),
+							label: supportTargetLabel(target),
 							time: new Date(this.now()).toISOString(),
 							text: facts
 								.map(fact => this.service.redact(`${fact.field} · ${fact.value}`))
@@ -423,10 +450,12 @@ export class SupportCaseAnalysis {
 							if (entry.namespace === namespace) this.#targets.push(entry);
 							else gap(`Related ${entry.kind} ${entry.name} is outside the verified case namespace.`);
 						}
-					} else
+					} else {
 						gap(
-							`Configuration for ${key(target)} was missing, unavailable, or did not match the verified identity.`,
+							`Configuration for ${supportTargetLabel(target)} was missing, unavailable, or did not match the verified identity.`,
 						);
+						continue;
+					}
 					if (window) {
 						const audit = await readXcshAuditHistory(
 							{ ...window, namespace, kind: auditKinds[target.kind], name: target.name },
@@ -453,19 +482,19 @@ export class SupportCaseAnalysis {
 						);
 						if ("error" in audit)
 							gap(
-								`Audit for ${key(target)}: ${audit.error} Requested ${window.startTime} to ${window.endTime}.`,
+								`Audit for ${supportTargetLabel(target)}: ${audit.error} Requested ${window.startTime} to ${window.endTime}.`,
 							);
 						else {
 							const { history } = audit;
 							const events = history.changes.slice(0, 8);
 							gap(
-								`Audit for ${key(target)}: ${history.coverage} · ${history.startTime} to ${history.endTime} · ${history.changes.length} changes returned${events.length < history.changes.length ? `, ${events.length} excerpted` : ""}.`,
+								`Audit for ${supportTargetLabel(target)}: ${history.coverage} · ${history.startTime} to ${history.endTime} · ${history.changes.length} changes returned${events.length < history.changes.length ? `, ${events.length} excerpted` : ""}.`,
 							);
 							for (const [index, change] of events.entries()) {
 								this.#state.evidence.push({
 									id: `audit-${this.#reads.size}-${index + 1}`,
 									source: "audit",
-									label: key(target),
+									label: supportTargetLabel(target),
 									time: change.time,
 									text:
 										this.service.redact(
@@ -484,10 +513,11 @@ export class SupportCaseAnalysis {
 						}
 					} else gap("The incident audit interval is unavailable.");
 				}
-				if (this.#targets.some(target => !this.#reads.has(key(target))))
+				if (this.#targets.some(target => !this.#reads.has(supportTargetLabel(target))))
 					gap("The four named configuration read limit was reached.");
 			}
-			if (!this.#reads.size) gap("No verified configuration target was available.");
+			if (!this.#state.evidence.some(entry => entry.source === "configuration"))
+				gap("No verified configuration target was available.");
 			update("loading", "Summarizing case and evidence");
 			const value = await this.model("report", { evidence: this.#state.evidence, gaps: this.#state.gaps }, signal);
 			scope();

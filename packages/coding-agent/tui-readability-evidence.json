@@ -522,14 +522,14 @@
       "87595167"
     ],
     "packages/coding-agent/src/modes/components/support-panel.ts": [
-      "d12e7afe",
-      "a957ac68",
-      "c3ee4e73",
-      "9c01fdc6",
-      "b33c889e",
-      "306a4dff",
-      "3bb341f6",
-      "6330c2e0"
+      "cc162d7a",
+      "842ebbe2",
+      "c876b278",
+      "351eab10",
+      "4fa31404",
+      "b222d5ec",
+      "7f95df54",
+      "6bd09487"
     ],
     "packages/coding-agent/src/modes/components/support-table.ts": [
       "0272b20d",
@@ -2279,37 +2279,37 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 159,
+      "line": 164,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 171,
+      "line": 176,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 500,
+      "line": 505,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 502,
+      "line": 507,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 508,
+      "line": 513,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 509,
+      "line": 514,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },

@@ -22,7 +22,12 @@ import {
 	supportMatchesSearch,
 	watchSupportScope,
 } from "../../services/xcsh-support";
-import { type SupportAnalysis, SupportCaseAnalysis, type SupportModel } from "../../services/xcsh-support-analysis";
+import {
+	type SupportAnalysis,
+	SupportCaseAnalysis,
+	type SupportModel,
+	supportTargetLabel,
+} from "../../services/xcsh-support-analysis";
 import {
 	supportAnalysisLines,
 	supportCaseLines,
@@ -500,7 +505,7 @@ export class SupportDetailComponent implements Component {
 					selectorCompactRow(source[0] ?? ""),
 					...choices.map((choice, index) =>
 						selectorCompactRow(
-							`${index === this.#choice ? "›" : " "} ${choice.kind} ${choice.name}`,
+							`${index === this.#choice ? "›" : " "} ${supportTargetLabel(choice)}`,
 							index === this.#choice,
 						),
 					),
@@ -541,7 +546,7 @@ export class SupportDetailComponent implements Component {
 			if (choices?.length) {
 				if (matchesSelectorKey(data, "confirm")) {
 					const choice = choices[this.#choice]!;
-					void this.#run(`${choice.kind} ${choice.name}`);
+					void this.#run(supportTargetLabel(choice));
 				} else this.#choice = clamp(this.#choice + move(data, this.#capacity), choices.length - 1);
 				return;
 			}

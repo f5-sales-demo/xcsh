@@ -38,9 +38,10 @@ to open the list with **My Tickets** unchecked.
   switch among **Case**, **Conversation**, and **Analysis**. Conversation shows
   the original request followed by replies in chronological order. Press L to
   load earlier replies when available.
-- Analysis uses the active model and the case's verified XC namespace. It describes
-  reported symptoms, current configuration, historical audit events and recommended
-  checks. Select an exact resource when the case name matches multiple candidates.
+- Analysis uses the active model to summarize the tenant ticket and identify affected resources.
+  It verifies the linked resource namespace when provided, or uses a namespace and exact
+  resource reported in the case or replies. When the association or identity is ambiguous,
+  select a displayed kind and namespace/name before analysis reads the configuration and audit history.
   The view shows any missing evidence and the audit interval XC could search.
 - Run `/support comments OBJECT-NAME [UTC]` for a direct comment read. The cutoff is
   a UTC RFC 3339 timestamp and defaults to the current time.
@@ -60,7 +61,7 @@ specific case. “Summarize support ticket 00007655” shows an inline synopsis
 using the filtered conversation. You can also ask “What was the resolution?”
 after a synopsis or a lookup that found one ticket. Chat asks for a ticket
 number when the preceding result contains several tickets. Reply with the
-displayed resource kind and exact name when
+displayed resource kind and namespace/name when
 analysis asks you to choose. Expand the Support result for the conversation and source evidence.
 Draft choices come from the pinned
 [Console catalog](https://github.com/f5-sales-demo/console/releases/tag/catalog-v1.2.0).

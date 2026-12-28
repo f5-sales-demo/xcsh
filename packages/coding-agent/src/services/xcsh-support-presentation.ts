@@ -10,7 +10,7 @@ import {
 	supportPriorities,
 	supportUtcTimestamp,
 } from "./xcsh-support";
-import type { SupportAnalysis } from "./xcsh-support-analysis";
+import { type SupportAnalysis, supportTargetLabel } from "./xcsh-support-analysis";
 
 function fields(entries: Record<string, string | undefined>, showMissing = false): string[] {
 	return Object.entries(entries).flatMap(([label, value]) =>
@@ -424,7 +424,7 @@ export function supportAnalysisLines(analysis?: SupportAnalysis, expanded = true
 		: [];
 	return [
 		stage,
-		...(choices?.map(choice => `${choice.kind} ${choice.name}`) ?? []),
+		...(choices?.map(choice => supportTargetLabel(choice)) ?? []),
 		...sections.flatMap(([heading, entries]) => [
 			"",
 			heading,
