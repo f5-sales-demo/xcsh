@@ -142,7 +142,7 @@ dxcsh() {
 dxcsh -it "$XCSH_IMAGE"
 ```
 
-Use `/login` inside xcsh and `/exit` to quit. Repeat the last command to reuse state.
+Use `/model` inside xcsh and `/exit` to quit. Repeat the last command to reuse state.
 On Linux, matching your numeric UID/GID to the bind mounts avoids root-owned workspace
 files. Invoke this helper as an ordinary user. Do not use `sudo dxcsh` or make your
 workspace world-writable to fix a permission error. Docker Desktop translates bind
@@ -192,7 +192,7 @@ not automatically qualify a newer `latest` image.
 
 ## How do I authenticate and select a model?
 
-For a new state directory, start interactively and enter `/login`. Select the provider,
+For a new state directory, start interactively and enter `/model`. Select the provider,
 complete its sign-in flow, and choose a model offered to your account. The login and
 selection persist in container state. Browser sign-in happens on your host; follow
 the displayed device or authorization flow. See [model authentication](/xcsh/en/getting-started/model-authentication/)
@@ -512,7 +512,7 @@ user documentation is authored in English; locale maintenance follows repository
 
 | Symptom | Next step |
 | --- | --- |
-| Missing provider key or no usable model | Reopen `/login`, verify the selected provider/model, and pass the required environment names or private file on this run; imported routing does not import account login |
+| Missing provider key or no usable model | Reopen `/model`, verify the selected provider/model, and pass the required environment names or private file on this run; imported routing does not import account login |
 | Expired session or HTTP 401 | Renew through `auth login SERVICE` in the same state, or replace the supplied environment credential; a host-cache renewal does not replace a prior import |
 | HTTP 403 or denied resource access | Verify the account, model entitlement, repository/project/subscription/tenant selection, and required scopes; keep identity and resource-access checks separate |
 | Podman cannot connect after a start message | Inspect `podman machine list`, `podman system connection list`, and `podman info`; select the actual rootless connection and rerun setup, preserving existing machines |

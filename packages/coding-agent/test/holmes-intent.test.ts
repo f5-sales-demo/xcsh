@@ -26,7 +26,6 @@ import {
 	resumeHolmesIntent,
 } from "../src/routing/holmes-intent";
 import { ABLITERATION_FAMILY_ID } from "../src/routing/model-families";
-import { VERTEX_FAMILY_ID } from "../src/routing/vertex-family-access";
 import { createAgentSession } from "../src/sdk";
 import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import { ContextService } from "../src/services/xcsh-context";
@@ -243,7 +242,7 @@ test.each(["reasoning headroom", "provider recovery", "sidebar close", "context 
 							if (scenario === "context switch") {
 								setContextExecutionDelegatedTenant(settings, "https://fixture.example.test", {
 									routeName: "other",
-									tenantId: "different-tenant",
+									tenantId: "example-corp",
 								});
 								await complete.promise;
 							} else {
@@ -1385,7 +1384,7 @@ describe("Holmes initial intent", () => {
 	}, 30_000);
 });
 
-for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_FAMILY_ID] as const) {
+for (const family of Object.keys(familyIds) as FixtureFamilyId[]) {
 	test(`routes inline inventory and isolated analysis through the qualified ${family} assignments`, async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-inventory-session-"));
 		const auth = await AuthStorage.create(join(cwd, "auth.db"));
@@ -1397,33 +1396,10 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 		const provider: string[] = [];
 		const classifiers: string[] = [];
 		const answers: string[] = [];
-		const project = "fixture-vertex-project";
-		let fetchSpy: ReturnType<typeof vi.spyOn<typeof globalThis, "fetch">> | undefined;
 		let reads = 0;
 		try {
-			const registry = new ModelRegistry(auth, join(cwd, "models.yml"), { getVertexProject: () => project });
-			if (family === VERTEX_FAMILY_ID) {
-				await auth.set("google-vertex", {
-					type: "oauth",
-					vertexLoginId: "fixture-login",
-					access: "fixture-vertex-token",
-					refresh: "fixture-vertex-refresh",
-					expires: Date.now() + 3_600_000,
-				});
-				fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
-					Object.assign(
-						async (url: Parameters<typeof fetch>[0]) => {
-							expect(String(url)).toContain(`/projects/${project}/`);
-							return new Response("data: {}", { headers: { "Content-Type": "text/event-stream" } });
-						},
-						{ preconnect: fetch.preconnect },
-					),
-				);
-			}
-			const tiers =
-				family === VERTEX_FAMILY_ID
-					? { utility: { id: "gemini-helium" }, frontier: { id: "gemini-4-argon" } }
-					: enableFamily(registry, family);
+			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
+			const tiers = enableFamily(registry, family);
 			if (family === "openai-codex/openai" || family === ABLITERATION_FAMILY_ID)
 				vi.spyOn(registry, "getApiKeyForProvider").mockResolvedValue("synthetic-key");
 			const namespace = "demo";
@@ -1456,7 +1432,7 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 				}),
 				getActiveApiClient: () => ({
 					async readNamespace() {
-						return { tenantId: "fixture-tenant-id" };
+						return { tenantId: "example-corp" };
 					},
 					async readHttpLoadBalancerInventory() {
 						reads++;
@@ -1467,7 +1443,7 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 									{
 										name: "demo-app",
 										namespace,
-										tenant: "fixture-tenant-id",
+										tenant: "example-corp",
 										get_spec: {
 											domains: reads < 3 ? [sentinel] : ["analysis-domain.example.test"],
 											state: "VIRTUAL_HOST_READY",
@@ -1502,7 +1478,7 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 				)
 					cards.push(event.message.details);
 			});
-			session.agent.streamFn = (model, context, options) => {
+			session.agent.streamFn = (model, context) => {
 				const input = JSON.stringify(context.messages);
 				expect(input).not.toContain(sentinel);
 				const isInventory = context.systemPrompt?.startsWith("Classify an xcsh user's request");
@@ -1511,10 +1487,6 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 					expect(input).toContain("management");
 					expect(input).not.toContain("fixture-context-token");
 					classifiers.push(model.id);
-					if (family === VERTEX_FAMILY_ID) {
-						expect(options?.project).toBe(project);
-						expect(options?.apiKey).toBe("fixture-vertex-token");
-					}
 				} else if (!isHolmes) {
 					provider.push(input);
 					answers.push(model.id);
@@ -1589,7 +1561,6 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 			).toEqual(["inventory", "inventory", "analysis"]);
 		} finally {
 			await session?.dispose();
-			fetchSpy?.mockRestore();
 			auth.close();
 			await rm(cwd, { recursive: true, force: true });
 		}

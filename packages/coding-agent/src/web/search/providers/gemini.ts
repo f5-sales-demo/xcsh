@@ -479,7 +479,7 @@ export async function searchGemini(params: GeminiSearchParams): Promise<SearchRe
 	const auth = await findGeminiAuth();
 	if (!auth) {
 		throw new Error(
-			"No Gemini OAuth credentials found. Login with 'xcsh /login google-gemini-cli' or 'xcsh /login google-antigravity' to enable Gemini web search.",
+			"No Gemini OAuth credentials found. Configure an existing Google OAuth credential to enable Gemini web search.",
 		);
 	}
 

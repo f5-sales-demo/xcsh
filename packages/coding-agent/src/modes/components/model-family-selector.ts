@@ -11,10 +11,10 @@ import {
 	completeFamilyReview,
 	getModelFamilyDefinition,
 	isModelFamilyId,
-	type listModelFamilyProviders,
 	MODEL_FAMILIES,
 	type ModelFamilyId,
 	type ModelFamilyPickerState,
+	type ModelFamilyProvider,
 	type ModelFamilyReview,
 	modelSelector,
 } from "../../routing/model-families";
@@ -32,12 +32,12 @@ import {
 	selectorRow,
 } from "./selector-frame";
 
-type Providers = ReturnType<typeof listModelFamilyProviders>;
-const actionLabels = { refresh: "Refresh provider catalog", login: "Open /login" } as const;
+type Providers = readonly ModelFamilyProvider[];
+const actionLabels = { refresh: "Refresh provider catalog", login: "Reconnect provider" } as const;
 type FamilyAction = keyof typeof actionLabels;
 type Recovery = NonNullable<ModelFamilyPickerState["recovery"]>;
 const recoveryLabels: Record<Recovery["kind"], string> = {
-	login: "Login Required",
+	login: "Sign-in required",
 	checking: "Checking catalog",
 	refresh: "Refresh catalog",
 	unqualified: "No approved route",
@@ -167,6 +167,8 @@ export class ModelFamilySelectorComponent extends Container {
 		}
 
 		const { groups, ids, id, state, actions } = this.#view();
+		const directReview =
+			!!this.options.initialProvider && this.options.providers().flatMap(group => group.families).length === 1;
 		if (!ids.length) this.#selection.focusActions();
 		const inResults = this.#selection.state.group === "results";
 		const selectedAction = this.#selection.action(actions);
@@ -255,9 +257,9 @@ export class ModelFamilySelectorComponent extends Container {
 		return selectorFrame(
 			width,
 			height,
-			"Model families",
+			directReview ? "Review model family" : "Model families",
 			"",
-			this.#search.render(inner, "Search families: "),
+			directReview ? [] : this.#search.render(inner, "Search families: "),
 			body,
 			details,
 			[],
@@ -433,6 +435,8 @@ export class ModelFamilySelectorComponent extends Container {
 					}
 				}
 			} else {
+				if (this.options.initialProvider && this.options.providers().flatMap(group => group.families).length === 1)
+					return;
 				const previous = this.#search.getValue();
 				this.#search.handleInput(data);
 				if (this.#search.getValue() !== previous) {

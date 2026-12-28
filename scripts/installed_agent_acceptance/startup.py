@@ -29,9 +29,8 @@ if TYPE_CHECKING:
 
     from .scenarios import RunOptions
 
-MODEL_ID = "claude-sonnet-4-5"
-MODEL_LABEL = "Fixture Sonnet"
-GPT_LABEL = "GPT-6.2-Sol"
+MODEL_ID = "Anthropic · LiteLLM"
+MODEL_LABEL = MODEL_ID
 PROFILE = "Optional F5 XC setup · /context"
 DOWN = "\x1b[B"
 WIDTHS = (36, 76, 120)
@@ -42,8 +41,8 @@ SETUP_REOPEN = "Enter to reopen setup"
 STARTUP_CASES = (
     *MODEL_SETUP_CASES,
     "startup-first-run",
-    "startup-login-empty",
-    "startup-login-unavailable",
+    "startup-provider-empty",
+    "startup-provider-unavailable",
     "startup-model-banner",
     "startup-quiet",
     "startup-project",
@@ -113,11 +112,12 @@ class StartupJourney:
                 "deterministic",
                 self.options.tls,
                 None,
+                scripted_family=True,
             )
             env["COLORTERM"] = "truecolor"
             contexts = profile / "xdg-config/xcsh/contexts"
             local = cwd / ".xcsh/contexts"
-            self.configure_provider(profile, fixture, env, args)
+            self.configure_provider(profile, fixture)
             project_cases = (
                 ("startup-project", "startup-mixed")
                 if fixture.shared_profiles
@@ -180,33 +180,19 @@ class StartupJourney:
         self,
         profile: pathlib.Path,
         fixture: Fixture,
-        env: dict[str, str],
-        args: list[str],
     ) -> None:
         """Select a synthetic provider profile for the startup case."""
         contexts = profile / "xdg-config/xcsh/contexts"
-        if self.case in MODEL_SETUP_CASES:
-            env.pop("ANTHROPIC_API_KEY")
-            del args[-4:]
+        if self.case in MODEL_SETUP_CASES or self.case.startswith("startup-provider-"):
             qualify_scripted_family(profile, fixture, select_family=True)
-        elif self.case in (
-            "startup-first-run",
-            "startup-quiet",
-        ) or self.case.startswith("startup-login-"):
+        if self.case in ("startup-first-run", "startup-quiet"):
             shutil.rmtree(contexts)
-            env.pop("ANTHROPIC_API_KEY")
             (profile / "config/agent/models.yml").unlink()
-            del args[-4:]
-        else:
-            models_path = profile / "config/agent/models.yml"
-            models = json.loads(models_path.read_text())
-            name = "GPT-6.2 Sol" if self.case == "startup-model-banner" else MODEL_LABEL
-            models["providers"]["anthropic"]["modelOverrides"] = {
-                MODEL_ID: {"name": name}
-            }
-            write_json(models_path, models)
-            if self.case == "startup-model-banner":
-                args.extend(["--thinking", "high"])
+            config_path = profile / "config/agent/config.yml"
+            config = json.loads(config_path.read_text())
+            config.pop("routing", None)
+            config.pop("modelProviderAllowlist", None)
+            write_json(config_path, config)
 
     @staticmethod
     def set_environment_case(
@@ -428,23 +414,25 @@ class StartupJourney:
         if self.case == "startup-first-run":
             self.first_run(fixture, profile, launch)
             return
-        if self.case.startswith("startup-login-"):
-            self.login_recovery(fixture)
+        if self.case.startswith("startup-provider-"):
+            self.provider_recovery(fixture)
             return
         if self.case == "startup-quiet":
-            self.terminal.send("editor-ready")
+            self.capture("quiet-picker", "Add Model Provider")
+            self.terminal.send("\x1b")
+            self.terminal.send("/help")
             self.capture(
                 "quiet-editor",
-                "editor-ready",
+                "/help",
                 absent=("xcsh v", MODEL_LABEL, "Connect a model provider", PROFILE),
             )
             return
         if self.case == "startup-model-banner":
-            self.capture_ready("high", PROFILE, model=GPT_LABEL + " high")
+            self.capture_ready("family", PROFILE, model=MODEL_ID)
             self.terminal.send("! printf '%04d\\n' {1..80}\r")
             self.capture("collapsed-transcript", "more lines")
             self.terminal.send("\x0f")
-            self.capture("scrolled-transcript", "0080", absent=("xcsh v", GPT_LABEL))
+            self.capture("scrolled-transcript", "0080", absent=("xcsh v", MODEL_LABEL))
         elif self.case == "startup-resume-unbound":
             self.capture_ready("before-resume", PROFILE)
             self.terminal.send("/resume\r")
@@ -504,7 +492,7 @@ class StartupJourney:
 
     def model_setup(self, fixture: Fixture, profile: pathlib.Path) -> None:
         """Verify one fresh Enter and count loopback requests and persisted user turns."""
-        self.capture("model-picker", "Model families", "Anthropic", "OpenAI")
+        self.capture("model-picker", "Model providers", "LiteLLM")
         self.terminal.send("\x1b")
         self.capture("setup-cancelled", SETUP_REOPEN)
         self.terminal.send("blocked-typing")
@@ -513,7 +501,9 @@ class StartupJourney:
             "locked-composer", SETUP_REOPEN, absent=("blocked-typing", "blocked-paste")
         )
         self.terminal.send("\r")
-        self.capture("setup-reopened", "Model families")
+        self.capture("setup-reopened", "Model providers")
+        self.terminal.send("\r")
+        self.capture("family-choice", "Model families", "Anthropic", "OpenAI")
         self.verify_model_turns(fixture, profile, "beforeSelection", 0)
 
         self.terminal.send("anthropic")
@@ -594,46 +584,26 @@ class StartupJourney:
         profile: pathlib.Path,
         launch: tuple[list[str], dict[str, str], pathlib.Path],
     ) -> None:
-        """Connect a keyless fixture provider, save a model, and apply a wizard profile."""
-        self.capture(
-            "connect",
-            "Connect a model provider",
-            "/login",
-            absent=("Connect a provider", PROFILE),
-        )
-        self.terminal.send("/login\r")
-        self.capture("login-picker", "Connect a provider")
+        """Open setup from an empty profile, then configure a saved provider and tenant."""
+        self.capture("connect", "Add Model Provider", "Claude Pro", absent=(PROFILE,))
         self.terminal.send("\x1b")
-        self.capture("login-cancelled", "Connect a model provider", "/login")
-        self.vllm_review(fixture)
-        self.terminal.send(DOWN + "\r")
-        self.capture("connected", "Provider connected", "Browse models")
-        self.terminal.send("\r")
-        self.capture("model-picker", "claude-sonnet-4-5")
-        self.terminal.send("\x1b")
-        self.capture("model-picker-cancelled", "Provider connected", "Browse models")
-        self.terminal.send("\x1b")
-        self.capture(
-            "keyless-model-needed", "Choose a model", "/model", absent=(PROFILE,)
-        )
+        self.capture("setup-cancelled", SETUP_REOPEN)
         self.terminal.send("/model\r")
-        self.capture("model-picker-reopened", "claude-sonnet-4-5")
-        self.terminal.send("\r")
-        self.capture("model-reasoning", "Reasoning")
-        self.terminal.send("\r")
-        self.capture("model-scope", "Save as default")
-        self.terminal.send(DOWN + "\r")
-        review = "Review model selection"
-        self.terminal.wait(
-            lambda: (
-                review in self.text()
-                or (self.model_banner(MODEL_ID) is not None and PROFILE in self.text())
-            ),
-            "model-scope-applied",
+        self.capture("setup-reopened", "Add Model Provider")
+
+        args, env, cwd = launch
+        self.terminal.close()
+        self._terminal = None
+        qualify_scripted_family(profile, fixture, select_family=True)
+        connected = self.private / "connected"
+        connected.mkdir()
+        self._terminal = Terminal(
+            args, env, cwd, connected, columns=self.columns, rows=54
         )
-        if review in self.text():
-            self.capture("model-review", review)
-            self.terminal.send(DOWN + "\r")
+        self.capture("connected", "Model providers", "LiteLLM")
+        self.terminal.send("\r")
+        self.capture("family-choice", "Model families", "Anthropic", "OpenAI")
+        self.terminal.send("anthropic\r")
         self.capture_ready("model-active", PROFILE, model=MODEL_ID)
         self.terminal.send("/context create\r")
         self.capture("wizard-url", "Operating tenant API URL")
@@ -670,35 +640,21 @@ class StartupJourney:
             absent=(PROFILE,),
         )
 
-    def vllm_review(self, fixture: Fixture) -> None:
-        """Reach the saved connection review through the explicit login command."""
-        self.terminal.send("/login vllm\r")
-        self.capture("endpoint", "vLLM Base URL")
-        self.terminal.send(fixture.provider_url + "\r")
-        self.capture("credential", "Optional vLLM API key")
-        self.terminal.send("\r")
-        self.capture("connection-review", "Review vLLM connection")
-
-    def login_recovery(self, fixture: Fixture) -> None:
-        """Retry broken post-commit discovery without entering credentials again."""
-        self.capture("before-login", "Connect a model provider", "/login")
-        self.vllm_review(fixture)
-        if self.case == "startup-login-empty":
+    def provider_recovery(self, fixture: Fixture) -> None:
+        """Refresh an empty or unreachable LiteLLM catalog from the family review."""
+        self.capture("configured", "Model providers", "LiteLLM")
+        previous_ids = fixture.state.model_ids
+        if self.case == "startup-provider-empty":
             fixture.state.model_ids = []
         else:
             fixture.state.model_status = 503
-        self.terminal.send(DOWN + "\r")
-        self.capture(
-            "connection-saved",
-            "Connection saved",
-            "Retry connection",
-            absent=("Browse models",),
-        )
-        fixture.state.model_status = 200
-        fixture.state.model_ids = ["claude-sonnet-4-5"]
         self.terminal.send("\r")
-        self.capture("retry-connected", "Provider connected", "Browse models")
-        self.terminal.send("\x1b")
-        self.capture("retry-exited", "Choose a model", "/model", absent=(PROFILE,))
-        self.terminal.send("/help")
-        self.capture("next-editor-input", "/help")
+        self.capture("family-choice", "Model families")
+        self.terminal.send("anthropic\t" + DOWN + "\r")
+        self.capture("catalog-unavailable", "Refresh catalog")
+        fixture.state.model_status = 200
+        fixture.state.model_ids = previous_ids
+        self.terminal.send("\r")
+        self.capture("catalog-refreshed", "claude-sonnet-5-5")
+        self.terminal.send("\x1b\x1b\x1b")
+        self.capture("retry-exited", SETUP_REOPEN)

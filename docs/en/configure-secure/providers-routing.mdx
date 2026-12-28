@@ -11,185 +11,43 @@ head:
       .sl-markdown-content table { display: block; max-width: 100%; overflow-x: auto; }
 ---
 
-xcsh resolves a requested model against available providers and credentials. A provider-qualified model name is the most explicit route.
+## How do I choose a model family?
 
-GPT-6.1 Sol uses `gpt-6.1-sol` under `openai`, `openai-codex`, or `litellm` when the account's
-discovery catalog advertises it. Direct API requests accept text and images, return text, and use
-Responses for tool calling. The API context limit is 1,050,000 tokens, with at most 922,000 input
-and 128,000 output tokens. API reasoning choices are `low`, `medium`, `high`, `xhigh`, and `max`;
-the default is `medium`. Subscription presets and their provider default come from discovery,
-including Ultra where advertised. Saved roles can override that default independently.
+Open `/model` or press Ctrl+L. The wizard lists configured providers, including connections that need attention. Choose **Add Model Provider** to connect another provider.
 
-Standard is the default speed; Fast selects `priority` where the route supports it. Sol has no
-Ultrafast option. A bundled model entry does not establish account entitlement.
+- **LiteLLM** opens a choice between Anthropic and OpenAI. The Anthropic family assigns Haiku, Sonnet, and Opus to utility, balanced, and frontier over Anthropic Messages. The OpenAI family assigns Luna, Terra, and Sol over OpenAI Responses.
+- **ChatGPT Plus/Pro** opens the OpenAI family review. Sol is the approved default. The review shows when an optional assignment falls back to Sol.
+- **Abliteration** opens the Chat Completions family review. Flash serves utility requests, Flash v2 handles balanced turns and images, and Large v2 handles comparisons and text-only planning.
+
+Choose **Apply** after checking the assignments. xcsh applies the family to the current conversation and saves it as the default. When a turn is running, xcsh applies the change after the turn finishes. A fresh conversation restores a usable saved family. A resumed conversation restores its committed assignments.
+
+Choose **Reconnect provider** if a credential has expired. Choose **Refresh provider catalog** after the connection or model inventory changes. Both actions preserve the current selection until Apply.
 
 ## How do I connect Abliteration?
 
-Run `/login abliteration` and paste a project API key from the console. The masked prompt validates
-the key against the project catalog. You can also set `ABLITERATION_API_KEY` or the vendor alias
-`ABLIT_KEY`. When both are set, xcsh uses `ABLITERATION_API_KEY`. `/logout abliteration` removes
-the stored key. Clear the environment variables separately if you configured them.
-
-Open **Abliteration** in `/model` to review the project's qualified Chat Completions assignments.
-Use an exact headless model selector for the Responses and Messages connections. Messages
-supports native web fetch and input-token counting.
-
-The three current models below passed live checks on all three routes. [Abliteration model catalog](https://docs.abliteration.ai/models)
-
-| Model | Model ID | Input |
-| --- | --- | --- |
-| Abliterated Large v2 | `abliterated-model-large-v2` | Text |
-| Abliterated Large Flash | `abliterated-model-large-flash` | Text, images |
-| Abliterated Model | `abliterated-model` | Text, images |
-
-| Route | API | Live web search |
-| --- | --- | --- |
-| `abliteration` | OpenAI Chat Completions | Project domain settings |
-| `abliteration-responses` | OpenAI Responses | Project settings and request `allowed_domains` |
-| `abliteration-messages` | Anthropic Messages | Project settings and request `allowed_domains` and `blocked_domains` |
-
-```bash
-xcsh --list-models abliteration
-xcsh --model abliteration-responses/abliterated-model-large-v2 --print "Explain DNS TTL."
-```
-
-All three routes support streaming, function tools, structured output, and images on models that
-advertise image input. Responses sends conversation history with each request and sets
-`store: false`. Prompt caching is automatic, and xcsh sends a per-session affinity hint.
-Choose **Low · hide trace** on Large v2 to use low-effort reasoning with the trace hidden. Published project
-policies apply on all routes, and the project key goes only to `api.abliteration.ai`. The organization
-must enable Abliteration web tools before these routes can search or fetch.
-
-In the pi-ai SDK, set `abliterationWebFetch: { maxUses: 1 }` to enable native web fetch on a
-Messages request. Use `countAbliterationMessageTokens(model, context, options)` on the same
-route to count input tokens before generation. [Abliteration API documentation](https://docs.abliteration.ai/compatibility-matrix)
+Choose **Abliteration** in **Add Model Provider**. Paste a project API key into the masked prompt. The wizard checks the key against the project catalog before saving the connection. You can also set `ABLITERATION_API_KEY` or `ABLIT_KEY` in your environment. Use `/logout` to remove a stored key.
 
 ## How do I confirm a route?
 
-Run `xcsh --list-models <PROVIDER>`, then pass one returned name to `--model`. Environment keys and supported subscription sessions authenticate providers; never store tokens in committed settings.
+Open the provider's family review and check the exact model and transport for each assignment. Send a no-tool prompt, then inspect the recorded provider and model in the conversation. Restart xcsh to verify that your saved family opens the composer.
 
-## How do I choose a model family?
-
-Open `/model` or press Ctrl+L. The picker shows your current and saved default families.
-Highlight an Anthropic or OpenAI family under **LiteLLM**, **ChatGPT Plus/Pro**, or
-**Abliteration** to review its assignments. On a row marked **Login Required**, press Enter
-or click the row to open provider setup. Use **Refresh catalog** to recheck available routes
-after a catalog failure or an access change. The picker keeps your current model and saved
-default during setup and catalog refresh.
-
-Press Enter on a ready family to apply it to this conversation and save it as the default.
-If a turn is in progress, xcsh saves and applies the selection after it finishes. Fresh
-conversations use the qualified saved default and resumed conversations restore their
-committed family. If that choice is unavailable, xcsh checks the connected providers. It saves
-a sole qualified family automatically or opens the choice to you with `/model`.
-
-Holmes validates supported lookups before it chooses the answer model. It uses the balanced
-tier for single lookups and linked health checks, frontier for comparisons, and utility for
-brief orientation. Eligible paraphrases can use one utility classification call. A missing
-namespace prompts one question before xcsh reads the resource.
-
-- **Anthropic · LiteLLM** assigns Haiku, Sonnet, and Opus to utility, balanced, and frontier.
-- **OpenAI · LiteLLM** assigns Luna, Terra, and Sol to utility, balanced, and frontier.
-- **OpenAI · ChatGPT Plus/Pro** uses the signed-in subscription. Sol is the approved default.
-  The preview shows when an optional assignment uses that default.
-- **Abliteration · Chat Completions** uses Flash for utility, Flash v2 for balanced turns and images,
-  and Large v2 for comparisons and text-only planning.
-
-If a LiteLLM preview identifies an unqualified tier, run
-`xcsh models audit --provider litellm --model MODEL_ID` and check the routes again.
-
-## How do I choose an exact model?
-
-Use `xcsh --model PROVIDER/MODEL_ID --print "your prompt"` for a direct headless request.
-Use `/model` to select a family in interactive sessions.
-
-Open `/login` to see providers that are configured, credential-backed, allowlisted, active, or freshly detected. Optional local runtimes do not appear merely because xcsh attempted an automatic probe. Choose `Add provider…` to search the complete built-in catalog.
-
-Provider rows use human status labels. Press Right on a row to inspect its credential source, last verification, sanitized failure reason, model visibility, and any grouped routes. `/logout` lists only providers with stored credentials that xcsh can remove; environment and configuration credentials are not presented as removable.
-
-Provider grouping in `models.yml` is also used by the management view:
-
-```yaml
-providers:
-  litellm:
-    picker:
-      groupId: litellm
-      groupLabel: LiteLLM
-      sectionLabel: OpenAI
-    modelAllowlist:
-      - gpt-6-luna
-      - gpt-5.6-terra
-      - gpt-6-sol
-      - gpt-6-astra
-      - gpt-5.6-luna
-      - gpt-5.6-sol
-  anthropic:
-    picker:
-      groupId: litellm
-      groupLabel: LiteLLM
-      sectionLabel: Anthropic
-    modelAllowlist:
-      - claude-haiku-4-5
-      - claude-sonnet-5
-      - claude-opus-5-5
-      - claude-opus-5
-```
-
-`modelProviderAllowlist` is a settings key that limits normal `/model` visibility. An empty list means no picker restriction; it does not make every built-in provider relevant in `/login`. Explicit provider-qualified command-line selection and direct `/login <provider>` remain available.
+## Run a configured family headlessly
 
 ```bash
-xcsh config set modelProviderAllowlist '["litellm", "anthropic"]'
-xcsh config set modelProviderOrder '["litellm", "anthropic", "google-vertex"]'
+xcsh --model-family openai-codex/openai --no-tools --print "Explain DNS TTL."
 ```
 
-For command-line selection, qualify the provider whenever several usable providers expose the same model ID. A bare `--model` value succeeds only when one usable provider matches; otherwise xcsh prints the qualified choices and exits nonzero in noninteractive mode.
-
-The two explicit Fable aliases are an exception to general fuzzy selection:
-
-```bash
-xcsh --model fable
-xcsh --model anthropic/fable
-```
-
-Both select `anthropic/claude-fable-5-1` deterministically.
+Other family IDs are `litellm/openai`, `litellm/anthropic`, and `abliteration/abliteration`. List discovered models with `xcsh --list-models <PROVIDER>`. Use `/model` in an interactive session to make a connection or set a default for future sessions.
 
 ## Where does LiteLLM fit?
 
-LiteLLM is an optional provider proxy installed or checked with `xcsh setup litellm`. Its base uniform resource locator (URL) and credential belong in the runtime environment. Successful text Responses support does not imply Realtime or audio support; test the exact endpoint your workflow uses.
+The wizard saves the gateway URL and API key for the current profile. You can also supply `LITELLM_BASE_URL` and `LITELLM_API_KEY` in the runtime environment. In a split-route configuration, discovery uses the gateway's OpenAI model catalog, and generation uses `/openai/v1/responses` for GPT models and `/anthropic/v1/messages` for Claude models.
 
-Generated LiteLLM configuration discovers supported GPT and Claude chat families from the gateway catalog.
-On a split-route gateway, GPT models use `/openai/v1/responses` and Claude models use `/anthropic/v1/messages`.
-The registry takes token limits from the gateway and preserves separate metadata for the ChatGPT subscription.
-A custom `modelAllowlist` can further constrain a provider's catalog.
+The provider's `modelAllowlist` in `models.yml` can narrow its catalog. Use the `modelProviderAllowlist` setting to limit which supported providers appear in `/model`.
 
-Use `litellm/latest-sol:high` to select the newest available Sol on LiteLLM with high reasoning.
-OpenAI and ChatGPT subscription also support `openai/latest-sol` and `openai-codex/latest-sol`.
-Anthropic supports `anthropic/latest-haiku`, `anthropic/latest-sonnet`, and `anthropic/latest-opus`.
-The selector stays within the specified provider and model family. If discovery fails, it can use a
-cached catalog. A successful refresh removes models the account no longer advertises.
-
-## How do I test licensed Vertex locally?
-
-`bun run dev` and local coding-agent binary builds load the licensed Vertex OAuth client pair automatically. Explicit `XCSH_VERTEX_OAUTH_CLIENT_ID` and `XCSH_VERTEX_OAUTH_CLIENT_SECRET` build inputs take precedence; supply both together.
-
-For local UAT, the first launch can recover the embedded client pair from an installed official xcsh binary
-and retain it in `$XDG_CONFIG_HOME/xcsh/vertex-build.json` (default `~/.config/xcsh/vertex-build.json`). The
-file is outside the checkout, shared by local sessions and worktrees for the same operating-system user, and
-created with owner-only permissions. Each worktree needs this development/build launcher to load it
-automatically. Later launches reuse it even if the installed binary changes.
-`XCSH_VERTEX_OAUTH_CREDENTIALS_FILE` selects another private local file containing `clientId` and
-`clientSecret` fields.
-
-The source-runtime preload keeps the pair in process memory; local compiled candidates embed it. Do not copy
-this file or its values into source control, logs, or UAT reports. CI does not read or recover workstation
-credentials: official release builds continue to receive the pair through GitHub secrets. Unit tests use
-fixture credentials; the live provider smoke script uses the same local preload as development UAT.
-
-Route selection is complete only when the provider, account, and model all match the intended
-boundary. Use `/model` in the TUI or the explicit model flag shown by `xcsh --help`, send a no-tool
-identity prompt, and inspect the session metadata. Switching a model affects subsequent turns; it
-does not rewrite earlier entries. Remove temporary route overrides and start a new session to verify
-the default path independently.
+```bash
+xcsh config set modelProviderAllowlist '["litellm", "openai-codex"]'
+```
 
 ## Audit a LiteLLM gateway
 

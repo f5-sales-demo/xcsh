@@ -63,14 +63,14 @@ test.skipIf(process.platform === "win32")(
 				send(`\x1b[<0;${col};${row + 1}M\x1b[<0;${col};${row + 1}m`);
 			};
 			try {
-				await until("Connect a provider", true, 30000);
+				await until("Add Model Provider", true, 30000);
 				for (let i = 0; i < 150 && !keyboardReady; i++) await Bun.sleep(20);
 				expect(keyboardReady).toBeTrue();
 				send("\x18a");
-				await until("Connect a provider");
+				await until("Add Model Provider");
 				expect(lines()[0]).not.toContain("Command Center");
 				send("\x1b[27;1u\x1b[27;1u");
-				await until("Connect a provider", false);
+				await until("Add Model Provider", false);
 				const center = "Command Center features are coming";
 				const left = "\x1b[D";
 				const right = "\x1b[C";
@@ -280,10 +280,10 @@ test.skipIf(process.platform === "win32")(
 				pty.resize(width, ROWS);
 			};
 			try {
-				await until(has("Connect a provider"), 30000);
+				await until(has("Add Model Provider"), 30000);
 				await until(() => keyboardReady);
 				send("\x1b");
-				const report = await until(frame => has("Primary fixture")(frame) && !has("Connect a provider")(frame));
+				const report = await until(frame => has("Primary fixture")(frame) && !has("Add Model Provider")(frame));
 				expect(has(RESOURCE_PLACEHOLDER)(report)).toBeFalse();
 				clickRow(report, "Primary fixture");
 				const split = await until(has(RESOURCE_PLACEHOLDER));

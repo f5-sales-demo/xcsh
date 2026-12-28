@@ -77,7 +77,6 @@ Create `~/.config/xcsh/prototype.json`, owned by the build account with mode 060
   "keychain": "~/Library/Keychains/login.keychain-db",
   "keychain_password_file": "~/.config/xcsh/prototype-keychain-password.txt",
   "notary_profile": "xcsh-prototype",
-  "vertex_file": "~/.config/xcsh/vertex-build.json",
   "bun": "/opt/homebrew/bin/bun"
 }
 ```
@@ -90,10 +89,6 @@ also be selected. Default keychain, search list and lock settings are preserved.
 Keep a local owner/purpose/release-condition manifest alongside persistent
 credential files; remove them when prototype automation is retired or rotate
 them when the corresponding credential changes.
-
-The licensed Vertex file must also be owner-only JSON with nonempty `clientId`
-and `clientSecret` fields. Its values remain on the iMac and are passed to the
-existing licensed compiler. They never enter the source archive or public receipt.
 
 Store and validate the notarization credential once:
 

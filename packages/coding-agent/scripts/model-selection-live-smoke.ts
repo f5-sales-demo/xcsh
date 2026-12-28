@@ -1,66 +1,38 @@
-import "../../../scripts/dev-vertex-credentials";
-/** Minimal authenticated request checks. Reports no credentials or provider response bodies. */
-import { completeSimple, Effort } from "@f5-sales-demo/pi-ai";
+/** Verify one configured family with a minimal request and report only its resolved route. */
+import { completeSimple } from "@f5-sales-demo/pi-ai";
 import { ModelRegistry } from "../src/config/model-registry";
-import { Settings } from "../src/config/settings";
+import { completeFamilyReview, isModelFamilyId, modelSelector, reviewModelFamily } from "../src/routing/model-families";
 import { discoverAuthStorage } from "../src/sdk";
 
-const settings = await Settings.init();
+const family = process.argv[2];
+if (!isModelFamilyId(family)) throw new Error("Pass a supported model family ID.");
+
 const auth = await discoverAuthStorage();
-const registry = new ModelRegistry(auth);
-const results: { selector: string; outcome: string; reason?: string }[] = [];
+const registry = new ModelRegistry(auth, undefined, { supportedModelsOnly: true });
+const sessionId = crypto.randomUUID();
 try {
-	const targets = [
-		["google-vertex", "gemini-4-argon"],
-		["anthropic", "claude-haiku-4-5"],
-		["openai-codex", "gpt-5.6-luna"],
-	];
-	for (const provider of ["ollama", "vllm"]) {
-		await registry.refreshProvider(provider, "online");
-		const model = registry.getAvailable().find(model => model.provider === provider);
-		if (model) targets.push([provider, model.id]);
-		else results.push({ selector: provider, outcome: "blocked", reason: "No local model discovered" });
-	}
-	for (const [provider, id] of targets) {
-		const selector = `${provider}/${id}`;
-		try {
-			await registry.refreshProvider(provider, "online");
-			const model = registry.find(provider, id);
-			if (!model) {
-				results.push({ selector, outcome: "blocked", reason: "Model absent from catalog" });
-				continue;
-			}
-			const apiKey = await registry.getApiKey(model);
-			if (!apiKey) {
-				results.push({ selector, outcome: "blocked", reason: "Authentication unavailable" });
-				continue;
-			}
-			const vertex = provider === "google-vertex";
-			const local = provider === "ollama" || provider === "vllm";
-			const response = await completeSimple(
-				model,
-				{ messages: [{ role: "user", content: "Reply with exactly UAT_OK.", timestamp: Date.now() }] },
-				{
-					apiKey,
-					maxTokens: vertex ? 4096 : local ? 1024 : 128,
-					...(local ? { reasoning: Effort.Low } : {}),
-					signal: AbortSignal.timeout(local ? 120000 : 45000),
-					...(vertex ? { project: settings.get("providers.vertexProject"), location: "global" } : {}),
-				},
-			);
-			const passed =
-				response.stopReason === "stop" &&
-				response.content.some(block => block.type === "text" && block.text.includes("UAT_OK"));
-			results.push({
-				selector,
-				outcome: passed ? "passed" : "blocked",
-				reason: passed ? undefined : `Provider returned ${response.stopReason}`,
-			});
-		} catch {
-			results.push({ selector, outcome: "blocked", reason: "Live request unavailable" });
-		}
-	}
+	const review = await reviewModelFamily(registry, sessionId, family);
+	if (!completeFamilyReview(review)) throw new Error(review.error ?? "The family review is incomplete.");
+	const model = review.models.balanced;
+	const apiKey = await registry.getApiKey(model, sessionId);
+	if (!apiKey) throw new Error("Provider authentication is unavailable. Reconnect with /model.");
+	const response = await completeSimple(
+		model,
+		{ messages: [{ role: "user", content: "Reply with exactly UAT_OK.", timestamp: Date.now() }] },
+		{ apiKey, maxTokens: 512, signal: AbortSignal.timeout(45_000) },
+	);
+	const passed =
+		response.stopReason === "stop" &&
+		response.content.some(block => block.type === "text" && block.text.trim() === "UAT_OK");
+	console.log(
+		JSON.stringify({
+			family,
+			selector: modelSelector(model),
+			transport: model.api,
+			outcome: passed ? "passed" : "failed",
+		}),
+	);
+	if (!passed) process.exitCode = 1;
 } finally {
 	auth.close();
 }
-console.log(JSON.stringify(results, null, 2));

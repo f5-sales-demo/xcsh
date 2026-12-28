@@ -224,7 +224,7 @@ test("a blocked ChatGPT row opens its setup from Enter and a rendered mouse clic
 		);
 		h.selector.handleInput("chatgpt");
 		const lines = h.render().split("\n");
-		const row = lines.findIndex(line => line.includes("Login Required"));
+		const row = lines.findIndex(line => line.includes("Sign-in required"));
 		expect(row).toBeGreaterThan(-1);
 		expect(lines.join("\n")).toContain("Enter: sign in");
 		expect(lines.join("\n")).not.toContain("No qualified route");
@@ -317,11 +317,7 @@ test("picker diagnosis distinguishes credentials, catalog states and a fresh unq
 		refreshProvider,
 	};
 	const inspect = () => inspectModelFamilyPicker(registry as unknown as ModelRegistry, "openai-codex/openai");
-	expect(listModelFamilyProviders(registry, ["abliteration"]).map(group => group.id)).toEqual([
-		"litellm",
-		"openai-codex",
-		"google-vertex",
-	]);
+	expect(listModelFamilyProviders(registry, ["abliteration"])).toEqual([]);
 	expect(inspect().recovery?.kind).toBe("login");
 	Object.assign(access, { configured: true, status: "connected", credentialSource: "stored-oauth" });
 	expect(inspect().recovery?.kind).toBe("login");
@@ -361,13 +357,13 @@ test.each([
 	};
 	const initial = h.render();
 	const expected = geometry(initial);
-	expect(initial).toContain("Open /login");
+	expect(initial).toContain("Reconnect provider");
 	h.selector.handleInput(down);
 	const selected = h.render();
 	expect(geometry(selected)).toEqual(expected);
 	expect(selected).toContain("❯ OpenAI");
 	h.selector.handleInput("\t");
-	expect(h.render()).toContain("❯ Open /login");
+	expect(h.render()).toContain("❯ Reconnect provider");
 	expect(geometry(h.render())).toEqual(expected);
 	h.selector.handleInput(down);
 	expect(h.render()).toContain("❯ Refresh provider catalog");

@@ -23,10 +23,8 @@ import { contextProfileRows } from "../modes/components/context-profile-display"
 import { reviewIntegrationConfiguration } from "../modes/components/integration-configuration";
 import { type ActionReview, StaleActionReviewError } from "../modes/components/reviewed-action";
 import { runReviewedAction } from "../modes/components/reviewed-action-dialog";
-import { getLoginOptions } from "../modes/controllers/login-options";
 import { theme } from "../modes/theme/theme";
 import type { InteractiveModeContext } from "../modes/types";
-import { reviewClipboardAction } from "../modes/utils/clipboard-action";
 import { personProfileService } from "../person-profile/service";
 import { resolveRemoteThreadId } from "../remote-control/thread-identity";
 import { createContextEnv } from "../services/context-env";
@@ -859,76 +857,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
-		name: "login",
-		description: t("commands.login.description"),
-		inlineHint: t("commands.login.inlineHint"),
-		allowArgs: true,
-		handle: async (command, runtime) => {
-			const manualInput = runtime.ctx.oauthManualInput;
-			const args = command.args.trim();
-			if (args.toLowerCase() === "copy") {
-				const url = manualInput.authorizationUrl;
-				if (url) {
-					await reviewClipboardAction(runtime.ctx, {
-						title: "sign-in URL copy",
-						identity: `login:${manualInput.pendingProviderId}:authorization-url`,
-						label: "Current sign-in URL",
-						success: "Sign-in URL copied to the local clipboard.",
-						reopen: "Run /login copy while this login is waiting to review it again.",
-						current: () => manualInput.authorizationUrl === url,
-						resolveText: () => manualInput.authorizationUrl,
-					});
-				} else runtime.ctx.showWarning(t("commands.login.noUrlToCopy"));
-				runtime.ctx.editor.setText("");
-				return;
-			}
-			if (args.length > 0) {
-				const matchedProvider = getLoginOptions().find(provider => provider.id === args);
-				if (matchedProvider) {
-					if (manualInput.hasPending()) {
-						const pendingProvider = manualInput.pendingProviderId;
-						const message = pendingProvider
-							? t("commands.login.alreadyInProgressFor", {
-									provider: pendingProvider,
-								})
-							: t("commands.login.alreadyInProgress");
-						runtime.ctx.showWarning(message);
-						runtime.ctx.editor.setText("");
-						return;
-					}
-					void runtime.ctx.showOAuthSelector("login", matchedProvider.id);
-					runtime.ctx.editor.setText("");
-					return;
-				}
-				const submitted = manualInput.submit(args);
-				if (submitted) {
-					runtime.ctx.showStatus(t("commands.login.callbackReceived"));
-				} else {
-					runtime.ctx.showWarning(t("commands.login.noCallbackWaiting"));
-				}
-				runtime.ctx.editor.setText("");
-				return;
-			}
-
-			if (manualInput.hasPending()) {
-				const provider = manualInput.pendingProviderId;
-				const message = provider
-					? t("commands.login.alreadyInProgressFor", { provider })
-					: t("commands.login.alreadyInProgress");
-				runtime.ctx.showWarning(message);
-				runtime.ctx.editor.setText("");
-				return;
-			}
-
-			void runtime.ctx.showOAuthSelector("login");
-			runtime.ctx.editor.setText("");
-		},
-	},
-	{
 		name: "logout",
 		description: t("commands.logout.description"),
 		handle: (_command, runtime) => {
-			void runtime.ctx.showOAuthSelector("logout");
+			void runtime.ctx.showProviderLogout();
 			runtime.ctx.editor.setText("");
 		},
 	},

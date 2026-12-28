@@ -88,7 +88,6 @@
 		"chalk": "latest",
 		"diff": "latest",
 		"fflate": "latest",
-		"google-auth-library": "latest",
 		"linkedom": "latest",
 		"lru-cache": "latest",
 		"puppeteer": "latest",

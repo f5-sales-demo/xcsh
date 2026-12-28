@@ -577,7 +577,7 @@ def staple(file: PathLike) -> None:
 def preflight(config_file: PathLike, scratch: PathLike) -> Json:
     """Validate private inputs and exercise real signing and notarization access."""
     config = private_json(config_file)
-    for key in ("signing_identity", "keychain", "notary_profile", "vertex_file"):
+    for key in ("signing_identity", "keychain", "notary_profile"):
         if not isinstance(config.get(key), str) or not config[key]:
             _abort(ValueError, f"Private prototype configuration requires {key}")
     config["keychain"] = str(Path(config["keychain"]).expanduser().resolve(strict=True))
@@ -591,12 +591,6 @@ def preflight(config_file: PathLike, scratch: PathLike) -> Json:
         )
     if config.get("keychain_password_file"):
         unlock_keychain(config["keychain"], config["keychain_password_file"])
-    vertex = private_json(config["vertex_file"])
-    if not all(
-        isinstance(vertex.get(k), str) and vertex[k].strip()
-        for k in ("clientId", "clientSecret")
-    ):
-        _abort(ValueError, "Licensed Vertex input file is incomplete")
     # A real signing operation proves ACL access; identity enumeration does not.
     probe = Path(scratch) / "signing-probe"
     shutil.copyfile("/usr/bin/true", probe)
@@ -615,5 +609,4 @@ def preflight(config_file: PathLike, scratch: PathLike) -> Json:
             "json",
         ]
     )
-    config["vertex"] = vertex
     return config

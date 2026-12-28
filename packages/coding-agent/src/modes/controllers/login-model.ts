@@ -3,7 +3,6 @@ import { canonicalizeOAuthProviderId, type Model, ReasoningEffort } from "@f5-sa
 import { findAutomaticModel } from "../../config/model-catalog";
 import { DEFAULT_MODEL_ROLES, type Settings } from "../../config/settings";
 import type { VllmDiscoveredModel } from "../../config/vllm-config";
-import { VERTEX_LOGIN_MODEL } from "./vertex-login-flow";
 
 export interface LoginModelChoice {
 	label: string;
@@ -40,14 +39,6 @@ export const GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE: LoginModelChoice = {
 	provider: "google-antigravity",
 	modelId: "gemini-3.6-flash-high",
 	thinkingLevel: ThinkingLevel.High,
-};
-
-export const GOOGLE_VERTEX_LOGIN_MODEL_CHOICE: LoginModelChoice = {
-	label: "Gemini 4 Argon",
-	description: "Corporate Vertex AI model with medium reasoning",
-	provider: "google-vertex",
-	modelId: VERTEX_LOGIN_MODEL,
-	thinkingLevel: ThinkingLevel.Medium,
 };
 
 export const OPENAI_CODEX_LOGIN_MODEL_CHOICE: LoginModelChoice = {
@@ -146,7 +137,7 @@ interface ModelApplicableSession extends BaseModelApplicableSession {
 }
 
 /**
- * After a successful `/login`, apply the model the user explicitly selected as
+ * After a successful provider connection, apply the model the user explicitly selected as
  * the active and persisted default model, including its thinking level.
  *
  * Returns true when the exact provider/model pair resolves after registry refresh.
@@ -297,7 +288,6 @@ export function getLoginRecommendation(
 		ANTHROPIC_LOGIN_MODEL_CHOICE,
 		OPENAI_CODEX_LOGIN_MODEL_CHOICE,
 		GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE,
-		GOOGLE_VERTEX_LOGIN_MODEL_CHOICE,
 		...LITELLM_LOGIN_MODEL_CHOICES,
 	];
 	for (const choice of choices) {

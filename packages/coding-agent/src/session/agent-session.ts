@@ -361,7 +361,6 @@ import {
 	reviewModelFamily,
 	validateModelFamily,
 } from "../routing/model-families";
-import { ModelFamilyReviewError } from "../routing/model-family-registry";
 import { nativeClassifications } from "../routing/native-classifications";
 import { loadPluginClassifications, ownsPluginCapability } from "../routing/plugin-classifications";
 import { MAP_TOOL_NAME, regionalEdgeMapIntent } from "../routing/regional-edge-intent";
@@ -386,7 +385,6 @@ import {
 	TENANT_OVERVIEW_TOOL,
 } from "../routing/tenant-overview-intent";
 import type { RoutingTier } from "../routing/types";
-import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "../routing/vertex-family-access";
 import {
 	classifyXcContext,
 	describeXcContext,
@@ -744,7 +742,7 @@ interface ModelPickerSelection {
 	savedFamily: ModelFamilyId | "none";
 	familyProblem?: string;
 	familyDiscovering?: boolean;
-	familyAction?: "/model" | "/login";
+	familyAction?: "/model";
 	savedModel?: string;
 }
 
@@ -2865,11 +2863,9 @@ export class AgentSession {
 	}
 
 	async #getRequestAuthorization(model: Model) {
-		if (this.#requireModelFamily || this.modelFamily === VERTEX_FAMILY_ID) return this.authorizeFamilyRequest(model);
+		if (this.#requireModelFamily) return this.authorizeFamilyRequest(model);
 		const apiKey = await this.#modelRegistry.getApiKey(model, this.sessionId);
-		const project =
-			model.provider === VERTEX_FAMILY_PROVIDER ? this.settings.get("providers.vertexProject") : undefined;
-		return { apiKey, project };
+		return { apiKey, project: undefined };
 	}
 
 	async #getRequestApiKey(model: Model): Promise<string | undefined> {
@@ -2907,8 +2903,6 @@ export class AgentSession {
 		await this.#runModelSelection(async () => {
 			const review = await reviewModelFamily(this.#modelRegistry, this.sessionId, id);
 			if (!current()) throw new Error("The conversation changed. Select the family again.");
-			if (getModelFamilyDefinition(id).explicitSetup && review.fallback?.length)
-				throw new ModelFamilyReviewError("Review the Vertex alternative assignments in /model before applying.");
 			await this.applyModelFamily(id, review, false, validate);
 		});
 	}
@@ -2920,7 +2914,7 @@ export class AgentSession {
 		const current = this.#configurationGuard();
 		const authorized = await authorizeModelFamilyRequest(
 			this.#modelRegistry,
-			selection.id === VERTEX_FAMILY_ID ? this.sessionId : (this.agent.sessionId ?? this.sessionId),
+			this.agent.sessionId ?? this.sessionId,
 			selection,
 			requested,
 		);
@@ -2966,13 +2960,8 @@ export class AgentSession {
 		const ownsModel = () => this.sessionId === sourceSession && !this.isDisposing;
 		const current = this.#modelChangeGuard(true);
 		const definition = getModelFamilyDefinition(family);
-		const isCurrent = () =>
-			current() &&
-			(!definition.explicitSetup ||
-				this.#modelRegistry.vertexFamilyAccess.inspect(sourceSession).credentialBinding ===
-					review.credentialBinding);
 		const assertCurrent = () => {
-			if (!isCurrent()) throw new Error("The conversation changed. Reopen the model picker and try again.");
+			if (!current()) throw new Error("The conversation changed. Reopen the model picker and try again.");
 		};
 		assertCurrent();
 		const { models, selection } = await validateModelFamily(
@@ -2980,7 +2969,7 @@ export class AgentSession {
 			this.sessionId,
 			family,
 			review,
-			saveDefault && !definition.explicitSetup,
+			saveDefault,
 		);
 		assertCurrent();
 		const previousModel = this.agent.state.model;
@@ -3007,11 +2996,11 @@ export class AgentSession {
 				previousModel.api !== target.api ||
 				previousModel.baseUrl !== target.baseUrl;
 			if (modelChanged) {
-				await this.#setModelWithProviderSessionReset(target, "runtime-switch", isCurrent);
+				await this.#setModelWithProviderSessionReset(target, "runtime-switch", current);
 				await this.#syncEditToolModeAfterModelChange(previousEditMode);
 				assertCurrent();
 			}
-			await this.sessionManager.commitModelFamily(modelSelector(target), thinking, state, isCurrent);
+			await this.sessionManager.commitModelFamily(modelSelector(target), thinking, state, current);
 		} catch (error) {
 			if (modelChanged && ownsModel()) {
 				if (previousModel) {
@@ -3049,17 +3038,12 @@ export class AgentSession {
 	}
 
 	#familyProblem?: string;
-	#familyAction?: "/model" | "/login";
+	#familyAction?: "/model";
 
 	initializeModelFamily(refresh = false): Promise<void> {
 		if (this.#explicitLaunchModel || this.#hasModelScope() || this.isDisposing) return Promise.resolve();
 		if (this.#familyReady) {
-			if (
-				!refresh ||
-				(this.#committedFamily &&
-					this.#committedFamily.id !== VERTEX_FAMILY_ID &&
-					resolveCommittedFamily(this.#modelRegistry, this.#committedFamily))
-			)
+			if (!refresh || (this.#committedFamily && resolveCommittedFamily(this.#modelRegistry, this.#committedFamily)))
 				return Promise.resolve();
 			this.#familyReady = false;
 		}
@@ -3101,7 +3085,7 @@ export class AgentSession {
 			const provider = providerFor(id);
 			if (!provider) return;
 			try {
-				if (!getModelFamilyDefinition(id).explicitSetup) await refreshProvider(provider);
+				await refreshProvider(provider);
 				const result = await reviewModelFamily(registry, this.sessionId, id, false);
 				if (result.error) failures.set(id, result.error);
 				if (completeFamilyReview(result)) reviews.set(id, result);
@@ -3124,12 +3108,12 @@ export class AgentSession {
 			}
 		};
 		const existing = this.#committedFamily;
-		const saved = this.#preferSavedModelFamily ? this.settings.get("routing.defaultModelFamily") : "none";
+		const saved = this.#preferSavedModelFamily ? this.settings.get("routing.defaultModelFamily") : undefined;
 		if (existing) {
 			const provider = providerFor(existing.id);
 			if (provider) {
 				try {
-					if (!getModelFamilyDefinition(existing.id).explicitSetup) await refreshProvider(provider);
+					await refreshProvider(provider);
 					const committed = await authorizeCommittedFamily(registry, this.sessionId, existing);
 					const target = committed.models.balanced;
 					if (current() && !this.#applyingModelSelection) {
@@ -3158,37 +3142,22 @@ export class AgentSession {
 				}
 			}
 			if (current() && !this.#applyingModelSelection) {
-				const vertex =
-					existing.id === VERTEX_FAMILY_ID ? registry.vertexFamilyAccess.inspect(this.sessionId) : undefined;
-				this.#familyProblem =
-					vertex?.error ?? failures.get(existing.id) ?? "The committed model family is unavailable.";
-				this.#familyAction = vertex?.recovery === "login" ? "/login" : "/model";
+				this.#familyProblem = failures.get(existing.id) ?? "The committed model family is unavailable.";
+				this.#familyAction = "/model";
 			}
 			return;
-		} else if (saved !== "none") {
+		} else if (isModelFamilyId(saved)) {
 			await review(saved);
 			if (!current()) return;
 			const result = reviews.get(saved);
-			if (saved === VERTEX_FAMILY_ID && (!result || result.fallback?.length)) {
-				const state = registry.vertexFamilyAccess.inspect(this.sessionId);
-				this.#familyProblem = state.error ?? "Review the Vertex alternative assignments in /model before applying.";
-				this.#familyAction = state.recovery === "login" ? "/login" : "/model";
-				return;
-			}
 			if (result) return apply(saved, result, false);
 		}
 		if (!current()) return;
 		if (!this.#requireModelFamily) return;
-		await Promise.all(
-			MODEL_FAMILY_IDS.filter(id => !reviews.has(id) && !getModelFamilyDefinition(id).explicitSetup).map(review),
-		);
+		await Promise.all(MODEL_FAMILY_IDS.filter(id => !reviews.has(id)).map(review));
 		if (!current()) return;
-		if (reviews.size === 1) {
-			const [id, result] = reviews.entries().next().value!;
-			return apply(id, result, true);
-		}
 		const failure = MODEL_FAMILY_IDS.map(id => failures.get(id)).find(Boolean);
-		this.#familyAction = reviews.size || (failure && !failure.includes("/login")) ? "/model" : "/login";
+		this.#familyAction = "/model";
 		this.#familyProblem = reviews.size
 			? "Choose a model family."
 			: (failure ?? "No qualified model family is connected.");
@@ -5258,7 +5227,7 @@ export class AgentSession {
 		const auth = model && (await this.#getRequestAuthorization(model));
 		checkScope();
 		if (!model || !auth?.apiKey)
-			throw new Error("Connect a chat model with /login to resolve this XC resource question.");
+			throw new Error("Connect a chat model with /model to resolve this XC resource question.");
 		trace.planner = `${model.provider}/${model.id}`;
 		const response = await completeSimple(
 			model,
@@ -5466,7 +5435,7 @@ export class AgentSession {
 						if (this.#startupModel) await this.#startupModel;
 						if (!this.model || !(await this.#modelRegistry.getApiKey(this.model, sessionId))) {
 							answer =
-								"Connect a chat model with /login to compare the AI Assistant answer with your material. The direct answer is available in /ai-assistant details.";
+								"Connect a chat model with /model to compare the AI Assistant answer with your material. The direct answer is available in /ai-assistant details.";
 						} else if (!qualifiedAssistantSynthesisFamilies.has(admission.family)) {
 							answer =
 								"This comparison has not been qualified for AI Assistant evidence. Open /ai-assistant details for the direct answer.";
@@ -5901,7 +5870,7 @@ export class AgentSession {
 				apiKey,
 				project,
 				signal: cancellation,
-				maxTokens: model.provider === VERTEX_FAMILY_PROVIDER ? 900 : 540,
+				maxTokens: 540,
 				maxRetries: 0,
 				reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
 			};
@@ -7596,12 +7565,8 @@ export class AgentSession {
 				} catch (error) {
 					if (!this.#isPromptCurrent(generation)) return;
 					this.#familyReady = false;
-					const vertex =
-						family.id === VERTEX_FAMILY_ID
-							? this.#modelRegistry.vertexFamilyAccess.inspect(this.sessionId)
-							: undefined;
-					this.#familyProblem = vertex?.error ?? (error instanceof Error ? error.message : String(error));
-					this.#familyAction = vertex?.recovery === "login" ? "/login" : "/model";
+					this.#familyProblem = error instanceof Error ? error.message : String(error);
+					this.#familyAction = "/model";
 					this.#emit({ type: "model_family_changed" });
 					throw new ModelFamilyRequiredError(this.#familyProblem);
 				}
@@ -7755,7 +7720,7 @@ export class AgentSession {
 			if (!this.model) {
 				throw new Error(
 					"No model selected.\n\n" +
-						`Use /login, set an API key environment variable, or create ${getAgentDbPath()}\n\n` +
+						`Use /model, set an API key environment variable, or create ${getAgentDbPath()}\n\n` +
 						"Then use /model to select a model.",
 				);
 			}
@@ -7769,7 +7734,7 @@ export class AgentSession {
 			if (!apiKey) {
 				throw new Error(
 					`No API key found for ${this.model.provider}.\n\n` +
-						`Use /login, set an API key environment variable, or create ${getAgentDbPath()}`,
+						`Use /model, set an API key environment variable, or create ${getAgentDbPath()}`,
 				);
 			}
 
@@ -8397,7 +8362,7 @@ export class AgentSession {
 						apiKey: auth.apiKey,
 						project: auth.project,
 						// Vertex counts thinking tokens against the same budget as the JSON response.
-						maxTokens: request?.outputTokens ?? (model.provider === VERTEX_FAMILY_PROVIDER ? 768 : 350),
+						maxTokens: request?.outputTokens ?? 350,
 						signal: cancellation,
 						maxRetries: 0,
 						reasoning,

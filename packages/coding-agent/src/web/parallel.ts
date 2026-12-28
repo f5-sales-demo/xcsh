@@ -288,9 +288,7 @@ export async function searchWithParallel(
 ): Promise<ParallelSearchResult> {
 	const apiKey = await findParallelApiKey();
 	if (!apiKey) {
-		throw new ParallelApiError(
-			"Parallel credentials not found. Set PARALLEL_API_KEY or login with 'xcsh /login parallel'.",
-		);
+		throw new ParallelApiError("Parallel credentials not found. Set PARALLEL_API_KEY.");
 	}
 
 	const response = await fetch(PARALLEL_SEARCH_URL, {
@@ -320,9 +318,7 @@ export async function extractWithParallel(
 ): Promise<ParallelExtractResult> {
 	const apiKey = await findParallelApiKey();
 	if (!apiKey) {
-		throw new ParallelApiError(
-			"Parallel credentials not found. Set PARALLEL_API_KEY or login with 'xcsh /login parallel'.",
-		);
+		throw new ParallelApiError("Parallel credentials not found. Set PARALLEL_API_KEY.");
 	}
 
 	const response = await fetch(PARALLEL_EXTRACT_URL, {

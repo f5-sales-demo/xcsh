@@ -4,7 +4,6 @@ import type { namespaceGuidance } from "../controllers/namespace-controller";
 import { sanitizeStatusText } from "../shared";
 import { theme } from "../theme/theme";
 
-const LOGIN_COMMAND = "/login";
 const MODEL_COMMAND = "/model";
 const CONTEXT_COMMAND = "/context";
 
@@ -21,7 +20,7 @@ function renderHint(width: number, { description, compact, command }: StartupHin
 export type StartupModelState =
 	| { state: "ready"; familyLabel: string; connection: string }
 	| { state: "choose" | "discovering" | "connect" }
-	| { state: "recover"; problem: string; action: "/login" | "/model" };
+	| { state: "recover"; problem: string; action: "/model" };
 
 const MODEL_HINTS: Record<Exclude<StartupModelState["state"], "ready" | "recover">, StartupHint> = {
 	choose: {
@@ -37,9 +36,9 @@ const MODEL_HINTS: Record<Exclude<StartupModelState["state"], "ready" | "recover
 	},
 	connect: {
 		description: "Connect a model provider",
-		compact: "Log in",
-		command: LOGIN_COMMAND,
-		blocked: "Connect a model provider with /login, then submit again.",
+		compact: "Connect",
+		command: MODEL_COMMAND,
+		blocked: "Connect a model provider with /model, then submit again.",
 	},
 };
 
@@ -53,7 +52,7 @@ function recoveryHint({ problem, action }: Extract<StartupModelState, { state: "
 	const reason = sanitizeStatusText(problem);
 	return {
 		description: reason,
-		compact: action === "/login" ? "Connect a provider" : reason,
+		compact: reason,
 		command: reason.includes(action) ? undefined : action,
 	};
 }
@@ -77,7 +76,7 @@ export function renderModelSetup(width: number, state: StartupModelState): strin
 	if (state.state !== "recover") return renderHint(width, MODEL_HINTS[state.state]);
 	const hint = recoveryHint(state);
 	if (visibleWidth(hint.description) < width) return renderHint(width, hint);
-	const compact = state.action === "/login" ? "Connect provider" : "Check model families";
+	const compact = "Check model providers";
 	return renderHint(width, { description: compact, compact, command: state.action });
 }
 

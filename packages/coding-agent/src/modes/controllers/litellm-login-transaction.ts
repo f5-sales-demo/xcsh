@@ -8,7 +8,7 @@ import {
 	generateModelsYml,
 	healConfigYmlModelRoles,
 	type ProbeResult,
-	writeLiteLLMModelsYml,
+	updateLiteLLMConnection,
 } from "../../config/auto-config";
 import type { LiteLLMLoginCredentials } from "./litellm-login-flow";
 import { applyModelAfterLogin, getLiteLLMLoginModelRoles, type LiteLLMLoginModelChoice } from "./login-model";
@@ -75,8 +75,16 @@ async function restoreFile(filePath: string, snapshot: FileSnapshot): Promise<vo
  */
 export async function commitLiteLLMLogin(options: CommitLiteLLMLoginOptions): Promise<void> {
 	const { modelsPath, configPath, credentials, probe, choice, session } = options;
+	const yml = generateModelsYml(credentials.baseUrl, {
+		apiBasePath: probe.apiBasePath,
+		apiKeyLiteral: credentials.apiKey,
+	});
+	if (options.connectionOnly) {
+		await updateLiteLLMConnection(modelsPath, yml);
+		return;
+	}
 	const modelsSnapshot = captureFile(modelsPath);
-	const configSnapshot = options.connectionOnly ? undefined : captureFile(configPath);
+	const configSnapshot = captureFile(configPath);
 	const previousModel = session.model;
 	const previousThinkingLevel = session.thinkingLevel;
 	const previousModelRoles = Object.fromEntries(
@@ -87,13 +95,7 @@ export async function commitLiteLLMLogin(options: CommitLiteLLMLoginOptions): Pr
 	const previousProviderAllowlist = [...(session.settings.get?.("modelProviderAllowlist") ?? [])];
 
 	try {
-		const yml = generateModelsYml(credentials.baseUrl, {
-			apiBasePath: probe.apiBasePath,
-			apiKeyLiteral: credentials.apiKey,
-		});
-		await writeLiteLLMModelsYml(modelsPath, yml);
-
-		if (options.connectionOnly) return;
+		await updateLiteLLMConnection(modelsPath, yml);
 		if (!choice) throw new Error("An explicit model choice is required");
 		if (!fs.existsSync(configPath)) writeAgentConfigFileSync(configPath, generateConfigYml());
 		healConfigYmlModelRoles(configPath);
@@ -117,15 +119,6 @@ export async function commitLiteLLMLogin(options: CommitLiteLLMLoginOptions): Pr
 			} catch (rollbackError) {
 				rollbackErrors.push(rollbackError);
 			}
-		}
-
-		if (options.connectionOnly) {
-			if (rollbackErrors.length)
-				throw new AggregateError(
-					[error, ...rollbackErrors],
-					"LiteLLM connection save failed and rollback was incomplete",
-				);
-			throw error;
 		}
 
 		try {

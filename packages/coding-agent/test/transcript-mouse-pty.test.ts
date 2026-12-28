@@ -79,7 +79,7 @@ async function withTranscript(run: (terminal: Terminal, send: (data: string) => 
 		const baseUrl = new URL("/v1", gateway.url).href;
 		const apiKey = "synthetic-transcript-key";
 		seedLiteLLMQualifications(agentDir, liteLLMGateway(baseUrl, apiKey, { catalog: baseUrl }), modelIds, {
-			transport: "openai-completions",
+			transport: "openai-responses",
 		});
 		await Bun.write(
 			join(agentDir, "models.yml"),

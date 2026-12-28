@@ -24,10 +24,6 @@ export const liteLLMFixtureModels: Model[] = [
 	thinking: createThinkingConfig([ReasoningEffort.Low, ReasoningEffort.Medium, ReasoningEffort.High]),
 })) as Model[];
 
-export const signedOutVertexFamilyAccess: Pick<ModelRegistry["vertexFamilyAccess"], "inspect"> = {
-	inspect: () => ({ models: {}, error: "Vertex AI sign-in required.", recovery: "login" }),
-};
-
 export function providerSelectorFixture() {
 	const models = [...liteLLMFixtureModels];
 	const settings = Settings.isolated({
@@ -66,7 +62,6 @@ export function providerSelectorFixture() {
 			optional: false,
 			models: models.filter(model => model.provider === provider).map(model => model.id),
 		}),
-		vertexFamilyAccess: signedOutVertexFamilyAccess,
 		authStorage: { hasAuth: () => true },
 	} as unknown as ModelRegistry;
 	return { models, settings, registry, active: models[5] };

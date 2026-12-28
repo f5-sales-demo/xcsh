@@ -48,12 +48,16 @@ import {
 import { $env, $envExact, getModelDbPath, isRecord, logger } from "@f5-sales-demo/pi-utils";
 import { type Static, Type } from "@sinclair/typebox";
 import { type ConfigError, ConfigFile } from "../config";
-import { hasLiteLLMEnv, probeAndUpgradeLiteLLMConfig, startupHealthCheck } from "../config/auto-config";
+import {
+	hasLiteLLMEnv,
+	isLiteLLMMessagesConfig,
+	probeAndUpgradeLiteLLMConfig,
+	startupHealthCheck,
+} from "../config/auto-config";
 import { isGatewayChatModel } from "../config/model-catalog";
 import { parseModelString, resolveProviderModelReference } from "../config/model-resolver";
 import { parseVllmModelsPayload } from "../config/vllm-config";
 import { isValidThemeColor, type ThemeColor } from "../modes/theme/theme";
-import { VertexFamilyAccess } from "../routing/vertex-family-access";
 import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
 import {
 	auditLiteLLM,
@@ -1063,23 +1067,16 @@ export class ModelRegistry {
 	/**
 	 * @param authStorage - Auth storage for API key resolution
 	 */
-	readonly vertexFamilyAccess: VertexFamilyAccess;
-
 	constructor(
 		readonly authStorage: AuthStorage,
 		modelsPath?: string,
 		private readonly options: {
 			getProviderOrder?: () => readonly string[];
-			getVertexProject?: () => string | undefined;
+			supportedModelsOnly?: boolean;
 			getOpenAIContextTier?: () => CodexContextTier;
 			getLiteLLMContextTier?: () => CodexContextTier;
 		} = {},
 	) {
-		this.vertexFamilyAccess = new VertexFamilyAccess({
-			getProject: () => options.getVertexProject?.(),
-			getSelection: sessionId => authStorage.getVertexOAuthSelection(sessionId),
-			getToken: (id, signal) => authStorage.getVertexOAuthToken(id, signal),
-		});
 		this.#modelsConfigFile = ModelsConfigFile.relocate(modelsPath);
 		this.#cacheDbPath = modelsPath ? path.join(path.dirname(modelsPath), "models.db") : undefined;
 		this.#operationCatalog = createOperationCatalog({
@@ -1095,6 +1092,26 @@ export class ModelRegistry {
 		});
 		// Load models synchronously in constructor
 		this.#loadModels();
+	}
+
+	#permitsProvider(provider: string): boolean {
+		return (
+			!this.options.supportedModelsOnly ||
+			isAbliterationRoute(provider) ||
+			provider === "openai-codex" ||
+			provider === "litellm" ||
+			this.#isLegacyLiteLLMProvider(provider)
+		);
+	}
+
+	#permitsModel(model: Model): boolean {
+		if (!this.options.supportedModelsOnly) return true;
+		if (isAbliterationRoute(model.provider)) return model.api === ABLITERATION_ROUTES[model.provider].api;
+		if (model.provider === "openai-codex") return model.api === "openai-codex-responses";
+		return (
+			this.#requiresLiteLLMAudit(model.provider) &&
+			(model.api === "openai-responses" || model.api === "anthropic-messages")
+		);
 	}
 
 	/**
@@ -1197,7 +1214,9 @@ export class ModelRegistry {
 	refreshProviders(providerIds: readonly string[], strategy: ModelRefreshStrategy = "online"): Promise<void> {
 		return this.#enqueueRefresh(async () => {
 			const disabled = getDisabledProviderIdsFromSettings();
-			const providers = [...new Set(providerIds)].filter(provider => !disabled.has(provider));
+			const providers = [...new Set(providerIds)].filter(
+				provider => this.#permitsProvider(provider) && !disabled.has(provider),
+			);
 			const previousStates = new Map<string, ProviderDiscoveryState | undefined>();
 			for (const providerId of providers) {
 				const credentialSource = this.#keylessProviders.has(providerId)
@@ -1290,7 +1309,7 @@ export class ModelRegistry {
 		this.#pickerMetadata = pickerMetadata;
 		this.#equivalenceConfig = equivalence;
 
-		this.#addImplicitDiscoverableProviders(configuredProviders);
+		if (!this.options.supportedModelsOnly) this.#addImplicitDiscoverableProviders(configuredProviders);
 		const builtInModels = this.#applyHardcodedModelPolicies(this.#loadBuiltInModels(overrides));
 		const cachedDiscoveries = this.#applyHardcodedModelPolicies(this.#loadCachedDiscoverableModels(), true);
 		const resolvedDefaults = this.#mergeResolvedModels(builtInModels, cachedDiscoveries);
@@ -1339,6 +1358,7 @@ export class ModelRegistry {
 	 *  Per-model overrides are applied later by #applyModelOverrides. */
 	#loadBuiltInModels(overrides: Map<string, ProviderOverride>): Model<Api>[] {
 		return getBundledProviders().flatMap(provider => {
+			if (!this.#permitsProvider(provider)) return [];
 			// Gateway catalogs are account-scoped. Bundled records only supply metadata.
 			if (this.#discoverableProviders.some(config => config.provider === provider && config.discovery.modelFamily)) {
 				return [];
@@ -1428,7 +1448,9 @@ export class ModelRegistry {
 	#applyProviderModelAllowlists(models: Model<Api>[]): Model<Api>[] {
 		return models.filter(model => {
 			const allowlist = this.#modelAllowlists.get(model.provider);
-			return !isRetiredAbliterationModel(model) && (!allowlist || allowlist.has(model.id));
+			return (
+				this.#permitsModel(model) && !isRetiredAbliterationModel(model) && (!allowlist || allowlist.has(model.id))
+			);
 		});
 	}
 
@@ -1605,8 +1627,12 @@ export class ModelRegistry {
 		const pickerMetadata = new Map<string, ProviderPickerMetadata>();
 		const keylessProviders = new Set<string>();
 		const discoverableProviders: DiscoveryProviderConfig[] = [];
-		const providerEntries = Object.entries(value.providers ?? {});
-		const configuredProviders = new Set(Object.keys(value.providers ?? {}));
+		const providerEntries = Object.entries(value.providers ?? {}).filter(([name, config]) => {
+			if (!this.options.supportedModelsOnly) return true;
+			if (name === "litellm") return !config.discovery || config.discovery.type === "openai-compat";
+			return name === "anthropic" && isLiteLLMMessagesConfig(value.providers?.litellm, config);
+		});
+		const configuredProviders = new Set(providerEntries.map(([name]) => name));
 
 		for (const [providerName, providerConfig] of providerEntries) {
 			if (providerConfig.modelAllowlist) {
@@ -1658,7 +1684,9 @@ export class ModelRegistry {
 		}
 
 		return {
-			models: this.#parseModels(value).filter(model => !isAbliterationRoute(model.provider)),
+			models: this.options.supportedModelsOnly
+				? []
+				: this.#parseModels(value).filter(model => !isAbliterationRoute(model.provider)),
 			overrides,
 			modelOverrides: allModelOverrides,
 			modelAllowlists,
@@ -1902,7 +1930,8 @@ export class ModelRegistry {
 			: new Set<string>();
 
 		const managerOptions = (await this.#collectBuiltInModelManagerOptions(providerFilter)).filter(opts => {
-			if (getDisabledProviderIdsFromSettings().has(opts.providerId)) return false;
+			if (!this.#permitsProvider(opts.providerId) || getDisabledProviderIdsFromSettings().has(opts.providerId))
+				return false;
 			if (configuredDiscoveryProviders.has(opts.providerId)) {
 				return false;
 			}
@@ -1967,7 +1996,9 @@ export class ModelRegistry {
 			},
 		];
 		const selected = (provider: string) =>
-			(!providerFilter || providerFilter.has(provider)) && !getDisabledProviderIdsFromSettings().has(provider);
+			this.#permitsProvider(provider) &&
+			(!providerFilter || providerFilter.has(provider)) &&
+			!getDisabledProviderIdsFromSettings().has(provider);
 		const peekKey = (descriptor: { providerId: string }) =>
 			selected(descriptor.providerId) ? this.#peekApiKeyForProvider(descriptor.providerId) : undefined;
 		// Special providers discover entitlement-scoped models through OAuth. Refresh their
@@ -2083,7 +2114,7 @@ export class ModelRegistry {
 					this.#abliterationRejectedCatalogs.set(options.providerId, namespace);
 					writeModelCache(namespace, 0, [], false, this.#cacheDbPath);
 				} else if (this.#abliterationRejectedCatalogs.get(options.providerId) === namespace && result.stale) {
-					discoveryError = "Abliteration requires reauthentication. Run /login abliteration.";
+					discoveryError = "Abliteration requires reauthentication. Reconnect Abliteration in /model.";
 				} else {
 					this.#abliterationRejectedCatalogs.delete(options.providerId);
 				}
@@ -2389,8 +2420,7 @@ export class ModelRegistry {
 		const legacy = this.#discoverableProviders.find(config => this.#isLegacyLiteLLMProvider(config.provider));
 		const baseUrl = primary?.baseUrl ?? this.#providerOverrides.get("litellm")?.baseUrl;
 		const apiKey = await this.#peekApiKeyForProvider(provider);
-		if (!baseUrl || !isAuthenticated(apiKey))
-			throw new Error("Configure the LiteLLM gateway with xcsh login litellm first");
+		if (!baseUrl || !isAuthenticated(apiKey)) throw new Error("Configure the LiteLLM gateway with /model first");
 		return liteLLMGateway(baseUrl, apiKey, {
 			catalog: primary?.discovery.baseUrl ?? (primary?.discovery.modelFamily ? undefined : baseUrl),
 			messages: legacy?.baseUrl,
@@ -2704,6 +2734,7 @@ export class ModelRegistry {
 	isModelAvailable(model: Model<Api>): boolean {
 		const disabledProviders = getDisabledProviderIdsFromSettings();
 		return (
+			this.#permitsModel(model) &&
 			!disabledProviders.has(model.provider) &&
 			this.#isQualifiedLiteLLMRoute(model) &&
 			(!isAbliterationRoute(model.provider) ||
@@ -2841,7 +2872,7 @@ export class ModelRegistry {
 
 	/**
 	 * Provider ids explicitly configured in models.yml.
-	 * Empty when no config has been loaded (e.g. a fresh install before `/login`).
+	 * Empty when no config has been loaded (e.g. a fresh install before `/model`).
 	 * Used to keep automatic model selection scoped to providers the user has
 	 * actually set up, rather than probing the entire bundled catalog.
 	 */
@@ -2908,6 +2939,9 @@ export class ModelRegistry {
 	}
 
 	getProviderAccessState(provider: string): ProviderAccessState {
+		if (!this.#permitsProvider(provider)) {
+			return { provider, configured: false, status: "unconfigured", catalogFreshness: "none", selectable: false };
+		}
 		const groupId = this.getProviderPickerMetadata(provider)?.groupId;
 		const discovery =
 			this.#providerDiscoveryStates.get(provider) ??
@@ -2971,6 +3005,7 @@ export class ModelRegistry {
 	 * Get API key for a model.
 	 */
 	async getApiKey(model: Model<Api>, sessionId?: string): Promise<string | undefined> {
+		if (!this.#permitsModel(model)) return undefined;
 		if (isAbliterationRoute(model.provider)) assertAbliterationModel(model);
 		if (this.#keylessProviders.has(model.provider)) {
 			return kNoAuth;
@@ -3063,9 +3098,14 @@ export class ModelRegistry {
 	 * If provider has models: replaces all existing models for this provider.
 	 * If provider has only baseUrl/headers: overrides existing models' URLs.
 	 * If provider has streamSimple: registers a custom API streaming function.
-	 * If provider has oauth: registers OAuth provider for /login support.
+	 * If provider has oauth: registers OAuth provider for provider sign-in.
 	 */
 	registerProvider(providerName: string, config: ProviderConfigInput, sourceId?: string): void {
+		if (this.options.supportedModelsOnly) {
+			throw new Error(
+				`Model provider ${providerName} cannot be registered by an extension. Connect a supported provider with /model.`,
+			);
+		}
 		if (isAbliterationRoute(providerName))
 			throw new Error(`Provider ${providerName} is a built-in Abliteration route.`);
 		if (config.streamSimple && !config.api) {

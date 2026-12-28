@@ -1437,7 +1437,7 @@
           "legacyConceptIds": [],
           "purpose": "Explain provider navigation, explicit selection scope, reasoning, persistence and resume.",
           "readerQuestion": "How do I change this conversation without changing saved defaults?",
-          "text": "How do I choose an exact model?"
+          "text": "Run a configured family headlessly"
         },
         {
           "evidence": [
@@ -1450,17 +1450,6 @@
           "purpose": "Answer this question within Configure providers and model routing: Where does LiteLLM fit?.",
           "readerQuestion": "Where does LiteLLM fit?",
           "text": "Where does LiteLLM fit?"
-        },
-        {
-          "evidence": [
-            "source-authority",
-            "candidate-cli",
-            "offline-configuration"
-          ],
-          "legacyConceptIds": [],
-          "purpose": "Explain private local build credentials, installed-binary recovery, and CI isolation.",
-          "readerQuestion": "How do local UAT builds retain licensed Vertex configuration without committing credentials?",
-          "text": "How do I test licensed Vertex locally?"
         },
         {
           "text": "Claude stream idle timeout",
@@ -2291,6 +2280,17 @@
           "purpose": "Answer this question within Authenticate a model provider: How do I select a model explicitly?.",
           "readerQuestion": "How do I select a model explicitly?",
           "text": "How do I select a model explicitly?"
+        },
+        {
+          "evidence": [
+            "source-authority",
+            "candidate-cli",
+            "legacy-enrichment"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Show the shell device sign-in command and how to launch the configured family.",
+          "readerQuestion": "How do I authenticate ChatGPT from a headless terminal?",
+          "text": "Connect ChatGPT from a headless terminal"
         }
       ],
       "path": "docs/en/getting-started/model-authentication.mdx",

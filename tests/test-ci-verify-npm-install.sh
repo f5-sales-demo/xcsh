@@ -100,10 +100,6 @@ case "${1:-}" in
     ;;
   --help) exit 0 ;;
   "")
-    if [ "${XCSH_SMOKE_TEST_VERTEX_AUTH:-}" = "1" ]; then
-      echo "vertex-auth: ready"
-      exit 0
-    fi
     exit 93
     ;;
   *) exit 93 ;;

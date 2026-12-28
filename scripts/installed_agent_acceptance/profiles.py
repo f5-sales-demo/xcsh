@@ -261,7 +261,7 @@ def qualify_scripted_family(
     if select_family:
         transport_by_model.update(
             dict.fromkeys(
-                ("gpt-6.2-luna", "gpt-6.2-terra", "gpt-6.2-sol"), "openai-completions"
+                ("gpt-6.2-luna", "gpt-6.2-terra", "gpt-6.2-sol"), "openai-responses"
             )
         )
     fixture.state.model_ids = list(transport_by_model)
@@ -301,7 +301,7 @@ def qualify_scripted_family(
         return hashlib.sha256(value).hexdigest()
 
     receipts = agent / "litellm-audit" / binding(catalog, catalog, base, key)
-    receipts.mkdir(parents=True, mode=0o700)
+    receipts.mkdir(parents=True, mode=0o700, exist_ok=True)
     for model, transport in transport_by_model.items():
         write_json(
             receipts / (binding(model) + ".json"),

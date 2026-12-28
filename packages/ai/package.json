@@ -44,12 +44,10 @@
 	},
 	"dependencies": {
 		"@anthropic-ai/sdk": "latest",
-		"@aws-sdk/client-bedrock-runtime": "latest",
 		"@bufbuild/protobuf": "latest",
 		"@f5-sales-demo/pi-utils": "workspace:*",
 		"@google/genai": "latest",
 		"@sinclair/typebox": "latest",
-		"@smithy/node-http-handler": "latest",
 		"ajv": "latest",
 		"ajv-formats": "latest",
 		"google-auth-library": "latest",
