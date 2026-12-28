@@ -230,19 +230,13 @@ test.each([0, 1, 2])("fresh interactive admission handles %i qualified families"
 			const calls: Model[] = [];
 			session.agent.streamFn = captureAnswers(calls);
 			await session.initializeModelFamily();
-			if (count === 1) {
-				expect(session.getModelPickerStatus()).toMatchObject({ family: openaiFamily, savedFamily: openaiFamily });
-				await session.prompt("Define DNS TTL.");
-				expect(calls).toEqual([models.utility]);
-			} else {
-				expect(session.getModelPickerStatus()).toMatchObject({
-					family: undefined,
-					savedFamily: "none",
-					familyAction: "/model",
-				});
-				await expect(session.prompt("Define DNS TTL.")).rejects.toThrow("/model");
-				expect(calls).toEqual([]);
-			}
+			expect(session.getModelPickerStatus()).toMatchObject({
+				family: undefined,
+				savedFamily: "none",
+				familyAction: "/model",
+			});
+			await expect(session.prompt("Define DNS TTL.")).rejects.toThrow("/model");
+			expect(calls).toEqual([]);
 		} finally {
 			await session.dispose();
 		}
@@ -426,16 +420,24 @@ test("the controller shows the committed family and saved default across answer-
 		} as unknown as InteractiveModeContext);
 		const render = () => Bun.stripANSI(active.render(100).join("\n"));
 		const press = (key: string) => active.handleInput?.(key);
-		const open = () => controller.showModelSelector();
+		const open = () => {
+			controller.showModelSelector();
+			expect(render()).toContain("Add Model Provider");
+			press("\r");
+		};
+		const close = () => {
+			press("\x1b");
+			press("\x1b");
+		};
 		open();
 		expect(render()).toContain("Current · Anthropic · LiteLLM");
 		expect(render()).toContain("Default · OpenAI · LiteLLM");
-		press("\x1b");
+		close();
 		await session.setModelTemporary(claude.frontier);
 		open();
 		expect(render()).toContain("Current · Anthropic · LiteLLM");
 		expect(render()).toContain("LiteLLM");
-		press("\x1b");
+		close();
 		open();
 		expect(render()).toContain("Current · Anthropic · LiteLLM");
 		press("\x1b[B");
@@ -474,7 +476,7 @@ test("the controller shows the committed family and saved default across answer-
 		expect(setHookStatus).toHaveBeenLastCalledWith("model-family", "Model family saved.");
 		expect(render()).toContain("Current and default · OpenAI · LiteLLM");
 		expect(render()).not.toContain("Model family change pending");
-		press("\x1b");
+		close();
 	});
 });
 

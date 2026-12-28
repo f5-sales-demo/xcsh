@@ -84,12 +84,9 @@ describe("Office service process identity", () => {
 
 	test("accepts the xcsh source entry point under Bun", () => {
 		const executable = "/opt/homebrew/bin/bun";
-		expect(
-			isOfficeServiceCommand(
-				executable,
-				"bun --preload ./scripts/dev-vertex-credentials.ts packages/coding-agent/src/cli.ts office sideload word",
-			),
-		).toBe(true);
+		expect(isOfficeServiceCommand(executable, "bun packages/coding-agent/src/cli.ts office sideload word")).toBe(
+			true,
+		);
 	});
 
 	test("rejects incidental arguments, other binaries, and other xcsh commands", () => {

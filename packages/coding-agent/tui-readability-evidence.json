@@ -352,14 +352,14 @@
       "82697f1e"
     ],
     "packages/coding-agent/src/modes/components/model-family-selector.ts": [
-      "a1de9951",
-      "5136bac8",
-      "89bac72a",
-      "5f0e236a",
-      "5f3bf896",
-      "e82d6552",
-      "c5ba1f47",
-      "7cff5e7e"
+      "686a40aa",
+      "ab7eaa39",
+      "f77dbf81",
+      "2c0f9edb",
+      "aeee6248",
+      "adbb1b95",
+      "c90d0259",
+      "69542595"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
       "0584e2c0",
@@ -1839,37 +1839,37 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 203,
+      "line": 205,
       "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 220,
+      "line": 222,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 228,
+      "line": 230,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 234,
+      "line": 236,
       "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 255,
+      "line": 257,
       "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 282,
+      "line": 284,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },

@@ -116,7 +116,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		return children[index + 1]!.render(width).map(line => Bun.stripANSI(line).trim());
 	}
 
-	function familyState(family?: ModelFamilyId, problem?: string, action?: "/login" | "/model", discovering = false) {
+	function familyState(family?: ModelFamilyId, problem?: string, action?: "/model", discovering = false) {
 		vi.spyOn(session, "getModelPickerStatus").mockReturnValue({
 			family,
 			familyProblem: problem,
@@ -219,7 +219,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		familyState(undefined, "Choose a model family.", "/model");
 		discovery.resolve();
 		await Bun.sleep(0);
-		expect(render()).toContain("Model families");
+		expect(render()).toContain("Add Model Provider");
 		expect(mode.editor.focused).toBe(false);
 		mode.editorContainer.children[0].handleInput?.("\x1b");
 		expect(render()).toContain("Model setup required · Enter to reopen setup · Ctrl+D to quit");
@@ -247,7 +247,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		["typed", [..."/cloud-status invalid"]],
 		["pasted", ["\x1b[200~/cloud-status invalid\x1b[201~"]],
 	] as const)("accepts the %s Cloudstatus slash command after dismissing model setup", async (_, chunks) => {
-		familyState(undefined, "No qualified model family is connected.", "/login");
+		familyState(undefined, "No qualified model family is connected.", "/model");
 		const usage = Promise.withResolvers<string>();
 		vi.spyOn(mode, "showError").mockImplementation(message => usage.resolve(message));
 		await mode.init();
@@ -264,7 +264,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 	});
 
 	it("dispatches the Map slash command before model setup", async () => {
-		familyState(undefined, "No qualified model family is connected.", "/login");
+		familyState(undefined, "No qualified model family is connected.", "/model");
 		const opened = Promise.withResolvers<unknown>();
 		vi.spyOn(mode, "openRegionalEdgeMap").mockImplementation(request => opened.resolve(request));
 		await mode.init();
@@ -276,9 +276,9 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(await opened.promise).toEqual({ query: "Montréal" });
 	});
 
-	it("opens login automatically in quiet mode and lets Ctrl+D exit with a restored draft", async () => {
+	it("opens model provider setup automatically in quiet mode and lets Ctrl+D exit with a restored draft", async () => {
 		Settings.instance.override("startup.quiet", true);
-		familyState(undefined, "No qualified model family is connected.", "/login");
+		familyState(undefined, "No qualified model family is connected.", "/model");
 		const shutdown = vi.spyOn(mode, "shutdown").mockResolvedValue(undefined);
 		await mode.init(contextGuidance());
 		mode.getUserInput();

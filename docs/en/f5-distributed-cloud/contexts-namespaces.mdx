@@ -10,12 +10,12 @@ A context chooses the saved operating endpoint and API credential. A tenant sele
 
 ## Set up a session
 
-Use `/login` to connect a model provider and `/model` to choose a model. xcsh keeps your draft if it needs either step before sending a model-backed prompt. Once the model is ready, you can chat or use `/context` to configure F5 XC access. The optional profile hint clears after you apply a profile or send your first model-backed prompt.
+Use `/model` to connect a model provider and `/model` to choose a model. xcsh keeps your draft if it needs either step before sending a model-backed prompt. Once the model is ready, you can chat or use `/context` to configure F5 XC access. The optional profile hint clears after you apply a profile or send your first model-backed prompt.
 
 ```mermaid
 flowchart TD
     A["Start or resume"] --> B{"Usable provider?"}
-    B -->|No| C["/login"]
+    B -->|No| C["/model"]
     C --> B
     B -->|Yes| D{"Model ready?"}
     D -->|Discovery in progress| E["Wait for model discovery"]

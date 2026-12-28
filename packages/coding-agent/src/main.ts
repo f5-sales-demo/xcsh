@@ -827,7 +827,9 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			parsedArgs.apiKey,
 		].some(value => value !== undefined)
 	)
-		throw new CliUsageError("Use --model-family to select a family and /login to configure provider access.");
+		throw new CliUsageError(
+			"Use --model-family to select a family and open /model in an interactive session to configure provider access.",
+		);
 	if (bootstrapArgs && parsedArgs.resume !== bootstrapArgs.resume) {
 		throw new CliUsageError("Place the session ID or name before extension flags, or use --resume=SESSION.");
 	}
@@ -852,14 +854,18 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	const registrySettings = await Settings.init({ cwd: getProjectDir() });
 	const modelRegistry = new ModelRegistry(authStorage, undefined, {
 		getProviderOrder: () => registrySettings.get("modelProviderOrder"),
-		getVertexProject: () => registrySettings.get("providers.vertexProject"),
+		supportedModelsOnly: true,
 		getOpenAIContextTier: () => registrySettings.get("providers.openaiContextTier"),
 		getLiteLLMContextTier: () => registrySettings.get("providers.litellmContextTier"),
 	});
 	// Explicit CLI selectors and scopes must see providers loaded during bootstrap.
 	// Keep their declarations queued for the SDK's source reconciliation and reload.
 	for (const registration of preloadedExtensions?.runtime.pendingProviderRegistrations ?? []) {
-		modelRegistry.registerProvider(registration.name, registration.config, registration.sourceId);
+		try {
+			modelRegistry.registerProvider(registration.name, registration.config, registration.sourceId);
+		} catch (error) {
+			logger.warn("Could not register model provider", { provider: registration.name, error: String(error) });
+		}
 	}
 
 	profileMark("startup: local model registry ready");
@@ -1135,7 +1141,14 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	}
 
 	if (!isInteractive && mode !== "rpc" && mode !== "acp" && !session.modelFamily && !localPromptsOnly) {
-		throw new CliUsageError(modelFallbackMessage ?? "Choose a qualified model family with --model-family.");
+		throw new CliUsageError(
+			[
+				modelFallbackMessage,
+				"Open /model in an interactive session to connect a provider and apply a family, or pass --model-family for a configured family.",
+			]
+				.filter(Boolean)
+				.join(" "),
+		);
 	}
 
 	const extensionFlagValues = session.extensionRunner?.getFlagValues() ?? new Map<string, boolean | string>();

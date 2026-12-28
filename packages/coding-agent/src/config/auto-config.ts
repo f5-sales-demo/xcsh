@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 /**
  * Auto-configuration and self-healing for LiteLLM proxy.
  *
@@ -157,15 +158,79 @@ function upgradeGeneratedV13Models(content: string): string | undefined {
 	return String(document);
 }
 
-/** Persist models.yml with owner-only permissions because it may contain a literal proxy credential. */
+export function isLiteLLMMessagesConfig(
+	primary: { baseUrl?: string } | undefined,
+	messages: { baseUrl?: string; api?: string; discovery?: { type?: string; modelFamily?: string } } | undefined,
+): boolean {
+	if (
+		!primary?.baseUrl ||
+		!messages?.baseUrl ||
+		messages.api !== "anthropic-messages" ||
+		messages.discovery?.type !== "openai-compat" ||
+		messages.discovery.modelFamily !== "claude"
+	)
+		return false;
+	const gatewayUrl = URL.parse(primary.baseUrl);
+	return !!gatewayUrl && gatewayUrl.origin === URL.parse(messages.baseUrl)?.origin;
+}
+
+/** Persist a complete models.yml with owner-only permissions. */
 export async function writeLiteLLMModelsYml(filePath: string, content: string): Promise<void> {
 	await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: LITELLM_CONFIG_DIR_MODE });
+	const temporary = `${filePath}.${randomUUID()}.tmp`;
 	try {
-		await fs.promises.chmod(filePath, LITELLM_MODELS_FILE_MODE);
-	} catch (error) {
-		if (!isEnoent(error)) throw error;
+		await fs.promises.writeFile(temporary, content, {
+			encoding: "utf-8",
+			mode: LITELLM_MODELS_FILE_MODE,
+			flag: "wx",
+		});
+		await fs.promises.rename(temporary, filePath);
+	} finally {
+		await fs.promises.rm(temporary, { force: true });
 	}
-	await fs.promises.writeFile(filePath, content, { encoding: "utf-8", mode: LITELLM_MODELS_FILE_MODE });
+}
+
+function readConnectionDocument(filePath: string) {
+	const document = parseDocument(fs.readFileSync(filePath, "utf-8"));
+	if (document.errors.length) throw new Error("The existing models.yml cannot be read.");
+	return document;
+}
+
+export function updateLiteLLMConnection(filePath: string, generated: string): Promise<void> {
+	if (!fs.existsSync(filePath)) return writeLiteLLMModelsYml(filePath, generated);
+	const document = readConnectionDocument(filePath);
+	const incoming = parseDocument(generated);
+	const priorPrimary = document.getIn(["providers", "litellm"], true);
+	const priorMessages = document.getIn(["providers", "anthropic"], true);
+	document.setIn(["providers", "litellm"], incoming.getIn(["providers", "litellm"], true));
+	if (
+		!priorMessages ||
+		isLiteLLMMessagesConfig(
+			isMap(priorPrimary) ? priorPrimary.toJSON() : undefined,
+			isMap(priorMessages) ? priorMessages.toJSON() : undefined,
+		)
+	) {
+		document.setIn(["providers", "anthropic"], incoming.getIn(["providers", "anthropic"], true));
+	}
+	document.set("configVersion", CURRENT_CONFIG_VERSION);
+	return writeLiteLLMModelsYml(filePath, String(document));
+}
+
+export async function removeLiteLLMConnection(filePath: string): Promise<void> {
+	if (!fs.existsSync(filePath)) return;
+	const document = readConnectionDocument(filePath);
+	const priorPrimary = document.getIn(["providers", "litellm"], true);
+	const priorMessages = document.getIn(["providers", "anthropic"], true);
+	if (!priorPrimary) return;
+	if (
+		isLiteLLMMessagesConfig(
+			isMap(priorPrimary) ? priorPrimary.toJSON() : undefined,
+			isMap(priorMessages) ? priorMessages.toJSON() : undefined,
+		)
+	)
+		document.deleteIn(["providers", "anthropic"]);
+	document.deleteIn(["providers", "litellm"]);
+	await writeLiteLLMModelsYml(filePath, String(document));
 }
 
 export interface LiteLLMConfig {
@@ -189,10 +254,12 @@ export function readLiteLLMConfig(modelsPath: string): LiteLLMConfig | undefined
 	const block = readProviderFromModelsYml("anthropic", modelsPath);
 	const litellmBlock = readProviderFromModelsYml("litellm", modelsPath);
 
-	const resolvedBaseUrl = block?.baseUrl ? block.baseUrl.replace(/\/anthropic\/?$/, "") : getLiteLLMBaseUrl();
+	const resolvedBaseUrl =
+		litellmBlock?.baseUrl?.replace(/\/(?:api\/|openai\/)?v1\/?$/, "") ??
+		(block?.baseUrl ? block.baseUrl.replace(/\/anthropic\/?$/, "") : getLiteLLMBaseUrl());
 
 	let resolvedApiKey: string | undefined;
-	const apiKey = block?.apiKey;
+	const apiKey = litellmBlock?.apiKey ?? block?.apiKey;
 	if (!apiKey) {
 		resolvedApiKey = $env.LITELLM_API_KEY;
 	} else if (apiKey.kind === "envVar") {

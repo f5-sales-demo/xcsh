@@ -665,12 +665,12 @@ export class ChatHandler {
 			const family = msg.model ?? this.#session.modelFamily;
 			if (!isModelFamilyId(family)) throw new Error("Choose a registered model family.");
 			if (msg.token) {
-				if (!isLiteLLMFamily(family)) throw new Error("Connect this family with /login.");
+				if (!isLiteLLMFamily(family)) throw new Error("Connect this family with /model.");
 				const provider = modelFamilyProvider(registry, family);
-				if (!provider) throw new Error("Configure the LiteLLM gateway with /login.");
+				if (!provider) throw new Error("Configure the LiteLLM gateway with /model.");
 				const configuredUrl = registry.getProviderBaseUrl(provider);
 				if (msg.baseUrl && (!configuredUrl || requireHttpsUrl(msg.baseUrl) !== requireHttpsUrl(configuredUrl)))
-					throw new Error("Configure the requested LiteLLM gateway with /login.");
+					throw new Error("Configure the requested LiteLLM gateway with /model.");
 				const previous = registry.authStorage.setRuntimeApiKey(provider, msg.token);
 				try {
 					await this.#session.setModelFamily(family);

@@ -28,7 +28,7 @@ Keep navigation in a stable position, make the choices searchable, summarize the
 briefly, and show contextual keyboard hints.
 Put long descriptions and secondary metadata in a detail view rather than beside the list.
 
-The `/login` provider list follows this pattern by opening connection management before changing a
+The `/model` provider list follows this pattern by opening connection management before changing a
 saved connection. `/model` separates model selection from scope and reasoning choices. `/plugins`
 uses the same pattern for install, update, enable, disable, and removal actions.
 
@@ -245,7 +245,7 @@ contract.
 
 Use focused improvement passes rather than a repository-wide redesign:
 
-1. Keep `/login`, `/model`, and `/plugins` as the reference implementations and regression baseline.
+1. Keep `/model`, `/model`, and `/plugins` as the reference implementations and regression baseline.
 2. Move settings and extension management to the shared frame and escape hierarchy.
 3. Align session, tree, and agent dashboards where they contain inspectable choices and actions.
 4. Review one-off confirmation and input dialogs for explicit labels, outcome feedback, and narrow
@@ -293,7 +293,7 @@ P2 improves discovery and presentation. “Next” means proposed work, not comp
 | `/branch` | Tree or message selector: explain branch destination and distinguish navigation from creating a fork. | P1 / next |
 | `/fork` | Submission forks the active journal, copies artifacts, and keeps its parent link. If completion fails after creation, submitting again finishes the same fork. | Focused tests cover the stored fork and retry. |
 | `/tree` | Tree navigation: Ctrl+C no longer closes; next, show page controls only for overflow and preserve node identity. | P1 / partial |
-| `/login` | Configured providers and the full catalog use framed identity-qualified search with retained parent context. Typed and menu setup share masked Cancel-first review and distinguish saved configuration, authentication, validation, and catalog readiness. | Focused tests and the 16-variant terminal matrix pass. |
+| `/model` | Configured providers and the full catalog use framed identity-qualified search with retained parent context. Typed and menu setup share masked Cancel-first review and distinguish saved configuration, authentication, validation, and catalog readiness. | Focused tests and the 16-variant terminal matrix pass. |
 | `/logout` | Enter removes the highlighted provider’s stored credential. Escape before selection preserves credentials. Catalog refresh runs after removal and reports its own outcome. | Focused picker and removal tests. |
 | `/ssh` | Connection add/list/remove: scope-qualified identity, removal review, and clear distinction between saved configuration and a tested connection. | P0 / next |
 | `/media` | Play/pause/stop: identify the media target and report unsupported or unavailable playback. | P2 / next |

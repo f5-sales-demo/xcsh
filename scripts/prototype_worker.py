@@ -34,6 +34,7 @@ from prototype_support import (
     extract_snapshot,
     notarize,
     preflight,
+    private_json,
     run,
     sign,
     staple,
@@ -214,7 +215,9 @@ def prepare_runtime(tree: Path, tooling: Path) -> None:
     compiler = tree / "scripts/ci-release-build-binaries.ts"
     text = compiler.read_text()
     if 'from "./prototype-build-identity"' not in text:
-        anchor = "...vertexBuildDefines(Bun.env, true)"
+        anchor = 'PI_COMPILED: "true"'
+        if "...vertexBuildDefines(Bun.env, true)" in text:
+            anchor = "...vertexBuildDefines(Bun.env, true)"
         if text.count(anchor) != 1:
             _abort(
                 ValueError,
@@ -368,10 +371,15 @@ def prepare_build(root: Path, config: Json, source: Json) -> BuildContext:
             "XCSH_BUILD_COMMIT": identity["base_commit"],
             "XCSH_BUILD_BRANCH": "prototype/" + identity["build_id"],
             "XCSH_PROTOTYPE_IDENTITY_FILE": str(root / "identity.json"),
-            "XCSH_VERTEX_OAUTH_CLIENT_ID": config["vertex"]["clientId"],
-            "XCSH_VERTEX_OAUTH_CLIENT_SECRET": config["vertex"]["clientSecret"],
         }
     )
+    if (
+        "...vertexBuildDefines(Bun.env, true)"
+        in (tree / "scripts/ci-release-build-binaries.ts").read_text()
+    ):
+        vertex = private_json(config["vertex_file"])
+        env["XCSH_VERTEX_OAUTH_CLIENT_ID"] = vertex["clientId"]
+        env["XCSH_VERTEX_OAUTH_CLIENT_SECRET"] = vertex["clientSecret"]
     return BuildContext(
         root, tree, config, identity, env, bun, actual, package["version"]
     )

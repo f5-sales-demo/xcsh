@@ -10,7 +10,6 @@ import { verifyReleaseCorpus } from "../packages/coding-agent/scripts/release-co
 import { markitNativeBundlePlugin } from "./markit-native-bundle";
 import { parseQmdSmokeOutput } from "./qmd-smoke-output";
 import { prototypeBuildDefines } from "./prototype-build-identity";
-import { vertexBuildDefines } from "./vertex-build-credentials";
 import { smokeOfficePane } from "./smoke-office-pane";
 
 interface BinaryTarget {
@@ -105,7 +104,7 @@ async function buildBinary(target: BinaryTarget): Promise<void> {
 		root: repoRoot,
 		plugins: [python, markitNativeBundlePlugin(target.platform, target.arch)],
 		external: ["mupdf", "node-llama-cpp", "@node-llama-cpp/*"],
-		define: { PI_COMPILED: "true", ...vertexBuildDefines(Bun.env, true), ...buildDefines },
+		define: { PI_COMPILED: "true", ...buildDefines },
 		throw: false,
 	}));
 	if (!result.success) {

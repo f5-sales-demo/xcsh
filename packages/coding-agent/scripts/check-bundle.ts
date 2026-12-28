@@ -12,14 +12,13 @@
  * any bundle error.
  */
 import * as path from "node:path";
-import { vertexBuildDefines } from "../../../scripts/vertex-build-credentials";
 
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
 
 const result = await Bun.build({
 	entrypoints: [cliEntry],
 	target: "bun",
-	define: { PI_COMPILED: "true", ...vertexBuildDefines() },
+	define: { PI_COMPILED: "true" },
 	external: ["mupdf", "node-llama-cpp", "@node-llama-cpp/*"],
 	throw: false,
 });

@@ -73,15 +73,12 @@ const GPT = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "gpt-6
 const OPUS = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "claude-opus-5-5")!;
 
 describe("commitLiteLLMLogin", () => {
-	it("restores only the connection file when a connection-only save fails", async () => {
+	it("preserves both files when the temporary connection write fails", async () => {
 		const paths = createPaths();
 		const state = createSession();
-		fs.writeFileSync(paths.modelsPath, "previous models");
+		fs.writeFileSync(paths.modelsPath, "providers: {}\n");
 		fs.writeFileSync(paths.configPath, "previous settings");
-		const write = spyOn(fs.promises, "writeFile").mockImplementationOnce(async () => {
-			fs.writeFileSync(paths.modelsPath, "partial connection");
-			throw new Error("connection write failed");
-		});
+		const write = spyOn(fs.promises, "rename").mockRejectedValueOnce(new Error("connection write failed"));
 
 		try {
 			await expect(
@@ -93,12 +90,12 @@ describe("commitLiteLLMLogin", () => {
 					session: state.session,
 				}),
 			).rejects.toThrow("connection write failed");
-			expect(write.mock.calls.map(([file]) => file)).toEqual([paths.modelsPath, paths.modelsPath]);
+			expect(write.mock.calls[0]?.[1]).toBe(paths.modelsPath);
 		} finally {
 			write.mockRestore();
 		}
 
-		expect(fs.readFileSync(paths.modelsPath, "utf8")).toBe("previous models");
+		expect(fs.readFileSync(paths.modelsPath, "utf8")).toBe("providers: {}\n");
 		expect(fs.readFileSync(paths.configPath, "utf8")).toBe("previous settings");
 		expect(state.settings.set).not.toHaveBeenCalled();
 		expect(state.refresh).not.toHaveBeenCalled();
@@ -243,7 +240,7 @@ describe("commitLiteLLMLogin", () => {
 
 	it("restores both files and the prior active model when apply fails", async () => {
 		const paths = createPaths();
-		const previousModels = "previous models\n";
+		const previousModels = "providers: {}\n";
 		const previousConfig = "previous config\n";
 		fs.writeFileSync(paths.modelsPath, previousModels);
 		fs.writeFileSync(paths.configPath, previousConfig);
@@ -269,7 +266,7 @@ describe("commitLiteLLMLogin", () => {
 
 	it("restores the selected model and roles when family-default persistence fails", async () => {
 		const paths = createPaths();
-		const previousModels = "previous models\n";
+		const previousModels = "providers: {}\n";
 		const previousConfig = "previous config\n";
 		fs.writeFileSync(paths.modelsPath, previousModels);
 		fs.writeFileSync(paths.configPath, previousConfig);

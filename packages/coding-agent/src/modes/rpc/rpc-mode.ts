@@ -738,7 +738,11 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 
 			case "set_model":
 			case "cycle_model":
-				return error(id, command.type, "Use set_model_family to choose a registered model family.");
+				return error(
+					id,
+					command.type,
+					"Use set_model_family for a configured family. Connect a provider in /model in an interactive session.",
+				);
 
 			case "get_available_models": {
 				const models = session.getAvailableModels();

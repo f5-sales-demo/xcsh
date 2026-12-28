@@ -56,7 +56,6 @@ import { recordRoutingBenchmark } from "./routing/benchmark-trace";
 import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
 import { isModelFamilyId, type ModelFamilyId } from "./routing/model-families";
 import { supportQuotaClauses } from "./routing/support-quota-clauses";
-import { VERTEX_FAMILY_ID } from "./routing/vertex-family-access";
 import { isRemoteAsk, registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
 import { cloudstatusLocationAnswer } from "./services/cloudstatus/location";
 import {
@@ -765,7 +764,7 @@ async function createAgentSessionInternal(
 		options.modelRegistry ??
 		new ModelRegistry(authStorage, undefined, {
 			getProviderOrder: () => settings.get("modelProviderOrder"),
-			getVertexProject: () => settings.get("providers.vertexProject"),
+			supportedModelsOnly: familyOnly,
 			getOpenAIContextTier: () => settings.get("providers.openaiContextTier"),
 			getLiteLLMContextTier: () => settings.get("providers.litellmContextTier"),
 		});
@@ -1506,7 +1505,12 @@ async function createAgentSessionInternal(
 		}
 		if (extensionsResult.runtime.pendingProviderRegistrations.length > 0) {
 			for (const { name, config, sourceId } of extensionsResult.runtime.pendingProviderRegistrations) {
-				modelRegistry.registerProvider(name, config, sourceId);
+				try {
+					modelRegistry.registerProvider(name, config, sourceId);
+				} catch (error) {
+					if (!familyOnly) throw error;
+					logger.warn("Could not register model provider", { provider: name, error: String(error) });
+				}
 			}
 			extensionsResult.runtime.pendingProviderRegistrations = [];
 		}
@@ -1550,7 +1554,7 @@ async function createAgentSessionInternal(
 			// in models.yml. This keeps a stray credential for an unconfigured provider
 			// (e.g. an expired AWS_PROFILE that makes Bedrock look "authenticated") from
 			// ever being selected, and stops us probing the entire bundled catalog. A
-			// fresh install (nothing configured) falls straight through to /login guidance
+			// fresh install (nothing configured) falls straight through to /model guidance
 			// instead of walking legacy catalog entries the proxy can't serve.
 			const configuredProviders = modelRegistry.getConfiguredProviderIds();
 			// A configured automatic role is restricted to its provider and model family.
@@ -1586,7 +1590,7 @@ async function createAgentSessionInternal(
 			} else {
 				modelFallbackMessage ??=
 					defaultRoleSpec.warning ??
-					"No models available. Use /login or set an API key environment variable. Then use /model to select a model.";
+					"No models available. Open /model in an interactive session to connect a provider.";
 			}
 		}
 
@@ -2124,13 +2128,9 @@ async function createAgentSessionInternal(
 			presencePenalty: settings.get("presencePenalty") >= 0 ? settings.get("presencePenalty") : undefined,
 			repetitionPenalty: settings.get("repetitionPenalty") >= 0 ? settings.get("repetitionPenalty") : undefined,
 			serviceTier: initialServiceTier,
-			kimiApiFormat: settings.get("providers.kimiApiFormat") ?? "anthropic",
 			preferWebsockets: preferOpenAICodexWebsockets,
 			getToolContext: tc => toolContextStore.getContext(tc),
 			getApiKey: async provider => {
-				const activeModel = session?.model;
-				if (session?.modelFamily === VERTEX_FAMILY_ID && activeModel?.provider === provider)
-					return (await session.authorizeFamilyRequest(activeModel)).apiKey;
 				// Use the provider-facing session id for sticky credential selection so cache keys
 				// and provider auth affinity stay aligned across fresh benchmark sessions.
 				const key = await modelRegistry.getApiKeyForProvider(provider, providerSessionId);
@@ -2140,13 +2140,11 @@ async function createAgentSessionInternal(
 				return key;
 			},
 			streamFn: async (requestModel, context, requestOptions) => {
-				let authorizedVertexProject: string | undefined;
-				if (familyOnly || session?.modelFamily === VERTEX_FAMILY_ID) {
+				if (familyOnly || session?.modelFamily) {
 					if (!session) throw new Error("Select a qualified model family before starting a request.");
 					const authorized = await session.authorizeFamilyRequest(requestModel);
 					requestOptions?.signal?.throwIfAborted();
 					requestModel = authorized.model;
-					authorizedVertexProject = authorized.project;
 					requestOptions = { ...requestOptions, apiKey: authorized.apiKey };
 				}
 				if (
@@ -2155,10 +2153,6 @@ async function createAgentSessionInternal(
 				) {
 					throw new Error("The selected XC context does not own this tenant session.");
 				}
-				const vertex = requestModel.provider === "google-vertex";
-				const project = vertex ? (authorizedVertexProject ?? settings.get("providers.vertexProject")) : undefined;
-				if (vertex && !project)
-					throw new Error("Corporate Vertex requires a confirmed project. Run /login google-vertex.");
 				requestOptions?.signal?.throwIfAborted();
 				const outcomes = session?.takeBackgroundOutcomes();
 				const providerContext = obfuscateProviderContext(
@@ -2184,11 +2178,7 @@ async function createAgentSessionInternal(
 							}
 						: context,
 				);
-				return streamSimple(
-					requestModel,
-					providerContext,
-					vertex ? { ...requestOptions, project, location: "global" } : requestOptions,
-				);
+				return streamSimple(requestModel, providerContext, requestOptions);
 			},
 			cursorExecHandlers: workspace ? undefined : cursorExecHandlers,
 			transformToolCallArguments: (args, _toolName) => {

@@ -64,13 +64,6 @@ for attempt in $(seq 1 "$max_attempts"); do
         echo "ERROR: npm launcher cached a source script instead of a compiled release binary" >&2
         exit 1
       fi
-      vertex_auth_status=$(env -u XCSH_VERTEX_OAUTH_CLIENT_ID -u XCSH_VERTEX_OAUTH_CLIENT_SECRET \
-        XCSH_SMOKE_TEST_VERTEX_AUTH=1 "$binary")
-      if [ "$vertex_auth_status" != "vertex-auth: ready" ]; then
-        echo "ERROR: compiled npm command could not begin fresh Corporate Vertex authentication" >&2
-        exit 1
-      fi
-      echo "Fresh Corporate Vertex authentication bootstrap confirmed."
       echo "Checking xcsh --help..."
       "$binary" --help >/dev/null
       # The source test harness imports the optional loader; the installed binary
