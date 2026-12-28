@@ -11,6 +11,7 @@ import { createToolGutter } from "../src/modes/components/gutter-block";
 import { TenantOverviewComponent } from "../src/modes/components/tenant-overview";
 import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
+import { UserMessageComponent } from "../src/modes/components/user-message";
 import { initTheme, setTheme, theme } from "../src/modes/theme/theme";
 import { TenantOverview } from "../src/services/tenant-overview";
 import type { SupportTicketSelection } from "../src/services/xcsh-support";
@@ -471,6 +472,55 @@ test("returns to the live tail after a completed click and preserves the reading
 		expect(rows.join("\n")).toContain("Live output arrives");
 		expect(rows.join("\n")).toContain("Unsent composer draft");
 		expect(rows.join("\n")).not.toContain("Back to bottom");
+	} finally {
+		ui.stop();
+	}
+});
+
+test("paints mode controls when the transcript fits", async () => {
+	await Settings.init({ inMemory: true, cwd: process.cwd() });
+	await initTheme();
+	const terminal = new VirtualTerminal(76, 24);
+	const ui = new TUI(terminal);
+	const viewport = new TranscriptViewport(
+		() => "session",
+		() => "ctrl+o",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: true, delivery: "requested" }),
+			requestRender: () => ui.requestRender(),
+		},
+	);
+	viewport.addChild(new UserMessageComponent("A saved prompt"));
+	viewport.addChild(new AssistantMessageComponent(assistantMsg("A short answer")));
+	ui.addChild(viewport);
+	ui.addChild(new Text("Unsent draft", 0, 0));
+	ui.setInlineViewport(viewport, () => true);
+
+	const frame = async () => {
+		ui.requestRender();
+		await new Promise(resolve => setImmediate(resolve));
+		return (await terminal.flushAndGetViewport()).join("\n");
+	};
+
+	ui.start();
+	try {
+		expect(await frame()).toContain("A short answer");
+		expect(viewport.openBrowser()).toBe(true);
+		expect(await frame()).toContain("Transcript · compact");
+		viewport.handleModeKey("\t");
+		expect(await frame()).toContain("Transcript · detailed");
+		viewport.handleModeKey("\x1b");
+		const restored = await frame();
+		expect(restored).toContain("A short answer");
+		expect(restored).toContain("Unsent draft");
+		expect(restored).not.toContain("Transcript ·");
+
+		viewport.openFind();
+		expect(await frame()).toContain("Find >");
+		viewport.handleModeKey("\x1b");
+		expect(viewport.openCopy()).toBe(true);
+		expect(await frame()).toContain("Response · ↑/↓ choose");
 	} finally {
 		ui.stop();
 	}
