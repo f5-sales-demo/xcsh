@@ -1,5 +1,5 @@
 import type { Model } from "@f5-sales-demo/pi-ai";
-import { findNewestFamilyModel } from "../config/model-catalog";
+import { findAutomaticModel, getGPTModelSeries } from "../config/model-catalog";
 import type { ModelRegistry } from "../config/model-registry";
 import { type FamilyModels, MODEL_FAMILY_TIERS as LITELLM_FAMILY_TIERS } from "./model-family-registry";
 import type { RoutingTier } from "./types";
@@ -23,27 +23,15 @@ export type LiteLLMFamilyPreview =
 	| { models: LiteLLMFamilyModels; error?: undefined; unavailable?: undefined }
 	| { models: Partial<LiteLLMFamilyModels>; error: string; unavailable: RoutingTier[] };
 
-const versionOrder = new Intl.Collator("en", { numeric: true });
-
 function familyRoute(registry: ModelRegistry, family: LiteLLMFamilyId) {
 	return family === "litellm/anthropic"
 		? registry.getLiteLLMAnthropicMessagesRoute()
 		: { provider: "litellm", baseUrl: undefined };
 }
 
-function openAITier(id: string): RoutingTier | undefined {
-	const series = /^gpt-\d+(?:\.\d+)*-(luna|terra|sol)$/i.exec(id)?.[1].toLowerCase();
-	return LITELLM_FAMILY_TIERS.find(
-		tier => LITELLM_MODEL_FAMILIES["litellm/openai"].tiers[tier].toLowerCase() === series,
-	);
-}
-
 function newestForTier(models: Model[], family: LiteLLMFamilyId, tier: RoutingTier, provider: string) {
-	if (family === "litellm/openai") {
-		return models.filter(model => openAITier(model.id) === tier).sort((a, b) => versionOrder.compare(b.id, a.id))[0];
-	}
 	const series = LITELLM_MODEL_FAMILIES[family].tiers[tier].toLowerCase();
-	return findNewestFamilyModel({ provider, family: series }, models, model => model);
+	return findAutomaticModel(`${provider}/latest-${series}`, models, model => model);
 }
 
 export function liteLLMFamilyProvider(registry: ModelRegistry, family: LiteLLMFamilyId): string | undefined {
@@ -68,7 +56,7 @@ export function qualifiedLiteLLMFamilyModels(registry: ModelRegistry, family: Li
 				(family === "litellm/anthropic"
 					? model.api === "anthropic-messages" && model.baseUrl === route.baseUrl
 					: (model.api === "openai-responses" || model.api === "openai-completions") &&
-						openAITier(model.id) !== undefined),
+						getGPTModelSeries(model.id) !== undefined),
 		);
 }
 

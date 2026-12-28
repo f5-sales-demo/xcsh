@@ -19,12 +19,12 @@ describe("GPT-6.1 Sol configuration", () => {
 		expect(config.providers.litellm).not.toHaveProperty("modelAllowlist");
 		expect(config.providers.litellm).not.toHaveProperty("models");
 	});
-	it("uses Sol for main, slow and plan while preserving the small role", () => {
+	it("assigns Luna, Terra, and Sol to the built-in roles", () => {
 		expect(DEFAULT_MODEL_ROLES).toMatchObject({
-			default: "litellm/latest-sol:medium",
+			default: "litellm/latest-terra:medium",
 			slow: "litellm/latest-sol:high",
 			plan: "litellm/latest-sol:high",
-			smol: "litellm/gpt-6-luna:low",
+			smol: "litellm/latest-luna:low",
 		});
 	});
 	it("shows an advertised Sol in both existing picker groups", () => {

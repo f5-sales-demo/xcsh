@@ -63,8 +63,18 @@ function metadata(
 	};
 }
 
+const extendedEfforts: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+
 export const CODEX_MODEL_INTERACTION_METADATA: Readonly<Record<string, CodexModelInteractionMetadata>> = {
-	"gpt-6.1-sol": metadata("medium", ["low", "medium", "high", "xhigh", "max", "ultra"], "default", 872_000, 922_000),
+	"gpt-6.2-sol": { ...metadata("low", extendedEfforts, "default", 872_000, 922_000), standardContextWindow: 500_000 },
+	"gpt-6.1-sol": {
+		...metadata("medium", extendedEfforts, "default", 872_000, 922_000),
+		standardContextWindow: 500_000,
+	},
+	"gpt-6.1-terra": {
+		...metadata("low", extendedEfforts, "default", 872_000, 922_000),
+		standardContextWindow: 500_000,
+	},
 	"gpt-6-astra": metadata(
 		"low",
 		["low", "medium", "high", "xhigh", "max", "ultra"],

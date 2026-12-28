@@ -76,6 +76,7 @@ import {
 	type ModelEquivalenceConfig,
 } from "./model-equivalence";
 import { type Settings, settings } from "./settings";
+import { SETTINGS_SCHEMA } from "./settings-schema";
 
 export type { CanonicalModelIndex, CanonicalModelRecord, CanonicalModelVariant, ModelEquivalenceConfig };
 
@@ -1031,7 +1032,7 @@ export class ModelRegistry {
 	#providerRefreshes = new Map<string, Promise<void>>();
 	#automaticCatalogRefreshes = new Map<string, Promise<void>>();
 	#openAIContextTier: CodexContextTier = "standard";
-	#litellmContextTier: CodexContextTier = "standard";
+	#litellmContextTier: CodexContextTier = SETTINGS_SCHEMA["providers.litellmContextTier"].default;
 	#liteLLMCatalogCount = 0;
 
 	/** Catalog candidates are visible to setup before qualification makes them selectable. */
@@ -2915,6 +2916,25 @@ export class ModelRegistry {
 
 	getProviderDiscoveryState(provider: string): ProviderDiscoveryState | undefined {
 		return this.#providerDiscoveryStates.get(provider);
+	}
+
+	/** Automatic selections for hosted gateways are restricted to live, eligible routes. */
+	getAutomaticModelCandidates(provider: string, models: Model<Api>[]): Model<Api>[] {
+		const subscription = provider === "openai-codex";
+		if (!subscription && !this.#requiresLiteLLMAudit(provider)) return models;
+		const discovery = this.getProviderDiscoveryState(provider);
+		if (discovery?.status !== "ok" || discovery.stale) return [];
+		if (subscription && this.getProviderAccessState(provider).credentialSource !== "stored-oauth") return [];
+		const advertised = new Set(discovery.models);
+		return models.filter(
+			model =>
+				model.provider === provider &&
+				model.visibility !== "hide" &&
+				advertised.has(model.id) &&
+				(subscription
+					? model.api === "openai-codex-responses"
+					: model.litellmAudit?.capability === "agent" && model.litellmAudit.expiresAt > Date.now()),
+		);
 	}
 
 	/** Match a session's credential with the one that fetched its live Abliteration catalog. */

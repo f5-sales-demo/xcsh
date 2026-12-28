@@ -21,16 +21,16 @@ describe("xcsh production model defaults", () => {
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 
-	test("bakes GPT-6.1 Sol Medium as the production default", () => {
-		expect(DEFAULT_MODEL_ROLE).toBe("litellm/latest-sol:medium");
+	test("uses the latest eligible Terra at medium effort by default", () => {
+		expect(DEFAULT_MODEL_ROLE).toBe("litellm/latest-terra:medium");
 		expect(DEFAULT_MODEL_ROLE_VALUE).toBe(DEFAULT_MODEL_ROLE);
 		const settings = Settings.isolated();
 		expect(settings.getModelRole("default")).toBe(DEFAULT_MODEL_ROLE);
 	});
 
-	test("uses GPT-6 Luna Low for fast work and GPT-6.1 Sol High for thinking work", () => {
+	test("uses the latest Luna for fast work and Sol for slow work and planning", () => {
 		const settings = Settings.isolated();
-		expect(settings.getModelRole("smol")).toBe("litellm/gpt-6-luna:low");
+		expect(settings.getModelRole("smol")).toBe("litellm/latest-luna:low");
 		expect(settings.getModelRole("slow")).toBe("litellm/latest-sol:high");
 		expect(settings.getModelRole("plan")).toBe("litellm/latest-sol:high");
 	});
@@ -47,7 +47,7 @@ describe("xcsh production model defaults", () => {
 		fs.writeFileSync(cfg, "modelRoles:\n  default: bench-instant/bench-instant\nproviders:\n  image: openai\n");
 		healConfigYmlModelRoles(cfg);
 		const out = fs.readFileSync(cfg, "utf-8");
-		expect(out).toContain("default: litellm/latest-sol:medium");
+		expect(out).toContain("default: litellm/latest-terra:medium");
 		expect(out).not.toContain("bench-instant");
 		expect(out).toContain("providers:");
 	});
