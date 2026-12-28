@@ -58,6 +58,60 @@ test("explicit conversation review is distinct from routine status and live veri
 		expect(requestsTlsAuditReview(question), question).toBe(false);
 });
 
+test("name-first configuration requests resolve only an unambiguous current HTTP inventory match", () => {
+	const manager = SessionManager.inMemory();
+	const namespace = "demo-app";
+	const request =
+		"For the edge load balancer, check configured TLS 1.3, PQC, HSTS, and HTTP redirect using configuration only.";
+	manager.appendContextChange("example-corp", "example-corp", namespace);
+	manager.appendMessage({ role: "user", content: "Assess configured TLS and PQC.", timestamp: Date.now() });
+	manager.appendMessage({
+		role: "toolResult",
+		toolName: "tls_audit",
+		toolCallId: "configuration-inventory",
+		isError: false,
+		timestamp: Date.now(),
+		content: [],
+		details: {
+			...report,
+			inventory: {
+				...report.inventory!,
+				entries: [
+					...report.inventory!.entries,
+					{ ...report.inventory!.entries[0]!, name: "tcp-edge", kind: "tcp_loadbalancer" },
+				],
+			},
+			live: [],
+		},
+	});
+
+	const branch = manager.getBranch();
+	const target = { loadBalancer: "edge", namespace };
+	expect(preparedTlsAuditArguments(request, branch, namespace)).toEqual(target);
+	expect(
+		preparedTlsAuditArguments(
+			"Check the edge load balancer for configured TLS 1.3 using configuration only.",
+			branch,
+			namespace,
+		),
+	).toEqual(target);
+	for (const phrase of [
+		"the missing load balancer",
+		"the tcp-edge load balancer",
+		"the edge load balancer or the portal load balancer",
+	]) {
+		expect(preparedTlsAuditArguments(request.replace("the edge load balancer", phrase), branch, namespace)).toEqual(
+			{},
+		);
+	}
+
+	manager.appendMessage({ role: "user", content: request, timestamp: Date.now() });
+	expect(preparedTlsAuditArguments(request, manager.getBranch(), namespace)).toEqual(target);
+	manager.appendContextChange("other-connection", "other-tenant", namespace);
+	expect(preparedTlsAuditArguments(request, manager.getBranch(), namespace)).toEqual({});
+	expect(preparedTlsAuditArguments(request, branch, "other-namespace")).toEqual({});
+});
+
 for (const capability of ["agent", "chat"] as const) {
 	test(`TLS conversation review uses one disabled provider phase on ${capability} routes`, async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-tls-review-"));
