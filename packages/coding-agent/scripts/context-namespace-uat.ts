@@ -634,7 +634,7 @@ async function runInventoryNavigation(fixture: Fixture, profile: Profile) {
 			if (url.hostname === "registry.npmjs.org") return Response.json({ version: "0.159.0" });
 			if (url.hostname === "chatgpt.com") {
 				if (url.pathname === "/backend-api/codex/models" && options?.method === "GET")
-					return Response.json({ models: [{ slug: "gpt-6-luna" }, { slug: "gpt-6.2-sol" }] });
+					return Response.json({ models: [{ slug: "gpt-6-luna" }, { slug: "gpt-6.1-terra" }, { slug: "gpt-6.2-sol" }] });
 				await Bun.write(${JSON.stringify(unexpectedProviderCall)}, url.pathname);
 			}
 			return new Response(null, { status: 503 });
