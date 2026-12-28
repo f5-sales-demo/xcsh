@@ -10,7 +10,7 @@ type ReferenceScope = {
 	prefix: string;
 	catalog: SurveyCatalog;
 };
-const documentLimit = 6 * 1024 * 1024;
+export const surveyResponseLimit = 6 * 1024 * 1024;
 const fileExtension = /\.(?:css|html|ico|jpe?g|m?js|json|map|pdf|png|svg|webp|woff2?)$/i;
 
 function readDocument(proxy: ConsoleProxy, path: string, signal: AbortSignal): Promise<Document | undefined> {
@@ -34,13 +34,13 @@ function readDocument(proxy: ConsoleProxy, path: string, signal: AbortSignal): P
 				let length = 0;
 				response.on("data", (chunk: Buffer) => {
 					length += chunk.length;
-					if (length <= documentLimit) chunks.push(chunk);
+					if (length <= surveyResponseLimit) chunks.push(chunk);
 				});
 				response.on("end", () =>
 					resolve({
 						status: response.statusCode ?? 502,
 						headers: response.headers,
-						body: length <= documentLimit ? Buffer.concat(chunks) : undefined,
+						body: length <= surveyResponseLimit ? Buffer.concat(chunks) : undefined,
 					}),
 				);
 				response.on("error", () => resolve(undefined));
@@ -50,6 +50,10 @@ function readDocument(proxy: ConsoleProxy, path: string, signal: AbortSignal): P
 		req.on("error", () => resolve(undefined));
 		req.end();
 	});
+}
+
+export function isSurveyJson(contentType: string): boolean {
+	return /^application\/(?:[\w.-]+\+)?json$/.test(contentType);
 }
 
 export async function collectConsoleResponseReferences(
@@ -81,7 +85,7 @@ export async function collectConsoleResponseReferences(
 		}
 		await rewriter.transform(new Response(contents)).arrayBuffer();
 	}
-	if (/^application\/(?:[\w.-]+\+)?json$/.test(contentType) && contents) {
+	if (isSurveyJson(contentType) && contents) {
 		const pending: unknown[] = [JSON.parse(contents)];
 		while (pending.length) {
 			const value = pending.pop();

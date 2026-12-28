@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { appendFile, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { HOME } from "./routes";
+import { HOME, withoutDrawerTab } from "./routes";
+import type { SurveyProgress } from "./survey-browser";
 
 type Mode = "direct" | "managed_support";
 type Route = {
@@ -33,11 +34,21 @@ export type SurveyOutcome =
 	| "policy-blocked"
 	| "rate-limited"
 	| "inconclusive";
+export type SurveyCoverage = {
+	interactions: "complete" | "pending" | "unavailable";
+	responses: "complete" | "gap";
+};
 export type SurveyResult = {
 	outcome: SurveyOutcome;
 	landing?: string;
 	replay?: SurveyOutcome;
+	replayLanding?: string;
+	replayConflict?: true;
+	replayCoverage?: SurveyCoverage;
+	coverage?: SurveyCoverage;
 	rescan?: SurveyOutcome;
+	rescanLanding?: string;
+	rescanCoverage?: SurveyCoverage;
 	retryAfterMs?: number;
 	retryAt?: number;
 };
@@ -100,6 +111,7 @@ export class SurveyCatalog {
 	}
 
 	normalize(path: string): string {
+		path = withoutDrawerTab(path);
 		if (this.routes.has(path)) return path;
 		const known = this.#patterns.find(({ pattern }) => pattern.test(path));
 		if (known) return known.template;
@@ -129,7 +141,10 @@ export class SurveyCatalog {
 				.replaceAll("{ns}", scope ?? "{ns}")
 				.replaceAll("{name}", fixture?.name ?? "{name}")
 				.replaceAll("{filters}", syntheticFilter);
-		const path = fill(page!, overlay ? namespace : ns) + (overlay ? `(overlay:${fill(overlay, ns)}` : "");
+		const path =
+			!object && job.path && !job.template.includes("{filters}") && this.normalize(job.path) === job.template
+				? job.path
+				: fill(page!, overlay ? namespace : ns) + (overlay ? `(overlay:${fill(overlay, ns)}` : "");
 		if (/[{}]/.test(path)) return undefined;
 		return { path, ...(object ? { subject: { ...fixture!, kind } } : {}) };
 	}
@@ -168,13 +183,30 @@ export type SurveyIdentity = {
 	bootstrapReads?: true;
 };
 type State = {
-	version: 1;
+	version: 2;
 	identity: SurveyIdentity;
 	jobs: SurveyJob[];
 	results: Record<string, SurveyResult>;
+	legacyResults?: Record<string, SurveyResult>;
+	progress: Record<string, SurveyProgress>;
+	scanProgress: Record<string, SurveyProgress>;
 	discoveryComplete?: true;
 	scan?: { templates: string[]; added: number };
 };
+export function surveyGap(result: SurveyResult | undefined): boolean {
+	return (
+		!result ||
+		result.outcome === "rate-limited" ||
+		result.outcome === "inconclusive" ||
+		result.coverage?.interactions === "pending" ||
+		result.coverage?.responses === "gap" ||
+		result.replayCoverage?.responses === "gap" ||
+		result.replay === "rate-limited" ||
+		result.replay === "inconclusive" ||
+		Boolean(result.retryAt && result.retryAt > Date.now())
+	);
+}
+
 export function digest(contents: string | Uint8Array): string {
 	return createHash("sha256").update(contents).digest("hex");
 }
@@ -199,16 +231,28 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 			if (error.code !== "ENOENT") throw error;
 			return undefined;
 		});
-		const state: State = existing
-			? JSON.parse(existing)
-			: { version: 1, identity, jobs: catalog.seeds(), results: {} };
+		const loaded = existing ? (JSON.parse(existing) as Omit<State, "version"> & { version: number }) : undefined;
 		if (
-			state.version !== 1 ||
-			state.identity.responseAudit !== identity.responseAudit ||
-			state.identity.bootstrapReads !== identity.bootstrapReads ||
-			!Object.entries(identity).every(([key, value]) => state.identity[key as keyof SurveyIdentity] === value)
-		)
+			loaded &&
+			(![1, 2].includes(loaded.version) ||
+				loaded.identity.responseAudit !== identity.responseAudit ||
+				loaded.identity.bootstrapReads !== identity.bootstrapReads ||
+				!Object.entries(identity).every(([key, value]) => loaded.identity[key as keyof SurveyIdentity] === value))
+		) {
 			throw new Error("The survey checkpoint has a different identity.");
+		}
+		const state: State =
+			loaded?.version === 2
+				? { ...loaded, version: 2 }
+				: {
+						version: 2,
+						identity,
+						jobs: loaded?.jobs ?? catalog.seeds(),
+						results: identity.responseAudit ? (loaded?.results ?? {}) : {},
+						...(loaded && !identity.responseAudit ? { legacyResults: loaded.results } : {}),
+						progress: {},
+						scanProgress: {},
+					};
 		const queued = new Map(state.jobs.map(job => [job.template, job]));
 		const save = async () => {
 			const next = `${location}.next`;
@@ -219,62 +263,83 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 				await rm(next, { force: true });
 			}
 		};
-		if (!existing) await save();
-		const next = (): SurveyVisit | undefined => {
-			const pending = state.jobs.find(job => {
-				const outcome = state.results[job.template]?.outcome;
-				return (
-					!outcome ||
-					outcome === "rate-limited" ||
-					(!identity.responseAudit && job.template === HOME && outcome !== "page-rendered")
-				);
-			});
+		if (loaded?.version !== 2) await save();
+		const eligibleForScan = (result: SurveyResult | undefined) =>
+			["page-rendered", "subject-verified", "redirect", "unavailable"].includes(result?.outcome ?? "");
+		const next = (attempted = new Set<string>()): SurveyVisit | undefined => {
+			const unvisited = state.jobs.find(job => !state.results[job.template]);
+			if (
+				unvisited &&
+				!(!identity.responseAudit && state.results[HOME] && state.results[HOME].outcome !== "page-rendered")
+			)
+				return unvisited;
+			if (identity.responseAudit)
+				return state.jobs.find(job => state.results[job.template]?.outcome === "rate-limited");
+			const home = state.results[HOME];
+			if (home?.outcome !== "page-rendered") return attempted.has(HOME) ? undefined : queued.get(HOME);
+			const pending = state.jobs.find(job => !attempted.has(job.template) && surveyGap(state.results[job.template]));
 			if (pending) return pending;
-			if (identity.responseAudit || state.discoveryComplete) return undefined;
+			if (state.discoveryComplete) return undefined;
 			state.scan ??= {
-				templates: state.jobs
-					.filter(job =>
-						["page-rendered", "subject-verified", "redirect"].includes(state.results[job.template]!.outcome),
-					)
-					.map(job => job.template),
+				templates: state.jobs.filter(job => eligibleForScan(state.results[job.template])).map(job => job.template),
 				added: 0,
 			};
-			const template = state.scan.templates[0];
-			return template ? { template, scan: true } : undefined;
+			const template = state.scan.templates.find(route => !attempted.has(`scan:${route}`));
+			const job = template ? queued.get(template) : undefined;
+			return job && { ...job, scan: true };
+		};
+		const addDiscovered = (discovered: SurveyJob[]) => {
+			let added = 0;
+			for (const job of discovered) {
+				const prior = queued.get(job.template);
+				if (prior) {
+					if (identity.responseAudit && job.path && !prior.path) {
+						prior.path = job.path;
+						if (state.results[job.template]?.outcome === "fixture-unavailable")
+							delete state.results[job.template];
+					}
+					continue;
+				}
+				queued.set(job.template, job);
+				state.jobs.push(job);
+				delete state.discoveryComplete;
+				added++;
+			}
+			if (state.scan) state.scan.added += added;
+			return added;
 		};
 		return {
 			state,
 			next,
 			trace: (entry: object) => appendFile(join(dir, "trace.jsonl"), `${JSON.stringify(entry)}\n`, { mode: 0o600 }),
+			async saveProgress(job: SurveyVisit, progress: SurveyProgress, discovered: SurveyJob[]) {
+				(job.scan ? state.scanProgress : state.progress)[job.template] = structuredClone(progress);
+				addDiscovered(discovered);
+				await save();
+			},
 			async record(template: string, result: SurveyResult, discovered: SurveyJob[] = [], scan?: true) {
-				if (scan && state.scan?.templates[0] !== template) throw new Error("Unexpected discovery pass route.");
-				let added = 0;
-				for (const job of discovered) {
-					const prior = queued.get(job.template);
-					if (prior) {
-						if (identity.responseAudit && job.path && !prior.path) {
-							prior.path = job.path;
-							if (state.results[job.template]?.outcome === "fixture-unavailable")
-								delete state.results[job.template];
-						}
-						continue;
-					}
-					queued.set(job.template, job);
-					state.jobs.push(job);
-					delete state.discoveryComplete;
-					added++;
-				}
+				if (scan && !state.scan?.templates.includes(template)) throw new Error("Unexpected discovery pass route.");
+				const added = addDiscovered(discovered);
 				if (scan) {
 					const discovery = state.scan!;
-					discovery.added += added;
-					state.results[template]!.rescan = result.outcome;
-					if (result.outcome !== "rate-limited") discovery.templates.shift();
+					const original = state.results[template]!;
+					original.rescan = result.outcome;
+					original.rescanLanding = result.landing;
+					original.rescanCoverage = result.coverage;
+					if (result.retryAt) original.retryAt = result.retryAt;
+					if (!surveyGap(result)) {
+						discovery.templates = discovery.templates.filter(route => route !== template);
+						delete state.scanProgress[template];
+					}
 					if (discovery.templates.length === 0) {
-						if (discovery.added === 0) state.discoveryComplete = true;
+						if (discovery.added === 0 && state.jobs.every(job => !surveyGap(state.results[job.template])))
+							state.discoveryComplete = true;
 						delete state.scan;
 					}
 				} else {
 					state.results[template] = result;
+					if (surveyGap(result)) delete state.discoveryComplete;
+					if (!surveyGap(result)) delete state.progress[template];
 				}
 				await save();
 				return added;
