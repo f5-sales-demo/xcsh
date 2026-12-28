@@ -683,7 +683,16 @@ export class CommandController {
 		info += `${theme.fg("dim", t("controller.session.toolCalls"))} ${stats.toolCalls}\n`;
 		info += `${theme.fg("dim", t("controller.session.toolResults"))} ${stats.toolResults}\n`;
 		info += `${theme.fg("dim", t("controller.session.total"))} ${stats.totalMessages}\n\n`;
-		info += `${theme.bold(t("controller.session.tokens"))}\n`;
+		const estimate = this.ctx.session.getContextUsage();
+		if (estimate?.components && estimate.tokens !== null && estimate.percent !== null) {
+			const { systemPrompt, tools, messages } = estimate.components;
+			info += `${theme.bold(t("controller.session.contextEstimate"))}\n`;
+			info += `${theme.fg("dim", t("controller.session.systemPrompt"))} ${systemPrompt.toLocaleString()}\n`;
+			info += `${theme.fg("dim", t("controller.session.toolSchemas"))} ${tools.toLocaleString()}\n`;
+			info += `${theme.fg("dim", t("controller.session.messageTokens"))} ${messages.toLocaleString()}\n`;
+			info += `${theme.fg("dim", t("controller.session.total"))} ${estimate.tokens.toLocaleString()}/${estimate.contextWindow.toLocaleString()} (~${estimate.percent.toFixed(1)}%)\n\n`;
+		}
+		info += `${theme.bold(t("controller.session.providerTokens"))}\n`;
 		info += `${theme.fg("dim", t("controller.session.input"))} ${stats.tokens.input.toLocaleString()}\n`;
 		info += `${theme.fg("dim", t("controller.session.output"))} ${stats.tokens.output.toLocaleString()}\n`;
 		if (stats.tokens.cacheRead > 0) {

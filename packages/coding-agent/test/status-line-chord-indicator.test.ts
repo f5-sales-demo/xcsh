@@ -108,11 +108,15 @@ it("shows the family context pressure as a colored percentage at wide and narrow
 	};
 	const component = new StatusLineComponent(makeSession({ ...route, limitingRoute: route, routes: [route] }));
 	const { bg, fg } = getContextGradientColors(route.percent);
-	for (const width of [26, 100]) {
-		const { content } = component.getTopBorder(width);
-		const text = Bun.stripANSI(content);
-		expect(text).toContain("91%");
-		expect(text).not.toContain(route.model);
-		expect(content).toContain(`${hexToBgAnsi(bg)}${hexToFgAnsi(fg)} 91% `);
-	}
+	const compact = component.getTopBorder(26).content;
+	expect(Bun.stripANSI(compact)).toContain("~91%");
+	expect(compact).toContain(`${hexToBgAnsi(bg)}${hexToFgAnsi(fg)} ~91% `);
+	component.updateSettings({
+		preset: "custom",
+		leftSegments: ["context_pct"],
+		rightSegments: [],
+	});
+	const expanded = Bun.stripANSI(component.getTopBorder(100).content);
+	expect(expanded).toContain("Est. 91.0%/10K");
+	expect(expanded).not.toContain(route.model);
 });

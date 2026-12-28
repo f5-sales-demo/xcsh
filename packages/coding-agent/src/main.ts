@@ -157,6 +157,7 @@ export async function submitInteractiveInput(
 		Partial<Pick<InteractiveMode, "restoreFailedSubmission" | "saveSubmittedImageSources">>,
 	session: Pick<AgentSession, "prompt">,
 	input: SubmittedUserInput,
+	renderLocalIdentity?: (text: string) => void,
 ): Promise<void> {
 	if (input.cancelled) {
 		return;
@@ -170,6 +171,7 @@ export async function submitInteractiveInput(
 		await session.prompt(input.text, {
 			images: input.images,
 			responseMedia: input.responseMedia,
+			...(renderLocalIdentity ? { renderLocalIdentity } : {}),
 			...(input.userTaskText !== undefined ? { userTaskText: input.userTaskText } : {}),
 		});
 	} catch (error: unknown) {
@@ -355,7 +357,7 @@ async function runInteractiveMode(
 	const forwardInput = async () => {
 		for (;;) {
 			const input = await nextInput;
-			if (!switching) await submitInteractiveInput(mode, session, input);
+			if (!switching) await submitInteractiveInput(mode, session, input, text => mode.showStatus(text));
 			nextInput = mode.getUserInput();
 		}
 	};
