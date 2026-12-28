@@ -6,7 +6,6 @@ import {
 	applyOAuthLoginModel,
 	formatLoginThinkingState,
 	GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE,
-	GOOGLE_VERTEX_LOGIN_MODEL_CHOICE,
 	getAvailableLiteLLMLoginModelChoices,
 	getLiteLLMLoginModelRoles,
 	getVllmLoginModelChoices,
@@ -63,18 +62,6 @@ const GPT_CHOICE = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId ===
 const OPUS_CHOICE = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "claude-opus-5-5")!;
 
 describe("applyModelAfterLogin", () => {
-	it("persists corporate Vertex Gemini 4 Argon with MEDIUM thinking", async () => {
-		const { session, setModel, setThinkingLevel } = makeSession({
-			model: undefined,
-			models: [M("gemini-4-argon", "google-vertex")],
-		});
-		await expect(applyModelAfterLogin(session as never, GOOGLE_VERTEX_LOGIN_MODEL_CHOICE)).resolves.toBe(true);
-		expect(setModel).toHaveBeenCalledWith(M("gemini-4-argon", "google-vertex"), "default", {
-			selector: "google-vertex/gemini-4-argon",
-			thinkingLevel: ThinkingLevel.Medium,
-		});
-		expect(setThinkingLevel).not.toHaveBeenCalled();
-	});
 	it("persists the selected model and medium thinking", async () => {
 		const { session, setModel, setThinkingLevel } = makeSession({
 			model: undefined,

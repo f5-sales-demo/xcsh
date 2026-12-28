@@ -160,7 +160,7 @@ const EMPTY_STRING_ARRAY: string[] = [];
 const DEFAULT_CYCLE_ORDER: string[] = ["smol", "default", "slow"];
 /**
  * Binary-baked default model role. Ships in the binary so a fresh install needs
- * NO `~/.xcsh/agent/config.yml` — `/login` only supplies the (PII) proxy URL + key.
+ * NO `~/.xcsh/agent/config.yml` — `/model` only supplies the (PII) proxy URL + key.
  * The newest available Sol is the default on LiteLLM. Keep the role effort explicit
  * so returning from a lower-effort role restores the configured effort.
  */
@@ -1914,24 +1914,6 @@ export const SETTINGS_SCHEMA = {
 	"sandbox.allowWrite": { type: "array", default: [] as string[] },
 
 	// Provider selection
-	"providers.vertexProject": {
-		type: "string",
-		default: undefined,
-		ui: {
-			tab: "providers",
-			label: "Vertex AI Project",
-			description: "Non-secret corporate Google Cloud project selected by /login",
-		},
-	},
-	"providers.vertexLocation": {
-		type: "string",
-		default: undefined,
-		ui: {
-			tab: "providers",
-			label: "Vertex AI Location",
-			description: "Non-secret Vertex AI location selected by /login",
-		},
-	},
 	"providers.webSearch": {
 		type: "enum",
 		values: [
@@ -1969,18 +1951,6 @@ export const SETTINGS_SCHEMA = {
 			tab: "providers",
 			label: "Image Provider",
 			description: "Provider for image generation tool",
-			submenu: true,
-		},
-	},
-
-	"providers.kimiApiFormat": {
-		type: "enum",
-		values: ["openai", "anthropic"] as const,
-		default: "anthropic",
-		ui: {
-			tab: "providers",
-			label: "Kimi API Format",
-			description: "API format for Kimi Code provider",
 			submenu: true,
 		},
 	},

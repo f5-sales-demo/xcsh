@@ -1,5 +1,4 @@
 import type { TSchema } from "@sinclair/typebox";
-import type { BedrockOptions } from "./providers/amazon-bedrock";
 import type { AnthropicOptions } from "./providers/anthropic";
 import type { AnthropicAuthentication } from "./providers/anthropic-authentication";
 import type { AzureOpenAIResponsesOptions } from "./providers/azure-openai-responses";
@@ -45,7 +44,6 @@ export type KnownApi =
 	| "openai-codex-responses"
 	| "azure-openai-responses"
 	| "anthropic-messages"
-	| "bedrock-converse-stream"
 	| "google-generative-ai"
 	| "google-gemini-cli"
 	| "google-vertex"
@@ -56,7 +54,6 @@ export interface ApiOptionsMap {
 	"pi-messages": import("./providers/pi-messages").PiMessagesOptions;
 	"mistral-conversations": import("./providers/mistral-conversations").MistralOptions;
 	"anthropic-messages": AnthropicOptions;
-	"bedrock-converse-stream": BedrockOptions;
 	"openai-completions": OpenAICompletionsOptions;
 	"openai-responses": OpenAIResponsesOptions;
 	"openai-codex-responses": OpenAICodexResponsesOptions;

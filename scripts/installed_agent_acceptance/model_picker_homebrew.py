@@ -204,22 +204,27 @@ def has_summary(screen: str, label: str) -> bool:
     return f"Current and default · {label}" in screen
 
 
-def open_picker(terminal: Terminal) -> None:
-    """Use the slash command from the editor and wait for the family choices."""
-    terminal.send("/model")
-    terminal.settle(0.15)
+def open_picker(terminal: Terminal, startup: bool = False) -> None:
+    """Open the LiteLLM family choice from the provider picker."""
+    if not startup:
+        terminal.send("/model")
+        terminal.settle(0.15)
+        terminal.send("\r")
+    terminal.wait(
+        lambda: all(
+            label in terminal.screen.text()
+            for label in ("Model providers", "LiteLLM", "Add Model Provider")
+        ),
+        "/model provider choices",
+        seconds=45,
+    )
     terminal.send("\r")
     terminal.wait(
-        lambda: (
-            "Model families" in terminal.screen.text()
-            and "Open /login" in terminal.screen.text()
-            and "LiteLLM" in terminal.screen.text()
-            and (
-                "Default" in terminal.screen.text()
-                or "default" in terminal.screen.text()
-            )
+        lambda: all(
+            label in terminal.screen.text()
+            for label in ("Model families", "Reconnect provider", "LiteLLM")
         ),
-        "/model family choices",
+        "LiteLLM family choices",
     )
 
 
@@ -310,10 +315,11 @@ def check_picker(
     with contextlib.closing(
         Terminal(terminal_args, env, root, root, columns=110, rows=36)
     ) as terminal:
+        open_picker(terminal, startup=True)
         terminal.wait(
-            lambda: "0%" in terminal.screen.text(), "initial editor", seconds=45
+            lambda: has_summary(terminal.screen.text(), "None"),
+            "fresh profile without a saved family",
         )
-        open_picker(terminal)
         for label, family in (
             (ANTHROPIC, "litellm/anthropic"),
             (OPENAI, "litellm/openai"),

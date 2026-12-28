@@ -28,7 +28,6 @@ import {
 	modelSelector,
 } from "./model-family-registry";
 import type { RoutingTier } from "./types";
-import { VERTEX_FAMILY_EFFORTS, VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "./vertex-family-access";
 
 export { modelSelector };
 
@@ -73,7 +72,7 @@ function subscriptionReview(balanced?: Model, utility?: Model, frontier?: Model,
 function inspectSubscriptionFamily(registry: ModelRegistry): ModelFamilyReview {
 	const access = registry.getProviderAccessState(SUBSCRIPTION_PROVIDER);
 	if (access.credentialSource !== "stored-oauth")
-		return { models: {}, error: "Sign in to ChatGPT Plus/Pro with /login." };
+		return { models: {}, error: "Sign in to ChatGPT Plus/Pro with /model." };
 	if (access.failureReason) return { models: {}, error: access.failureReason };
 	const candidates = qualifiedSubscriptionModels(registry, SUBSCRIPTION_PROVIDER);
 	return subscriptionReview(
@@ -144,7 +143,7 @@ function qualifiedAbliterationFamilyModels(registry: ModelRegistry): Model[] {
 function inspectAbliterationFamily(registry: ModelRegistry): ModelFamilyReview {
 	const provider = ABLITERATION_FAMILY_ROUTE;
 	const access = registry.getProviderAccessState(provider);
-	if (!access.configured) return { models: {}, error: "Connect your Abliteration project with /login." };
+	if (!access.configured) return { models: {}, error: "Connect your Abliteration project with /model." };
 	if (!access.selectable || access.catalogFreshness !== "fresh")
 		return { models: {}, error: access.failureReason ?? "A fresh Abliteration project catalog is unavailable." };
 	const candidates = qualifiedAbliterationFamilyModels(registry);
@@ -179,7 +178,7 @@ async function reviewAbliterationFamily(
 	if (!credentialBinding)
 		return {
 			models: review.models,
-			error: "The Abliteration project credential changed. Check the connection with /login.",
+			error: "The Abliteration project credential changed. Check the connection with /model.",
 		};
 	return { ...review, credentialBinding };
 }
@@ -211,30 +210,12 @@ export const MODEL_FAMILIES = {
 		inspect: inspectSubscriptionFamily,
 		review: async (registry, sessionId, refresh) => {
 			if (registry.getProviderAccessState(SUBSCRIPTION_PROVIDER).credentialSource !== "stored-oauth")
-				return { models: {}, error: "Sign in to ChatGPT Plus/Pro with /login." };
+				return { models: {}, error: "Sign in to ChatGPT Plus/Pro with /model." };
 			if (refresh) await registry.refreshProvider(SUBSCRIPTION_PROVIDER, "online");
 			const access = registry.getProviderAccessState(SUBSCRIPTION_PROVIDER);
 			if (access.failureReason) return { models: {}, error: access.failureReason };
 			return resolveSubscriptionFamily(registry, sessionId);
 		},
-	},
-	[VERTEX_FAMILY_ID]: {
-		name: "Gemini",
-		label: "Gemini · Vertex AI",
-		connection: "Corporate Vertex AI",
-		group: { id: VERTEX_FAMILY_PROVIDER, label: "Vertex AI" },
-		provider: () => VERTEX_FAMILY_PROVIDER,
-		available: registry => registry.vertexFamilyAccess.models,
-		inspect: (registry, sessionId) => registry.vertexFamilyAccess.inspect(sessionId),
-		review: (registry, sessionId, refresh) => registry.vertexFamilyAccess.review(sessionId, refresh),
-		checkAssignments: (routes, registry) => registry.vertexFamilyAccess.accepts(routes),
-		checkCommittedAccess: (registry, sessionId) => registry.vertexFamilyAccess.check(sessionId),
-		bindCredential: async (registry, sessionId, routes) => registry.vertexFamilyAccess.binding(sessionId, routes),
-		authorizeCredential: (registry, sessionId, routes) => registry.vertexFamilyAccess.authorize(sessionId, routes),
-		explicitSetup: true,
-		tierEfforts: VERTEX_FAMILY_EFFORTS,
-		alternativeLabel: "Alternative",
-		retainImageHistory: true,
 	},
 	[ABLITERATION_FAMILY_ID]: {
 		name: "Abliteration",
@@ -287,7 +268,7 @@ export function inspectModelFamily(registry: ModelRegistry, id: ModelFamilyId): 
 	const definition = getModelFamilyDefinition(id);
 	const provider = definition.provider(registry);
 	if (!provider || !registry.getProviderAccessState(provider).configured)
-		return { models: {}, error: `Connect ${definition.connection} with /login.` };
+		return { models: {}, error: `Connect ${definition.connection} with /model.` };
 	return definition.inspect(registry);
 }
 
@@ -297,18 +278,10 @@ export type ModelFamilyPickerState = {
 };
 
 /** Read credential and discovery state without refreshing the provider or authorizing routes. */
-export function inspectModelFamilyPicker(
-	registry: ModelRegistry,
-	id: ModelFamilyId,
-	sessionId?: string,
-): ModelFamilyPickerState {
+export function inspectModelFamilyPicker(registry: ModelRegistry, id: ModelFamilyId): ModelFamilyPickerState {
 	const definition = getModelFamilyDefinition(id);
 	const provider = definition.provider(registry);
 	const target = provider ?? definition.group.id;
-	if (definition.explicitSetup) {
-		const review = definition.inspect(registry, sessionId);
-		return { review, ...(review.recovery && { recovery: { kind: review.recovery, provider: target } }) };
-	}
 	const access = registry.getProviderAccessState(target);
 	const blocked = (kind: NonNullable<ModelFamilyPickerState["recovery"]>["kind"], error: string) => ({
 		review: { models: {}, error },
@@ -349,7 +322,7 @@ export function reviewModelFamily(
 ): Promise<ModelFamilyReview> {
 	const provider = modelFamilyProvider(registry, id);
 	if (!provider || !registry.getProviderAccessState(provider).configured)
-		return Promise.resolve({ models: {}, error: `Connect ${MODEL_FAMILIES[id].connection} with /login.` });
+		return Promise.resolve({ models: {}, error: `Connect ${MODEL_FAMILIES[id].connection} with /model.` });
 	return familyRegistry.review(registry, sessionId, id, refresh);
 }
 
@@ -383,6 +356,7 @@ export function listModelFamilyProviders(
 			if (route && route !== provider.id && !excluded.includes(route))
 				states.push(registry.getProviderAccessState(route));
 		}
+		if (!states.some(state => state.configured)) return [];
 		const usable = states.some(
 			state => state.selectable && (!provider.subscription || state.credentialSource === "stored-oauth"),
 		);
@@ -393,7 +367,7 @@ export function listModelFamilyProviders(
 				usable,
 				problem:
 					provider.subscription && states[0].credentialSource !== "stored-oauth"
-						? "Sign in with /login"
+						? "Sign in with /model"
 						: (issue?.failureReason ?? (issue ? "Check connection" : undefined)),
 			},
 		];

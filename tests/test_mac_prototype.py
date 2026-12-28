@@ -103,6 +103,9 @@ class BuilderBunTests(unittest.TestCase):
                 package = tree / "packages/natives/package.json"
                 package.parent.mkdir(parents=True)
                 package.write_text('{"version":"1.0.0"}')
+                compiler = tree / "scripts/ci-release-build-binaries.ts"
+                compiler.parent.mkdir()
+                compiler.write_text('const defines = { PI_COMPILED: "true" };')
 
             with (
                 patch.object(worker, "extract_snapshot", side_effect=extract),
@@ -116,10 +119,6 @@ class BuilderBunTests(unittest.TestCase):
                     root,
                     {
                         "bun": "/builder/bin/bun",
-                        "vertex": {
-                            "clientId": "fixture-client",
-                            "clientSecret": "fixture-secret",
-                        },
                     },
                     {
                         "identity": {

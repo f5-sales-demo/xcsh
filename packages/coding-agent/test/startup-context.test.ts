@@ -118,7 +118,7 @@ describe("startup context guidance", () => {
 		const guidance = new StartupGuidance(() => state, new StartupContextGuidance(() => unselected, 1, {}));
 		expect(guidance.render(76)).toEqual([]);
 		expect(plain(renderModelSetup(76, state))).toEqual(["The gateway configuration no longer qualifies.", "/model"]);
-		expect(plain(renderModelSetup(23, state))).toEqual(["Check model families", "/model"]);
+		expect(plain(renderModelSetup(23, state))).toEqual(["Check model providers", "/model"]);
 		state = { state: "ready", familyLabel: "OpenAI", connection: "LiteLLM" };
 		expect(plain(guidance.render(76))).toEqual(setup);
 		expect(renderModelSetup(76, state)).toEqual([]);

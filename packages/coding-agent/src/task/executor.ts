@@ -862,6 +862,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 			const modelRegistry =
 				options.modelRegistry ??
 				new ModelRegistry(authStorage, undefined, {
+					supportedModelsOnly: true,
 					getProviderOrder: () => settings.get("modelProviderOrder"),
 					getOpenAIContextTier: () => settings.get("providers.openaiContextTier"),
 					getLiteLLMContextTier: () => settings.get("providers.litellmContextTier"),

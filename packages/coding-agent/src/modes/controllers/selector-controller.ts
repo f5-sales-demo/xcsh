@@ -3,10 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import {
-	ANTHROPIC_SUBSCRIPTION_RETIRED,
 	abliterationError,
-	canonicalizeOAuthProviderId,
-	getOAuthProviders,
 	getOpenAICodexLoginMethods,
 	loginLiteLLM,
 	type OAuthAuthInfo,
@@ -16,14 +13,13 @@ import {
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { Spacer, Text } from "@f5-sales-demo/pi-tui";
 import { getAgentDbPath, getAgentDir, getProjectDir } from "@f5-sales-demo/pi-utils";
-import { probeLiteLLMConnection, readLiteLLMConfig } from "../../config/auto-config";
-import { settings } from "../../config/settings";
 import {
-	DEFAULT_VLLM_BASE_URL,
-	normalizeVllmBaseUrl,
-	probeVllmConnection,
-	readVllmConfig,
-} from "../../config/vllm-config";
+	hasLiteLLMEnv,
+	probeLiteLLMConnection,
+	readLiteLLMConfig,
+	removeLiteLLMConnection,
+} from "../../config/auto-config";
+import { settings } from "../../config/settings";
 import { DebugSelectorComponent } from "../../debug";
 import { disableProvider, enableProvider } from "../../discovery";
 import type { UserPromptKind } from "../../extensibility/extensions/types";
@@ -37,7 +33,6 @@ import {
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
 import {
-	getModelFamilyDefinition,
 	inspectModelFamilyPicker,
 	listModelFamilyProviders,
 	MODEL_FAMILIES,
@@ -58,7 +53,6 @@ import { GutterBlock } from "../components/gutter-block";
 import { HistorySearchComponent } from "../components/history-search";
 import { createLoginPromptInput } from "../components/login-prompt-input";
 import { type FamilyPickerPosition, ModelFamilySelectorComponent } from "../components/model-family-selector";
-import { OAuthSelectorComponent } from "../components/oauth-selector";
 import { PluginDashboard } from "../components/plugins";
 import { ActionInterruptedError, runReviewedAction } from "../components/reviewed-action-dialog";
 import { ConnectionChoiceComponent, ConnectionInputComponent } from "../components/selector-frame";
@@ -75,40 +69,21 @@ import { buildCopyTargets } from "../utils/copy-targets";
 import { dashboardPluginReadiness, runDashboardPluginSetup } from "./dashboard-plugin-setup";
 import type { LoginRecoveryAction } from "./litellm-login-flow";
 import { commitLiteLLMLogin } from "./litellm-login-transaction";
-import { GOOGLE_VERTEX_LOGIN_MODEL_CHOICE } from "./login-model";
-import { buildProviderManagementOptions, getLoginOptions } from "./login-options";
 import { runProviderConnectionFlow } from "./provider-connection-flow";
 import { getProviderDisplayName } from "./provider-presentation";
-import {
-	defaultVertexLoginRuntime,
-	detectVertexProject,
-	isHeadlessTerminal,
-	validateVertexLogin,
-	vertexFailureGuidance,
-} from "./vertex-login-flow";
-import { commitVllmLogin } from "./vllm-login-transaction";
-
-const CALLBACK_SERVER_PROVIDERS = new Set<OAuthProvider>([
-	"anthropic",
-	"gitlab-duo",
-	"google-gemini-cli",
-	"google-antigravity",
-	"google-antigravity-enterprise",
-]);
-
-const MANUAL_LOGIN_TIP = "Tip: You can complete pairing with /login <redirect URL>.";
-const VERTEX_MANUAL_LOGIN_TIP = "Tip: After browser sign-in, complete pairing with /login <authorization code>.";
 
 class LoginPromptCancelled extends Error {}
 
-interface ProviderSetupOptions {
-	onReturn?: () => void;
-	onConnected?: (provider: string) => void | Promise<void>;
-	onModelApplied?: () => void;
-	initialProvider?: string;
-	status?: string;
-	modelPickerRecovery?: { current: () => boolean; returnToPicker: () => void };
+interface ModelSetupNavigation {
+	current: () => boolean;
+	finish: () => void;
 }
+
+const providerConnectionDescriptions: Record<string, string> = {
+	litellm: "Connect a gateway for OpenAI Responses and Anthropic Messages.",
+	"openai-codex": "Sign in with a ChatGPT Plus or Pro subscription.",
+	abliteration: "Connect using an Abliteration project API key.",
+};
 
 export class SelectorController {
 	#pendingSessionDeletes = new Map<
@@ -152,17 +127,6 @@ export class SelectorController {
 		};
 	}
 
-	async #refreshOAuthProviderAuthState(): Promise<void> {
-		const oauthProviders = getOAuthProviders().filter(provider => !provider.loginOnly);
-		await Promise.all(
-			oauthProviders.map(provider =>
-				this.ctx.session.modelRegistry
-					.getApiKeyForProvider(provider.id, this.ctx.session.sessionId)
-					.catch(() => undefined),
-			),
-		);
-	}
-
 	#providerLoginProposal(providerId: string) {
 		const authStorage = this.ctx.session.modelRegistry.authStorage;
 		const stored = authStorage.hasAuth?.(providerId) ?? authStorage.has?.(providerId) ?? false;
@@ -203,10 +167,6 @@ export class SelectorController {
 			return false;
 		}
 		return true;
-	}
-
-	#usesStandaloneCredentialReview(providerId: string): boolean {
-		return !["google-vertex", "openai", "litellm", "vllm"].includes(providerId);
 	}
 
 	async #connectionFilesRevision(paths: readonly string[]): Promise<string> {
@@ -269,88 +229,6 @@ export class SelectorController {
 		return outcome === "succeeded";
 	}
 
-	async #reviewVllmConnection(
-		credentials: { baseUrl: string; apiKey: string },
-		probe: { models: readonly unknown[] } | undefined,
-		modelsPath: string,
-	): Promise<boolean> {
-		const prepare = async () => {
-			const previous = readVllmConfig(modelsPath);
-			const previousCredential = this.ctx.session.modelRegistry.authStorage.get("vllm");
-			return {
-				review: {
-					identity: "provider:vllm",
-					scope: `User provider configuration and credential store · ${modelsPath}`,
-					revision: `${await this.#connectionFilesRevision([modelsPath])}:${previousCredential ? "stored" : "absent"}`,
-					changes: [
-						{ field: "vLLM endpoint", before: previous?.baseUrl ?? "Not configured", after: credentials.baseUrl },
-						{
-							field: "API credential",
-							before: previousCredential ? "Stored (masked)" : "Not stored",
-							after: credentials.apiKey.trim() ? "Stored (masked)" : "Not stored",
-						},
-						{ field: "Discovered models", before: "Current catalog", after: String(probe?.models.length ?? 0) },
-					],
-					consequence:
-						"Updates only the vLLM provider block and its optional credential. The active model and saved model roles remain unchanged until explicitly selected.",
-				},
-				target: credentials,
-			};
-		};
-		const proposal = await prepare();
-		const outcome = await runReviewedAction(this.ctx, "vLLM connection", {
-			review: proposal.review,
-			resolve: prepare,
-			execute: async () => {},
-		});
-		if (outcome === "busy") this.ctx.showWarning("Another reviewed action is already active.");
-		return outcome === "succeeded";
-	}
-
-	async #reviewVertexProject(project: string): Promise<boolean> {
-		const sessionSettings = this.ctx.session.settings;
-		const prepare = async () => {
-			const previousProject = sessionSettings.get("providers.vertexProject");
-			const previousLocation = sessionSettings.get("providers.vertexLocation");
-			const changes = [
-				{ field: "Vertex project", before: previousProject || "Not configured", after: project },
-				{ field: "Vertex location", before: previousLocation || "Not configured", after: "global" },
-			].filter(change => change.before !== change.after);
-			return {
-				review: {
-					identity: `provider:google-vertex:project:${project}`,
-					scope: "User provider settings · Corporate Vertex AI",
-					revision: JSON.stringify({ previousProject, previousLocation, project }),
-					changes,
-					consequence:
-						"Saves the validated project and global location. Existing credentials remain masked; the active model is unchanged until explicitly selected.",
-				},
-				target: { previousProject, previousLocation },
-			};
-		};
-		const proposal = await prepare();
-		if (proposal.review.changes.length === 0) return true;
-		const outcome = await runReviewedAction(this.ctx, "Vertex project", {
-			review: proposal.review,
-			resolve: prepare,
-			execute: async previous => {
-				sessionSettings.set("providers.vertexProject", project);
-				sessionSettings.set("providers.vertexLocation", "global");
-				try {
-					await sessionSettings.flush({ throwOnError: true });
-				} catch (error) {
-					sessionSettings.set("providers.vertexProject", previous.previousProject);
-					sessionSettings.set("providers.vertexLocation", previous.previousLocation);
-					await sessionSettings.flush({ throwOnError: true }).catch(() => {});
-					throw error;
-				}
-			},
-		});
-		if (outcome === "busy") this.ctx.showWarning("Another reviewed action is already active.");
-		if (outcome === "unresolved")
-			this.ctx.showError("Vertex project persistence is unresolved. Review the action again to retry.");
-		return outcome === "succeeded";
-	}
 	/**
 	 * Shows a selector component in place of the editor.
 	 * @param create Factory that receives a `done` callback and returns the component and focus target
@@ -819,87 +697,205 @@ export class SelectorController {
 		}
 	}
 
-	#modelFamilyProviders() {
+	#allowedFamilyProviders() {
 		const registry = this.ctx.session.modelRegistry;
 		const allowed = this.ctx.settings.get("modelProviderAllowlist");
 		const disabled = this.ctx.settings.get("disabledProviders");
-		return listModelFamilyProviders(registry, disabled)
+		return MODEL_FAMILY_PROVIDERS.filter(provider => !disabled.includes(provider.id))
 			.map(provider => ({
 				...provider,
 				families: provider.families.filter(id => {
 					const route = modelFamilyProvider(registry, id);
 					return (
 						(!route || !disabled.includes(route)) &&
-						(!allowed.length || allowed.includes(provider.id) || (!!route && allowed.includes(route)))
+						(!allowed.length ||
+							allowed.includes(provider.id) ||
+							(!!route && allowed.includes(route)) ||
+							(id === "litellm/anthropic" && allowed.includes("anthropic")))
 					);
 				}),
 			}))
 			.filter(provider => provider.families.length);
 	}
 
-	modelSelectorOpen = false;
-
-	async showModelSetup(action: "/login" | "/model", onFinish: () => void): Promise<void> {
-		const session = this.ctx.session;
-		const sessionId = session.sessionId;
-		const showLogin = () =>
-			this.#showProviderSelector("login", {
-				onReturn: onFinish,
-				onModelApplied: onFinish,
-				onConnected: async provider => {
-					await session.initializeModelFamily(true);
-					if (this.ctx.session !== session || session.sessionId !== sessionId || session.isDisposing) return;
-					if (session.getModelPickerStatus().family) onFinish();
-					else showFamilies(provider);
-				},
-			});
-		const showFamilies = (initialProvider?: string) =>
-			this.showModelSelector({
-				initialProvider,
-				onCancel: onFinish,
-				onApplied: onFinish,
-			});
-		if (action === "/login") await showLogin();
-		else showFamilies();
+	#configuredFamilyProviders() {
+		return listModelFamilyProviders(this.ctx.session.modelRegistry, [], this.#allowedFamilyProviders());
 	}
 
-	showModelSelector(options?: {
-		initialProvider?: string;
-		position?: FamilyPickerPosition;
-		onCancel?: () => void;
-		onApplied?: () => void;
-	}): void {
+	modelSelectorOpen = false;
+
+	async showModelSetup(onFinish: () => void): Promise<void> {
+		this.showModelSelector(onFinish);
+	}
+
+	showModelSelector(onFinish?: () => void): void {
+		if (this.modelSelectorOpen) return;
 		this.modelSelectorOpen = true;
-		this.showSelector(close => {
-			const done = () => {
+		const session = this.ctx.session;
+		const sessionId = session.sessionId;
+		const navigation: ModelSetupNavigation = {
+			current: () => this.ctx.session === session && session.sessionId === sessionId && !session.isDisposing,
+			finish: () => {
 				this.modelSelectorOpen = false;
-				close();
-			};
-			const session = this.ctx.session;
-			const sessionId = session.sessionId;
-			const current = () => this.ctx.session === session && session.sessionId === sessionId && !session.isDisposing;
+				onFinish?.();
+			},
+		};
+		if (session.scopedModels.length || session.getModelPickerStatus().launchScope?.length) {
+			this.#showModelFamilies(navigation, undefined, navigation.finish);
+			return;
+		}
+		this.#showModelProviders(navigation);
+	}
+
+	#chooseModelProvider(
+		title: string,
+		purpose: string,
+		choices: { label: string; description?: string; select?: () => void }[],
+		back: () => void,
+		selected = 0,
+	): void {
+		this.showSelector(done => {
+			const selector = new ConnectionChoiceComponent(
+				title,
+				purpose,
+				choices,
+				index => {
+					const select = choices[index]?.select;
+					if (!select) return;
+					done();
+					select();
+				},
+				() => {
+					done();
+					back();
+				},
+				() => this.ctx.ui.terminal?.rows ?? 24,
+				{ selected, confirm: "select", cancel: "back" },
+			);
+			return { component: selector, focus: selector };
+		}, "select");
+	}
+
+	#showModelProviders(navigation: ModelSetupNavigation, selectedProvider?: string): void {
+		if (!navigation.current()) return navigation.finish();
+		const providers = this.#configuredFamilyProviders();
+		if (!providers.length) {
+			this.#showAddModelProvider(navigation, navigation.finish);
+			return;
+		}
+		const choices = providers.map(provider => ({
+			label: provider.label,
+			description: provider.problem ?? providerConnectionDescriptions[provider.id],
+			select: () =>
+				this.#showModelFamilies(navigation, provider.id, () => this.#showModelProviders(navigation, provider.id)),
+		}));
+		choices.push({
+			label: "Add Model Provider",
+			description: "Connect another provider.",
+			select: () => this.#showAddModelProvider(navigation, () => this.#showModelProviders(navigation)),
+		});
+		const family = this.ctx.session.getModelPickerStatus().family;
+		const preferred = selectedProvider ?? (family && MODEL_FAMILIES[family].group.id);
+		this.#chooseModelProvider(
+			"Model providers",
+			"Choose a connected provider or add one.",
+			choices,
+			navigation.finish,
+			Math.max(
+				0,
+				providers.findIndex(provider => provider.id === preferred),
+			),
+		);
+	}
+
+	#showAddModelProvider(navigation: ModelSetupNavigation, back: () => void): void {
+		if (!navigation.current()) return navigation.finish();
+		const configured = new Set(this.#configuredFamilyProviders().map(provider => provider.id));
+		const choices: { label: string; description?: string; select?: () => void }[] = [];
+		for (const provider of this.#allowedFamilyProviders()) {
+			if (configured.has(provider.id)) continue;
+			choices.push({
+				label: provider.label,
+				description: providerConnectionDescriptions[provider.id],
+				select: () =>
+					void this.#connectModelProvider(
+						provider.id,
+						navigation,
+						() => this.#showAddModelProvider(navigation, back),
+						() => this.#showModelProviders(navigation, provider.id),
+					),
+			});
+		}
+		choices.push({
+			label: "Claude Pro · Unavailable",
+			description: "Direct Claude subscription sign-in is unavailable. For Anthropic Messages, connect LiteLLM.",
+		});
+		this.#chooseModelProvider("Add Model Provider", "Choose a provider to connect.", choices, back);
+	}
+
+	async #connectModelProvider(
+		provider: string,
+		navigation: ModelSetupNavigation,
+		onCancelled: () => void,
+		onBack: () => void,
+		position?: FamilyPickerPosition,
+	): Promise<void> {
+		const { current, finish } = navigation;
+		let connected = false;
+		try {
+			connected =
+				provider === "litellm"
+					? await this.#handleLiteLLMLogin(current)
+					: await this.#handleOAuthLogin(provider, current);
+			if (connected && current()) {
+				this.ctx.showStatus("Credentials saved. Checking connection…");
+				const registry = this.ctx.session.modelRegistry;
+				if (provider === "litellm") await registry.refresh("offline");
+				const messages = provider === "litellm" ? registry.getLiteLLMAnthropicMessagesRoute() : undefined;
+				if (messages && messages.provider !== provider)
+					await registry.refreshProviders([provider, messages.provider], "online");
+				else await registry.refreshProvider(provider, "online");
+			}
+		} catch (error) {
+			if (current())
+				this.ctx.showError(
+					`Could not check the provider connection. ${error instanceof Error ? error.message : String(error)}`,
+				);
+		}
+		if (!current()) return finish();
+		if (connected) this.#showModelFamilies(navigation, provider, onBack, position);
+		else onCancelled();
+	}
+
+	#showModelFamilies(
+		navigation: ModelSetupNavigation,
+		provider: string | undefined,
+		back: () => void,
+		position?: FamilyPickerPosition,
+	): void {
+		const { current, finish } = navigation;
+		if (!current()) return finish();
+		const session = this.ctx.session;
+		const sessionId = session.sessionId;
+		this.showSelector(done => {
 			const resolvedScope = session.scopedModels.map(({ model }) => `${model.provider}/${model.id}`);
 			const launchScope = session.getModelPickerStatus().launchScope;
 			const selector = new ModelFamilySelectorComponent(this.ctx.ui, {
-				providers: () => this.#modelFamilyProviders(),
-				initialProvider: options?.initialProvider,
-				position: options?.position,
+				providers: () => this.#allowedFamilyProviders().filter(group => group.id === provider),
+				initialProvider: provider,
+				position,
 				scope: resolvedScope.length ? resolvedScope : (launchScope ?? []),
 				scopeUnavailable: !resolvedScope.length && !!launchScope?.length,
 				getStatus: () => session.getModelPickerStatus(),
-				inspect: id => inspectModelFamilyPicker(session.modelRegistry, id, sessionId),
+				inspect: id => inspectModelFamilyPicker(session.modelRegistry, id),
 				prepare: id => {
 					if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
 					return reviewModelFamily(session.modelRegistry, sessionId, id);
 				},
 				refresh: async id => {
 					if (!current()) return;
-					if (getModelFamilyDefinition(id).explicitSetup) {
-						await reviewModelFamily(session.modelRegistry, sessionId, id);
-					} else {
-						const provider = modelFamilyProvider(session.modelRegistry, id) ?? MODEL_FAMILIES[id].group.id;
-						await session.modelRegistry.refreshProvider(provider, "online");
-					}
+					const route = modelFamilyProvider(session.modelRegistry, id) ?? MODEL_FAMILIES[id].group.id;
+					await session.modelRegistry.refreshProvider(route, "online");
 				},
 				apply: async (id, review) => {
 					if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
@@ -924,104 +920,23 @@ export class SelectorController {
 					);
 					if (current() && result === "pending")
 						this.ctx.setHookStatus("model-family", "Model family will save after this turn.");
-					if (current()) {
-						done();
-						options?.onApplied?.();
-					}
+					if (current()) done();
+					finish();
 				},
-				onLogin: (position, provider) => {
-					if (!current()) return;
+				onLogin: position => {
+					if (!current() || !provider) return;
 					done();
-					const returnToPicker = () => {
-						if (current()) this.showModelSelector({ ...options, position });
-					};
-					const setup = { onReturn: returnToPicker, modelPickerRecovery: { current, returnToPicker } };
-					if (provider) {
-						void this.#handleOAuthLogin(provider, setup).then(success => {
-							if (!success) returnToPicker();
-						});
-					} else {
-						void this.#showProviderSelector("login", setup);
-					}
+					const review = () => this.#showModelFamilies(navigation, provider, back, position);
+					void this.#connectModelProvider(provider, navigation, review, back, position);
 				},
 				onCancel: () => {
-					if (!current()) return;
+					if (!current()) return finish();
 					done();
-					options?.onCancel?.();
+					back();
 				},
 			});
 			return { component: selector, focus: selector };
-		});
-	}
-
-	async #showProviderConnected(
-		provider: string,
-		options: ProviderSetupOptions,
-		discoveryError?: string,
-		reloadConnection = false,
-	): Promise<void> {
-		const recovery = options.modelPickerRecovery;
-		if (recovery && !recovery.current()) return;
-		this.ctx.showStatus("Credentials saved. Checking connection…");
-		const registry = this.ctx.session.modelRegistry;
-		try {
-			if (reloadConnection) await registry.refresh("offline");
-			const messages = provider === "litellm" ? registry.getLiteLLMAnthropicMessagesRoute() : undefined;
-			if (messages && messages.provider !== provider)
-				await registry.refreshProviders([provider, messages.provider], "online");
-			else await registry.refreshProvider(provider, "online");
-			const access = registry.getProviderAccessState(provider);
-			discoveryError = access.selectable ? undefined : (access.failureReason ?? "Check connection");
-		} catch {
-			discoveryError = "The connection could not be verified.";
-		}
-		if (recovery) {
-			recovery.returnToPicker();
-			return;
-		}
-		if (!discoveryError && options.onConnected) {
-			await options.onConnected(provider);
-			return;
-		}
-		const familyProvider = MODEL_FAMILY_PROVIDERS.some(candidate => candidate.id === provider);
-		if (familyProvider && !discoveryError) {
-			await this.ctx.session.initializeModelFamily(true);
-			if (this.ctx.session.getModelPickerStatus().family) {
-				options.onReturn?.();
-			} else {
-				this.showModelSelector({ initialProvider: provider, onCancel: options.onReturn });
-			}
-			return;
-		}
-		const choices = discoveryError
-			? [
-					{ label: "Retry connection", description: "Check the saved connection again." },
-					{ label: "Open /login", description: "Review or update the provider credentials." },
-					{ label: "Done", description: "Keep the connection and current selection." },
-				]
-			: [{ label: "Done", description: "Provider credentials saved." }];
-		this.showSelector(done => {
-			const close = () => {
-				done();
-				options.onReturn?.();
-			};
-			const selector = new ConnectionChoiceComponent(
-				discoveryError ? "Connection saved" : "Provider connected",
-				`${getProviderDisplayName(provider)} · ${discoveryError ?? "Credentials saved"}`,
-				choices,
-				index => {
-					done();
-					const action = choices[index]?.label;
-					if (action === "Retry connection")
-						void this.#showProviderConnected(provider, options, undefined, reloadConnection);
-					else if (action === "Open /login") void this.#showProviderSelector("login", options);
-					else options.onReturn?.();
-				},
-				close,
-				() => this.ctx.ui.terminal?.rows ?? 24,
-			);
-			return { component: selector, focus: selector };
-		});
+		}, "select");
 	}
 
 	async #promptLoginValue(prompt: OAuthPrompt, current = () => true): Promise<string> {
@@ -1760,8 +1675,7 @@ export class SelectorController {
 		}
 	}
 
-	async #handleLiteLLMLogin(options: ProviderSetupOptions): Promise<boolean> {
-		const current = options.modelPickerRecovery?.current ?? (() => true);
+	async #handleLiteLLMLogin(current: () => boolean): Promise<boolean> {
 		const session = this.ctx.session;
 		this.ctx.showStatus("Configuring LiteLLM proxy…");
 		const modelsPath = path.join(getAgentDir(), "models.yml");
@@ -1828,7 +1742,6 @@ export class SelectorController {
 				return false;
 			}
 
-			await this.#showProviderConnected("litellm", options, flowResult.discoveryError, true);
 			return true;
 		} catch (error: unknown) {
 			if (current())
@@ -1837,111 +1750,15 @@ export class SelectorController {
 		}
 	}
 
-	async #handleVllmLogin(options: ProviderSetupOptions): Promise<boolean> {
-		this.ctx.showStatus("Configuring vLLM…");
-		const modelsPath = path.join(getAgentDir(), "models.yml");
-
-		try {
-			let defaultBaseUrl = readVllmConfig(modelsPath)?.baseUrl ?? DEFAULT_VLLM_BASE_URL;
-			const storedCredential = this.ctx.session.modelRegistry.authStorage.get("vllm");
-			const hadStoredKey = storedCredential?.type === "api_key" && storedCredential.key.length > 0;
-			const flowResult = await runProviderConnectionFlow({
-				collectCredentials: async () => {
-					try {
-						let baseUrl: string;
-						while (true) {
-							const value = await this.#promptLoginValue({
-								message: `vLLM Base URL [${defaultBaseUrl}]`,
-								placeholder: DEFAULT_VLLM_BASE_URL,
-								allowEmpty: true,
-							});
-							try {
-								baseUrl = normalizeVllmBaseUrl(value.trim() || defaultBaseUrl);
-								break;
-							} catch (error) {
-								this.ctx.showError(error instanceof Error ? error.message : String(error));
-							}
-						}
-						const apiKey = await this.#promptLoginValue({
-							message: hadStoredKey
-								? "Optional vLLM API key [stored securely; leave blank to remove authentication]"
-								: "Optional vLLM API key [leave blank for keyless local service]",
-							allowEmpty: true,
-							secret: true,
-						});
-						defaultBaseUrl = baseUrl;
-						return { baseUrl, apiKey };
-					} catch (error) {
-						if (error instanceof LoginPromptCancelled) return null;
-						throw error;
-					}
-				},
-				probe: async credentials => {
-					this.ctx.chatContainer.addChild(new Spacer(1));
-					this.ctx.chatContainer.addChild(
-						new Text(theme.fg("dim", `Connecting to ${credentials.baseUrl}/models…`), 1, 0),
-					);
-					this.ctx.ui.requestRender();
-					const probe = await probeVllmConnection(credentials.baseUrl, credentials.apiKey);
-					this.ctx.chatContainer.addChild(
-						new Text(
-							theme.fg("success", `${theme.status.success} OK — ${probe.models.length} vLLM models available`),
-							1,
-							0,
-						),
-					);
-					this.ctx.ui.requestRender();
-					return probe;
-				},
-				review: input => this.#reviewVllmConnection(input.credentials, input.probe, modelsPath),
-				commit: input =>
-					commitVllmLogin({
-						modelsPath,
-						credentials: input.credentials,
-						session: this.ctx.session,
-						connectionOnly: true,
-					}),
-				recover: request => this.#showLoginRecovery(request, "vLLM"),
-			});
-
-			if (flowResult.status === "cancelled") {
-				this.ctx.showStatus("vLLM login cancelled. Existing configuration unchanged.");
-				return false;
-			}
-			await this.#showProviderConnected("vllm", options, flowResult.discoveryError, true);
-			return true;
-		} catch (error) {
-			this.ctx.showError(`vLLM login failed: ${error instanceof Error ? error.message : String(error)}`);
-			return false;
-		}
-	}
-
-	async #handleOAuthLogin(providerId: string, options: ProviderSetupOptions, reviewed = false): Promise<boolean> {
-		const current = options.modelPickerRecovery?.current;
-		if (current && !current()) return false;
-		switch (providerId) {
-			case "anthropic":
-				this.ctx.showStatus(ANTHROPIC_SUBSCRIPTION_RETIRED);
-				return false;
-			case "google-vertex":
-				return this.#handleVertexLogin(options);
-			case "openai":
-				this.#showOpenAIApiKeyGuidance();
-				return false;
-			case "litellm":
-				return this.#handleLiteLLMLogin(options);
-			case "vllm":
-				return this.#handleVllmLogin(options);
-		}
-
+	async #handleOAuthLogin(providerId: string, current: () => boolean): Promise<boolean> {
+		if (!current() || (providerId !== "openai-codex" && providerId !== "abliteration")) return false;
 		const openAICodexMethod = providerId === "openai-codex" ? await this.#selectOpenAICodexLoginMethod() : undefined;
 		if (current && !current()) return false;
 		if (providerId === "openai-codex" && !openAICodexMethod) {
 			this.ctx.showStatus("ChatGPT login cancelled.");
 			return false;
 		}
-		if (!reviewed && !(await this.#reviewProviderLogin(providerId))) return false;
-		const provider = canonicalizeOAuthProviderId(providerId);
+		if (!(await this.#reviewProviderLogin(providerId))) return false;
 		while (true) {
 			if (current && !current()) return false;
 			this.ctx.showStatus(`Logging in to ${providerId}…`);
@@ -1954,7 +1771,7 @@ export class SelectorController {
 					this.ctx.showStatus("Login cancelled.");
 					return false;
 				}
-				if (provider !== "abliteration") {
+				if (providerId !== "abliteration") {
 					this.ctx.showError(`Login failed: ${error instanceof Error ? error.message : String(error)}`);
 					return false;
 				}
@@ -1973,7 +1790,6 @@ export class SelectorController {
 				if (action !== "retry") return false;
 			}
 		}
-		await this.#showProviderConnected(provider, options);
 		return true;
 	}
 
@@ -1984,10 +1800,8 @@ export class SelectorController {
 	): Promise<void> {
 		const manualInput = this.ctx.oauthManualInput;
 		const { authStorage } = this.ctx.session.modelRegistry;
-		const useManualInput =
-			CALLBACK_SERVER_PROVIDERS.has(providerId as OAuthProvider) || providerId === "openai-codex";
-		const shouldOpenBrowser =
-			!isHeadlessTerminal(process.env) && (providerId !== "openai-codex" || openAICodexMethod === "browser");
+		const useManualInput = providerId === "openai-codex" && openAICodexMethod === "browser";
+		const shouldOpenBrowser = useManualInput && getOpenAICodexLoginMethods()[0] === "browser";
 		let endAuthorizationWait: (() => void) | undefined;
 		let authorizationUrl: string | undefined;
 		let authorizationKind: OAuthAuthInfo["kind"] = "browser";
@@ -2025,8 +1839,7 @@ export class SelectorController {
 					});
 					return;
 				}
-				const value = typed.replace(/^\/login\s+/, "");
-				if (value) manualInput.submit(value);
+				if (typed) manualInput.submit(typed);
 				input.setValue("");
 			};
 			return input;
@@ -2055,7 +1868,6 @@ export class SelectorController {
 				authorizationKind = info.kind ?? "browser";
 				if (useManualInput) {
 					manualInput.clearAuthorizationUrl(providerId);
-					if (authorizationUrl) manualInput.setAuthorizationUrl(providerId, authorizationUrl);
 				}
 				const frame = showAuthFrame();
 				frame.content.clear();
@@ -2075,7 +1887,8 @@ export class SelectorController {
 							0,
 						),
 					);
-				if (useManualInput) frame.content.addChild(new Text(theme.fg("dim", MANUAL_LOGIN_TIP), 0, 0));
+				if (useManualInput)
+					frame.content.addChild(new Text(theme.fg("dim", "Paste the redirect URL here after signing in."), 0, 0));
 				this.ctx.ui.requestRender();
 				if (shouldOpenBrowser && info.kind !== "api-key")
 					void this.#launchHttpUrl(info.openUrl ?? info.url).then(result => {
@@ -2191,136 +2004,22 @@ export class SelectorController {
 		});
 	}
 
-	/** Corporate Vertex uses isolated standalone OAuth, never consumer Google credentials or ambient ADC. */
-	async #handleVertexLogin(options: ProviderSetupOptions): Promise<boolean> {
-		const runtime = defaultVertexLoginRuntime;
-		try {
-			const authStorage = this.ctx.session.modelRegistry.authStorage;
-			let accessToken = await authStorage.getApiKey("google-vertex");
-			if (!accessToken) {
-				if (!(await this.#reviewProviderLogin("google-vertex"))) {
-					this.ctx.showStatus("Vertex AI login cancelled. Existing configuration unchanged.");
-					return false;
-				}
-				this.ctx.showStatus("Authenticating Corporate Vertex with the authorized Google enterprise flow…");
-				let endAuthorizationWait: (() => void) | undefined;
-				try {
-					await authStorage.login("google-vertex", {
-						onAuth: info => {
-							const authorizationUrl = safeRecoveryUrl(info.url);
-							this.ctx.oauthManualInput.clearAuthorizationUrl("google-vertex");
-							if (authorizationUrl)
-								this.ctx.oauthManualInput.setAuthorizationUrl("google-vertex", authorizationUrl);
-							presentAuthLink(this.ctx.chatContainer, info.url);
-							if (authorizationUrl)
-								this.ctx.chatContainer.addChild(
-									new Text(theme.fg("dim", "Tip: Use /login copy to copy the exact sign-in URL."), 1, 0),
-								);
-							this.ctx.chatContainer.addChild(new Text(theme.fg("dim", VERTEX_MANUAL_LOGIN_TIP), 1, 0));
-							if (!isHeadlessTerminal(runtime.environment)) {
-								const launch = this.#launchHttpUrl(info.url);
-								void launch.then(result => {
-									if (!result.ok)
-										this.ctx.showWarning(
-											"Could not open the browser. Open the sign-in link above or run /login copy.",
-										);
-								});
-							}
-							this.ctx.ui.requestRender();
-							endAuthorizationWait ??= this.#beginPromptSignal("input");
-						},
-						onPrompt: prompt =>
-							this.#promptLoginValue({
-								message: prompt.message,
-								placeholder: prompt.placeholder,
-								allowEmpty: prompt.allowEmpty,
-							}),
-						onProgress: message => this.ctx.showStatus(message),
-						onManualCodeInput: () => this.ctx.oauthManualInput.waitForInput("google-vertex"),
-					});
-				} finally {
-					this.ctx.oauthManualInput.clearAuthorizationUrl("google-vertex");
-					endAuthorizationWait?.();
-				}
-				accessToken = await authStorage.getApiKey("google-vertex");
-				if (!accessToken) throw new Error("Vertex OAuth authentication did not return an access token");
-			}
-			const detected = await detectVertexProject(runtime);
-			const proposed = await this.#promptLoginValue({
-				message: detected
-					? `Vertex AI project: ${detected.id} (${detected.source}). Press Enter to confirm, or type another project.`
-					: "Vertex AI project ID (required; Esc cancels):",
-				placeholder: detected?.id,
-				allowEmpty: true,
-			});
-			const project = proposed.trim() || detected?.id;
-			if (!project) {
-				this.ctx.showStatus("Vertex AI login cancelled. Existing configuration unchanged.");
-				return false;
-			}
-
-			try {
-				this.ctx.showStatus(
-					`Validating Vertex AI OAuth credentials and ${GOOGLE_VERTEX_LOGIN_MODEL_CHOICE.label} access…`,
-				);
-				await validateVertexLogin(runtime, project, accessToken);
-			} catch (error) {
-				const action = await this.#showLoginRecovery(
-					{ stage: "validation", error: vertexFailureGuidance(error, project), canEdit: true },
-					"Google Cloud Vertex AI",
-					"Sign in with gcloud",
-				);
-				if (action === "cancel") {
-					this.ctx.showStatus("Vertex AI login cancelled. Existing configuration unchanged.");
-					return false;
-				}
-				if (action === "edit") throw new Error("Retry `/login google-vertex` to authenticate again.");
-				await validateVertexLogin(runtime, project, accessToken);
-			}
-
-			if (!(await this.#reviewVertexProject(project))) {
-				this.ctx.showStatus("Vertex AI project configuration cancelled. Existing settings unchanged.");
-				return false;
-			}
-			await this.#showProviderConnected("google-vertex", options);
-			return true;
-		} catch (error) {
-			if (error instanceof LoginPromptCancelled) {
-				this.ctx.showStatus("Vertex AI login cancelled. Existing configuration unchanged.");
-				return false;
-			}
-			this.ctx.showError(`Vertex AI login failed: ${vertexFailureGuidance(error)}`);
-			return false;
-		}
-	}
-
-	#showOpenAIApiKeyGuidance(): void {
-		this.ctx.chatContainer.addChild(new Spacer(1));
-		this.ctx.chatContainer.addChild(
-			new Text(theme.fg("warning", "OpenAI Responses API uses usage-based Platform API access."), 1, 0),
-		);
-		this.ctx.chatContainer.addChild(
-			new Text(theme.fg("dim", "Set OPENAI_API_KEY, then select an OpenAI model with /model."), 1, 0),
-		);
-		this.ctx.chatContainer.addChild(
-			new Text(theme.fg("dim", "For ChatGPT subscription access, choose ChatGPT Plus/Pro in /login."), 1, 0),
-		);
-		this.ctx.ui.requestRender();
-	}
-
 	#loggingOut = false;
 
 	async #handleOAuthLogout(providerId: string): Promise<boolean> {
 		if (this.#loggingOut) return false;
 		const registry = this.ctx.session.modelRegistry;
-		if (!registry.authStorage.has(providerId)) {
+		const hasStoredCredential = registry.authStorage.has(providerId);
+		const configuredGateway = providerId === "litellm" && registry.getConfiguredProviderIds().has(providerId);
+		if (!hasStoredCredential && !configuredGateway) {
 			this.ctx.showWarning(`No stored credential for ${getProviderDisplayName(providerId)}.`);
 			return false;
 		}
 		this.#loggingOut = true;
 		try {
 			try {
-				await registry.authStorage.logout(providerId);
+				if (configuredGateway) await removeLiteLLMConnection(path.join(getAgentDir(), "models.yml"));
+				if (hasStoredCredential) await registry.authStorage.logout(providerId);
 			} catch (error) {
 				this.ctx.showError(
 					`Could not remove credentials for ${providerId}: ${error instanceof Error ? error.message : String(error)}`,
@@ -2328,8 +2027,10 @@ export class SelectorController {
 				return false;
 			}
 			try {
-				await registry.refresh();
+				await registry.refresh("offline");
 				await this.ctx.session.initializeModelFamily(true);
+				if (configuredGateway && hasLiteLLMEnv())
+					this.ctx.showWarning("LiteLLM environment credentials are still available in this shell.");
 				this.ctx.statusLine.invalidate();
 				this.ctx.updateEditorBorderColor();
 				this.ctx.chatContainer.addChild(new Spacer(1));
@@ -2351,151 +2052,26 @@ export class SelectorController {
 		}
 	}
 
-	async showOAuthSelector(mode: "login" | "logout", providerId?: string, onReturn?: () => void): Promise<void> {
-		if (!providerId) return this.#showProviderSelector(mode, { onReturn });
-		if (mode === "login") {
-			if (!(await this.#handleOAuthLogin(providerId, { onReturn }))) onReturn?.();
-		} else {
-			await this.#handleOAuthLogout(providerId);
-		}
-	}
-
-	async #showProviderSelector(mode: "login" | "logout", options: ProviderSetupOptions): Promise<void> {
-		const { onReturn, modelPickerRecovery } = options;
-		if (mode === "logout") {
-			await this.#refreshOAuthProviderAuthState();
-			const loggedInProviders = getLoginOptions().filter(
-				provider => !provider.loginOnly && this.ctx.session.modelRegistry.authStorage.has(provider.id),
-			);
-			if (loggedInProviders.length === 0) {
-				this.ctx.showStatus("No stored provider credentials to remove. Use /login first.");
-				return;
-			}
-		}
-
+	async showProviderLogout(): Promise<void> {
 		const registry = this.ctx.session.modelRegistry;
-		const providerAllowlist = this.ctx.settings?.get?.("modelProviderAllowlist") ?? [];
-		const providers = buildProviderManagementOptions({
-			mode,
-			providerInventory: registry.getProviderInventory(),
-			configuredProviderIds: registry.getConfiguredProviderIds(),
-			providerAllowlist,
-			excludedProviderIds: this.ctx.settings?.get?.("disabledProviders") ?? [],
-			getAccessState: selectedProviderId => registry.getProviderAccessState(selectedProviderId),
-			getPickerMetadata: selectedProviderId => registry.getProviderPickerMetadata(selectedProviderId),
-			hasStoredCredential: selectedProviderId => registry.authStorage.has(selectedProviderId),
-		});
-
-		let selector: OAuthSelectorComponent | undefined;
-		let closeSelector: () => void;
-		const showProviderSelector = () =>
-			this.showSelector(
-				done => {
-					closeSelector = done;
-					if (selector) {
-						selector.resumeValidation();
-						return { component: selector, focus: selector };
-					}
-					selector = new OAuthSelectorComponent(
-						mode,
-						this.ctx.session.modelRegistry.authStorage,
-						async (selectedProviderId: string) => {
-							if (modelPickerRecovery && !modelPickerRecovery.current()) return;
-							if (mode === "login") {
-								const needsReview = this.#usesStandaloneCredentialReview(selectedProviderId);
-								if (needsReview && !(await this.#reviewProviderLogin(selectedProviderId))) {
-									if (!modelPickerRecovery || modelPickerRecovery.current()) selector?.resumeValidation();
-									return;
-								}
-								if (modelPickerRecovery && !modelPickerRecovery.current()) return;
-								selector?.stopValidation();
-								closeSelector();
-								const setupOptions = {
-									onReturn: showProviderSelector,
-									modelPickerRecovery,
-									onConnected:
-										options.onConnected ??
-										((provider: string) => {
-											const status = `${getProviderDisplayName(provider)} connected.`;
-											if (onReturn) {
-												this.ctx.showStatus(status);
-												onReturn();
-											} else {
-												void this.#showProviderSelector("login", { initialProvider: provider, status });
-											}
-										}),
-								};
-								if (
-									!(await this.#handleOAuthLogin(selectedProviderId, setupOptions, needsReview)) &&
-									(!modelPickerRecovery || modelPickerRecovery.current())
-								)
-									setupOptions.onReturn();
-							} else {
-								if (!(await this.#handleOAuthLogout(selectedProviderId))) {
-									selector?.resumeValidation();
-									return;
-								}
-								selector?.stopValidation();
-								closeSelector();
-							}
-						},
-						() => {
-							selector?.stopValidation();
-							closeSelector();
-							onReturn?.();
-							this.ctx.ui.requestRender();
-						},
-						{
-							rows: () => this.ctx.ui.terminal?.rows ?? 24,
-							canChooseModel: selectedProvider =>
-								mode === "login" &&
-								this.#modelFamilyProviders().some(
-									provider => provider.id === selectedProvider && provider.usable,
-								),
-							onChooseModel: selectedProvider => {
-								closeSelector();
-								if (modelPickerRecovery) {
-									modelPickerRecovery.returnToPicker();
-									return;
-								}
-								this.showModelSelector({
-									initialProvider: selectedProvider,
-									onCancel: showProviderSelector,
-									onApplied: options.onModelApplied,
-								});
-							},
-							initialCatalog:
-								mode === "login" &&
-								registry.getConfiguredProviderIds().size === 0 &&
-								providers.every(
-									option =>
-										option.action === "add-provider" ||
-										(registry.getProviderAccessState(option.id).credentialSource === "keyless" &&
-											!registry.authStorage.hasAuth(option.id)),
-								),
-							providers,
-							initialProvider: options.initialProvider,
-							status: options.status,
-							catalogProviders: getLoginOptions().map(option => ({ ...option, providerIds: [option.id] })),
-							getAccessState: provider => registry.getProviderAccessState?.(provider),
-							getDiscoveryState: provider => registry.getProviderDiscoveryState?.(provider),
-							validateAccess: async selectedProviderId => {
-								await registry.refreshProvider(selectedProviderId, "online");
-								return registry.getProviderAccessState(selectedProviderId);
-							},
-							isExcluded: provider => {
-								return providerAllowlist.length > 0 && !providerAllowlist.includes(provider);
-							},
-							requestRender: () => {
-								this.ctx.ui.requestRender();
-							},
-						},
-					);
-					return { component: selector, focus: selector };
-				},
-				mode === "login" ? "select" : undefined,
-			);
-		showProviderSelector();
+		const providers = MODEL_FAMILY_PROVIDERS.filter(
+			provider =>
+				registry.authStorage.has(provider.id) ||
+				(provider.id === "litellm" && registry.getConfiguredProviderIds().has(provider.id)),
+		);
+		if (!providers.length) {
+			this.ctx.showStatus("No stored provider credentials to remove.");
+			return;
+		}
+		this.#chooseModelProvider(
+			"Sign out of a model provider",
+			"Select the connection to remove from this profile.",
+			providers.map(provider => ({
+				label: provider.label,
+				select: () => void this.#handleOAuthLogout(provider.id),
+			})),
+			() => {},
+		);
 	}
 
 	showDebugSelector(): void {

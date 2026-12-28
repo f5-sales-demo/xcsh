@@ -785,7 +785,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		return { state: "connect" };
 	}
 
-	#modelSetupAction(): "discovering" | "/login" | "/model" | undefined {
+	#modelSetupAction(): "discovering" | "/model" | undefined {
 		const { family, familyDiscovering, familyAction } = this.session.getModelPickerStatus();
 		if (family) return;
 		return familyDiscovering ? "discovering" : familyAction;
@@ -851,6 +851,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			!this.isInitialized ||
 			this.session.isDisposing ||
 			this.#modelSetupInProgress ||
+			this.#selectorController.modelSelectorOpen ||
 			!this.editor.focused ||
 			this.ui.hasOverlay()
 		)
@@ -861,7 +862,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#modelSetupInProgress = false;
 			this.ui.requestRender();
 		};
-		void this.#selectorController.showModelSetup(action, finish).catch(error => {
+		void this.#selectorController.showModelSetup(finish).catch(error => {
 			finish();
 			if (!this.session.isDisposing) this.showError(String(error));
 		});
@@ -872,7 +873,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		const { session } = this;
 		if (!this.isInitialized || session.isDisposing) return;
 		const action = this.#modelSetupAction();
-		if (action && this.#canComposeSupportList()) return;
 		if (action === "discovering") await session.initializeModelFamily();
 		else if (!action) await (session.startupModelReady ?? session.modelRegistry.awaitBackgroundRefresh());
 		if (!this.isInitialized || session.isDisposing) return;
@@ -2179,8 +2179,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.#selectorController.handleSessionDeleteCommand();
 	}
 
-	showOAuthSelector(mode: "login" | "logout", providerId?: string): Promise<void> {
-		return this.#selectorController.showOAuthSelector(mode, providerId);
+	showProviderLogout(): Promise<void> {
+		return this.#selectorController.showProviderLogout();
 	}
 
 	showHookConfirm(title: string, message: string): Promise<boolean> {
