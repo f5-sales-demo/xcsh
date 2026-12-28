@@ -582,14 +582,14 @@
       "40a991e9"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
-      "7cf1bdda",
-      "9f018a20",
-      "b303ffcd",
-      "c92955ee",
-      "3fd41c3f",
-      "41722894",
-      "c6685c66",
-      "0fae8a8a"
+      "c856a26c",
+      "a3f9bc56",
+      "1c98a132",
+      "29d408cc",
+      "711f7ead",
+      "ce993154",
+      "99bc9373",
+      "8d925dd7"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
@@ -712,14 +712,14 @@
       "97dd93ec"
     ],
     "packages/coding-agent/src/tools/bash.ts": [
-      "1a12a086",
-      "70d87931",
-      "46431fbb",
-      "93784146",
-      "a38a1f74",
-      "9a54e258",
-      "07d321a2",
-      "b21045af"
+      "54c7eeff",
+      "d1e20502",
+      "f0ca8173",
+      "47971e6e",
+      "e7320818",
+      "6fa8b66f",
+      "22c10d95",
+      "2439d52c"
     ],
     "packages/coding-agent/src/tools/calculator.ts": [
       "eab664e8",
@@ -2521,49 +2521,55 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 761,
+      "line": 762,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 766,
+      "line": 767,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 778,
+      "line": 779,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 793,
+      "line": 794,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 856,
+      "line": 822,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 879,
+      "line": 881,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 888,
+      "line": 904,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 895,
+      "line": 915,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
+      "line": 939,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2875,7 +2881,7 @@
     },
     {
       "file": "packages/coding-agent/src/tools/bash.ts",
-      "line": 1173,
+      "line": 1187,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
