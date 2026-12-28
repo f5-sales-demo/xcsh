@@ -107,6 +107,39 @@ it("routes Health Checks lists, named reads and filters through the same invento
 	expect(consoleInventoryIntent("Delete health check ready")).toBeUndefined();
 });
 
+it.each(["show me the health checks in the namespace", "Show all health checks in the namespace?"])(
+	"uses the inventory namespace for %s",
+	question => {
+		const intent = consoleInventoryIntent(question);
+		expect(intent).toMatchObject({
+			kind: "list",
+			routeId: HEALTH_CHECK_DEFAULT_ROUTE,
+			namespaceScope: "selected",
+		});
+		if (intent?.kind !== "list") throw new Error("Expected the Health Checks list.");
+		const route = consoleInventoryRoute(intent.routeId)!;
+		expect(resolveInventoryScope(route, intent.namespace, "demo")).toEqual({ namespace: "demo" });
+		expect(resolveInventoryScope(route, intent.namespace)).toEqual({
+			error: "Select an XC namespace or specify one for this destination.",
+		});
+	},
+);
+
+it("preserves named and conflicting Health Checks namespace scopes", () => {
+	expect(consoleInventoryIntent("Show all health checks in the namespace demo")).toMatchObject({
+		kind: "list",
+		routeId: HEALTH_CHECK_DEFAULT_ROUTE,
+		namespaceScope: "explicit",
+		namespace: "demo",
+	});
+	for (const scope of ["across all namespaces", "in namespace demo"]) {
+		expect(consoleInventoryIntent(`Show health checks ${scope} in the namespace`)).toEqual({
+			kind: "clarify",
+			message: "Choose one namespace or request all namespaces.",
+		});
+	}
+});
+
 it("classifies Health Check Local Status with the requested name, site, and namespace", () => {
 	const expected = {
 		kind: "query",
@@ -691,10 +724,12 @@ it("classifies selected, explicit, and all-namespace reads", () => {
 	const request = (suffix: string, quantifier = "") =>
 		consoleInventoryIntent(`Show ${quantifier}origin pools in Web App & API Protection${suffix}`);
 	expect(request("")).toMatchObject({ kind: "origin-pool", query: { namespaceScope: "selected" } });
-	expect(request(" in the selected namespace", "all ")).toMatchObject({
-		kind: "origin-pool",
-		query: { namespaceScope: "selected" },
-	});
+	for (const suffix of [" in the selected namespace", " in the namespace"]) {
+		expect(request(suffix, "all ")).toMatchObject({
+			kind: "origin-pool",
+			query: { namespaceScope: "selected" },
+		});
+	}
 	expect(request(" in namespace demo", "all ")).toMatchObject({
 		kind: "origin-pool",
 		query: { namespaceScope: "explicit", namespace: "demo" },
@@ -1840,10 +1875,12 @@ it("omits an exact-name summary when the matching pool name is visible", async (
 });
 
 it("admits plain HTTP inventory before model authorization", () => {
-	expect(consoleInventoryIntent("List HTTP load balancers")).toMatchObject({
-		kind: "list",
-		namespaceScope: "selected",
-	});
+	for (const question of ["List HTTP load balancers", "List all HTTP load balancers in the namespace"]) {
+		expect(consoleInventoryIntent(question)).toMatchObject({
+			kind: "list",
+			namespaceScope: "selected",
+		});
+	}
 	expect(consoleInventoryIntent("List HTTP load balancers in namespace demo")).toMatchObject({
 		kind: "list",
 		namespaceScope: "explicit",

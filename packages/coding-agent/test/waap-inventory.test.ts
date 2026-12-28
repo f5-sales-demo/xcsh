@@ -75,7 +75,7 @@ it.each([
 			},
 		});
 	}
-	expect(consoleInventoryIntent(`List ${plural} where the name contains "store" in my namespace`)).toMatchObject({
+	expect(consoleInventoryIntent(`List all ${plural} where the name contains "store" in the namespace`)).toMatchObject({
 		kind: "query",
 		query: { routeId: route.id, namespaceScope: "selected", filters: { name: "store" } },
 	});
