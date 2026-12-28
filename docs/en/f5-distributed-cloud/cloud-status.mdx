@@ -43,9 +43,12 @@ feature for the displayed public components and reloads their data under the
 current context. You can also open Map directly with `/map`.
 
 Ask xcsh in chat to locate Regional Edges or investigate DNS, RDAP, BGP, RPKI,
-or peering. Location evidence distinguishes published coordinates from facility
-candidates and representative metro coordinates. Explicit path requests support
-bounded local diagnostics.
+or peering. With an authenticated F5 context, location replies include the site
+code, latitude, and longitude reported by the Regional Edge inventory API for
+each unique match with coordinates. Public sources provide metro, facility, and
+network evidence with their own attribution. Ask for only public sources to
+omit the authenticated inventory. Explicit path requests support bounded local
+diagnostics.
 
 Interactive xcsh checks the public F5 feeds at start and every five minutes.
 The first successful check establishes a silent baseline. Later checks alert

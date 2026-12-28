@@ -7,6 +7,7 @@ import {
 	type StatusOperation,
 	statusOperations,
 } from "../services/cloudstatus/briefing";
+import { collectCloudstatusLocations, publicLocationEvidenceOnly } from "../services/cloudstatus/location";
 import { captureXcshToolExecution } from "../services/context-execution";
 import { collectNetwork, type NetworkOperation, networkOperations } from "../services/network-evidence/collector";
 import { StatuspageClient, statuspageForRequest } from "../services/statuspage/statuspage";
@@ -31,7 +32,9 @@ export class XcshCloudstatusTool implements AgentTool<typeof schema, unknown> {
 	readonly parameters = schema;
 	readonly description =
 		"Read F5 public service status, current incidents, maintenance, component health or explicit notice history. " +
-		"Use locations for Regional Edge facts. Use xcsh_map for requested maps. Inspect performs DNS and RDAP " +
+		"Use locations for Regional Edge facts. When authenticated_inventory is available, report those API coordinates " +
+		"and cite the active F5 context separately from supporting public evidence. Use xcsh_map for requested maps. " +
+		"Inspect performs DNS and RDAP " +
 		"with routing evidence, route reads BGP and RPKI, peering accepts an ASN, and path requires an explicit active diagnostic request. " +
 		"Use provider=configured only for the locally configured alternative Statuspage.";
 	readonly strict = false;
@@ -65,7 +68,15 @@ export class XcshCloudstatusTool implements AgentTool<typeof schema, unknown> {
 			throw new Error("Unsupported Cloudstatus operation.");
 		if (operation === "path" && question && !cloudstatusPathRequested(question))
 			return result("Path diagnostics require an explicit request for an active network probe.");
-		const evidence = await collectNetwork(operation as NetworkOperation, query, signal);
+		const evidence =
+			operation === "locations" || operation === "location"
+				? await collectCloudstatusLocations(operation, query, {
+						settings: this.session.settings,
+						snapshot: captureXcshToolExecution(this.session.settings),
+						signal,
+						publicOnly: provider === "configured" || publicLocationEvidenceOnly(question ?? ""),
+					})
+				: await collectNetwork(operation as NetworkOperation, query, signal);
 		return result(JSON.stringify(evidence), evidence);
 	}
 }
