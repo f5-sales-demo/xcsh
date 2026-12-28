@@ -130,9 +130,10 @@ function isLiteralIdentityRequest(question: string): boolean {
 	);
 }
 
-export function exactIdentityIntent(question: string): IdentityIntent | undefined {
+export function exactIdentityIntent(question: string, tenantWorkspace = false): IdentityIntent | undefined {
 	if (!isLiteralIdentityRequest(question)) return;
 	const normalized = normalize(question);
+	if (tenantWorkspace && normalized === "who am i") return { field: "account" };
 	const match = exact.find(([pattern]) => pattern.test(normalized));
 	return match && { field: match[1] };
 }

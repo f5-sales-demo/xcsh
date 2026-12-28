@@ -14,6 +14,9 @@ means the runtime could not observe it. Use explicit refresh to collect hardware
 Direct identity questions display profile values locally. Model tool calls
 receive value-free results, including during explicit reads of the profile
 resources. Profile tools return state and revision for subsequent operations.
+In a tenant session, an explicit person-profile summary is rendered only for the
+local terminal submission. Shared events and the tenant journal carry a
+value-free receipt. Bare `Who am I?` still identifies the authenticated XC account.
 
 ## Storage and recovery
 

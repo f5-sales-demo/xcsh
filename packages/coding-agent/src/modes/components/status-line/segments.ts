@@ -297,8 +297,8 @@ function renderContextPercentage(ctx: SegmentContext, compact: boolean): Rendere
 	const { bg, fg } = getContextGradientColors(pct);
 	const autoIcon = ctx.autoCompactEnabled && theme.icon.auto ? ` ${theme.icon.auto}` : "";
 	const content = compact
-		? `${Math.round(pct)}%`
-		: withIcon(theme.icon.context, `${pct.toFixed(1)}%/${formatNumber(ctx.contextWindow)}${autoIcon}`);
+		? `~${Math.round(pct)}%`
+		: withIcon(theme.icon.context, `Est. ${pct.toFixed(1)}%/${formatNumber(ctx.contextWindow)}${autoIcon}`);
 	return {
 		content,
 		visible: true,

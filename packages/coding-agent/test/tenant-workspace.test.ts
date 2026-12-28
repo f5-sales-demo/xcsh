@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, spyOn, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -8,7 +8,9 @@ import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-st
 import { prepareSessionResume } from "../src/cli/session-resume";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
+import { exportSessionToHtml } from "../src/export/html";
 import { getMemoryRoot } from "../src/memories";
+import { PersonProfileService } from "../src/person-profile/service";
 import { containmentStatus } from "../src/sandbox/containment";
 import {
 	applyRemotePermissionProfile,
@@ -318,6 +320,9 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 		const configReads: string[] = [];
 		const accountRequests: string[] = [];
 		const accountName = "tenant-identity-fixture@example.test";
+		const profile = new PersonProfileService(path.join(agentDir, "person-fixture.json"));
+		const profileValue = "TenantSummaryFixture";
+		await profile.update({ givenName: profileValue }, 0);
 		globalThis.fetch = (async input => {
 			const url = new URL(String(input));
 			if (url.hostname === "example.test") {
@@ -413,6 +418,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				agentDir,
 				contextService: svc,
 				sessionManager: journal,
+				personProfileService: profile,
 				interactiveStartup: "restore",
 				model,
 				authStorage: auth,
@@ -657,16 +663,56 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			expect(requests[0]).toContain("artifact://<id>");
 			expect(agent.state.systemPrompt).not.toMatch(/xcsh:\/\/(?:user|computer)\b/);
 			const identityAnswers: string[] = [];
+			const events: string[] = [];
+			const renderLocalIdentity = mock((_answer: string) => {});
 			const unsubscribeIdentity = agent.subscribe(event => {
+				events.push(JSON.stringify(event));
 				const answer = localIdentityAnswer(event);
 				if (answer !== undefined) identityAnswers.push(answer);
 			});
 			try {
-				await agent.prompt("Who am I?");
+				await agent.prompt("who are you");
+				await agent.prompt("what do you know about me", { renderLocalIdentity });
+				await agent.prompt("what do you know about me");
+				await agent.prompt("What is my name?", { renderLocalIdentity });
+				await agent.prompt("Who  am I?", { renderLocalIdentity });
+				const controller = new AbortController();
+				const entered = Promise.withResolvers<void>();
+				const pending = Promise.withResolvers<Awaited<ReturnType<PersonProfileService["get"]>>>();
+				const get = spyOn(profile, "get").mockImplementation(() => {
+					entered.resolve();
+					return pending.promise;
+				});
+				try {
+					const cancelled = agent.prompt("what do you know about me", {
+						renderLocalIdentity,
+						signal: controller.signal,
+					});
+					await entered.promise;
+					controller.abort();
+					await cancelled;
+				} finally {
+					get.mockRestore();
+					pending.resolve(await profile.get());
+				}
 			} finally {
 				unsubscribeIdentity();
 			}
-			expect(identityAnswers).toEqual([`The connected F5 XC account is ${accountName}.`]);
+			expect(renderLocalIdentity.mock.calls).toEqual([[`Name: ${profileValue}`]]);
+			expect(identityAnswers).toEqual([
+				expect.stringContaining("I’m xcsh"),
+				"Person profile lookup completed in the local terminal.",
+				"The person profile is unavailable in this session.",
+				"The person profile is unavailable in this session.",
+				`The connected F5 XC account is ${accountName}.`,
+			]);
+			expect(events.join("\n")).not.toContain(profileValue);
+			expect(fs.readFileSync(journal.getSessionFile()!, "utf8")).not.toContain(profileValue);
+			const exported = await exportSessionToHtml(journal, agent.state, {
+				outputPath: path.join(agentDir, "tenant-identity.html"),
+				themeName: "xcsh-dark",
+			});
+			expect(fs.readFileSync(exported, "utf8")).not.toContain(profileValue);
 			expect(accountRequests).toEqual([`/managed_tenant/${first.routeName}${WHOAMI_PATH}`]);
 			expect(requests).toHaveLength(1);
 			expect(JSON.stringify(journal.getBranch())).not.toContain(accountName);

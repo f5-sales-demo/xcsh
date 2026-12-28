@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import sqlite3
@@ -395,6 +396,8 @@ class Pane:
                     key: entry.get(key)
                     for key in (
                         "model",
+                        "responseModel",
+                        "api",
                         "effort",
                         "stop",
                         "ttft",
@@ -420,6 +423,7 @@ class Pane:
 
 
 CASES = (
+    ("startup-marker", "", "", None, None),
     ("exact-assistant", "Who are you?", "I\u2019m xcsh", "assistant", None),
     ("exact-mission", "What is your mission?", "sales engineers", "mission", None),
     ("exact-model", "Which model is active?", "The active model is", "model", None),
@@ -753,19 +757,49 @@ def run_family(  # pylint: disable=too-many-locals
             app = Pane(pane_id, root)
             wait_for(app.shell_ready, "new pane shell", seconds=16)
             app.send(launch_command(root, args.repo, family, launcher))
+            context_pattern = r"(?:~\d+%|Est\. \d+\.\d+%/\S+)"
+            if not args.require_context_estimate:
+                context_pattern = rf"(?:{context_pattern}|\d+%)"
+            editor = re.compile(rf"^╭─.*?({context_pattern})\s+\S", re.MULTILINE)
+
+            def capture_startup_context() -> bool:
+                match = editor.search(app.screen())
+                if match is None:
+                    return False
+                report["startupContext"] = match[1]
+                return True
+
             wait_for(
-                lambda: re.search(r"╭─\s*\d+%\s+\S", app.screen()) is not None,
-                "selected model editor",
+                capture_startup_context,
+                "selected model editor and context estimate",
                 seconds=35,
             )
             assignments = review_family(app, family) if not selected else {}
             report["assignments"] = assignments
-            for case in CASES:
+            for fixture_case in CASES:
+                case = fixture_case
                 if selected and case[0] not in selected:
                     continue
+                if case[0] == "startup-marker":
+                    if "startup-marker" not in selected:
+                        continue
+                    marker = "XCSH" + secrets.token_hex(4).upper()
+                    case = (
+                        case[0],
+                        f"Reply with exactly {marker}.",
+                        marker,
+                        None,
+                        None,
+                    )
                 try:
                     result = app.roundtrip(*case[:3])
                     result["pass"] = matches(case, result)
+                    if case[0] == "startup-marker":
+                        result["pass"] &= (
+                            len(result["rounds"]) == 1
+                            and result["rounds"][0]["model"].split("/", 1)[0]
+                            == FAMILIES[family]
+                        )
                     if assignments and case[0] == "exact-model":
                         result["pass"] &= (
                             result["activeModel"] == assignments["balanced"]
@@ -791,8 +825,8 @@ def run_family(  # pylint: disable=too-many-locals
                     ),
                     flush=True,
                 )
-            expected_count = len(selected) if selected else len(CASES) + 1
-            if not selected and len(report["cases"]) == len(CASES):
+            expected_count = len(selected) if selected else len(CASES)
+            if not selected and len(report["cases"]) == len(CASES) - 1:
                 report["cases"].append(
                     verify_plan(app, assignments.get("plan", assignments["frontier"]))
                 )
@@ -824,6 +858,7 @@ def main() -> int:
         "--case", action="append", choices=[case[0] for case in CASES], default=[]
     )
     parser.add_argument("--switch-to", choices=FAMILIES)
+    parser.add_argument("--require-context-estimate", action="store_true")
     parser.add_argument("--agent-dir", type=Path, default=Path.home() / ".xcsh/agent")
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--report", type=Path, required=True)

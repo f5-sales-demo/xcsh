@@ -775,6 +775,8 @@ export interface PromptOptions {
 	 * the provider `onPayload` seam (per-turn, no client-side tool registration).
 	 */
 	serverTools?: Record<string, unknown>[];
+	/** Render a private identity answer for an input submitted in the local terminal. */
+	renderLocalIdentity?: (text: string) => void;
 	/** Optional abort signal for early cancellation */
 	signal?: AbortSignal;
 }
@@ -5045,7 +5047,7 @@ export class AgentSession {
 			identityRequest &&
 			!tenantOverview &&
 			!this.isStreaming &&
-			(await this.#promptIdentity(humanText, execution, generation, options?.signal))
+			(await this.#promptIdentity(humanText, execution, generation, options))
 		)
 			return;
 		if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
@@ -5971,17 +5973,14 @@ export class AgentSession {
 		question: string,
 		execution: ContextExecutionSnapshot,
 		generation: number,
-		externalSignal?: AbortSignal,
+		options?: PromptOptions,
 	): Promise<boolean> {
 		const resources = this.#identityResources;
 		if (!resources) return false;
-		let intent = exactIdentityIntent(question);
-		if (
-			intent?.field === "person" &&
-			this.sessionManager.tenantWorkspace &&
-			/^who am i[?.!]*$/i.test(question.trim())
-		)
-			intent = { field: "account" };
+		const tenantWorkspace = !!this.sessionManager.tenantWorkspace;
+		const exact = exactIdentityIntent(question, tenantWorkspace);
+		const privateDisplay = tenantWorkspace && exact?.field === "person" ? options?.renderLocalIdentity : undefined;
+		let intent = exact;
 		const shortlist = intent
 			? []
 			: identityShortlist(question).filter(field => this.#identityAllowed(identitySubject({ field })));
@@ -5996,7 +5995,7 @@ export class AgentSession {
 		if (!intent && !utility) return false;
 
 		const controller = new AbortController();
-		const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
+		const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
 		const sessionId = this.sessionId;
 		const leaf = this.sessionManager.getLeafId();
 		const current = () =>
@@ -6031,7 +6030,10 @@ export class AgentSession {
 			if (!intent) return false;
 			const admitted = intent;
 			const subject = identitySubject(admitted);
-			const allowed = this.#identityAllowed(subject);
+			const canRead = () =>
+				this.#identityAllowed(subject) ||
+				(tenantWorkspace && (exact?.field === "assistant" || !!privateDisplay) && !!this.getPreparedTool("read"));
+			const allowed = canRead();
 			this.endAIAssistantCarryover();
 			await this.#runLocalTurn(async () => {
 				const readStarted = performance.now();
@@ -6053,7 +6055,7 @@ export class AgentSession {
 					outcome: answer?.outcome ?? "aborted",
 					elapsedMs: performance.now() - readStarted,
 				});
-				if (!answer || !current() || allowed !== this.#identityAllowed(subject)) return "aborted";
+				if (!answer || !current() || allowed !== canRead()) return "aborted";
 				let text = answer.text;
 				if (admitted.reason && utility && (answer.platform || answer.value)) {
 					const evidence = answer.platform ?? IDENTITY_VALUE_PLACEHOLDER;
@@ -6066,8 +6068,10 @@ export class AgentSession {
 					});
 					text = renderIdentityReasoning(answer, reasoning);
 				}
-				if (!current() || allowed !== this.#identityAllowed(subject)) return "aborted";
-				// The response lives in the display event. Persist only the read receipt.
+				if (!current() || allowed !== canRead()) return "aborted";
+				// Private profile values go directly to the submitting terminal.
+				const render = allowed ? privateDisplay : undefined;
+				render?.(text);
 				const timestamp = Date.now();
 				this.sessionManager.appendCustomEntry(LOCAL_IDENTITY_TRANSCRIPT, {
 					subject,
@@ -6084,8 +6088,8 @@ export class AgentSession {
 					message: {
 						role: "custom",
 						customType: LOCAL_IDENTITY_TRANSCRIPT,
-						content: text,
-						display: true,
+						content: render ? "Person profile lookup completed in the local terminal." : text,
+						display: !render,
 						attribution: "agent",
 						timestamp,
 					},
