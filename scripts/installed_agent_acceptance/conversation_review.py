@@ -38,7 +38,7 @@ def check_support_panel(
     turn: Turn,
     index: int,
     *,
-    cold_start: bool,
+    cold_start: bool = False,
 ) -> None:
     """Check the slash-command browser, local search and request scope."""
     if cold_start:
