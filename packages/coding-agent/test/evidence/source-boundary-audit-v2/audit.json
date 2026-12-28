@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a63595379fc703cc49286118f34780cce30aceee",
-  "fingerprint": "ccc9b3e9cb58473e6c0af676ccf52be7fe7cc5a973e19664ec2f65ab89ce3315",
+  "revision": "b5d9db05ee9137666b7cc9291494b5aac967d453",
+  "fingerprint": "a761c126470cd11af1239cce71742a6215bc3670b081249ddec17f71491b470e",
   "counts": {
     "total": 304,
     "components": 136,
@@ -508,6 +508,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction-hooks-example.test.ts",
         "packages/coding-agent/test/compaction-provider-boundary.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
@@ -1268,7 +1269,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "9d35e39885882bb8f8e8ef079f035dfc6047b8f1b7d028812a33442f84ef9f05",
+      "sha256": "78603f37586ead2176a1db4589d87708147f84a8910e6bc1ada23e98a85bc66c",
       "exports": [
         "AppKeybinding",
         "KEYBINDINGS",
@@ -3878,6 +3879,7 @@
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -5079,7 +5081,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "reports",
-      "sha256": "d0a1d2e2bccd225282662a1c336986f69fea7b0e2a576a0efef3ed7a0f0f79c0",
+      "sha256": "c9e18054ff934439d1ef4c5c890b9958ec07809ba6a5300d27444231e17e9377",
       "exports": [
         "CustomEditor"
       ],
@@ -9810,7 +9812,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "defce08e20ad71ce7b3b35224ac8a25a3b923180b2c2edd7cc916f4205f30066",
+      "sha256": "2e626d24a7a33f2ace4f80306a180253692cccc5c682713c196f05d95a1bca14",
       "exports": [
         "InputController"
       ],
@@ -10551,7 +10553,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c16157638b899340510356b5e2bb1f26cb5d6bd0a2fc770749d2954847db99d1",
+      "sha256": "b10288a363e7f89bf392b7405db7b47f72e486b8acd46121c2c0dba3b58e2790",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11419,6 +11421,7 @@
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/command-controller-status-icon.test.ts",
         "packages/coding-agent/test/compaction-hooks.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
@@ -11909,7 +11912,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "287c1af8a966e93157acb6d7331aed5bb2da35569c0cc763c28b26bf610c2280",
+      "sha256": "3fcc6f7b9b11bd9855ed4832342eff9382fd14e5cd57421ddc01adb911c2c4a0",
       "exports": [
         "HotkeysMarkdownBindings",
         "buildHotkeysMarkdown"
@@ -13956,6 +13959,7 @@
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -17982,6 +17986,7 @@
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -18319,6 +18324,7 @@
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -21941,6 +21947,7 @@
       "testCandidates": [
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/artifact-reader.test.ts",
+        "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -22374,12 +22381,13 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "0ba3204fa315ec0d7cb860b82d4655c73e567ffdc73bb19c83f6ecde93a365f3",
+      "sha256": "4748eca20b0f98f74c12f3aba75087f3cbdf82f0d60276f42ffa83cab0157b02",
       "exports": [
         "CURSOR_MARKER",
         "Component",
         "Container",
         "Focusable",
+        "InlineLeftSidePane",
         "InlineSidePane",
         "InlineViewport",
         "OverlayAnchor",

@@ -41,12 +41,12 @@ export async function writeArtifactSidebarFixture(root: string) {
 		Bun.write(
 			extension,
 			`export default function (pi) {
-			pi.on("session_start", (_event, ctx) => ctx.ui.setEditorText("DRAFT-PRESERVE"));
+			pi.on("session_start", (_event, ctx) => ctx.ui.setEditorText("/DRAFT-PRESERVE"));
 		}`,
 		),
 		Bun.write(
 			session,
-			[
+			`${[
 				{ type: "session", version: 3, id, cwd: root, timestamp },
 				...[
 					{ role: "user", content: [{ type: "text", text: "Open the fixture." }] },
@@ -103,7 +103,7 @@ export async function writeArtifactSidebarFixture(root: string) {
 				})),
 			]
 				.map(entry => JSON.stringify(entry))
-				.join("\n") + "\n",
+				.join("\n")}\n`,
 		),
 	]);
 	return {

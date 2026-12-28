@@ -13,7 +13,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
-import { isKeyRelease, isKeyRepeat, matchesKey } from "@f5-sales-demo/pi-tui/keys";
+import { isKeyRelease, isKeyRepeat, matchesKey, parseKey } from "@f5-sales-demo/pi-tui/keys";
 import { hsvToRgb, logger, normalizePathForComparison, pathIsWithin, postmortem } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { KeybindingsManager } from "../config/keybindings";
@@ -67,6 +67,7 @@ import { backgroundJobsLine } from "./components/background-jobs";
 import type { BashExecutionComponent } from "./components/bash-execution";
 import { statusNoticeDocument } from "./components/cloudstatus-card";
 import { CloudstatusPopList } from "./components/cloudstatus-pop-list";
+import { CommandCenter } from "./components/command-center";
 import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
 import type { GutterBlock } from "./components/gutter-block";
@@ -155,6 +156,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	ui: TUI;
 	chatContainer: TranscriptViewport;
 	#artifactReader: ArtifactReader;
+	#commandCenter: CommandCenter;
 	#regionalEdgeCanvas?: Component;
 	#clearTenantOverview?: () => void;
 	pendingMessagesContainer: Container;
@@ -369,6 +371,15 @@ export class InteractiveMode implements InteractiveModeContext {
 			requestRender: () => this.ui.requestRender(),
 		});
 		this.ui.setInlineSidePane(this.#artifactReader, this.editor);
+		this.#commandCenter = new CommandCenter({
+			focus: focused => this.ui.focusOverlayOr(focused ? this.#commandCenter : this.editor),
+			requestRender: () => this.ui.requestRender(),
+		});
+		this.ui.setInlineSidePane(this.#commandCenter, this.editor, "left");
+		this.editor.commandCenterTrigger = {
+			available: () => !this.ui.hasOverlay() && this.#composerOwnsInput(),
+			open: () => this.#commandCenter.open(),
+		};
 
 		this.imageDraft = new ImageDraft(this.editor, {
 			autoResize: () => this.settings.get("images.autoResize"),
@@ -535,27 +546,61 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.setInlineViewport(
 			this.chatContainer,
 			() =>
-				(this.editor.focused || this.#artifactReader.focused) &&
-				!this.editor.inlineQuestion &&
-				!this.editor.isShowingAutocomplete(),
+				(this.editor.focused || this.#artifactReader.focused || this.#commandCenter.focused) &&
+				this.#composerOwnsInput(),
 		);
+		const focusChangingKeys = new Set<string>();
 		this.ui.addInputListener(data => {
-			if (
-				(this.ui.hasOverlay() && !this.#artifactReader.focused) ||
-				this.editor.inlineQuestion ||
-				this.editor.isShowingAutocomplete() ||
-				isKeyRelease(data)
-			)
-				return;
+			const release = isKeyRelease(data);
+			const repeat = isKeyRepeat(data);
+			// parseKey omits releases. Recover the key only to retire a focus change.
+			const key = parseKey(release ? data.replace(/:3(?=[u~ABCDHF]$)/u, ":1") : data);
+			if (key && focusChangingKeys.has(key)) {
+				if (!repeat) focusChangingKeys.delete(key);
+				if (release || repeat) return { consume: true };
+			}
+			if (release || !this.#composerOwnsInput()) return;
 			const reader = this.#artifactReader;
-			if (!this.editor.focused && !reader.focused) return;
-			if (this.#inputController.handleArtifactChord(data, reader.available(), action => reader.action(action))) {
+			const center = this.#commandCenter;
+			const overlay = this.ui.hasOverlay();
+			if ((overlay && !reader.focused) || (!this.editor.focused && !reader.focused && !center.focused)) return;
+
+			const fromCenter = center.focused && !overlay;
+			const readerAvailable = reader.available();
+			const changeFocus = (action: () => void) => {
+				if (key) focusChangingKeys.add(key);
+				action();
+			};
+			if (
+				!repeat &&
+				this.#inputController.handleSidePaneChord(
+					data,
+					action =>
+						(action === "app.commandCenter.open" && !overlay) ||
+						(action === "app.artifacts.composer" && fromCenter) ||
+						(readerAvailable && action.startsWith("app.artifacts.")),
+					action => {
+						if (action === "app.commandCenter.open") changeFocus(() => center.open());
+						else if (action === "app.artifacts.composer" && fromCenter) {
+							changeFocus(() => this.ui.focusOverlayOr(this.editor));
+						} else reader.action(action);
+					},
+				)
+			) {
 				this.ui.requestRender();
 				return { consume: true };
+			}
+			if (fromCenter) {
+				if (!repeat && (key === "right" || key === "escape")) {
+					changeFocus(() => (key === "escape" ? center.close() : this.ui.focusOverlayOr(this.editor)));
+					this.ui.requestRender();
+				}
+				return { consume: key !== undefined };
 			}
 			if (reader.focused) return;
 			const keys = this.keybindings;
 			const viewport = this.chatContainer;
+			const composerEmpty = !this.editor.getText() && !this.pendingImages.length && !this.#modelSetupInProgress;
 			let handled = matchesKey(data, "escape") && this.editor.clearMouseSelection();
 			handled ||= viewport.handleSelectionKey(data);
 			handled ||=
@@ -571,10 +616,11 @@ export class InteractiveMode implements InteractiveModeContext {
 				(keys.matches(data, "app.transcript.copy") && viewport.openCopy()) ||
 				(keys.matches(data, "app.transcript.activity") && viewport.focusActivity()) ||
 				(keys.matches(data, "app.tools.expand") && viewport.toggleFocused()) ||
-				viewport.navigate(
-					data,
-					!this.editor.getText() && !this.pendingImages.length && !this.#modelSetupInProgress,
-				);
+				viewport.navigate(data, composerEmpty);
+			if (!handled && !repeat && composerEmpty && key === "left") {
+				changeFocus(() => center.open());
+				handled = true;
+			}
 			if (!handled) return;
 			this.ui.requestRender();
 			return { consume: true };
@@ -756,6 +802,10 @@ export class InteractiveMode implements InteractiveModeContext {
 				? "Model setup required · Enter to reopen setup · Ctrl+D to quit"
 				: "Enter to reopen setup · /map and /cloud-status are available";
 		return wrapTextWithAnsi(theme.fg("muted", hint), width);
+	}
+
+	#composerOwnsInput(): boolean {
+		return !this.editor.inlineQuestion && !this.editor.isShowingAutocomplete();
 	}
 
 	#handleModelSetupInput(data: string): boolean {
