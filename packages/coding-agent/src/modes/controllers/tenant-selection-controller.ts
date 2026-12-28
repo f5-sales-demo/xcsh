@@ -1,5 +1,4 @@
 import type { AutocompleteItem } from "@f5-sales-demo/pi-tui";
-import { saveVerifiedConnection } from "../../services/context-operations";
 import { getContextProjectRoot } from "../../services/directory-context";
 import type { XcTenantScope } from "../../services/tenant-session-binding";
 import {
@@ -10,11 +9,14 @@ import {
 	type XCSHContext,
 } from "../../services/xcsh-context";
 import {
+	checkDelegatedAccess,
+	type DelegatedAccessAvailability,
 	type DelegatedTenant,
 	discoverManagedTenants,
 	findManagedTenantById,
 	isDelegatedTenant,
 	type ManagedTenantPage,
+	TENANT_SELECTION_DEADLINE_MS,
 } from "../../services/xcsh-delegated-access";
 import { ContextInput, ContextMenu } from "../components/context-picker";
 import { type ManagedTenantChoice, ManagedTenantPicker } from "../components/managed-tenant-picker";
@@ -44,10 +46,6 @@ function sameAppliedProfile(a: AppliedProfile | undefined, b: AppliedProfile | u
 	return !!a && !!b && a.generation === b.generation && sameConnection(a.connection, b.connection);
 }
 
-function hasManagedRows(page: ManagedTenantPage): boolean {
-	return page.kind === "available" && (page.tenants.length > 0 || page.next !== undefined);
-}
-
 export class TenantSelectionController {
 	static #controllers = new WeakMap<InteractiveModeContext, TenantSelectionController>();
 
@@ -62,7 +60,6 @@ export class TenantSelectionController {
 	#lifetime = new AbortController();
 	#profileRequests = new AbortController();
 	#available?: AppliedProfile;
-	#discoverySequence = 0;
 	#availabilitySequence = 0;
 	#selecting = false;
 
@@ -76,16 +73,12 @@ export class TenantSelectionController {
 		if (!this.ctx.switchTenantContext || !this.ctx.sessionManager?.isPersisted() || !ContextService.initialized)
 			return;
 		const service = ContextService.instance;
-		const applied = service.appliedDelegatedConnection;
+		const applied = service.appliedOperatingConnection;
 		if (!applied) return;
 		const status = service.getStatus();
 		try {
 			const connection = service.resolveTarget({ name: applied.name });
-			if (
-				connection.delegatedAccess &&
-				connection.apiUrl === applied.apiUrl &&
-				connection.apiToken === applied.apiToken
-			)
+			if (connection.apiUrl === applied.apiUrl && connection.apiToken === applied.apiToken)
 				return { connection, generation: status.activationGeneration };
 		} catch {
 			// A removed or unreadable profile must be reselected through /context.
@@ -103,32 +96,23 @@ export class TenantSelectionController {
 		const profile = this.#appliedProfile();
 		if (!profile || this.#lifetime.signal.aborted) return;
 		const signal = AbortSignal.any([this.#profileRequests.signal, this.#lifetime.signal]);
-		void this.#discover(profile.connection, "", undefined, signal);
+		void this.#checkActive(profile, signal);
 	}
 
-	async #discover(connection: XCSHContext, query: string, cursor: string | undefined, signal: AbortSignal) {
-		const profile = this.#appliedProfile();
-		const sequence = ++this.#discoverySequence;
-		const page = await discoverManagedTenants(connection.apiUrl, connection.apiToken, query, cursor, signal);
+	async #checkActive(profile: AppliedProfile, signal: AbortSignal): Promise<DelegatedAccessAvailability> {
+		const sequence = ++this.#availabilitySequence;
+		const { apiUrl, apiToken } = profile.connection;
+		const result = await checkDelegatedAccess(apiUrl, apiToken, signal);
 		if (
-			profile &&
-			sameConnection(profile.connection, connection) &&
-			page.kind === "available" &&
 			!signal.aborted &&
-			sequence > this.#availabilitySequence &&
+			sequence === this.#availabilitySequence &&
 			sameAppliedProfile(profile, this.#appliedProfile())
 		) {
-			const hadDestinations = sameAppliedProfile(this.#available, profile);
-			if (hasManagedRows(page)) {
-				this.#available = profile;
-				this.#availabilitySequence = sequence;
-			} else if (!query && !cursor) {
-				this.#available = undefined;
-				this.#availabilitySequence = sequence;
-			}
-			if (hadDestinations !== sameAppliedProfile(this.#available, profile)) this.ctx.ui.requestRender();
+			const wasAvailable = this.available;
+			this.#available = result.kind === "available" ? profile : undefined;
+			if (wasAvailable !== this.available) this.ctx.ui.requestRender();
 		}
-		return page;
+		return result;
 	}
 
 	async complete(prefix: string, signal?: AbortSignal): Promise<AutocompleteItem[] | null> {
@@ -144,8 +128,14 @@ export class TenantSelectionController {
 		const page =
 			route.startsWith("-") && route.length > 1
 				? undefined
-				: await this.#discover(profile.connection, route, undefined, request);
-		if (request.aborted || !sameAppliedProfile(profile, this.#appliedProfile())) return null;
+				: await discoverManagedTenants(
+						profile.connection.apiUrl,
+						profile.connection.apiToken,
+						route,
+						undefined,
+						request,
+					);
+		if (request.aborted || !this.available || !sameAppliedProfile(profile, this.#appliedProfile())) return null;
 
 		const items: AutocompleteItem[] = "--operating".startsWith(route)
 			? [{ value: "--operating", label: "Operating tenant", unselectedEnter: "submit-typed" }]
@@ -168,7 +158,7 @@ export class TenantSelectionController {
 	async handle(args: string): Promise<void> {
 		try {
 			const profile = this.#appliedProfile();
-			if (!profile) throw new ContextError("Select a saved profile with Delegated Access in /context first.");
+			if (!profile) throw new ContextError("Select or reapply a saved profile in /context first.");
 			const service = ContextService.instance;
 			const { connection } = profile;
 			const target = { name: connection.name };
@@ -179,19 +169,23 @@ export class TenantSelectionController {
 					if (!sameAppliedProfile(profile, this.#appliedProfile()))
 						throw new ContextError("The active profile changed. Run /tenant again.");
 				};
-				await this.#selectAndApply(
-					service,
-					target,
-					connection,
-					assertCurrent,
-					true,
+				const signal = AbortSignal.any([this.#lifetime.signal, this.#profileRequests.signal]);
+				const availability = await this.#checkActive(profile, signal);
+				assertCurrent();
+				if (availability.kind !== "available") {
+					// Allow a user already in a managed tenant to return to the operating scope.
+					if (selector !== "--operating" || activeTenantScope(service).kind !== "managed")
+						throw new ContextError(availability.message);
+					await this.#selectAndApply(service, target, connection, assertCurrent, true, operating);
+					return;
+				}
+				const selected =
 					selector === "--operating"
 						? operating
 						: selector
 							? await this.#resolveRoute(connection, selector)
-							: undefined,
-					!selector,
-				);
+							: await this.#chooseScope(connection, availability.page, assertCurrent);
+				await this.#selectAndApply(service, target, connection, assertCurrent, true, selected, !selector);
 			});
 		} catch (error) {
 			if (!this.#lifetime.signal.aborted)
@@ -205,7 +199,7 @@ export class TenantSelectionController {
 		scope?: XcTenantScope,
 		expectedOrigin?: string,
 	): Promise<boolean> {
-		let connection = service.resolveTarget(target);
+		const connection = service.resolveTarget(target);
 		if (expectedOrigin && connection.apiUrl !== expectedOrigin)
 			throw new ContextError("Saved profile endpoint changed. Select the intended profile again.");
 		const generation = service.getStatus().activationGeneration;
@@ -215,32 +209,28 @@ export class TenantSelectionController {
 			if (
 				latest.apiUrl !== connection.apiUrl ||
 				latest.apiToken !== connection.apiToken ||
-				latest.delegatedAccess !== connection.delegatedAccess ||
 				service.getStatus().activationGeneration !== generation
 			)
 				throw new ContextError("Profile selection changed. Select the intended profile again.");
 		};
 		return this.#runSelection(async () => {
-			let discovered = false;
-			let selected = scope;
-			if (scope) {
-				// Recalled scopes and same-origin key rotations still verify the
-				// explicit destination through the tenant handoff below.
-				const page = await this.#discover(connection, "", undefined, this.#lifetime.signal);
-				discovered = hasManagedRows(page);
-			} else {
-				selected = await this.#chooseScope(connection, true, assertCurrent, !connection.delegatedAccess, () => {
-					discovered = true;
-				});
+			if (scope) return this.#selectAndApply(service, target, connection, assertCurrent, false, scope);
+			const availability = await checkDelegatedAccess(connection.apiUrl, connection.apiToken, this.#lifetime.signal);
+			assertCurrent();
+			if (availability.kind !== "available") {
+				return this.#selectAndApply(
+					service,
+					target,
+					connection,
+					assertCurrent,
+					false,
+					operating,
+					false,
+					availability.kind === "error" ? availability.message : undefined,
+				);
 			}
-			if (!selected) return false;
-			if (selected.kind === "managed" && discovered && !connection.delegatedAccess) {
-				assertCurrent();
-				const { context, raw } = service.reviewTarget(target);
-				await saveVerifiedConnection(service, target, { ...context, delegatedAccess: true }, raw);
-				connection = service.resolveTarget(target);
-			}
-			return this.#selectAndApply(service, target, connection, assertCurrent, false, selected);
+			const selected = await this.#chooseScope(connection, availability.page, assertCurrent);
+			return this.#selectAndApply(service, target, connection, assertCurrent, false, selected, true);
 		});
 	}
 
@@ -260,12 +250,12 @@ export class TenantSelectionController {
 		if (extra.length || !isDelegatedTenant({ routeName, tenantId: id ?? "selector" }))
 			throw new ContextError(`Usage: ${usage}`);
 
-		const signal = AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(15000)]);
+		const signal = AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(TENANT_SELECTION_DEADLINE_MS)]);
 		const seen = new Set<string>();
 		const matches = new Map<string, DelegatedTenant>();
 		let cursor: string | undefined;
 		do {
-			const page = await this.#discover(connection, routeName, cursor, signal);
+			const page = await discoverManagedTenants(connection.apiUrl, connection.apiToken, routeName, cursor, signal);
 			signal.throwIfAborted();
 			if (page.kind !== "available")
 				throw new ContextError(page.kind === "error" ? page.message : "Managed tenant discovery is unavailable.");
@@ -288,29 +278,24 @@ export class TenantSelectionController {
 
 	async #chooseScope(
 		connection: XCSHContext,
-		skipEmpty: boolean,
+		page: ManagedTenantPage,
 		assertCurrent: () => void,
-		allowPlain = false,
-		onManaged?: () => void,
 	): Promise<XcTenantScope | undefined> {
 		const signal = this.#lifetime.signal;
-		const load = async (query: string, cursor: string | undefined, request: AbortSignal) => {
-			const page = await this.#discover(connection, query, cursor, request);
-			if (!request.aborted && hasManagedRows(page)) onManaged?.();
-			return page;
-		};
-		const page = await load("", undefined, signal);
-		if (signal.aborted) return;
-		assertCurrent();
-		if (skipEmpty && page.kind === "available" && !hasManagedRows(page)) return operating;
-		if (allowPlain && page.kind === "unavailable") return operating;
 		let message: string | undefined;
 		for (;;) {
 			const choice = await this.ctx.showHookCustom<ManagedTenantChoice | undefined>(
 				(ui, _theme, _keys, done) =>
 					new ManagedTenantPicker(
 						`Use ${contextProfileScope(connection)}`,
-						(query, cursor, request) => load(query, cursor, AbortSignal.any([signal, request])),
+						(query, cursor, request) =>
+							discoverManagedTenants(
+								connection.apiUrl,
+								connection.apiToken,
+								query,
+								cursor,
+								AbortSignal.any([signal, request]),
+							),
 						done,
 						() => ui.requestRender(),
 						() => ui.terminal.rows,
@@ -344,12 +329,11 @@ export class TenantSelectionController {
 		connection: XCSHContext,
 		assertCurrent: () => void,
 		withinProfile: boolean,
-		scope?: XcTenantScope,
-		recover = true,
+		scope: XcTenantScope | undefined,
+		recover = false,
+		statusMessage?: string,
 	): Promise<boolean> {
-		let tenant =
-			scope ??
-			(connection.delegatedAccess ? await this.#chooseScope(connection, !withinProfile, assertCurrent) : operating);
+		let tenant = scope;
 		for (; tenant; ) {
 			assertCurrent();
 			try {
@@ -376,6 +360,7 @@ export class TenantSelectionController {
 						scope: tenant,
 						expectedOrigin: connection.apiUrl,
 						showOverview: true,
+						...(statusMessage ? { statusMessage } : {}),
 					});
 				}
 				return true;
@@ -394,7 +379,10 @@ export class TenantSelectionController {
 				);
 				if (recovery === undefined) return false;
 				if (recovery === 0) {
-					tenant = await this.#chooseScope(connection, false, assertCurrent);
+					const result = await checkDelegatedAccess(connection.apiUrl, connection.apiToken, this.#lifetime.signal);
+					assertCurrent();
+					if (result.kind !== "available") throw new ContextError(result.message);
+					tenant = await this.#chooseScope(connection, result.page, assertCurrent);
 				} else {
 					const refreshed = await findManagedTenantById(
 						connection.apiUrl,

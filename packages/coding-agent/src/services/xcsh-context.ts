@@ -29,12 +29,13 @@ import {
 } from "./tenant-session-binding";
 import { XCSHApiClient } from "./xcsh-api-client";
 import {
+	checkDelegatedAccess,
 	type DelegatedTenant,
 	delegatedApiBase,
 	delegatedRestoreIdentity,
-	discoverManagedTenants,
 	isDelegatedTenant,
 	validateDelegatedNamespaces,
+	verifyManagedTenantRoute,
 } from "./xcsh-delegated-access";
 import {
 	contextScope,
@@ -427,25 +428,21 @@ export class ContextService extends ProfileStore {
 	}
 
 	/** The operating credentials of the applied profile, independent of managed route. */
-	get appliedDelegatedConnection(): Pick<XCSHContext, "name" | "apiUrl" | "apiToken"> | undefined {
-		if (!this.#activeTarget || !this.#activeContext?.delegatedAccess) return undefined;
+	get appliedOperatingConnection(): Pick<XCSHContext, "name" | "apiUrl" | "apiToken"> | undefined {
+		if (!this.#activeTarget || !this.#activeContext) return undefined;
 		const { name, apiUrl, apiToken } = this.#activeContext;
 		return { name, apiUrl, apiToken };
 	}
 
 	async discoverActiveManagedTenants(signal?: AbortSignal) {
-		const applied = this.appliedDelegatedConnection;
+		const applied = this.appliedOperatingConnection;
 		if (!applied) return;
 		const revision = this.#contextRevision;
-		const timeout = AbortSignal.timeout(5000);
-		const page = await discoverManagedTenants(
-			applied.apiUrl,
-			applied.apiToken,
-			"",
-			undefined,
-			signal ? AbortSignal.any([signal, timeout]) : timeout,
-		);
-		if (revision === this.#contextRevision && !signal?.aborted) return page;
+		const availability = await checkDelegatedAccess(applied.apiUrl, applied.apiToken, signal);
+		if (revision !== this.#contextRevision || signal?.aborted) return;
+		if (availability.kind === "available") return availability.page;
+		if (availability.kind === "empty") return { kind: "available" as const, tenants: [] };
+		return { kind: "error" as const, message: availability.message };
 	}
 
 	restoreSavedTarget(binding: {
@@ -499,7 +496,13 @@ export class ContextService extends ProfileStore {
 	async #verifyDelegatedActivation(context: XCSHContext): Promise<void> {
 		const tenant = context.delegatedTenant;
 		if (!tenant) return;
-		const result = await validateDelegatedNamespaces(context.apiUrl, context.apiToken, tenant, { timeoutMs: 5000 });
+		const verified = await verifyManagedTenantRoute(
+			context.apiUrl,
+			context.apiToken,
+			tenant.tenantId,
+			tenant.routeName,
+		);
+		const result = await validateDelegatedNamespaces(context.apiUrl, context.apiToken, verified, { timeoutMs: 5000 });
 		if (result.status !== "connected")
 			throw new ContextError(
 				"Unable to verify the saved managed tenant. Select the profile and recheck its Delegated Access.",
@@ -583,8 +586,8 @@ export class ContextService extends ProfileStore {
 		const selection = options && !("revision" in options) ? options : undefined;
 		if (selection?.scope) {
 			const scope = selection.scope;
-			if (scope.kind === "managed" && (!context.delegatedAccess || !isDelegatedTenant(scope)))
-				throw new ContextError("Managed tenant selection requires a connection with Delegated Access.");
+			if (scope.kind === "managed" && !isDelegatedTenant(scope))
+				throw new ContextError("The managed tenant selection has an invalid route or tenant ID.");
 			context = {
 				...context,
 				delegatedTenant:
@@ -611,13 +614,19 @@ export class ContextService extends ProfileStore {
 		const revision = this.#activationRevision(saved.context, saved.file);
 		if (context.delegatedTenant) {
 			await this.#verifyDelegatedActivation(context);
+			context = { ...context, delegatedAccess: true };
 		} else if (verifyOperating) {
 			const result = await this.validateToken({
 				apiUrl: context.apiUrl,
 				apiToken: context.apiToken,
 				timeoutMs: 5000,
 			});
-			if (result.status !== "connected") throw new ContextError("Unable to verify the operating tenant.");
+			if (result.status !== "connected") {
+				const status = result.httpStatus ? ` (HTTP ${result.httpStatus})` : "";
+				throw new ContextError(
+					`Unable to verify the operating tenant${status}. Check the saved profile and retry.`,
+				);
+			}
 		}
 
 		const verifyCurrentSelection = () => {

@@ -215,7 +215,10 @@ async function runMarketplaceMaintenance(): Promise<void> {
 	}
 }
 
-type InteractiveSessionResult = CreateAgentSessionResult & { showTenantOverview?: boolean };
+type InteractiveSessionResult = CreateAgentSessionResult & {
+	showTenantOverview?: boolean;
+	tenantStatusMessage?: string;
+};
 
 async function runInteractiveMode(
 	session: AgentSession,
@@ -227,9 +230,13 @@ async function runInteractiveMode(
 	lspServers: LspStartupServerInfo[] | undefined,
 	eventBus: EventBus | undefined,
 	startup: Pick<
-		CreateAgentSessionResult,
-		"startupContextUnavailable" | "startupUnavailableProfile" | "startupContextValidation"
-	> & { showTenantOverview?: boolean },
+		InteractiveSessionResult,
+		| "startupContextUnavailable"
+		| "startupUnavailableProfile"
+		| "startupContextValidation"
+		| "showTenantOverview"
+		| "tenantStatusMessage"
+	>,
 	prepareSwitch: (session: AgentSession, selection: TenantContextSelection) => Promise<InteractiveSessionResult>,
 ): Promise<InteractiveSessionResult> {
 	profileMark("interactive: enter runInteractiveMode");
@@ -273,6 +280,7 @@ async function runInteractiveMode(
 
 	mode.renderInitialMessages();
 	if (startup.showTenantOverview) mode.showTenantOverview();
+	if (startup.tenantStatusMessage) mode.showStatus(startup.tenantStatusMessage, { dim: false });
 	profileMark("interactive: initial render requested");
 
 	for (const notify of notifs) {
@@ -1254,6 +1262,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 				return {
 					...next,
 					showTenantOverview: selection.showOverview,
+					tenantStatusMessage: selection.statusMessage,
 					startupContextValidation: service.validateToken(),
 				};
 			} catch (error) {
@@ -1271,6 +1280,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			| "startupUnavailableProfile"
 			| "startupContextValidation"
 			| "showTenantOverview"
+			| "tenantStatusMessage"
 		> = {
 			session,
 			setToolUIContext,

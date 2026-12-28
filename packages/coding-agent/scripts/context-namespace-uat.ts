@@ -1278,7 +1278,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.ready();
 				await app.wait("Connect a provider");
 				app.send(esc);
-				await app.wait("Model setup required");
+				await app.wait("Enter to reopen setup");
 				assert(!app.screen().includes("Tenant Overview"));
 				assert.equal(requests.length, 0);
 				options.familyCatalog = true;
@@ -1532,7 +1532,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.command("/context activate");
 				await app.wait("Choose a profile");
 				const after = requests.length;
-				const baseSelected = (view: string) => view.includes("Enter: choose tenant");
+				const baseSelected = (view: string) => view.includes("Enter: use profile");
 				for (let move = 0; move < 3 && !baseSelected(app.screen()); move++) {
 					const frame = app.screen();
 					app.send(up);
@@ -1598,11 +1598,22 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				options.discovery = "malformed";
 				await app.command("/tenant");
 				await app.wait("invalid response");
-				await picker("Retry discovery");
+				await closePicker("Search managed tenants:");
+				options.discovery = "empty-first-page";
+				const firstPage = requests.length;
+				await app.command("/tenant");
+				await picker("alpha", "bravo");
+				assert(
+					requests
+						.slice(firstPage)
+						.some(request => request.path === MANAGED_TENANTS_PATH && request.cursor === "second"),
+				);
+				app.send(esc);
+				await closePicker("Search managed tenants:");
 				options.discovery = "paged";
-				app.send(tab, enter);
+				await app.command("/tenant");
 				await picker("alpha", "Next page");
-				app.send(enter);
+				app.send(tab, enter);
 				await picker("bravo", "Previous page");
 				assert(requests.some(request => request.path === MANAGED_TENANTS_PATH && request.cursor === "second"));
 				app.send("zz");
@@ -1938,7 +1949,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			},
 		],
 		[
-			"verified empty delegated discovery applies operating; plain denial also applies",
+			"empty discovery and Support-only activation apply operating and suppress tenant switching",
 			async () => {
 				options.discovery = "empty";
 				const after = requests.length;
@@ -1954,6 +1965,11 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await applyProfile(profileIds.plain);
 				await app.wait("127:default");
 				await list("operating", "operating-only", "plain");
+				const plainAfter = requests.length;
+				await app.command("/tenant");
+				await app.wait("Delegated Access Standard is inactive");
+				await closePicker("Search managed tenants:");
+				assert(!requests.slice(plainAfter).some(request => request.path === MANAGED_TENANTS_PATH));
 				await app.command("/context activate 127");
 				await app.wait("Ambiguous context.");
 			},
@@ -2378,6 +2394,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 0);
 				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, modelPosts);
 
+				await selectNamespace("default");
 				const fields = async (input: string, question: string, ids: string[], paths: string[], marker: string) => {
 					const start = requests.length;
 					await app.command(input);
@@ -2457,7 +2474,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		for (const [name, run] of scenarios) {
 			if (
 				tenantOverviewOnly &&
-				!/^(?:cold start|bare context opens|tenant picker selects|console names|base row reapply|typed fresh apply|same scope|verified empty|explicit startup|environment credentials|tenant overview)/.test(
+				!/^(?:cold start|bare context opens|tenant picker selects|console names|base row reapply|typed fresh apply|same scope|empty discovery|explicit startup|environment credentials|tenant overview)/.test(
 					name,
 				)
 			)
