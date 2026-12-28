@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "6d0e5e76d51fff9632ec4dc6a8fa2d2ce53ec474",
-  "fingerprint": "6845785a88ed2668e8659ad42df19839cef39616c2c14f649f24d161882fe2b2",
+  "revision": "5472bfce9c091524ea56cf1031da202f9a2a409e",
+  "fingerprint": "8c2bcccf15c08fdb3541b9f5068390ac03fbf19bde03cd5ee9cf5fe90229dd8f",
   "counts": {
     "total": 306,
     "components": 137,
@@ -8806,7 +8806,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "6ce1e2426893d978ea34c4fae9e7e1c16ad708536ff103c84540a6c66a505254",
+      "sha256": "f8a1b86263c3c64455bdc260a329a6fab6436c87e408522507855259f4e21a98",
       "exports": [
         "ALL_SEGMENT_IDS",
         "SEGMENTS",
@@ -9646,7 +9646,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "c6151c60d5bfe7445c37118c5b062773db25ecafb90b8724746c0074dde71cb0",
+      "sha256": "6ae9dcf4e8679162b4d4a802033e986cffd29af556509c63a0202fa1e5537072",
       "exports": [
         "CommandController",
         "renderProviderSection",

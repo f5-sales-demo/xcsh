@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -304,8 +305,8 @@ class Pane:
 
     def startup_context(self, require_estimate: bool) -> str:
         """Capture the context indicator from the editor before any prompt."""
-        estimate = r"(?:~\d+%|Est\. \d+\.\d+%/\S+)"
-        pattern = estimate if require_estimate else rf"(?:{estimate}|\d+%)"
+        compact = r"(?<![~\d.])\d+%" if require_estimate else r"~?\d+%"
+        pattern = rf"(?:Est\. \d+\.\d+%/\S+|{compact})"
         editor = re.compile(rf"^╭─.*?({pattern})\s+\S", re.MULTILINE)
         context = ""
 
@@ -318,7 +319,41 @@ class Pane:
             return True
 
         wait_for(capture, "selected model editor and context estimate", seconds=35)
+        if require_estimate:
+            self.verify_startup_estimate(context)
         return context
+
+    def verify_startup_estimate(self, indicator: str) -> None:
+        """Check the session report and the rounded editor value before inference."""
+        self.send("/session")
+        summary = re.compile(
+            r"Context estimate \(tokens\).*?Total: ([\d,]+)/([\d,]+) "
+            r"\((\d+\.\d+)%\).*?Recorded provider tokens",
+            re.DOTALL,
+        )
+        shown = float(indicator.removeprefix("Est. ").partition("%")[0])
+
+        def agrees() -> bool:
+            match = summary.search(self.screen())
+            if match is None:
+                return False
+            tokens, window = (
+                int(value.replace(",", "")) for value in match.groups()[:2]
+            )
+            if window <= 0:
+                return False
+            percent = 100 * tokens / window
+            expected = (
+                float(match[3]) if indicator.startswith("Est.") else int(percent + 0.5)
+            )
+            return (
+                math.isclose(float(match[3]), percent, abs_tol=0.0500001, rel_tol=0)
+                and shown == expected
+            )
+
+        wait_for(
+            agrees, "startup estimate consistent with the session report", seconds=15
+        )
 
     def turns(self) -> list[dict[str, Any]]:
         """Return the private routing trace for this test app."""
