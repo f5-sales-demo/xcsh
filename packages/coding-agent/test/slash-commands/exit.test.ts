@@ -129,13 +129,42 @@ describe("graceful exit", () => {
 });
 
 describe("shell exit summary", () => {
-	it("shows the session ID of an empty persisted session and no hint for an in-memory session", async () => {
-		const manager = SessionManager.create("/project", "/journals", new MemorySessionStorage());
+	it("shows the ID for missing and empty journals and stays quiet for an in-memory session", async () => {
+		const storage = new MemorySessionStorage();
+		const manager = SessionManager.create("/project", "/journals", storage);
+		expect(await getSessionExitSummary(manager)).toBe(`Session ID: ${manager.getSessionId()}`);
+		await manager.ensureOnDisk();
+		await manager.close();
+		const file = manager.getSessionFile()!;
+		storage.writeTextSync(file, "");
+		expect(await getSessionExitSummary(manager)).toBe(`Session ID: ${manager.getSessionId()}`);
+		await storage.unlink(file);
 		expect(await getSessionExitSummary(manager)).toBe(`Session ID: ${manager.getSessionId()}`);
 		expect(await getSessionExitSummary(SessionManager.inMemory())).toBe("");
 	});
 
-	it("shows the exact command and picker alternative without token usage", async () => {
+	it("shows the exact command without using an interrupted first prompt as a title", async () => {
+		const manager = SessionManager.create("/project", "/journals", new MemorySessionStorage());
+		manager.appendMessage({ role: "user", content: "Interrupted first prompt", timestamp: 1 });
+		await manager.ensureOnDisk();
+		await manager.close();
+		expect(Bun.stripANSI(await getSessionExitSummary(manager)).split("\n")).toEqual([
+			"To continue this session, run:",
+			`  xcsh resume '${manager.getSessionFile()}'`,
+		]);
+	});
+
+	it("offers resume for a draft saved before the first prompt", async () => {
+		const manager = SessionManager.create("/project", "/journals", new MemorySessionStorage());
+		await manager.saveDraft("Unsent draft");
+		await manager.close();
+		expect(Bun.stripANSI(await getSessionExitSummary(manager)).split("\n")).toEqual([
+			"To continue this session, run:",
+			`  xcsh resume '${manager.getSessionFile()}'`,
+		]);
+	});
+
+	it("shows the exact command and saved title without token usage", async () => {
 		const storage = new MemorySessionStorage();
 		const manager = SessionManager.create("/project", "/journals", storage);
 		manager.appendMessage({ role: "user", content: "Inspect the synthetic test", timestamp: 1 });
@@ -158,16 +187,12 @@ describe("shell exit summary", () => {
 			timestamp: 2,
 		});
 		await manager.ensureOnDisk();
+		await manager.setSessionName("Named conversation", "user");
 		await manager.close();
 		expect(Bun.stripANSI(await getSessionExitSummary(manager)).split("\n")).toEqual([
 			"To continue this session, run:",
 			`  xcsh resume '${manager.getSessionFile()}'`,
-			"Or run xcsh resume --all --session-dir '/journals' and select Inspect the synthetic test.",
+			"Or run xcsh resume --all --session-dir '/journals' and select Named conversation.",
 		]);
-		const reopened = await SessionManager.open(manager.getSessionFile()!, "/journals", storage);
-		expect(await getSessionExitSummary(reopened)).not.toContain("Or run");
-		await reopened.setSessionName("Named conversation", "user");
-		expect(await getSessionExitSummary(reopened)).toContain("and select Named conversation.");
-		await reopened.close();
 	});
 });

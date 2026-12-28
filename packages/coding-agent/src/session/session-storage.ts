@@ -7,6 +7,7 @@ const utf8Decoder = new TextDecoder("utf-8");
 
 export interface SessionStorageStat {
 	fileIdentity?: string;
+	isFile: boolean;
 	size: number;
 	mtimeMs: number;
 	mtime: Date;
@@ -146,6 +147,7 @@ export class FileSessionStorage implements SessionStorage {
 		const stats = fs.statSync(path);
 		return {
 			fileIdentity: `${stats.dev}:${stats.ino}:${stats.birthtimeMs}`,
+			isFile: stats.isFile(),
 			size: stats.size,
 			mtimeMs: stats.mtimeMs,
 			mtime: stats.mtime,
@@ -326,6 +328,7 @@ export class MemorySessionStorage implements SessionStorage {
 		const entry = this.#files.get(path);
 		if (!entry) throw new Error(`File not found: ${path}`);
 		return {
+			isFile: true,
 			size: entry.content.length,
 			mtimeMs: entry.mtimeMs,
 			mtime: new Date(entry.mtimeMs),
