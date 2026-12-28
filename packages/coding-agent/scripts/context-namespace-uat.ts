@@ -574,6 +574,7 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 async function runConsoleSearch(fixture: Fixture, profile: Profile) {
 	fixture.options.familyCatalog = true;
 	await configureLiteLLM(fixture, profile);
+	await appendFile(join(profile.agentDir, "config.yml"), "\nrouting:\n  defaultModelFamily: litellm/openai\n");
 	const app = terminalSession(profile, []);
 	try {
 		await app.ready();
@@ -801,6 +802,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 	});
 
 	await configureLiteLLM(fixture, profile);
+	await appendFile(join(profile.agentDir, "config.yml"), "\nrouting:\n  defaultModelFamily: litellm/openai\n");
 	const app = terminalSession(profile, []);
 	let managed = false;
 	async function turn(
