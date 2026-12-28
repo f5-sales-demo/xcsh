@@ -2163,7 +2163,7 @@ it("requires intentional shutdown selection and preserves drafts across menu nav
 				{ name: "plugins", description: "Open the plugin dashboard" },
 			],
 			"/tmp",
-			{ isRetiredName: name => name === "plugin" },
+			{ submitUnmatchedSlashNames: true },
 		),
 	);
 	const submitted: string[] = [];

@@ -34,6 +34,10 @@ function createRouter(info: RuntimeBuildInfo = injectedInfo()): InternalUrlRoute
 }
 
 describe("xcsh://about", () => {
+	it("rejects the removed filename alias", async () => {
+		await expect(createRouter().resolve("xcsh://about.md")).rejects.toThrow("Documentation file not found");
+	});
+
 	it("returns a markdown resource", async () => {
 		const resource = await createRouter().resolve("xcsh://about");
 		expect(resource.contentType).toBe("text/markdown");

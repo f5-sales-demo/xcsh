@@ -111,7 +111,6 @@ export class ContextCommandController {
 		};
 		const select = () => service.selectTarget(readSelector());
 		try {
-			if (sub === "namespace") throw new ContextError("Use /namespace [NAME] to select the session namespace.");
 			if (sub === "create" || sub === "wizard") {
 				if (tokens.length !== 1)
 					throw new ContextError("Use /context create for the wizard or xcsh context create URL --token-stdin.");

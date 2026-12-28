@@ -319,7 +319,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 		const target = { name: saved.name } as const;
 		const configReads: string[] = [];
 		const accountRequests: string[] = [];
-		const accountName = "tenant-identity-fixture@example.test";
+		const accountName = "example-account";
 		const profile = new PersonProfileService(path.join(agentDir, "person-fixture.json"));
 		const profileValue = "TenantSummaryFixture";
 		await profile.update({ givenName: profileValue }, 0);
@@ -500,10 +500,11 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			for (const uri of [
 				"xcsh://api-catalog/namespace-inventory?ns=default",
 				"xcsh://api-catalog/namespace-inventory/",
-				"xcsh://api-catalog@user/",
-				"xcsh://user",
-				"memory://root/memory_summary.md",
 			]) {
+				const result = await read.execute("unknown-category", { path: uri });
+				expect(JSON.stringify(result.content)).toContain("Category not found: namespace-inventory");
+			}
+			for (const uri of ["xcsh://api-catalog@user/", "xcsh://user", "memory://root/memory_summary.md"]) {
 				await expect(read.execute("denied", { path: uri })).rejects.toThrow("active tenant workspace");
 			}
 			const write = agent.getToolByName("write")!;

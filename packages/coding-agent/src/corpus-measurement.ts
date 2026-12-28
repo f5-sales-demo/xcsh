@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { isLiveApiCatalogRoute } from "./internal-urls/api-catalog-resolve";
 import { BUILD_INFO } from "./internal-urls/build-info.generated";
 import { isOfflineMeasurementDocsUrl, parseMeasurementDocsUrl } from "./internal-urls/measurement-docs";
 import { PUBLIC_CITATION_SOURCES } from "./internal-urls/public-citation-destinations.generated";
@@ -12,7 +11,7 @@ export function validateCorpusMeasurementRequests(input: unknown): string[] {
 		const parsed = parseMeasurementDocsUrl(uri);
 		const offline =
 			parsed.rawHost === "api-spec" ||
-			(parsed.rawHost === "api-catalog" && !isLiveApiCatalogRoute(parsed)) ||
+			parsed.rawHost === "api-catalog" ||
 			isOfflineMeasurementDocsUrl(parsed, "f5") ||
 			isOfflineMeasurementDocsUrl(parsed, "terraform");
 		if (parsed.protocol !== "xcsh:" || !offline || parsed.username || parsed.password)

@@ -44,7 +44,7 @@ describe("CombinedAutocompleteProvider", () => {
 		const provider = new CombinedAutocompleteProvider(
 			["settings", "start", "session", "set", "plugins"].map(name => ({ name })),
 			"/tmp",
-			{ getUsage: () => usage, isRetiredName: name => name.toLowerCase() === "plugin" },
+			{ getUsage: () => usage, submitUnmatchedSlashNames: true },
 		);
 		const suggest = async (text: string) =>
 			(await provider.getSuggestions([text], 0, text.length))?.items.map(item => item.value);

@@ -5,7 +5,6 @@ test("installed corpus measurement restricts reads to offline corpus routes", ()
 	expect(() => validateCorpusMeasurementRequests(["https://example.com/"])).toThrow();
 	expect(() => validateCorpusMeasurementRequests(["xcsh://registry/provider/f5-sales-demo/xcsh"])).toThrow();
 	expect(() => validateCorpusMeasurementRequests([])).toThrow();
-	expect(() => validateCorpusMeasurementRequests(["xcsh://api-catalog/namespace-inventory"])).toThrow();
 	expect(() =>
 		validateCorpusMeasurementRequests(["xcsh://docs/terraform/release/v1.2.3/documentation/index.md"]),
 	).toThrow();
@@ -18,8 +17,9 @@ test("installed corpus measurement restricts reads to offline corpus routes", ()
 			"xcsh://docs/terraform/",
 			"xcsh://api-spec/sites",
 			"xcsh://api-catalog/",
+			"xcsh://api-catalog/namespace-inventory",
 		]),
-	).toHaveLength(4);
+	).toHaveLength(5);
 });
 test("installed corpus measurement verifies five responses including removed-content errors", async () => {
 	let calls = 0;

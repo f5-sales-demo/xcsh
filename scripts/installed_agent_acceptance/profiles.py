@@ -398,7 +398,6 @@ def make_profile(
         "--no-skills",
         "--no-rules",
         "--no-lsp",
-        "--no-mcp",
         "--no-title",
         "--no-memories",
         "--tools",
