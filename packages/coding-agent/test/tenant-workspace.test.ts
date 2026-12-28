@@ -330,6 +330,15 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				Object.defineProperty(response, "url", { value: "https://example.test/final" });
 				return response;
 			}
+			if (url.pathname.endsWith("/f5xc-delegated-access-standard/activation-status"))
+				return Response.json({ state: "AS_SUBSCRIBED" });
+			if (url.pathname.endsWith("/managed_tenants_by_user"))
+				return Response.json({
+					access_config: [first, second].map(tenant => ({
+						name: tenant.tenantId,
+						link: { name: tenant.routeName },
+					})),
+				});
 			if (url.pathname.endsWith(WHOAMI_PATH)) {
 				accountRequests.push(url.pathname);
 				return Response.json({ type: "USER", name: accountName });

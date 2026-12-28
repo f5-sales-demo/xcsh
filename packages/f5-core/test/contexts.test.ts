@@ -1,10 +1,14 @@
-import { expect, test } from "bun:test";
+import { expect, test, vi } from "bun:test";
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	applyNamespaceReview,
+	checkDelegatedAccess,
+	DELEGATED_ACCESS_STANDARD_PATH,
+	hasDiscoverableManagedTenants,
+	MANAGED_TENANTS_PATH,
 	type NamespaceObject,
 	type NamespaceTransport,
 	type NamespaceWrite,
@@ -12,6 +16,7 @@ import {
 	parseContextHandoff,
 	prepareNamespaceReview,
 	serializeContextHandoff,
+	verifyProfileSelection,
 } from "../src/contexts";
 import { withBunProfileLock } from "../src/contexts-bun";
 
@@ -269,4 +274,179 @@ test("namespace creates check the name first and confirm results with a named re
 	);
 	expect(duplicate).toMatchObject({ confirmed: true, createOutcome: { outcome: "duplicate", attempted: false } });
 	expect(calls).toEqual(["named"]);
+});
+
+test("Support-only credentials skip managed tenant discovery", async () => {
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async input =>
+		String(input).endsWith("/f5xc-delegated-access-standard/activation-status")
+			? Response.json({ state: "AS_NONE" })
+			: Response.json({
+					access_config: [{ name: "alpha-1", link: { name: "alpha" } }],
+				})) as typeof globalThis.fetch);
+	try {
+		expect(await hasDiscoverableManagedTenants(origin, profile.apiToken)).toBeUndefined();
+		expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+			"/api/web/namespaces/system/addon_services/f5xc-delegated-access-standard/activation-status",
+		]);
+	} finally {
+		fetch.mockRestore();
+	}
+});
+
+const alpha = { name: "alpha-1", link: { name: "alpha" } };
+const firstPage = (rows: (typeof alpha)[], next?: string) => Response.json({ access_config: rows, next_page: next });
+
+test.each([
+	["visible on first page", [firstPage([alpha])], "available", [null]],
+	["visible on later page", [firstPage([], "second"), firstPage([alpha])], "available", [null, "second"]],
+	["cursor without destinations", [firstPage([], "second"), firstPage([])], "empty", [null, "second"]],
+	["empty", [firstPage([])], "empty", [null]],
+	[
+		"repeated cursor",
+		[firstPage([], "second"), firstPage([], "third"), firstPage([], "second")],
+		"error",
+		[null, "second", "third"],
+	],
+] as const)("%s controls Delegated Access availability", async (_name, pages, expected, cursors) => {
+	const pending = [...pages];
+	const observed: (string | null)[] = [];
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+		const url = new URL(String(input));
+		expect(url.origin).toBe(origin);
+		expect(new Headers(init?.headers).get("Authorization")).toBe(`APIToken ${profile.apiToken}`);
+		expect(init?.redirect).toBe("error");
+		if (url.pathname === DELEGATED_ACCESS_STANDARD_PATH) return Response.json({ state: "AS_SUBSCRIBED" });
+		expect(url.pathname).toBe(MANAGED_TENANTS_PATH);
+		expect(url.searchParams.get("page_limit")).toBe("50");
+		observed.push(url.searchParams.get("page_start"));
+		return pending.shift()!;
+	}) as typeof globalThis.fetch);
+	try {
+		expect((await checkDelegatedAccess(origin, profile.apiToken)).kind).toBe(expected);
+		expect(observed).toEqual([...cursors]);
+	} finally {
+		fetch.mockRestore();
+	}
+});
+
+test.each([
+	[401, "rejected the saved API token"],
+	[403, "was denied"],
+	[404, "is unavailable"],
+	[429, "failed"],
+	[501, "is unavailable"],
+	[503, "failed"],
+] as const)("activation and discovery report HTTP %i", async (status, message) => {
+	for (const stage of [DELEGATED_ACCESS_STANDARD_PATH, MANAGED_TENANTS_PATH]) {
+		const fetch = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation((async input =>
+				new URL(String(input)).pathname === stage
+					? new Response(null, { status })
+					: Response.json({ state: "AS_SUBSCRIBED" })) as typeof globalThis.fetch);
+		try {
+			expect(await checkDelegatedAccess(origin, profile.apiToken)).toMatchObject({
+				kind: "error",
+				message: expect.stringContaining(message),
+			});
+			expect(fetch).toHaveBeenCalledTimes(stage === DELEGATED_ACCESS_STANDARD_PATH ? 1 : 2);
+		} finally {
+			fetch.mockRestore();
+		}
+	}
+});
+
+test.each([
+	["AS_PENDING", "pending"],
+	["AS_ERROR", "failed"],
+	["unexpected", "invalid or unrecognized"],
+] as const)("activation state %s reports %s without discovery", async (state, message) => {
+	const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ state }));
+	try {
+		expect(await checkDelegatedAccess(origin, profile.apiToken)).toMatchObject({
+			kind: "error",
+			message: expect.stringContaining(message),
+		});
+		expect(fetch).toHaveBeenCalledTimes(1);
+	} finally {
+		fetch.mockRestore();
+	}
+});
+
+test("malformed discovery and a timed-out request cannot enable delegation", async () => {
+	const fetch = vi
+		.spyOn(globalThis, "fetch")
+		.mockImplementation((async input =>
+			new URL(String(input)).pathname === DELEGATED_ACCESS_STANDARD_PATH
+				? Response.json({ state: "AS_SUBSCRIBED" })
+				: Response.json({ access_config: [alpha, { name: "missing-route" }] })) as typeof globalThis.fetch);
+	try {
+		expect(await checkDelegatedAccess(origin, profile.apiToken)).toMatchObject({
+			kind: "error",
+			message: expect.stringContaining("invalid tenant"),
+		});
+		const timeout = new AbortController();
+		fetch.mockImplementation(
+			Object.assign(
+				async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+					timeout.abort(new DOMException("Fixture deadline", "TimeoutError"));
+					init?.signal?.throwIfAborted();
+					throw new Error("Expected the request signal to abort");
+				},
+				{ preconnect: () => {} },
+			),
+		);
+		expect(await checkDelegatedAccess(origin, profile.apiToken, timeout.signal)).toMatchObject({
+			kind: "error",
+			message: expect.stringContaining("timed out"),
+		});
+	} finally {
+		fetch.mockRestore();
+	}
+});
+
+test("managed editor restoration verifies Standard, exact route identity, and namespaces without a saved flag", async () => {
+	const root = mkdtempSync(join(tmpdir(), "xcsh-context-selection-"));
+	const store = new ProfileStore(root, withBunProfileLock);
+	let route = "alpha";
+	let state = "AS_SUBSCRIBED";
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async input => {
+		const url = new URL(String(input));
+		if (url.pathname === DELEGATED_ACCESS_STANDARD_PATH) return Response.json({ state });
+		if (url.pathname === MANAGED_TENANTS_PATH)
+			return Response.json({ access_config: [{ ...alpha, link: { name: route } }] });
+		expect(url.pathname).toBe("/managed_tenant/alpha/api/web/namespaces");
+		return Response.json({ items: [{ name: "default", tenant: alpha.name }] });
+	}) as typeof globalThis.fetch);
+	try {
+		const saved = await store.createContext(profile);
+		const selection = {
+			profileId: saved.name,
+			origin,
+			tenant: { kind: "managed" as const, tenantId: alpha.name },
+			namespace: "default",
+		};
+		expect(
+			(await verifyProfileSelection(store, selection, { expectedRoute: route })).context.delegatedTenant,
+		).toEqual({ routeName: route, tenantId: alpha.name });
+		expect(fetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("search_keyword"))).toEqual([
+			null,
+			null,
+			alpha.name,
+			null,
+		]);
+		fetch.mockClear();
+		route = "moved";
+		await expect(verifyProfileSelection(store, selection, { expectedRoute: "alpha" })).rejects.toThrow(
+			"route changed",
+		);
+		expect(fetch).toHaveBeenCalledTimes(3);
+		fetch.mockClear();
+		state = "AS_NONE";
+		await expect(verifyProfileSelection(store, selection)).rejects.toThrow("Standard is inactive");
+		expect(fetch).toHaveBeenCalledTimes(1);
+	} finally {
+		fetch.mockRestore();
+		rmSync(root, { recursive: true, force: true });
+	}
 });

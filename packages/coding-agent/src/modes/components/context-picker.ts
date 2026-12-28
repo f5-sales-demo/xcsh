@@ -137,8 +137,8 @@ export class ContextPicker extends Container {
 		const body = profiles.map(row => selectorRow([row.summary], [inner - 2], profileFocused && row === profile));
 		const primary = profileFocused
 			? profile?.available
-				? profile.choice.context?.delegatedAccess && !profile.choice.scope
-					? "choose tenant"
+				? profile.choice.scope
+					? "use saved scope"
 					: "use profile"
 				: undefined
 			: "select";

@@ -13,7 +13,11 @@ import {
 import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { ContextService, contextSelector, type XCSHContext } from "../src/services/xcsh-context";
 import { formatContextLabel, truncateContextLabel } from "../src/services/xcsh-context-display";
-import { delegatedApiBase, MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
+import {
+	DELEGATED_ACCESS_STANDARD_PATH,
+	delegatedApiBase,
+	MANAGED_TENANTS_PATH,
+} from "../src/services/xcsh-delegated-access";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 import { xcshApiTranscriptView } from "../src/tools/xcsh-api-renderer";
 
@@ -47,10 +51,17 @@ afterEach(async () => {
 	await rm(temp, { recursive: true, force: true });
 });
 
-function useFetch(handle: (url: URL, init?: RequestInit) => Response | Promise<Response>): void {
+function useFetch(
+	handle: (url: URL, init?: RequestInit) => Response | Promise<Response>,
+	discovery: (url: URL, init?: RequestInit) => Response = () =>
+		Response.json({ access_config: [row(tenant.routeName, tenant.tenantId)] }),
+): void {
 	globalThis.fetch = (async (url: string, init?: RequestInit) => {
 		requests.push({ url, init });
-		return handle(new URL(url), init);
+		const endpoint = new URL(url);
+		if (endpoint.pathname === DELEGATED_ACCESS_STANDARD_PATH) return Response.json({ state: "AS_SUBSCRIBED" });
+		if (endpoint.pathname === MANAGED_TENANTS_PATH) return discovery(endpoint, init);
+		return handle(endpoint, init);
 	}) as typeof fetch;
 }
 
@@ -93,11 +104,7 @@ function openWizard(initial?: XCSHContext) {
 }
 
 test("wizard saves one credential record and leaves managed tenant and namespace selection to the session", async () => {
-	useFetch(url =>
-		url.pathname === MANAGED_TENANTS_PATH
-			? Response.json({ access_config: [row(tenant.routeName, tenant.tenantId)] })
-			: namespaceResponse(),
-	);
+	useFetch(() => namespaceResponse());
 	const wizard = openWizard();
 	await waitFor(() => wizard.complete.mock.calls.length === 1);
 	const [draft, activate] = wizard.complete.mock.calls[0]!;
@@ -121,10 +128,9 @@ test("wizard saves one credential record and leaves managed tenant and namespace
 test.each([200, 403, 404])(
 	"wizard creates a standalone connection when discovery returns %i without tenants",
 	async code => {
-		useFetch(url =>
-			url.pathname === MANAGED_TENANTS_PATH
-				? Response.json({ access_config: [] }, { status: code })
-				: namespaceResponse(),
+		useFetch(
+			() => namespaceResponse(),
+			() => Response.json({ access_config: [] }, { status: code }),
 		);
 		const wizard = openWizard();
 		await waitFor(() => wizard.complete.mock.calls.length === 1);
@@ -132,15 +138,14 @@ test.each([200, 403, 404])(
 	},
 );
 
-test("wizard leaves the connection unsaved after a discovery error", async () => {
-	useFetch(url =>
-		url.pathname === MANAGED_TENANTS_PATH
-			? Response.json({ message: "fixture failure" }, { status: 503 })
-			: namespaceResponse(),
+test("wizard can save verified operating credentials after a transient discovery failure", async () => {
+	useFetch(
+		() => namespaceResponse(),
+		() => new Response(null, { status: 503 }),
 	);
 	const wizard = openWizard();
-	await waitFor(() => wizard.screen().includes("Managed tenant discovery failed"));
-	expect(wizard.complete).not.toHaveBeenCalled();
+	await waitFor(() => wizard.complete.mock.calls.length === 1);
+	expect(wizard.complete.mock.calls[0]?.[0].delegatedAccess).toBeUndefined();
 });
 
 test("binds single, batch, retry, and already admitted work to the managed API prefix", async () => {
@@ -396,7 +401,12 @@ test("a changed saved managed identity requires reselection before inherited cre
 		expect(service.getStatus().isConfigured).toBe(false);
 		expect(service.getApiClient()).toBeNull();
 		expect(captureContextExecution(settings).environment.XCSH_API_TOKEN).toBeUndefined();
-		expect(requests.map(request => request.url)).toEqual([`${scoped}/api/web/namespaces`]);
+		const managedLookup = [
+			origin + DELEGATED_ACCESS_STANDARD_PATH,
+			`${origin}${MANAGED_TENANTS_PATH}?page_limit=50`,
+			`${origin}${MANAGED_TENANTS_PATH}?page_limit=50&search_keyword=example-previous-tenant-id`,
+		];
+		expect(requests.map(request => request.url)).toEqual(managedLookup);
 
 		await expect(
 			activateInteractiveStartupContext(service, temp, {
@@ -405,7 +415,7 @@ test("a changed saved managed identity requires reselection before inherited cre
 		).resolves.toBe(true);
 		expect(captureContextExecution(settings).environment.XCSH_API_TOKEN).toBe(token);
 		expect(requests.map(request => request.url)).toEqual([
-			`${scoped}/api/web/namespaces`,
+			...managedLookup,
 			`${origin}/api/web/namespaces`,
 			`${origin}/api/web/custom/namespaces/system/whoami`,
 		]);
@@ -442,13 +452,25 @@ test("keeps 108 API reads and all 72 directed switches bound to their selected r
 			base: delegatedApiBase(route.apiUrl, route.delegatedTenant),
 		});
 	}
-	useFetch((url, init) => {
-		const fixture = profiles.find(p => new Headers(init?.headers).get("Authorization") === `APIToken ${p.apiToken}`);
-		if (!fixture || !url.href.startsWith(`${fixture.base}/api/`)) return new Response(null, { status: 403 });
-		if (url.href === `${fixture.base}/api/web/namespaces`)
-			return Response.json({ items: [{ name: fixture.namespace, tenant: fixture.delegatedTenant?.tenantId }] });
-		return Response.json({ items: [{ name: "fixture-object", namespace: fixture.namespace }] });
-	});
+	useFetch(
+		(url, init) => {
+			const fixture = profiles.find(
+				p => new Headers(init?.headers).get("Authorization") === `APIToken ${p.apiToken}`,
+			);
+			if (!fixture) return new Response(null, { status: 403 });
+			if (!url.href.startsWith(`${fixture.base}/api/`)) return new Response(null, { status: 403 });
+			if (url.href === `${fixture.base}/api/web/namespaces`)
+				return Response.json({ items: [{ name: fixture.namespace, tenant: fixture.delegatedTenant?.tenantId }] });
+			return Response.json({ items: [{ name: "fixture-object", namespace: fixture.namespace }] });
+		},
+		(_url, init) => {
+			const fixture = profiles.find(
+				p => new Headers(init?.headers).get("Authorization") === `APIToken ${p.apiToken}`,
+			);
+			const managed = fixture?.delegatedTenant;
+			return Response.json({ access_config: managed ? [row(managed.routeName, managed.tenantId)] : [] });
+		},
+	);
 	const tool = new XcshApiTool({ cwd: temp, settings } as never, join(temp, "matrix-cache"));
 	let reads = 0;
 	let switches = 0;

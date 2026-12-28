@@ -55,11 +55,7 @@ export function contextProfileRows(
 			...(available
 				? [
 						activeProfile ? "Active profile" : earlier ? "Earlier session available" : "Saved profile",
-						route
-							? `Managed tenant · ${route.routeName}`
-							: context?.delegatedAccess && !scope
-								? "Choose an operating or managed tenant."
-								: "Operating tenant",
+						route ? `Managed tenant · ${route.routeName}` : "Operating endpoint",
 					]
 				: []),
 			...(route ? [`Tenant ID: ${route.tenantId}`] : []),
