@@ -8,7 +8,7 @@ export const OPENAPI_FILES_PATH = "/api/object_store/namespaces/{namespace}/stor
 export const WAAP_INVENTORY_ROUTES = {
 	appFirewall: "route-40ceb6850abc1ef99cce",
 	rateLimiterPolicy: "route-7ff4c7e9e72e61b87e44",
-	openApiFiles: "route-5f4ef209291f581a64d8",
+	files: "route-5f4ef209291f581a64d8",
 } as const;
 
 export function isWaapProfilePath(path: string | undefined) {

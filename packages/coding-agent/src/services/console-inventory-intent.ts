@@ -313,7 +313,7 @@ function waapInventoryRequest(subject: string, named?: string) {
 			? WAAP_INVENTORY_ROUTES.appFirewall
 			: kind.startsWith("rate limiter")
 				? WAAP_INVENTORY_ROUTES.rateLimiterPolicy
-				: WAAP_INVENTORY_ROUTES.openApiFiles,
+				: WAAP_INVENTORY_ROUTES.files,
 	);
 	if (!route) return;
 	const suffix = subject

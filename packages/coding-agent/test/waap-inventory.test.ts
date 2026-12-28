@@ -17,7 +17,7 @@ const signal = new AbortController().signal;
 const current = () => {};
 const firewall = consoleInventoryRoute(WAAP_INVENTORY_ROUTES.appFirewall)!;
 const policy = consoleInventoryRoute(WAAP_INVENTORY_ROUTES.rateLimiterPolicy)!;
-const files = consoleInventoryRoute(WAAP_INVENTORY_ROUTES.openApiFiles)!;
+const files = consoleInventoryRoute(WAAP_INVENTORY_ROUTES.files)!;
 const fixtureFile = "pet-store";
 const swaggerPath = (namespace: string) => `/api/object_store/namespaces/${namespace}/stored_objects/swagger`;
 const configPath = (namespace: string, collection: string) => `/api/config/namespaces/${namespace}/${collection}`;
