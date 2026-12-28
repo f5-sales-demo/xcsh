@@ -8,18 +8,6 @@ const captures = ["packages/coding-agent/test/evidence/extension-dialogs-v1"];
 const visualVerdicts = ["packages/coding-agent/test/evidence/extension-dialogs-v1/visual-review.md"];
 
 const evidence: Record<string, Omit<TuiLedgerEntry, "surface" | "status" | "fingerprint">> = {
-	"dialog:packages/coding-agent/src/autoresearch/dashboard.ts:custom:1": {
-		adapter: "ExtensionUIContext.custom overlay with extension-owned read-only dashboard rendering",
-		reviewPolicy: "No persistent action; Escape and q close, navigation remains local to the overlay",
-		states: ["results", "running indicator", "scroll bounds", "Escape close", "dispose"],
-		tests: ["packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts"],
-		persistence: ["Read-only dashboard; no persistent state is changed by opening or closing it"],
-		captures,
-		visualVerdicts,
-		notes: [
-			"Direct inspection found and repaired process-global terminal sizing; all required viewport variants now fit.",
-		],
-	},
 	"dialog:packages/coding-agent/src/extensibility/custom-commands/bundled/review/index.ts:editor:1": {
 		adapter: "ExtensionUIContext.editor through HookEditorComponent and selector-frame",
 		reviewPolicy: "Ephemeral instructions; Escape returns undefined and no review request is submitted",
@@ -102,10 +90,7 @@ const evidence: Record<string, Omit<TuiLedgerEntry, "surface" | "status" | "fing
 		reviewPolicy:
 			"Hook owns rendering and completion; guidance requires shared inputs/keybindings and truthful settlement",
 		states: ["factory creation", "focused interaction", "done settlement", "cleanup failure"],
-		tests: [
-			"packages/coding-agent/test/reviewed-action-dialog.test.ts",
-			"packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
-		],
+		tests: ["packages/coding-agent/test/reviewed-action-dialog.test.ts"],
 		persistence: ["Documentation-only example; persistence policy belongs to the extension operation"],
 		captures,
 		visualVerdicts,

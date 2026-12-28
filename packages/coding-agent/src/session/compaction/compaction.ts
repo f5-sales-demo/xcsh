@@ -34,7 +34,12 @@ import compactionShortSummaryPrompt from "../../prompts/compaction/compaction-sh
 import compactionSummaryPrompt from "../../prompts/compaction/compaction-summary.md" with { type: "text" };
 import compactionTurnPrefixPrompt from "../../prompts/compaction/compaction-turn-prefix.md" with { type: "text" };
 import compactionUpdateSummaryPrompt from "../../prompts/compaction/compaction-update-summary.md" with { type: "text" };
-import { convertToLlm, createBranchSummaryMessage, createCustomMessage } from "../../session/messages";
+import {
+	convertToLlm,
+	createBranchSummaryMessage,
+	createCustomMessage,
+	LEGACY_AUTORESEARCH_RESUME,
+} from "../../session/messages";
 import type { CompactionEntry, SessionEntry } from "../../session/session-manager";
 import { hasLegacyIamResults, IAM_HISTORY_PROJECTION, IAM_MODEL_ACK, IAM_TOOL } from "../xcsh-iam-intent";
 import { requestAnthropicCompaction } from "./anthropic";
@@ -1215,6 +1220,16 @@ export function prepareCompaction(
 			...pathEntries.slice(prevCompactionIndex + 1),
 		];
 	}
+	// Hidden resume instructions must not take up summary budget or act as turn boundaries.
+	pathEntries = pathEntries.filter(entry => {
+		if (entry.type === "custom_message") return entry.customType !== LEGACY_AUTORESEARCH_RESUME;
+		if (entry.type !== "message") return true;
+		const { message } = entry;
+		return (
+			(message.role !== "custom" && message.role !== "hookMessage") ||
+			message.customType !== LEGACY_AUTORESEARCH_RESUME
+		);
+	});
 	const boundaryStart = 0;
 	const boundaryEnd = pathEntries.length;
 	if (!boundaryEnd) return undefined;

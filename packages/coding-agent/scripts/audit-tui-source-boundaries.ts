@@ -74,7 +74,7 @@ function sourceDomain(source: string): Domain {
 	if (/debug|btw|media|footer|status-line|notification|loader|autocomplete|editor/.test(source)) return "reports";
 	if (/context|ssh/.test(source)) return "connections";
 	if (/resource|export-command|manifest|\/backup\/|\/backup-command\.ts$/.test(source)) return "resources";
-	if (/extensibility|autoresearch/.test(source)) return "extensions";
+	if (/extensibility/.test(source)) return "extensions";
 	if (/\/(?:acp|rpc)\//.test(source) || /\/sdk\.ts$|\/print-mode\.ts$/.test(source)) return "protocols";
 	if (/\/tools\//.test(source) || /\/task\//.test(source) || /\/(?:edit|exa|lsp|vim|web)\//.test(source))
 		return "tools";

@@ -323,7 +323,7 @@ describe("AgentSession concurrent prompt guard", () => {
 
 		await session.sendCustomMessage(
 			{
-				customType: "autoresearch-resume",
+				customType: "fixture-stop-reaction",
 				content: "Hidden stop reaction",
 				display: false,
 				attribution: "agent",

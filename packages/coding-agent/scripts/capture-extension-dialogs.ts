@@ -2,25 +2,20 @@ import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Component, TUI } from "@f5-sales-demo/pi-tui";
-import { createDashboardController } from "../src/autoresearch/dashboard";
-import { createSessionRuntime } from "../src/autoresearch/state";
-import { KeybindingsManager } from "../src/config/keybindings";
-import type { ExtensionContext, ExtensionUiComponent } from "../src/extensibility/extensions";
 import { HookEditorComponent } from "../src/modes/components/hook-editor";
 import { HookInputComponent } from "../src/modes/components/hook-input";
 import { HookSelectorComponent } from "../src/modes/components/hook-selector";
-import { getCurrentThemeName, setSymbolPreset, setTheme, theme } from "../src/modes/theme/theme";
+import { getCurrentThemeName, setSymbolPreset, setTheme } from "../src/modes/theme/theme";
 import { writeTerminalCapture } from "./terminal-capture";
 
 const root = resolve(import.meta.dir, "../../..");
-const output = resolve(process.argv[2] ?? join(root, "packages/coding-agent/test/evidence/extension-dialogs-v1"));
+const output = resolve(process.argv[2] ?? join(root, "packages/coding-agent/test/evidence/extension-dialogs-v2"));
 await mkdir(output, { recursive: true });
 const revision = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root });
 const diff = Bun.spawnSync(["git", "diff", "--binary", "HEAD"], { cwd: root });
 if (revision.exitCode || diff.exitCode) throw new Error("Cannot establish capture provenance");
 const hash = createHash("sha256").update(diff.stdout);
 for (const file of [
-	"packages/coding-agent/src/autoresearch/dashboard.ts",
 	"packages/coding-agent/src/modes/components/hook-editor.ts",
 	"packages/coding-agent/src/modes/components/hook-input.ts",
 	"packages/coding-agent/src/modes/components/hook-selector.ts",
@@ -117,43 +112,6 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 				},
 			];
 
-			const runtime = createSessionRuntime();
-			runtime.autoresearchMode = true;
-			runtime.state.name = "synthetic optimization";
-			runtime.state.results.push({
-				runNumber: 1,
-				commit: "abc1234",
-				metric: 10,
-				metrics: {},
-				status: "keep",
-				description: "baseline",
-				timestamp: 1,
-				segment: 0,
-				confidence: null,
-			});
-			let overlay: ExtensionUiComponent | undefined;
-			const ctx = {
-				hasUI: true,
-				ui: {
-					custom: async <T>(
-						factory: (
-							tuiArg: TUI,
-							themeArg: typeof theme,
-							keybindings: KeybindingsManager,
-							done: (result: T) => void,
-						) => ExtensionUiComponent,
-					): Promise<T> => {
-						return await new Promise<T>(resolve => {
-							overlay = factory(tui, theme, KeybindingsManager.inMemory(), resolve);
-							resolve(undefined as T);
-						});
-					},
-				},
-			} as unknown as ExtensionContext;
-			await createDashboardController().showOverlay(ctx, runtime);
-			if (!overlay) throw new Error("Autoresearch overlay was not created");
-			scenarios.push({ name: "autoresearch-overlay", component: overlay, purpose: "extension-owned dashboard" });
-
 			for (const scenario of scenarios) {
 				const lines = scenario.component.render(columns);
 				await writeTerminalCapture(
@@ -165,7 +123,7 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 						? { foreground: "#d8dee9", background: "#1f2430" }
 						: { foreground: "#2e3440", background: "#f7f7f5" },
 					{
-						fixture: "extension-dialogs-v1",
+						fixture: "extension-dialogs-v2",
 						theme: themeName,
 						symbols,
 						state: scenario.name,
@@ -179,7 +137,6 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 				);
 				captures++;
 			}
-			overlay.dispose?.();
 		}
 
 console.log(JSON.stringify({ captures, fingerprint, output }));

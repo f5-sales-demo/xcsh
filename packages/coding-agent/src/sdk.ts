@@ -28,7 +28,6 @@ import {
 	Snowflake,
 } from "@f5-sales-demo/pi-utils";
 import { AsyncJobManager, isBackgroundJobSupportEnabled } from "./async";
-import { createAutoresearchExtension } from "./autoresearch";
 import { getBundledRules } from "./bundled-rules";
 import { loadCapability } from "./capability";
 import { type Rule, ruleCapability } from "./capability/rule";
@@ -1437,7 +1436,6 @@ async function createAgentSessionInternal(
 		}
 
 		const inlineExtensions: ExtensionFactory[] = options.extensions ? [...options.extensions] : [];
-		inlineExtensions.push(createAutoresearchExtension);
 		if (customTools.length > 0) {
 			inlineExtensions.push(createCustomToolsExtension(customTools));
 		}

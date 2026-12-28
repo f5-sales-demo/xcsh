@@ -15,6 +15,7 @@ import {
 	createBranchSummaryMessage,
 	createCompactionSummaryMessage,
 	createCustomMessage,
+	LEGACY_AUTORESEARCH_RESUME,
 } from "../../session/messages";
 import type { ReadonlySessionManager, SessionEntry } from "../../session/session-manager";
 import { estimateTokens, summaryOutputBudget } from "./compaction";
@@ -146,12 +147,20 @@ export function collectEntriesForBranchSummary(
  */
 function getMessageFromEntry(entry: SessionEntry): AgentMessage | undefined {
 	switch (entry.type) {
-		case "message":
+		case "message": {
+			const { message } = entry;
 			// Skip tool results - context is in assistant's tool call
-			if (entry.message.role === "toolResult") return undefined;
-			return entry.message;
+			if (message.role === "toolResult") return undefined;
+			if (
+				(message.role === "custom" || message.role === "hookMessage") &&
+				message.customType === LEGACY_AUTORESEARCH_RESUME
+			)
+				return undefined;
+			return message;
+		}
 
 		case "custom_message":
+			if (entry.customType === LEGACY_AUTORESEARCH_RESUME) return undefined;
 			return createCustomMessage(
 				entry.customType,
 				entry.content,

@@ -468,6 +468,9 @@ function repairToolResultOrdering(messages: Message[]): Message[] {
 	return repaired ? result : messages;
 }
 
+// Older journals can contain this hidden instruction from the retired bundled extension.
+export const LEGACY_AUTORESEARCH_RESUME = "autoresearch-resume";
+
 export const BACKGROUND_OUTCOME_PREFIX = "async-result-";
 export const BACKGROUND_WATCH_OUTCOME_MARKER = "Background watch outcomes from xcsh.";
 
@@ -541,6 +544,7 @@ export function convertToLlm(input: AgentMessage[]): Message[] {
 				case "custom":
 				case "hookMessage": {
 					if (
+						m.customType === LEGACY_AUTORESEARCH_RESUME ||
 						m.customType === "async-user-input" ||
 						m.customType === AI_ASSISTANT_TRANSCRIPT_TYPE ||
 						m.customType === INVENTORY_TRANSCRIPT ||

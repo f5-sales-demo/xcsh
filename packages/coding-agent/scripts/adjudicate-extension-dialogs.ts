@@ -1,13 +1,13 @@
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-const directory = resolve(process.argv[2] ?? "packages/coding-agent/test/evidence/extension-dialogs-v1");
+const directory = resolve(process.argv[2] ?? "packages/coding-agent/test/evidence/extension-dialogs-v2");
 const inspectedFingerprint = process.argv[3];
 if (!inspectedFingerprint) throw new Error("Usage: adjudicate-extension-dialogs.ts <directory> <fingerprint>");
 const jsonFiles = (await readdir(directory)).filter(name =>
-	/^(?:confirmation|review-|native-input|autoresearch-overlay).*\.json$/.test(name),
+	/^(?:confirmation|review-|native-input).*\.json$/.test(name),
 );
-if (jsonFiles.length !== 112) throw new Error(`Expected 112 component receipts, found ${jsonFiles.length}`);
+if (jsonFiles.length !== 96) throw new Error(`Expected 96 component receipts, found ${jsonFiles.length}`);
 for (const name of jsonFiles) {
 	const path = join(directory, name);
 	const receipt = (await Bun.file(path).json()) as Record<string, unknown>;
