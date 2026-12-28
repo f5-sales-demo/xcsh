@@ -142,6 +142,22 @@ export interface BashToolInput {
 	yield_time_ms?: number;
 }
 
+export function bashHelpPresentation(routes: unknown) {
+	if (
+		!Array.isArray(routes) ||
+		!routes.length ||
+		!routes.every(
+			(route): route is string =>
+				typeof route === "string" && /^xcsh:\/\/cli\/(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/.test(route),
+		)
+	)
+		return undefined;
+	return {
+		title: "Built-in help",
+		summary: ["No shell command ran. Open these read-only help routes with read.", ...routes],
+	};
+}
+
 export interface BashToolDetails {
 	/** Read-only help guidance. No shell command was started. */
 	helpRoutes?: readonly string[];
@@ -1128,17 +1144,15 @@ export const bashToolRenderer = {
 		uiTheme: Theme,
 		args?: BashRenderArgs,
 	): Component {
-		const routes = result.details?.helpRoutes;
-		if (routes?.length) {
+		const help = bashHelpPresentation(result.details?.helpRoutes);
+		if (help) {
 			const block = new CachedOutputBlock();
 			return {
 				render: width =>
 					block.render(
 						{
-							header: uiTheme.fg("toolTitle", "Built-in help"),
-							sections: [
-								{ lines: ["No shell command ran. Open these read-only help routes with read.", ...routes] },
-							],
+							header: uiTheme.fg("toolTitle", help.title),
+							sections: [{ lines: help.summary }],
 							width,
 						},
 						uiTheme,

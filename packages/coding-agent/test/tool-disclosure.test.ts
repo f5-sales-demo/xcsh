@@ -105,3 +105,98 @@ test("keeps complete plugin sections and retained evidence when adapters throw",
 	expect(fallback).toContain("status: kept");
 	expect(fallback).not.toContain("secret-value");
 });
+
+test.each([60, 77])("keeps Blindfold mismatch guidance readable at %i columns", width => {
+	const card = new ToolExecutionComponent(
+		"xcsh_blindfold",
+		{ operation: "certificate", cert: "original-cert.pem", key: "rotated-key.pem" },
+		{},
+		undefined,
+		ui,
+		"/tmp",
+		"blindfold-mismatch",
+	);
+	expect(text(card, width)).toContain("Preparing certificate manifest");
+	card.updateResult({
+		content: [{ type: "text", text: "Certificate must match exactly one leaf" }],
+		details: {},
+		isError: true,
+	});
+	for (const expanded of [false, true]) {
+		card.setDisclosure(expanded, false, "Ctrl+O");
+		const rendered = text(card, width).replace(/\s+/g, " ");
+		expect(rendered).toContain("Blindfold operation stopped");
+		expect(rendered).toContain("Supply a private key that matches exactly one leaf certificate.");
+		expect(rendered).not.toContain("Arguments");
+		expect(rendered).not.toContain("Details");
+		expect(rendered).not.toContain("{}");
+		expect(card.render(width).every(line => visibleWidth(line) <= width)).toBe(true);
+	}
+	expect(card.renderFoldedDetails(width)).toEqual([]);
+});
+
+test("keeps Blindfold scope and warnings visible and discloses only public evidence", () => {
+	const card = new ToolExecutionComponent(
+		"xcsh_blindfold",
+		{ operation: "create", contextName: "fixture-internal-selector" },
+		{},
+		undefined,
+		ui,
+		"/tmp",
+		"blindfold-accepted",
+	);
+	card.updateResult({
+		content: [{ type: "text", text: "fixture-internal-result" }],
+		details: {
+			operation: "create",
+			status: "accepted",
+			target: { name: "example-tls", namespace: "example-namespace" },
+			fingerprint: "a".repeat(64),
+			createOutcome: { warnings: ["Confirm the TLS listener."] },
+		},
+	});
+	expect(text(card, 60)).toContain("Certificate accepted");
+	expect(text(card, 60)).toContain("TLS readiness unverified");
+	expect(text(card, 60)).toContain("Confirm the TLS listener.");
+	expect(text(card, 60)).toContain("Show details");
+	expect(text(card, 60)).not.toContain("SHA-256 fingerprint");
+	card.setDisclosure(true, false, "Ctrl+O");
+	expect(text(card, 60)).toContain("SHA-256 fingerprint");
+	expect(text(card, 60)).not.toContain("fixture-internal");
+	expect(card.renderFoldedDetails(60).join("\n")).toContain("SHA-256 fingerprint");
+	card.updateResult({
+		content: [{ type: "text", text: "fixture-internal-error" }],
+		details: {
+			operation: "create",
+			status: "error",
+			createOutcome: { message: "The certificate name is already in use." },
+		},
+	});
+	expect(text(card, 60)).toContain("Blindfold operation stopped");
+	expect(text(card, 60)).toContain("The certificate name is already in use.");
+	expect(text(card, 60)).not.toContain("fixture-internal");
+	expect(card.renderFoldedDetails(60)).toEqual([]);
+});
+
+test("keeps both built-in help routes visible in a transcript tool call", () => {
+	const routes = ["xcsh://cli/context/validate", "xcsh://cli/blindfold/certificate"];
+	const card = new ToolExecutionComponent(
+		"bash",
+		{ command: "xcsh context validate --help && xcsh blindfold certificate --help" },
+		{},
+		undefined,
+		ui,
+		"/tmp",
+		"bash-help",
+	);
+	card.updateResult({ content: [{ type: "text", text: "Read the built-in help." }], details: { helpRoutes: routes } });
+	for (const expanded of [false, true]) {
+		card.setDisclosure(expanded, false, "Ctrl+O");
+		const rendered = text(card, 60);
+		expect(rendered).toContain("Built-in help");
+		expect(rendered).toContain("No shell command ran");
+		for (const route of routes) expect(rendered).toContain(route);
+		expect(rendered).not.toContain("helpRoutes");
+	}
+	expect(card.renderFoldedDetails(60)).toEqual([]);
+});

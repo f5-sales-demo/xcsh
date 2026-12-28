@@ -34,7 +34,7 @@ import { hasNamedTlsConfigurationSummary } from "../../services/tls-audit-summar
 import type { SupportList, SupportTicketSelection } from "../../services/xcsh-support";
 import { supportListSummary } from "../../services/xcsh-support-presentation";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
-import { BASH_DEFAULT_PREVIEW_LINES } from "../../tools/bash";
+import { BASH_DEFAULT_PREVIEW_LINES, bashHelpPresentation } from "../../tools/bash";
 import { DOMAIN_CHALLENGE_TOOL } from "../../tools/domain-challenge-pending";
 import { stripInternalArgs } from "../../tools/json-tree";
 import { formatTruncationMetaNotice, type OutputMeta } from "../../tools/output-meta";
@@ -50,6 +50,7 @@ import {
 } from "../../tools/waf-signatures";
 import type { ConsoleCardLinks } from "../../tools/xcsh-api-console";
 import { xcshApiToolRenderer, xcshApiTranscriptView } from "../../tools/xcsh-api-renderer";
+import { blindfoldPresentation } from "../../tools/xcsh-blindfold-renderer";
 import { isIamToolReport } from "../../tools/xcsh-iam";
 import { kPrepareSupportList } from "../../tools/xcsh-support";
 import { xcshTenantQuotasRenderer } from "../../tools/xcsh-tenant-quotas";
@@ -796,6 +797,17 @@ export class ToolExecutionComponent extends Container {
 		return lines;
 	}
 
+	#curatedDisclosure(pending: boolean): ReturnType<typeof blindfoldPresentation> | undefined {
+		if (this.#incomplete) return undefined;
+		if (this.#toolName === "xcsh_blindfold") {
+			return blindfoldPresentation(this.#result ?? { content: [] }, pending, theme, this.#args);
+		}
+		if (this.#toolName === "bash" && !pending) {
+			const help = bashHelpPresentation(this.#result?.details?.helpRoutes);
+			if (help) return { ...help, failed: false, evidence: [] };
+		}
+	}
+
 	#renderDisclosure(width: number): string[] {
 		this.disclosureControl = undefined;
 		this.disclosureDetailsStart = undefined;
@@ -804,6 +816,19 @@ export class ToolExecutionComponent extends Container {
 		const detailIndent = this.#toolName === "xcsh_quotas" || width < 3 ? "" : "  ";
 		const innerWidth = width - detailIndent.length;
 		const pending = !this.#incomplete && (!this.#result || this.#isPartial);
+		const curated = this.#curatedDisclosure(pending);
+		if (curated) {
+			const lines = [
+				theme.fg(curated.failed ? "error" : pending ? "dim" : "toolTitle", truncateToWidth(curated.title, width)),
+				...curated.summary.flatMap(line => wrapTextWithAnsi(line, width)),
+			];
+			if (curated.evidence.length) {
+				this.#appendDisclosureControl(lines, width);
+				this.disclosureDetailsStart = lines.length;
+				if (this.#expanded) lines.push(...this.renderFoldedDetails(width));
+			}
+			return lines;
+		}
 		const result = this.#result;
 		if (this.#toolName === TENANT_OVERVIEW_TOOL && !pending && !this.#incomplete && result) {
 			return toolRenderers[TENANT_OVERVIEW_TOOL]
@@ -879,12 +904,7 @@ export class ToolExecutionComponent extends Container {
 					: [truncateToWidth(summary, width)];
 		const namedLink = this.#consoleLinks?.named;
 		if (namedLink && !this.#incomplete) lines.push(...this.#renderConsoleLink(namedLink, width, false));
-		const arrow = this.#expanded ? theme.nav.collapse : theme.nav.expand;
-		const hint = this.#disclosureShortcut ? ` (${this.#disclosureShortcut})` : "";
-		const arrowWidth = visibleWidth(arrow);
-		const control = width === arrowWidth ? arrow : `${arrow} ${this.#expanded ? "Hide" : "Show"} details${hint}`;
-		if (arrowWidth <= width) this.disclosureControl = { row: lines.length, start: 0, end: arrowWidth };
-		lines.push(truncateToWidth(theme.fg(this.#disclosureSelected ? "accent" : "dim", control), width));
+		this.#appendDisclosureControl(lines, width);
 		for (const warning of view?.warnings ?? []) lines.push(...wrapTextWithAnsi(theme.fg("warning", warning), width));
 		this.disclosureDetailsStart = lines.length;
 		const id = (result?.details?.meta as OutputMeta | undefined)?.truncation?.artifactId;
@@ -907,6 +927,15 @@ export class ToolExecutionComponent extends Container {
 			for (const image of this.#imageComponents) lines.push(...image.render(width));
 		}
 		return lines;
+	}
+
+	#appendDisclosureControl(lines: string[], width: number): void {
+		const arrow = this.#expanded ? theme.nav.collapse : theme.nav.expand;
+		const hint = this.#disclosureShortcut ? ` (${this.#disclosureShortcut})` : "";
+		const arrowWidth = visibleWidth(arrow);
+		const control = width === arrowWidth ? arrow : `${arrow} ${this.#expanded ? "Hide" : "Show"} details${hint}`;
+		if (arrowWidth <= width) this.disclosureControl = { row: lines.length, start: 0, end: arrowWidth };
+		lines.push(truncateToWidth(theme.fg(this.#disclosureSelected ? "accent" : "dim", control), width));
 	}
 
 	#disclosureSummary(): string {
@@ -968,6 +997,8 @@ ${link.url}`,
 	}
 
 	#disclosureDetails(width: number, api?: ReturnType<typeof xcshApiTranscriptView>): string[] {
+		const curated = this.#curatedDisclosure(!this.#result || this.#isPartial);
+		if (curated) return curated.evidence.flatMap(line => wrapTextWithAnsi(line, width));
 		const lines: string[] = [];
 		const append = (text: string) => {
 			for (const line of wrapTextWithAnsi(theme.fg("toolOutput", replaceTabs(text)), width)) lines.push(line);

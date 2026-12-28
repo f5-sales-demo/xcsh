@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ed31002ea6445684615ae2a1a4093c95932c1e30",
-  "fingerprint": "3dec7dea6aa926b161e36057ba65c97934acc551ff1305f27b1415ee222d15a5",
+  "revision": "7d99934d1767e7fc5651c302a44c444743779f1f",
+  "fingerprint": "d0c72b9848a49a8e34a424d5b9fac516204941e3d60d2d588397490a300c7d92",
   "counts": {
     "total": 304,
     "components": 135,
@@ -9205,7 +9205,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "a4af3361673105d4007c665de4f205c55a650a691805be05908033a8cc60d627",
+      "sha256": "d41cff04779d0b211a6da36c7906804633e3104f55cc2ed99c4032942c841a6e",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -14296,13 +14296,14 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "1a12a08670d8793146431fbb93784146a38a1f749a54e25807d321a2b21045af",
+      "sha256": "54c7eeffd1e20502f0ca817347971e6ee73208186fa8b66f22c10d952439d52c",
       "exports": [
         "BASH_DEFAULT_PREVIEW_LINES",
         "BashTool",
         "BashToolDetails",
         "BashToolInput",
         "BashToolOptions",
+        "bashHelpPresentation",
         "bashToolRenderer",
         "readBoundaryFor"
       ],
@@ -14421,6 +14422,7 @@
         "packages/coding-agent/test/tls-audit-inventory-intent.test.ts",
         "packages/coding-agent/test/tls-audit-review.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
+        "packages/coding-agent/test/tool-disclosure.test.ts",
         "packages/coding-agent/test/tools.test.ts",
         "packages/coding-agent/test/tools/bash-normalize.test.ts",
         "packages/coding-agent/test/tools/bash-renderer.test.ts",
