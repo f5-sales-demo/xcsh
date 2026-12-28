@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b505ea1c41db044bfbc89235ead0d1d9c66b7549",
+  "revision": "a63595379fc703cc49286118f34780cce30aceee",
   "fingerprint": "ccc9b3e9cb58473e6c0af676ccf52be7fe7cc5a973e19664ec2f65ab89ce3315",
   "counts": {
     "total": 304,
@@ -503,6 +503,7 @@
         "packages/coding-agent/test/cli/herdr-native-flags.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
+        "packages/coding-agent/test/cloudstatus-routing.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",

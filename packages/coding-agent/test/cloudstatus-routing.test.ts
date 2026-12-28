@@ -69,3 +69,23 @@ test("maps explicit Regional Edge queries and respects visual exclusions", () =>
 	expect(regionalEdgeMapIntent("Where are the Regional Edges in Canada?")).toBeUndefined();
 	expect(regionalEdgeMapIntent("Show a map of Azure Regional Edges.")).toBeUndefined();
 });
+
+test.each([
+	"can you show me the world map of the regional edges",
+	"Show me a worldwide map of the F5 Regional Edges.",
+	"Can you show me the global map of all the Regional Edges?",
+	"Show me a map of all the Regional Edges.",
+])("leaves a world Regional Edge map unfiltered for %s", prompt => {
+	expect(regionalEdgeMapIntent(prompt)).toEqual({ operation: "regional_edges" });
+});
+
+test("retains explicit geography in a world map request", () => {
+	expect(regionalEdgeMapIntent("Can you show me the world map of the regional edges in Canada?")).toEqual({
+		operation: "regional_edges",
+		query: "Canada",
+	});
+	expect(regionalEdgeMapIntent("Can you show me the world map of the Paris Regional Edges?")).toEqual({
+		operation: "regional_edges",
+		query: "Paris",
+	});
+});
