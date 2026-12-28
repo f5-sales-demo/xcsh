@@ -34,7 +34,23 @@ from .scenarios import RunOptions
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMPACT_COLUMNS = 100
+# The private Herdr configuration includes the default sidebar and tab bar.
+HERDR_SIDEBAR_COLUMNS = 26
+HERDR_TAB_ROWS = 1
 COMPOUND_SECTIONS = 3
+
+
+def shows_rate_with_unit(view: str) -> bool:
+    """Read the rate and unit from one cell even when the table wraps."""
+    if "60 per minute" in Pane.visible_text(view):
+        return True
+    lines = view.splitlines()
+    for index, header in enumerate(lines):
+        if all(label in header for label in ("API Endpoint", "Rate Limit", "Burst")):
+            start, end = header.index("Rate Limit"), header.index("Burst")
+            cell = " ".join(line[start:end].strip() for line in lines[index + 2 :])
+            return "60 per minute" in cell
+    return False
 
 
 class Fixture(quota.QuotaFixture):
@@ -287,7 +303,7 @@ class Audit:
         pane.text(key)
         pane.see(f"{label} exact search", "Rows 1-1 of 1")
         if label == "API Limits":
-            pane.see("combined rate and unit", "60 per minute")
+            pane.wait("combined rate and unit", shows_rate_with_unit)
             pane.keys("pagedown")
             pane.see("last page boundary", "Selected 1")
         pane.keys("enter")
@@ -681,7 +697,7 @@ class Audit:
         )
 
 
-def in_pane(root: pathlib.Path) -> None:
+def in_pane(root: pathlib.Path, expected_viewport: str | None = None) -> None:
     """Start one xcsh pane from an actual managed Herdr pane."""
     pane, tab = source_pane("Quota source audit")
     tls = root / "tls"
@@ -714,6 +730,13 @@ def in_pane(root: pathlib.Path) -> None:
         write_json(configuration, config)
         args[args.index("--tools") + 1] = "xcsh_quotas"
         start_source(pane, project, env, args)
+        layout = json.loads(herdr("pane", "layout", "--pane", pane.pane))["result"][
+            "layout"
+        ]
+        rect = next(p["rect"] for p in layout["panes"] if p["pane_id"] == pane.pane)
+        viewport = f"{rect['width']}x{rect['height']}"
+        if expected_viewport and viewport != expected_viewport:
+            fail(f"Herdr viewport {viewport}, expected {expected_viewport}")
         audit = Audit(pane, fixture, profile, project)
         audit.begin()
         activate_fixture(pane, quota.CONTEXT_A, fixture.events.requests)
@@ -738,6 +761,7 @@ def in_pane(root: pathlib.Path) -> None:
                 "findings": audit.findings,
                 "frames": pane.frames,
                 "layouts": audit.layouts,
+                "viewport": viewport,
             },
         )
     finally:
@@ -749,11 +773,12 @@ def main() -> int:
     """Run one or more terminal sizes and emit synthetic acceptance evidence."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inside", type=pathlib.Path, help=argparse.SUPPRESS)
+    parser.add_argument("--expected-viewport", help=argparse.SUPPRESS)
     parser.add_argument("--size", action="append", default=[])
     parser.add_argument("--output", type=pathlib.Path)
     args = parser.parse_args()
     if args.inside:
-        in_pane(args.inside)
+        in_pane(args.inside, args.expected_viewport)
         return 0
     git = shutil.which("git")
     if git is None:
@@ -774,11 +799,12 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="xcsh-quota-herdr-") as temporary:
             report = run_session(
                 pathlib.Path(temporary),
-                columns,
-                rows,
+                columns + HERDR_SIDEBAR_COLUMNS,
+                rows + HERDR_TAB_ROWS,
                 theme,
                 symbols,
                 "scripts.installed_agent_acceptance.quota_herdr",
+                ("--expected-viewport", size),
             )
         reports.append(
             {
@@ -794,6 +820,7 @@ def main() -> int:
             json.dumps(
                 {
                     "size": size,
+                    "viewport": report.get("viewport"),
                     "checks": len(report.get("checks", [])),
                     "frames": len(report.get("frames", {})),
                     "layouts": report.get("layouts"),

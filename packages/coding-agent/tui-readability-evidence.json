@@ -582,14 +582,14 @@
       "88ae667b"
     ],
     "packages/coding-agent/src/modes/components/tenant-quota-table.ts": [
-      "1f8fe28d",
-      "3e57830a",
-      "e8ef78f9",
-      "92aa8452",
-      "f812f7fa",
-      "fc1b35d9",
-      "86a8d092",
-      "ac866338"
+      "c907688f",
+      "366aee78",
+      "5406c8f2",
+      "0559d815",
+      "5ba3544d",
+      "1177ee72",
+      "bcd65de2",
+      "c4fd3c74"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
       "7a94a214",
@@ -2531,43 +2531,43 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-table.ts",
-      "line": 103,
+      "line": 104,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-table.ts",
-      "line": 284,
+      "line": 290,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-table.ts",
-      "line": 288,
+      "line": 294,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-table.ts",
-      "line": 303,
+      "line": 309,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-table.ts",
-      "line": 306,
-      "sink": "selectorFrame",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/tenant-quota-table.ts",
-      "line": 341,
+      "line": 312,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-table.ts",
       "line": 347,
+      "sink": "selectorFrame",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/tenant-quota-table.ts",
+      "line": 353,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },

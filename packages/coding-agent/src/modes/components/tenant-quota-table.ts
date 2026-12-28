@@ -97,13 +97,17 @@ function layout(columns: string[], rows: QuotaRow[], width: number) {
 	const minimum = columns.reduce((sum, label) => sum + visibleWidth(label) + 4, 12);
 	const aligned = width >= minimum;
 	const ellipsis = theme.getSymbolPreset() === "ascii" ? Ellipsis.Ascii : Ellipsis.Unicode;
-	const cells = rows.map(row => {
-		const cells = quotaCells(row);
-		// Keep the preview short enough for other rows. Inspection retains the full description.
-		cells[cells.length - 1] = truncateToWidth(cells.at(-1)!, aligned ? 100 : Math.max(15, width - 13), ellipsis);
-		return cells;
+	const cells = rows.map(row => quotaCells(row));
+	// Keep the preview short enough for other rows. Inspection retains the full description.
+	const preview = (row: string[], limit: number) => [
+		...row.slice(0, -1),
+		truncateToWidth(row.at(-1)!, limit, ellipsis),
+	];
+	const reflow = () => ({
+		header: [],
+		records: cells.map(row => narrowRow(columns, preview(row, Math.max(15, width - 13)), width)),
 	});
-	if (!aligned) return { header: [], records: cells.map(row => narrowRow(columns, row, width)) };
+	if (!aligned) return reflow();
 
 	const painted: PaintedTableRows = new Map();
 	const records = rows.map((): string[] => []);
@@ -115,7 +119,7 @@ function layout(columns: string[], rows: QuotaRow[], width: number) {
 	}));
 	const lines = renderTable(
 		columns,
-		cells,
+		cells.map(row => preview(row, 100)),
 		width,
 		{
 			compact: true,
@@ -127,6 +131,8 @@ function layout(columns: string[], rows: QuotaRow[], width: number) {
 		sizing,
 		painted,
 	);
+	// The shared renderer can reflow when long values compete for space.
+	if (painted.get(0)?.[0]?.row !== 0) return reflow();
 	for (const [index, line] of lines.entries()) {
 		const row = painted.get(index)?.[0]?.row;
 		if (row) records[row - 1].push(line);
