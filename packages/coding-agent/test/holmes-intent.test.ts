@@ -49,7 +49,7 @@ const execution = {
 const familyIds = {
 	"litellm/anthropic": { utility: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", frontier: "claude-opus-5-5" },
 	"litellm/openai": { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6.2-sol" },
-	"openai-codex/openai": { utility: "gpt-6-luna", balanced: "gpt-6.2-sol", frontier: "gpt-6.2-sol" },
+	"openai-codex/openai": { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6.2-sol" },
 	[ABLITERATION_FAMILY_ID]: {
 		utility: "abliterated-model-large-flash",
 		balanced: "abliterated-model-large-flash-v2",
@@ -62,6 +62,7 @@ function enableFamily(
 	registry: ModelRegistry,
 	family: FixtureFamilyId,
 	configure?: (model: Model, tier: string) => void,
+	omitFrontier = false,
 ) {
 	const ids = familyIds[family];
 	const provider =
@@ -97,6 +98,7 @@ function enableFamily(
 		]),
 	) as Record<keyof typeof ids, Model>;
 	for (const [tier, model] of Object.entries(tiers)) configure?.(model, tier);
+	const advertised = omitFrontier ? [tiers.utility, tiers.balanced] : Object.values(tiers);
 	const regular = registry.getAvailable().filter(model => model.provider !== provider);
 	vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue(
 		provider === "anthropic" ? { provider, baseUrl } : undefined,
@@ -114,7 +116,7 @@ function enableFamily(
 			: access(id),
 	);
 	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
-	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...Object.values(tiers)]);
+	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...advertised]);
 	vi.spyOn(registry, "getApiKey").mockResolvedValue("synthetic-key");
 	vi.spyOn(registry, "getAbliterationCatalogBinding").mockResolvedValue("synthetic-binding");
 	vi.spyOn(registry, "getProviderDiscoveryState").mockReturnValue({
@@ -122,7 +124,7 @@ function enableFamily(
 		status: "ok",
 		stale: false,
 		optional: false,
-		models: Object.values(ids),
+		models: advertised.map(model => model.id),
 	});
 	return tiers;
 }
@@ -1572,17 +1574,23 @@ const contextUsageFixture = async (
 	api: "openai-responses" | "openai-completions" | "anthropic-messages" | "openai-codex-responses",
 	maintenance = true,
 	toolNames: string[] = [],
+	omitFrontier = false,
 ) => {
 	const cwd = await mkdtemp(join(tmpdir(), "xcsh-family-context-"));
 	const auth = await AuthStorage.create(":memory:");
 	auth.setRuntimeApiKey("litellm", "synthetic-key");
 	try {
 		const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
-		const tiers = enableFamily(registry, family, (model, tier) => {
-			model.contextWindow = tier === "utility" ? 8_000 : 48_000;
-			model.maxTokens = 512;
-			model.api = api;
-		});
+		const tiers = enableFamily(
+			registry,
+			family,
+			(model, tier) => {
+				model.contextWindow = tier === "utility" ? 8_000 : 48_000;
+				model.maxTokens = 512;
+				model.api = api;
+			},
+			omitFrontier,
+		);
 		const manager = SessionManager.inMemory(cwd);
 		manager.appendMessage({
 			role: "user",
@@ -1946,7 +1954,7 @@ test.each([
 );
 
 test("context usage deduplicates shared answer assignments and follows Plan Mode", async () => {
-	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false);
+	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false, [], true);
 	try {
 		const { session, tiers } = fixture;
 		const usage = session.getContextUsage();
