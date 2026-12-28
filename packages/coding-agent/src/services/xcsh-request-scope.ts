@@ -21,6 +21,7 @@ export function xcshPathIsTenantWide(path: string): boolean {
 		/^\/api\/data\/namespaces\/system\/(?:all_ns_alerts|app_security\/all_ns_(?:events|search))(?:\/|$)/.test(
 			pathname,
 		) ||
+		/^\/api\/data\/namespaces\/system\/audit_logs(?:\/(?:scroll|aggregation))?$/.test(pathname) ||
 		/^\/api\/data\/namespaces\/system\/alerts\/history(?:\/aggregation)?$/.test(pathname)
 	);
 }

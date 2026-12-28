@@ -2,7 +2,7 @@ import type { AgentToolResult } from "@f5-sales-demo/pi-agent-core";
 import type { XcshApiToolDetails } from "../tools/xcsh-api";
 import { apiFields, displayApiText, parseApiJson } from "../tools/xcsh-api-presentation";
 import { auditMatching, auditRowIdentity } from "./xcsh-audit-cursors";
-import { type AuditWindow, boundAuditWindow } from "./xcsh-audit-window";
+import { type AuditWindow, boundAuditWindow, isUtcAuditTime } from "./xcsh-audit-window";
 
 type AuditInput = AuditWindow & { namespace: string; kind: string; name: string };
 type ApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
@@ -42,13 +42,22 @@ const WRITE_OPERATION = /^(?:create|replace|update|patch|delete)$/i;
 const SENSITIVE_FIELD =
 	/headers?|pass(?:word|phrase)|token|credential|secret|cookie|authorization|(?:private|api)[_-]?key|certificate/i;
 
-function auditString(record: Record<string, unknown>, field: string): string | undefined {
+export function auditString(record: Record<string, unknown>, field: string): string | undefined {
 	const value = record[field] ?? Object.entries(record).find(([key]) => key.endsWith(`.${field}`))?.[1];
 	return typeof value === "string" ? value : typeof value === "number" ? String(value) : undefined;
 }
 
-function auditKind(value: string): string {
+export function auditKind(value: string): string {
 	return value.match(/(?:^|\.)([a-z][a-z0-9_]*)\.Object$/)?.[1] ?? value.replace(/^ves_io_/, "");
+}
+
+export function recordedAuditOperation(record: Record<string, unknown>): string | undefined {
+	// Audit reads can use POST. Prefer RPC evidence, with an operation fallback for older rows.
+	return auditString(record, "rpc")?.split(".").at(-1) || auditString(record, "oper_name");
+}
+
+export function isAuditWrite(operation: string): boolean {
+	return WRITE_OPERATION.test(operation);
 }
 
 function auditChange(record: Record<string, unknown>, input: AuditInput): Change | undefined {
@@ -61,10 +70,8 @@ function auditChange(record: Record<string, unknown>, input: AuditInput): Change
 		auditKind(recordedKind) !== auditKind(input.kind)
 	)
 		return;
-	const rpc = field("rpc")?.split(".").at(-1);
-	const operation = rpc || field("oper_name");
-	// A read can use POST. Prefer RPC evidence and use the recorded operation on older rows.
-	if (!operation || !WRITE_OPERATION.test(operation)) return;
+	const operation = recordedAuditOperation(record);
+	if (!operation || !isAuditWrite(operation)) return;
 
 	const diff = field("oper_diff");
 	const fields: FieldChange[] = [];
@@ -130,11 +137,7 @@ export async function readXcshAuditHistory(
 	) {
 		return { error: "Provide the exact object kind, name, and concrete namespace." };
 	}
-	const utc = (value: string) =>
-		/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value) &&
-		Number.isFinite(Date.parse(value)) &&
-		new Date(value).toISOString().replace(".000Z", "Z") === value;
-	if (!utc(startTime) || !utc(endTime) || startTime >= endTime) {
+	if (!isUtcAuditTime(startTime) || !isUtcAuditTime(endTime) || startTime >= endTime) {
 		return { error: "Use increasing UTC timestamps (YYYY-MM-DDTHH:mm:ssZ)." };
 	}
 

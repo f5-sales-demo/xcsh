@@ -49,3 +49,54 @@ export function boundAuditWindow(
 		requestedWindow: window,
 	};
 }
+
+export type AuditActivityQuery = AuditWindow & { tenantWide?: true };
+
+export function isUtcAuditTime(value: string): boolean {
+	return (
+		/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value) &&
+		Number.isFinite(Date.parse(value)) &&
+		utc(Date.parse(value)) === value
+	);
+}
+
+const tenantWideScope =
+	/\s+(?:(?:across|in|for) all namespaces|(?:in|for) (?:the )?system(?: namespace)?|(?:for )?(?:tenant[- ]wide(?: activity)?|system activity))$/i;
+
+const tenantWideAudit = /\b(?:tenant[- ]wide|system) (?=(?:xc )?audit logs?\b)/i;
+
+export function requestsTenantAudit(question: string): boolean {
+	return question
+		.split(/[?!;\n]/)
+		.some(clause => tenantWideScope.test(clause.trim().replace(/\.$/, "")) || tenantWideAudit.test(clause));
+}
+
+export function prepareAuditActivity(
+	question: string,
+	timestamp: number,
+): { query: AuditActivityQuery; remainder?: string } | { error: string } | undefined {
+	const [first, ...rest] = question.trim().split(/(?:[?!.]\s+|;\s*|\n+|,?\s+and then\s+)(?=\S)/i);
+	const text = first!.trim().replace(/[?!.]+$/, "");
+	const tenantWide = tenantWideScope.test(text) || tenantWideAudit.test(text);
+	const scoped = text.replace(tenantWideScope, "").replace(tenantWideAudit, "");
+	const auditLog =
+		/^(?:please |can you )?(?:check|read|review) (?:the )?(?:xc )?audit logs? (.+) and summarize (?:which users (?:are changing things|changed (?:the )?configuration)|who changed what)$/i;
+	const changed = /^(?:please )?(?:summarize )?who changed (?:what|(?:the )?(?:xc )?configuration) (.+)$/i;
+	const time = (auditLog.exec(scoped) ?? changed.exec(scoped))?.[1];
+	if (!time) return;
+	const absolute = /^from (\S+) to (\S+)$/i.exec(time);
+	let window: AuditWindow;
+	if (/^(?:from|in|over|during) (?:the )?(?:past|last) (?:3|three) days$/i.test(time)) {
+		const end = Math.floor(timestamp / 1000) * 1000;
+		const start = end - 72 * HOUR_MS;
+		if (!Number.isFinite(new Date(start).getTime()) || !Number.isFinite(new Date(end).getTime()))
+			return { error: "The admission clock for this turn is unavailable. Provide the audit start and end in UTC." };
+		window = { startTime: utc(start), endTime: utc(end) };
+	} else if (absolute && isUtcAuditTime(absolute[1]!) && isUtcAuditTime(absolute[2]!)) {
+		window = { startTime: absolute[1]!, endTime: absolute[2]! };
+	} else return;
+	return {
+		query: { ...window, ...(tenantWide && { tenantWide: true }) },
+		...(rest.length && { remainder: rest.join("\n") }),
+	};
+}

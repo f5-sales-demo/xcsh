@@ -24,6 +24,7 @@ import { INVENTORY_TRANSCRIPT } from "../services/http-load-balancer-inventory";
 import { formatTenantQuotaSummary, quotaReportFromToolResult } from "../services/tenant-quota-report";
 import type { OutputMeta } from "../tools/output-meta";
 import { formatOutputNotice } from "../tools/output-meta";
+import type { XcshApiToolDetails } from "../tools/xcsh-api";
 import { IAM_MODEL_ACK, IAM_TOOL, isLegacyIamResult } from "./xcsh-iam-intent";
 
 const COMPACTION_SUMMARY_TEMPLATE = compactionSummaryContextPrompt;
@@ -640,6 +641,10 @@ export function convertToLlm(input: AgentMessage[]): Message[] {
 					return m;
 				}
 				case "toolResult": {
+					if (m.toolName === "xcsh_api" && (m.details as XcshApiToolDetails | undefined)?.auditActivity) {
+						const { details: _, ...providerResult } = m;
+						return providerResult;
+					}
 					const quota = m.prunedAt === undefined ? quotaReportFromToolResult(m) : undefined;
 					return {
 						...m,
