@@ -560,14 +560,6 @@ export class Settings {
 			entries.every(([role, model]) => LEGACY_GENERATED_LITELLM_MODEL_ROLES[role] === model)
 		) {
 			raw.modelRoles = { ...DEFAULT_MODEL_ROLES };
-			return;
-		}
-		const values = roles as Record<string, unknown>;
-		for (const role of ["default", "slow", "plan"]) {
-			const model = values[role];
-			if (typeof model === "string" && /^litellm\/gpt-6\.1-sol(?::[^:]+)?$/.test(model)) {
-				values[role] = model.replace("gpt-6.1-sol", "latest-sol");
-			}
 		}
 	}
 

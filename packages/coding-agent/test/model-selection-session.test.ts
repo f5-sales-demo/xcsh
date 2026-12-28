@@ -180,7 +180,7 @@ test("context selection persists only for its provider and applies even when it 
 	expect(prepared?.hasChanges).toBe(true);
 	await applyModelSelection(session, prepared!.target);
 	expect(settings.get("providers.openaiContextTier")).toBe("codex-max");
-	expect(settings.get("providers.litellmContextTier")).toBe("standard");
+	expect(settings.get("providers.litellmContextTier")).toBe("provider-max");
 	expect(session.modelRegistry.find("openai-codex", "gpt-6-sol")?.contextWindow).toBe(872_000);
 });
 

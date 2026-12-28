@@ -238,11 +238,12 @@ F5 Distributed Cloud workflows.
 <details class="landing-disclosure">
 <summary>ChatGPT subscription context settings</summary>
 
-GPT-6 Luna, Sol, and Sol 6.1 use a 272K-token context window by default for ChatGPT subscription
-sessions. Open `/settings` and select **Providers** to choose Standard, Codex maximum, or Provider
-maximum context. Codex maximum is 872K, and each route remains clamped to its advertised input
-ceiling. Internal LiteLLM GPT routes use the same 272K default independently. Direct API pricing
-above 272K input applies to the whole request. Subscription usage is reported separately.
+ChatGPT Plus/Pro uses Standard context by default. GPT-6 Luna and GPT-6 Sol have a 272K Standard
+window. GPT-6.1 Terra, GPT-6.1 Sol, and GPT-6.2 Sol have a 500K Standard window. Codex maximum
+is 872K, subject to the route's input limit. OpenAI via LiteLLM defaults to the verified gateway
+maximum. Open `/settings` and select **Providers** to change Standard, Codex maximum, or Provider
+maximum independently for each connection. Direct API pricing above 272K input applies to the
+whole request. Subscription usage is reported separately.
 
 </details>
 

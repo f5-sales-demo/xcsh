@@ -161,15 +161,15 @@ const DEFAULT_CYCLE_ORDER: string[] = ["smol", "default", "slow"];
 /**
  * Binary-baked default model role. Ships in the binary so a fresh install needs
  * NO `~/.xcsh/agent/config.yml` — `/model` only supplies the (PII) proxy URL + key.
- * The newest available Sol is the default on LiteLLM. Keep the role effort explicit
+ * The newest eligible Terra is the default on LiteLLM. Keep the role effort explicit
  * so returning from a lower-effort role restores the configured effort.
  */
-export const DEFAULT_MODEL_ROLE = "litellm/latest-sol:medium";
+export const DEFAULT_MODEL_ROLE = "litellm/latest-terra:medium";
 /** Fast role for lightweight work (commit messages, titles, memory summaries). */
-const SMOL_MODEL_ROLE = "litellm/gpt-6-luna:low";
+const SMOL_MODEL_ROLE = "litellm/latest-luna:low";
 /**
- * Baked role map for the current internal LiteLLM catalog. Sol handles slow and
- * planning and default work, while Luna covers lightweight work.
+ * Luna covers lightweight work, Terra handles ordinary work, and Sol
+ * handles slow work and planning.
  */
 export const DEFAULT_MODEL_ROLES: Record<string, string> = {
 	default: DEFAULT_MODEL_ROLE,
@@ -1982,11 +1982,12 @@ export const SETTINGS_SCHEMA = {
 	"providers.litellmContextTier": {
 		type: "enum",
 		values: ["standard", "codex-max", "provider-max"] as const,
-		default: "standard",
+		default: "provider-max",
 		ui: {
 			tab: "providers",
 			label: "LiteLLM Context Tier",
-			description: "Choose the standard, Codex maximum, or live provider-advertised context window",
+			description:
+				"OpenAI via LiteLLM uses the verified provider maximum by default. Standard and Codex maximum are also available.",
 			submenu: true,
 		},
 	},

@@ -19,17 +19,23 @@ export function isGatewayChatModel(id: string, family: "gpt" | "claude"): boolea
 	return !!gpt && compareVersions(gpt[1], "5.5") >= 0;
 }
 
-const AUTO_MODEL = /^(litellm|openai|openai-codex|anthropic)\/latest-(sol|haiku|sonnet|opus)$/i;
+const AUTO_MODEL = /^(litellm|openai|openai-codex|anthropic)\/latest-(luna|terra|sol|haiku|sonnet|opus)$/i;
+const GPT_SERIES = new Set(["luna", "terra", "sol"]);
 
 export function parseAutomaticModelSelector(selector: string): { provider: string; family: string } | undefined {
 	const match = AUTO_MODEL.exec(selector);
 	if (!match) return undefined;
 	const [, provider, family] = match.map(part => part.toLowerCase());
-	if ((provider === "anthropic") === (family === "sol")) return undefined;
+	if (provider !== "litellm" && (provider === "anthropic") === GPT_SERIES.has(family)) return undefined;
 	return { provider, family };
 }
 
 type CatalogModel = Pick<Model, "provider" | "id" | "litellmAudit">;
+
+export function getGPTModelSeries(id: string): string | undefined {
+	const series = GPT_FAMILY.exec(id)?.[2]?.toLowerCase();
+	return series && GPT_SERIES.has(series) ? series : undefined;
+}
 
 export function findAutomaticModel<T>(
 	selector: string,
@@ -45,14 +51,15 @@ export function findNewestFamilyModel<T>(
 	candidates: readonly T[],
 	describe: (candidate: T) => CatalogModel,
 ): T | undefined {
+	const gpt = GPT_SERIES.has(family);
 	let selected: { candidate: T; version: string; date: string } | undefined;
 	for (const candidate of candidates) {
 		const model = describe(candidate);
 		if (model.provider !== provider || model.litellmAudit?.capability === "chat") continue;
-		const match = (family === "sol" ? GPT_FAMILY : CLAUDE_FAMILY).exec(model.id);
+		if (model.litellmAudit && model.litellmAudit.expiresAt <= Date.now()) continue;
+		const match = (gpt ? GPT_FAMILY : CLAUDE_FAMILY).exec(model.id);
 		if (!match) continue;
-		const [modelFamily, version] =
-			family === "sol" ? [match[2], match[1]] : [match[1], match[2].replaceAll("-", ".")];
+		const [modelFamily, version] = gpt ? [match[2], match[1]] : [match[1], match[2].replaceAll("-", ".")];
 		if (modelFamily?.toLowerCase() !== family) continue;
 		// Prefer the undated alias over a snapshot at the same version.
 		const date = match[3] ?? "99999999";

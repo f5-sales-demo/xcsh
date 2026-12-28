@@ -11,9 +11,9 @@ beforeAll(() => initTheme());
 test("chooses reasoning and provider-wide context before scope without losing the selected model", async () => {
 	const model = {
 		provider: "openai-codex",
-		id: "gpt-6-sol",
-		name: "GPT-6 Sol",
-		contextWindow: 272_000,
+		id: "gpt-6.1-terra",
+		name: "GPT-6.1 Terra",
+		contextWindow: 500_000,
 		maxContextWindow: 872_000,
 		providerContextWindow: 922_000,
 		effectiveContextWindowPercent: 95,
@@ -36,7 +36,7 @@ test("chooses reasoning and provider-wide context before scope without losing th
 	selector.handleInput("\r");
 	let rendered = Bun.stripANSI(selector.render(100).join("\n"));
 	expect(rendered).toContain("Context window");
-	expect(rendered).toContain("Standard — 272K");
+	expect(rendered).toContain("Standard — 500K");
 	expect(rendered).toContain("Codex maximum — 872K");
 	expect(rendered).toContain("Provider maximum — 922K");
 	expect(rendered).toContain("provider-wide");
@@ -47,7 +47,7 @@ test("chooses reasoning and provider-wide context before scope without losing th
 	selector.handleInput("\r");
 	expect(onSelect).toHaveBeenCalledWith(
 		expect.objectContaining({
-			selector: "openai-codex/gpt-6-sol",
+			selector: "openai-codex/gpt-6.1-terra",
 			thinkingLevel: "inherit",
 			contextTier: "codex-max",
 			scope: "conversation",

@@ -6,6 +6,7 @@ import {
 	completeSimple,
 	createThinkingConfig,
 	Effort,
+	enrichModelThinking,
 	getBundledModels,
 	type Model,
 	type Tool,
@@ -106,6 +107,11 @@ function catalogLifecycle(row: Record<string, unknown>): Lifecycle {
 	return "unconfirmed";
 }
 
+const CLAUDE_56_GATEWAY_NAMES: Readonly<Record<string, string>> = {
+	"claude-sonnet-5-6": "Claude Sonnet 5.6",
+	"claude-opus-5-6": "Claude Opus 5.6",
+};
+
 function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, transport: Transport): Model<Transport> {
 	const entry = catalog.entries.get(id);
 	const reference =
@@ -114,14 +120,15 @@ function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, trans
 			: transport === "openai-responses"
 				? getBundledModels("litellm").find(model => model.id === id)
 				: undefined;
+	const claude56Name = transport === "anthropic-messages" ? CLAUDE_56_GATEWAY_NAMES[id] : undefined;
 	const reasoning = transport === "openai-responses" && isGatewayChatModel(id, "gpt");
 	const providerContextWindow = entry?.context_window ?? entry?.max_input_tokens;
 	const count = (value: unknown, fallback: number) =>
 		typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : fallback;
-	return {
+	return enrichModelThinking({
 		...reference,
 		id,
-		name: reference?.name ?? id,
+		name: reference?.name ?? claude56Name ?? id,
 		provider: "litellm",
 		api: transport,
 		baseUrl:
@@ -130,8 +137,8 @@ function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, trans
 				: transport === "openai-responses"
 					? catalog.base
 					: gateway.primary,
-		input: reference?.input ?? (reasoning ? ["text", "image"] : ["text"]),
-		reasoning: reference?.reasoning ?? reasoning,
+		input: reference?.input ?? (reasoning || claude56Name ? ["text", "image"] : ["text"]),
+		reasoning: reference?.reasoning ?? (reasoning || !!claude56Name),
 		thinking:
 			reference?.thinking ??
 			(reasoning
@@ -144,20 +151,25 @@ function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, trans
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: count(
 			providerContextWindow,
-			transport === "anthropic-messages" ? (reference?.contextWindow ?? 128_000) : 128_000,
+			reference?.provider === "anthropic" ? reference.contextWindow : claude56Name ? 1_000_000 : 128_000,
 		),
 		providerContextWindow: count(providerContextWindow, 0) || undefined,
 		maxInputTokens: count(entry?.max_input_tokens, 0) || undefined,
-		maxTokens: count(entry?.max_output_tokens, reference?.maxTokens ?? 8192),
+		maxTokens: count(entry?.max_output_tokens, reference?.maxTokens ?? (claude56Name ? 128_000 : 8192)),
 		compat:
 			transport === "openai-completions"
 				? { supportsStore: false }
 				: transport === "anthropic-messages"
-					? { ...reference?.compat, requiresThinkingEnabled: false, supportsMessageThreads: false }
+					? {
+							...reference?.compat,
+							...(claude56Name && { forceAdaptiveThinking: true, supportsTemperature: false }),
+							requiresThinkingEnabled: false,
+							supportsMessageThreads: false,
+						}
 					: reasoning
 						? { supportsTemperature: false }
 						: undefined,
-	};
+	});
 }
 
 function digest(...values: string[]): string {

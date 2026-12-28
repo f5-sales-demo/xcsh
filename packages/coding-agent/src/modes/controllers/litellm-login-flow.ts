@@ -80,7 +80,7 @@ export async function runLiteLLMLoginFlow(options: LiteLLMLoginFlowOptions): Pro
 		if (choices.length === 0) {
 			const action = await options.recover({
 				stage: "models",
-				error: "Neither GPT-5.6 Sol nor Claude Opus 5 is available from this proxy.",
+				error: "The gateway catalog is missing GPT Terra and Claude Sonnet.",
 				canEdit: true,
 			});
 			if (action === "cancel") return { status: "cancelled" };
