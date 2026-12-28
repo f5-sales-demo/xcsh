@@ -18,7 +18,7 @@ import {
 	type ModelFamilyReview,
 	modelSelector,
 } from "../../routing/model-families";
-import { MODEL_FAMILY_TIERS, sameModelRoute } from "../../routing/model-family-registry";
+import { type MODEL_FAMILY_TIERS, sameModelRoute } from "../../routing/model-family-registry";
 import type { AgentSession } from "../../session/agent-session";
 import {
 	matchesSelectorKey,
@@ -53,6 +53,7 @@ interface FamilySelectorOptions {
 	providers: () => Providers;
 	initialProvider?: string;
 	position?: FamilyPickerPosition;
+	initialMessage?: string;
 	scope: readonly string[];
 	scopeUnavailable?: boolean;
 	getStatus: AgentSession["getModelPickerStatus"];
@@ -64,21 +65,11 @@ interface FamilySelectorOptions {
 	onCancel: () => void;
 }
 
-function sameAssignments(displayed: ModelFamilyReview, checked: ModelFamilyReview): boolean {
-	return (
-		MODEL_FAMILY_TIERS.every(tier => sameModelRoute(displayed.models[tier], checked.models[tier])) &&
-		sameModelRoute(displayed.plan, checked.plan) &&
-		(displayed.credentialBinding === undefined || displayed.credentialBinding === checked.credentialBinding) &&
-		String(displayed.fallback ?? []) === String(checked.fallback ?? [])
-	);
-}
-
 export class ModelFamilySelectorComponent extends Container {
 	#search = new Input();
 	#details = new SelectorDetailPager();
 	#selection: SelectorGroupSelection<ModelFamilyId, FamilyAction>;
 	#displayed?: { id: ModelFamilyId } & ModelFamilyPickerState;
-	#verified?: { id: ModelFamilyId; catalog: ModelFamilyReview; review: ModelFamilyReview };
 	#hitRows = new Map<number, { id: ModelFamilyId; recovery?: Recovery }>();
 	#message?: string;
 	#pending = false;
@@ -98,6 +89,7 @@ export class ModelFamilySelectorComponent extends Container {
 		private options: FamilySelectorOptions,
 	) {
 		super();
+		this.#message = options.initialMessage;
 		const status = options.getStatus();
 		const providers = options.providers();
 		const families = providers.flatMap(provider => provider.families);
@@ -172,15 +164,7 @@ export class ModelFamilySelectorComponent extends Container {
 		if (!ids.length) this.#selection.focusActions();
 		const inResults = this.#selection.state.group === "results";
 		const selectedAction = this.#selection.action(actions);
-		const catalog = state?.review;
-		const review =
-			id &&
-			catalog &&
-			this.#verified?.id === id &&
-			!catalog.error &&
-			sameAssignments(this.#verified.catalog, catalog)
-				? this.#verified.review
-				: catalog;
+		const review = state?.review;
 		const recovery = state?.recovery;
 		this.#displayed = id && review ? { id, review, recovery } : undefined;
 		const labels = new Map<ModelFamilyId, string>();
@@ -252,7 +236,7 @@ export class ModelFamilySelectorComponent extends Container {
 			if (!inResults && selectedAction) primary = "select";
 			else if (recovery?.kind === "login") primary = "sign in";
 			else if (recovery?.kind === "refresh" || recovery?.kind === "unqualified") primary = "refresh catalog";
-			else if (review && completeFamilyReview(review)) primary = "apply and save";
+			else if (review && completeFamilyReview(review)) primary = "select family";
 		}
 		return selectorFrame(
 			width,
@@ -276,7 +260,7 @@ export class ModelFamilySelectorComponent extends Container {
 					actionRows: Object.keys(actionLabels).length,
 					selectedActionIndex: selectedAction === undefined ? undefined : actions.indexOf(selectedAction),
 					confirm: primary,
-					confirmLabels: ["select", "sign in", "refresh catalog", "apply and save"],
+					confirmLabels: ["select", "sign in", "refresh catalog", "select family"],
 					cancel: this.#search.getValue() ? "clear search" : this.options.initialProvider ? "back" : "close",
 					summary,
 				},
@@ -312,26 +296,19 @@ export class ModelFamilySelectorComponent extends Container {
 		];
 	}
 
-	async #apply(id: ModelFamilyId, displayed: ModelFamilyReview): Promise<void> {
+	async #selectFamily(id: ModelFamilyId): Promise<void> {
 		this.#pending = true;
 		this.#message = "Checking qualified routes…";
 		this.tui.requestRender();
 		try {
 			const review = await this.options.prepare(id);
 			if (!completeFamilyReview(review)) {
-				this.#verified = undefined;
 				this.#message = review.error ?? "A qualified route is unavailable.";
-				return;
-			}
-			if (!sameAssignments(displayed, review)) {
-				this.#verified = { id, catalog: this.options.inspect(id).review, review };
-				this.#message = "Assignments changed. Check the updated routes before applying.";
 				return;
 			}
 			await this.options.apply(id, review);
 			this.#closed = true;
 		} catch (error) {
-			this.#verified = undefined;
 			this.#message = error instanceof Error ? error.message : "Could not verify the connection.";
 		} finally {
 			this.#hitRows.clear();
@@ -353,7 +330,6 @@ export class ModelFamilySelectorComponent extends Container {
 		} finally {
 			this.#hitRows.clear();
 			this.#displayed = undefined;
-			this.#verified = undefined;
 			this.#pending = false;
 			this.tui.requestRender();
 		}
@@ -431,7 +407,7 @@ export class ModelFamilySelectorComponent extends Container {
 					const displayed = this.#displayed;
 					if (displayed && displayed.id === id) {
 						if (displayed.recovery) this.#recover(id, displayed.recovery);
-						else if (completeFamilyReview(displayed.review)) void this.#apply(id, displayed.review);
+						else if (completeFamilyReview(displayed.review)) void this.#selectFamily(id);
 					}
 				}
 			} else {

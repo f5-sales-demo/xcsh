@@ -16,12 +16,12 @@ head:
 Open `/model` or press Ctrl+L. The wizard lists configured providers, including connections that need attention. Choose **Add Model Provider** to connect another provider.
 
 - **LiteLLM** opens a choice between Anthropic and OpenAI. The Anthropic family assigns Haiku, Sonnet, and Opus to utility, balanced, and frontier over Anthropic Messages. The OpenAI family assigns Luna, Terra, and Sol over OpenAI Responses.
-- **ChatGPT Plus/Pro** opens the OpenAI family review. Sol is the approved default. The review shows when an optional assignment falls back to Sol.
-- **Abliteration** opens the Chat Completions family review. Flash serves utility requests, Flash v2 handles balanced turns and images, and Large v2 handles comparisons and text-only planning.
+- **ChatGPT Plus/Pro** selects the OpenAI family. Sol is the approved default. Optional assignments can fall back to Sol.
+- **Abliteration** selects the Chat Completions family. Flash serves utility requests, Flash v2 handles balanced turns and images, and Large v2 handles comparisons and text-only planning.
 
-Choose **Apply** after checking the assignments. xcsh applies the family to the current conversation and saves it as the default. When a turn is running, xcsh applies the change after the turn finishes. A fresh conversation restores a usable saved family. A resumed conversation restores its committed assignments.
+Selecting a family changes the current conversation and saves the default. Selecting a provider with one qualified family saves that family directly. When a turn is running, xcsh applies the change after the turn finishes. A fresh conversation restores a usable saved family. A resumed conversation restores its committed assignments.
 
-Choose **Reconnect provider** if a credential has expired. Choose **Refresh provider catalog** after the connection or model inventory changes. Both actions preserve the current selection until Apply.
+Choose **Reconnect provider** if a credential has expired. Choose **Refresh provider catalog** after the connection or model inventory changes. A failed connection or selection preserves the current family.
 
 ## How do I connect Abliteration?
 
@@ -29,7 +29,7 @@ Choose **Abliteration** in **Add Model Provider**. Paste a project API key into 
 
 ## How do I confirm a route?
 
-Open the provider's family review and check the exact model and transport for each assignment. Send a no-tool prompt, then inspect the recorded provider and model in the conversation. Restart xcsh to verify that your saved family opens the composer.
+Check the selected model and transport in the conversation. Send a no-tool prompt, then inspect the recorded provider and model in the conversation. Restart xcsh to verify that your saved family opens the composer.
 
 ## Run a configured family headlessly
 

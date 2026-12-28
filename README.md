@@ -45,7 +45,7 @@ xcsh
 
 You need a model provider account for your first prompt. F5 Distributed Cloud credentials are only needed for live tenant commands.
 
-On first launch, choose a provider in **Add Model Provider** and follow its sign-in steps. Review the model family and select **Apply** to save it. Open `/model` to add a provider or switch families.
+On first launch, choose a provider in **Add Model Provider** and follow its sign-in steps. Choose a family when the provider offers more than one. Open `/model` to add a provider or switch families.
 
 If you use an API key, follow the [model authentication instructions](https://f5-sales-demo.github.io/xcsh/en/getting-started/model-authentication/#which-authentication-method-should-i-choose).
 

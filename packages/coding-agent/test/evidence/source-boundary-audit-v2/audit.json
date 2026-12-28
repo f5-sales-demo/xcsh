@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "6560277035982cfaf62033c67a4086020d1af3ad",
-  "fingerprint": "3f3f389e1434a980957f6d858ca34c6275ea4018e5c4718b548c1824169ed597",
+  "revision": "13ca100127fbbe6f4390955523d145d921b02bca",
+  "fingerprint": "48ce9820f70c7615ff7b75801352f30526725ec76008e11c5e987628ee71377f",
   "counts": {
     "total": 305,
     "components": 137,
@@ -6736,7 +6736,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "686a40aaab7eaa39f77dbf812c0f9edbaeee6248adbb1b95c90d025969542595",
+      "sha256": "411617531286f9c3bb1eeff2dee124505b6d2e46cb55359190ef080a7f3601f4",
       "exports": [
         "FamilyPickerPosition",
         "ModelFamilySelectorComponent"
@@ -10008,7 +10008,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "34c55cb402ebb07ff58937240b6be1a20c991e75c12e1f9a3cf430bda7fd93cb",
+      "sha256": "a534b82c08893f57b3bbe1eca70f1aa26784f2b6281b2ff5d4ea47bcf3fec720",
       "exports": [
         "SelectorController"
       ],
@@ -16307,7 +16307,6 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-branch.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-selection.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
@@ -21715,7 +21714,6 @@
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-branch.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
         "packages/coding-agent/test/modes/controllers/ssh-command-controller-review.test.ts",

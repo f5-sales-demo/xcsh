@@ -26,7 +26,6 @@ FAMILIES = {
     "litellm/anthropic": "anthropic",
     "litellm/openai": "litellm",
     "openai-codex/openai": "openai-codex",
-    "google-vertex/gemini": "google-vertex",
     "abliteration/abliteration": "abliteration",
 }
 PRIVATE_NAME = "HerdrAuditPrivateName"
@@ -167,10 +166,6 @@ const parse = async name => {
     return await file.exists() ? Bun.YAML.parse(await file.text()) : {};
 };
 const config = {startup:{checkUpdate:false},marketplace:{autoUpdate:"off"},compaction:{enabled:false}};
-if (families.includes("google-vertex/gemini")) {
-    const project = (await parse("config.yml")).providers?.vertexProject;
-    if (project) config.providers = {vertexProject:project};
-}
 await Bun.write(dest+"/config.yml",JSON.stringify(config),{mode:0o600});
 if (families.some(family => family.startsWith("litellm/"))) {
     const models = await parse("models.yml");
@@ -242,9 +237,6 @@ def launch_command(root: Path, source: Path, family: str, launcher: list[str]) -
         "XCSH_ROUTING_BENCHMARK_TRACE": str(root / "routing.jsonl"),
         "XCSH_HERDR_UAT_PAYLOADS": str(root / "payloads.jsonl"),
     }
-    private_vertex = Path.home() / ".config/xcsh/vertex-build.json"
-    if private_vertex.is_file():
-        env["XCSH_VERTEX_OAUTH_CREDENTIALS_FILE"] = str(private_vertex)
     argv = [
         "env",
         "-u",
@@ -632,90 +624,76 @@ def matches(case: tuple, result: dict) -> bool:
     )
 
 
-TIER_LABELS = {
-    "Utility": "utility",
-    "Haiku": "utility",
-    "Luna": "utility",
-    "Balanced": "balanced",
-    "Sonnet": "balanced",
-    "Terra": "balanced",
-    "Frontier": "frontier",
-    "Opus": "frontier",
-    "Sol": "frontier",
-    "Plan": "plan",
-}
-
-
-def rendered_assignments(frame: str) -> dict[str, str]:
-    """Parse the assignment rows the picker offers to save."""
-    return {
-        TIER_LABELS[label]: route
-        for label, route in re.findall(
-            r"\b(Utility|Haiku|Luna|Balanced|Sonnet|Terra|Frontier|Opus|Sol|Plan)"
-            r"(?: · [\w ]+)? · ([\w.-]+/[\w.-]+)",
-            frame,
-        )
-    }
-
-
-def review_family(app: Pane, target: str, *, search: bool = False) -> dict[str, str]:
-    """Save the intended family after any catalog refresh or revised review."""
+def select_family(app: Pane, target: str) -> dict[str, str]:
+    """Select the intended provider or family and verify journaled assignments."""
     app.send("/model")
 
     def visible() -> str:
         return app.screen("visible")
 
-    wait_for(lambda: "Search families:" in visible(), "model picker", seconds=12)
-    if search:
-        query = FAMILY_QUERIES[target]
-        herdr("pane", "send-text", app.pane, query)
-        wait_for(lambda: query in visible(), "target family filter", seconds=8)
-    refresh_limit = 2
-    refreshes = 0
-    assignments: dict[str, str] = {}
-
-    def review_ready() -> bool:
-        nonlocal assignments, refreshes
+    group, _, family = target.partition("/")
+    providers = {
+        "litellm": "LiteLLM",
+        "openai-codex": "ChatGPT Plus/Pro",
+        "abliteration": "Abliteration",
+    }
+    selected = re.compile(
+        r"[│|]\s*[\u276F>\uF054]\s+" + re.escape(providers[group]) + r"\s"
+    )
+    wait_for(lambda: "Model providers" in visible(), "model providers", seconds=15)
+    for _ in providers:
         frame = visible()
-        if "Enter: refresh catalog" in frame and refreshes < refresh_limit:
-            refreshes += 1
-            herdr("pane", "send-keys", app.pane, "Enter")
-            time.sleep(0.5)
-            return False
-        if "Enter: apply and save" not in frame:
-            return False
-        routes = rendered_assignments(frame)
-        if not {"utility", "balanced", "frontier"} <= routes.keys() or not all(
-            route.startswith(FAMILIES[target] + "/") for route in routes.values()
-        ):
-            return False
-        assignments = routes
-        return True
-
-    def saved() -> bool:
-        return (
-            "Search families:" not in visible()
-            and "Model family saved." in app.screen()
-        )
-
-    def saved_or_revised() -> bool:
-        frame = visible()
-        return saved() or (
-            "Assignments changed." in frame
-            and rendered_assignments(frame) != assignments
-        )
-
-    for _ in range(2):
-        wait_for(review_ready, f"qualified review of {target}", seconds=45)
-        herdr("pane", "send-keys", app.pane, "Enter")
+        if selected.search(frame):
+            break
+        herdr("pane", "send-keys", app.pane, "Down")
         wait_for(
-            saved_or_revised,
-            "model family save or revised review",
-            seconds=45,
+            lambda previous=frame: visible() != previous,
+            "provider navigation",
+            seconds=5,
         )
-        if saved():
-            return assignments
-    message = "model picker did not save after the revised review"
+    if not selected.search(visible()):
+        message = "Configured provider is missing from the model wizard"
+        raise RuntimeError(message)
+    herdr("pane", "send-keys", app.pane, "Enter")
+
+    if group == "litellm":
+        wait_for(
+            lambda: "Search families:" in visible(), "LiteLLM family choice", seconds=12
+        )
+        herdr("pane", "send-text", app.pane, family)
+        wait_for(
+            lambda: f"Search families: {family}" in visible(),
+            "target family",
+            seconds=10,
+        )
+        if "Enter: refresh catalog" in visible():
+            herdr("pane", "send-keys", app.pane, "Enter")
+        wait_for(
+            lambda: "Enter: select family" in visible(), "qualified family", seconds=45
+        )
+        herdr("pane", "send-keys", app.pane, "Enter")
+
+    wait_for(
+        lambda: (
+            "Model providers" not in visible()
+            and "Model families" not in visible()
+            and "Model family saved." in app.screen()
+        ),
+        "family saved",
+        seconds=45,
+    )
+    for journal in (app.root / "sessions").rglob("*.jsonl"):
+        for entry in reversed(jsonl(journal)):
+            if entry.get("customType") != "routing_event":
+                continue
+            selection = entry.get("data", {}).get("state", {}).get("modelFamily") or {}
+            tiers = selection.get("tiers", {})
+            if (
+                selection.get("id") == target
+                and {"utility", "balanced", "frontier"} <= tiers.keys()
+            ):
+                return tiers
+    message = "Session journal lacks the selected family's assignments"
     raise RuntimeError(message)
 
 
@@ -747,18 +725,9 @@ def verify_plan(app: Pane, expected: str) -> dict:
     return result
 
 
-FAMILY_QUERIES = {
-    "litellm/anthropic": "LiteLLM Anthropic",
-    "litellm/openai": "LiteLLM OpenAI",
-    "openai-codex/openai": "ChatGPT",
-    "google-vertex/gemini": "Vertex AI Gemini",
-    "abliteration/abliteration": "Abliteration",
-}
-
-
 def switch_family(app: Pane, target: str) -> dict:
     """Confirm model identity and the following live turn after an in-place switch."""
-    assignments = review_family(app, target, search=True)
+    assignments = select_family(app, target)
     identity = app.roundtrip(
         "switched-model", "Which model is active?", "The active model is"
     )
@@ -829,7 +798,7 @@ def run_family(  # pylint: disable=too-many-locals
             report["startupContext"] = app.startup_context(
                 args.require_context_estimate
             )
-            assignments = review_family(app, family) if not selected else {}
+            assignments = select_family(app, family) if not selected else {}
             report["assignments"] = assignments
             for case in selected_cases(selected):
                 try:

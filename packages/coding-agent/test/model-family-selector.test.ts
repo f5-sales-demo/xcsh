@@ -109,7 +109,7 @@ test("provider focus, fallback, paging and cancellation do not verify or save", 
 	const h = setup(["openai-codex", "litellm"], { initialProvider: "openai-codex", width: 60, rows: 20 });
 	expect(h.render()).toContain("ChatGPT Plus/Pro");
 	expect(h.render()).toContain("Uses default");
-	expect(h.render()).toContain("Enter: apply and save");
+	expect(h.render()).toContain("Enter: select family");
 	expect(h.render()).not.toContain("Preview");
 	h.selector.handleInput("\x1b[6~");
 	h.selector.handleInput(esc);
@@ -118,17 +118,12 @@ test("provider focus, fallback, paging and cancellation do not verify or save", 
 	expect(h.apply).not.toHaveBeenCalled();
 });
 
-test("changed assignments appear inline and require a fresh Enter", async () => {
+test("a single selection uses the freshly qualified assignments", async () => {
 	const h = setup(["litellm", "anthropic"]);
 	const replacement = { ...sol, id: "newly-qualified" };
 	h.render();
 	const changed = { models: { balanced: replacement, utility: sol, frontier: sol } };
 	h.prepare.mockResolvedValue(changed);
-	h.selector.handleInput(enter);
-	await Bun.sleep(0);
-	expect(h.render()).toContain("Assignments changed");
-	expect(h.render()).toContain("newly-qualified");
-	expect(h.apply).not.toHaveBeenCalled();
 	h.selector.handleInput(enter);
 	await Bun.sleep(0);
 	expect(h.apply).toHaveBeenCalledTimes(1);

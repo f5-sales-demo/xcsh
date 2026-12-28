@@ -33,10 +33,13 @@ import {
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
 import {
+	completeFamilyReview,
 	inspectModelFamilyPicker,
 	listModelFamilyProviders,
 	MODEL_FAMILIES,
 	MODEL_FAMILY_PROVIDERS,
+	type ModelFamilyId,
+	type ModelFamilyReview,
 	modelFamilyProvider,
 	reviewModelFamily,
 } from "../../routing/model-families";
@@ -44,6 +47,7 @@ import { type SessionInfo, SessionManager } from "../../session/session-manager"
 import { FileSessionStorage } from "../../session/session-storage";
 import { setPreferredImageProvider } from "../../tools";
 import { applyHyperlinkSetting, safeRecoveryUrl } from "../../tui/hyperlink";
+import { copyToClipboardWithDelivery } from "../../utils/clipboard";
 import { setSessionTerminalTitle } from "../../utils/title-generator";
 import { AgentDashboard } from "../components/agent-dashboard";
 import { presentAuthLink, presentDeviceCode } from "../components/auth-link-presenter";
@@ -73,6 +77,12 @@ import { runProviderConnectionFlow } from "./provider-connection-flow";
 import { getProviderDisplayName } from "./provider-presentation";
 
 class LoginPromptCancelled extends Error {}
+
+interface ModelSetupChoice {
+	label: string;
+	description?: string;
+	select?: () => void;
+}
 
 interface ModelSetupNavigation {
 	current: () => boolean;
@@ -125,108 +135,6 @@ export class SelectorController {
 			open = false;
 			this.#emitPromptSignal("user_prompt_end", kind);
 		};
-	}
-
-	#providerLoginProposal(providerId: string) {
-		const authStorage = this.ctx.session.modelRegistry.authStorage;
-		const stored = authStorage.hasAuth?.(providerId) ?? authStorage.has?.(providerId) ?? false;
-		const providerName = getProviderDisplayName(providerId);
-		return {
-			review: {
-				identity: `provider:${providerId}`,
-				scope: `Credential store · ${getAgentDbPath()}`,
-				revision: `${providerId}:${stored ? "stored" : "absent"}`,
-				changes: [
-					{
-						field: "Credential",
-						before: stored ? "Stored (masked)" : "Not stored",
-						after: stored
-							? "Replace after successful sign-in (masked)"
-							: "Store after successful sign-in (masked)",
-					},
-				],
-				consequence: `Starts ${providerName} authorization and refreshes its catalog after credentials are stored. The active model is unchanged until explicitly selected.`,
-			},
-			target: providerId,
-		};
-	}
-
-	async #reviewProviderLogin(providerId: string): Promise<boolean> {
-		const proposal = this.#providerLoginProposal(providerId);
-		const outcome = await runReviewedAction(this.ctx, "provider sign-in", {
-			review: proposal.review,
-			resolve: async () => this.#providerLoginProposal(providerId),
-			execute: async () => {},
-		});
-		if (outcome === "busy") {
-			this.ctx.showWarning("Another reviewed action is already active.");
-			return false;
-		}
-		if (outcome !== "succeeded") {
-			this.ctx.showStatus("Login cancelled. Existing credentials unchanged.");
-			return false;
-		}
-		return true;
-	}
-
-	async #connectionFilesRevision(paths: readonly string[]): Promise<string> {
-		const hash = createHash("sha256");
-		for (const filePath of paths) {
-			hash.update(filePath).update("\0");
-			const file = Bun.file(filePath);
-			if (!(await file.exists())) {
-				hash.update("[missing]");
-				continue;
-			}
-			try {
-				hash.update(await file.bytes());
-			} catch (error) {
-				hash.update(`[unreadable:${error instanceof Error ? error.name : typeof error}]`);
-			}
-		}
-		return hash.digest("hex");
-	}
-
-	async #reviewLiteLLMConnection(
-		credentials: { baseUrl: string; apiKey: string },
-		probe: { models: readonly unknown[] } | undefined,
-		modelsPath: string,
-		configPath: string,
-	): Promise<boolean> {
-		const prepare = async () => {
-			const previous = readLiteLLMConfig(modelsPath);
-			return {
-				review: {
-					identity: "provider:litellm",
-					scope: `User provider configuration · ${modelsPath}`,
-					revision: await this.#connectionFilesRevision([modelsPath, configPath]),
-					changes: [
-						{
-							field: "Proxy endpoint",
-							before: previous?.baseUrl ?? "Not configured",
-							after: credentials.baseUrl,
-						},
-						{
-							field: "API credential",
-							before: previous?.apiKey ? "Stored (masked)" : "Not stored",
-							after: "Stored (masked)",
-						},
-						{ field: "Discovered models", before: "Current catalog", after: String(probe?.models.length ?? 0) },
-					],
-					consequence:
-						"Replaces the generated LiteLLM routes in models.yml. The active model and saved model roles remain unchanged until explicitly selected.",
-				},
-				target: credentials,
-			};
-		};
-		const proposal = await prepare();
-		const outcome = await runReviewedAction(this.ctx, "LiteLLM connection", {
-			review: proposal.review,
-			resolve: prepare,
-			execute: async () => {},
-		});
-		if (outcome === "busy") this.ctx.showWarning("Another reviewed action is already active.");
-		return outcome === "succeeded";
 	}
 
 	/**
@@ -750,7 +658,7 @@ export class SelectorController {
 	#chooseModelProvider(
 		title: string,
 		purpose: string,
-		choices: { label: string; description?: string; select?: () => void }[],
+		choices: ModelSetupChoice[],
 		back: () => void,
 		selected = 0,
 	): void {
@@ -783,11 +691,13 @@ export class SelectorController {
 			this.#showAddModelProvider(navigation, navigation.finish);
 			return;
 		}
-		const choices = providers.map(provider => ({
+		const choices: ModelSetupChoice[] = providers.map(provider => ({
 			label: provider.label,
 			description: provider.problem ?? providerConnectionDescriptions[provider.id],
 			select: () =>
-				this.#showModelFamilies(navigation, provider.id, () => this.#showModelProviders(navigation, provider.id)),
+				void this.#selectProviderFamily(navigation, provider.id, () =>
+					this.#showModelProviders(navigation, provider.id),
+				),
 		}));
 		choices.push({
 			label: "Add Model Provider",
@@ -811,7 +721,7 @@ export class SelectorController {
 	#showAddModelProvider(navigation: ModelSetupNavigation, back: () => void): void {
 		if (!navigation.current()) return navigation.finish();
 		const configured = new Set(this.#configuredFamilyProviders().map(provider => provider.id));
-		const choices: { label: string; description?: string; select?: () => void }[] = [];
+		const choices: ModelSetupChoice[] = [];
 		for (const provider of this.#allowedFamilyProviders()) {
 			if (configured.has(provider.id)) continue;
 			choices.push({
@@ -863,8 +773,76 @@ export class SelectorController {
 				);
 		}
 		if (!current()) return finish();
-		if (connected) this.#showModelFamilies(navigation, provider, onBack, position);
+		if (connected) await this.#selectProviderFamily(navigation, provider, onBack, position, true);
 		else onCancelled();
+	}
+
+	async #selectProviderFamily(
+		navigation: ModelSetupNavigation,
+		provider: string,
+		back: () => void,
+		position?: FamilyPickerPosition,
+		justConnected = false,
+	): Promise<void> {
+		const { current, finish } = navigation;
+		if (!current()) return finish();
+		const families = this.#allowedFamilyProviders().find(group => group.id === provider)?.families;
+		if (families?.length !== 1) {
+			this.#showModelFamilies(navigation, provider, back, position);
+			return;
+		}
+		const family = families[0]!;
+		const { modelRegistry, sessionId } = this.ctx.session;
+		const { recovery } = inspectModelFamilyPicker(modelRegistry, family);
+		if (recovery?.kind === "login" && !justConnected) {
+			const cancelled = () => this.#showModelFamilies(navigation, provider, back, position);
+			await this.#connectModelProvider(provider, navigation, cancelled, back, position);
+			return;
+		}
+		let problem: string | undefined;
+		try {
+			const review = await reviewModelFamily(modelRegistry, sessionId, family);
+			if (completeFamilyReview(review)) {
+				await this.#saveModelFamily(navigation, family, review);
+				finish();
+				return;
+			}
+			problem = review.error;
+		} catch (error) {
+			problem = error instanceof Error ? error.message : String(error);
+		}
+		this.#showModelFamilies(navigation, provider, back, position, problem);
+	}
+
+	async #saveModelFamily(
+		navigation: ModelSetupNavigation,
+		id: ModelFamilyId,
+		review: ModelFamilyReview,
+	): Promise<void> {
+		const { current } = navigation;
+		if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
+		const session = this.ctx.session;
+		const result = await session.scheduleModelSelection(
+			async () => {
+				if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
+				await session.applyModelFamily(id, review, true);
+			},
+			error => {
+				if (current())
+					this.ctx.setHookStatus(
+						"model-family",
+						`Could not save model family. ${error instanceof Error ? error.message : String(error)}`,
+					);
+			},
+			() => {
+				if (!current()) return;
+				this.ctx.statusLine.invalidate();
+				this.ctx.updateEditorBorderColor();
+				this.ctx.setHookStatus("model-family", "Model family saved.");
+			},
+		);
+		if (current() && result === "pending")
+			this.ctx.setHookStatus("model-family", "Model family will save after this turn.");
 	}
 
 	#showModelFamilies(
@@ -872,6 +850,7 @@ export class SelectorController {
 		provider: string | undefined,
 		back: () => void,
 		position?: FamilyPickerPosition,
+		problem?: string,
 	): void {
 		const { current, finish } = navigation;
 		if (!current()) return finish();
@@ -884,6 +863,7 @@ export class SelectorController {
 				providers: () => this.#allowedFamilyProviders().filter(group => group.id === provider),
 				initialProvider: provider,
 				position,
+				initialMessage: problem,
 				scope: resolvedScope.length ? resolvedScope : (launchScope ?? []),
 				scopeUnavailable: !resolvedScope.length && !!launchScope?.length,
 				getStatus: () => session.getModelPickerStatus(),
@@ -898,28 +878,7 @@ export class SelectorController {
 					await session.modelRegistry.refreshProvider(route, "online");
 				},
 				apply: async (id, review) => {
-					if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
-					const result = await session.scheduleModelSelection(
-						async () => {
-							if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
-							await session.applyModelFamily(id, review, true);
-						},
-						error => {
-							if (current())
-								this.ctx.setHookStatus(
-									"model-family",
-									`Could not save model family. ${error instanceof Error ? error.message : String(error)}`,
-								);
-						},
-						() => {
-							if (!current()) return;
-							this.ctx.statusLine.invalidate();
-							this.ctx.updateEditorBorderColor();
-							this.ctx.setHookStatus("model-family", "Model family saved.");
-						},
-					);
-					if (current() && result === "pending")
-						this.ctx.setHookStatus("model-family", "Model family will save after this turn.");
+					await this.#saveModelFamily(navigation, id, review);
 					if (current()) done();
 					finish();
 				},
@@ -980,7 +939,7 @@ export class SelectorController {
 		flowLabel = "LiteLLM",
 		editLabel = "Edit connection",
 	): Promise<LoginRecoveryAction> {
-		const options = request.canEdit ? ["Retry", editLabel, "Cancel"] : ["Retry", "Cancel"];
+		const options = request.canEdit ? ["Retry", editLabel] : ["Retry"];
 		const { promise, resolve } = Promise.withResolvers<LoginRecoveryAction>();
 		this.showSelector(done => {
 			const selector = new ConnectionChoiceComponent(
@@ -1720,13 +1679,17 @@ export class SelectorController {
 					}
 					return probe;
 				},
-				review: async input =>
-					current() && this.#reviewLiteLLMConnection(input.credentials, input.probe, modelsPath, configPath),
-				commit: input => {
+				commit: async input => {
 					if (!current()) throw new LoginPromptCancelled();
-					return commitLiteLLMLogin({
+					const probe = input.probe?.reachable
+						? input.probe
+						: await probeLiteLLMConnection(input.credentials.baseUrl, input.credentials.apiKey);
+					if (!current()) throw new LoginPromptCancelled();
+					if (!probe.reachable)
+						throw new Error("Could not reach the LiteLLM catalog. Check the gateway URL and API key.");
+					await commitLiteLLMLogin({
 						credentials: input.credentials,
-						probe: input.probe ?? { reachable: false, models: [] },
+						probe,
 						modelsPath,
 						configPath,
 						session,
@@ -1758,7 +1721,6 @@ export class SelectorController {
 			this.ctx.showStatus("ChatGPT login cancelled.");
 			return false;
 		}
-		if (!(await this.#reviewProviderLogin(providerId))) return false;
 		while (true) {
 			if (current && !current()) return false;
 			this.ctx.showStatus(`Logging in to ${providerId}…`);
@@ -1804,6 +1766,7 @@ export class SelectorController {
 		const shouldOpenBrowser = useManualInput && getOpenAICodexLoginMethods()[0] === "browser";
 		let endAuthorizationWait: (() => void) | undefined;
 		let authorizationUrl: string | undefined;
+		let deviceCode: string | undefined;
 		let authorizationKind: OAuthAuthInfo["kind"] = "browser";
 
 		const abort = new AbortController();
@@ -1815,6 +1778,17 @@ export class SelectorController {
 			closeAuthFrame?.();
 			closeAuthFrame = undefined;
 		};
+		const copySignInValue = async (value: string, label: string): Promise<boolean> => {
+			if (abort.signal.aborted || !current()) return false;
+			const result = await copyToClipboardWithDelivery(value).catch(() => undefined);
+			if (!result?.ok) {
+				this.ctx.showWarning("Clipboard unavailable. Use the value shown in the sign-in prompt.");
+				return false;
+			}
+			if (result.delivery === "copied") this.ctx.showStatus(`${label} copied.`);
+			else this.ctx.showStatus("Clipboard request sent to the terminal.");
+			return true;
+		};
 		const waitingInput = () => {
 			const input = createLoginPromptInput({
 				message: "Paste the redirect URL or authorization code",
@@ -1825,21 +1799,13 @@ export class SelectorController {
 			if (authorizationKind === "api-key") return input;
 			input.onSubmit = () => {
 				const typed = input.getValue().trim();
-				if (authorizationKind !== "device" && authorizationUrl && /^(?:c|copy)$/iu.test(typed)) {
-					const url = authorizationUrl;
-					input.setValue("");
-					void reviewClipboardAction(this.ctx, {
-						title: "sign-in URL copy",
-						identity: `login:${providerId}:authorization-url`,
-						label: "Current sign-in URL",
-						success: "Sign-in URL copied to the local clipboard.",
-						reopen: "Enter c at the login prompt to review it again.",
-						current: () => !abort.signal.aborted && authFrame?.input === input && authorizationUrl === url,
-						resolveText: () => (authorizationUrl === url ? url : undefined),
-					});
-					return;
+				const code = authorizationKind === "device" ? deviceCode : undefined;
+				const copyText = code ?? authorizationUrl;
+				if (copyText && /^(?:c|copy)$/iu.test(typed)) {
+					void copySignInValue(copyText, code ? "One-time code" : "Sign-in URL");
+				} else if (typed && authorizationKind === "browser") {
+					manualInput.submit(typed);
 				}
-				if (typed) manualInput.submit(typed);
 				input.setValue("");
 			};
 			return input;
@@ -1862,10 +1828,12 @@ export class SelectorController {
 		const loginCallbacks = {
 			signal: abort.signal,
 			method: openAICodexMethod,
+			waitForDeviceCodePrompt: false,
 			onAuth: (info: OAuthAuthInfo) => {
 				if (!current()) throw new LoginPromptCancelled();
 				authorizationUrl = safeRecoveryUrl(info.url);
 				authorizationKind = info.kind ?? "browser";
+				deviceCode = info.userCode;
 				if (useManualInput) {
 					manualInput.clearAuthorizationUrl(providerId);
 				}
@@ -1914,27 +1882,11 @@ export class SelectorController {
 					const copyText = prompt.copyText ?? (authorizationKind === "device" ? undefined : authorizationUrl);
 					if (copyText && /^(?:c|copy)$/i.test(value.trim())) {
 						const copyingCode = Boolean(prompt.copyText);
-						void reviewClipboardAction(this.ctx, {
-							title: "login recovery copy",
-							identity: `login:${providerId}:prompt`,
-							label: copyingCode ? "One-time login recovery value" : "Current sign-in URL",
-							success: copyingCode
-								? "One-time login recovery value copied to the local clipboard."
-								: "Sign-in URL copied to the local clipboard.",
-							reopen: "Enter copy at the login prompt to review it again.",
-							current: () =>
-								!abort.signal.aborted &&
-								frame.input === input &&
-								(copyingCode || authorizationUrl === copyText),
-							resolveText: () => (copyingCode || authorizationUrl === copyText ? copyText : undefined),
-						}).then(outcome => {
-							if (copyingCode && (outcome === "copied" || outcome === "requested")) {
+						input.setValue("");
+						void copySignInValue(copyText, copyingCode ? "One-time code" : "Sign-in URL").then(copied => {
+							if (copied && copyingCode && !abort.signal.aborted && current() && frame.input === input) {
 								restoreWaiting();
 								resolve("");
-							} else {
-								input.setValue("");
-								frame.input = input;
-								this.ctx.ui.requestRender();
 							}
 						});
 					} else {
