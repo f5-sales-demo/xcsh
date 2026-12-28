@@ -240,7 +240,7 @@ export interface LiteLLMConfig {
 }
 
 /**
- * Read existing models.yml and extract the anthropic provider's base URL and API key.
+ * Read the stored LiteLLM gateway URL and credential, including legacy split routes.
  *
  * - baseUrl: strips `/anthropic` suffix to recover the root proxy URL
  * - apiKey: env var name → process.env lookup; shell-backed → fall back to env;
@@ -254,21 +254,18 @@ export function readLiteLLMConfig(modelsPath: string): LiteLLMConfig | undefined
 	const block = readProviderFromModelsYml("anthropic", modelsPath);
 	const litellmBlock = readProviderFromModelsYml("litellm", modelsPath);
 
+	const legacyBase = block?.baseUrl?.replace(/\/anthropic\/?$/, "");
 	const resolvedBaseUrl =
-		litellmBlock?.baseUrl?.replace(/\/(?:api\/|openai\/)?v1\/?$/, "") ??
-		(block?.baseUrl ? block.baseUrl.replace(/\/anthropic\/?$/, "") : getLiteLLMBaseUrl());
+		litellmBlock?.baseUrl?.replace(/\/(?:api\/|openai\/)?v1\/?$/, "") ?? legacyBase ?? getLiteLLMBaseUrl();
 
-	let resolvedApiKey: string | undefined;
-	const apiKey = litellmBlock?.apiKey ?? block?.apiKey;
-	if (!apiKey) {
-		resolvedApiKey = $env.LITELLM_API_KEY;
-	} else if (apiKey.kind === "envVar") {
-		resolvedApiKey = $envExact(apiKey.name) ?? $env.LITELLM_API_KEY;
-	} else if (apiKey.kind === "shellSecret") {
-		resolvedApiKey = $env.LITELLM_API_KEY;
-	} else {
-		resolvedApiKey = apiKey.value;
-	}
+	const resolveKey = (key: NonNullable<typeof litellmBlock>["apiKey"]) => {
+		if (key?.kind === "envVar") return $envExact(key.name);
+		if (key?.kind === "literal") return key.value;
+	};
+	const resolvedApiKey =
+		resolveKey(litellmBlock?.apiKey) ??
+		(resolvedBaseUrl === legacyBase ? resolveKey(block?.apiKey) : undefined) ??
+		$env.LITELLM_API_KEY;
 
 	if (!resolvedBaseUrl || !resolvedApiKey) return undefined;
 

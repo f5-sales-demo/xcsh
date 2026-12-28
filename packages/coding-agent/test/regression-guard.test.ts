@@ -403,13 +403,13 @@ describe("CI verify-npm-install uses an isolated version-pinned install", () => 
 		expect(src).not.toContain("command -v xcsh");
 	});
 
-	it("proves the npm command delegates to a compiled binary with fresh Vertex auth inputs", async () => {
+	it("proves the npm command delegates to a compiled binary", async () => {
 		const src = await fs.readFile(path.join(import.meta.dir, "../../../scripts/ci-verify-npm-install.sh"), "utf8");
 		expect(src).toContain('XCSH_RELEASE_CACHE_DIR="$release_cache"');
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal shell interpolation contract
 		expect(src).toContain('release_binary="$release_cache/v${expected}/linux-x64/xcsh-linux-x64"');
-		expect(src).toContain("XCSH_SMOKE_TEST_VERTEX_AUTH=1");
-		expect(src).toContain("vertex-auth: ready");
+		expect(src).toContain('"$binary" --help');
+		expect(src).not.toContain("XCSH_SMOKE_TEST_VERTEX_AUTH");
 	});
 
 	it("keeps source installs explicit and defaults both installers to compiled releases", async () => {

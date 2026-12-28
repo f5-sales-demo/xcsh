@@ -20,7 +20,7 @@ async function fixture() {
 	await Promise.all([agent, cwd, sibling, custom].map(dir => mkdir(dir)));
 	await Bun.write(
 		join(agent, "config.yml"),
-		'autoResume: true\nmarketplace:\n  autoUpdate: "off"\nstartup:\n  checkUpdate: false\n',
+		'autoResume: true\nmarketplace:\n  autoUpdate: "off"\nstartup:\n  checkUpdate: false\nrouting:\n  defaultModelFamily: litellm/openai\n',
 	);
 	await Bun.write(
 		provider,
@@ -54,39 +54,34 @@ async function fixture() {
 		async fetch(request) {
 			const path = new URL(request.url).pathname;
 			if (path === "/v1/models") return Response.json({ data: modelIds.map(id => ({ id })) });
-			if (path !== "/v1/chat/completions") return new Response(null, { status: 404 });
-			const { model, messages } = (await request.json()) as { model: string; messages: unknown[] };
-			const history = JSON.stringify(messages);
+			if (path !== "/v1/responses") return new Response(null, { status: 404 });
+			const { input } = (await request.json()) as { input: unknown[] };
+			const history = JSON.stringify(input);
 			const text =
 				history.includes("<user-message>") &&
 				history.includes("Repair the worker") &&
 				history.includes("The cache worker is paused")
 					? JSON.stringify({ title, provisional: false })
 					: "The cache worker is paused";
-			const chunk = (choices: unknown[]) => ({
-				id: "fixture-completion",
-				model,
-				object: "chat.completion.chunk",
-				created: 1,
-				choices,
-			});
-			return new Response(
-				`${[
-					chunk([{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }]),
-					chunk([{ index: 0, delta: {}, finish_reason: "stop" }]),
-				]
-					.map(value => `data: ${JSON.stringify(value)}\n\n`)
-					.join("")}data: [DONE]\n\n`,
+			const output = { type: "message", id: "resume-output", role: "assistant" };
+			const events = [
+				{ type: "response.output_item.added", output_index: 0, item: { ...output, content: [] } },
 				{
-					headers: { "content-type": "text/event-stream" },
+					type: "response.output_item.done",
+					output_index: 0,
+					item: { ...output, content: [{ type: "output_text", text }] },
 				},
-			);
+				{ type: "response.completed", response: { id: "resume-response", status: "completed" } },
+			];
+			return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+				headers: { "content-type": "text/event-stream" },
+			});
 		},
 	});
 	const baseUrl = new URL("/v1", gateway.url).href;
 	const apiKey = "synthetic-resume-key";
 	seedLiteLLMQualifications(agent, liteLLMGateway(baseUrl, apiKey, { catalog: baseUrl }), modelIds, {
-		transport: "openai-completions",
+		transport: "openai-responses",
 	});
 	await Bun.write(
 		join(agent, "models.yml"),

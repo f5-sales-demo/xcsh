@@ -116,12 +116,30 @@ export function namespaceFixture(cert: string, key: string) {
 					modelRequests.push({ method: request.method, path: url.pathname });
 					return Response.json({ object: "list", data: availableModels.map(id => ({ id, object: "model" })) });
 				}
-				if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
-					const { model, messages, tools } = (await request.json()) as {
+				const responses = url.pathname === "/v1/responses";
+				if (request.method === "POST" && (responses || url.pathname === "/v1/chat/completions")) {
+					const {
+						model,
+						messages: chatMessages,
+						input,
+						instructions,
+						tools,
+					} = (await request.json()) as {
 						model: string;
-						messages: { role: string; content?: unknown }[];
+						messages?: { role: string; content?: unknown }[];
+						input?: { role?: string; type?: string; content?: string | { text?: string }[] }[];
+						instructions?: string;
 						tools?: unknown[];
 					};
+					const messages = chatMessages ?? [
+						...(instructions ? [{ role: "system", content: instructions }] : []),
+						...(input ?? []).map(message => ({
+							role: message.type === "function_call_output" ? "tool" : message.role,
+							content: Array.isArray(message.content)
+								? message.content.map(part => part.text ?? "").join("")
+								: message.content,
+						})),
+					];
 					const modelRequest: (typeof modelRequests)[number] = {
 						method: request.method,
 						path: url.pathname,
@@ -141,6 +159,7 @@ export function namespaceFixture(cert: string, key: string) {
 							model,
 							{ role: "assistant", content: "This virtual site selects F5 regional edge locations in Toronto." },
 							"stop",
+							responses,
 						);
 					}
 					if (options.consoleRouting) {
@@ -177,7 +196,7 @@ export function namespaceFixture(cert: string, key: string) {
 								arguments: JSON.stringify({ method: "GET", path: startupTranscriptToolPath }),
 							},
 						};
-						return modelResponse(model, { role: "assistant", tool_calls: [toolCall] }, "tool_calls");
+						return modelResponse(model, { role: "assistant", tool_calls: [toolCall] }, "tool_calls", responses);
 					}
 					const content = options.startupTranscript
 						? Array.from({ length: 80 }, (_, i) => `Reply row ${String(i + 1).padStart(3, "0")}`).join("\n\n")
@@ -186,7 +205,7 @@ export function namespaceFixture(cert: string, key: string) {
 								? '{"action":"list","namespace":"demo-app"}'
 								: '{"action":"list"}'
 							: "AUDIT_ROUTE_OK";
-					return modelResponse(model, { role: "assistant", content }, "stop");
+					return modelResponse(model, { role: "assistant", content }, "stop", responses);
 				}
 				return new Response(null, { status: 404 });
 			}
@@ -492,7 +511,45 @@ export function namespaceFixture(cert: string, key: string) {
 	};
 }
 
-function modelResponse(model: string, delta: object, finish_reason: "stop" | "tool_calls") {
+function modelResponse(
+	model: string,
+	delta: {
+		role: string;
+		content?: string;
+		tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+	},
+	finish_reason: "stop" | "tool_calls",
+	responses: boolean,
+) {
+	if (responses) {
+		const item = delta.tool_calls?.[0];
+		const output = item
+			? {
+					type: "function_call",
+					id: item.id,
+					call_id: item.id,
+					name: item.function.name,
+					arguments: item.function.arguments,
+				}
+			: {
+					type: "message",
+					id: "fixture-output",
+					role: "assistant",
+					content: [{ type: "output_text", text: delta.content }],
+				};
+		const events = [
+			{
+				type: "response.output_item.added",
+				output_index: 0,
+				item: item ? { ...output, arguments: "" } : { ...output, content: [] },
+			},
+			{ type: "response.output_item.done", output_index: 0, item: output },
+			{ type: "response.completed", response: { id: "fixture-response", status: "completed" } },
+		];
+		return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+			headers: { "Content-Type": "text/event-stream" },
+		});
+	}
 	const response = {
 		id: "audit-completion",
 		object: "chat.completion.chunk",

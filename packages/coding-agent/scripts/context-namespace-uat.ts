@@ -611,7 +611,7 @@ async function runInventoryNavigation(fixture: Fixture, profile: Profile) {
 			type: "oauth",
 			access: "fixture-access",
 			refresh: "fixture-refresh",
-			accountId: "fixture-account",
+			accountId: "123456789012",
 			expires: Date.now() + 3_600_000,
 		});
 	} finally {
@@ -743,7 +743,7 @@ async function runInventoryNavigation(fixture: Fixture, profile: Profile) {
 async function configureLiteLLM(fixture: Fixture, profile: Profile) {
 	const baseUrl = new URL("/v1", fixture.server.url).href;
 	const gateway = liteLLMGateway(baseUrl, modelKey, { catalog: baseUrl });
-	seedLiteLLMQualifications(profile.agentDir, gateway, startupModelIds, { transport: "openai-completions" });
+	seedLiteLLMQualifications(profile.agentDir, gateway, startupModelIds);
 	await Bun.write(
 		join(profile.agentDir, "models.yml"),
 		JSON.stringify({
@@ -995,6 +995,7 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 	const family = "OpenAI · LiteLLM";
 	const status = ":default";
 	const flags = ["--tools", "xcsh_api"];
+	const config = join(profile.agentDir, "config.yml");
 	const assertTail = (view: string) => {
 		assert(!view.includes(banner), "Startup banner is pinned at the live tail");
 		assert(!hint.test(view), "Namespace guidance is pinned at the live tail");
@@ -1011,6 +1012,7 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 		suppressInherited: true,
 	});
 	await configureLiteLLM(fixture, profile);
+	await Bun.write(config, `${await Bun.file(config).text()}\nrouting:\n  defaultModelFamily: litellm/openai\n`);
 	const app = terminalSession(profile, flags);
 	try {
 		await app.ready();
@@ -1107,7 +1109,6 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 		await app.close();
 	}
 
-	const config = join(profile.agentDir, "config.yml");
 	await Bun.write(config, (await Bun.file(config).text()).replace("startup:\n", "startup:\n  quiet: true\n"));
 	const quiet = terminalSession(profile, flags);
 	try {
