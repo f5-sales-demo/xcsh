@@ -358,7 +358,7 @@ export async function loginOpenAICodexDevice(
 		userCode: initData.user_code,
 		expiresInSeconds: DEVICE_FLOW_TIMEOUT_MS / 1000,
 	});
-	if (options.onPrompt) {
+	if (options.onPrompt && options.waitForDeviceCodePrompt !== false) {
 		await options.onPrompt({
 			message: "Press Enter after opening the verification page, or type c to copy the one-time code.",
 			placeholder: "Enter to continue; c to copy",

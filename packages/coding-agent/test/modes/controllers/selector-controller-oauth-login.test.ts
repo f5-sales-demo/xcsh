@@ -1,12 +1,13 @@
 import { beforeAll, expect, it, vi } from "bun:test";
 import { getBundledModel, type Model, type OAuthLoginCallbacks } from "@f5-sales-demo/pi-ai";
-import { type Component, Container } from "@f5-sales-demo/pi-tui";
+import { Container } from "@f5-sales-demo/pi-tui";
 import type { ProviderAccessState } from "../../../src/config/model-registry";
 import { Settings } from "../../../src/config/settings";
 import { SelectorController } from "../../../src/modes/controllers/selector-controller";
 import { OAuthManualInputManager } from "../../../src/modes/oauth-manual-input";
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
+import type { ModelFamilyId, ModelFamilyReview } from "../../../src/routing/model-families";
 
 const enter = "\r";
 const down = "\x1b[B";
@@ -14,8 +15,8 @@ const esc = "\x1b";
 const authUrl = "https://login.example.test/authorize?state=synthetic-state&code_challenge=synthetic-challenge";
 
 const codexModel = {
-	...getBundledModel("openai-codex", "gpt-6-sol")!,
-	id: "gpt-6-sol",
+	...getBundledModel("openai-codex", "gpt-6.1-terra")!,
+	id: "gpt-6.1-terra",
 	provider: "openai-codex",
 	api: "openai-codex-responses",
 } satisfies Model;
@@ -36,7 +37,9 @@ function harness(initialConnections: string[] = []) {
 	const refreshProvider = vi.fn(async (_provider: string, _mode: string) => {});
 	const refresh = vi.fn(async () => {});
 	const initializeModelFamily = vi.fn(async () => {});
-	const applyModelFamily = vi.fn(async () => {});
+	const applyModelFamily = vi.fn(async (id: ModelFamilyId, _review: ModelFamilyReview, save: boolean) => {
+		if (save) settings.set("routing.defaultModelFamily", id);
+	});
 	const ctx = {
 		editorContainer,
 		editor,
@@ -51,14 +54,6 @@ function harness(initialConnections: string[] = []) {
 		showError: vi.fn(),
 		showWarning: vi.fn(),
 		openInBrowser: vi.fn(),
-		showHookCustom: (
-			factory: (ui: unknown, theme: unknown, keys: unknown, done: (value: unknown) => void) => Component,
-		) =>
-			new Promise(resolve => {
-				const component = factory({ terminal: { rows: 24 }, requestRender() {} }, {}, {}, resolve);
-				component.handleInput?.(down);
-				component.handleInput?.(enter);
-			}),
 		session: {
 			sessionId: "model-wizard-test",
 			scopedModels: [],
@@ -81,6 +76,8 @@ function harness(initialConnections: string[] = []) {
 				refreshProvider,
 				getConfiguredProviderIds: () => new Set<string>(),
 				getAvailable: () => (stored.has("openai-codex") ? [codexModel] : []),
+				getAutomaticModelCandidates: (provider: string, models: Model[]) =>
+					models.filter(model => model.provider === provider),
 				getApiKey: async () => "synthetic-entitlement",
 				getLiteLLMAnthropicMessagesRoute: () => undefined,
 				getProviderDiscoveryState: () => ({ status: "ok", stale: false, models: [codexModel.id] }),
@@ -131,7 +128,7 @@ it("opens Add Model Provider from an empty profile and leaves Claude Pro unavail
 	expect(h.login).not.toHaveBeenCalled();
 });
 
-it("shows one row per configured provider and a direct review for ChatGPT", () => {
+it("uses one provider selection to save the sole ChatGPT family", async () => {
 	const h = harness(["litellm", "anthropic", "openai-codex", "abliteration"]);
 	h.controller.showModelSelector();
 	const frame = h.frame();
@@ -140,14 +137,13 @@ it("shows one row per configured provider and a direct review for ChatGPT", () =
 	expect(frame).not.toContain("Search families");
 	h.key(down);
 	h.key(enter);
-	expect(h.frame()).toContain("Review model family");
-	expect(h.frame()).toContain("ChatGPT Plus/Pro");
-	expect(h.frame()).toContain("apply and save");
-	expect(h.frame()).not.toContain("Abliteration");
-	expect(h.applyModelFamily).not.toHaveBeenCalled();
+	await Bun.sleep(0);
+	expect(h.applyModelFamily).toHaveBeenCalledWith("openai-codex/openai", expect.anything(), true);
+	expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe("openai-codex/openai");
+	expect(h.frame()).not.toContain("Review model family");
 });
 
-it("adds ChatGPT after Abliteration and keeps the connection when review is cancelled", async () => {
+it("saves ChatGPT immediately after sign-in when adding a second provider", async () => {
 	const h = harness(["abliteration"]);
 	h.controller.showModelSelector();
 	h.key(down);
@@ -159,13 +155,20 @@ it("adds ChatGPT after Abliteration and keeps the connection when review is canc
 	h.key(enter);
 	await Bun.sleep(0);
 	expect(h.refreshProvider).toHaveBeenCalledWith("openai-codex", "online");
-	expect(h.frame()).toContain("Review model family");
-	h.key(esc);
-	expect(h.frame()).toContain("ChatGPT Plus/Pro");
-	expect(h.frame()).toContain("Abliteration");
-	expect(h.applyModelFamily).not.toHaveBeenCalled();
-	expect(h.initializeModelFamily).not.toHaveBeenCalled();
-	expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe("none");
+	expect(h.applyModelFamily).toHaveBeenCalledTimes(1);
+	expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe("openai-codex/openai");
+	expect(h.frame()).not.toContain("Confirm");
+});
+
+it("keeps the saved selection when a direct provider selection fails", async () => {
+	const h = harness(["openai-codex"]);
+	h.ctx.settings.set("routing.defaultModelFamily", "abliteration/abliteration");
+	h.applyModelFamily.mockRejectedValueOnce(new Error("Could not save the selection."));
+	h.controller.showModelSelector();
+	h.key(enter);
+	await Bun.sleep(0);
+	expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe("abliteration/abliteration");
+	expect(h.frame()).toContain("Could not save the selection.");
 });
 
 it("uses in-wizard manual callback entry from a narrow SSH browser frame", async () => {
@@ -191,7 +194,7 @@ it("uses in-wizard manual callback entry from a narrow SSH browser frame", async
 		h.key(enter);
 		await Bun.sleep(0);
 		expect(h.ctx.openInBrowser).not.toHaveBeenCalled();
-		expect(h.frame()).toContain("Review model family");
+		expect(h.applyModelFamily).toHaveBeenCalledTimes(1);
 	} finally {
 		if (previousSshConnection === undefined) delete process.env.SSH_CONNECTION;
 		else process.env.SSH_CONNECTION = previousSshConnection;

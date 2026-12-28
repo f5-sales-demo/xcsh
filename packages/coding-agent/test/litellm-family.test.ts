@@ -464,7 +464,7 @@ test("the controller shows the committed family and saved default across answer-
 		expect(render()).toContain("Current · Anthropic · LiteLLM");
 		press("\x1b[B");
 		expect(render()).toContain("litellm/gpt-6.2-sol");
-		expect(render()).toContain("Enter: apply and save");
+		expect(render()).toContain("Enter: select family");
 
 		Object.defineProperty(session, "isStreaming", { value: true, configurable: true });
 		try {

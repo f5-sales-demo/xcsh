@@ -322,9 +322,13 @@ it("renders every named element and wraps long values without clipping", async (
 				expect(text.replace(/[^a-z$]/g, "")).toContain("finalmarker$");
 				expect(text).not.toMatch(/more elements|more rows/);
 			}
-			await expect(tool.execute("old", { action: "list", collection: "apiGroups", page: 1 })).rejects.toThrow(
-				"Omit page and pageSize",
-			);
+			const reads = fetch.mock.calls.length;
+			const invalid = await tool.execute("old", { action: "list", collection: "apiGroups", page: 1 });
+			expect(invalid).toMatchObject({
+				isError: true,
+				content: [{ type: "text", text: expect.stringContaining("Omit page and pageSize") }],
+			});
+			expect(fetch).toHaveBeenCalledTimes(reads);
 		} finally {
 			fetch.mockRestore();
 		}

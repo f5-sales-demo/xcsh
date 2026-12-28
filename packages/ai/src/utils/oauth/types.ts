@@ -111,6 +111,8 @@ export interface OAuthController {
 	signal?: AbortSignal;
 	/** Provider-specific ChatGPT login choice selected by an interactive client. */
 	method?: "auto" | "browser" | "device";
+	/** Start ChatGPT device polling as soon as the code is presented. */
+	waitForDeviceCodePrompt?: boolean;
 }
 
 export interface OAuthLoginCallbacks extends OAuthController {

@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { getAgentDbPath } from "@f5-sales-demo/pi-utils";
 import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
+import { parseDocument } from "yaml";
 import { liteLLMGateway } from "../src/config/litellm-audit";
 import { TENANT_OVERVIEW_TOOL } from "../src/routing/tenant-overview-intent";
 import {
@@ -366,6 +367,8 @@ function caretOffset(line: string, prefix: string): number {
 }
 
 async function searchInteractions(fixture: Fixture, profile: Profile) {
+	fixture.options.familyCatalog = true;
+	await configureLiteLLM(fixture, profile);
 	let app = terminalSession(profile, []);
 	const steps: object[] = [];
 	const failures: string[] = [];
@@ -422,6 +425,10 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 	};
 	try {
 		await app.ready();
+		await app.wait(
+			"configured model and context guidance",
+			view => view.includes("OpenAI · LiteLLM") && view.includes("Optional F5 XC setup"),
+		);
 		await app.command("/context");
 		await app.wait("Choose a profile");
 		app.send(enter);
@@ -491,7 +498,7 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		await app.wait("Choose a profile");
 		app.send("Operating tenant");
 		await app.wait("Search: Operating tenant");
-		await app.wait("Enter: use profile");
+		await app.wait("Enter: use saved scope");
 		app.send(enter);
 		await app.wait("127:west");
 		const resumed = await journals(profile.root);
@@ -507,36 +514,34 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		);
 		app.send(esc);
 		await app.wait("closed profile", view => !view.includes("Choose a profile"));
-		await app.command("/login");
-		await app.wait("Search providers");
-		await edit("provider", "Search providers: ", "o", "p", "enai");
+		await app.command("/model");
+		await app.wait("Model providers");
+		app.send(down, enter);
+		await app.wait("Add Model Provider", view => view.includes("Choose a provider to connect."));
+		await app.wait("ChatGPT connection selected", view => /[│|]\s*[❯>]\s+ChatGPT Plus\/Pro/.test(view));
 		app.send(esc);
-		await app.wait("cleared provider search", view => !view.includes("Search providers: openai"));
+		await app.wait("returned to model providers", view => view.includes("Model providers"));
 		app.send(esc);
-		await app.wait("closed provider", view => !view.includes("Search providers"));
+		await app.wait("closed provider setup", view => !view.includes("Model providers"));
 		app.send("editor focus restored");
 		await app.wait("editor focus restored");
 		await app.close();
-		fixture.options.familyCatalog = true;
-		await configureLiteLLM(fixture, profile);
 		const [, balanced] = startupModelIds;
 		app = terminalSession(profile, ["--model-family", "litellm/openai"]);
 		await app.ready();
 		await app.wait("OpenAI · LiteLLM");
 		await app.command("/model");
+		await app.wait("Model providers");
+		app.send(enter);
 		await app.wait("Model families");
 		await edit("model", "Search families: ", "o", "p", "enai");
 		app.send(esc);
 		await app.wait("cleared model search", view => !view.includes("Search families: openai"));
 		app.send(esc);
-		await app.wait("closed model", view => !view.includes("Model families"));
-		await app.command("/login");
-		await app.wait("Search providers:");
-		app.send("litellm");
-		await app.wait("Enter: choose family");
+		await app.wait("returned to providers", view => view.includes("Model providers"));
 		app.send(enter);
 		await app.wait("Model families");
-		await app.wait("Enter: apply and save");
+		await app.wait("Enter: select family");
 		assert.ok(app.screen().includes(balanced));
 		assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, 0);
 		app.send(enter);
@@ -548,7 +553,7 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		await app.wait("AUDIT_ROUTE_OK");
 		assert.deepEqual(
 			fixture.modelRequests.filter(request => request.method === "POST"),
-			[{ method: "POST", path: "/v1/chat/completions", model: balanced }],
+			[{ method: "POST", path: "/v1/responses", model: balanced }],
 		);
 		await waitFor(async () => {
 			for (const { file } of await journals(profile.root)) {
@@ -574,7 +579,6 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 async function runConsoleSearch(fixture: Fixture, profile: Profile) {
 	fixture.options.familyCatalog = true;
 	await configureLiteLLM(fixture, profile);
-	await appendFile(join(profile.agentDir, "config.yml"), "\nrouting:\n  defaultModelFamily: litellm/openai\n");
 	const app = terminalSession(profile, []);
 	try {
 		await app.ready();
@@ -745,6 +749,10 @@ async function configureLiteLLM(fixture: Fixture, profile: Profile) {
 	const baseUrl = new URL("/v1", fixture.server.url).href;
 	const gateway = liteLLMGateway(baseUrl, modelKey, { catalog: baseUrl });
 	seedLiteLLMQualifications(profile.agentDir, gateway, startupModelIds);
+	const config = join(profile.agentDir, "config.yml");
+	const settings = parseDocument(await Bun.file(config).text());
+	settings.setIn(["routing", "defaultModelFamily"], "litellm/openai");
+	await Bun.write(config, String(settings));
 	await Bun.write(
 		join(profile.agentDir, "models.yml"),
 		JSON.stringify({
@@ -802,7 +810,6 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 	});
 
 	await configureLiteLLM(fixture, profile);
-	await appendFile(join(profile.agentDir, "config.yml"), "\nrouting:\n  defaultModelFamily: litellm/openai\n");
 	const app = terminalSession(profile, []);
 	let managed = false;
 	async function turn(
@@ -1014,7 +1021,6 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 		suppressInherited: true,
 	});
 	await configureLiteLLM(fixture, profile);
-	await Bun.write(config, `${await Bun.file(config).text()}\nrouting:\n  defaultModelFamily: litellm/openai\n`);
 	const app = terminalSession(profile, flags);
 	try {
 		await app.ready();

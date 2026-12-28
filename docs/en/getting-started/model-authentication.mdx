@@ -27,9 +27,9 @@ Direct Claude Pro sign-in is unavailable. Choose the Anthropic family under Lite
 
 1. Open `/model` and choose **Add Model Provider**.
 2. Follow the provider's instructions. The wizard accepts a browser redirect URL when the browser cannot reach the terminal's callback server. Follow the on-screen copy instructions to transfer a sign-in URL or device code to another device.
-3. Review the model assignments and choose **Apply**. That saves the family for the current conversation and future sessions.
+3. Choose a family when the provider offers more than one. xcsh saves the selection for the current conversation and future sessions.
 
-Escape goes back. You can sign in successfully and leave the family review without changing your current selection. Use `/logout` to remove a stored provider credential from xcsh.
+Escape goes back. A successful connection to a provider with one qualified family selects it automatically. Use `/logout` to remove a stored provider credential from xcsh.
 
 ### Connect ChatGPT from a headless terminal
 
@@ -38,4 +38,4 @@ xcsh login openai --device-auth
 xcsh --model-family openai-codex/openai --no-tools --print "Reply with only: xcsh is ready"
 ```
 
-The shell sign-in command stores the connection. Open `/model` in an interactive session to review and save a default. Keep credentials and one-time codes out of prompts, command arguments, and repository files.
+The shell sign-in command stores the connection. Open `/model` in an interactive session and choose ChatGPT to save its family as the default. Keep credentials and one-time codes out of prompts, command arguments, and repository files.
