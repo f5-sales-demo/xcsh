@@ -1,6 +1,42 @@
 import type { CDPEvents, CDPSession, Page } from "puppeteer-core";
 import { type NetworkCapture, safeUrl } from "./evidence";
 
+const diagnosticsWorld = "xcsh-chrome-diagnostics";
+const longTaskSupported =
+	'typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes.includes("longtask")';
+
+async function observeLongTasks(cdp: CDPSession, frameId: string): Promise<boolean> {
+	try {
+		const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
+			frameId,
+			worldName: diagnosticsWorld,
+		});
+		const { result } = await cdp.send("Runtime.evaluate", {
+			expression: longTaskSupported,
+			contextId: executionContextId,
+			returnByValue: true,
+		});
+		if (result.value !== true) return false;
+		await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+			worldName: diagnosticsWorld,
+			source: `(() => {
+				if (self !== top || !(${longTaskSupported})) return;
+				const tasks = [];
+				globalThis.xcshChromeLongTasks = tasks;
+				new PerformanceObserver(list => {
+					for (const entry of list.getEntries()) {
+						if (tasks.length === 30) break;
+						tasks.push({ start: entry.startTime, duration: entry.duration });
+					}
+				}).observe({ type: "longtask", buffered: true });
+			})()`,
+		});
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export const inspectionAreas = [
 	"network",
 	"console",
@@ -158,10 +194,7 @@ export async function observe(
 				});
 		});
 		cdp.on("Audits.issueAdded", event => current()?.event({ source: "issue", ...browserIssue(event) }));
-		cdp.on("PerformanceTimeline.timelineEventAdded", ({ event }) => {
-			if (event.type !== "long-task" || longTasks.length >= 30) return;
-			longTasks.push({ frame: event.frameId, start: event.time, duration: event.duration });
-		});
+
 		const workers = new Map<string, { type: string; url?: string; frame?: string }>();
 		const registrations = new Map<string, { scope: string }>();
 		cdp.on("Target.targetCreated", ({ targetInfo: info }) => {
@@ -179,7 +212,6 @@ export async function observe(
 					registrations.set(entry.registrationId, { scope });
 			}
 		});
-		const longTasks: { frame: string; start: number; duration?: number }[] = [];
 		const capability = async (enable: Promise<unknown>) =>
 			enable.then(
 				() => true,
@@ -188,7 +220,7 @@ export async function observe(
 		const [issues, workerRegistration, longTask, targetDiscovery] = await Promise.all([
 			capability(cdp.send("Audits.enable")),
 			capability(cdp.send("ServiceWorker.enable")),
-			capability(cdp.send("PerformanceTimeline.enable", { eventTypes: ["long-task"] })),
+			observeLongTasks(cdp, mainFrame),
 			capability(cdp.send("Target.setDiscoverTargets", { discover: true })),
 		]);
 		cdp.once("Inspector.detached", () => {
@@ -203,7 +235,6 @@ export async function observe(
 			capabilities: { network: true, issues, workerRegistration, longTask, targetDiscovery },
 			workers,
 			registrations,
-			longTasks,
 		};
 	} catch (error) {
 		await cdp.detach().catch(() => {});
@@ -268,6 +299,7 @@ export async function inspectPage(observation: Observation, area: InspectionArea
 			const n = performance.getEntriesByType("navigation")[0];
 			return {
 				milestones: n && {domInteractive: n.domInteractive, domContentLoaded: n.domContentLoadedEventEnd, load: n.loadEventEnd},
+				longTasks: globalThis.xcshChromeLongTasks,
 				resources: performance.getEntriesByType("resource").slice(0, 30).map(r => [r.name, r.startTime, r.duration, r.transferSize]),
 			};
 		})()`,
@@ -275,7 +307,7 @@ export async function inspectPage(observation: Observation, area: InspectionArea
 	if (area !== "dom" && area !== "scripts" && area !== "performance") return {};
 	const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
 		frameId: main.id,
-		worldName: "xcsh-chrome-diagnostics",
+		worldName: diagnosticsWorld,
 	});
 	const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", {
 		contextId: executionContextId,
@@ -298,10 +330,15 @@ export async function inspectPage(observation: Observation, area: InspectionArea
 				type,
 			})),
 		};
-	const perf = result.value as { milestones?: object; resources: [string, number, number, number][] };
+	const perf = result.value as {
+		milestones?: object;
+		resources: [string, number, number, number][];
+		longTasks?: { start: number; duration: number }[];
+	};
 	return {
 		milestones: perf.milestones,
-		longTasks: observation.longTasks.slice(-30),
+		longTasks: (perf.longTasks ?? []).map(task => ({ ...task, frame: main.id })),
+		longTasksAvailable: perf.longTasks !== undefined,
 		resources: perf.resources.map(([url, start, duration, transferSize]) => ({
 			url: safeUrl(url),
 			start,

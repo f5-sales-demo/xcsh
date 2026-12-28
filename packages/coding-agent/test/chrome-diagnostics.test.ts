@@ -103,6 +103,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				if (url.pathname === "/start")
 					return Response.redirect(new URL("/result?value=xyz-private", url).href, 302);
 				if (url.pathname === "/outside") return Response.redirect(outside.url.href, 302);
+				if (url.pathname === "/performance") {
+					return new Response(
+						"<h1>Performance fixture</h1><script>const end=performance.now()+90; while(performance.now()<end) {}</script>",
+						{ headers: { "Content-Type": "text/html" } },
+					);
+				}
 				return new Response("<title>Scoped fixture</title><h1>Local</h1>", {
 					headers: { "Content-Type": "text/html" },
 				});
@@ -133,6 +139,19 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			const dom = await workspace.execute({ action: "inspect", area: "dom", id: sessionId });
 			expect(dom.findings).toMatchObject({ counts: { h1: 1 } });
 			await workspace.execute({ action: "capture-stop", captureId });
+			const measurement = await workspace.execute({ action: "capture-start", sessionId, path: "/performance" });
+			let observedLongTask = false;
+			for (let attempt = 0; attempt < 20; attempt++) {
+				const result = await workspace.execute({ action: "inspect", area: "performance", id: sessionId });
+				const tasks = result.findings?.longTasks as { duration: number }[] | undefined;
+				if (tasks?.some(task => task.duration >= 50)) {
+					observedLongTask = true;
+					break;
+				}
+				await Bun.sleep(50);
+			}
+			expect(observedLongTask).toBe(true);
+			await workspace.execute({ action: "capture-stop", captureId: measurement.captureId! });
 			const interrupted = await workspace.execute({ action: "capture-start", sessionId, path: "/outside" });
 			expect(interrupted.state).toBe("interrupted");
 			expect(outsideAccessed).toBe(false);
