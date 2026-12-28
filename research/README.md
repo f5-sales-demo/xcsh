@@ -11,7 +11,7 @@ Maintained assets must use environment-provided credentials. Reports, screenshot
 
 ## Archived
 
-- `archive/autoresearch/` preserves completed autoresearch campaigns.
+- `archive/autoresearch/` preserves completed campaigns from the retired bundled Autoresearch workflow.
 - `archive/plugin-discovery/` preserves the completed plugin-discovery experiment.
 - `archive/edit-benchmark/` preserves sanitized benchmark summaries when they are useful for comparison.
 
