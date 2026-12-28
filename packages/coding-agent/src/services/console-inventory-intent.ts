@@ -21,6 +21,8 @@ import {
 	selectedInventoryNamespace,
 } from "./inventory-namespace-intent";
 import { originPoolIntent } from "./origin-pool-intent";
+import { WAAP_INVENTORY_ROUTES } from "./waap-inventory-fields";
+import { isNamespaceName } from "./xcsh-namespace";
 
 type LocalIntent =
 	| {
@@ -152,6 +154,21 @@ export function consoleInventoryIntent(
 	const selected = selectedInventoryNamespace.test(subject);
 	if (namespace) subject = subject.slice(0, namespace.index) + subject.slice(namespace.index + namespace[0].length);
 	subject = subject.replace(allInventoryNamespaces, "").replace(selectedInventoryNamespace, "");
+	const waap = waapInventoryRequest(subject.trim().replace(/\s+please$/i, ""), detail?.[2]);
+	if (waap) {
+		if (otherNamespace) return { kind: "clarify", message: "Give one exact namespace name for this inventory." };
+		const explicit = namespace?.[1]?.toLowerCase();
+		if ((all && (namespace || selected)) || (namespace && selected) || (explicit && !isNamespaceName(explicit)))
+			return { kind: "clarify", message: "Choose one namespace or request all namespaces." };
+		return {
+			kind: "query",
+			query: {
+				...newConsoleInventoryQuery(waap.route, explicit),
+				namespaceScope: all ? "all" : explicit ? "explicit" : "selected",
+				filters: waap.filters,
+			},
+		};
+	}
 	const localStatus =
 		/^(?:(?:local status|site status|site conditions) (?:for|of) (?:the )?health[ -]?check\s+(?:(?:named|called)\s+)?["'`]?([a-z0-9.-]+)["'`]?|health[ -]?check\s+["'`]?([a-z0-9.-]+)["'`]?\s+(?:local status|site status|site conditions))(?:\s+(?:at|for|on|in)\s+(?:site\s+)?["'`]?([a-z0-9.-]+)["'`]?)?$/i.exec(
 			subject.trim(),
@@ -282,4 +299,35 @@ export function consoleInventoryIntent(
 			kind: "clarify",
 			message: `Choose a Console destination:\n${matches.map(inventoryRouteLabel).join("\n")}`,
 		};
+}
+
+function waapInventoryRequest(subject: string, named?: string) {
+	const resource =
+		/^(?:(?:waap|web app (?:&|and) api protection) )?(app firewalls?|rate[ -]limiter polic(?:y|ies)|openapi files?)(?=\s|$)/i.exec(
+			subject,
+		);
+	if (!resource) return;
+	const kind = normalize(resource[1]!);
+	const route = consoleInventoryRoute(
+		kind.startsWith("app firewall")
+			? WAAP_INVENTORY_ROUTES.appFirewall
+			: kind.startsWith("rate limiter")
+				? WAAP_INVENTORY_ROUTES.rateLimiterPolicy
+				: WAAP_INVENTORY_ROUTES.files,
+	);
+	if (!route) return;
+	const suffix = subject
+		.slice(resource[0].length)
+		.trim()
+		.replace(/(?:^|\s+)(?:in|from) (?:the )?(?:waap|web app (?:&|and) api protection)(?: workspace)?$/i, "");
+	const contains = /^(?:with names? containing|where (?:the )?name contains)\s+(.+)$/i
+		.exec(suffix)?.[1]
+		?.replace(/^(["'`])(.*)\1$/, "$2");
+	const exact =
+		named ??
+		/^(?:named|called)\s+(.+)$/i.exec(suffix)?.[1]?.replace(/^(["'`])(.*)\1$/, "$2") ??
+		(/(?:firewall|policy|file)$/.test(kind) ? suffix.replace(/^(["'`])(.*)\1$/, "$2") : undefined);
+	if (contains && /^[\w.@ -]{1,253}$/.test(contains) && contains.trim()) return { route, filters: { name: contains } };
+	if (isInventoryObjectName(exact)) return { route, filters: { exactName: exact } };
+	if (!suffix && !named) return { route, filters: {} };
 }

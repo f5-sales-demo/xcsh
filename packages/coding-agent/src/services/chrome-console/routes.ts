@@ -43,8 +43,13 @@ export function consoleRequest(
 	return undefined;
 }
 
-const viewOverlay = /^\(overlay:object-editor;mode=view;name=[\w.~-]+;namespace=[\w.~-]+;objectType=[\w.~-]+\)$/;
+const viewOverlay =
+	/^\(overlay:object-editor;mode=view;name=[\w.~-]+;namespace=[\w.~-]+;objectType=[\w.~-]+(?:;initialActiveTab=(?:Form|JSON))?\)$/;
 const writeFlow = /(?:^|\/)(?:add|create|edit|new|delete|remove|clone|duplicate|import)(?:\/|$)/i;
+
+export function withoutDrawerTab(path: string): string {
+	return path.replace(/;initialActiveTab=(?:Form|JSON)\)$/, ")");
+}
 
 export function surveyConsoleRequest(
 	method: string,

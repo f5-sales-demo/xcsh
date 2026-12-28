@@ -34,6 +34,7 @@ import {
 	originPoolSettings,
 	TCP_LOAD_BALANCER_COLLECTION_PATH,
 } from "./origin-pool-inventory";
+import { OPENAPI_FILES_PATH, waapInventoryColumns } from "./waap-inventory-fields";
 import { isNamespaceName } from "./xcsh-namespace";
 
 const byId = new Map((coverage as ConsoleInventoryRoute[]).map(route => [route.id, route]));
@@ -47,6 +48,14 @@ export const isOriginPoolRoute = (route: ConsoleInventoryRoute | undefined): boo
 	route?.reader?.kind === "collection" && route.reader.path === ORIGIN_POOL_COLLECTION_PATH;
 export const isHealthCheckRoute = (route: ConsoleInventoryRoute | undefined): boolean =>
 	route?.reader?.kind === "collection" && route.reader.path === HEALTH_CHECK_COLLECTION_PATH;
+
+export function inventoryResourceType(route: ConsoleInventoryRoute | undefined): string | undefined {
+	const reader = route?.reader;
+	if (reader?.kind === "collection") return reader.path;
+	if (reader?.kind === "openapi-files") return OPENAPI_FILES_PATH;
+	if (reader?.kind === "iam") return `iam:${reader.collection}`;
+	return reader?.kind;
+}
 
 export const requiresCompleteDescription = (route: ConsoleInventoryRoute | undefined) =>
 	isOriginPoolRoute(route) || isHealthCheckRoute(route);
@@ -118,7 +127,7 @@ export function parseInventoryOptions(
 	if (tokens.join(" ").replace(/\s+/g, " ") !== input.trim().replace(/\s+/g, " ")) return;
 	if (tokens.length && route?.scope.kind !== "namespace" && !isHealthCheckRoute(route)) return;
 	const isOrigin = isOriginPoolRoute(route);
-	const allowsName = isOrigin || isHealthCheckRoute(route);
+	const allowsName = isOrigin || isHealthCheckRoute(route) || !!waapInventoryColumns(route);
 	for (let index = 0; index < tokens.length; index++) {
 		const flag = tokens[index];
 		if (
@@ -316,6 +325,11 @@ const labels: Record<string, string> = {
 	createdAt: "Created",
 	modifiedAt: "Modification Timestamp",
 	updatedAt: "Updated",
+	enforcementMode: "Enforcement Mode",
+	serverMatch: "Server Match",
+	ruleCount: "Rules",
+	versionCount: "Versions",
+	lastUpdated: "Last Updated",
 };
 const fields = (keys: string[]) => keys.map(id => ({ id, label: labels[id]! })) satisfies InventoryField[];
 const originFields = new Map(
@@ -328,6 +342,8 @@ export function consoleInventoryColumns(
 	route: ConsoleInventoryRoute,
 	relationship?: InventoryQuery["originPoolRelationship"],
 ): InventoryField[] {
+	const waap = waapInventoryColumns(route);
+	if (waap) return fields(waap);
 	switch (route.reader?.kind) {
 		case "http-load-balancers":
 			return [...httpLoadBalancerFields().values()];

@@ -52,7 +52,12 @@ const namedReadLimit = 64;
 const key = ({ namespace, name }: Pick<Resource, "namespace" | "name">) => namespace + "/" + name;
 const index = (resources: readonly Resource[]) => new Map(resources.map(resource => [key(resource), resource]));
 
-function referenceLocation(ref: Fields | undefined, localNamespace: string, kind: string, scope: InventorySubject) {
+export function referenceLocation(
+	ref: Fields | undefined,
+	localNamespace: string,
+	kind: string,
+	scope: InventorySubject,
+) {
 	const namespace = ref?.namespace === "" ? localNamespace : (ref?.namespace ?? localNamespace);
 	if (
 		!ref ||
@@ -66,7 +71,7 @@ function referenceLocation(ref: Fields | undefined, localNamespace: string, kind
 	return { namespace, name: ref.name };
 }
 
-function uidMatches(ref: Fields, item: Fields): boolean {
+export function uidMatches(ref: Fields, item: Fields): boolean {
 	const uid = apiFields(item.system_metadata)?.uid ?? item.uid;
 	return ref.uid == null || ref.uid === "" || ref.uid === uid;
 }

@@ -58,9 +58,14 @@ test("the survey proxy forwards only scoped GET and HEAD and strips view-only UR
 		expect(await send(`${prefix}/web/managed_tenant/other`)).toBe(403);
 		expect(await send(list + overlay.replace("mode=view", "mode=edit"))).toBe(403);
 		expect(await send(`${list}/create`)).toBe(403);
+		const drawerTab = (tab: string) => `${overlay.slice(0, -1)};initialActiveTab=${tab})`;
+		expect(await send(list + drawerTab("EDIT"))).toBe(403);
+		expect(await send(list + drawerTab("JSON").replace("mode=view", "mode=edit"))).toBe(403);
 		expect(await send(list + overlay)).toBe(204);
+		expect(await send(list + drawerTab("JSON"))).toBe(204);
+		expect(await send(list + drawerTab("Form"))).toBe(204);
 		expect(await send(api, "HEAD")).toBe(204);
-		expect(forwarded).toEqual([`GET ${upstream}${list}`, `HEAD ${upstream}${api}`]);
+		expect(forwarded).toEqual([...Array(3).fill(`GET ${upstream}${list}`), `HEAD ${upstream}${api}`]);
 		for (const location of ["https://other.example.test/web/home", `/managed_tenant/other${HOME}`]) {
 			redirect = location;
 			expect(await send(prefix + HOME)).toBe(502);

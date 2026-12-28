@@ -13,6 +13,7 @@ import {
 	consoleInventoryNamespaceLink,
 	consoleInventoryRoute,
 	inventoryCardRowNamespace,
+	inventoryResourceType,
 	inventoryTitle,
 	isOriginPoolRoute,
 	requiresCompleteDescription,
@@ -64,6 +65,7 @@ const timestampColumn = (id: string) =>
 	id === "createdAt" ||
 	id === "updatedAt" ||
 	id === "modifiedAt" ||
+	id === "lastUpdated" ||
 	httpLoadBalancerFields().get(id)?.format === "date-time";
 
 const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -135,6 +137,7 @@ export function inventoryDetails(card: InventoryCard): string {
 }
 
 export interface InventoryResourceLink {
+	column?: string;
 	target: InventoryResourceTarget;
 	row: number;
 	start: number;
@@ -160,7 +163,9 @@ function tableColumns(ids: readonly string[], custom?: boolean): TableColumn[] {
 	const columns = ids.map((id, index): TableColumn => ({ id, index, timestamp: timestampColumn(id) }));
 	if (custom) return columns;
 	const created = ids.findIndex(id => id === "createdAt" || id === "system_metadata.creation_timestamp");
-	const modified = ids.findIndex(id => id === "modifiedAt" || id === "system_metadata.modification_timestamp");
+	const modified = ids.findIndex(
+		id => id === "modifiedAt" || id === "lastUpdated" || id === "system_metadata.modification_timestamp",
+	);
 	if (created < 0 || modified < 0) return columns;
 	const first = Math.min(created, modified);
 	columns[first] = { ...columns[first]!, timestamp: true, latestOf: [created, modified] };
@@ -231,7 +236,10 @@ export class InventoryCardComponent implements Component {
 				(query.originPoolRelationship?.kind === "forward" &&
 					card.rowNamespaces?.some(namespace => namespace !== query.namespace));
 			const columns = tableColumns(query.columns, query.customColumns).filter(
-				({ id }) => query.customColumns || (!grouped && !query.namespace) || !isNamespaceColumn(id),
+				({ id }) =>
+					query.customColumns ||
+					(!grouped && (!query.namespace || route?.reader?.kind === "openapi-files")) ||
+					!isNamespaceColumn(id),
 			);
 			const groups = grouped ? rowsByNamespace(card) : [["", card.rows.map((_, index) => index)] as const];
 			for (const [namespace, rows] of groups) {
@@ -275,15 +283,12 @@ export class InventoryCardComponent implements Component {
 		const nameColumn = columns.findIndex(({ id }) => id === "name" || id === "metadata.name");
 		const route = card.query.routeId ? consoleInventoryRoute(card.query.routeId) : undefined;
 		const originPool = isOriginPoolRoute(route);
-		const reader = route?.reader;
-		const resourceType =
-			reader?.kind === "collection"
-				? reader.path
-				: reader?.kind === "iam"
-					? `iam:${reader.collection}`
-					: (reader?.kind ?? (card.query.routeId ? undefined : "http-load-balancers"));
+		const fileVersions =
+			route?.reader?.kind === "openapi-files" ? columns.findIndex(column => column.id === "versionCount") : -1;
+		const resourceType = inventoryResourceType(route) ?? (card.query.routeId ? undefined : "http-load-balancers");
 		const targets = rows.map((row): InventoryResourceTarget | undefined => {
-			const name = columns[nameColumn] && card.rows[row]?.[columns[nameColumn].index]?.trim();
+			const name =
+				card.rowNames?.[row] ?? (columns[nameColumn] && card.rows[row]?.[columns[nameColumn].index]?.trim());
 			if (!name) return undefined;
 			const namespace = inventoryCardRowNamespace(card, row, route);
 			return {
@@ -378,6 +383,19 @@ export class InventoryCardComponent implements Component {
 					label: action.label,
 					open: action.open,
 				});
+			}
+			for (const cell of cells) {
+				if (fileVersions < 0 || cell.column !== fileVersions || this.options?.resourceLinks === false) continue;
+				const target = targets[cell.row - 1];
+				const label = cell.text.trimEnd();
+				if (!target || !label) continue;
+				const outputRow = tableStart + line;
+				const end = cell.start + visibleWidth(label);
+				const rendered = lines[outputRow]!;
+				this.resourceLinks.push({ column: "versionCount", target, row: outputRow, start: cell.start, end });
+				const before = sliceByColumn(rendered, 0, cell.start, true);
+				const after = sliceByColumn(rendered, end, width - end, true);
+				lines[outputRow] = `${before}${inventoryNameLinkStyle()}${label}\x1b[24m\x1b[39m${after}`;
 			}
 			const name = cells.find(cell => cell.column === nameColumn);
 			const row = (name?.row ?? 0) - 1;

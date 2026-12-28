@@ -13,7 +13,7 @@ export type ConsoleInventoryReader = {
 			evidence: "crosswalk" | "fixed-variant" | "operation";
 			reportsSystemMetadata?: true;
 	  }
-	| { kind: "http-load-balancers" | "namespaces"; operation: string }
+	| { kind: "http-load-balancers" | "namespaces" | "openapi-files"; operation: string }
 	| { kind: "iam"; collection: IamCollection }
 	| { kind: "quotas" }
 	| { kind: "support" }

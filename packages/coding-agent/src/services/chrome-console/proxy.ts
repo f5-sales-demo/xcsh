@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { consolePageLink, consoleRequest, SESSION_COOKIE, surveyConsoleRequest } from "./routes";
+import { isSurveyJson, surveyResponseLimit } from "./survey-response";
 
 const MAX_BODY = 1024 * 1024;
 const ttlSeconds = 60 * 60;
@@ -17,10 +18,21 @@ interface ProxyOptions {
 	fetch?: typeof globalThis.fetch;
 }
 
+export type ConsoleReadResponse = {
+	status: number;
+	contentType: string;
+	gap?: "truncated" | "stream-failed";
+	body?: Buffer;
+	location?: string;
+};
+
+type ResponseObserver = (source: URL, method: string) => ((response: ConsoleReadResponse) => void) | undefined;
+
 export interface ConsoleProxy {
 	origin: string;
 	cookie: string;
 	expires: number;
+	observeResponses?(observer: ResponseObserver): () => void;
 	close(): void;
 }
 
@@ -52,6 +64,7 @@ async function forward(
 	cookie: string,
 	expires: number,
 	options: ProxyOptions,
+	observer?: ResponseObserver,
 ): Promise<void> {
 	if (options.signal.aborted || Date.now() >= expires * 1000)
 		return refuse(res, 403, "Console session expired. Reopen with /chrome-console.");
@@ -88,7 +101,9 @@ async function forward(
 		return refuse(res, 403, "Outside the active Console context.");
 	const disconnect = new AbortController();
 	const signal = AbortSignal.any([options.signal, disconnect.signal, AbortSignal.timeout(30_000)]);
-	res.on("close", () => disconnect.abort());
+	res.on("close", () => {
+		if (!res.writableFinished) disconnect.abort();
+	});
 	const headers = new Headers({ Authorization: `APIToken ${options.token}` });
 	for (const header of ["accept", "if-match", "if-none-match"] as const) {
 		if (req.headers[header]) headers.set(header, req.headers[header]);
@@ -119,6 +134,8 @@ async function forward(
 	}
 	signal.throwIfAborted();
 	const url = new URL(options.upstream + request.path + request.query);
+	// Bind the observation to the action that issued the browser request.
+	const capture = observer?.(new URL(target, options.upstream), method);
 	const upstream = await (options.fetch ?? fetch)(url.href, { method, headers, body, redirect: "manual", signal });
 	try {
 		signal.throwIfAborted();
@@ -139,6 +156,7 @@ async function forward(
 				Location: next.pathname + next.search + next.hash,
 				"Cache-Control": "no-store",
 			});
+			capture?.({ status: upstream.status, contentType: "", location: next.pathname + next.search + next.hash });
 			res.end();
 			return;
 		}
@@ -162,8 +180,33 @@ async function forward(
 		const etag = upstream.headers.get("etag");
 		if (etag) res.setHeader("ETag", etag);
 		res.statusCode = upstream.status;
-		if (upstream.body) await pipeline(upstream.body, res, { signal });
-		else res.end();
+		const contentType = type.split(";", 1)[0]!.trim().toLowerCase();
+		if (!upstream.body) res.end();
+		else if (capture && upstream.ok && (contentType === "text/html" || isSurveyJson(contentType))) {
+			// Tap the decoded bytes already on their way to Chrome. Never refetch a
+			// response or buffer more than the extraction limit.
+			const chunks: Buffer[] = [];
+			let size = 0;
+			const tap = new TransformStream<Uint8Array, Uint8Array>({
+				transform(chunk, controller) {
+					size += chunk.byteLength;
+					if (size <= surveyResponseLimit) chunks.push(Buffer.from(chunk));
+					else chunks.length = 0;
+					controller.enqueue(chunk);
+				},
+			});
+			try {
+				await pipeline(upstream.body.pipeThrough(tap), res, { signal });
+				capture(
+					size <= surveyResponseLimit
+						? { status: upstream.status, contentType, body: Buffer.concat(chunks) }
+						: { status: upstream.status, contentType, gap: "truncated" },
+				);
+			} catch (error) {
+				capture({ status: upstream.status, contentType, gap: "stream-failed" });
+				throw error;
+			}
+		} else await pipeline(upstream.body, res, { signal });
 	} finally {
 		if (!upstream.bodyUsed) await upstream.body?.cancel().catch(() => {});
 	}
@@ -174,10 +217,11 @@ export async function startConsoleProxy(options: ProxyOptions): Promise<ConsoleP
 	const cookie = randomBytes(32).toString("base64url");
 	const expires = Math.floor(Date.now() / 1000) + ttlSeconds;
 	let origin = "";
+	let observer: ResponseObserver | undefined;
 	const server = createServer(
 		{ requestTimeout: 30_000, headersTimeout: 10_000, maxHeaderSize: 16_384 },
 		(req, res) => {
-			void forward(req, res, origin, cookie, expires, options).catch(() => {
+			void forward(req, res, origin, cookie, expires, options, observer).catch(() => {
 				if (res.destroyed) return;
 				if (res.headersSent || options.signal.aborted) res.destroy();
 				else refuse(res, 502, "XC Console request failed.");
@@ -205,7 +249,21 @@ export async function startConsoleProxy(options: ProxyOptions): Promise<ConsoleP
 		if (!bound || typeof bound === "string") throw new Error("Console loopback listener unavailable.");
 		origin = `http://xcsh-${randomBytes(16).toString("hex")}.localhost:${bound.port}`;
 		options.signal.addEventListener("abort", close, { once: true });
-		return { origin, cookie, expires, close };
+		return {
+			origin,
+			cookie,
+			expires,
+			close,
+			...(options.readOnly && {
+				observeResponses(listener: ResponseObserver) {
+					if (observer) throw new Error("A Console response observer is already active.");
+					observer = listener;
+					return () => {
+						if (observer === listener) observer = undefined;
+					};
+				},
+			}),
+		};
 	} catch (error) {
 		close();
 		throw error;
