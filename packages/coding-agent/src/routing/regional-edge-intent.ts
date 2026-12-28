@@ -55,8 +55,13 @@ export function regionalEdgeMapIntent(question: string): { operation: "regional_
 	const input = question.trim();
 	if (outsideScope(input) || !regionalEdgeSubject(input) || [...input.matchAll(externalProviders)].length) return;
 	if (!/\b(?:map|plot|visualize|visualise)\b/i.test(input) || mapExcluded(input)) return;
-	const query = regionQuery(input);
-	return query ? { operation: "regional_edges", query } : { operation: "regional_edges" };
+	const query = regionQuery(input).replace(
+		/^(?:(?:a|the)\s+)?(?:(?:world(?:wide)?|global)\s+)?map\s+(?:of|showing)\s+(?:the\s+)?/i,
+		"",
+	);
+	if (!query || /^(?:the|all(?: the)?|(?:the )?world|worldwide|global)$/i.test(query))
+		return { operation: "regional_edges" };
+	return { operation: "regional_edges", query };
 }
 
 export function mapExcluded(question: string): boolean {
