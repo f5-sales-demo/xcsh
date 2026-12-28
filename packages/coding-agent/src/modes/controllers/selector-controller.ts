@@ -786,15 +786,18 @@ export class SelectorController {
 	): Promise<void> {
 		const { current, finish } = navigation;
 		if (!current()) return finish();
-		const families = this.#allowedFamilyProviders().find(group => group.id === provider)?.families;
-		if (families?.length !== 1) {
+		const { modelRegistry, sessionId } = this.ctx.session;
+		const allowed = this.#allowedFamilyProviders().find(group => group.id === provider)?.families ?? [];
+		const families =
+			justConnected && allowed.length > 1
+				? allowed.filter(id => !inspectModelFamilyPicker(modelRegistry, id).recovery)
+				: allowed;
+		if (families.length !== 1) {
 			this.#showModelFamilies(navigation, provider, back, position);
 			return;
 		}
 		const family = families[0]!;
-		const { modelRegistry, sessionId } = this.ctx.session;
-		const { recovery } = inspectModelFamilyPicker(modelRegistry, family);
-		if (recovery?.kind === "login" && !justConnected) {
+		if (!justConnected && inspectModelFamilyPicker(modelRegistry, family).recovery?.kind === "login") {
 			const cancelled = () => this.#showModelFamilies(navigation, provider, back, position);
 			await this.#connectModelProvider(provider, navigation, cancelled, back, position);
 			return;

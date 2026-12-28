@@ -4,10 +4,12 @@ import { Agent, type StreamFn } from "@f5-sales-demo/pi-agent-core";
 import { type AssistantMessage, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import type { Component, TUI } from "@f5-sales-demo/pi-tui";
-import { TempDir } from "@f5-sales-demo/pi-utils";
+import { getAgentDir, setAgentDir, TempDir } from "@f5-sales-demo/pi-utils";
+import * as autoConfig from "../src/config/auto-config";
 import { ModelRegistry, type ProviderDiscoveryState } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { SETTINGS_SCHEMA } from "../src/config/settings-schema";
+import { ModelFamilySelectorComponent } from "../src/modes/components/model-family-selector";
 import { ModelSelectorComponent } from "../src/modes/components/model-selector";
 import { SelectorController } from "../src/modes/controllers/selector-controller";
 import { initTheme, theme } from "../src/modes/theme/theme";
@@ -401,6 +403,98 @@ test("the model picker previews exact routes and cancellation leaves the model u
 		}
 	});
 });
+
+test.each([
+	{ qualified: "OpenAI only", includeOpenAI: true, includeAnthropic: false, expected: openaiFamily },
+	{ qualified: "Anthropic only", includeOpenAI: false, includeAnthropic: true, expected: anthropicFamily },
+	{ qualified: "both families", includeOpenAI: true, includeAnthropic: true, expected: "none" },
+	{ qualified: "no families", includeOpenAI: false, includeAnthropic: false, expected: "none" },
+])(
+	"provider setup with $qualified saves or asks for a choice as needed",
+	async ({ includeOpenAI, includeAnthropic, expected }) => {
+		await initTheme();
+		await withFamilyFixture(async ({ session, settings, registry, available, cwd }) => {
+			settings.set("modelProviderAllowlist", ["litellm"]);
+			const removeModels = available.filter(model =>
+				model.provider === "litellm" ? !includeOpenAI : !includeAnthropic,
+			);
+			for (const model of removeModels) available.splice(available.indexOf(model), 1);
+
+			let connected = false;
+			const getAccess = registry.getProviderAccessState.bind(registry);
+			vi.spyOn(registry, "getProviderAccessState").mockImplementation(provider => ({
+				...getAccess(provider),
+				configured: connected,
+				credentialSource: connected ? "configuration" : undefined,
+				status: connected ? "connected" : "unconfigured",
+				catalogFreshness: connected ? "fresh" : "none",
+				selectable: connected,
+			}));
+			vi.spyOn(registry, "refresh").mockResolvedValue(undefined);
+			vi.spyOn(registry, "refreshProviders").mockResolvedValue(undefined);
+			const probe = vi.spyOn(autoConfig, "probeLiteLLMConnection").mockImplementation(async () => {
+				connected = true;
+				return { reachable: true, models: available.map(model => model.id) };
+			});
+			const previousAgentDir = getAgentDir();
+			const previousAgentEnv = process.env.PI_CODING_AGENT_DIR;
+			const complete = Promise.withResolvers<"composer" | "picker">();
+			let active: Component;
+			const showError = vi.fn();
+			const controller = new SelectorController({
+				session,
+				settings,
+				editor: { render: () => [] },
+				editorContainer: {
+					clear() {},
+					addChild: (component: Component) => {
+						active = component;
+						if (component instanceof ModelFamilySelectorComponent) complete.resolve("picker");
+					},
+				},
+				chatContainer: { addChild: vi.fn() },
+				ui: { terminal: { rows: 24 }, requestRender: vi.fn(), setFocus: vi.fn() },
+				statusLine: { invalidate: vi.fn() },
+				updateEditorBorderColor: vi.fn(),
+				setHookStatus: vi.fn(),
+				showStatus: vi.fn(),
+				showError,
+			} as unknown as InteractiveModeContext);
+			const render = () => Bun.stripANSI(active.render(100).join("\n"));
+			const press = (key: string) => active.handleInput?.(key);
+			try {
+				setAgentDir(cwd);
+				await controller.showModelSetup(() => complete.resolve("composer"));
+				expect(render()).toContain("Add Model Provider");
+				press("\r");
+				expect(render()).toContain("LiteLLM Base URL");
+				press(`\x1b[200~${baseUrl}\x1b[201~`);
+				press("\r");
+				await Bun.sleep(0);
+				expect(render()).toContain("LiteLLM API Key");
+				press("\x1b[200~synthetic-test-key\x1b[201~");
+				press("\r");
+
+				const outcome = await complete.promise;
+				expect(probe).toHaveBeenCalledTimes(1);
+				expect(showError.mock.calls).toEqual([]);
+				expect(outcome).toBe(expected === "none" ? "picker" : "composer");
+				expect(settings.get("routing.defaultModelFamily")).toBe(expected);
+				if (expected !== "none") {
+					expect(session.getModelPickerStatus().family).toBe(expected);
+					expect(render()).toBe("");
+				} else {
+					expect(render()).toContain("Model families");
+				}
+			} finally {
+				setAgentDir(previousAgentDir);
+				if (previousAgentEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
+				else process.env.PI_CODING_AGENT_DIR = previousAgentEnv;
+				probe.mockRestore();
+			}
+		});
+	},
+);
 
 test("the controller shows the committed family and saved default across answer-model changes and pending apply", async () => {
 	await initTheme();
