@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as native from "@f5-sales-demo/pi-natives";
 import { copyToClipboardWithDelivery, copyToClipboardWithResult } from "../../src/utils/clipboard";
+import { restoreEnv } from "../helpers/env";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -102,5 +103,63 @@ describe("clipboard delivery evidence", () => {
 			if (descriptor) Object.defineProperty(process.stdout, "isTTY", descriptor);
 			else Reflect.deleteProperty(process.stdout, "isTTY");
 		}
+	});
+});
+
+describe("local macOS Ghostty clipboard", () => {
+	const platform = process.platform;
+	const tty = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+	const fallback = "\x1b]52;c;c3ludGhldGlj\x07";
+	let env: NodeJS.ProcessEnv;
+	let events: string[];
+
+	beforeEach(() => {
+		env = { ...process.env };
+		restoreEnv({ TERM: "xterm-ghostty", TERM_PROGRAM: "ghostty", TERM_PROGRAM_VERSION: "1.4.0" });
+		Object.defineProperty(process, "platform", { value: "darwin", configurable: true, writable: true });
+		Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: true });
+		events = [];
+		vi.spyOn(process.stdout, "write").mockImplementation(((text: string, callback: () => void) => {
+			events.push(text);
+			callback();
+			return true;
+		}) as typeof process.stdout.write);
+	});
+
+	afterEach(() => {
+		restoreEnv(env);
+		Object.defineProperty(process, "platform", { value: platform, configurable: true, writable: true });
+		if (tty) Object.defineProperty(process.stdout, "isTTY", tty);
+		else Reflect.deleteProperty(process.stdout, "isTTY");
+	});
+
+	it("uses one clipboard writer when native delivery succeeds", async () => {
+		const nativeCopy = vi.spyOn(native, "copyToClipboard").mockImplementation(() => {
+			events.push("native");
+		});
+		expect(await copyToClipboardWithDelivery("synthetic", "<em>synthetic</em>")).toEqual({
+			ok: true,
+			delivery: "copied",
+		});
+		expect(nativeCopy).toHaveBeenCalledWith("synthetic", "<em>synthetic</em>");
+		expect(events).toEqual(["native"]);
+	});
+
+	it("requests terminal delivery after native failure", async () => {
+		vi.spyOn(native, "copyToClipboard").mockImplementation(() => {
+			events.push("native");
+			throw new Error("clipboard unavailable");
+		});
+		expect(await copyToClipboardWithDelivery("synthetic")).toEqual({ ok: true, delivery: "requested" });
+		expect(events).toEqual(["native", fallback]);
+	});
+
+	it.each(["SSH_CONNECTION", "HERDR_ENV"] as const)("preserves terminal-first delivery under %s", async key => {
+		process.env[key] = "1";
+		vi.spyOn(native, "copyToClipboard").mockImplementation(() => {
+			events.push("native");
+		});
+		expect(await copyToClipboardWithDelivery("synthetic")).toEqual({ ok: true, delivery: "copied" });
+		expect(events).toEqual([fallback, "native"]);
 	});
 });

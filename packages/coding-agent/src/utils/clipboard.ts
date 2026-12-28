@@ -1,14 +1,15 @@
 import { execSync } from "node:child_process";
 import type { ClipboardImage } from "@f5-sales-demo/pi-natives";
 import * as native from "@f5-sales-demo/pi-natives";
+import { forwardsTerminalCopyShortcut } from "@f5-sales-demo/pi-tui";
 
 const hasDisplay = process.platform !== "linux" || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
 
 /**
  * Copy text to the system clipboard.
  *
- * Emits OSC 52 first when running in a real terminal (works over SSH/mosh),
- * then attempts native clipboard copy as best-effort for local sessions.
+ * Uses the native clipboard for direct local macOS Ghostty, with OSC 52 as a fallback.
+ * Other terminals request OSC 52 first and also attempt a native copy.
  * On Termux, tries `termux-clipboard-set` before native.
  *
  * @param text - UTF-8 text to place on the clipboard.
@@ -27,25 +28,35 @@ export async function copyToClipboardWithResult(text: string): Promise<CopyToCli
 
 export type ClipboardDeliveryResult = { ok: true; delivery: "copied" | "requested" } | { ok: false; error: string };
 
+async function requestTerminalClipboard(text: string): Promise<boolean> {
+	if (!process.stdout.isTTY) return false;
+	return new Promise<boolean>(resolve => {
+		const finish = (accepted: boolean) => {
+			// A failed write callback can precede the stream's error event.
+			if (accepted) process.stdout.off("error", onError);
+			else setImmediate(() => process.stdout.off("error", onError));
+			resolve(accepted);
+		};
+		const onError = () => finish(false);
+		process.stdout.on("error", onError);
+		try {
+			process.stdout.write(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`, error => finish(!error));
+		} catch {
+			finish(false);
+		}
+	});
+}
+
 /** OSC 52 has no delivery acknowledgement; only a completed native copy confirms delivery. */
 export async function copyToClipboardWithDelivery(text: string, html?: string): Promise<ClipboardDeliveryResult> {
-	const osc52Accepted = process.stdout.isTTY
-		? await new Promise<boolean>(resolve => {
-				const finish = (accepted: boolean) => {
-					// A failed write callback can precede the stream's error event.
-					if (accepted) process.stdout.off("error", onError);
-					else setImmediate(() => process.stdout.off("error", onError));
-					resolve(accepted);
-				};
-				const onError = () => finish(false);
-				process.stdout.on("error", onError);
-				try {
-					process.stdout.write(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`, error => finish(!error));
-				} catch {
-					finish(false);
-				}
-			})
-		: false;
+	const env = process.env;
+	// In direct local Ghostty both writers target the same macOS pasteboard.
+	const nativeFirst =
+		process.platform === "darwin" &&
+		process.stdout.isTTY &&
+		forwardsTerminalCopyShortcut(env) &&
+		!(env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY || env.MOSH_IP || env.MOSH_PORT);
+	const osc52Accepted = !nativeFirst && (await requestTerminalClipboard(text));
 
 	// Also try native tools (best effort for local sessions)
 	try {
@@ -61,7 +72,9 @@ export async function copyToClipboardWithDelivery(text: string, html?: string): 
 		await native.copyToClipboard(text, html);
 		return { ok: true, delivery: "copied" };
 	} catch (error) {
-		if (osc52Accepted) return { ok: true, delivery: "requested" };
+		if (osc52Accepted || (nativeFirst && (await requestTerminalClipboard(text)))) {
+			return { ok: true, delivery: "requested" };
+		}
 		return { ok: false, error: error instanceof Error ? error.message : String(error) };
 	}
 }

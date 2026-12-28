@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "3c879e8f32370a96a11e02ac6f6f67f71dff913a",
+  "revision": "b505ea1c41db044bfbc89235ead0d1d9c66b7549",
   "fingerprint": "ccc9b3e9cb58473e6c0af676ccf52be7fe7cc5a973e19664ec2f65ab89ce3315",
   "counts": {
     "total": 304,
@@ -3752,6 +3752,7 @@
         "packages/coding-agent/test/user-interactions.test.ts",
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/utils/clipboard-result.test.ts",
         "packages/coding-agent/test/utils/clipboard-x11.test.ts",
         "packages/coding-agent/test/vertex-family-selection.test.ts",
         "packages/coding-agent/test/vertex-login-flow.test.ts",
@@ -21193,6 +21194,7 @@
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
         "packages/coding-agent/test/turn-phase.test.ts",
         "packages/coding-agent/test/user-interactions.test.ts",
+        "packages/coding-agent/test/utils/clipboard-result.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
         "packages/coding-agent/test/waf-qualification.test.ts",
         "packages/coding-agent/test/waiting-registration.test.ts",
