@@ -236,6 +236,11 @@ export interface CompactOptions {
  * Context passed to extension event handlers.
  */
 export interface ExtensionContext {
+	/** Session-bound diagnostics for an explicitly selected application origin. */
+	chromeDiagnostics?(
+		action: import("../../services/chrome-diagnostics/session").ChromeDiagnosticsAction,
+		signal?: AbortSignal,
+	): Promise<import("../../services/chrome-diagnostics/session").ChromeDiagnosticsResult>;
 	/** Session-bound, read-only Console browser operations. */
 	chromeConsole?(
 		action: import("../../services/chrome-console/session").ChromeConsoleAction,
@@ -280,6 +285,15 @@ export interface ExtensionContext {
  * Includes session control methods only safe in user-initiated commands.
  */
 export interface ExtensionCommandContext extends ExtensionContext {
+	/** Import a HAR explicitly selected by the person using the slash command. */
+	importChromeDiagnosticsHar?(
+		origin: string,
+		file: string,
+	): Promise<import("../../services/chrome-diagnostics/session").ChromeDiagnosticsResult>;
+	/** Preview a screenshot on the local terminal and confirm its private export. */
+	exportChromeDiagnosticsScreenshot?(
+		sessionId: string,
+	): Promise<import("../../services/chrome-diagnostics/session").ChromeDiagnosticsResult>;
 	/** Get current context usage for the active model. */
 	getContextUsage(): ContextUsage | undefined;
 
@@ -1072,6 +1086,8 @@ export interface ExtensionAPI {
 
 	/** Canonical, provenance-aware person profile integration. */
 	readonly host: typeof import("../../host/host").host;
+	/** Advertises the session-bound Chrome diagnostics capability to installed extensions. */
+	readonly chromeDiagnosticsAvailable?: true;
 	/** Inspect prerequisites and verify sandboxed Chrome without a Console credential. */
 	readonly chromeConsoleHost?: typeof import("../../services/chrome-console/browser").chromeConsoleHost;
 	readonly software: typeof import("../../host/software").software;
