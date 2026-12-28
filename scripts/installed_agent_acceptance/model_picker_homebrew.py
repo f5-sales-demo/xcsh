@@ -33,7 +33,7 @@ FLAGS = [
     "--no-rules",
     "--no-title",
 ]
-APPLY = "Enter: apply and save"
+SELECT_FAMILY = "Enter: select family"
 MARKER = "PICKER_PASSTHROUGH_OK"
 SELECTED = re.compile(r"[\u276f>\uf054] +(Anthropic|OpenAI)(?:\s|$)")
 ANTHROPIC = "Anthropic · LiteLLM"
@@ -254,7 +254,7 @@ def highlight(terminal: Terminal, label: str) -> None:
         return bool(
             selected
             and selected[1] == family_name
-            and APPLY in text
+            and SELECT_FAMILY in text
             and assignments_visible(text, label)
         )
 
@@ -290,15 +290,15 @@ def verify_persistence(profile: Path, family: str) -> None:
     )
 
 
-def apply_family(terminal: Terminal, label: str) -> None:
-    """Apply the highlighted family and reopen the picker after acknowledgement."""
+def select_family(terminal: Terminal, label: str) -> None:
+    """Select the highlighted family and reopen the picker after it saves."""
     terminal.send("\r")
     terminal.wait(
         lambda: (
             "Model family saved." in terminal.screen.text()
             and "Model families" not in terminal.screen.text()
         ),
-        f"{label} Apply",
+        f"{label} selection",
         seconds=40,
     )
     open_picker(terminal)
@@ -325,7 +325,7 @@ def check_picker(
             (OPENAI, "litellm/openai"),
         ):
             highlight(terminal, label)
-            apply_family(terminal, label)
+            select_family(terminal, label)
             verify_persistence(profile, family)
             print(f"PASS {label} one-step selection and persistence", flush=True)
     with contextlib.closing(

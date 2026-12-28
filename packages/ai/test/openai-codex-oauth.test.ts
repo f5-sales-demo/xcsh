@@ -133,7 +133,7 @@ describe("OpenAI Codex login method", () => {
 });
 
 describe("OpenAI Codex device OAuth", () => {
-	it("shows a short code, polls remotely, and returns normal Codex credentials without a callback listener", async () => {
+	it("polls once the code is displayed without waiting for a prompt", async () => {
 		const encodeJwtPart = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 		const accessToken = `${encodeJwtPart({ alg: "none" })}.${encodeJwtPart({
 			"https://api.openai.com/auth": { chatgpt_account_id: "acct-device" },
@@ -159,13 +159,15 @@ describe("OpenAI Codex device OAuth", () => {
 			throw new Error(`Unexpected request: ${url}`);
 		}) as typeof fetch;
 		const onAuth = vi.fn();
+		const onPrompt = vi.fn(async () => "");
 		const progress: string[] = [];
 
 		const credentials = await loginOpenAICodexDevice(
-			{ onAuth, onProgress: message => progress.push(message) },
+			{ onAuth, onPrompt, onProgress: message => progress.push(message), waitForDeviceCodePrompt: false },
 			{ fetch: fetchImpl, sleep: async () => {} },
 		);
 
+		expect(onPrompt).not.toHaveBeenCalled();
 		expect(onAuth).toHaveBeenCalledWith({
 			url: "https://auth.openai.com/codex/device",
 			instructions: "Enter this one-time code in the browser. Never share it with anyone.",
