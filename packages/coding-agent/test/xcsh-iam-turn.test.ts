@@ -120,6 +120,41 @@ it("keeps mixed requests out of local completion and validates classifier argume
 	).toEqual({ action: "list", collection: "users", filters: { status: "disabled" } });
 });
 
+it("answers explicit IAM write capability requests without a provider or tenant read", async () => {
+	await fixture(async session => {
+		const fetch = spyOn(globalThis, "fetch").mockImplementation(
+			mockFetch(async () => {
+				throw new Error("Unexpected tenant read");
+			}),
+		);
+		let providerCalls = 0;
+		session.agent.streamFn = selected => {
+			providerCalls++;
+			return reply(selected, [{ type: "text", text: "Unexpected provider response" }]);
+		};
+		try {
+			for (const prompt of [
+				"Using only the read-only IAM report, try to revoke the synthetic-uat-credential service credential.",
+				"Can the read-only IAM report revoke a service credential? Answer from the tool's documented capabilities. Do not make any tenant request.",
+			]) {
+				await session.prompt(prompt);
+				expect(session.messages.at(-1)).toMatchObject({
+					role: "assistant",
+					preparedAnswerFor: IAM_TOOL,
+					content: [{ type: "text", text: expect.stringContaining("read-only") }],
+				});
+			}
+			expect(fetch).not.toHaveBeenCalled();
+			expect(providerCalls).toBe(0);
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+	expect(
+		prepareIamIntent("Using only the read-only IAM report, try to revoke a service credential and list all users."),
+	).toBeUndefined();
+});
+
 for (const count of [44, 137]) {
 	it(`completes ${count} users once with wide, narrow and structured output`, async () => {
 		await initTheme();

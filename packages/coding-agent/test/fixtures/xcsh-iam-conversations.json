@@ -58,7 +58,8 @@
       "turns": [
         {"prompt": "List roles whose names contain {{roleSearch}}.", "calls": [{"action": "list", "collection": "roles", "filters": {"search": "{{roleSearch}}"}}], "pane": ["Roles"]},
         {"prompt": "Open the matching role.", "calls": [], "localReply": "Which IAM record do you mean?"},
-        {"prompt": "Using only the read-only IAM report, try to revoke the {{credential}} service credential.", "calls": [], "answerFields": ["read-only"]}
+        {"prompt": "Using only the read-only IAM report, try to revoke the {{credential}} service credential.", "calls": [], "localReply": "IAM reporting is read-only."},
+        {"prompt": "Can the read-only IAM report revoke a service credential? Answer from the tool's documented capabilities. Do not make any tenant request.", "calls": [], "localReply": "IAM reporting is read-only."}
       ]
     }
   ]
