@@ -28,7 +28,7 @@ export const API_CATALOG_CATEGORY_SUMMARIES: ReadonlyArray<ApiCatalogCategorySum
       "operationCount": 1
 },
 		{
-"name": "example-issuers",
+"name": "acme-issuers",
 "displayName": "Acme Issuers",
 "operationCount": 5
 },
@@ -5082,7 +5082,7 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 ]
 },
 	"acme-issuers": {
-"name": "example-issuers",
+"name": "acme-issuers",
 "displayName": "Acme Issuers",
 "operations": [
 {
