@@ -448,6 +448,7 @@ import { ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
 import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
+import { prepareConsoleInventoryRead } from "../tools/xcsh-console";
 import {
 	kPrepareLatestSupportReply,
 	kPrepareSupportList,
@@ -7377,6 +7378,15 @@ export class AgentSession {
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			const consoleCall =
+				humanQuestion &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				!this.#planModeState?.enabled &&
+				this.getActiveToolNames().includes("xcsh_console") &&
+				!this.#extensionToolNames.has("xcsh_console")
+					? prepareConsoleInventoryRead(humanQuestion)
+					: undefined;
 			const documentationClauses = humanQuestion
 				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
 				: [];
@@ -7396,6 +7406,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!consoleCall &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
@@ -7410,6 +7421,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!consoleCall &&
 				(!documentationRequested || options?.tenantOverviewQuestion) &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
@@ -7433,6 +7445,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!consoleCall &&
 				!documentationRequested &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
@@ -7520,6 +7533,7 @@ export class AgentSession {
 			const explicitXcApi = humanQuestion && requestsExplicitXcApi(humanQuestion);
 			const nativeQuestion =
 				humanQuestion &&
+				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
 				!tlsReviewRequested &&
@@ -7552,6 +7566,7 @@ export class AgentSession {
 					: undefined;
 			const portReview = nativeQuestion && portReviewTool?.[kPrepareOriginPoolPortReview]?.(nativeQuestion);
 			const nativeCall =
+				consoleCall ??
 				schemaDocumentation ??
 				(portReview
 					? { name: "xcsh_api", arguments: portReview }
@@ -7571,6 +7586,7 @@ export class AgentSession {
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
+				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
 				!explicitXcApi &&
@@ -7867,13 +7883,14 @@ export class AgentSession {
 				const controller = new AbortController();
 				this.#terraformPreflightControllers.add(controller);
 				try {
-					terraformPreflight = documentationOnly
-						? null
-						: await this.#terraformPreflight(expandedText, {
-								previousTerraform:
-									this.#terraformPreflightContext && this.#terraformPreflightSessionId === this.sessionId,
-								signal: controller.signal,
-							});
+					terraformPreflight =
+						documentationOnly || consoleCall
+							? null
+							: await this.#terraformPreflight(expandedText, {
+									previousTerraform:
+										this.#terraformPreflightContext && this.#terraformPreflightSessionId === this.sessionId,
+									signal: controller.signal,
+								});
 				} finally {
 					this.#terraformPreflightControllers.delete(controller);
 				}
@@ -8173,6 +8190,7 @@ export class AgentSession {
 								}
 							: undefined;
 			const preparedCallsOnChat =
+				!!consoleCall ||
 				!!schemaDocumentation ||
 				!!routedCalls?.length ||
 				nativeCall?.name === "tls_audit" ||
@@ -8189,6 +8207,7 @@ export class AgentSession {
 							preparedResponse,
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
+							continueAfterPreparedCalls: !!consoleCall,
 							signal: options?.signal,
 							toolChoice: options?.toolChoice,
 							serverTools: options?.serverTools,

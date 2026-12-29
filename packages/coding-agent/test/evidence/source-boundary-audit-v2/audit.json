@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ec415a3ff3e75bbddd25a902a080fc42d2be448d",
-  "fingerprint": "491f66c04b149ce8b5c3609b57a66433549d35383c7a8c76dbce764d3c7a3e85",
+  "revision": "dc991cf59df872115cefa41d061444c7708ee521",
+  "fingerprint": "b6940bce788ff4029bdcd96610306fee82df514b9422d32720816e022e7dedc5",
   "counts": {
     "total": 287,
     "components": 134,
@@ -7254,6 +7254,7 @@
         "packages/coding-agent/test/session/model-resolution-source.test.ts",
         "packages/coding-agent/test/settings-chordtimeout.test.ts",
         "packages/coding-agent/test/settings-manager.test.ts",
+        "packages/coding-agent/test/shared-configuration-inventory.test.ts",
         "packages/coding-agent/test/slash-commands/force.test.ts",
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
@@ -9294,7 +9295,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "3ffcb686e72490bedfe641b802c730a8498adedc5231ebd003fdf1324cebf6e3",
+      "sha256": "13677b4c1936fbc53aed893cb101b2e1183f65c0f6cd8b96e50242eb84c1e108",
       "exports": [
         "SelectorController"
       ],
@@ -16994,6 +16995,7 @@
         "packages/coding-agent/test/session/model-resolution-source.test.ts",
         "packages/coding-agent/test/settings-chordtimeout.test.ts",
         "packages/coding-agent/test/settings-manager.test.ts",
+        "packages/coding-agent/test/shared-configuration-inventory.test.ts",
         "packages/coding-agent/test/slash-commands/force.test.ts",
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
@@ -17999,6 +18001,7 @@
         "packages/coding-agent/test/scripts/vertex-release-build-workflow.test.ts",
         "packages/coding-agent/test/sdk-tool-activation.test.ts",
         "packages/coding-agent/test/settings-draft-review.test.ts",
+        "packages/coding-agent/test/shared-configuration-inventory.test.ts",
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
@@ -22007,6 +22010,7 @@
         "packages/coding-agent/test/session/model-resolution-source.test.ts",
         "packages/coding-agent/test/settings-chordtimeout.test.ts",
         "packages/coding-agent/test/settings-manager.test.ts",
+        "packages/coding-agent/test/shared-configuration-inventory.test.ts",
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
         "packages/coding-agent/test/slash-commands/force.test.ts",
         "packages/coding-agent/test/slash-commands/login.test.ts",

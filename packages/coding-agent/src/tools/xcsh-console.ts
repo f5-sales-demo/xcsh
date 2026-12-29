@@ -34,6 +34,41 @@ const schema = Type.Object(
 	{ additionalProperties: false },
 );
 
+function consoleInventoryToolRead(question: string) {
+	const prefix =
+		/^(?:please )?(?:use|using|with) (?:the )?(?:tool )?[\x60"']?xcsh_console[\x60"']?(?: inventory)?(?: to|,)?\s+/i;
+	const input = question.trim();
+	const text = input.replace(prefix, "");
+	const clauses = text.split(/[,;]\s*then\s+/i);
+	const explanation = /^(?:explain|define)\s+[^"'\x60“”‘’\r\n]+$/i;
+	// Only split an unquoted explanation and one independently parsed read.
+	let read: string | undefined;
+	if (clauses.length === 2) {
+		if (explanation.test(clauses[0]!)) read = clauses[1];
+		else if (explanation.test(clauses[1]!)) read = clauses[0];
+	}
+	const intent = consoleInventoryIntent(read ?? text);
+	const prepare = read !== undefined || prefix.test(input);
+	if (intent?.kind === "query" || intent?.kind === "origin-pool") return { query: intent.query, prepare };
+	if (intent?.kind !== "list" && intent?.kind !== "detail") return;
+	const route = consoleInventoryRoute(intent.routeId);
+	if (!route) return;
+	return {
+		query: {
+			...newConsoleInventoryQuery(route, intent.namespace),
+			namespaceScope: intent.namespaceScope,
+			filters: intent.object ? { exactName: intent.object } : {},
+		},
+		prepare,
+	};
+}
+
+export function prepareConsoleInventoryRead(question: string) {
+	const read = consoleInventoryToolRead(question);
+	if (read?.prepare && read.query.routeId)
+		return { name: "xcsh_console", arguments: { action: "inventory", query: read.query.routeId } };
+}
+
 export class XcshConsoleTool implements AgentTool<typeof schema, ConsoleLookup> {
 	readonly name = "xcsh_console";
 	readonly label = "Console";
@@ -66,32 +101,7 @@ export class XcshConsoleTool implements AgentTool<typeof schema, ConsoleLookup> 
 		signal?: AbortSignal,
 	) {
 		const route = consoleInventoryRoute(params.query);
-		const question = this.session
-			.getActiveHumanQuestion?.()
-			?.replace(
-				/^(?:please )?(?:use|using|with) (?:the )?(?:tool )?[`"']?xcsh_console[`"']?(?: inventory)?(?: to|,)?\s+/i,
-				"",
-			);
-		// A provider can execute a read alongside a short explanation. Only split
-		// an explicit, unquoted explanation and one independently parsed read.
-		const clauses = question?.split(/[,;]\s*then\s+/i);
-		const explanation = /^(?:explain|define)\s+[^"'\x60“”‘’]+$/i;
-		let read = question;
-		if (clauses?.length === 2) {
-			if (explanation.test(clauses[0]!)) read = clauses[1];
-			else if (explanation.test(clauses[1]!)) read = clauses[0];
-		}
-		const intent = read ? consoleInventoryIntent(read) : undefined;
-		const exact =
-			intent?.kind === "query" || intent?.kind === "origin-pool"
-				? intent.query
-				: (intent?.kind === "list" || intent?.kind === "detail") && route && intent.routeId === route.id
-					? {
-							...newConsoleInventoryQuery(route, intent.namespace),
-							namespaceScope: intent.namespaceScope,
-							filters: intent.object ? { exactName: intent.object } : {},
-						}
-					: undefined;
+		const exact = consoleInventoryToolRead(this.session.getActiveHumanQuestion?.() ?? "")?.query;
 		// Strict providers may send empty optional strings and default display
 		// fields. Scope still comes from the request and the registered route.
 		const namespace = params.namespace?.trim();

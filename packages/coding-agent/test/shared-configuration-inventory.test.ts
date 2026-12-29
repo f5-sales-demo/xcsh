@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { Agent } from "@f5-sales-demo/pi-agent-core";
+import { Agent, type AgentTool } from "@f5-sales-demo/pi-agent-core";
+import { type AssistantMessage, getBundledModel } from "@f5-sales-demo/pi-ai";
+import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import { Type } from "@sinclair/typebox";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import type { ConsoleRoute } from "../src/internal-urls/console-link-types";
@@ -10,6 +13,7 @@ import {
 	consoleInventoryRoutes,
 	inventoryObjectPath,
 	newConsoleInventoryQuery,
+	resolveInventoryScope,
 } from "../src/services/console-inventory";
 import { consoleInventoryIntent } from "../src/services/console-inventory-intent";
 import { readConsoleInventoryRoute } from "../src/services/console-inventory-read";
@@ -21,6 +25,7 @@ import type { ContextService } from "../src/services/xcsh-context";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { findAdjacentInventoryCards, inventoryCard } from "../src/session/http-load-balancer-inventory";
+import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";
 import { XcshConsoleTool } from "../src/tools/xcsh-console";
@@ -305,6 +310,89 @@ test("the typed Console tool dispatches the grounded query once and returns a re
 	question = 'Explain this quotation "Read the docs, then list certificates in Shared Configuration."';
 	await tool.execute("quoted", strictProviderArgs, signal);
 	expect(calls).toHaveLength(4);
+});
+
+test.each([
+	"Use xcsh_console inventory to list route-99d9accf98afe2366855",
+	"Explain in one sentence what a Shared Configuration certificate is, then list certificates in Shared Configuration.",
+])("prepares one Console call and a tool-free response for %s", async question => {
+	const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
+	const auth = await AuthStorage.create(":memory:");
+	auth.setRuntimeApiKey(model.provider, "test-key");
+	const journal = SessionManager.inMemory();
+	const settings = Settings.isolated({ "compaction.enabled": false });
+	const reads: { routeId: string | undefined; namespace: string | undefined }[] = [];
+	let session: AgentSession | undefined;
+	const consoleTool = new XcshConsoleTool({
+		settings,
+		getActiveHumanQuestion: () => session?.getActiveHumanQuestion(),
+		async showInventory(query: InventoryCard["query"]) {
+			const route = routeFor("Certificates");
+			reads.push({ routeId: query.routeId, namespace: resolveInventoryScope(route, query.namespace).namespace });
+			return "See the inventory card for the result.";
+		},
+	} as unknown as ToolSession);
+	const quota: AgentTool = {
+		name: "xcsh_quotas",
+		label: "Quota",
+		description: "Read tenant quotas.",
+		parameters: Type.Object({}),
+		async execute() {
+			throw new Error("This prompt did not request quotas");
+		},
+	};
+	const tools = [consoleTool as unknown as AgentTool, quota];
+	const agent = new Agent({
+		initialState: { model, tools },
+		getApiKey: () => "test-key",
+		getToolChoice: () => session?.nextToolChoice(),
+		getPreparedToolCall: () => session?.toolChoiceQueue.peekPreparedToolCall(),
+		getPreparedTool: name => session?.getPreparedTool(name),
+		convertToLlm,
+		streamFn: (_model, context, options) => {
+			expect(options?.toolChoice).toBe("none");
+			const reads = context.messages.filter(message => message.role === "toolResult");
+			expect(reads.map(read => read.toolName)).toEqual([consoleTool.name]);
+			const response: AssistantMessage = {
+				role: "assistant",
+				content: [{ type: "text", text: "A Shared Configuration certificate is a reusable TLS certificate." }],
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+				stopReason: "stop",
+				timestamp: Date.now(),
+			};
+			const stream = new AssistantMessageEventStream();
+			queueMicrotask(() => stream.push({ type: "done", reason: "stop", message: response }));
+			return stream;
+		},
+	});
+	session = new AgentSession({
+		agent,
+		sessionManager: journal,
+		settings,
+		modelRegistry: new ModelRegistry(auth),
+		toolRegistry: new Map<string, AgentTool>(tools.map(tool => [tool.name, tool])),
+	});
+	try {
+		await session.prompt(question);
+		expect(reads).toEqual([{ routeId: routeFor("Certificates").id, namespace }]);
+		const result = session.messages.findLast(message => message.role === "toolResult");
+		expect(result?.toolName).toBe(consoleTool.name);
+		expect(JSON.stringify(result?.content)).toContain("inventory card");
+		expect(JSON.stringify(session.messages.at(-1))).toContain("reusable TLS certificate");
+	} finally {
+		await session.dispose();
+		auth.close();
+	}
 });
 
 test.each(["denied", "context change", "matching tool checkpoint", "unrelated tool checkpoint"] as const)(
