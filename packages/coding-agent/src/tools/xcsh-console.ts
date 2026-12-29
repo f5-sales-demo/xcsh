@@ -18,7 +18,9 @@ const schema = Type.Object(
 		),
 		columns: Type.Optional(Type.Array(Type.String(), { minItems: 1, maxItems: 30 })),
 		workspace: Type.Optional(Type.String()),
-		namespace: Type.Optional(Type.String({ description: "Page namespace or namespace filter." })),
+		namespace: Type.Optional(
+			Type.String({ description: "Page namespace hint. Fixed inventory routes supply their namespace." }),
+		),
 		objectNamespace: Type.Optional(
 			Type.String({ description: "Object namespace when it differs from the page namespace." }),
 		),
@@ -101,7 +103,9 @@ export class XcshConsoleTool implements AgentTool<typeof schema, ConsoleLookup> 
 			exact.routeId !== route.id ||
 			params.objectNamespace?.trim() ||
 			(workspace && workspace !== route.workspace) ||
-			(namespace && namespace !== (exact.namespace || (route.scope.kind === "fixed" ? route.scope.namespace : "")))
+			(namespace &&
+				(route.scope.kind !== "fixed" || exact.namespaceScope === "explicit") &&
+				namespace !== exact.namespace)
 		)
 			return "Give the exact inventory destination and any scope or filter in your request.";
 		return this.session.showInventory(exact, execution, signal, id);

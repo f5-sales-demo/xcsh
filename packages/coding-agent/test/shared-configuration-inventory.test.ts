@@ -278,8 +278,10 @@ test("the typed Console tool dispatches the grounded query once and returns a re
 	expect(result.details.message).toContain("inventory card");
 	expect(result.details.links).toEqual([]);
 	await tool.execute("two", { action: "inventory", query: routeFor("Known Keys").id }, signal);
+	question = "Use xcsh_console to list certificates in Shared Configuration in namespace shared";
 	await tool.execute("three", { action: "inventory", query: route.id, namespace: "other" }, signal);
 	expect(calls.map(query => query.routeId)).toEqual([route.id]);
+	question = "Use xcsh_console to list certificates in Shared Configuration";
 
 	const strictProviderArgs = {
 		action: "inventory" as const,
@@ -294,13 +296,15 @@ test("the typed Console tool dispatches the grounded query once and returns a re
 	};
 	await tool.execute("strict", strictProviderArgs, signal);
 	expect(calls[1]).toEqual(calls[0]);
+	await tool.execute("default-scope-hint", { ...strictProviderArgs, namespace: "default" }, signal);
+	expect(calls[2]).toEqual(calls[0]);
 	question = "Explain what a certificate is, then list certificates in Shared Configuration.";
 	await tool.execute("mixed", strictProviderArgs, signal);
-	expect(calls[2]).toEqual(calls[0]);
+	expect(calls[3]).toEqual(calls[0]);
 
 	question = 'Explain this quotation "Read the docs, then list certificates in Shared Configuration."';
 	await tool.execute("quoted", strictProviderArgs, signal);
-	expect(calls).toHaveLength(3);
+	expect(calls).toHaveLength(4);
 });
 
 test.each(["denied", "context change", "matching tool checkpoint", "unrelated tool checkpoint"] as const)(
