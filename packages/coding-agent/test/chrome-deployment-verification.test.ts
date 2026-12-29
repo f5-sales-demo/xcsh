@@ -207,8 +207,7 @@ test.skipIf(!sandboxed)(
 			await writeFile(filename, JSON.stringify(input));
 			return verifyChromeDeployment(await loadChromeDeployment(filename, signal), undefined, signal);
 		};
-		const clean = async () =>
-			expect((await readdir(scratch)).filter(name => name.startsWith("xcsh-chrome-"))).toEqual([]);
+		const clean = async () => expect(await readdir(scratch)).toEqual([]);
 		try {
 			const baseline = await run(scenario);
 			expect(baseline.checks.map(({ id, outcome }) => [id, outcome])).toEqual([

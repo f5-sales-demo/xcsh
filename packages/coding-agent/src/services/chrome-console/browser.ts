@@ -145,6 +145,7 @@ export async function launchConsoleBrowser(options: {
 	signal.throwIfAborted();
 	const env = browserEnvironment();
 	const dir = await mkdtemp(join(tmpdir(), options.diagnostics ? "xcsh-chrome-diagnostics-" : "xcsh-chrome-console-"));
+	let socketDir: string | undefined;
 	let browser: Browser | undefined;
 	let stopDisplay: (() => Promise<void>) | undefined;
 	let denyProxy: ReturnType<typeof Bun.serve> | undefined;
@@ -161,19 +162,23 @@ export async function launchConsoleBrowser(options: {
 	});
 	const close = () =>
 		(closing ??= (async () => {
-			try {
-				await browser?.close().catch(() => {});
-			} finally {
-				try {
-					await denyProxy?.stop(true);
-					await stopDisplay?.();
-				} finally {
-					unregister();
-					await rm(dir, { recursive: true, force: true, maxRetries: 3 });
-				}
-			}
+			await browser?.close().catch(() => {});
+			const stopped = await Promise.allSettled([denyProxy?.stop(true), stopDisplay?.()]);
+			unregister();
+			const removed = await Promise.allSettled([
+				rm(dir, { recursive: true, force: true, maxRetries: 3 }),
+				socketDir ? rm(socketDir, { recursive: true, force: true, maxRetries: 3 }) : undefined,
+			]);
+			const failure = [...stopped, ...removed].find(result => result.status === "rejected");
+			if (failure) throw failure.reason;
 		})());
 	try {
+		if (process.platform === "linux") {
+			// Leave room for Chrome's singleton socket suffix within the Unix socket limit.
+			const root = Buffer.byteLength(tmpdir()) <= 48 ? tmpdir() : "/tmp";
+			socketDir = await mkdtemp(join(root, "xcsh-c-"));
+			env.TMPDIR = socketDir;
+		}
 		if (display === "isolated") stopDisplay = await startDisplay(dir, env, signal);
 		signal.throwIfAborted();
 		// Puppeteer Core accepts the discovered executable without loading project configuration.
