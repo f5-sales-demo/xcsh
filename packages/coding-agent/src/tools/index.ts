@@ -186,6 +186,11 @@ export interface ToolSession {
 	getSessionManager?: () => import("../session/session-manager").SessionManager;
 	/** Exact human input for the active turn; model tool arguments are not its authority. */
 	getActiveHumanQuestion?: () => string | null;
+	showInventory?: (
+		query: import("../services/http-load-balancer-inventory").InventoryQuery,
+		execution: import("../services/context-execution").ContextExecutionSnapshot,
+		signal?: AbortSignal,
+	) => Promise<string>;
 	/** Original human input and its admission clock for the running turn. */
 	getActiveHumanInput?: () => ActiveHumanInput | undefined;
 	getActiveTlsEvidenceMode?: () => import("../services/tls-audit-target").TlsEvidenceMode | undefined;

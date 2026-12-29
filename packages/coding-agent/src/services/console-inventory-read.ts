@@ -1,22 +1,30 @@
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
 import { consoleApiIdentity } from "../internal-urls/console-links";
+import { apiFields, hasContinuation } from "../tools/xcsh-api-presentation";
 import {
 	ConsoleInventoryError,
+	type ConsoleRow,
 	checkInventoryResponse,
 	healthCheckSpecRequired,
+	type InventoryResponse,
 	type InventorySubject,
 	inventoryCollectionRows,
+	inventoryTenantMatches,
 	isHealthCheckRoute,
 	isOriginPoolRoute,
+	isSharedInventory,
 	namedInventoryItem,
 	projectConsoleRows,
 	readConsoleCollection,
+	resolveInventoryScope,
+	scopedInventoryItem,
 } from "./console-inventory";
 import type { ContextExecutionSnapshot, isUnchangedConsoleExecution } from "./context-execution";
 import { healthCheckMetadataColumns } from "./health-check-inventory";
 import { type InventoryQuery, type InventoryResults, isInventoryObjectName } from "./http-load-balancer-inventory";
 import { inventoryConfigurationRequested, inventoryConfigurationSchema } from "./inventory-configuration";
 import { readOriginPoolInventory } from "./origin-pool-inventory-read";
+import { sharedInventorySpecRequested } from "./shared-configuration-inventory";
 import { queryTenantQuotas } from "./tenant-quotas";
 import { isWaapProfilePath } from "./waap-inventory-fields";
 import { readOpenApiInventory, readWaapProfileInventory } from "./waap-inventory-read";
@@ -34,9 +42,21 @@ export async function readConsoleInventoryRoute(
 	execution: ContextExecutionSnapshot,
 	signal: AbortSignal,
 ): Promise<InventoryResults> {
+	if (
+		isSharedInventory(route) &&
+		(query.namespaceScope === "all" || resolveInventoryScope(route, query.namespace).error)
+	)
+		throw new ConsoleInventoryError("failed", "The requested scope does not match this Console destination.");
 	switch (route.reader?.kind) {
 		case "openapi-files":
 			return readOpenApiInventory(client, query, { ...subject, namespace: query.namespace }, signal);
+		case "reports-history":
+			return readReportsHistory(
+				await client.readConsoleReportsHistory(route.id, query.namespace, signal),
+				query,
+				subject,
+				signal,
+			);
 		case "namespaces": {
 			const inventory = await client.readNamespaceInventory(signal);
 			return projectConsoleRows(
@@ -50,6 +70,10 @@ export async function readConsoleInventoryRoute(
 			if (isOriginPoolRoute(route)) return readOriginPoolInventory(client, route, query, subject, signal);
 			if (isWaapProfilePath(route.reader.path))
 				return readWaapProfileInventory(client, route, query, { ...subject, namespace: query.namespace }, signal);
+			if (route.reader.arrayField) {
+				const response = await client.readConsoleInventory(route.id, query.namespace, signal);
+				return readInventoryLabels(response, route.reader.arrayField, query, subject, signal);
+			}
 			const healthCheck = isHealthCheckRoute(route);
 			const name = query.filters.exactName;
 			if (healthCheck && isInventoryObjectName(name)) {
@@ -58,6 +82,8 @@ export async function readConsoleInventoryRoute(
 				const { rows, incomplete } = inventoryCollectionRows(object ? [object] : [], query, subject, true);
 				return projectConsoleRows(rows, query, incomplete, subject.secrets, subject.contextUsername);
 			}
+			if (route.reader.detail && isInventoryObjectName(name))
+				return readConsoleInventoryObject(route, query, client, subject, name, signal);
 			const systemMetadata = query.columns.some(
 				id =>
 					id === "creatorId" ||
@@ -65,14 +91,19 @@ export async function readConsoleInventoryRoute(
 					id === "modifiedAt" ||
 					(healthCheck && healthCheckMetadataColumns.some(field => field.id === id)),
 			);
-			const needsSpec = healthCheck && healthCheckSpecRequired(query);
+			const needsSpec =
+				(healthCheck && healthCheckSpecRequired(query)) || sharedInventorySpecRequested(route, query.columns);
 			const disclosure =
+				!isSharedInventory(route) &&
 				inventoryConfigurationRequested(query.columns) &&
 				!!inventoryConfigurationSchema(route.reader.path, route.reader.operation);
 			const read = (spec: boolean) =>
 				client.readConsoleInventory(route.id, query.namespace, signal, { systemMetadata, spec });
 			let response = await read(needsSpec || disclosure);
-			if (disclosure && !needsSpec && (response.status !== 200 || response.invalidBody)) {
+			if (
+				((disclosure && !needsSpec) || sharedInventorySpecRequested(route, query.columns)) &&
+				(response.invalidBody || response.status !== 200)
+			) {
 				signal.throwIfAborted();
 				response = await read(false);
 			}
@@ -126,6 +157,11 @@ export async function readConsoleInventoryObject(
 ): Promise<InventoryResults> {
 	const response = await client.readConsoleInventoryObject(route.id, query.namespace, name, signal);
 	signal.throwIfAborted();
+	if (isSharedInventory(route) && route.reader?.kind === "collection" && route.reader.detail) {
+		const object = checkedSharedInventoryObject(response, route.reader.detail.objectKind, name, subject);
+		const { rows, incomplete } = inventoryCollectionRows(object ? [object] : [], query, subject, true);
+		return projectConsoleRows(rows, query, incomplete, subject.secrets, subject.contextUsername);
+	}
 	checkInventoryResponse(response.status);
 	if (response.invalidBody || !consoleApiIdentity(response.path, response.body))
 		throw new ConsoleInventoryError("failed", "XC could not verify the requested object identity.");
@@ -138,6 +174,135 @@ export async function readConsoleInventoryObject(
 	);
 	if (rows.matched !== 1) throw new ConsoleInventoryError("failed", "XC could not verify the requested object scope.");
 	return rows;
+}
+
+export function checkedSharedInventoryObject(
+	response: InventoryResponse,
+	kind: string,
+	name: string,
+	subject: InventorySubject,
+) {
+	if (response.status === 404) return;
+	checkInventoryResponse(response.status);
+	const object = scopedInventoryItem(response.body, subject);
+	if (
+		response.invalidBody ||
+		!object ||
+		object.name !== name ||
+		object.metadata?.namespace !== subject.namespace ||
+		[object.item.kind, object.metadata?.kind].some(value => value != null && value !== kind) ||
+		!apiFields(object.item.spec)
+	)
+		throw new ConsoleInventoryError("failed", "XC returned an invalid or mismatched named inventory object.");
+	return object;
+}
+
+function checkedArrayBody(response: InventoryResponse, subject: InventorySubject, signal: AbortSignal) {
+	signal.throwIfAborted();
+	checkInventoryResponse(response.status);
+	const body = apiFields(response.body);
+	if (response.invalidBody || !body)
+		throw new ConsoleInventoryError("failed", "XC returned an invalid inventory response.");
+	if (
+		!inventoryTenantMatches(subject, body.tenant) ||
+		(body.namespace != null && body.namespace !== subject.namespace)
+	)
+		throw new ConsoleInventoryError("failed", "XC returned inventory for a different scope.");
+	return body;
+}
+
+function arrayReadIncomplete(body: Record<string, unknown>) {
+	return (
+		hasContinuation(body) ||
+		body.partial === true ||
+		body.has_more === true ||
+		(body.errors != null && (!Array.isArray(body.errors) || body.errors.length > 0))
+	);
+}
+
+function readInventoryLabels(
+	response: InventoryResponse,
+	field: "label_key" | "label",
+	query: InventoryQuery,
+	subject: InventorySubject,
+	signal: AbortSignal,
+) {
+	const body = checkedArrayBody(response, subject, signal);
+	const entries = body[field];
+	if (!Array.isArray(entries))
+		throw new ConsoleInventoryError("failed", "XC returned an invalid Known Labels response.");
+	const rows = new Map<string, ConsoleRow>();
+	let incomplete = arrayReadIncomplete(body);
+	for (const entry of entries) {
+		const row = apiFields(entry);
+		const key = row?.key;
+		const value = field === "label" ? row?.value : undefined;
+		if (
+			typeof key !== "string" ||
+			!key.trim() ||
+			key.length > 1024 ||
+			(field === "label" && (typeof value !== "string" || value.length > 1024)) ||
+			!inventoryTenantMatches(subject, row?.tenant) ||
+			(row?.namespace != null && row.namespace !== subject.namespace)
+		) {
+			incomplete = true;
+			continue;
+		}
+		const id = JSON.stringify([key, value]);
+		const projected = {
+			name: value === undefined ? key : key + "=" + value,
+			labelKey: key,
+			labelValue: value,
+			description: row?.description,
+		};
+		if (rows.has(id)) {
+			incomplete ||= rows.get(id)?.description !== projected.description;
+			continue;
+		}
+		rows.set(id, projected);
+	}
+	return projectConsoleRows([...rows.values()], query, incomplete, subject.secrets);
+}
+
+function readReportsHistory(
+	response: InventoryResponse,
+	query: InventoryQuery,
+	subject: InventorySubject,
+	signal: AbortSignal,
+) {
+	const body = checkedArrayBody(response, subject, signal);
+	const keys = ["reports_list", "reports", "items"] as const;
+	const entries = keys.flatMap(key => (Array.isArray(body[key]) ? [body[key]] : []));
+	if (!entries.length || keys.some(key => body[key] != null && !Array.isArray(body[key])))
+		throw new ConsoleInventoryError("failed", "XC returned an invalid Reports History response.");
+	const rows = new Map<string, ConsoleRow>();
+	let incomplete = arrayReadIncomplete(body);
+	for (const values of entries) {
+		for (const entry of values) {
+			const object = scopedInventoryItem(entry, subject);
+			const spec = apiFields(object?.item.spec ?? object?.item.get_spec) ?? object?.item;
+			if (!object || !spec) {
+				incomplete = true;
+				continue;
+			}
+			const status = spec.report_generation_status;
+			const delivery = spec.report_delivery_status;
+			const sent = spec.sent_time;
+			const row = {
+				name: object.name,
+				reportStatus: typeof status === "string" && /^[A-Z_0-9]+$/.test(status) ? status : undefined,
+				deliveryStatus: typeof delivery === "string" && /^[A-Z_0-9]+$/.test(delivery) ? delivery : undefined,
+				sentAt: typeof sent === "string" && Number.isFinite(Date.parse(sent)) ? sent : undefined,
+			};
+			const previous = rows.get(object.name);
+			if (previous) {
+				for (const field of ["reportStatus", "deliveryStatus", "sentAt"] as const)
+					incomplete ||=
+						previous[field] !== undefined && row[field] !== undefined && previous[field] !== row[field];
+			} else rows.set(object.name, row);
+		}
+	}
+	return projectConsoleRows([...rows.values()], query, incomplete, subject.secrets);
 }
 
 // Enumerate the active tenant once, then run bounded batches of the existing namespace readers.

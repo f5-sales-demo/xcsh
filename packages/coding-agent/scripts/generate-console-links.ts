@@ -140,11 +140,28 @@ for (const [key, count] of Object.entries(manifest.counts)) {
 
 const byId = new Map(catalog.routes.map(route => [route.id, route]));
 const observations = new Map(catalog.observations.map(entry => [entry.id, entry]));
+// Browser observations from the Shared Configuration reconciliation in xcsh#6971.
+const directDiscoveryPages = new Map([
+	["route-a050785b39f478125793", "cbip"],
+	["route-d2707b74697eb2d4bcf0", "consul"],
+	["route-d11e34edc091477f8465", "third-party"],
+]);
 const projection: ConsoleRoute[] = catalog.routes.map(route => {
 	const evidence = modes.map(mode => {
 		const expected = route.object_view ? "subject-verified" : "page-rendered";
 		const summary = route.evidence[mode];
-		if (summary.status !== expected) return null;
+		if (summary.status !== expected) {
+			const discovery = directDiscoveryPages.get(route.id);
+			if (
+				mode === "direct" &&
+				summary.status === "untested" &&
+				!route.object_view &&
+				discovery &&
+				route.template === "/web/workspaces/shared-configuration/manage/discovery/" + discovery
+			)
+				return "xcsh-6971/" + route.id + "/direct";
+			return null;
+		}
 		const receipt = summary.observation_ids
 			.map(id => observations.get(id))
 			.find(
