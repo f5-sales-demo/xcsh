@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openSurvey, retryAfterMs, SurveyCatalog, surveyAttempts } from "../src/services/chrome-console/survey-queue";
+import {
+	openSurvey,
+	retryAfterMs,
+	SurveyCatalog,
+	type SurveyVisit,
+	surveyAttempts,
+} from "../src/services/chrome-console/survey-queue";
 
 const list = "/web/workspaces/example/namespaces/{ns}/items";
 const view = `${list}(overlay:object-editor;mode=view;name={name};namespace={ns};objectType=example)`;
@@ -175,7 +181,102 @@ test("legacy browser observations and unfinished coverage cannot complete a disc
 			);
 			expect(survey.next(new Set([home, `scan:${home}`]))).toBeUndefined();
 			expect(survey.state.discoveryComplete).toBeUndefined();
+			expect(survey.state.scan?.unfinished).toEqual([home]);
+			expect(survey.next()).toEqual({ template: home });
+			await survey.record(home, {
+				outcome: "page-rendered",
+				coverage: { interactions: "pending", responses: "gap" },
+			});
+			expect(survey.state.stalled).toBe(true);
 			expect(survey.state.scan?.templates).toEqual([home]);
+		} finally {
+			await survey.close();
+		}
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("one-route batches drain every retry and discovery even when results stay unchanged", async () => {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
+	const identity = { mode: "direct" as const, target: "fixture", baseline: "fixture", fixtureRevision: "fixture" };
+	const gaps = Array.from({ length: 15 }, (_, i) => `/web/workspaces/gap-${i}`);
+	const fixture = new SurveyCatalog({
+		routes: [...gaps, list].map(template => ({ template, labels: [], kinds: [] })),
+		controls: [],
+	});
+	try {
+		const seed = await openSurvey(root, identity, fixture);
+		try {
+			await seed.record(home, { outcome: "page-rendered" });
+			for (const route of gaps) await seed.record(route, { outcome: "inconclusive" });
+			await seed.record(list, { outcome: "page-rendered" });
+		} finally {
+			await seed.close();
+		}
+		const expected: SurveyVisit[] = [
+			{ template: gaps[0]! },
+			{ template: home, scan: true },
+			{ template: gaps[1]! },
+			{ template: list, scan: true },
+			...gaps.slice(2).map(template => ({ template })),
+		];
+		for (const job of expected) {
+			const batch = await openSurvey(root, identity, fixture);
+			try {
+				expect(batch.next()).toEqual(job);
+				await batch.record(job.template, { outcome: job.scan ? "page-rendered" : "inconclusive" }, [], job.scan);
+			} finally {
+				await batch.close();
+			}
+		}
+		const completed = await openSurvey(root, identity, fixture);
+		try {
+			expect(completed.next()).toBeUndefined();
+			expect(completed.state.stalled).toBe(true);
+			expect(completed.state.discoveryComplete).toBeUndefined();
+			expect(completed.state.results[list]?.rescan).toBe("page-rendered");
+			expect(completed.state.results[gaps.at(-1)!]?.outcome).toBe("inconclusive");
+		} finally {
+			await completed.close();
+		}
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("a limited discovery visit preserves its turn and resumes partial interaction progress", async () => {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
+	const identity = {
+		mode: "managed_support" as const,
+		target: "fixture",
+		baseline: "fixture",
+		fixtureRevision: "fixture",
+	};
+	const fixture = new SurveyCatalog({ routes: [], controls: [] });
+	try {
+		const survey = await openSurvey(root, identity, fixture);
+		try {
+			await survey.record(home, { outcome: "page-rendered" });
+			const visit = survey.next()!;
+			expect(visit).toEqual({ template: home, scan: true });
+			await survey.record(home, { outcome: "rate-limited", retryAt: Date.now() - 5000 }, [], true);
+			expect(survey.next()).toEqual(visit);
+			await survey.saveProgress(visit, { pending: [], done: ["fixture-control"], controls: [] }, []);
+			await survey.record(
+				home,
+				{
+					outcome: "page-rendered",
+					coverage: { interactions: "pending", responses: "gap" },
+				},
+				[],
+				true,
+			);
+			expect(survey.state.stalled).toBeUndefined();
+			expect(survey.next()).toEqual(visit);
+			await survey.record(home, { outcome: "page-rendered" }, [], true);
+			expect(survey.state.discoveryComplete).toBe(true);
+			expect(survey.state.scanProgress[home]).toBeUndefined();
 		} finally {
 			await survey.close();
 		}

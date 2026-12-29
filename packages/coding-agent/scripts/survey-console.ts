@@ -191,7 +191,10 @@ async function run() {
 				console.log(
 					JSON.stringify({
 						mode,
-						pending: 0,
+						completed: 0,
+						pending: survey.state.jobs.filter(job => surveyGap(survey.state.results[job.template])).length,
+						discoveryPassPending: survey.state.scan?.templates.length ?? 0,
+						stalled: Boolean(survey.state.stalled),
 						discoveryComplete: Boolean(survey.state.discoveryComplete),
 						outcomes: counts(survey.state.results),
 					}),
@@ -351,7 +354,9 @@ async function run() {
 							mode,
 							completed,
 							pending: survey.state.jobs.filter(job => surveyGap(survey.state.results[job.template])).length,
+							retrySweepPending: survey.state.sweep?.retries.length ?? 0,
 							discoveryPassPending: survey.state.scan?.templates.length ?? 0,
+							stalled: Boolean(survey.state.stalled),
 							discoveryComplete: Boolean(survey.state.discoveryComplete),
 							outcomes: counts(survey.state.results),
 						}),
