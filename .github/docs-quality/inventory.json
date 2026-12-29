@@ -973,7 +973,10 @@
       "sourceAuthority": [
         "packages/coding-agent/src/cli.ts",
         "packages/office-pane",
-        "packages/coding-agent/src/browser"
+        "packages/coding-agent/src/browser",
+        "packages/coding-agent/src/commands/chrome.ts",
+        "packages/coding-agent/src/services/chrome-diagnostics/scenario.ts",
+        "packages/coding-agent/src/services/chrome-diagnostics/verify.ts"
       ]
     },
     {
@@ -2542,6 +2545,15 @@
           "purpose": "Answer this question within Chrome: Which Chrome capabilities does xcsh expose?",
           "readerQuestion": "Which Chrome capabilities does xcsh expose?",
           "text": "Which Chrome capabilities does xcsh expose?"
+        },
+        {
+          "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Run unattended browser checks and compare sanitized deployment observations.",
+          "readerQuestion": "How do I verify a deployment?",
+          "text": "How do I verify a deployment?"
         }
       ],
       "path": "docs/en/integrations-deployment/chrome.mdx",

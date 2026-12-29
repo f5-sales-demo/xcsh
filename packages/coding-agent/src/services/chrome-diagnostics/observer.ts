@@ -1,5 +1,6 @@
 import type { CDPEvents, CDPSession, Page } from "puppeteer-core";
 import { type NetworkCapture, safeUrl } from "./evidence";
+import { domTags } from "./scenario";
 
 const diagnosticsWorld = "xcsh-chrome-diagnostics";
 const longTaskSupported =
@@ -112,6 +113,7 @@ export async function observe(
 	origin: string,
 	current: () => NetworkCapture | undefined,
 	onScopeExit: () => void,
+	verification = false,
 ) {
 	const cdp = await page.createCDPSession();
 	try {
@@ -140,23 +142,40 @@ export async function observe(
 			if (next !== origin && frame.url !== "about:blank" && !frame.url.startsWith("chrome-error:")) scopeExit();
 		});
 		cdp.on("Fetch.requestPaused", event => {
-			if (event.frameId === mainFrame && originOf(event.request.url) !== origin) {
+			const mainDocument = event.frameId === mainFrame && event.resourceType === "Document";
+			const url = URL.canParse(event.request.url) ? new URL(event.request.url) : undefined;
+			const outside = url?.origin !== origin;
+			const blocked =
+				(mainDocument && outside) ||
+				(verification &&
+					(outside ||
+						url?.username ||
+						url?.password ||
+						!["GET", "HEAD", "OPTIONS"].includes(event.request.method)));
+			if (blocked) {
+				const scope = current()?.verificationScope;
+				if (scope) {
+					if (outside) scope.outsideOrigin++;
+					else scope.restrictedMethod++;
+				}
 				void cdp
 					.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" })
 					.catch(() => {});
-				scopeExit();
+				if (mainDocument && outside) scopeExit();
 			} else {
 				void cdp.send("Fetch.continueRequest", { requestId: event.requestId }).catch(() => {});
 			}
 		});
-		await cdp.send("Fetch.enable", { patterns: [{ resourceType: "Document", requestStage: "Request" }] });
+		await cdp.send("Fetch.enable", {
+			patterns: [verification ? { requestStage: "Request" } : { resourceType: "Document", requestStage: "Request" }],
+		});
 		await cdp.send("Browser.setDownloadBehavior", { behavior: "deny" });
 		cdp.on("Network.requestWillBeSent", event => {
 			if (leftScope) return;
 			const next = originOf(event.request.url);
 			const document = event.type === "Document" && event.frameId === mainFrame;
 			const crossOriginDocument = document && next && next !== origin;
-			current()?.request(event, !crossOriginDocument);
+			current()?.request(event, !crossOriginDocument && (!verification || next === origin));
 			if (crossOriginDocument) scopeExit();
 		});
 		cdp.on("Network.responseReceived", event => current()?.response(event));
@@ -290,7 +309,7 @@ export async function inspectPage(observation: Observation, area: InspectionArea
 		};
 	}
 	const expressions = {
-		dom: `(() => Object.fromEntries(["main","h1","h2","a","button","form","input","iframe","script"].map(tag =>
+		dom: `(() => Object.fromEntries(${JSON.stringify(domTags)}.map(tag =>
 			[tag, document.getElementsByTagName(tag).length])))()`,
 		scripts: `Array.from(document.scripts).slice(0, 50).map(script => [
 			script.src, script.type === "module" ? "module" : (script.type === "" || script.type === "text/javascript" ? "classic" : "other")
@@ -352,5 +371,55 @@ export async function frameStatus(cdp: CDPSession) {
 	const {
 		frameTree: { frame },
 	} = await cdp.send("Page.getFrameTree");
-	return { frameId: frame.id, loaderId: frame.loaderId, currentOrigin: originOf(frame.url) };
+	return { frameId: frame.id, loaderId: frame.loaderId, currentOrigin: originOf(frame.url), url: safeUrl(frame.url) };
+}
+
+export async function inspectDeploymentDocument(
+	observation: Observation,
+	origin: string,
+	areas: ReadonlySet<"dom" | "accessibility" | "storage">,
+) {
+	const { cdp } = observation;
+	const before = await frameStatus(cdp);
+	if (before.currentOrigin !== origin) return;
+	const attempt = <T>(operation: Promise<T>) => operation.catch(() => undefined);
+	const [counts, ax, caches] = await Promise.all([
+		areas.has("dom") || areas.has("storage")
+			? attempt(
+					(async () => {
+						const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
+							frameId: before.frameId,
+							worldName: diagnosticsWorld,
+						});
+						const { result } = await cdp.send("Runtime.evaluate", {
+							contextId: executionContextId,
+							expression: `({
+						dom: Object.fromEntries(${JSON.stringify(domTags)}.map(tag => [tag, document.getElementsByTagName(tag).length])),
+						localStorage: (() => { try { return localStorage.length; } catch { return undefined; } })(),
+						sessionStorage: (() => { try { return sessionStorage.length; } catch { return undefined; } })(),
+					})`,
+							returnByValue: true,
+							timeout: 3000,
+						});
+						return result.value as
+							| { dom: Record<string, number>; localStorage?: number; sessionStorage?: number }
+							| undefined;
+					})(),
+				)
+			: undefined,
+		areas.has("accessibility")
+			? attempt(cdp.send("Accessibility.getFullAXTree", { frameId: before.frameId }))
+			: undefined,
+		areas.has("storage")
+			? attempt(cdp.send("CacheStorage.requestCacheNames", { securityOrigin: origin }))
+			: undefined,
+	]);
+	const after = await frameStatus(cdp);
+	if (after.currentOrigin !== origin || after.loaderId !== before.loaderId || after.url !== before.url) return;
+	const roles = ax ? new Map<string, number>() : undefined;
+	for (const node of ax?.nodes ?? []) {
+		const role = node.role?.value;
+		if (roles && !node.ignored && typeof role === "string") roles.set(role, (roles.get(role) ?? 0) + 1);
+	}
+	return { url: after.url, frameId: after.frameId, ...counts, roles, caches: caches?.caches.length };
 }
