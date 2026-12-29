@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "8e69840cf107b1ecdeb793169ecb17c80ff9aa4e",
-  "fingerprint": "eea9db4bf5f4eb2e76faefa8656728d3f97eb107f6c8ce169e6a380dd833ac2b",
+  "revision": "10a81c120b74c59723278621559ee5d108a49416",
+  "fingerprint": "5296b3242d2bed3e0657e0df846e0d427e5924927eef06841ba2aef515a26eb3",
   "counts": {
     "total": 287,
     "components": 134,
@@ -9294,7 +9294,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "3ffcb686e72490bedfe641b802c730a8498adedc5231ebd003fdf1324cebf6e3",
+      "sha256": "13677b4c1936fbc53aed893cb101b2e1183f65c0f6cd8b96e50242eb84c1e108",
       "exports": [
         "SelectorController"
       ],
