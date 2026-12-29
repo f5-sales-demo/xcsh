@@ -90,6 +90,8 @@ export type OAuthCredential = {
 	type: "oauth";
 	/** Changes on an explicit Vertex sign-in, even when the account reuses its SQLite row. */
 	vertexLoginId?: string;
+	/** Project confirmed when connecting standalone Vertex OAuth in the model wizard. */
+	vertexProject?: string;
 } & OAuthCredentials;
 
 export type AuthCredential = ApiKeyCredential | OAuthCredential;
@@ -1029,7 +1031,7 @@ export class AuthStorage {
 	}
 
 	/** Identify the standalone Vertex OAuth record without refreshing or exposing its token. */
-	getVertexOAuthSelection(sessionId?: string): { id: number; loginId?: string } | undefined {
+	getVertexOAuthSelection(sessionId?: string): { id: number; loginId?: string; project?: string } | undefined {
 		const provider = "google-vertex";
 		if (this.getCredentialSource(provider) !== "stored-oauth") return;
 		const previous = this.#getSessionCredential(provider, sessionId);
@@ -1038,7 +1040,8 @@ export class AuthStorage {
 				? previous.index
 				: this.#selectCredentialByType(provider, "oauth", sessionId ?? provider)?.index;
 		const entry = index === undefined ? undefined : this.#getStoredCredentials(provider)[index];
-		if (entry?.credential.type === "oauth") return { id: entry.id, loginId: entry.credential.vertexLoginId };
+		if (entry?.credential.type === "oauth")
+			return { id: entry.id, loginId: entry.credential.vertexLoginId, project: entry.credential.vertexProject };
 	}
 
 	/** Resolve only the selected standalone OAuth row, using the existing refresh lease. */
@@ -1076,6 +1079,8 @@ export class AuthStorage {
 			onAuth: (info: { url: string; openUrl?: string; instructions?: string }) => void;
 			/** onPrompt is required for some providers (github-copilot, openai-codex) */
 			onPrompt: (prompt: OAuthPrompt) => Promise<string>;
+			/** Validate the confirmed Vertex project before replacing its stored connection. */
+			confirmVertexProject?: (accessToken: string, loginId: string) => Promise<string>;
 		},
 	): Promise<void> {
 		let credentials: OAuthCredentials;
@@ -1330,6 +1335,15 @@ export class AuthStorage {
 					}
 				: {}),
 		};
+		if (newCredential.vertexLoginId && ctrl.confirmVertexProject) {
+			newCredential.vertexProject = await ctrl.confirmVertexProject(
+				newCredential.access,
+				newCredential.vertexLoginId,
+			);
+			ctrl.signal?.throwIfAborted();
+			await this.set(credentialProvider, newCredential);
+			return;
+		}
 		await this.#upsertOAuthCredential(credentialProvider, newCredential);
 	}
 
