@@ -1,65 +1,158 @@
 ---
 name: Auto-Merge
-# `pull_request` (NOT pull_request_target): the reusable never needs fork context.
-# Same-repo PRs run with secrets + a writable token; fork PRs run with neither, so
-# the reusable's author-trust gate declines them. Keeps the PAT out of fork runs.
+
+# Same-repository pull requests use the read-only verifier before submission.
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Open PR number to revalidate after main moves
+        required: true
+        type: string
 
 permissions: {}
 
-# Keep caller cancellation separate from the reusable workflow's concurrency
-# group; sharing a group lets the called run cancel its own caller.
 concurrency:
-  group: caller-auto-merge-${{ github.repository }}-${{ github.event.pull_request.number || github.run_id }}
+  group: caller-auto-merge-${{ github.repository }}-${{ github.event.pull_request.number || inputs.pull_request }}
   cancel-in-progress: true
 
 jobs:
-  # Auto-merge has exactly one credential: the REPO_SYNC_TOKEN PAT. A merge pushed
-  # with the automatic token cannot start the downstream workflows a merge is meant
-  # to start — GitHub blocks that recursion — so a repository without the PAT would
-  # appear to auto-merge while silently breaking release, pages and regeneration
-  # runs. This preflight turns that into a loud configuration failure.
-  #
-  # Fork pull requests are excluded rather than failed: they legitimately receive no
-  # secrets, so an absent token there is not a misconfiguration.
-  require-token:
-    name: Require canonical auto-merge token
-    environment: repository-settings
+  preflight:
+    name: Verify combined source audit
     if: >-
-      github.event.pull_request.draft == false &&
-      github.actor != 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: xcsh-socketless
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      pull-requests: read # Resolve the active PR and its exact head.
+      checks: read # Wait for the three required PR checks before preflight.
+    outputs:
+      pr: ${{ steps.candidate.outputs.pr }}
+      head: ${{ steps.candidate.outputs.head }}
+      base: ${{ steps.candidate.outputs.base }}
     steps:
-      - name: Require downstream-triggering token
+      - name: Read the live pull request and base
+        id: candidate
         env:
-          REPO_SYNC_TOKEN: ${{ secrets.REPO_SYNC_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_PR: ${{ github.event.pull_request.number || inputs.pull_request }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
         run: |
           set -euo pipefail
-          if [ -z "${REPO_SYNC_TOKEN:-}" ]; then
-            echo "::error::REPO_SYNC_TOKEN is required for auto-merge. A merge pushed with the automatic token cannot trigger downstream workflows, so auto-merge is refused rather than performed silently."
+          [[ "$REQUESTED_PR" =~ ^[1-9][0-9]*$ ]]
+          candidate=$(gh pr view "$REQUESTED_PR" -R "$GITHUB_REPOSITORY" \
+            --json number,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid)
+          candidate=$(jq -c 'select(.state == "OPEN" and .baseRefName == "main")' <<<"$candidate")
+          [[ -n "$candidate" ]] || exit 0
+          jq -e '
+            (.isDraft or .isCrossRepository or (.headRefName | startswith("release/v"))) | not
+          ' <<<"$candidate" >/dev/null || exit 0
+          pr=$(jq -er .number <<<"$candidate")
+          head=$(jq -er .headRefOid <<<"$candidate")
+          [[ -z "$EVENT_HEAD" || "$head" == "$EVENT_HEAD" ]] || exit 0
+          stop=$((SECONDS + 1800))
+          while (( SECONDS < stop )); do
+            checks=$(gh pr checks "$pr" -R "$GITHUB_REPOSITORY" --required --json name,bucket) || true
+            if jq -e '
+              ([.[] | select(.name == "Check linked issues" or .name == "lint / Lint Code Base" or
+                .name == "lint / Shell Unit Tests")] | length == 3) and
+              all(.[]; .bucket == "pass" or .bucket == "skipping")
+            ' <<<"$checks" >/dev/null && [[ -n "$checks" ]]; then
+              break
+            fi
+            if jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"$checks" >/dev/null; then
+              echo "Required PR checks failed for #$pr at $head." >&2
+              exit 1
+            fi
+            current=$(gh pr view "$pr" -R "$GITHUB_REPOSITORY" --json state,headRefOid \
+              --jq 'select(.state == "OPEN") | .headRefOid')
+            [[ "$current" == "$head" ]] || exit 0
+            sleep 15
+          done
+          if (( SECONDS >= stop )); then
+            echo "Required PR checks did not pass in 30 minutes for #$pr at $head." >&2
             exit 1
           fi
-          echo "Canonical auto-merge token is present"
+          base=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)
+          [[ "$base" =~ ^[a-f0-9]{40}$ && "$head" =~ ^[a-f0-9]{40}$ && "$pr" =~ ^[1-9][0-9]*$ ]]
+          printf 'pr=%s\nhead=%s\nbase=%s\n' "$pr" "$head" "$base" >> "$GITHUB_OUTPUT"
 
-  call:
-    # Candidate filter only (non-draft, non-dependabot, same repository). The
-    # reusable further gates the actual merge on author write/admin permission, and
-    # branch protection + required checks still gate the merge. Dependabot uses
-    # dependabot-auto-merge.yml.
-    needs: [require-token]
-    if: >-
-      github.event.pull_request.draft == false &&
-      github.actor != 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    uses: f5-sales-demo/docs-control/.github/workflows/auto-merge.yml@d5a0184c26333cabb4396dc0c441a132028251aa
+      - name: Check out trusted verifier
+        if: steps.candidate.outputs.pr != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read the project's Bun version
+        if: steps.candidate.outputs.pr != ''
+        id: bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 scripts/resolve_toolchains.py --project-bun-version)
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install project Bun
+        if: steps.candidate.outputs.pr != ''
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+          no-cache: true
+
+      - name: Verify the exact base and head
+        if: steps.candidate.outputs.pr != ''
+        env:
+          BASE: ${{ steps.candidate.outputs.base }}
+          HEAD: ${{ steps.candidate.outputs.head }}
+          PR: ${{ steps.candidate.outputs.pr }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/heads/main" "refs/pull/$PR/head"
+          bun scripts/merge-preflight.ts --base "$BASE" --head "$HEAD"
+
+  require-token:
+    name: Enqueue verified pull request
+    needs: preflight
+    if: needs.preflight.outputs.pr != ''
+    runs-on: xcsh-socketless
+    environment: repository-settings
+    timeout-minutes: 5
     permissions:
-      contents: write # the reusable completes the merge
-      pull-requests: write # enable auto-merge and update the pull request
-    # Least privilege: pass ONLY the secret the reusable needs, not every repository
-    # secret (`secrets: inherit`). REPO_SYNC_TOKEN is the PAT that lets an
-    # auto-merge trigger downstream workflows, and the reusable now requires it.
-    secrets:
-      REPO_SYNC_TOKEN: ${{ secrets.REPO_SYNC_TOKEN }}
+      contents: read
+    steps:
+      - name: Check out trusted enqueue script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Enqueue exact head for a trusted author
+        env:
+          GH_TOKEN: ${{ secrets.REPO_SYNC_TOKEN }}
+          PR: ${{ needs.preflight.outputs.pr }}
+          BASE: ${{ needs.preflight.outputs.base }}
+          HEAD: ${{ needs.preflight.outputs.head }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?REPO_SYNC_TOKEN is required to enqueue}"
+          # Recheck same-repository authorship with live metadata before using the PAT.
+          pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.head.repo.full_name == $repo' <<<"$pull" >/dev/null
+          author=$(jq -er .user.login <<<"$pull")
+          if [[ "$author" == "dependabot[bot]" ]]; then exit 0; fi
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$author/permission" --jq .permission)
+          case "$permission" in
+            admin|write) bash scripts/submit-merge-preflight.sh "$PR" "$BASE" "$HEAD" ;;
+            *) echo "PR #$PR requires a maintainer to review and enqueue it." ;;
+          esac

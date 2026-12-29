@@ -488,9 +488,6 @@ jobs:
             echo "::error::Could not resolve the generated-artifact PR number"
             exit 1
           }
-          if [ "$PR_STATE" != "MERGED" ]; then
-            gh pr merge "$PR_NUMBER" --squash --auto
-          fi
           echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
 
       - name: Wait for generated artifacts to merge
@@ -814,9 +811,6 @@ jobs:
             echo "::error::Could not resolve the acknowledgment PR number"
             exit 1
           }
-          if [ "$PR_STATE" != "MERGED" ]; then
-            gh pr merge "$PR_NUMBER" --squash --auto --match-head-commit "$(git rev-parse HEAD)"
-          fi
           echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
 
       - name: Verify acknowledgment reached main
