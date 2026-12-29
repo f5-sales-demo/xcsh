@@ -1156,6 +1156,7 @@ export class AgentSession {
 	#activeTlsEvidenceMode: TlsEvidenceMode | undefined;
 	#assistantRequest?: AbortController;
 	#inventoryRequest?: AbortController;
+	#inventoryToolRead?: { key: string; result: Promise<string> };
 	#localReadTurn?: symbol;
 	#assistantAdmission?: AIAssistantQuestion;
 	#modelChangeRevision = 0;
@@ -5981,12 +5982,23 @@ export class AgentSession {
 	) {
 		const current = () => !signal?.aborted && isUnchangedConsoleExecution(this.settings, execution);
 		if (!current()) return "The XC inventory context changed.";
-		const result = await this.#readInventoryTurn({ kind: "list", query }, signal, undefined, toolCallId);
-		if (!result || !current()) return "The XC inventory read was cancelled.";
-		await this.#publishLocalTurn(undefined, result.message);
-		return inventoryReadFailed(result.message)
-			? "The inventory could not be read. See the inventory card."
-			: "See the inventory card for the result.";
+		const user = this.sessionManager
+			.getBranch()
+			.findLast(entry => entry.type === "message" && entry.message.role === "user");
+		const key =
+			user && JSON.stringify([this.sessionId, user.id, this.contextService?.getStatus().contextRevision, query]);
+		if (key && this.#inventoryToolRead?.key === key) return this.#inventoryToolRead.result;
+		const read = async () => {
+			const result = await this.#readInventoryTurn({ kind: "list", query }, signal, undefined, toolCallId);
+			if (!result || !current()) return "The XC inventory read was cancelled.";
+			await this.#publishLocalTurn(undefined, result.message);
+			return inventoryReadFailed(result.message)
+				? "The inventory could not be read. See the inventory card."
+				: "See the inventory card for the result.";
+		};
+		const result = read();
+		if (key) this.#inventoryToolRead = { key, result };
+		return result;
 	}
 
 	async showInventoryObject(query: InventoryQuery, name: string, input: string, signal?: AbortSignal): Promise<void> {

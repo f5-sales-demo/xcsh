@@ -419,6 +419,15 @@ test.each(["denied", "context change", "matching tool checkpoint", "unrelated to
 					if (ending === "matching tool checkpoint") {
 						expect(response).toBe("See the inventory card for the result.");
 						expect(card?.query).toMatchObject({ namespace, routeId: route.id });
+						const repeated = await session.showInventoryFromTool(
+							newConsoleInventoryQuery(route),
+							captureNextContextExecution(local),
+							undefined,
+							"duplicate-call",
+						);
+						expect(repeated).toBe(response);
+						expect(requests).toEqual([route.id]);
+						expect(session.getInventoryCard()?.id).toBe(card?.id);
 					} else {
 						expect(response).toBe("The XC inventory read was cancelled.");
 						expect(card).toBeUndefined();
