@@ -751,15 +751,26 @@ export class ToolExecutionComponent extends Container {
 
 	#renderSupportResult(width: number): string[] | undefined {
 		if (this.#toolName !== "xcsh_support" || !this.#tool || !(kPrepareSupportList in this.#tool)) return;
-		const action = this.#result?.details?.action ?? this.#args?.action;
-		if (action !== "list" && action !== "summarize") return;
+		const action = this.#args?.action ?? this.#result?.details?.action;
+		const inline =
+			["summarize", "overview", "open", "reply", "verify", "verify-quota"].includes(action) ||
+			(action === "choose" && !!this.#result?.details?.analysis?.verification);
+		if (action !== "list" && !inline) return;
 		const details = this.#result?.details as SupportList | undefined;
 		this.disclosureControl = undefined;
 		this.disclosureDetailsStart = undefined;
 		this.artifactLink = undefined;
 		if (width < 1) return [];
-		if (action === "summarize") {
-			if (!this.#result || this.#isPartial) return [truncateToWidth("Preparing Support synopsis…", width)];
+		if (inline) {
+			if (!this.#result || this.#isPartial) {
+				const label =
+					action === "summarize" || action === "overview"
+						? "Preparing Support synopsis…"
+						: action === "verify" || action === "verify-quota" || action === "choose"
+							? "Verifying Support case…"
+							: "Reading Support case…";
+				return [truncateToWidth(label, width)];
+			}
 			return safeToolText(this.#getTextOutput())
 				.split("\n")
 				.flatMap(line => wrapTextWithAnsi(line, width));

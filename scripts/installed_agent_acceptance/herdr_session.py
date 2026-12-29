@@ -345,6 +345,8 @@ def start_source(
     project: pathlib.Path,
     env: dict[str, str],
     args: list[str],
+    *,
+    wait_for_editor: bool = True,
 ) -> None:
     """Launch the source CLI with the fixture's isolated environment."""
     command = shlex.join(
@@ -361,7 +363,8 @@ def start_source(
         ]
     )
     herdr("pane", "run", pane.pane, command)
-    pane.wait("editor", lambda view: "idle" in pane.visible_text(view), timeout=60)
+    if wait_for_editor:
+        pane.wait("editor", lambda view: "idle" in pane.visible_text(view), timeout=60)
 
 
 def activate_fixture(
