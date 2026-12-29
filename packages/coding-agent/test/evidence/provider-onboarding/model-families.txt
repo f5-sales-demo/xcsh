@@ -1,0 +1,24 @@
+╭──────────────────────────────────────────────────────────────────────────╮
+│ Model families                                                           │
+│ Current and default · None                                               │
+│                                                                          │
+│ Search families:                                                         │
+├──────────────────────────────────────────────────────────────────────────┤
+│ LiteLLM                                                                  │
+│ ❯ Anthropic                                                              │
+│   OpenAI                                                                 │
+│                                                                          │
+│                                                                          │
+│ Details                                                                  │
+│ Sonnet · anthropic/claude-sonnet-5-5 · anthropic-messages                │
+│ Haiku · anthropic/claude-haiku-5-5 · anthropic-messages                  │
+│ Opus · anthropic/claude-opus-5-5 · anthropic-messages                    │
+│ Applies to this conversation and saves as default.                       │
+│                                                                          │
+│ Actions                                                                  │
+│   Reconnect provider                                                     │
+│   Refresh provider catalog                                               │
+│ Enter: select family · Tab: group                                        │
+│ ↑↓: move · Esc: back                                                     │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯

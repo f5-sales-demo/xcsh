@@ -321,9 +321,8 @@ function normalizeExpiryMs(value: unknown): number | undefined {
 }
 
 export function parseGeminiCliCredentials(apiKeyRaw: string): ParsedGeminiCliCredentials {
-	const invalidCredentialsMessage = "Invalid Google Cloud Code Assist credentials. Use /login to re-authenticate.";
-	const missingCredentialsMessage =
-		"Missing token or projectId in Google Cloud credentials. Use /login to re-authenticate.";
+	const invalidCredentialsMessage = "Invalid Google Cloud Code Assist credentials.";
+	const missingCredentialsMessage = "Missing token or projectId in Google Cloud credentials.";
 
 	let parsed: GeminiCliApiKeyPayload;
 	try {
@@ -396,7 +395,7 @@ async function refreshGeminiCliCredentialsIfNeeded(
 		// Permanent auth failure (revoked/invalid token) — re-authentication required.
 		// Google returns 400 invalid_grant when a token is revoked or expired server-side.
 		if (/invalid_grant|invalid_token|token.*revoked|account.*disabled/i.test(reason)) {
-			throw new Error(`OAuth token has been revoked or invalidated. Use /login to re-authenticate. (${reason})`);
+			throw new Error(`OAuth token has been revoked or invalidated. (${reason})`);
 		}
 		// Transient failure (network, 5xx) — fall back to existing token if not yet expired.
 		if (credentials.expiresAt !== undefined && Date.now() >= credentials.expiresAt) {
@@ -501,7 +500,7 @@ export const streamGoogleGeminiCli: StreamFunction<"google-gemini-cli"> = (
 		try {
 			const apiKeyRaw = options?.apiKey;
 			if (!apiKeyRaw) {
-				throw new Error("Google Cloud Code Assist requires OAuth authentication. Use /login to authenticate.");
+				throw new Error("Google Cloud Code Assist requires OAuth authentication.");
 			}
 
 			const isAntigravity = model.provider === "google-antigravity";

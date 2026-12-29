@@ -1,0 +1,13 @@
+╭──────────────────────────────────────────────────────────────────────────╮
+│ Model providers                                                          │
+│ Choose a connected provider or add one.                                  │
+├──────────────────────────────────────────────────────────────────────────┤
+│ ❯ LiteLLM                                                                │
+│   Add Model Provider                                                     │
+│                                                                          │
+│ LiteLLM                                                                  │
+│ Connect a gateway for OpenAI Responses and Anthropic Messages.           │
+│                                                                          │
+│ Enter: select                                                            │
+│ ↑↓: move · Esc: back                                                     │
+╰──────────────────────────────────────────────────────────────────────────╯

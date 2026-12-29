@@ -3,16 +3,15 @@ import { join } from "node:path";
 import { Agent, type StreamFn } from "@f5-sales-demo/pi-agent-core";
 import { type AssistantMessage, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
-import type { Component, TUI } from "@f5-sales-demo/pi-tui";
+import type { Component } from "@f5-sales-demo/pi-tui";
 import { getAgentDir, setAgentDir, TempDir } from "@f5-sales-demo/pi-utils";
 import * as autoConfig from "../src/config/auto-config";
 import { ModelRegistry, type ProviderDiscoveryState } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { SETTINGS_SCHEMA } from "../src/config/settings-schema";
 import { ModelFamilySelectorComponent } from "../src/modes/components/model-family-selector";
-import { ModelSelectorComponent } from "../src/modes/components/model-selector";
 import { SelectorController } from "../src/modes/controllers/selector-controller";
-import { initTheme, theme } from "../src/modes/theme/theme";
+import { initTheme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import {
 	discoverLiteLLMFamilyModels,
@@ -311,96 +310,6 @@ test("authorization and persistence failures preserve the prior conversation and
 		expect(session.getModelPickerStatus().family).toBeUndefined();
 		expect(settings.get("routing.defaultModelFamily")).toBe("none");
 		ensure.mockRestore();
-	});
-});
-
-test("the model picker previews exact routes and cancellation leaves the model untouched", async () => {
-	await initTheme();
-	const apply = vi.fn(async () => {});
-	await withFamilyFixture(async ({ registry, settings, session, available }) => {
-		const terminal = { rows: 12 };
-		const selector = new ModelSelectorComponent(
-			{ terminal, requestRender: vi.fn() } as unknown as TUI,
-			base,
-			settings,
-			registry,
-			[],
-			vi.fn(),
-			vi.fn(),
-			{
-				familyPicker: {
-					getStatus: () => session.getModelPickerStatus(),
-					isConfigured: () => true,
-					prepare: family => previewLiteLLMFamilyModels(registry, session.sessionId, family),
-					apply,
-				},
-			},
-		);
-		try {
-			const entry = selector.render(55);
-			const choice = Bun.stripANSI(entry.join("\n"));
-			expect(entry.length).toBeLessThanOrEqual(12);
-			expect(choice).toContain("This conversation");
-			expect(choice).toContain("Saved for new conversations");
-			expect(choice).toContain("Anthropic · LiteLLM");
-			expect(choice).toContain("OpenAI · LiteLLM");
-			expect(choice).toContain("Browse individual models…");
-			terminal.rows = 7;
-			selector.handleInput("\x1b[A");
-			expect(Bun.stripANSI(selector.render(55).join("\n"))).toContain(
-				`${theme.nav.cursor} Browse individual models…`,
-			);
-			selector.handleInput("\x1b[B");
-			terminal.rows = 30;
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			const preview = Bun.stripANSI(selector.render(100).join("\n"));
-			for (const model of Object.values(claude)) expect(preview).toContain(`anthropic/${model.id}`);
-			expect(preview).toContain("anthropic-messages");
-			expect(preview).toContain("Haiku");
-			expect(preview).toContain("Classify intent when needed");
-			expect(preview).toContain("Apply to this conversation and save as default");
-			selector.handleInput("\x1b");
-			expect(apply).not.toHaveBeenCalled();
-			selector.handleInput("\x1b[B");
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			const openaiPreview = Bun.stripANSI(selector.render(100).join("\n"));
-			expect(openaiPreview).toContain("litellm/gpt-6.2-sol");
-			expect(openaiPreview).toContain("openai-completions");
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			expect(apply).toHaveBeenCalledWith(openaiFamily, models);
-
-			selector.handleInput("\x1b");
-			available.splice(available.indexOf(models.utility), 1);
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			const rejected = Bun.stripANSI(selector.render(100).join("\n"));
-			expect(rejected).toContain("Luna · Handle quick requests");
-			expect(rejected).toContain("No qualified route");
-			expect(rejected).toContain("litellm/gpt-6.2-sol");
-			expect(rejected).toContain("Check routes again");
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			expect(apply).toHaveBeenCalledTimes(1);
-			selector.handleInput("\x1b");
-			selector.handleInput("\x1b[B");
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			selector.handleInput("\t");
-			for (const key of "sonnet") selector.handleInput(key);
-			const context = selector.getNavigationContext();
-			selector.handleInput("\x06");
-			expect(Bun.stripANSI(selector.render(100).join("\n"))).toContain("Browse individual models…");
-			selector.handleInput("\x1b[A");
-			selector.handleInput("\r");
-			expect(selector.getNavigationContext()).toEqual(context);
-			selector.handleInput("\x1b");
-			expect(Bun.stripANSI(selector.render(100).join("\n"))).toContain("Saved for new conversations");
-		} finally {
-			selector.dispose();
-		}
 	});
 });
 

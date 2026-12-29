@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ABLITERATION_ROUTE_IDS, getEnvApiKey, getOAuthProviders } from "@f5-sales-demo/pi-ai";
 import { ModelRegistry } from "../src/config/model-registry";
-import { buildProviderModelGroups } from "../src/modes/components/model-selector";
 import {
 	ABLITERATION_FAMILY_ID,
 	completeFamilyReview,
@@ -83,22 +82,6 @@ test("Abliteration login and registry share a project key and replace project-sc
 			.getAvailable()
 			.filter(model => ABLITERATION_ROUTE_IDS.some(route => route === model.provider));
 		expect(models).toHaveLength(3);
-		const groups = buildProviderModelGroups(
-			models,
-			provider => registry.getProviderDiscoveryState(provider),
-			[],
-			undefined,
-			provider => auth.hasAuth(provider),
-			true,
-			registry.getProviderInventory(),
-			provider => registry.getProviderPickerMetadata(provider),
-			provider => registry.getProviderAccessState(provider),
-		);
-		const group = groups.find(entry => entry.id === "abliteration");
-		expect(group?.label).toBe("Abliteration");
-		expect(group?.models.map(item => item.selector).sort()).toEqual(
-			ABLITERATION_ROUTE_IDS.map(route => `${route}/${catalogModel.id}`).sort(),
-		);
 		for (const route of ABLITERATION_ROUTE_IDS) {
 			const model = registry.find(route, catalogModel.id);
 			expect(model).toMatchObject({

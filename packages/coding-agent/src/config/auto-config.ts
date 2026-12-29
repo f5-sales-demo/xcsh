@@ -216,6 +216,15 @@ export function updateLiteLLMConnection(filePath: string, generated: string): Pr
 	return writeLiteLLMModelsYml(filePath, String(document));
 }
 
+export function hasLiteLLMConnection(filePath: string): boolean {
+	try {
+		return readConnectionDocument(filePath).hasIn(["providers", "litellm"]);
+	} catch (error) {
+		if (isEnoent(error)) return false;
+		throw error;
+	}
+}
+
 export async function removeLiteLLMConnection(filePath: string): Promise<void> {
 	if (!fs.existsSync(filePath)) return;
 	const document = readConnectionDocument(filePath);

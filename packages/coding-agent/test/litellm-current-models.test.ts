@@ -12,8 +12,6 @@ import { liteLLMGateway } from "../src/config/litellm-audit";
 import { ModelRegistry } from "../src/config/model-registry";
 import { resolveModelRoleValue, restoreModelFromSession } from "../src/config/model-resolver";
 import { DEFAULT_MODEL_ROLE, SETTINGS_SCHEMA } from "../src/config/settings-schema";
-import { filterCurrentBrowserModels } from "../src/modes/components/model-selector";
-import { getLiteLLMLoginModelRoles, LITELLM_LOGIN_MODEL_CHOICES } from "../src/modes/controllers/login-model";
 import { AuthStorage } from "../src/session/auth-storage";
 import { DEFAULT_COMPACTION_SETTINGS, shouldCompact } from "../src/session/compaction/compaction";
 import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";
@@ -148,8 +146,6 @@ describe("current internal LiteLLM model contract", () => {
 				shouldCompact(850_001, model.contextWindow, DEFAULT_COMPACTION_SETTINGS, model.autoCompactTokenLimit),
 			).toBe(true);
 		}
-		const visible = filterCurrentBrowserModels(live.getAvailable()).filter(model => model.provider === "litellm");
-		expect(visible.map(model => model.id).sort()).toEqual([...CATALOG].sort());
 	});
 
 	it("refreshes a warm v13 catalog and preserves explicit provider edits", async () => {
@@ -380,29 +376,13 @@ describe("current internal LiteLLM model contract", () => {
 		}
 	});
 
-	it("assigns current LiteLLM login roles and native Anthropic routing", () => {
+	it("keeps current LiteLLM role defaults", () => {
 		expect(DEFAULT_MODEL_ROLE).toBe("litellm/latest-terra:medium");
 		expect(SETTINGS_SCHEMA.modelRoles.default).toEqual({
 			smol: "litellm/latest-luna:low",
 			default: "litellm/latest-terra:medium",
 			slow: "litellm/latest-sol:high",
 			plan: "litellm/latest-sol:high",
-		});
-		expect(LITELLM_LOGIN_MODEL_CHOICES.map(choice => `${choice.provider}/${choice.modelId}`)).toEqual([
-			"litellm/gpt-6.1-terra",
-			"anthropic/claude-sonnet-5-6",
-		]);
-		expect(getLiteLLMLoginModelRoles(LITELLM_LOGIN_MODEL_CHOICES[0]!)).toEqual({
-			smol: "litellm/latest-luna:low",
-			default: "litellm/latest-terra:medium",
-			slow: "litellm/latest-sol:high",
-			plan: "litellm/latest-sol:high",
-		});
-		expect(getLiteLLMLoginModelRoles(LITELLM_LOGIN_MODEL_CHOICES[1]!)).toEqual({
-			smol: "anthropic/latest-haiku:low",
-			default: "anthropic/latest-sonnet:medium",
-			slow: "anthropic/latest-opus:high",
-			plan: "anthropic/latest-opus:high",
 		});
 	});
 

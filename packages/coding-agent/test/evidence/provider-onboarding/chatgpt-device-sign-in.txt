@@ -1,0 +1,13 @@
+╭──────────────────────────────────────────────────────────────────────────╮
+│ Sign in to ChatGPT                                                       │
+├──────────────────────────────────────────────────────────────────────────┤
+│  https://login.example.test/device                                       │
+│  One-time code: ABCD-EFGH                                                │
+│  Press c at the prompt to copy; the code remains readable above.         │
+│ Enter the one-time code in your browser.                                 │
+│                                                                          │
+│ Waiting for sign-in…                                                     │
+│ >                                                                        │
+│                                                                          │
+│ Esc: cancel                                                              │
+╰──────────────────────────────────────────────────────────────────────────╯

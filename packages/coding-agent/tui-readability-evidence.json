@@ -1,14 +1,14 @@
 {
   "version": 1,
   "ledgerSha256": [
-    "11880ad4",
-    "496eeec1",
-    "64b3ebe2",
-    "0f9a40e5",
-    "85155dce",
-    "362a65a7",
-    "8f4da98b",
-    "222a247b"
+    "bd8c92ed",
+    "920b4e0f",
+    "2c32d3bb",
+    "3dc428d1",
+    "c841eac3",
+    "ffd01f1a",
+    "6bc31ad7",
+    "6393c9bb"
   ],
   "sourceSha256": {
     "packages/coding-agent/src/cli/session-picker.ts": [
@@ -321,16 +321,6 @@
       "3b6df329",
       "cb0fd8e1"
     ],
-    "packages/coding-agent/src/modes/components/model-selector.ts": [
-      "9e491bc1",
-      "abeba723",
-      "72002113",
-      "3d1905d2",
-      "fb06121a",
-      "08af3919",
-      "b25ad4fd",
-      "cdf95a36"
-    ],
     "packages/coding-agent/src/modes/components/namespace-picker.ts": [
       "bc6d55a8",
       "8c59792a",
@@ -340,16 +330,6 @@
       "137ec7b3",
       "266e9239",
       "8aee219b"
-    ],
-    "packages/coding-agent/src/modes/components/oauth-selector.ts": [
-      "6842a2a8",
-      "3c24f983",
-      "3146fe42",
-      "8feb3410",
-      "3ba34373",
-      "b2f44f63",
-      "005cffd4",
-      "aacf5a83"
     ],
     "packages/coding-agent/src/modes/components/plan-preview.ts": [
       "113c2efe",
@@ -1690,90 +1670,6 @@
       "entry": "model-family-provider-choices"
     },
     {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 603,
-      "sink": "selectorRow",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 622,
-      "sink": "selectorProse",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 658,
-      "sink": "selectorProse",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 659,
-      "sink": "selectorProse",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 734,
-      "sink": "selectorRow",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 749,
-      "sink": "selectorRow",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 752,
-      "sink": "selectorProse",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 758,
-      "sink": "selectorFrame",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1732,
-      "sink": "selectorRow",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1734,
-      "sink": "selectorFrame",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1772,
-      "sink": "selectorFrame",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1778,
-      "sink": "selectorProse",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1786,
-      "sink": "selectorFrame",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1792,
-      "sink": "selectorProse",
-      "entry": "models-compact-rows"
-    },
-    {
       "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
       "line": 95,
       "sink": "selectorFrame",
@@ -1794,30 +1690,6 @@
     {
       "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
       "line": 117,
-      "sink": "selectorRow",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 374,
-      "sink": "selectorRow",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 380,
-      "sink": "selectorFrame",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 386,
-      "sink": "selectorProse",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 405,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
