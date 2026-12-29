@@ -1,0 +1,67 @@
+---
+name: Prime Biome cache
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/biome-cache-prime.yml"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: biome-cache-prime-main
+  cancel-in-progress: false
+
+jobs:
+  prime:
+    name: Prime Biome for Linux ${{ matrix.architecture }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [X64, ARM64]
+    env:
+      QUALIFIED_BIOME_VERSION: "2.6.9"
+      GOVERNANCE_REVISION: "b517f01d16dbc8764207f6f332041ab50a0d2fe5"
+      INSTALLER_SHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      TARGET_ARCH: ${{ matrix.architecture }}
+    steps:
+      - name: Select the pinned Biome cache key
+        id: biome
+        shell: bash
+        run: |
+          set -euo pipefail
+          installer="$RUNNER_TEMP/install-qualified-biome.sh"
+          url="https://raw.githubusercontent.com/f5-sales-demo/docs-control/$GOVERNANCE_REVISION/scripts/install-qualified-biome.sh"
+          curl --fail --silent --show-error --location --retry 2 --max-time 45 "$url" --output "$installer"
+          printf '%s  %s\n' "$INSTALLER_SHA256" "$installer" | sha256sum --check --status
+          bash "$installer" select "$QUALIFIED_BIOME_VERSION" "$TARGET_ARCH" >> "$GITHUB_OUTPUT"
+
+      - name: Restore existing Biome cache
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/xcsh-qualified-biome
+          key: ${{ steps.biome.outputs.cache_key }}
+
+      - name: Verify or fetch the qualified binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/install-qualified-biome.sh" install \
+            "$QUALIFIED_BIOME_VERSION" "$TARGET_ARCH" "$HOME/.cache/xcsh-qualified-biome"
+
+      - name: Save the verified cache from main
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/xcsh-qualified-biome
+          key: ${{ steps.biome.outputs.cache_key }}
+
+      - name: Remove job-local Biome files
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/install-qualified-biome.sh" "$HOME/.cache/xcsh-qualified-biome/biome"
