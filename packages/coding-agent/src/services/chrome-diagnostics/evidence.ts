@@ -126,6 +126,7 @@ export class NetworkCapture {
 	readonly entries: RequestEvidence[] = [];
 	readonly events: EventEvidence[] = [];
 	readonly omissions = new Set<string>();
+	verificationScope?: { outsideOrigin: number; restrictedMethod: number };
 	#requests = new Map<string, RequestEvidence>();
 
 	constructor(
@@ -270,6 +271,7 @@ export class NetworkCapture {
 			requests: this.entries.length,
 			events: this.events.length,
 			omissions: [...this.omissions],
+			scope: this.verificationScope,
 		};
 	}
 

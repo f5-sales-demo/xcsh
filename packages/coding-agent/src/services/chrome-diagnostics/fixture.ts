@@ -1,5 +1,5 @@
 export const fixtureScenarios = {
-	"request-header": "The variant sends the fixed x-xcsh-diagnostic request marker.",
+	"request-header": "The variant sends the fixed x-xcsh-diagnostic request marker and renders a fixed DOM marker.",
 	"response-cache": "The variant makes the fixed widget response cacheable for 60 seconds.",
 	widget: "The variant loads a second script version and renders the same dummy checkout.",
 	"cold-cache": "The variant disables browser cache while both profiles reload the cacheable widget.",
@@ -20,9 +20,13 @@ export function startFixture(scenario: FixtureScenario) {
 			if (path === "/favicon.ico") return new Response(null, { status: 204 });
 			if (path === "/") {
 				if (variant && request.headers.get("x-xcsh-diagnostic") === "variant") markerObserved = true;
+				const domMarker =
+					scenario === "request-header" && variant ? '<p id="deployment-marker">Fixture candidate</p>' : "";
 				const script = scenario === "widget" && variant ? "/widget-v2.js" : "/widget-v1.js";
 				return new Response(
-					'<!doctype html><title>Demo checkout</title><main><h1>Demo checkout</h1><p id="status"></p></main><script src="' +
+					'<!doctype html><title>Demo checkout</title><main><h1>Demo checkout</h1><p id="status"></p>' +
+						domMarker +
+						'</main><script src="' +
 						script +
 						'"></script>',
 					{
