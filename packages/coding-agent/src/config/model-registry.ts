@@ -1135,7 +1135,7 @@ export class ModelRegistry {
 
 	async #refreshAll(strategy: ModelRefreshStrategy): Promise<void> {
 		// On first refresh, probe LiteLLM proxy and upgrade config with discovery if available
-		if (!this.#hasProbed && hasLiteLLMEnv()) {
+		if (strategy !== "offline" && !this.#hasProbed && hasLiteLLMEnv()) {
 			this.#hasProbed = true;
 			const upgraded = await probeAndUpgradeLiteLLMConfig(this.#modelsConfigFile.path());
 			if (upgraded) {

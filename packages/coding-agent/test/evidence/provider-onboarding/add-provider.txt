@@ -2,7 +2,7 @@
 │ Add Model Provider                                                       │
 │ Choose a provider to connect.                                            │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ ❯ LiteLLM                                                                │
+│  LiteLLM                                                                │
 │   ChatGPT Plus/Pro                                                       │
 │   Gemini · Vertex AI                                                     │
 │   Abliteration                                                           │

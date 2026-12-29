@@ -13,7 +13,7 @@ head:
 
 ## Which authentication method should I choose?
 
-Open `/model` to connect a provider or change your model family. A fresh interactive profile opens **Add Model Provider** automatically.
+Open `/model` to view connection status, add or reconnect a provider, refresh its catalog, apply a family, or remove a connection. A fresh interactive profile opens **Add Model Provider** automatically.
 
 | Provider | Connection |
 | --- | --- |
@@ -30,16 +30,29 @@ Direct Claude Pro sign-in is unavailable. Choose the Anthropic family under Lite
 2. Follow the provider's instructions. The wizard accepts a browser redirect URL when the browser cannot reach the terminal's callback server. Follow the on-screen copy instructions to transfer a sign-in URL or device code to another device.
 3. Choose a family when the provider offers more than one. xcsh saves the selection for the current conversation and future sessions.
 
-Escape goes back. A successful connection to a provider with one qualified family selects it automatically. Use `/logout` to remove a stored provider credential from xcsh.
+Escape goes back. Adding a provider with one qualified family applies that family automatically. For a saved connection, choose **Apply model family**. Choose **Remove connection** and confirm to remove credentials and configuration saved by xcsh. If you remove the active connection, the conversation keeps its history and asks you to choose another family.
 
 ### Connect ChatGPT from a headless terminal
 
 ```bash
-xcsh login openai --device-auth
+xcsh models login openai --device-auth
+xcsh models apply openai-codex/openai
 xcsh --model-family openai-codex/openai --no-tools --print "Reply with only: xcsh is ready"
 ```
 
-The shell sign-in command stores the connection. Open `/model` in an interactive session and choose ChatGPT to save its family as the default. Keep credentials and one-time codes out of prompts, command arguments, and repository files.
+Use `--browser-auth` for ChatGPT browser sign-in. The `login` action saves the connection and `apply` saves the family as the profile default. Keep credentials and one-time codes out of command arguments and repository files.
+
+### Manage connections from the shell
+
+| Action | Shell command | Interactive command |
+| --- | --- | --- |
+| List connections and families | `xcsh models list --json` | `/model list` |
+| Add or reconnect | `xcsh models login <provider> [options]` | `/model login <provider> [options]` |
+| Refresh catalog and access | `xcsh models refresh <provider>` | `/model refresh <provider>` |
+| Apply a family | `xcsh models apply <family>` | `/model apply <family>` |
+| Remove a saved connection | `xcsh models remove <provider> --confirm` | `/model remove <provider>` |
+
+Use provider IDs `openai`, `litellm`, `abliteration`, and `google-vertex`. LiteLLM accepts `--base-url <url>`, and Vertex accepts `--project <project>`. For LiteLLM or Abliteration, pass an environment variable name with `--api-key-env <name>`, or pipe a key to `--api-key-stdin` in the shell. An interactive terminal can prompt for missing values and hides API key input. Run `xcsh models login --help` for provider options.
 
 ### Connect Gemini on Vertex AI
 
@@ -51,4 +64,4 @@ Choose **Gemini · Vertex AI** from **Add Model Provider**. Confirm the Google C
 | Balanced | `gemini-4-neon` | Medium |
 | Frontier and Plan | `gemini-4-argon` | High |
 
-If access changes, open the Gemini family in `/model` to refresh it or choose **Reconnect provider** to confirm a project and sign in again. Every tier must pass the access check. In a configured profile, use `--model-family google-vertex/gemini` to select Gemini for one launch.
+If access changes, choose **Refresh catalog** in `/model` to recheck Gemini access or choose **Reconnect provider** to confirm a project and sign in again. Every tier must pass the access check. In a configured profile, use `--model-family google-vertex/gemini` to select Gemini for one launch.

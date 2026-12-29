@@ -1167,6 +1167,7 @@ export class AgentSession {
 	readonly #requireModelFamily: boolean;
 	#committedFamily?: ModelFamilySelection;
 	#familyReady = false;
+	#familyRequiredAfterRemoval = false;
 	#familyInitialization?: Promise<void>;
 	#explicitLaunchModel: boolean;
 
@@ -3040,6 +3041,7 @@ export class AgentSession {
 		this.#explicitLaunchModel = false;
 		if (saveDefault) this.#allowSavedModelFamily = true;
 		this.#committedFamily = selection;
+		this.#familyRequiredAfterRemoval = false;
 		this.#familyReady = true;
 		this.#familyProblem = undefined;
 		this.#familyAction = undefined;
@@ -3050,8 +3052,44 @@ export class AgentSession {
 	#familyProblem?: string;
 	#familyAction?: "/model";
 
+	get requiresFamilyAfterProviderRemoval(): boolean {
+		return this.#familyRequiredAfterRemoval;
+	}
+
+	/** Invalidate a removed provider without replacing the conversation or its messages. */
+	async requireFamilyAfterProviderRemoval(group: string, routes: readonly string[]): Promise<boolean> {
+		const committed = this.#activeModelFamily() ?? this.#committedFamily;
+		if (
+			committed
+				? MODEL_FAMILIES[committed.id].group.id !== group
+				: !this.model || !routes.includes(this.model.provider)
+		)
+			return false;
+		this.#modelChangeRevision++;
+		this.#cancelStartupModel?.();
+		this.#familyInitialization = undefined;
+		this.#pendingModelSelection = undefined;
+		this.#committedFamily = undefined;
+		this.#familyReady = false;
+		this.#familyRequiredAfterRemoval = true;
+		this.#explicitLaunchModel = false;
+		this.#scopedModels = [];
+		this.#launchModelScope = undefined;
+		this.#familyProblem = "Choose a model family after removing the active provider.";
+		this.#familyAction = "/model";
+		this.#clearActiveRetryFallback();
+		this.sessionManager.appendCustomEntry("routing_event", {
+			type: "routing_family_state",
+			state: { modelFamily: null, requiresFamily: true },
+		});
+		this.#emit({ type: "model_family_changed" });
+		await this.sessionManager.flush();
+		return true;
+	}
+
 	initializeModelFamily(refresh = false): Promise<void> {
-		if (this.#explicitLaunchModel || this.#hasModelScope() || this.isDisposing) return Promise.resolve();
+		if (this.#familyRequiredAfterRemoval || this.#explicitLaunchModel || this.#hasModelScope() || this.isDisposing)
+			return Promise.resolve();
 		if (this.#familyReady) {
 			if (!refresh || (this.#committedFamily && resolveCommittedFamily(this.#modelRegistry, this.#committedFamily)))
 				return Promise.resolve();
@@ -3063,7 +3101,8 @@ export class AgentSession {
 			(this.#familyProblem && !refresh)
 		)
 			return Promise.resolve();
-		const current = this.#configurationGuard();
+		const configurationCurrent = this.#configurationGuard();
+		const current = () => configurationCurrent() && !this.#familyRequiredAfterRemoval;
 		const work = this.#initializeModelFamily(current).finally(() => {
 			if (this.#familyInitialization === work) {
 				this.#familyInitialization = undefined;
@@ -3107,7 +3146,8 @@ export class AgentSession {
 			}
 		};
 		const apply = async (id: ModelFamilyId, result: ModelFamilyReview, saveDefault: boolean) => {
-			if (!current() || this.#familyReady || this.#applyingModelSelection) return;
+			if (!current() || this.#familyReady || this.#familyRequiredAfterRemoval || this.#applyingModelSelection)
+				return;
 			try {
 				await this.applyModelFamily(id, result, saveDefault);
 			} catch (error) {
@@ -3126,7 +3166,7 @@ export class AgentSession {
 					if (!getModelFamilyDefinition(existing.id).explicitSetup) await refreshProvider(provider);
 					const committed = await authorizeCommittedFamily(registry, this.sessionId, existing);
 					const target = committed.models.balanced;
-					if (current() && !this.#applyingModelSelection) {
+					if (current() && !this.#familyRequiredAfterRemoval && !this.#applyingModelSelection) {
 						await this.#useHolmesModel(target, "balanced", current);
 						if (
 							current() &&
@@ -3151,7 +3191,7 @@ export class AgentSession {
 					failures.set(existing.id, error instanceof Error ? error.message : String(error));
 				}
 			}
-			if (current() && !this.#applyingModelSelection) {
+			if (current() && !this.#familyRequiredAfterRemoval && !this.#applyingModelSelection) {
 				this.#familyProblem = failures.get(existing.id) ?? "The committed model family is unavailable.";
 				this.#familyAction = "/model";
 			}
@@ -7179,7 +7219,7 @@ export class AgentSession {
 			!this.#requireModelFamily
 		)
 			throw new Error("The selected family is unavailable. Review /model.");
-		if (this.#requireModelFamily && !this.#activeModelFamily()) {
+		if ((this.#requireModelFamily || this.#familyRequiredAfterRemoval) && !this.#activeModelFamily()) {
 			const action = this.#familyAction ?? "/model";
 			let reason = this.#familyProblem ?? "Choose a model family.";
 			if (!reason.includes(action)) reason += ` Open ${action}.`;
@@ -12875,6 +12915,7 @@ export class AgentSession {
 			const previousSessionState = this.sessionManager.captureState();
 			const previousFamily = this.#committedFamily;
 			const previousFamilyReady = this.#familyReady;
+			const previousFamilyRequired = this.#familyRequiredAfterRemoval;
 			const previousFamilyProblem = this.#familyProblem;
 			const previousFamilyAction = this.#familyAction;
 			const previousPreferSaved = this.#preferSavedModelFamily;
@@ -13000,6 +13041,7 @@ export class AgentSession {
 				this.sessionManager.restoreState(previousSessionState);
 				this.#committedFamily = previousFamily;
 				this.#familyReady = previousFamilyReady;
+				this.#familyRequiredAfterRemoval = previousFamilyRequired;
 				this.#familyProblem = previousFamilyProblem;
 				this.#familyAction = previousFamilyAction;
 				this.#preferSavedModelFamily = previousPreferSaved;
@@ -13034,6 +13076,7 @@ export class AgentSession {
 	#restoreModelFamilyFromBranch() {
 		this.#committedFamily = undefined;
 		this.#familyReady = false;
+		this.#familyRequiredAfterRemoval = false;
 		this.#familyInitialization = undefined;
 		this.#familyProblem = undefined;
 		this.#familyAction = undefined;
@@ -13046,7 +13089,14 @@ export class AgentSession {
 				(entry.data as { type?: string } | undefined)?.type === "routing_family_state",
 		);
 		if (entry?.type === "custom") {
-			const selection = (entry.data as { state?: { modelFamily?: ModelFamilySelection } }).state?.modelFamily;
+			const state = (entry.data as { state?: { modelFamily?: ModelFamilySelection; requiresFamily?: boolean } })
+				.state;
+			const selection = state?.modelFamily;
+			if (state?.requiresFamily && !this.#explicitLaunchModel) {
+				this.#familyRequiredAfterRemoval = true;
+				this.#familyProblem = "Choose a model family after removing the active provider.";
+				this.#familyAction = "/model";
+			}
 			if (
 				selection &&
 				MODEL_FAMILY_IDS.includes(selection.id) &&

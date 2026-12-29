@@ -1,5 +1,5 @@
 import { expect, test, vi } from "bun:test";
-import { runProviderConnectionFlow } from "../src/modes/controllers/provider-connection-flow";
+import { runProviderConnectionFlow } from "../src/routing/provider-connection-flow";
 
 for (const count of [0, 1, 6])
 	test(`connection with ${count} discovered models does not require a model choice`, async () => {
@@ -47,14 +47,16 @@ test("connection review cancellation prevents persistence", async () => {
 test("a failed connection commit is reviewed again before retry", async () => {
 	const review = vi.fn(async () => true);
 	const commit = vi.fn(async () => {}).mockRejectedValueOnce(new Error("synthetic write failure"));
+	const probe = vi.fn(async () => ["fixture/model"]);
 	const result = await runProviderConnectionFlow({
 		collectCredentials: async () => ({ baseUrl: "https://gateway.example.test", apiKey: "synthetic" }),
-		probe: async () => ["fixture/model"],
+		probe,
 		review,
 		commit,
 		recover: async () => "retry",
 	});
 	expect(result).toEqual({ status: "completed", discoveryError: undefined });
+	expect(probe).toHaveBeenCalledTimes(2);
 	expect(review).toHaveBeenCalledTimes(2);
 	expect(commit).toHaveBeenCalledTimes(2);
 });

@@ -14,6 +14,7 @@ The installed `xcsh <COMMAND> --help` output is the command-line interface (CLI)
 | --- | --- |
 | Resources | `validate`, `diff`, `create`, `apply`, `update`, `get`, `export`, `delete` |
 | Runtime | `config`, `setup`, `sandbox`, `shell`, `ssh`, `stats`, `search` |
+| Model providers | `models list`, `models login`, `models refresh`, `models apply`, `models remove`, `models audit` |
 | Files and code | `read`, `grep`, `jupyter` |
 | Extensibility | `agents`, `plugin`, `worker`, `manager` |
 | Interfaces | `chrome`, `chrome-host`, `office`, `herdr` |
@@ -40,6 +41,8 @@ The standalone receipt uses schema v2 and records the canonical absolute executa
 path. Schema-v1 installations must run the documented installer once; they are not
 parsed or migrated by `self-update`. Executable and receipt replacement is one
 rollback-safe transaction.
+
+Run `xcsh models` to list connections and family IDs. Run `xcsh models <ACTION> --help` for action-specific options.
 
 ## Which global flags does a session accept?
 

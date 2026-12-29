@@ -1090,6 +1090,8 @@ export class AuthStorage {
 			onAuth: (info: { url: string; openUrl?: string; instructions?: string }) => void;
 			/** onPrompt is required for some providers (github-copilot, openai-codex) */
 			onPrompt: (prompt: OAuthPrompt) => Promise<string>;
+			/** Serialize the final credential write with other profile mutations. */
+			commitCredential?: (commit: () => Promise<void>) => Promise<void>;
 			/** Validate the confirmed Vertex project before replacing its stored connection. */
 			confirmVertexProject?: (accessToken: string, loginId: string) => Promise<string>;
 		},
@@ -1097,10 +1099,20 @@ export class AuthStorage {
 		let credentials: OAuthCredentials;
 		const credentialProvider = canonicalizeOAuthProviderId(provider);
 		if (credentialProvider === "anthropic") throw new Error(ANTHROPIC_SUBSCRIPTION_RETIRED);
+		const readBinding = () => JSON.stringify(this.#store.listAuthCredentials(credentialProvider));
+		const priorBinding = ctrl.commitCredential ? readBinding() : undefined;
+		const commitCredential = (commit: () => Promise<void>) => {
+			const guarded = () => {
+				ctrl.signal?.throwIfAborted();
+				if (priorBinding !== undefined && priorBinding !== readBinding())
+					throw new Error("The saved provider connection changed during sign-in. Start sign-in again.");
+				return commit();
+			};
+			return ctrl.commitCredential ? ctrl.commitCredential(guarded) : guarded();
+		};
 		const saveApiKeyCredential = async (apiKey: string): Promise<void> => {
 			const newCredential: ApiKeyCredential = { type: "api_key", key: apiKey };
-			ctrl.signal?.throwIfAborted();
-			await this.set(credentialProvider, newCredential);
+			await commitCredential(() => this.set(credentialProvider, newCredential));
 		};
 		const manualCodeInput = () => ctrl.onPrompt({ message: "Paste the authorization code (or full redirect URL):" });
 		switch (provider) {
@@ -1352,12 +1364,10 @@ export class AuthStorage {
 				newCredential.access,
 				newCredential.vertexLoginId,
 			);
-			ctrl.signal?.throwIfAborted();
-			await this.set(credentialProvider, newCredential);
+			await commitCredential(() => this.set(credentialProvider, newCredential));
 			return;
 		}
-		ctrl.signal?.throwIfAborted();
-		await this.#upsertOAuthCredential(credentialProvider, newCredential);
+		await commitCredential(() => this.#upsertOAuthCredential(credentialProvider, newCredential));
 	}
 
 	/**

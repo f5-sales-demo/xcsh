@@ -7,8 +7,9 @@ Unicode theme.
 | Screen | Image | Text |
 | --- | --- | --- |
 | Add Model Provider | [PNG](add-provider.png) | [Text](add-provider.txt) |
-| Connected providers | [PNG](connected-providers.png) | [Text](connected-providers.txt) |
+| Model providers panel | [PNG](connected-providers.png) | [Text](connected-providers.txt) |
 | LiteLLM model families | [PNG](model-families.png) | [Text](model-families.txt) |
+| Remove connection confirmation | [PNG](remove-connection.png) | [Text](remove-connection.txt) |
 | ChatGPT device sign-in | [PNG](chatgpt-device-sign-in.png) | [Text](chatgpt-device-sign-in.txt) |
 
 Run the fixture capture from the repository root with an output directory
