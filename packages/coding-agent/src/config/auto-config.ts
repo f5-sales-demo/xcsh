@@ -265,7 +265,7 @@ export function readLiteLLMConfig(modelsPath: string): LiteLLMConfig | undefined
 
 	const legacyBase = block?.baseUrl?.replace(/\/anthropic\/?$/, "");
 	const resolvedBaseUrl =
-		litellmBlock?.baseUrl?.replace(/\/(?:api\/|openai\/)?v1\/?$/, "") ?? legacyBase ?? getLiteLLMBaseUrl();
+		litellmBlock?.baseUrl?.replace(/\/(?:api\/v1|openai\/v1|v1|api)\/?$/, "") ?? legacyBase ?? getLiteLLMBaseUrl();
 
 	const resolveKey = (key: NonNullable<typeof litellmBlock>["apiKey"]) => {
 		if (key?.kind === "envVar") return $envExact(key.name);
