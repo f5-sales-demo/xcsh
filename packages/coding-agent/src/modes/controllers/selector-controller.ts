@@ -10,6 +10,7 @@ import {
 	type OAuthPrompt,
 	type OAuthProvider,
 } from "@f5-sales-demo/pi-ai";
+import { readConfiguredGcloudProject } from "@f5-sales-demo/pi-ai/providers/google-vertex";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { Spacer, Text } from "@f5-sales-demo/pi-tui";
 import { getAgentDbPath, getAgentDir, getProjectDir } from "@f5-sales-demo/pi-utils";
@@ -43,6 +44,8 @@ import {
 	modelFamilyProvider,
 	reviewModelFamily,
 } from "../../routing/model-families";
+import { ModelFamilyReviewError } from "../../routing/model-family-registry";
+import { VERTEX_FAMILY_PROVIDER } from "../../routing/vertex-family-access";
 import { type SessionInfo, SessionManager } from "../../session/session-manager";
 import { FileSessionStorage } from "../../session/session-storage";
 import { setPreferredImageProvider } from "../../tools";
@@ -93,6 +96,7 @@ const providerConnectionDescriptions: Record<string, string> = {
 	litellm: "Connect a gateway for OpenAI Responses and Anthropic Messages.",
 	"openai-codex": "Sign in with a ChatGPT Plus or Pro subscription.",
 	abliteration: "Connect using an Abliteration project API key.",
+	[VERTEX_FAMILY_PROVIDER]: "Sign in with Google and confirm a Vertex AI project.",
 };
 
 export class SelectorController {
@@ -753,11 +757,17 @@ export class SelectorController {
 		const { current, finish } = navigation;
 		let connected = false;
 		try {
-			connected =
-				provider === "litellm"
-					? await this.#handleLiteLLMLogin(current)
-					: await this.#handleOAuthLogin(provider, current);
-			if (connected && current()) {
+			switch (provider) {
+				case "litellm":
+					connected = await this.#handleLiteLLMLogin(current);
+					break;
+				case VERTEX_FAMILY_PROVIDER:
+					connected = await this.#handleVertexLogin(current);
+					break;
+				default:
+					connected = await this.#handleOAuthLogin(provider, current);
+			}
+			if (connected && current() && provider !== VERTEX_FAMILY_PROVIDER) {
 				this.ctx.showStatus("Credentials saved. Checking connection…");
 				const registry = this.ctx.session.modelRegistry;
 				if (provider === "litellm") await registry.refresh("offline");
@@ -788,23 +798,27 @@ export class SelectorController {
 		if (!current()) return finish();
 		const { modelRegistry, sessionId } = this.ctx.session;
 		const allowed = this.#allowedFamilyProviders().find(group => group.id === provider)?.families ?? [];
+		if (!justConnected && provider === VERTEX_FAMILY_PROVIDER) {
+			this.#showModelFamilies(navigation, provider, back, position);
+			return;
+		}
 		const families =
 			justConnected && allowed.length > 1
-				? allowed.filter(id => !inspectModelFamilyPicker(modelRegistry, id).recovery)
+				? allowed.filter(id => !inspectModelFamilyPicker(modelRegistry, id, sessionId).recovery)
 				: allowed;
 		if (families.length !== 1) {
 			this.#showModelFamilies(navigation, provider, back, position);
 			return;
 		}
 		const family = families[0]!;
-		if (!justConnected && inspectModelFamilyPicker(modelRegistry, family).recovery?.kind === "login") {
+		if (!justConnected && inspectModelFamilyPicker(modelRegistry, family, sessionId).recovery?.kind === "login") {
 			const cancelled = () => this.#showModelFamilies(navigation, provider, back, position);
 			await this.#connectModelProvider(provider, navigation, cancelled, back, position);
 			return;
 		}
 		let problem: string | undefined;
 		try {
-			const review = await reviewModelFamily(modelRegistry, sessionId, family);
+			const review = await reviewModelFamily(modelRegistry, sessionId, family, provider !== VERTEX_FAMILY_PROVIDER);
 			if (completeFamilyReview(review)) {
 				await this.#saveModelFamily(navigation, family, review);
 				finish();
@@ -870,13 +884,17 @@ export class SelectorController {
 				scope: resolvedScope.length ? resolvedScope : (launchScope ?? []),
 				scopeUnavailable: !resolvedScope.length && !!launchScope?.length,
 				getStatus: () => session.getModelPickerStatus(),
-				inspect: id => inspectModelFamilyPicker(session.modelRegistry, id),
+				inspect: id => inspectModelFamilyPicker(session.modelRegistry, id, sessionId),
 				prepare: id => {
 					if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
 					return reviewModelFamily(session.modelRegistry, sessionId, id);
 				},
 				refresh: async id => {
 					if (!current()) return;
+					if (MODEL_FAMILIES[id].group.id === VERTEX_FAMILY_PROVIDER) {
+						await session.modelRegistry.vertexFamilyAccess.check(sessionId, true);
+						return;
+					}
 					const route = modelFamilyProvider(session.modelRegistry, id) ?? MODEL_FAMILIES[id].group.id;
 					await session.modelRegistry.refreshProvider(route, "online");
 				},
@@ -1716,6 +1734,40 @@ export class SelectorController {
 		}
 	}
 
+	async #handleVertexLogin(current: () => boolean): Promise<boolean> {
+		const { modelRegistry, sessionId, settings } = this.ctx.session;
+		try {
+			const suggested =
+				modelRegistry.authStorage.getVertexOAuthSelection(sessionId)?.project ??
+				settings.inspectScopes("providers.vertexProject").userValue ??
+				(process.env.GOOGLE_CLOUD_PROJECT?.trim() || process.env.GCLOUD_PROJECT?.trim()) ??
+				(await readConfiguredGcloudProject().catch(() => undefined));
+			if (!current()) return false;
+			const entered = await this.#promptLoginValue(
+				{
+					message: suggested
+						? `Confirm Vertex AI project ${suggested} in global, or enter another project ID.`
+						: "Enter the Vertex AI project ID for global.",
+					placeholder: suggested,
+					allowEmpty: Boolean(suggested),
+				},
+				current,
+			);
+			const project = entered.trim() || suggested;
+			if (!current() || !project) return false;
+			if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$|^[0-9]+$/.test(project))
+				throw new ModelFamilyReviewError("Enter a valid Google Cloud project ID or project number.");
+			await this.#authorizeProvider(VERTEX_FAMILY_PROVIDER, undefined, current, project);
+			return current();
+		} catch (error) {
+			if (!current()) return false;
+			if (error instanceof LoginPromptCancelled) this.ctx.showStatus("Vertex AI login cancelled.");
+			else if (error instanceof ModelFamilyReviewError) this.ctx.showError(error.message);
+			else this.ctx.showError("Vertex OAuth sign-in failed. Retry in /model using an official xcsh build.");
+			return false;
+		}
+	}
+
 	async #handleOAuthLogin(providerId: string, current: () => boolean): Promise<boolean> {
 		if (!current() || (providerId !== "openai-codex" && providerId !== "abliteration")) return false;
 		const openAICodexMethod = providerId === "openai-codex" ? await this.#selectOpenAICodexLoginMethod() : undefined;
@@ -1762,10 +1814,13 @@ export class SelectorController {
 		providerId: string,
 		openAICodexMethod?: "browser" | "device",
 		current = () => true,
+		vertexProject?: string,
 	): Promise<void> {
 		const manualInput = this.ctx.oauthManualInput;
-		const { authStorage } = this.ctx.session.modelRegistry;
-		const useManualInput = providerId === "openai-codex" && openAICodexMethod === "browser";
+		const { modelRegistry, sessionId } = this.ctx.session;
+		const { authStorage } = modelRegistry;
+		const useManualInput =
+			vertexProject !== undefined || (providerId === "openai-codex" && openAICodexMethod === "browser");
 		const shouldOpenBrowser = useManualInput && getOpenAICodexLoginMethods()[0] === "browser";
 		let endAuthorizationWait: (() => void) | undefined;
 		let authorizationUrl: string | undefined;
@@ -1914,8 +1969,27 @@ export class SelectorController {
 			},
 			onManualCodeInput: useManualInput ? () => manualInput.waitForInput(providerId) : undefined,
 		};
+		let bindVertexAccess: ((sessionId: string) => void) | undefined;
 		try {
-			await authStorage.login(providerId as OAuthProvider, loginCallbacks);
+			await authStorage.login(providerId as OAuthProvider, {
+				...loginCallbacks,
+				confirmVertexProject: vertexProject
+					? async (token, loginId) => {
+							if (!current()) throw new LoginPromptCancelled();
+							showAuthFrame().purpose = "Checking the Gemini tier assignments on the confirmed project…";
+							this.ctx.ui.requestRender();
+							bindVertexAccess = await modelRegistry.vertexFamilyAccess.qualifyConnection(
+								vertexProject,
+								token,
+								loginId,
+								abort.signal,
+							);
+							if (!current()) throw new LoginPromptCancelled();
+							return vertexProject;
+						}
+					: undefined,
+			});
+			bindVertexAccess?.(sessionId);
 		} catch (error) {
 			if (abort.signal.aborted) throw new LoginPromptCancelled();
 			throw error;

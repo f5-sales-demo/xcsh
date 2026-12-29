@@ -58,6 +58,7 @@ import { isGatewayChatModel } from "../config/model-catalog";
 import { parseModelString, resolveProviderModelReference } from "../config/model-resolver";
 import { parseVllmModelsPayload } from "../config/vllm-config";
 import { isValidThemeColor, type ThemeColor } from "../modes/theme/theme";
+import { isVertexFamilyModel, VERTEX_FAMILY_PROVIDER, VertexFamilyAccess } from "../routing/vertex-family-access";
 import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
 import {
 	auditLiteLLM,
@@ -1068,16 +1069,24 @@ export class ModelRegistry {
 	/**
 	 * @param authStorage - Auth storage for API key resolution
 	 */
+	readonly vertexFamilyAccess: VertexFamilyAccess;
+
 	constructor(
 		readonly authStorage: AuthStorage,
 		modelsPath?: string,
 		private readonly options: {
 			getProviderOrder?: () => readonly string[];
 			supportedModelsOnly?: boolean;
+			getVertexProject?: () => string | undefined;
 			getOpenAIContextTier?: () => CodexContextTier;
 			getLiteLLMContextTier?: () => CodexContextTier;
 		} = {},
 	) {
+		this.vertexFamilyAccess = new VertexFamilyAccess({
+			getProject: () => options.getVertexProject?.(),
+			getSelection: sessionId => authStorage.getVertexOAuthSelection(sessionId),
+			getToken: (id, signal) => authStorage.getVertexOAuthToken(id, signal),
+		});
 		this.#modelsConfigFile = ModelsConfigFile.relocate(modelsPath);
 		this.#cacheDbPath = modelsPath ? path.join(path.dirname(modelsPath), "models.db") : undefined;
 		this.#operationCatalog = createOperationCatalog({
@@ -1100,6 +1109,7 @@ export class ModelRegistry {
 			!this.options.supportedModelsOnly ||
 			isAbliterationRoute(provider) ||
 			provider === "openai-codex" ||
+			provider === VERTEX_FAMILY_PROVIDER ||
 			provider === "litellm" ||
 			this.#isLegacyLiteLLMProvider(provider)
 		);
@@ -1109,6 +1119,7 @@ export class ModelRegistry {
 		if (!this.options.supportedModelsOnly) return true;
 		if (isAbliterationRoute(model.provider)) return model.api === ABLITERATION_ROUTES[model.provider].api;
 		if (model.provider === "openai-codex") return model.api === "openai-codex-responses";
+		if (model.provider === VERTEX_FAMILY_PROVIDER) return isVertexFamilyModel(model);
 		return (
 			this.#requiresLiteLLMAudit(model.provider) &&
 			(model.api === "openai-responses" || model.api === "anthropic-messages")
@@ -2001,7 +2012,10 @@ export class ModelRegistry {
 			(!providerFilter || providerFilter.has(provider)) &&
 			!getDisabledProviderIdsFromSettings().has(provider);
 		const peekKey = (descriptor: { providerId: string }) =>
-			selected(descriptor.providerId) ? this.#peekApiKeyForProvider(descriptor.providerId) : undefined;
+			!(this.options.supportedModelsOnly && descriptor.providerId === VERTEX_FAMILY_PROVIDER) &&
+			selected(descriptor.providerId)
+				? this.#peekApiKeyForProvider(descriptor.providerId)
+				: undefined;
 		// Special providers discover entitlement-scoped models through OAuth. Refresh their
 		// credentials before discovery: an expired access token otherwise removes newly
 		// entitled models from explicit CLI resolution before a request can refresh it.
@@ -2962,6 +2976,17 @@ export class ModelRegistry {
 		if (!this.#permitsProvider(provider)) {
 			return { provider, configured: false, status: "unconfigured", catalogFreshness: "none", selectable: false };
 		}
+		if (this.options.supportedModelsOnly && provider === VERTEX_FAMILY_PROVIDER) {
+			const configured = this.authStorage.getCredentialSource(provider) === "stored-oauth";
+			return {
+				provider,
+				configured,
+				credentialSource: configured ? "stored-oauth" : undefined,
+				status: configured ? "configured-unverified" : "unconfigured",
+				catalogFreshness: "none",
+				selectable: configured,
+			};
+		}
 		const groupId = this.getProviderPickerMetadata(provider)?.groupId;
 		const discovery =
 			this.#providerDiscoveryStates.get(provider) ??
@@ -3025,7 +3050,8 @@ export class ModelRegistry {
 	 * Get API key for a model.
 	 */
 	async getApiKey(model: Model<Api>, sessionId?: string): Promise<string | undefined> {
-		if (!this.#permitsModel(model)) return undefined;
+		if (!this.#permitsModel(model) || (this.options.supportedModelsOnly && model.provider === VERTEX_FAMILY_PROVIDER))
+			return undefined;
 		if (isAbliterationRoute(model.provider)) assertAbliterationModel(model);
 		if (this.#keylessProviders.has(model.provider)) {
 			return kNoAuth;
