@@ -131,7 +131,7 @@ export async function launchConsoleBrowser(options: {
 	signal: AbortSignal;
 	display?: ConsoleDisplay;
 	proxy?: ConsoleProxy;
-	diagnostics?: { fixtureOrigin?: string };
+	diagnostics?: { fixtureOrigin?: string; verificationOrigin?: string };
 	onClosed?: () => void;
 }): Promise<ConsoleBrowser> {
 	const display = options.display ?? defaultDisplay;
@@ -147,6 +147,7 @@ export async function launchConsoleBrowser(options: {
 	const dir = await mkdtemp(join(tmpdir(), options.diagnostics ? "xcsh-chrome-diagnostics-" : "xcsh-chrome-console-"));
 	let browser: Browser | undefined;
 	let stopDisplay: (() => Promise<void>) | undefined;
+	let denyProxy: ReturnType<typeof Bun.serve> | undefined;
 	let closing: Promise<void> | undefined;
 	const settled = Promise.withResolvers<void>();
 	const unregister = postmortem.register("chrome-console-browser", async reason => {
@@ -164,6 +165,7 @@ export async function launchConsoleBrowser(options: {
 				await browser?.close().catch(() => {});
 			} finally {
 				try {
+					await denyProxy?.stop(true);
 					await stopDisplay?.();
 				} finally {
 					unregister();
@@ -178,9 +180,21 @@ export async function launchConsoleBrowser(options: {
 		const { default: puppeteer } = await import("puppeteer-core");
 		const proxyUrl = proxy ? new URL(proxy.origin) : undefined;
 		const fixtureOrigin = options.diagnostics?.fixtureOrigin;
-		const restricted = !options.diagnostics || fixtureOrigin !== undefined;
-		const allowedOrigin = proxyUrl?.origin ?? fixtureOrigin;
-		const allowedHost = allowedOrigin ? new URL(allowedOrigin).hostname : undefined;
+		const verificationOrigin = options.diagnostics?.verificationOrigin;
+		if (verificationOrigin) {
+			denyProxy = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch: () => new Response(null, { status: 403 }),
+			});
+		}
+		const allowed =
+			proxyUrl ??
+			(fixtureOrigin || verificationOrigin ? new URL((fixtureOrigin ?? verificationOrigin)!) : undefined);
+		const restricted = !options.diagnostics || allowed !== undefined;
+		const bypass = allowed
+			? `${allowed.protocol}//${allowed.hostname}:${allowed.port || (allowed.protocol === "https:" ? "443" : "80")}`
+			: undefined;
 		const args = [
 			"--app=about:blank",
 			"--disable-extensions",
@@ -189,9 +203,9 @@ export async function launchConsoleBrowser(options: {
 		];
 		if (restricted) {
 			args.push(
-				`--host-resolver-rules=MAP * ~NOTFOUND${allowedHost ? `, EXCLUDE ${allowedHost}` : ""}`,
-				`--proxy-server=http://127.0.0.1:${proxyUrl?.port ?? "1"}`,
-				`--proxy-bypass-list=<-loopback>${allowedOrigin ? `;${allowedOrigin}` : ""}`,
+				`--host-resolver-rules=MAP * ~NOTFOUND${allowed ? `, EXCLUDE ${allowed.hostname}` : ""}`,
+				`--proxy-server=http://127.0.0.1:${proxyUrl?.port ?? denyProxy?.port ?? "1"}`,
+				`--proxy-bypass-list=<-loopback>${bypass ? `;${bypass}` : ""}`,
 			);
 		}
 		if (display === "wayland") args.push("--ozone-platform=wayland");

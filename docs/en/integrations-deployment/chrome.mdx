@@ -14,7 +14,7 @@ Use a dedicated profile and an authorized target. Confirm the visible account, u
 
 ## Which Chrome capabilities does xcsh expose?
 
-The `chrome` command inspects and arranges browser sessions, and `chrome-host` runs the native messaging host that connects the extension to the executable. Page-level interaction is driven by the browser tool inside a session rather than by a subcommand, so scope it with `--tools` in the same way as any other tool.
+The `chrome` command inspects and arranges browser sessions, and `chrome-host` runs the native messaging host that connects the extension to the executable. The browser tool supports page interaction inside an xcsh session. The `chrome verify` subcommand runs an unattended deployment check.
 
 | Need | Use Chrome integration? | Boundary |
 | --- | --- | --- |
@@ -75,3 +75,70 @@ and structural evidence. Use the public receipt procedure to curate product
 labels, normalize routes, and review findings before publication. Delete the
 private checkpoint and trace after the survey results are accepted or superseded.
 [Console catalog refresh and evidence procedure](https://github.com/f5-sales-demo/console/blob/main/docs/en/deep-links/refresh.md)
+
+
+## How do I verify a deployment?
+
+Run `xcsh chrome verify scenario.json --json` on a host with Chrome. Linux
+also needs Xvfb and xauth. The command uses a fresh sandboxed Chrome profile per
+path and runs without a model or interactive prompts.
+
+```json
+{
+  "version": 1,
+  "phase": "baseline",
+  "origin": "https://staging.example.test",
+  "paths": [
+    {
+      "path": "/checkout",
+      "checks": [
+        { "id": "document", "metric": "documentStatus", "required": true, "expect": { "equals": 200 } },
+        { "id": "headings", "metric": "domCount", "target": "h1", "required": true, "expect": { "baseline": "same" } },
+        { "id": "load-time", "metric": "durationMs", "required": false, "expect": { "atMost": 3000 } }
+      ]
+    }
+  ]
+}
+```
+
+Use one approved HTTPS origin and paths without queries or fragments. HTTP is
+available for fixtures on `127.0.0.1`. The runner blocks cross-origin requests,
+including redirects. In the observed page it admits GET, HEAD, and OPTIONS.
+Page flows that depend on external resources or submissions can yield partial
+observations. Each path has a 25-second default `timeoutMs` and a 250 ms default
+`settleMs` after navigation. Set these scenario fields to bound slow or delayed
+loads.
+
+| Check area | Metrics |
+| --- | --- |
+| Navigation | `documentStatus`, `finalPath`, `redirectCount`, `durationMs` |
+| Network | `requestCount`, `failedRequests`, `cacheHits`, `scriptCount`, `scriptPresent` |
+| Browser | `consoleErrors`, `browserIssues`, `tlsProtocol`, `securityHeader` |
+| Page | `domCount`, `axCount`, `localStorageCount`, `sessionStorageCount`, `cacheStorageCount` |
+| Client-Side Defense | `csd` |
+
+Use `target` for the script path, security header, DOM tag, or accessibility
+role. Supported DOM tags are `main`, `h1`, `h2`, `a`, `button`, `form`,
+`input`, `iframe`, and `script`. The report includes only storage counts.
+The `csd` metric accepts `equals: true` and requires
+`"xc": { "context": "SAVED_CONTEXT", "namespace": "NAMESPACE" }`. Incomplete
+protected-domain binding or timestamped browser and XC telemetry yields
+`inconclusive`.
+
+```sh
+umask 077
+xcsh chrome verify scenario.json --json > baseline.json
+```
+
+For the next run, set `phase` to `candidate` and `baseline` to the previous
+report path, relative to the scenario file. Keep the check IDs, metrics, paths,
+and settle window consistent. Set `phase` to `restoration` to check a rollback
+against the same baseline. Other expectations continue to apply when a baseline
+is present. Use a timing threshold for duration checks.
+
+A failed or inconclusive required check exits with status 1. Advisory checks
+appear in the report and allow the gate to pass. Invalid input exits with
+status 2. Add `"exportHar": true` to save sanitized HAR 1.2 evidence in xcsh's
+private diagnostics directory. Use the HAR path from the report for offline
+import in `/chrome diagnostics capture import`. Retain reports and HAR files
+only for the applicable deployment review.
