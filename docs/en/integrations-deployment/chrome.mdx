@@ -122,7 +122,9 @@ role. Supported DOM tags are `main`, `h1`, `h2`, `a`, `button`, `form`,
 The `csd` metric accepts `equals: true` and requires
 `"xc": { "context": "SAVED_CONTEXT", "namespace": "NAMESPACE" }`. Incomplete
 protected-domain binding or timestamped browser and XC telemetry yields
-`inconclusive`.
+`inconclusive`. This check correlates first-party instrumentation with the
+windowed XC script inventory. Beacon delivery remains unverified in deployment
+verification.
 
 ```sh
 umask 077

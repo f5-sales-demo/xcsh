@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "44d3aa49e226b2a62ed98666ebe4f399c0009cc5",
+  "revision": "644433c83d89c5e6a5fe44e6e40ca02e0929ecc6",
   "fingerprint": "f3cbf23e094a95cc0430447101c82c66b3006d5b9c7ebc3e0680b2817c8ba7c5",
   "counts": {
     "total": 301,
@@ -13976,6 +13976,7 @@
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser/host-profiles.test.ts",
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
+        "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/cli-output-pipe.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",
@@ -18833,6 +18834,7 @@
         "packages/coding-agent/test/browser/input-commit.test.ts",
         "packages/coding-agent/test/browser/selector.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
+        "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/ci-release-current-interactions.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/herdr-native-flags.test.ts",
