@@ -354,6 +354,9 @@ test.each([
 		streamFn: (_model, context) => {
 			modelCalls++;
 			expect(context.tools).toBeUndefined();
+			expect(context.systemPrompt).toBe(
+				"You explain F5 Distributed Cloud concepts.\n\nAnswer the user directly and concisely.",
+			);
 			expect(context.messages.map(message => message.role)).toEqual(["user"]);
 			expect(context.messages[0]?.content).toBe(question.split(", then ")[0]);
 			const response: AssistantMessage = {

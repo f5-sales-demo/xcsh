@@ -8195,7 +8195,8 @@ export class AgentSession {
 						if (result.toolCallId !== calls[0]?.id) return;
 						if (explain) {
 							return {
-								instructions: "Answer only the explanation in the user's request.",
+								systemPrompt: "You explain F5 Distributed Cloud concepts.",
+								instructions: "Answer the user directly and concisely.",
 								localTranscriptFor: result.toolName,
 								projectContext: () => [{ role: "user", content: explain, timestamp: message.timestamp }],
 							};

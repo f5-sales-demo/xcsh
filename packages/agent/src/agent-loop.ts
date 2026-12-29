@@ -1037,7 +1037,9 @@ async function streamAssistantResponse(
 	const llmContext: Context = {
 		systemPrompt:
 			typeof preparedAnswer === "object"
-				? [context.systemPrompt, preparedAnswer.instructions].filter(Boolean).join("\n\n")
+				? [preparedAnswer.systemPrompt ?? context.systemPrompt, preparedAnswer.instructions]
+						.filter(Boolean)
+						.join("\n\n")
 				: context.systemPrompt,
 		messages: normalizedMessages,
 		tools: chatOnly
