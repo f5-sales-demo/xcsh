@@ -45,10 +45,7 @@ jobs:
 
   marketplace-materialization:
     name: Materialize pinned marketplace
-    needs: [toolchains, release-toolchains, trust-gate]
-    if: >-
-      !cancelled() && needs.trust-gate.result == 'success' &&
-      (needs.toolchains.result == 'success' || needs.release-toolchains.result == 'success')
+    needs: trust-gate
     runs-on: xcsh-socketless
     timeout-minutes: 10
     permissions:
@@ -58,10 +55,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Bind the shared Bun toolchain
-        uses: $/.github/actions/setup-toolchains
+      - name: Read the project's Bun version
+        id: bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 scripts/resolve_toolchains.py --project-bun-version)
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Install project Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          tools: bun
+          bun-version: ${{ steps.bun.outputs.version }}
+          no-cache: true
       - name: Check frozen marketplace materialization
         shell: bash
         run: |
@@ -70,18 +75,11 @@ jobs:
           trap 'rm -rf -- "$scratch"' EXIT
           bun install --frozen-lockfile --ignore-scripts
           bun packages/coding-agent/scripts/container-materialize.ts "$scratch/seed" "$scratch/source"
-      - name: Release task-owned toolchain installations
-        if: always()
-        shell: bash
-        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   container-build:
     name: container-build (native-amd64)
     needs: [toolchains, trust-gate, marketplace-materialization]
-    # A skipped toolchain on the other lane is a transitive dependency.
-    if: >-
-      !cancelled() && needs.toolchains.result == 'success' &&
-      needs.trust-gate.result == 'success' && needs.marketplace-materialization.result == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: xcsh-container-build
     timeout-minutes: 120
     permissions:
@@ -117,10 +115,7 @@ jobs:
   container-build-arm64:
     name: container-build (native-arm64)
     needs: [toolchains, trust-gate, marketplace-materialization]
-    # A skipped toolchain on the other lane is a transitive dependency.
-    if: >-
-      !cancelled() && needs.toolchains.result == 'success' &&
-      needs.trust-gate.result == 'success' && needs.marketplace-materialization.result == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: xcsh-container-build-arm64
     timeout-minutes: 120
     permissions:
@@ -193,10 +188,7 @@ jobs:
 
   publish-ghcr-amd64:
     name: publish-ghcr (native-amd64)
-    if: >-
-      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
-      needs.release-toolchains.result == 'success' &&
-      needs.trust-gate.result == 'success' && needs.marketplace-materialization.result == 'success'
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [release-toolchains, trust-gate, marketplace-materialization]
     runs-on: xcsh-container-build
     timeout-minutes: 120
@@ -285,10 +277,7 @@ jobs:
 
   publish-ghcr-arm64:
     name: publish-ghcr (native-arm64)
-    if: >-
-      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
-      needs.release-toolchains.result == 'success' &&
-      needs.trust-gate.result == 'success' && needs.marketplace-materialization.result == 'success'
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [release-toolchains, trust-gate, marketplace-materialization]
     runs-on: xcsh-container-build-arm64
     timeout-minutes: 120
