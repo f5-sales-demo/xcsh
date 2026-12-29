@@ -1287,7 +1287,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.ready();
 				await app.wait("Connect a provider");
 				app.send(esc);
-				await app.wait("Enter to reopen setup");
+				await app.wait(
+					"composer after dismissing model setup",
+					view => view.includes("Command Center") && !view.includes("Connect a provider"),
+				);
 				assert(!app.screen().includes("Tenant Overview"));
 				assert.equal(requests.length, 0);
 				options.familyCatalog = true;
