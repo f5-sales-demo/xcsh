@@ -17,7 +17,7 @@ const quotedQuestion = /^["'“‘\x60>]/;
 const foreignScope =
 	/\b(?:another|other|different) (?:tenant|account|workspace)\b|\b(?:for|in|across|on) (?:the )?tenant(?: named)? [\p{L}\p{N}]|\b(?:jira|salesforce|servicenow|zendesk|parking|traffic|concert|flight) (?:support )?tickets?\b|\b(?:tickets?|cases?) (?:in|from|on) (?:jira|salesforce|servicenow|zendesk)\b/iu;
 const mutation =
-	/(?:^|\band\b|\bthen\b|[;,]|[.!?]\s+)\s*(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:close|reopen|delete|update|create|file|submit|assign|escalate|edit|resolve|send|post|draft|cancel|open (?:a |another |one )?(?:new\b|(?:support )?(?:case|ticket|request)\b))\b/i;
+	/(?:^|\band\b|\bthen\b|[;,]|[.!?]\s+)\s*(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:close|reopen|delete|update|create|file|submit|assign|escalate|edit|resolve|send|post|draft|cancel|open (?:a |another |one )?(?:new\b|(?:support )?(?:case|ticket|request)\b(?!\s+(?:(?:number|no\.?)\s+)?#?\d{1,20}\b)))\b/i;
 const nonRequest = /^(?:do not|don['’]t|never|example|imagine|suppose|pretend|translate|rewrite)\b/i;
 const explicitTenantScope = /\b(?:admin scope|using admin access)\b/i;
 const explicitPersonalScope = /\bin standard scope\b/i;
