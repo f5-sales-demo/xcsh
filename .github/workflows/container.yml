@@ -43,9 +43,41 @@ jobs:
       - name: Confirm this runner has no Docker socket
         run: test ! -S /run/docker.sock
 
+  marketplace-materialization:
+    name: Materialize pinned marketplace
+    needs: [toolchains, release-toolchains, trust-gate]
+    if: >-
+      !cancelled() && needs.trust-gate.result == 'success' &&
+      (needs.toolchains.result == 'success' || needs.release-toolchains.result == 'success')
+    runs-on: xcsh-socketless
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bind the shared Bun toolchain
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: bun
+      - name: Check frozen marketplace materialization
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d "$RUNNER_TEMP/xcsh-marketplace.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          bun install --frozen-lockfile --ignore-scripts
+          bun packages/coding-agent/scripts/container-materialize.ts "$scratch/seed" "$scratch/source"
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
   container-build:
     name: container-build (native-amd64)
-    needs: [toolchains, trust-gate]
+    needs: [toolchains, trust-gate, marketplace-materialization]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: xcsh-container-build
     timeout-minutes: 120
@@ -81,7 +113,7 @@ jobs:
 
   container-build-arm64:
     name: container-build (native-arm64)
-    needs: [toolchains, trust-gate]
+    needs: [toolchains, trust-gate, marketplace-materialization]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: xcsh-container-build-arm64
     timeout-minutes: 120
@@ -156,7 +188,7 @@ jobs:
   publish-ghcr-amd64:
     name: publish-ghcr (native-amd64)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [release-toolchains, trust-gate]
+    needs: [release-toolchains, trust-gate, marketplace-materialization]
     runs-on: xcsh-container-build
     timeout-minutes: 120
     permissions:
@@ -245,7 +277,7 @@ jobs:
   publish-ghcr-arm64:
     name: publish-ghcr (native-arm64)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [release-toolchains, trust-gate]
+    needs: [release-toolchains, trust-gate, marketplace-materialization]
     runs-on: xcsh-container-build-arm64
     timeout-minutes: 120
     permissions:
