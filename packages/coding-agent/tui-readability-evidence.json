@@ -562,14 +562,14 @@
       "c4fd3c74"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
-      "7a94a214",
-      "1967bfc8",
-      "290c79ab",
-      "568b2e62",
-      "25d7dfc8",
-      "557630e4",
-      "a9442ac6",
-      "4da9c014"
+      "3886c808",
+      "f991775a",
+      "ec95442b",
+      "07f87b02",
+      "b9bdccc7",
+      "a0d676c1",
+      "5e14b475",
+      "689f5a72"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
@@ -2405,43 +2405,37 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 762,
+      "line": 772,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 767,
+      "line": 778,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 779,
+      "line": 790,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 794,
+      "line": 805,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 822,
+      "line": 833,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 881,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 906,
+      "line": 892,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2453,7 +2447,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 941,
+      "line": 928,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
+      "line": 952,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
