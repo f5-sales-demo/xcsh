@@ -37,7 +37,7 @@ WIDTHS = (36, 76, 120)
 MODEL_SETUP_CASES = ("startup-family-submit", "startup-family-focused-card")
 SETUP_PROMPT = "Please give a short greeting."
 SETUP_REPLY = "ENTER_SETUP_OK"
-SETUP_REOPEN = "Enter to reopen setup"
+IDLE_SETUP_HINT = "Enter to reopen setup"
 STARTUP_CASES = (
     *MODEL_SETUP_CASES,
     "startup-first-run",
@@ -359,6 +359,19 @@ class StartupJourney:
             r"/[^\s|]*startup-[a-z0-9-]+-\d+/profile", "<fixture>", view
         ).strip("\n")
 
+    def capture_setup_dismissed(self, label: str, *picker_labels: str) -> None:
+        """Wait for the composer and the removal of the model picker."""
+        self.terminal.wait(
+            lambda: (
+                "Command Center" in self.text()
+                and not any(
+                    picker_label in self.text() for picker_label in picker_labels
+                )
+            ),
+            label,
+        )
+        self.capture(label, "Command Center", absent=(IDLE_SETUP_HINT,))
+
     def model_banner(self, label: str) -> list[str] | None:
         """Read the startup region from the model label under the logo to the editor."""
         lines = self.terminal.screen.text().splitlines()
@@ -494,11 +507,13 @@ class StartupJourney:
         """Verify one fresh Enter and count loopback requests and persisted user turns."""
         self.capture("model-picker", "Model providers", "LiteLLM")
         self.terminal.send("\x1b")
-        self.capture("setup-cancelled", SETUP_REOPEN)
+        self.capture_setup_dismissed("setup-cancelled", "Model providers")
         self.terminal.send("blocked-typing")
         self.terminal.send("\x1b[200~blocked-paste\x1b[201~")
         self.capture(
-            "locked-composer", SETUP_REOPEN, absent=("blocked-typing", "blocked-paste")
+            "locked-composer",
+            "Command Center",
+            absent=(IDLE_SETUP_HINT, "blocked-typing", "blocked-paste"),
         )
         self.terminal.send("\r")
         self.capture("setup-reopened", "Model providers")
@@ -587,7 +602,7 @@ class StartupJourney:
         """Open setup from an empty profile, then configure a saved provider and tenant."""
         self.capture("connect", "Add Model Provider", "Claude Pro", absent=(PROFILE,))
         self.terminal.send("\x1b")
-        self.capture("setup-cancelled", SETUP_REOPEN)
+        self.capture_setup_dismissed("setup-cancelled", "Add Model Provider")
         self.terminal.send("/model\r")
         self.capture("setup-reopened", "Add Model Provider")
 
@@ -657,4 +672,6 @@ class StartupJourney:
         self.terminal.send("\r")
         self.capture("catalog-refreshed", "claude-sonnet-5-5")
         self.terminal.send("\x1b\x1b\x1b")
-        self.capture("retry-exited", SETUP_REOPEN)
+        self.capture_setup_dismissed(
+            "retry-exited", "Model providers", "Model families", "Refresh catalog"
+        )
