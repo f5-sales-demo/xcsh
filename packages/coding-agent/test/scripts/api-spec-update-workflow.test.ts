@@ -162,7 +162,10 @@ describe("API spec dispatch workflow contract", () => {
 		const publish = namedStep(steps, "Create or resume generated-artifact pull request").run ?? "";
 		expect(publish).toContain('gh pr list --head "$BRANCH" --state all');
 		expect(publish).toContain('gh pr reopen "$PR_NUMBER"');
-		expect(publish).toContain('bash scripts/enqueue-generated-pr.sh "$PR_NUMBER" "$BRANCH"');
+		expect(publish).toContain(
+			'if [[ "$PR_STATE" != "MERGED" ]]; then\n  bash scripts/enqueue-generated-pr.sh "$PR_NUMBER" "$BRANCH"\nfi',
+		);
+		expect(publish).not.toContain("gh pr merge");
 	});
 
 	it("acknowledges on main only after the generated release is published and measured", async () => {
@@ -196,6 +199,11 @@ describe("API spec dispatch workflow contract", () => {
 			"api-spec-delivery.ts acknowledge",
 		);
 		expect(namedStep(steps, "Prepare post-publication acknowledgment").run).toContain("xcsh-publication-receipts");
+		const acknowledgment = namedStep(steps, "Create or resume acknowledgment pull request").run ?? "";
+		expect(acknowledgment).toContain(
+			'if [[ "$PR_STATE" != "MERGED" ]]; then\n  bash scripts/enqueue-generated-pr.sh "$PR_NUMBER" "$ACK_BRANCH"\nfi',
+		);
+		expect(acknowledgment).not.toContain("gh pr merge");
 		expect(namedStep(steps, "Verify acknowledgment reached main").run).toContain("verify-ledger");
 	});
 

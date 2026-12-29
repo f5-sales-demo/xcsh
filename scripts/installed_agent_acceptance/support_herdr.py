@@ -9,6 +9,7 @@ import pathlib
 import re
 import shlex
 import tempfile
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -41,6 +42,16 @@ STANDARD = f"{BASE}/customer_supports?report_fields=spec"
 ADMIN = f"{BASE}/admin/customer_supports?report_fields=spec"
 DETAIL = f"{BASE}/customer_supports/{TICKET}"
 COMMENTS = f"{BASE}/customer_support/fixture-case/comments"
+OPEN_TICKET = "01234568"
+OPEN_DETAIL = f"{BASE}/customer_supports/{OPEN_TICKET}"
+OPEN_COMMENTS = f"{BASE}/customer_support/fixture-open/comments"
+VERIFY_QUOTA = (
+    "Check case " + OPEN_TICKET + " for the quota increase request and verify it."
+)
+FIX_VERIFICATION = "Now verify the fix"
+PLAN_PROMPT = "Extract reported XC resource clues"
+AUDIT = "/api/data/namespaces/default/audit_logs"
+AUDIT_TIME = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 SUBJECT = "Synthetic connection incident"
 SYNOPSIS_PROMPT = "Write a short Support case synopsis"
 SYNOPSIS_UNAVAILABLE = "Synopsis unavailable."
@@ -67,10 +78,24 @@ PARTS = {
 SPEC = {
     "tp_id": TICKET,
     "subject": SUBJECT,
-    "description": "Synthetic test requests failed the handshake.",
+    "description": (
+        "Synthetic test requests failed the handshake.\n"
+        "Origin pool pool-demo in namespace default.\n"
+        "Expected pool-demo spec.port to be 443."
+    ),
+    "namespace": [{"name": "default", "namespace": "system"}],
+    "update_at": AUDIT_TIME,
     "status": "STATUS_RESOLVED",
     "type": "TYPE_TECHNICAL_SUPPORT",
     "created_at": "2026-11-20T12:00:00Z",
+}
+OPEN_SPEC = {
+    **SPEC,
+    "tp_id": OPEN_TICKET,
+    "subject": "Open fixture request",
+    "description": "Please increase the public virtual host quota from 8 to 12.",
+    "status": "STATUS_OPEN",
+    "update_at": "2026-12-21T12:00:00Z",
 }
 REPLIES = [
     {
@@ -113,6 +138,7 @@ def sidebar_synopsis(view: str) -> str:
 class SupportFixture(quota.QuotaFixture):
     """Script Support evidence and route both requested reads through the provider on fallback."""
 
+    accepts_tenant_writes = True  # The fixture admits only the exact audit search POST.
     order: tuple[str, ...] = ()
     denied = False
     partial = False
@@ -132,15 +158,7 @@ class SupportFixture(quota.QuotaFixture):
         """Serve lists, ticket detail and replies independently of quota data."""
         if route in (STANDARD, ADMIN):
             row = {"name": "fixture-case", "get_spec": SPEC}
-            active = {
-                "name": "fixture-open",
-                "get_spec": {
-                    **SPEC,
-                    "tp_id": "01234568",
-                    "subject": "Open fixture request",
-                    "status": "STATUS_OPEN",
-                },
-            }
+            active = {"name": "fixture-open", "get_spec": OPEN_SPEC}
             return 200, {"items": [row, active]}
         if route == DETAIL:
             if self.hold:
@@ -152,24 +170,104 @@ class SupportFixture(quota.QuotaFixture):
                 "metadata": {"name": "fixture-case", "namespace": "system"},
                 "spec": SPEC,
             }
-        if route.startswith(COMMENTS + "?"):
+        exact: dict[str, Json] = {
+            OPEN_DETAIL: {
+                "metadata": {"name": "fixture-open", "namespace": "system"},
+                "spec": OPEN_SPEC,
+            },
+            "/api/config/namespaces/default/origin_pools/pool-demo": {
+                "metadata": {"name": "pool-demo", "namespace": "default"},
+                "spec": {"port": 443},
+            },
+            quota.LIMITS: {
+                "objects": {
+                    "virtual_host.public": {"limit": {"maximum": PUBLIC_LIMIT}},
+                }
+            },
+        }
+        if route in exact:
+            return 200, exact[route]
+        if route.startswith((COMMENTS + "?", OPEN_COMMENTS + "?")):
+            open_case = route.startswith(OPEN_COMMENTS + "?")
             return (
                 (503, {})
-                if self.partial
-                else (200, {"comments": REPLIES, "all_comments_returned": True})
+                if self.partial and not open_case
+                else (
+                    200,
+                    {
+                        "comments": [] if open_case else REPLIES,
+                        "all_comments_returned": True,
+                    },
+                )
             )
         return super().tenant_response(route)
+
+    def tenant_exchange(
+        self, event: Json, payload: object = None
+    ) -> tuple[int, Json] | None:
+        """Serve the read-only audit query with an exact retained event."""
+        if (event["method"], event["path"]) != ("POST", AUDIT):
+            return None
+        if not event["credentialMatches"]:
+            return 401, {}
+        if not isinstance(payload, dict) or not (
+            payload.get("namespace") == "default"
+            and payload.get("query") == "{}"
+            and payload.get("scroll") is True
+            and payload["start_time"] < AUDIT_TIME < payload["end_time"]
+        ):
+            return 400, {}
+        return 200, {
+            "total_hits": "1",
+            "logs": [
+                {
+                    "object_type": "origin_pool",
+                    "object_name": "pool-demo",
+                    "object_namespace": "default",
+                    "time": AUDIT_TIME,
+                    "rpc": "Update",
+                    "rsp_code": "200",
+                    "oper_diff": '-  "port": 80,\n+  "port": 443',
+                }
+            ],
+        }
+
+    def support_utility_reply(self, system: str) -> str | None:
+        """Return exact, case-grounded evidence for the synthetic provider."""
+        if PLAN_PROMPT in system:
+            return json.dumps(
+                {
+                    "clues": [
+                        {
+                            "kind": "pool",
+                            "name": "pool-demo",
+                            "match": "exact",
+                            "quote": "Origin pool pool-demo in namespace default",
+                            "namespace": "default",
+                        }
+                    ],
+                    "expectation": {
+                        "resource": "pool-demo",
+                        "field": "spec.port",
+                        "value": "443",
+                        "quote": "Expected pool-demo spec.port to be 443.",
+                    },
+                }
+            )
+        if SYNOPSIS_PROMPT in system:
+            return (
+                "Fixture response without a synopsis"
+                if self.unavailable_synopsis
+                else json.dumps({"synopsis": SYNOPSIS, "engineerReply": None})
+            )
+        return None
 
     def provider_response(self, body: Json) -> list[tuple[str, Json]]:
         """Use the production request's purpose and the current turn's tool results."""
         system = json.dumps(body.get("system", ""))
-        if SYNOPSIS_PROMPT in system:
-            return message_events(
-                body["model"],
-                text="Fixture response without a synopsis"
-                if self.unavailable_synopsis
-                else json.dumps({"synopsis": SYNOPSIS, "engineerReply": None}),
-            )
+        utility_reply = self.support_utility_reply(system)
+        if utility_reply is not None:
+            return message_events(body["model"], text=utility_reply)
         if (
             "Classify the JSON question for an F5 Distributed Cloud Support conversation"
             in system
@@ -233,7 +331,7 @@ class Audit:
         """Return relevant request paths in wire order."""
         return [
             urlsplit(event["path"]).path
-            if event["path"].startswith(COMMENTS)
+            if event["path"].startswith((COMMENTS, OPEN_COMMENTS))
             else event["path"]
             for event in self.fixture.events.requests
             if quota.quota_request(event)
@@ -247,6 +345,7 @@ class Audit:
         last_label: str,
         *,
         fallback: bool = False,
+        live: bool = False,
     ) -> list[Json]:
         """Match a rendered turn to its journal, provider calls, and wire reads."""
         self.fixture.begin(
@@ -263,14 +362,19 @@ class Audit:
                 for message in quota.current_messages(self.profile, prompt)
             ),
         )
-        # A short viewport can show identical results for consecutive turns.
-        self.pane.see(f"{prompt}: rendered result", last_label)
         messages = quota.current_messages(self.profile, prompt)
         results = [message for message in messages if message["role"] == "toolResult"]
         if tuple(result["toolName"] for result in results) != names:
             fail(f"{prompt}: result sequence")
         if self.wire()[start:] != reads:
-            fail(f"{prompt}: {self.wire()[start:]}")
+            status = (
+                (results[-1].get("details") or {}).get("analysis") or {}
+                if results
+                else {}
+            )
+            fail(f"{prompt}: {self.wire()[start:]} · {status.get('stage', '')}")
+        # A short viewport can show identical results for consecutive turns.
+        self.pane.see(f"{prompt}: rendered result", last_label)
         for result in results:
             if result["toolName"] != "xcsh_quotas":
                 continue
@@ -286,8 +390,12 @@ class Audit:
             if messages[-1].get("content") != []:
                 fail(f"{prompt}: extra answer")
             calls = self.fixture.events.provider[provider_start:]
-            if not all(
-                SYNOPSIS_PROMPT in json.dumps(call.get("system", "")) for call in calls
+            if not live and not all(
+                any(
+                    purpose in json.dumps(call.get("system", ""))
+                    for purpose in (SYNOPSIS_PROMPT, PLAN_PROMPT)
+                )
+                for call in calls
             ):
                 fail(f"{prompt}: unexpected model request")
         self.checks.append(prompt)
@@ -446,6 +554,85 @@ class Audit:
             "documented recovery",
         )
 
+    def workflows(self, *, live: bool = False) -> None:
+        """Exercise overview, branch references, configuration, and dependent quota reads."""
+        support = ("xcsh_support",)
+        overview = [ADMIN, DETAIL, COMMENTS, OPEN_DETAIL, OPEN_COMMENTS]
+        self.turn(
+            "Summarize the recent tickets", overview, support, "2 tickets", live=live
+        )
+        self.turn(
+            "What did Support say about that case?",
+            [],
+            support,
+            "Which Support case",
+            live=live,
+        )
+        self.turn(
+            "Open the second one.",
+            [OPEN_DETAIL, OPEN_COMMENTS],
+            support,
+            "Open fixture request",
+            live=live,
+        )
+        self.turn(
+            "Open case " + TICKET, [DETAIL, COMMENTS], support, SUBJECT, live=live
+        )
+        self.turn(
+            "What did Support say about that case",
+            [DETAIL, COMMENTS],
+            support,
+            "Comment ID",
+            live=live,
+        )
+        self.turn(
+            FIX_VERIFICATION,
+            [
+                DETAIL,
+                COMMENTS,
+                "/api/web/namespaces/default",
+                "/api/config/namespaces/default/origin_pools/pool-demo",
+                AUDIT,
+            ],
+            support,
+            "[audit-1-1]",
+            live=live,
+        )
+        reads = [OPEN_DETAIL, OPEN_COMMENTS, quota.USAGE, quota.LIMITS]
+        self.turn(
+            VERIFY_QUOTA, reads, support, "meets the documented target", live=live
+        )
+        self.turn(
+            "Verify the quotas were increased",
+            reads,
+            support,
+            "meets the documented target",
+            live=live,
+        )
+        for first, second, expected, names, result in (
+            (
+                "Summarize recent tickets",
+                QUOTA_PROMPT,
+                [*overview, quota.USAGE],
+                ("xcsh_support", "xcsh_quotas"),
+                "virtual_host.public",
+            ),
+            (
+                QUOTA_PROMPT,
+                "summarize recent tickets",
+                [quota.USAGE, *overview],
+                ("xcsh_quotas", "xcsh_support"),
+                "2 tickets",
+            ),
+        ):
+            self.turn(
+                first.capitalize() + " and " + second,
+                expected,
+                names,
+                result,
+                live=live,
+            )
+
     def mixed(self) -> None:
         """Verify both tool orders through prepared dispatch and the ordinary router."""
         for reverse in (False, True):
@@ -579,31 +766,50 @@ class Audit:
         ):
             fail("The new Support request did not use the second profile")
         self.checks.append("Cancel a mixed read and switch context")
-        if any(event["method"] != "GET" for event in self.fixture.events.requests):
+        if any(
+            event["method"] != "GET"
+            and (event["method"], event["path"], event["status"])
+            != ("POST", AUDIT, 200)
+            for event in self.fixture.events.requests
+        ):
             fail("The read-only run attempted a tenant write")
 
 
 def select_family(pane: Pane, provider: str) -> str:
-    """Select and confirm the requested live model family through /model."""
+    """Apply the single configured provider or select its requested family."""
     query, label, utility = LIVE_FAMILIES[provider]
-    before = pane.submit("/model")
-    pane.see("Model families picker", "Model families", before=before)
-    pane.text(query)
-    pane.see("Qualified family", label, utility, "apply and save")
-    before = pane.keys("enter")
-    pane.see("Applied family", "idle", absent=("Model families",), before=before)
-    before = pane.submit("/model")
-    pane.wait(
-        "Selected family and utility",
-        lambda view: (
-            re.search(r"Current(?: and default)? · " + re.escape(label), view)
-            is not None
-            and utility in view
-        ),
-        before=before,
-    )
-    before = pane.keys("esc")
-    pane.see("Model picker closed", "idle", absent=("Model families",), before=before)
+    selector = ("Model providers", "Model families", "Review model family")
+    try:
+        frame = pane.wait(
+            "Startup model setup",
+            lambda view: any(title in view for title in selector),
+            timeout=20,
+        )
+    except TimeoutError:
+        pane.see("Editor ready for model setup", "idle")
+        pane.submit("/model")
+        frame = pane.wait(
+            "Configured model provider or family",
+            lambda view: any(title in view for title in selector),
+        )
+    if "Model providers" in frame:
+        pane.see("Configured provider", query, "Add Model Provider")
+        before = pane.keys("enter")
+        frame = pane.wait(
+            "Provider qualification",
+            lambda view: (
+                "Model providers" not in view
+                and (any(title in view for title in selector[1:]) or "idle" in view)
+            ),
+            before=before,
+            timeout=90,
+        )
+    if "Model families" in frame or "Review model family" in frame:
+        if "Search families" in frame:
+            pane.text(query)
+        pane.see("Qualified family", label, utility, "select family")
+        before = pane.keys("enter")
+        pane.see("Applied family", "idle", absent=selector, before=before)
     return utility
 
 
@@ -613,6 +819,8 @@ def start_installed(
     project: pathlib.Path,
     env: dict[str, str],
     args: list[str],
+    *,
+    wait_for_editor: bool = True,
 ) -> None:
     """Launch the supplied, separately verified executable in the private mock tenant."""
     launcher = root / "launch-support"
@@ -630,7 +838,8 @@ def start_installed(
     launcher.write_text("#!/bin/sh\nexec " + command + "\n")
     launcher.chmod(0o700)
     herdr("pane", "run", pane.pane, shlex.quote(str(launcher)))
-    pane.see("Installed editor", "idle")
+    if wait_for_editor:
+        pane.see("Installed editor", "idle")
 
 
 def in_pane(
@@ -680,19 +889,23 @@ def in_pane(
         write_json(configuration, config)
         args[args.index("--tools") + 1] = "xcsh_support,xcsh_quotas"
         if executable:
-            start_installed(pane, root, project, env, args)
+            start_installed(
+                pane, root, project, env, args, wait_for_editor=provider is None
+            )
         else:
-            start_source(pane, project, env, args)
+            start_source(pane, project, env, args, wait_for_editor=provider is None)
+        utility = select_family(pane, provider) if provider else SCRIPTED_UTILITY
         activate_fixture(pane, quota.CONTEXT_A, fixture.events.requests)
 
         audit = Audit(pane, fixture, profile)
         audit.checks = checks
         if provider:
-            utility = select_family(pane, provider)
             audit.sidebar(utility, trace)
             checks.append(f"Selected and observed one completed request on {utility}")
+            audit.workflows(live=True)
         else:
             audit.support()
+            audit.workflows()
             audit.mixed()
             audit.failures()
             audit.writes()

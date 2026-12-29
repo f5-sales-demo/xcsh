@@ -449,6 +449,7 @@ import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-ap
 import {
 	kPrepareLatestSupportReply,
 	kPrepareSupportList,
+	kPrepareSupportWorkflow,
 	kSupportSummaryReference,
 	type XcshSupportTool,
 } from "../tools/xcsh-support";
@@ -6897,18 +6898,50 @@ export class AgentSession {
 
 	#supportTool() {
 		const tool = this.getPreparedTool("xcsh_support") as
-			| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareSupportList | typeof kSupportSummaryReference>>)
+			| (AgentTool &
+					Partial<
+						Pick<
+							XcshSupportTool,
+							typeof kPrepareSupportList | typeof kPrepareSupportWorkflow | typeof kSupportSummaryReference
+						>
+					>)
 			| undefined;
 		return tool?.[kPrepareSupportList] ? tool : undefined;
 	}
 
 	async #prepareSupportRead(
 		tool: NonNullable<ReturnType<AgentSession["getPreparedTool"]>> &
-			Partial<Pick<XcshSupportTool, typeof kPrepareSupportList | typeof kSupportSummaryReference>>,
+			Partial<
+				Pick<
+					XcshSupportTool,
+					typeof kPrepareSupportList | typeof kPrepareSupportWorkflow | typeof kSupportSummaryReference
+				>
+			>,
 		question: string,
 		signal: AbortSignal,
 		local: boolean,
 	) {
+		const workflow = tool[kPrepareSupportWorkflow]?.(question);
+		if (workflow) {
+			if (workflow.action !== "overview") return workflow;
+			const { listQuestion, limit } = workflow;
+			const list =
+				tool[kPrepareSupportList]?.(listQuestion) ??
+				(!local
+					? (
+							await resolveSupportList(listQuestion, input =>
+								this.#classifySupportQuestion(
+									input,
+									SUPPORT_LIST_CLASSIFIER_PROMPT,
+									"xcsh_support_list_classifier",
+									signal,
+								),
+							)
+						).intent
+					: undefined);
+			if (list) return { ...list, action: "overview" as const, limit };
+			return;
+		}
 		const reference = tool[kSupportSummaryReference]?.();
 		if (mayResolveSupportSummary(question, reference)) {
 			return (
@@ -6966,8 +6999,14 @@ export class AgentSession {
 		let quotaIntent: TenantQuotaIntent | undefined;
 		try {
 			if (!admission.ready()) return !admission.current();
-			if (mixed && (!mixed.independent || !supportReadQuestion(question))) return false;
-			const clauses = mixed?.clauses ?? ["support", "quota"].map(domain => ({ domain, text: question }));
+			const dependent =
+				mixed &&
+				!mixed.independent &&
+				this.#supportTool()?.[kPrepareSupportWorkflow]?.(question)?.action === "verify-quota";
+			if (mixed && ((!mixed.independent && !dependent) || !supportReadQuestion(question))) return false;
+			const clauses = dependent
+				? [{ domain: "support", text: question }]
+				: (mixed?.clauses ?? ["support", "quota"].map(domain => ({ domain, text: question })));
 			for (const { domain, text } of clauses) {
 				if (!admission.ready()) return !admission.current();
 				let tool: AgentTool | undefined;
