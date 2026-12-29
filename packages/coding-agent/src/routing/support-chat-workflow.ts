@@ -16,13 +16,13 @@ const collection = /\b(?:support (?:tickets|cases|requests)|tickets|cases)\b/i;
 const verification =
 	/\b(?:verify|confirm|check (?:that|if|whether)|validate|make sure)\b|^(?:(?:now|then|and)\s+)?(?:did|is|has) (?:it|the)\b/i;
 export const supportQuotaChange =
-	/\b(?:quotas?|limits?)\b[^.!?]*\b(?:increas\w*|rais\w*|chang\w*)\b|\b(?:increas\w*|rais\w*)\b[^.!?]*\bquotas?\b/i;
+	/\b(?:quotas?|limits?)\b[^.!?]*\b(?:increase[ds]?|increasing|raise[ds]?|raising|change[ds]?|changing)\b|\b(?:increase[ds]?|increasing|raise[ds]?|raising)\b[^.!?]*\bquotas?\b/i;
 const verifyReference =
 	/^(?:(?:please|now|then|and)\s+)*(?:verify|confirm|validate|check)\s+(?:it|that|the change|the increase)(?: again)?[.!?]*$/i;
 const fix =
 	/\b(?:fix(?:ed)?|resolv(?:ed|ution)|recover(?:ed|y)|work(?:ing|s) (?:now|again)|(?:the|reported) change)\b/i;
 const explicitTicket = /\b(?:case|ticket|support request)\s+(?:(?:number|no\.?)\s+)?#?(\d{1,20})(?![\w-])/gi;
-const ordinal = /\b(?:first|second|third|[123](?:st|nd|rd))(?=\s+(?:one|(?:support )?(?:case|ticket|request))\b)/i;
+const ordinal = /\b(?:first|second|third|1st|2nd|3rd)(?=\s+(?:one|(?:support )?(?:case|ticket|request))\b)/i;
 const ordinalIndex: Record<string, number> = { first: 0, "1st": 0, second: 1, "2nd": 1, third: 2, "3rd": 2 };
 const countWords: Record<string, number> = { one: 1, two: 2, three: 3 };
 const collectionCount =
@@ -72,7 +72,7 @@ export function prepareSupportWorkflow(
 	let action: SupportCaseAction | undefined;
 	if (
 		followUpNumber ||
-		(reference?.awaitingAction && /^(?:the )?(?:first|second|third|[123](?:st|nd|rd)) one[.!?]*$/i.test(input))
+		(reference?.awaitingAction && /^(?:the )?(?:first|second|third|1st|2nd|3rd) one[.!?]*$/i.test(input))
 	)
 		action = reference?.awaitingAction;
 	else if (

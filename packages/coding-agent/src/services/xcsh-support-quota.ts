@@ -10,7 +10,7 @@ interface Target extends SupportQuotaSelection {
 
 const amount = /(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/.source;
 const increase = new RegExp(
-	"\\b(?:increas(?:e|ed|ing)|rais(?:e|ed|ing))\\s+(?:the\\s+)?([^:\\n;!?]{1,100}?)\\s+(?:from\\s+(" +
+	"\\b(?:increase[ds]?|increasing|raise[ds]?|raising)\\s+(?:the\\s+)?([^:\\n;!?]{1,100}?)\\s+(?:from\\s+(" +
 		amount +
 		")\\s+)?to\\s+(" +
 		amount +

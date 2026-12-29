@@ -207,7 +207,7 @@ function reportedFieldTargets(evidence: readonly SupportEvidence[]): SupportTarg
 }
 
 const explicitResource =
-	/\b(dns load balancer|http load balancer|origin pool|health check|app(?:lication)? firewall|waf policy)\s+(?:named\s+)?[\x60"']?([a-z0-9][a-z0-9.-]*?)[\x60"']?\s+(?:in|within)\s+(?:the\s+)?namespace\s+[\x60"']?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?![a-z0-9-])/gi;
+	/\b(dns load balancer|http load balancer|origin pool|health check|app firewall|application firewall|waf policy)\s+(?:named\s+)?[\x60"']?([a-z0-9][a-z0-9.-]*?)[\x60"']?\s+(?:in|within)\s+(?:the\s+)?namespace\s+[\x60"']?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?![a-z0-9-])/gi;
 
 function reportedInlineClues(evidence: readonly SupportEvidence[]): Static<typeof mention>[] {
 	return evidence.flatMap(entry =>
