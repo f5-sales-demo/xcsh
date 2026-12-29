@@ -250,7 +250,11 @@ def requires_interactive_family(version: str) -> bool:
 
 
 def qualify_scripted_family(
-    profile: pathlib.Path, fixture: Fixture, *, select_family: bool = False
+    profile: pathlib.Path,
+    fixture: Fixture,
+    *,
+    select_family: bool = False,
+    config: Json | None = None,
 ) -> None:
     """Configure the loopback Messages catalog and its synthetic qualification receipts."""
     agent = profile / "config/agent"
@@ -266,7 +270,8 @@ def qualify_scripted_family(
         )
     fixture.state.model_ids = list(transport_by_model)
     config_path = agent / "config.yml"
-    config = json.loads(config_path.read_text())
+    if config is None:
+        config = json.loads(config_path.read_text())
     if select_family:
         config.get("routing", {}).pop("defaultModelFamily", None)
     else:

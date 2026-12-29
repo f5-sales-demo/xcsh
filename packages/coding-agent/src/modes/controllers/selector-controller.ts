@@ -13,12 +13,15 @@ import {
 import { readConfiguredGcloudProject } from "@f5-sales-demo/pi-ai/providers/google-vertex";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { Spacer, Text } from "@f5-sales-demo/pi-tui";
-import { getAgentDbPath, getAgentDir, getProjectDir } from "@f5-sales-demo/pi-utils";
+import { getAgentDir, getProjectDir } from "@f5-sales-demo/pi-utils";
 import {
+	generateModelsYml,
+	hasLiteLLMConnection,
 	hasLiteLLMEnv,
 	probeLiteLLMConnection,
 	readLiteLLMConfig,
 	removeLiteLLMConnection,
+	updateLiteLLMConnection,
 } from "../../config/auto-config";
 import { settings } from "../../config/settings";
 import { DebugSelectorComponent } from "../../debug";
@@ -74,9 +77,7 @@ import type { SessionObserverRegistry } from "../session-observer-registry";
 import { reviewClipboardAction } from "../utils/clipboard-action";
 import { buildCopyTargets } from "../utils/copy-targets";
 import { dashboardPluginReadiness, runDashboardPluginSetup } from "./dashboard-plugin-setup";
-import type { LoginRecoveryAction } from "./litellm-login-flow";
-import { commitLiteLLMLogin } from "./litellm-login-transaction";
-import { runProviderConnectionFlow } from "./provider-connection-flow";
+import { type LoginRecoveryAction, runProviderConnectionFlow } from "./provider-connection-flow";
 import { getProviderDisplayName } from "./provider-presentation";
 
 class LoginPromptCancelled extends Error {}
@@ -1656,10 +1657,8 @@ export class SelectorController {
 	}
 
 	async #handleLiteLLMLogin(current: () => boolean): Promise<boolean> {
-		const session = this.ctx.session;
 		this.ctx.showStatus("Configuring LiteLLM proxy…");
 		const modelsPath = path.join(getAgentDir(), "models.yml");
-		const configPath = path.join(path.dirname(modelsPath), "config.yml");
 		let defaults = readLiteLLMConfig(modelsPath);
 
 		try {
@@ -1708,14 +1707,13 @@ export class SelectorController {
 					if (!current()) throw new LoginPromptCancelled();
 					if (!probe.reachable)
 						throw new Error("Could not reach the LiteLLM catalog. Check the gateway URL and API key.");
-					await commitLiteLLMLogin({
-						credentials: input.credentials,
-						probe,
+					await updateLiteLLMConnection(
 						modelsPath,
-						configPath,
-						session,
-						connectionOnly: true,
-					});
+						generateModelsYml(input.credentials.baseUrl, {
+							apiBasePath: probe.apiBasePath,
+							apiKeyLiteral: input.credentials.apiKey,
+						}),
+					);
 				},
 				recover: async request => (current() ? this.#showLoginRecovery(request) : "cancel"),
 			});
@@ -1819,26 +1817,26 @@ export class SelectorController {
 		const manualInput = this.ctx.oauthManualInput;
 		const { modelRegistry, sessionId } = this.ctx.session;
 		const { authStorage } = modelRegistry;
-		const useManualInput =
-			vertexProject !== undefined || (providerId === "openai-codex" && openAICodexMethod === "browser");
-		const shouldOpenBrowser = useManualInput && getOpenAICodexLoginMethods()[0] === "browser";
+		const supportsManualInput = vertexProject !== undefined || providerId === "openai-codex";
+		const shouldOpenBrowser = supportsManualInput && getOpenAICodexLoginMethods()[0] === "browser";
 		let endAuthorizationWait: (() => void) | undefined;
 		let authorizationUrl: string | undefined;
 		let deviceCode: string | undefined;
 		let authorizationKind: OAuthAuthInfo["kind"] = "browser";
 
 		const abort = new AbortController();
+		const cancelled = Promise.withResolvers<never>();
 		let closeAuthFrame: (() => void) | undefined;
 		let authFrame: ConnectionInputComponent | undefined;
 		const cancel = () => {
-			abort.abort();
-			manualInput.clear("Login cancelled");
-			closeAuthFrame?.();
-			closeAuthFrame = undefined;
+			const error = new LoginPromptCancelled();
+			abort.abort(error);
+			cancelled.reject(error);
 		};
 		const copySignInValue = async (value: string, label: string): Promise<boolean> => {
 			if (abort.signal.aborted || !current()) return false;
 			const result = await copyToClipboardWithDelivery(value).catch(() => undefined);
+			if (abort.signal.aborted || !current()) return false;
 			if (!result?.ok) {
 				this.ctx.showWarning("Clipboard unavailable. Use the value shown in the sign-in prompt.");
 				return false;
@@ -1869,6 +1867,7 @@ export class SelectorController {
 			return input;
 		};
 		const showAuthFrame = () => {
+			abort.signal.throwIfAborted();
 			if (!current()) throw new LoginPromptCancelled();
 			if (authFrame) return authFrame;
 			authFrame = new ConnectionInputComponent(
@@ -1888,14 +1887,10 @@ export class SelectorController {
 			method: openAICodexMethod,
 			waitForDeviceCodePrompt: false,
 			onAuth: (info: OAuthAuthInfo) => {
-				if (!current()) throw new LoginPromptCancelled();
+				const frame = showAuthFrame();
 				authorizationUrl = safeRecoveryUrl(info.url);
 				authorizationKind = info.kind ?? "browser";
 				deviceCode = info.userCode;
-				if (useManualInput) {
-					manualInput.clearAuthorizationUrl(providerId);
-				}
-				const frame = showAuthFrame();
 				frame.content.clear();
 				if (info.kind === "device" && info.userCode) presentDeviceCode(frame.content, info.url, info.userCode);
 				else presentAuthLink(frame.content, info.url, { showUrl: info.kind === "api-key" });
@@ -1913,12 +1908,12 @@ export class SelectorController {
 							0,
 						),
 					);
-				if (useManualInput)
+				if (supportsManualInput && authorizationKind === "browser")
 					frame.content.addChild(new Text(theme.fg("dim", "Paste the redirect URL here after signing in."), 0, 0));
 				this.ctx.ui.requestRender();
-				if (shouldOpenBrowser && info.kind !== "api-key")
+				if (shouldOpenBrowser && authorizationKind === "browser")
 					void this.#launchHttpUrl(info.openUrl ?? info.url).then(result => {
-						if (!result.ok && current())
+						if (!result.ok && !abort.signal.aborted && current())
 							this.ctx.showWarning(
 								"Could not open the browser. Open the sign-in link above or type c to copy it.",
 							);
@@ -1967,11 +1962,16 @@ export class SelectorController {
 				frame.purpose = message;
 				this.ctx.ui.requestRender();
 			},
-			onManualCodeInput: useManualInput ? () => manualInput.waitForInput(providerId) : undefined,
+			onManualCodeInput: supportsManualInput
+				? () => {
+						abort.signal.throwIfAborted();
+						return manualInput.waitForInput(providerId);
+					}
+				: undefined,
 		};
 		let bindVertexAccess: ((sessionId: string) => void) | undefined;
 		try {
-			await authStorage.login(providerId as OAuthProvider, {
+			const login = authStorage.login(providerId as OAuthProvider, {
 				...loginCallbacks,
 				confirmVertexProject: vertexProject
 					? async (token, loginId) => {
@@ -1989,14 +1989,14 @@ export class SelectorController {
 						}
 					: undefined,
 			});
+			await Promise.race([login, cancelled.promise]);
 			bindVertexAccess?.(sessionId);
 		} catch (error) {
 			if (abort.signal.aborted) throw new LoginPromptCancelled();
 			throw error;
 		} finally {
 			if (current()) closeAuthFrame?.();
-			manualInput.clearAuthorizationUrl(providerId);
-			if (useManualInput) {
+			if (supportsManualInput) {
 				manualInput.clear(`Manual OAuth input cleared for ${providerId}`);
 			}
 			endAuthorizationWait?.();
@@ -2038,17 +2038,25 @@ export class SelectorController {
 	async #handleOAuthLogout(providerId: string): Promise<boolean> {
 		if (this.#loggingOut) return false;
 		const registry = this.ctx.session.modelRegistry;
-		const hasStoredCredential = registry.authStorage.has(providerId);
-		const configuredGateway = providerId === "litellm" && registry.getConfiguredProviderIds().has(providerId);
-		if (!hasStoredCredential && !configuredGateway) {
-			this.ctx.showWarning(`No stored credential for ${getProviderDisplayName(providerId)}.`);
-			return false;
-		}
+		const modelsPath = path.join(getAgentDir(), "models.yml");
 		this.#loggingOut = true;
 		try {
 			try {
-				if (configuredGateway) await removeLiteLLMConnection(path.join(getAgentDir(), "models.yml"));
+				const hasStoredCredential = registry.authStorage.listPersistedProviderIds().includes(providerId);
+				const isGateway = providerId === "litellm";
+				const configuredGateway = isGateway && hasLiteLLMConnection(modelsPath);
+				if (!hasStoredCredential && !configuredGateway) {
+					this.ctx.showWarning(`No stored credential for ${getProviderDisplayName(providerId)}.`);
+					return false;
+				}
 				if (hasStoredCredential) await registry.authStorage.logout(providerId);
+				if (configuredGateway) await removeLiteLLMConnection(modelsPath);
+				if (
+					registry.authStorage.listPersistedProviderIds().includes(providerId) ||
+					(isGateway && hasLiteLLMConnection(modelsPath))
+				) {
+					throw new Error("The connection is still stored in this profile.");
+				}
 			} catch (error) {
 				this.ctx.showError(
 					`Could not remove credentials for ${providerId}: ${error instanceof Error ? error.message : String(error)}`,
@@ -2058,16 +2066,13 @@ export class SelectorController {
 			try {
 				await registry.refresh("offline");
 				await this.ctx.session.initializeModelFamily(true);
-				if (configuredGateway && hasLiteLLMEnv())
+				if (providerId === "litellm" && hasLiteLLMEnv())
 					this.ctx.showWarning("LiteLLM environment credentials are still available in this shell.");
 				this.ctx.statusLine.invalidate();
 				this.ctx.updateEditorBorderColor();
 				this.ctx.chatContainer.addChild(new Spacer(1));
 				this.ctx.chatContainer.addChild(
 					new Text(theme.fg("success", `${theme.status.success} Successfully logged out of ${providerId}`), 1, 0),
-				);
-				this.ctx.chatContainer.addChild(
-					new Text(theme.fg("dim", `Credentials removed from ${getAgentDbPath()}`), 1, 0),
 				);
 				this.ctx.ui.requestRender();
 			} catch (error: unknown) {
@@ -2083,21 +2088,24 @@ export class SelectorController {
 
 	async showProviderLogout(): Promise<void> {
 		const registry = this.ctx.session.modelRegistry;
-		const providers = MODEL_FAMILY_PROVIDERS.filter(
-			provider =>
-				registry.authStorage.has(provider.id) ||
-				(provider.id === "litellm" && registry.getConfiguredProviderIds().has(provider.id)),
-		);
-		if (!providers.length) {
+		const providers = new Set(registry.authStorage.listPersistedProviderIds());
+		try {
+			if (hasLiteLLMConnection(path.join(getAgentDir(), "models.yml"))) providers.add("litellm");
+		} catch (error) {
+			this.ctx.showWarning(
+				`Could not read the configured LiteLLM gateway: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		if (!providers.size) {
 			this.ctx.showStatus("No stored provider credentials to remove.");
 			return;
 		}
 		this.#chooseModelProvider(
 			"Sign out of a model provider",
 			"Select the connection to remove from this profile.",
-			providers.map(provider => ({
-				label: provider.label,
-				select: () => void this.#handleOAuthLogout(provider.id),
+			[...providers].map(id => ({
+				label: MODEL_FAMILY_PROVIDERS.find(provider => provider.id === id)?.label ?? getProviderDisplayName(id),
+				select: () => void this.#handleOAuthLogout(id),
 			})),
 			() => {},
 		);

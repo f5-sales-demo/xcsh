@@ -1,6 +1,11 @@
-import { beforeAll, expect, it, vi } from "bun:test";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { getBundledModel, type Model, type OAuthLoginCallbacks } from "@f5-sales-demo/pi-ai";
 import { Container } from "@f5-sales-demo/pi-tui";
+import { getAgentDir, setAgentDir } from "@f5-sales-demo/pi-utils";
+import { parse } from "yaml";
 import type { ProviderAccessState } from "../../../src/config/model-registry";
 import { Settings } from "../../../src/config/settings";
 import { SelectorController } from "../../../src/modes/controllers/selector-controller";
@@ -23,6 +28,21 @@ const codexModel = {
 } satisfies Model;
 
 beforeAll(() => initTheme());
+let agentDir: string;
+let previousAgentDir: string;
+let previousAgentOverride: string | undefined;
+beforeEach(async () => {
+	previousAgentDir = getAgentDir();
+	previousAgentOverride = process.env.PI_CODING_AGENT_DIR;
+	agentDir = await mkdtemp(join(tmpdir(), "xcsh-model-wizard-"));
+	setAgentDir(agentDir);
+});
+afterEach(async () => {
+	setAgentDir(previousAgentDir);
+	if (previousAgentOverride === undefined) delete process.env.PI_CODING_AGENT_DIR;
+	else process.env.PI_CODING_AGENT_DIR = previousAgentOverride;
+	await rm(agentDir, { recursive: true, force: true });
+});
 
 function harness(initialConnections: string[] = []) {
 	const stored = new Set(initialConnections);
@@ -89,6 +109,7 @@ function harness(initialConnections: string[] = []) {
 					logout,
 					getVertexOAuthSelection: vertexSelection,
 					has: (provider: string) => stored.has(provider),
+					listPersistedProviderIds: () => [...stored],
 					hasOAuth: (provider: string) => provider === "openai-codex" && stored.has(provider),
 				},
 				vertexFamilyAccess,
@@ -220,19 +241,20 @@ it("uses in-wizard manual callback entry from a narrow SSH browser frame", async
 	}
 });
 
-it("keeps unsupported stored credentials out of logout and removes only the chosen provider", async () => {
-	const h = harness(["openai-codex", "abliteration", "google-vertex", "anthropic"]);
+it("lists legacy persisted credentials and removes only the chosen provider", async () => {
+	const h = harness(["anthropic", "openai-codex", "abliteration", "google-vertex", "legacy-fixture"]);
 	await h.controller.showProviderLogout();
 	expect(h.frame()).toContain("Vertex");
-	expect(h.frame()).not.toContain("Claude");
+	expect(h.frame()).toContain("Anthropic");
+	expect(h.frame()).toContain("legacy-fixture");
 	h.key(esc);
 	expect(h.logout).not.toHaveBeenCalled();
 	await h.controller.showProviderLogout();
 	h.key(enter);
 	await Bun.sleep(0);
-	expect(h.logout).toHaveBeenCalledWith("openai-codex");
+	expect(h.logout).toHaveBeenCalledWith("anthropic");
 	expect(h.refresh).toHaveBeenCalledTimes(1);
-	expect(h.stored).toEqual(new Set(["abliteration", "google-vertex", "anthropic"]));
+	expect(h.stored).toEqual(new Set(["openai-codex", "abliteration", "google-vertex", "legacy-fixture"]));
 });
 
 it("confirms the Vertex project and saves the single qualified Gemini family after OAuth", async () => {
@@ -273,4 +295,99 @@ it("keeps the saved family when Vertex confirmation is cancelled or a route is d
 		expect(h.applyModelFamily).not.toHaveBeenCalled();
 		expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe("openai-codex/openai");
 	}
+});
+
+it("rechecks persisted state at selection and does not report success for a failed delete", async () => {
+	const h = harness(["legacy-fixture"]);
+	await h.controller.showProviderLogout();
+	h.stored.delete("legacy-fixture");
+	h.key(enter);
+	expect(h.ctx.showWarning).toHaveBeenCalledWith("No stored credential for legacy-fixture.");
+	expect(h.logout).not.toHaveBeenCalled();
+
+	h.stored.add("legacy-fixture");
+	h.logout.mockResolvedValueOnce(undefined);
+	await h.controller.showProviderLogout();
+	h.key(enter);
+	await Bun.sleep(0);
+	expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("Could not remove credentials"));
+	expect(h.refresh).not.toHaveBeenCalled();
+	expect(h.stored.has("legacy-fixture")).toBe(true);
+});
+
+it("returns to provider selection on Escape while a ChatGPT request is still pending", async () => {
+	const h = harness();
+	h.ctx.settings.set("routing.defaultModelFamily", "abliteration/abliteration");
+	const pending = Promise.withResolvers<void>();
+	let signal: AbortSignal | undefined;
+	h.login.mockImplementation(async (provider, callbacks) => {
+		signal = callbacks.signal;
+		callbacks.onProgress?.("Waiting for approval in your browser…");
+		await pending.promise;
+		signal?.throwIfAborted();
+		h.stored.add(provider);
+	});
+	h.controller.showModelSelector();
+	h.key(down);
+	h.key(enter);
+	h.key(enter);
+	await Bun.sleep(0);
+	h.key(esc);
+	await Bun.sleep(0);
+	const restoredFrame = h.frame();
+	pending.resolve();
+	await Bun.sleep(0);
+	expect(signal?.aborted).toBe(true);
+	expect(restoredFrame).toContain("Add Model Provider");
+	expect(h.stored.has("openai-codex")).toBe(false);
+	expect(h.refreshProvider).not.toHaveBeenCalled();
+	expect(h.applyModelFamily).not.toHaveBeenCalled();
+	expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe("abliteration/abliteration");
+});
+
+it("removes a config-only LiteLLM gateway and preserves unrelated routes", async () => {
+	const h = harness();
+	const models = join(agentDir, "models.yml");
+	const refreshed = Promise.withResolvers<void>();
+	h.refresh.mockImplementationOnce(async () => refreshed.resolve());
+	const anthropic = { baseUrl: "https://custom.example.test", apiKey: "fixture-other-key" };
+	await writeFile(
+		models,
+		JSON.stringify({
+			configVersion: 14,
+			providers: {
+				litellm: { baseUrl: "https://gateway.example.test", apiKey: "fixture-gateway-key" },
+				anthropic,
+			},
+		}),
+	);
+	await h.controller.showProviderLogout();
+	expect(h.frame()).toContain("LiteLLM");
+	h.key(enter);
+	await refreshed.promise;
+	expect(h.logout).not.toHaveBeenCalled();
+	expect(parse(await readFile(models, "utf8"))).toEqual({ configVersion: 14, providers: { anthropic } });
+});
+
+it("never lists or removes environment-only credentials", async () => {
+	const h = harness();
+	const before = process.env.LITELLM_API_KEY;
+	process.env.LITELLM_API_KEY = "fixture-environment-key";
+	try {
+		await h.controller.showProviderLogout();
+		expect(h.ctx.showStatus).toHaveBeenCalledWith("No stored provider credentials to remove.");
+		expect(h.logout).not.toHaveBeenCalled();
+		expect(process.env.LITELLM_API_KEY).toBe("fixture-environment-key");
+	} finally {
+		if (before === undefined) delete process.env.LITELLM_API_KEY;
+		else process.env.LITELLM_API_KEY = before;
+	}
+});
+
+it("omits the three retired pickers from the package entry point", async () => {
+	const sdk = await import("../../../src/index");
+	for (const name of ["ModelSelectorComponent", "OAuthSelectorComponent", "LiteLLMModelSelectorComponent"]) {
+		expect(Object.hasOwn(sdk, name)).toBe(false);
+	}
+	expect(typeof sdk.SettingsSelectorComponent).toBe("function");
 });

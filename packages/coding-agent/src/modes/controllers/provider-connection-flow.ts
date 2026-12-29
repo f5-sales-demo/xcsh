@@ -1,10 +1,12 @@
+export type LoginRecoveryAction = "retry" | "edit" | "cancel";
+
 /** Persist a connection independently of optional model discovery and selection. */
 export async function runProviderConnectionFlow<Credentials, Probe>(options: {
 	collectCredentials(): Promise<Credentials | null>;
 	probe(credentials: Credentials): Promise<Probe>;
 	review?(input: { credentials: Credentials; probe?: Probe }): Promise<boolean>;
 	commit(input: { credentials: Credentials; probe?: Probe }): Promise<void>;
-	recover(request: { stage: "commit"; error: string; canEdit: boolean }): Promise<"retry" | "edit" | "cancel">;
+	recover(request: { stage: "commit"; error: string; canEdit: boolean }): Promise<LoginRecoveryAction>;
 }): Promise<{ status: "completed"; discoveryError?: string } | { status: "cancelled" }> {
 	while (true) {
 		const credentials = await options.collectCredentials();

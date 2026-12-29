@@ -27,6 +27,7 @@ class FixtureEvents:
     """Record credential comparisons and provider input without header secrets."""
 
     requests: list[Json] = field(default_factory=list)
+    catalog: list[Json] = field(default_factory=list)
     provider: list[Json] = field(default_factory=list)
     provider_faults: list[str] = field(default_factory=list)
 
@@ -95,9 +96,16 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
         """Observe do GET for the acceptance fixture."""
         if self.path in ("/v1/models", "/models"):
             state = self.server.owner.state
+            catalog_status, models = state.model_status, state.model_ids
+            self.server.owner.events.catalog.append(
+                {
+                    "status": catalog_status,
+                    "modelCount": len(models) if catalog_status == HTTPStatus.OK else 0,
+                }
+            )
             self.respond(
-                state.model_status,
-                {"data": [{"id": model, "type": "model"} for model in state.model_ids]},
+                catalog_status,
+                {"data": [{"id": model, "type": "model"} for model in models]},
             )
             return
         event = self.tenant_event()

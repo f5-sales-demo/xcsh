@@ -54,16 +54,16 @@ export function createKiroOAuth(deps: KiroOAuthDependencies = {}) {
 		try {
 			data = (await response.json()) as Record<string, any>;
 		} catch {
-			throw new Error("Malformed AWS authorization response. Retry /login kiro.");
+			throw new Error("Malformed AWS authorization response.");
 		}
 		if (!data || typeof data !== "object") throw new Error("Malformed AWS authorization response");
-		if (!response.ok && !data.error) throw new Error(`AWS authorization HTTP ${response.status}. Retry /login kiro.`);
+		if (!response.ok && !data.error) throw new Error(`AWS authorization HTTP ${response.status}.`);
 		return data;
 	}
 	function fail(error: unknown): never {
 		const known = ["access_denied", "expired_token", "invalid_client", "invalid_grant", "unauthorized_client"];
 		throw new Error(
-			`Kiro authorization ${known.includes(String(error)) ? error : "failed"}. ${error === "access_denied" ? "Authorization was denied." : "Choose fresh login with /login kiro."}`,
+			`Kiro authorization ${known.includes(String(error)) ? error : "failed"}.${error === "access_denied" ? " Authorization was denied." : ""}`,
 		);
 	}
 	async function selectProfile(c: KiroCredentials, callbacks: OAuthLoginCallbacks): Promise<KiroCredentials> {
@@ -128,7 +128,7 @@ export function createKiroOAuth(deps: KiroOAuthDependencies = {}) {
 			!Number.isFinite(c.registrationExpires) ||
 			c.registrationExpires <= now()
 		)
-			throw new Error("Kiro registration expired. Choose fresh login with /login kiro.");
+			throw new Error("Kiro registration expired.");
 		const data = await post(
 			c.region,
 			"/token",
@@ -315,7 +315,7 @@ export function createKiroOAuth(deps: KiroOAuthDependencies = {}) {
 				callbacks,
 			);
 		}
-		throw new Error("Kiro device authorization expired. Run /login kiro again.");
+		throw new Error("Kiro device authorization expired.");
 	}
 	return {
 		id: "kiro",

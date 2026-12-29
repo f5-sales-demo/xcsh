@@ -16,6 +16,11 @@ const CALLBACK_FALLBACK_PORT = 1457;
 const SCOPE = "openid profile email offline_access api.connectors.read api.connectors.invoke";
 const JWT_CLAIM_PATH = "https://api.openai.com/auth";
 const TOKEN_REQUEST_TIMEOUT_MS = 15_000;
+
+function tokenRequestSignal(signal?: AbortSignal): AbortSignal {
+	const timeout = AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS);
+	return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 const DEVICE_USER_CODE_URL = "https://auth.openai.com/api/accounts/deviceauth/usercode";
 const DEVICE_TOKEN_URL = "https://auth.openai.com/api/accounts/deviceauth/token";
 const DEVICE_AUTH_URL = "https://auth.openai.com/codex/device";
@@ -201,7 +206,7 @@ class OpenAICodexOAuthFlow extends OAuthCallbackFlow {
 	}
 
 	async exchangeToken(code: string, _state: string, redirectUri: string): Promise<OAuthCredentials> {
-		return exchangeCodeForToken(code, this.pkce.verifier, redirectUri);
+		return exchangeCodeForToken(code, this.pkce.verifier, redirectUri, this.ctrl.signal);
 	}
 }
 
@@ -209,8 +214,10 @@ async function exchangeCodeForToken(
 	code: string,
 	verifier: string,
 	redirectUri: string,
+	signal?: AbortSignal,
 	fetchImpl: typeof fetch = fetch,
 ): Promise<OAuthCredentials> {
+	signal?.throwIfAborted();
 	const tokenResponse = await fetchImpl(TOKEN_URL, {
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -221,11 +228,13 @@ async function exchangeCodeForToken(
 			code_verifier: verifier,
 			redirect_uri: redirectUri,
 		}),
-		signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
+		signal: tokenRequestSignal(signal),
 	});
 
+	signal?.throwIfAborted();
 	if (!tokenResponse.ok) {
 		const bodyText = await tokenResponse.text();
+		signal?.throwIfAborted();
 		throw new Error(`Token exchange failed: ${formatOpenAICodexTokenEndpointError(tokenResponse.status, bodyText)}`);
 	}
 
@@ -235,6 +244,7 @@ async function exchangeCodeForToken(
 		expires_in?: number;
 	};
 
+	signal?.throwIfAborted();
 	if (!tokenData.access_token || !tokenData.refresh_token || typeof tokenData.expires_in !== "number") {
 		throw new Error("Token response missing required fields");
 	}
@@ -278,7 +288,9 @@ function isDeviceAuthorizationUnavailable(error: unknown): boolean {
 }
 
 async function loginOpenAICodexBrowser(options: OAuthController & { originator?: string }): Promise<OAuthCredentials> {
+	options.signal?.throwIfAborted();
 	const pkce = await generatePKCE();
+	options.signal?.throwIfAborted();
 	const originator = options.originator?.trim() || "pi";
 	const flow = new OpenAICodexOAuthFlow(options, pkce, originator);
 	return flow.login();
@@ -296,12 +308,14 @@ export async function loginOpenAICodex(
 	try {
 		return await (dependencies.deviceLogin ?? loginOpenAICodexDevice)(options);
 	} catch (error) {
+		options.signal?.throwIfAborted();
 		if (!isDeviceAuthorizationUnavailable(error) || !options.onPrompt) throw error;
 		const response = await options.onPrompt({
 			message: "ChatGPT device authorization is unavailable. Continue with browser/manual redirect login? [Y/n]",
 			placeholder: "Press Enter to continue, or type no to cancel",
 			allowEmpty: true,
 		});
+		options.signal?.throwIfAborted();
 		if (/^(?:n|no)$/i.test(response.trim())) throw new Error("ChatGPT login cancelled");
 		options.onProgress?.("Continuing with browser/manual redirect authentication…");
 		return browserLogin(options);
@@ -329,13 +343,16 @@ export async function loginOpenAICodexDevice(
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ client_id: CLIENT_ID }),
-		signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
+		signal: tokenRequestSignal(options.signal),
 	});
+	options.signal?.throwIfAborted();
 	if (!initResponse.ok) {
 		if (initResponse.status === 404) {
 			throw new OpenAICodexDeviceUnavailableError();
 		}
-		const detail = formatOpenAICodexTokenEndpointError(initResponse.status, await initResponse.text());
+		const bodyText = await initResponse.text();
+		options.signal?.throwIfAborted();
+		const detail = formatOpenAICodexTokenEndpointError(initResponse.status, bodyText);
 		throw new Error(`Device authorization initiation failed: ${detail}`);
 	}
 
@@ -344,6 +361,7 @@ export async function loginOpenAICodexDevice(
 		user_code?: string;
 		interval?: string | number;
 	};
+	options.signal?.throwIfAborted();
 	if (!initData.device_auth_id || !initData.user_code) {
 		throw new Error("Device authorization response missing required fields");
 	}
@@ -366,19 +384,22 @@ export async function loginOpenAICodexDevice(
 			copyText: initData.user_code,
 		});
 	}
+	options.signal?.throwIfAborted();
 	options.onProgress?.("Waiting for approval in your browser…");
 
 	while (now() < deadline) {
-		if (options.signal?.aborted) throw new Error("Device authorization cancelled");
+		options.signal?.throwIfAborted();
 		const pollResponse = await fetchImpl(DEVICE_TOKEN_URL, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ device_auth_id: initData.device_auth_id, user_code: initData.user_code }),
-			signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
+			signal: tokenRequestSignal(options.signal),
 		});
 
+		options.signal?.throwIfAborted();
 		if (!pollResponse.ok) {
 			const bodyText = await pollResponse.text();
+			options.signal?.throwIfAborted();
 			const errorCode = parseOAuthErrorCode(bodyText);
 			const detail = formatOpenAICodexTokenEndpointError(pollResponse.status, bodyText);
 			if (errorCode === "authorization_declined" || errorCode === "access_denied") {
@@ -403,11 +424,18 @@ export async function loginOpenAICodexDevice(
 			authorization_code?: string;
 			code_verifier?: string;
 		};
+		options.signal?.throwIfAborted();
 		if (!pollData.authorization_code || !pollData.code_verifier) {
 			throw new Error("Device token response missing authorization code or verifier");
 		}
 		options.onProgress?.("Completing ChatGPT authentication…");
-		return exchangeCodeForToken(pollData.authorization_code, pollData.code_verifier, DEVICE_REDIRECT_URI, fetchImpl);
+		return exchangeCodeForToken(
+			pollData.authorization_code,
+			pollData.code_verifier,
+			DEVICE_REDIRECT_URI,
+			options.signal,
+			fetchImpl,
+		);
 	}
 
 	throw new Error("Device authorization expired after 15 minutes");
@@ -422,7 +450,7 @@ export async function refreshOpenAICodexToken(refreshToken: string, signal: Abor
 			refresh_token: refreshToken,
 			client_id: CLIENT_ID,
 		}),
-		signal: AbortSignal.any([signal, AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS)]),
+		signal: tokenRequestSignal(signal),
 	});
 
 	if (!response.ok) {

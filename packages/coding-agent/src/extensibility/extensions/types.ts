@@ -1349,7 +1349,7 @@ export interface ProviderConfig {
 	authHeader?: boolean;
 	/** Models to register. If provided, replaces all existing models for this provider. */
 	models?: ProviderModelConfig[];
-	/** OAuth provider for /login support. */
+	/** OAuth provider for credential storage. */
 	oauth?: {
 		/** Display name in login UI. */
 		name: string;

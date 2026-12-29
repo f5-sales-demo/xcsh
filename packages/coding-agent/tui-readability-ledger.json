@@ -170,7 +170,7 @@
     },
     {
       "id": "login-prose",
-      "surface": "/login",
+      "surface": "SDK OAuth dialog",
       "source": "packages/coding-agent/src/modes/components/login-dialog.ts",
       "sinks": [
         "selectorFrame",
@@ -183,9 +183,7 @@
       "status": "verified",
       "issue": "#4337",
       "tests": [
-        "packages/coding-agent/test/modes/components/login-dialog.test.ts",
-        "packages/coding-agent/test/oauth-selector-search.test.ts",
-        "packages/coding-agent/test/provider-selector-layout.test.ts"
+        "packages/coding-agent/test/modes/components/login-dialog.test.ts"
       ],
       "terminalUat": "pass: /login; width 40; expected complete wrapped ANSI/Unicode authentication prose; observed all lines within width, complete paged prose, no ellipses; 33bb030c0ff2e3c509e08a7c76d7da34ebc04d17; v21.45.3",
       "mergedPr": "#4358"
@@ -208,32 +206,11 @@
       "issue": "#6397",
       "tests": [
         "packages/coding-agent/test/model-family-selector.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-model-selection.test.ts"
+        "packages/coding-agent/test/modes/controllers/selector-controller-model-selection.test.ts",
+        "packages/coding-agent/test/provider-selector-layout.test.ts"
       ],
       "terminalUat": "",
       "mergedPr": ""
-    },
-    {
-      "id": "models-compact-rows",
-      "surface": "/models",
-      "source": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "sinks": [
-        "selectorFrame",
-        "selectorRow",
-        "selectorProse"
-      ],
-      "category": "mixed prose and identifiers",
-      "policy": "truncate-with-full-detail",
-      "detailView": true,
-      "reproductionWidth": 40,
-      "fixture": "synthetic-provider/very-long-model-selector with café 東京 description and ANSI status",
-      "status": "verified",
-      "issue": "#4338",
-      "tests": [
-        "packages/coding-agent/test/model-selector-provider-tabs.test.ts"
-      ],
-      "terminalUat": "pass: /models; width 40; expected complete wrapped ANSI/Unicode selected details and status with paging; observed selected row retained across PgDn/PgUp, DESCRIPTION-END and STATUS-END reachable, no detail ellipses; bad93fbbf06464b4b4aaa2d0a603503282fec0aa; v21.46.1",
-      "mergedPr": "#4363"
     },
     {
       "id": "shared-selector-frame",

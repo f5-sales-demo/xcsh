@@ -725,7 +725,8 @@ async function createClient(
 	clearCapturedErrorResponse: () => void;
 }> {
 	if (!apiKey) {
-		if (isAbliterationRoute(model.provider)) throw new Error("Abliteration requires reauthentication.");
+		if (isAbliterationRoute(model.provider))
+			throw new Error("Abliteration requires reauthentication. Reconnect Abliteration in /model.");
 		if (!$env.OPENAI_API_KEY) {
 			throw new Error(
 				"OpenAI API key is required. Set OPENAI_API_KEY environment variable or pass it as an argument.",
