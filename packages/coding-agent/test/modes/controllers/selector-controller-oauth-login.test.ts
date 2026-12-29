@@ -298,6 +298,46 @@ it("runs reconnect, refresh and list from the provider panel and slash commands"
 	expect(h.ctx.showStatus).toHaveBeenLastCalledWith(expect.stringContaining("openai  connected  openai-codex/openai"));
 });
 
+it("restores a blocked saved family when its provider reconnects successfully", async () => {
+	const h = harness(["openai-codex"]);
+	h.ctx.settings.set("routing.defaultModelFamily", "openai-codex/openai");
+	const status = h.ctx.session.getModelPickerStatus;
+	h.ctx.session.getModelPickerStatus = () => ({
+		...status(),
+		familyProblem: "Sign in to ChatGPT again.",
+	});
+
+	h.controller.showModelSelector();
+	h.key(down);
+	h.key(down);
+	h.key(enter);
+	h.key(enter);
+	expect(h.frame()).toContain("Sign in to ChatGPT");
+	h.key(enter);
+	await h.until(() => h.frame().includes("Model providers"));
+	expect(h.initializeModelFamily).toHaveBeenCalledWith(true);
+	expect(h.applyModelFamily).not.toHaveBeenCalled();
+	expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe("openai-codex/openai");
+});
+
+it("preserves unrelated families, failed refreshes, and required selection after removal", async () => {
+	for (const scenario of ["unrelated", "failed", "removed"]) {
+		const h = harness(["openai-codex"]);
+		const saved = scenario === "unrelated" ? "abliteration/abliteration" : "openai-codex/openai";
+		h.ctx.settings.set("routing.defaultModelFamily", saved);
+		const status = h.ctx.session.getModelPickerStatus;
+		h.ctx.session.getModelPickerStatus = () => ({
+			...status(),
+			familyProblem: "The saved family is unavailable.",
+		});
+		if (scenario === "failed") h.refreshProvider.mockRejectedValueOnce(new Error("Catalog unavailable."));
+		if (scenario === "removed") Object.assign(h.ctx.session, { requiresFamilyAfterProviderRemoval: true });
+		await h.controller.handleModelCommand("refresh openai");
+		expect(h.initializeModelFamily).not.toHaveBeenCalled();
+		expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe(saved);
+	}
+});
+
 it("confirms the Vertex project and saves the single qualified Gemini family after OAuth", async () => {
 	const h = harness();
 	h.ctx.settings.set("providers.vertexProject", "fixture-project");

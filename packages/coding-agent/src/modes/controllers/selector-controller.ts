@@ -27,6 +27,7 @@ import type { InteractiveModeContext } from "../../modes/types";
 import {
 	completeFamilyReview,
 	inspectModelFamilyPicker,
+	isModelFamilyId,
 	listModelFamilyProviders,
 	MODEL_FAMILIES,
 	MODEL_FAMILY_PROVIDERS,
@@ -905,9 +906,35 @@ export class SelectorController {
 		this.#chooseModelProvider("Add Model Provider", "Choose a provider to connect.", choices, back, navigation);
 	}
 
-	async #refreshModelProvider(provider: ModelProviderId, navigation: ModelSetupNavigation): Promise<void> {
+	async #restoreUnavailableModelFamily(provider: ModelProviderId, navigation: ModelSetupNavigation): Promise<void> {
+		if (!navigation.current()) return;
+		const session = this.ctx.session;
+		const status = session.getModelPickerStatus();
+		const family = session.committedModelFamily ?? status.savedFamily;
+		if (
+			status.family ||
+			!status.familyProblem ||
+			session.requiresFamilyAfterProviderRemoval ||
+			!isModelFamilyId(family) ||
+			MODEL_FAMILIES[family].group.id !== MODEL_PROVIDER_GROUPS[provider]
+		)
+			return;
+
+		try {
+			await session.initializeModelFamily(true);
+		} catch (error) {
+			if (navigation.current()) this.ctx.showWarning(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	async #refreshModelProvider(
+		provider: ModelProviderId,
+		navigation: ModelSetupNavigation,
+		restoreFamily = true,
+	): Promise<void> {
 		try {
 			await this.#providerOperations().refresh(provider, this.ctx.session.sessionId);
+			if (restoreFamily) await this.#restoreUnavailableModelFamily(provider, navigation);
 			if (navigation.current()) this.ctx.showStatus(`Refreshed ${modelProviderLabel(provider)}.`);
 		} catch (error) {
 			if (navigation.current()) this.ctx.showWarning(error instanceof Error ? error.message : String(error));
@@ -926,7 +953,8 @@ export class SelectorController {
 		if (!navigation.current()) return navigation.finish();
 		if (!connected) return onCancelled();
 		this.ctx.showStatus("Credentials saved. Checking connection…");
-		if (provider !== "google-vertex") await this.#refreshModelProvider(provider, navigation);
+		if (provider !== "google-vertex") await this.#refreshModelProvider(provider, navigation, !selectFamily);
+		else if (!selectFamily) await this.#restoreUnavailableModelFamily(provider, navigation);
 		if (!navigation.current()) return navigation.finish();
 		if (selectFamily) await this.#selectProviderFamily(navigation, MODEL_PROVIDER_GROUPS[provider], back, position);
 		else back();
