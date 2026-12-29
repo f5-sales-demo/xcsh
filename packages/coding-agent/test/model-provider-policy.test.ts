@@ -43,7 +43,7 @@ test("unsupported models cannot enter the product registry from legacy config or
 		expect(() => registry.registerProvider("openai-codex", { api: "openai-completions" }, "fixture")).toThrow(
 			"cannot be registered",
 		);
-		expect(isModelFamilyId("google-vertex/gemini")).toBe(false);
+		expect(isModelFamilyId("google-vertex/gemini")).toBe(true);
 		expect(auth.hasAuth("anthropic")).toBe(true);
 	} finally {
 		auth.close();

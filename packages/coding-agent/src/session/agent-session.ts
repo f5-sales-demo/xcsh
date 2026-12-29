@@ -361,6 +361,7 @@ import {
 	reviewModelFamily,
 	validateModelFamily,
 } from "../routing/model-families";
+import { ModelFamilyReviewError } from "../routing/model-family-registry";
 import { nativeClassifications } from "../routing/native-classifications";
 import { loadPluginClassifications, ownsPluginCapability } from "../routing/plugin-classifications";
 import { MAP_TOOL_NAME, regionalEdgeMapIntent } from "../routing/regional-edge-intent";
@@ -385,6 +386,7 @@ import {
 	TENANT_OVERVIEW_TOOL,
 } from "../routing/tenant-overview-intent";
 import type { RoutingTier } from "../routing/types";
+import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "../routing/vertex-family-access";
 import {
 	classifyXcContext,
 	describeXcContext,
@@ -1575,7 +1577,7 @@ export class AgentSession {
 			await this.#restorePlanWorkModel();
 			assertCurrent();
 			const model = this.model;
-			if (!model || !(await this.#modelRegistry.getApiKey(model, this.sessionId)))
+			if (!model || !(await this.#getRequestApiKey(model)))
 				throw new Error("The work model needs valid credentials before plan implementation.");
 			assertCurrent();
 			if (sourceGeneration !== this.#promptGeneration) throw new Error("Plan implementation was interrupted.");
@@ -2863,7 +2865,7 @@ export class AgentSession {
 	}
 
 	async #getRequestAuthorization(model: Model) {
-		if (this.#requireModelFamily) return this.authorizeFamilyRequest(model);
+		if (this.#requireModelFamily || this.modelFamily === VERTEX_FAMILY_ID) return this.authorizeFamilyRequest(model);
 		const apiKey = await this.#modelRegistry.getApiKey(model, this.sessionId);
 		return { apiKey, project: undefined };
 	}
@@ -2914,7 +2916,7 @@ export class AgentSession {
 		const current = this.#configurationGuard();
 		const authorized = await authorizeModelFamilyRequest(
 			this.#modelRegistry,
-			this.agent.sessionId ?? this.sessionId,
+			selection.id === VERTEX_FAMILY_ID ? this.sessionId : (this.agent.sessionId ?? this.sessionId),
 			selection,
 			requested,
 		);
@@ -2962,6 +2964,11 @@ export class AgentSession {
 		const definition = getModelFamilyDefinition(family);
 		const assertCurrent = () => {
 			if (!current()) throw new Error("The conversation changed. Reopen the model picker and try again.");
+			if (
+				family === VERTEX_FAMILY_ID &&
+				this.#modelRegistry.vertexFamilyAccess.inspect(sourceSession).credentialBinding !== review.credentialBinding
+			)
+				throw new ModelFamilyReviewError("The Vertex connection changed. Reopen the model picker and try again.");
 		};
 		assertCurrent();
 		const { models, selection } = await validateModelFamily(
@@ -2969,7 +2976,7 @@ export class AgentSession {
 			this.sessionId,
 			family,
 			review,
-			saveDefault,
+			saveDefault && !definition.explicitSetup,
 		);
 		assertCurrent();
 		const previousModel = this.agent.state.model;
@@ -3085,7 +3092,7 @@ export class AgentSession {
 			const provider = providerFor(id);
 			if (!provider) return;
 			try {
-				await refreshProvider(provider);
+				if (!getModelFamilyDefinition(id).explicitSetup) await refreshProvider(provider);
 				const result = await reviewModelFamily(registry, this.sessionId, id, false);
 				if (result.error) failures.set(id, result.error);
 				if (completeFamilyReview(result)) reviews.set(id, result);
@@ -3113,7 +3120,7 @@ export class AgentSession {
 			const provider = providerFor(existing.id);
 			if (provider) {
 				try {
-					await refreshProvider(provider);
+					if (!getModelFamilyDefinition(existing.id).explicitSetup) await refreshProvider(provider);
 					const committed = await authorizeCommittedFamily(registry, this.sessionId, existing);
 					const target = committed.models.balanced;
 					if (current() && !this.#applyingModelSelection) {
@@ -7739,9 +7746,7 @@ export class AgentSession {
 			// Validate API key. Capture the guard-narrowed model into a local: TS narrowing
 			// of the `this.model` getter does not persist into the ttftAttr closure below.
 			const model = this.model;
-			const apiKey = await logger.ttftAttr("ttft.getapikey", () =>
-				this.#modelRegistry.getApiKey(model, this.sessionId),
-			);
+			const apiKey = await logger.ttftAttr("ttft.getapikey", () => this.#getRequestApiKey(model));
 			if (!apiKey) {
 				throw new Error(
 					`No API key found for ${this.model.provider}.\n\n` +
@@ -8373,7 +8378,7 @@ export class AgentSession {
 						apiKey: auth.apiKey,
 						project: auth.project,
 						// Vertex counts thinking tokens against the same budget as the JSON response.
-						maxTokens: request?.outputTokens ?? 350,
+						maxTokens: request?.outputTokens ?? (model.provider === VERTEX_FAMILY_PROVIDER ? 768 : 350),
 						signal: cancellation,
 						maxRetries: 0,
 						reasoning,

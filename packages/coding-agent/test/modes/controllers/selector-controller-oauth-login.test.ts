@@ -8,6 +8,7 @@ import { OAuthManualInputManager } from "../../../src/modes/oauth-manual-input";
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
 import type { ModelFamilyId, ModelFamilyReview } from "../../../src/routing/model-families";
+import { VertexFamilyAccess } from "../../../src/routing/vertex-family-access";
 
 const enter = "\r";
 const down = "\x1b[B";
@@ -28,7 +29,24 @@ function harness(initialConnections: string[] = []) {
 	const editorContainer = new Container();
 	const editor = new Container();
 	const settings = Settings.isolated();
-	const login = vi.fn(async (provider: string, _callbacks: OAuthLoginCallbacks) => {
+	type Callbacks = OAuthLoginCallbacks & {
+		confirmVertexProject?: (token: string, loginId: string) => Promise<string>;
+	};
+	let vertexProject: string | undefined;
+	const vertexSelection = () => (vertexProject ? { id: 1, loginId: "new-login", project: vertexProject } : undefined);
+	const vertexProbe = vi.fn(
+		async (_url: string, _options: RequestInit) =>
+			new Response("data: {}", { headers: { "Content-Type": "text/event-stream" } }),
+	);
+	const vertexFamilyAccess = new VertexFamilyAccess({
+		getProject: () => undefined,
+		getSelection: vertexSelection,
+		getToken: async () => "fixture-token",
+		fetch: vertexProbe,
+	});
+	const login = vi.fn(async (provider: string, callbacks: Callbacks) => {
+		if (provider === "google-vertex")
+			vertexProject = await callbacks.confirmVertexProject?.("fixture-token", "new-login");
 		stored.add(provider);
 	});
 	const logout = vi.fn(async (provider: string) => {
@@ -69,9 +87,11 @@ function harness(initialConnections: string[] = []) {
 				authStorage: {
 					login,
 					logout,
+					getVertexOAuthSelection: vertexSelection,
 					has: (provider: string) => stored.has(provider),
 					hasOAuth: (provider: string) => provider === "openai-codex" && stored.has(provider),
 				},
+				vertexFamilyAccess,
 				refresh,
 				refreshProvider,
 				getConfiguredProviderIds: () => new Set<string>(),
@@ -103,6 +123,7 @@ function harness(initialConnections: string[] = []) {
 		stored,
 		login,
 		logout,
+		vertexProbe,
 		refresh,
 		refreshProvider,
 		initializeModelFamily,
@@ -113,16 +134,14 @@ function harness(initialConnections: string[] = []) {
 }
 
 it("opens Add Model Provider from an empty profile and leaves Claude Pro unavailable", () => {
-	const h = harness(["google-vertex", "anthropic"]);
+	const h = harness(["anthropic"]);
 	h.controller.showModelSelector();
 	expect(h.frame()).toContain("Add Model Provider");
 	expect(h.frame()).toContain("ChatGPT Plus/Pro");
 	expect(h.frame()).toContain("Abliteration");
 	expect(h.frame()).toContain("Claude Pro · Unavailable");
-	expect(h.frame()).not.toContain("Vertex");
-	h.key(down);
-	h.key(down);
-	h.key(down);
+	expect(h.frame()).toContain("Vertex");
+	for (let index = 0; index < 4; index++) h.key(down);
 	h.key(enter);
 	expect(h.frame()).toContain("Unavailable");
 	expect(h.login).not.toHaveBeenCalled();
@@ -202,9 +221,10 @@ it("uses in-wizard manual callback entry from a narrow SSH browser frame", async
 });
 
 it("keeps unsupported stored credentials out of logout and removes only the chosen provider", async () => {
-	const h = harness(["openai-codex", "abliteration", "google-vertex"]);
+	const h = harness(["openai-codex", "abliteration", "google-vertex", "anthropic"]);
 	await h.controller.showProviderLogout();
-	expect(h.frame()).not.toContain("Vertex");
+	expect(h.frame()).toContain("Vertex");
+	expect(h.frame()).not.toContain("Claude");
 	h.key(esc);
 	expect(h.logout).not.toHaveBeenCalled();
 	await h.controller.showProviderLogout();
@@ -212,5 +232,45 @@ it("keeps unsupported stored credentials out of logout and removes only the chos
 	await Bun.sleep(0);
 	expect(h.logout).toHaveBeenCalledWith("openai-codex");
 	expect(h.refresh).toHaveBeenCalledTimes(1);
-	expect(h.stored).toEqual(new Set(["abliteration", "google-vertex"]));
+	expect(h.stored).toEqual(new Set(["abliteration", "google-vertex", "anthropic"]));
+});
+
+it("confirms the Vertex project and saves the single qualified Gemini family after OAuth", async () => {
+	const h = harness();
+	h.ctx.settings.set("providers.vertexProject", "fixture-project");
+	h.controller.showModelSelector();
+	h.key(down);
+	h.key(down);
+	h.key(enter);
+	await Bun.sleep(0);
+	expect(h.frame()).toContain("Confirm Vertex AI project fixture-project");
+	expect(h.login).not.toHaveBeenCalled();
+	h.key(enter);
+	await Bun.sleep(0);
+	expect(h.login).toHaveBeenCalledWith("google-vertex", expect.anything());
+	expect(h.vertexProbe).toHaveBeenCalledTimes(3);
+	expect(h.refreshProvider).not.toHaveBeenCalled();
+	expect(h.applyModelFamily).toHaveBeenCalledTimes(1);
+	expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe("google-vertex/gemini");
+});
+
+it("keeps the saved family when Vertex confirmation is cancelled or a route is denied", async () => {
+	for (const cancel of [true, false]) {
+		const h = harness();
+		h.ctx.settings.set("providers.vertexProject", "fixture-project");
+		h.ctx.settings.set("routing.defaultModelFamily", "openai-codex/openai");
+		h.vertexProbe.mockImplementationOnce(async () =>
+			Response.json({ error: { details: [{ reason: "MODEL_ACCESS_DENIED" }] } }, { status: 403 }),
+		);
+		h.controller.showModelSelector();
+		h.key(down);
+		h.key(down);
+		h.key(enter);
+		await Bun.sleep(0);
+		h.key(cancel ? esc : enter);
+		await Bun.sleep(0);
+		expect(h.stored.has("google-vertex")).toBe(false);
+		expect(h.applyModelFamily).not.toHaveBeenCalled();
+		expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe("openai-codex/openai");
+	}
 });
