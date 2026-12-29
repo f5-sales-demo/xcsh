@@ -93,6 +93,15 @@ describe("generated-content sanitization", () => {
 		expect(countAcmePlaceholderOccurrences(source + "\nACME tenant")).toBe(1);
 	});
 
+	it("preserves exact ACME issuer identifiers in generated inventory without preserving placeholders", () => {
+		const inventory = JSON.stringify({ segment: "acme-issuers", kinds: ["acme_issuer"] });
+		const source = inventory + "\nACME tenant Acme Corporation acme.internal";
+		expect(countAcmePlaceholderOccurrences(source)).toBe(3);
+		expect(sanitizeAcmePlaceholders(source)).toBe(
+			inventory + "\nExample tenant Example Corporation example.internal",
+		);
+	});
+
 	it("counts placeholders without counting RFC 8555 terms in the same document", () => {
 		const source = ["ACME tenant", "ACME account", "_acme-challenge", "RFC 8555 (ACME)"].join("\n");
 

@@ -27,7 +27,7 @@ type InventoryCatalog = {
 };
 
 const sharedWorkspace = "shared-configuration";
-const sharedAcmeRoute = "route-7d1721663d8d10fe5072";
+const sharedCertificateIssuerRoute = "route-7d1721663d8d10fe5072";
 // These public CRUD contracts are served by the Console and are absent from the embedded API corpus.
 const kmsReads = new Map([
 	[
@@ -98,7 +98,7 @@ const reviewedKinds = new Set([
 ]);
 
 function matchedAlias(id: string) {
-	if (id === sharedAcmeRoute) return ["acme issuer"];
+	if (id === sharedCertificateIssuerRoute) return ["acme issuer"];
 	if (id === sharedFilesRoute) return ["openapi file"];
 }
 const title = (segment: string) => segment.replace(/[_-]+/g, " ").replace(/\b[a-z]/g, letter => letter.toUpperCase());
@@ -241,7 +241,7 @@ export function projectConsoleInventory(
 		else {
 			const matchedKind =
 				mapping?.[1] ??
-				(id === sharedAcmeRoute ? "acme_issuer" : undefined) ??
+				(id === sharedCertificateIssuerRoute ? "acme_issuer" : undefined) ??
 				(kinds.length === 1 &&
 				(reviewedKinds.has(kinds[0]!) || (workspace === sharedWorkspace && listArrays[kinds[0]!]))
 					? kinds[0]
@@ -290,7 +290,7 @@ export function projectConsoleInventory(
 			if (operation && !unavailable) {
 				const objectKind = detailRoute ? routes.get(detailRoute)?.bindings.object_kind : undefined;
 				const namedKind =
-					id === sharedAcmeRoute ? matchedKind : objectKind === matchedKind ? objectKind : undefined;
+					id === sharedCertificateIssuerRoute ? matchedKind : objectKind === matchedKind ? objectKind : undefined;
 				const get =
 					namedKind &&
 					unique(
@@ -343,7 +343,7 @@ export function projectConsoleInventory(
 		const resourceKinds = new Set([
 			...kinds,
 			...(mapping ? [mapping[1]] : []),
-			...(id === sharedAcmeRoute ? ["acme_issuer"] : []),
+			...(id === sharedCertificateIssuerRoute ? ["acme_issuer"] : []),
 		]);
 		const resourceMatches = [...new Set([...resourceKinds].flatMap(kind => [...(resourcesByKind.get(kind) ?? [])]))];
 		const resource = resources.get(id) ?? (resourceMatches.length === 1 ? resourceMatches[0] : undefined);
