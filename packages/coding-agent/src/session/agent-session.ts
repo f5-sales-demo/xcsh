@@ -6759,7 +6759,7 @@ export class AgentSession {
 					arguments: { ...query },
 				}));
 				const ids = new Set(calls.map(call => call.id));
-				const analysis = intent.analysis;
+				const { acronym, analysis } = intent;
 				const choice = { type: "function", name: IAM_TOOL } as const;
 				this.#toolChoiceQueue.push(
 					(function* () {
@@ -6770,6 +6770,17 @@ export class AgentSession {
 				options.preparedCallsOnChat = true;
 				options.preparedToolAnswer = result => {
 					if (result.toolName !== IAM_TOOL || !ids.has(result.toolCallId)) return;
+					if (acronym) {
+						return {
+							localTranscriptFor: IAM_TOOL,
+							instructions: "Answer the standalone acronym question without using tools.",
+							projectContext(messages) {
+								if (!current() || messages.findLast(entry => entry.role === "user") !== message)
+									throw new Error("The IAM request was superseded.");
+								return [{ ...message, content: [{ type: "text", text: `What does ${acronym} stand for?` }] }];
+							},
+						};
+					}
 					const report = result.details;
 					const facts =
 						analysis && current() && binding && isIamToolReport(report) && report.binding === binding

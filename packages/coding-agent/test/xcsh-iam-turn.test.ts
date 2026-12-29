@@ -155,6 +155,41 @@ it("answers explicit IAM write capability requests without a provider or tenant 
 	).toBeUndefined();
 });
 
+it("runs the explicit IAM read locally and sends only the acronym question to the provider", async () => {
+	await fixture(async session => {
+		const fetch = spyOn(globalThis, "fetch").mockImplementation(
+			mockFetch(async () => Response.json({ items: users(3) })),
+		);
+		const requests: Context[] = [];
+		session.agent.streamFn = (selected, context) => {
+			requests.push(context);
+			return reply(selected, [{ type: "text", text: "IAM stands for Identity and Access Management." }]);
+		};
+		try {
+			await session.prompt("Use xcsh_iam to show the configured users and tell me what IAM stands for.");
+			expect(fetch).toHaveBeenCalledTimes(1);
+			expect(requests).toHaveLength(1);
+			expect(requests[0].tools).toBeUndefined();
+			expect(requests[0].messages).toHaveLength(1);
+			expect(requests[0].messages[0]).toMatchObject({
+				role: "user",
+				content: [{ type: "text", text: "What does IAM stand for?" }],
+			});
+			expect(JSON.stringify(requests[0].messages)).not.toMatch(/account-000|configured users|private-fixture/);
+			expect(session.messages.at(-2)).toMatchObject({
+				role: "toolResult",
+				details: { counts: { returned: 3 } },
+			});
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: [{ type: "text", text: "IAM stands for Identity and Access Management." }],
+			});
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+});
+
 it("reads and displays an equivalent IAM report once per mixed human turn", async () => {
 	await fixture(async session => {
 		const fetch = spyOn(globalThis, "fetch").mockImplementation(
@@ -166,7 +201,7 @@ it("reads and displays an equivalent IAM report once per mixed human turn", asyn
 			providerRequests.push(context);
 			attempts++;
 			return attempts % 4 === 0
-				? reply(selected, [{ type: "text", text: "IAM stands for Identity and Access Management." }])
+				? reply(selected, [{ type: "text", text: "Here is the requested joke." }])
 				: reply(selected, [
 						{
 							type: "toolCall",
@@ -177,13 +212,13 @@ it("reads and displays an equivalent IAM report once per mixed human turn", asyn
 					]);
 		};
 		try {
-			const prompt = "Use xcsh_iam to show the configured users and tell me what IAM stands for.";
+			const prompt = "Use xcsh_iam to show the configured users and tell me a cat joke.";
 			for (let turn = 1; turn <= 2; turn++) {
 				await session.prompt(prompt);
 				expect(fetch).toHaveBeenCalledTimes(turn);
 				expect(session.messages.at(-1)).toMatchObject({
 					role: "assistant",
-					content: [{ type: "text", text: "IAM stands for Identity and Access Management." }],
+					content: [{ type: "text", text: "Here is the requested joke." }],
 				});
 			}
 			const reports = session.messages.flatMap(message =>

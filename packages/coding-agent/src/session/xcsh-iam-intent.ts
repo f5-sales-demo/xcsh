@@ -50,7 +50,7 @@ export function findIamReport(branch: readonly SessionEntry[], binding: string):
 
 type AnalysisField = "status" | "tenantOwner" | "groups" | "namespaces" | "assignments" | "expiry";
 export type IamAnalysis = { field: AnalysisField; aggregate: boolean };
-type IamIntent = { queries: IamQuery[]; analysis?: IamAnalysis } | { message: string };
+type IamIntent = { queries: IamQuery[]; analysis?: IamAnalysis; acronym?: string } | { message: string };
 
 const collections: Record<string, IamCollection> = {
 	user: "users",
@@ -197,6 +197,14 @@ export function prepareIamIntent(input: string, prior?: IamToolReport): IamInten
 	const question = requestText(input);
 	if (asksIamWriteCapability(question))
 		return { message: "IAM reporting is read-only. It displays IAM records and their configuration." };
+
+	const acronymRequest = /^use `?xcsh_iam`? to (.+?) and tell me what ([a-z][a-z0-9]{1,11}) stands for$/i.exec(
+		question,
+	);
+	if (acronymRequest) {
+		const read = parseIamRead(acronymRequest[1], prior);
+		if (read && typeof read !== "string") return { queries: [read], acronym: acronymRequest[2] };
+	}
 	const analysis = targeted(
 		`(?:analy[sz]e|assess|compare) (?:the )?(status|tenant ownership|groups|namespaces|assignments|expiry) (?:of|for|across) (?:(the|those|that) )?(${collectionPattern})(?: ${canonical})?`,
 		question,
