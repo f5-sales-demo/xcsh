@@ -182,13 +182,14 @@ export async function inspectCsd(capture: NetworkCapture, settings: Settings | u
 		.at(-1);
 	const inWindow = latest !== undefined && latest >= capture.startedAt && latest <= capture.endedAt;
 	const complete = capture.state === "complete" && capture.omissions.size === 0;
+	// Deployment verification confines Chrome to one origin and blocks beacon submissions.
+	const browserCorrelated = capture.verificationScope
+		? browser.httpsDocumentObserved && browser.instrumentation.loaded > 0
+		: browser.beacons.acceptedByBrowser > 0;
 	return {
 		...base,
 		conclusion:
-			complete &&
-			registration &&
-			scripts?.some(script => script.domainMatched) &&
-			browser.beacons.acceptedByBrowser > 0
+			complete && registration && scripts?.some(script => script.domainMatched) && browserCorrelated
 				? "browser-and-windowed-xc-inventory-observed"
 				: "inconclusive",
 		xc: {

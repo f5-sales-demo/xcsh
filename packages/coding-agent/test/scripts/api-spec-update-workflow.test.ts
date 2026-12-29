@@ -162,7 +162,7 @@ describe("API spec dispatch workflow contract", () => {
 		const publish = namedStep(steps, "Create or resume generated-artifact pull request").run ?? "";
 		expect(publish).toContain('gh pr list --head "$BRANCH" --state all');
 		expect(publish).toContain('gh pr reopen "$PR_NUMBER"');
-		expect(publish).toContain('gh pr merge "$PR_NUMBER" --squash --auto');
+		expect(publish).toContain('bash scripts/enqueue-generated-pr.sh "$PR_NUMBER" "$BRANCH"');
 	});
 
 	it("acknowledges on main only after the generated release is published and measured", async () => {
