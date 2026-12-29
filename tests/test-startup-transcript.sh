@@ -48,6 +48,8 @@ record_phase dependencies
 bun --cwd=packages/coding-agent run generate-documentation-index --reset
 bun --cwd=packages/coding-agent run generate-terraform-documentation-index --reset
 record_phase indexes
+bun --cwd=packages/coding-agent run check:tui-inventory
+record_phase tui_inventory
 # The replay needs a source-matched host addon. Use the development build profile.
 env -u CI bun scripts/ensure-dev-native.ts
 record_phase native_addon
