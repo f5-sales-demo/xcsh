@@ -24,6 +24,27 @@ export function dnsConfigurationFacts(spec: Record<string, unknown>): CurrentFac
 	);
 }
 
+const explicitExpectation =
+	/^\s*expected\s+[\x60"']?([a-z0-9.-]+)[\x60"']?\s+[\x60"']?(spec\.[a-z0-9_.]+)[\x60"']?\s+(?:to be|=|:)\s+[\x60"']?([a-z0-9_-]+(?:\.[a-z0-9_-]+)*)[\x60"']?[.!]?\s*$/i;
+
+export function reportedSupportExpectation(
+	name: string,
+	evidence: readonly SupportEvidence[],
+): SupportExpectation | null | undefined {
+	const settings = new Map<string, SupportExpectation>();
+	for (const entry of evidence) {
+		if (entry.source !== "case" && entry.source !== "comment") continue;
+		for (const line of entry.text.split("\n")) {
+			const match = explicitExpectation.exec(line);
+			if (match?.[1] !== name) continue;
+			const [, resource, field, value] = match;
+			settings.set(JSON.stringify([field, value]), { resource, field, value, quote: line.trim() });
+		}
+	}
+	if (settings.size > 1) return null;
+	return settings.values().next().value;
+}
+
 export function compareSupportConfiguration(
 	name: string,
 	expectation: SupportExpectation | undefined,

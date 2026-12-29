@@ -22,6 +22,7 @@ import {
 	dnsConfigurationFacts,
 	dnsHealthSymptom,
 	latestDnsHealth,
+	reportedSupportExpectation,
 } from "./xcsh-support-verification";
 
 type SupportTarget = Omit<GuidanceTarget, "kind"> & { kind: GuidanceKind | "dns-load-balancer" };
@@ -205,6 +206,25 @@ function reportedFieldTargets(evidence: readonly SupportEvidence[]): SupportTarg
 	});
 }
 
+const explicitResource =
+	/\b(dns load balancer|http load balancer|origin pool|health check|app(?:lication)? firewall|waf policy)\s+(?:named\s+)?[\x60"']?([a-z0-9][a-z0-9.-]*?)[\x60"']?\s+(?:in|within)\s+(?:the\s+)?namespace\s+[\x60"']?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?![a-z0-9-])/gi;
+
+function reportedInlineClues(evidence: readonly SupportEvidence[]): Static<typeof mention>[] {
+	return evidence.flatMap(entry =>
+		entry.text
+			.split("\n")
+			.filter(line => !instruction.test(line))
+			.flatMap(line =>
+				Array.from(line.matchAll(explicitResource)).flatMap(([quote, label, name, namespace]) => {
+					const kind = resourceFields.get(label.toLowerCase());
+					return kind && guidanceName(name) && isNamespaceName(namespace)
+						? [{ kind, name, namespace, quote, match: "exact" as const }]
+						: [];
+				}),
+			),
+	);
+}
+
 function evidenceFor(detail: SupportDetail, thread: SupportThread): SupportEvidence[] {
 	const item = detail.case;
 	const original = [item.subject, detail.productData, detail.description, detail.timeline]
@@ -311,10 +331,15 @@ export class SupportCaseAnalysis {
 			const client = this.service.client();
 			if (!this.#plan) {
 				update("loading", "Identifying reported resources");
-				const value = await this.model("plan", this.#state.evidence, signal);
+				const reported = this.verify ? reportedInlineClues(this.#state.evidence) : [];
+				const value = await this.model("plan", this.#state.evidence, signal).catch(error => {
+					if (!reported.length) throw error;
+					return undefined;
+				});
 				scope();
-				if (!Value.Check(planSchema, value)) throw new Error("Invalid support plan");
-				this.#plan = value;
+				if (Value.Check(planSchema, value)) this.#plan = { ...value, clues: [...value.clues, ...reported] };
+				else if (reported.length) this.#plan = { clues: reported };
+				else throw new Error("Invalid support plan");
 			}
 			if (!this.#prepared) {
 				const namespace = item.namespace;
@@ -524,7 +549,8 @@ export class SupportCaseAnalysis {
 						});
 						const verification = this.#state.verification;
 						if (verification) {
-							const expectation = this.#plan.expectation;
+							const reported = reportedSupportExpectation(target.name, this.#state.evidence);
+							const expectation = reported === undefined ? this.#plan.expectation : reported;
 							const result =
 								expectation &&
 								!instruction.test(expectation.quote) &&

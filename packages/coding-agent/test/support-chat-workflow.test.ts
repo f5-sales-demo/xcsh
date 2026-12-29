@@ -381,7 +381,7 @@ describe("Support fix verification", () => {
 	const config = "/api/config/dns/namespaces/default/dns_load_balancers/" + name;
 	const health = "/api/data/namespaces/default/dns_load_balancers/health_status";
 	const reported =
-		"DNS load balancer dns-edge was unhealthy.\nVirtual host: edge.example.com\nExpected dns-edge spec.record_type to be A.";
+		"DNS load balancer dns-edge in namespace default was unhealthy.\nVirtual host: edge.example.com\nExpected dns-edge spec.record_type to be A.";
 	const clue = { kind: "dns-load-balancer", match: "exact", name, quote: "DNS load balancer dns-edge" };
 	const expectation = {
 		resource: name,
@@ -418,7 +418,7 @@ describe("Support fix verification", () => {
 			});
 			const model: SupportModel = async phase => {
 				expect(phase).toBe("plan");
-				return { clues: [clue], expectation };
+				return { clues: [] };
 			};
 			const service = new SupportService(settings, captureContextExecution(settings), fetch);
 			const result = await new SupportCaseAnalysis(service, detail(reported), noReplies, model, () => now, true).run(

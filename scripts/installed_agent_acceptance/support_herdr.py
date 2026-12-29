@@ -362,14 +362,19 @@ class Audit:
                 for message in quota.current_messages(self.profile, prompt)
             ),
         )
-        # A short viewport can show identical results for consecutive turns.
-        self.pane.see(f"{prompt}: rendered result", last_label)
         messages = quota.current_messages(self.profile, prompt)
         results = [message for message in messages if message["role"] == "toolResult"]
         if tuple(result["toolName"] for result in results) != names:
             fail(f"{prompt}: result sequence")
         if self.wire()[start:] != reads:
-            fail(f"{prompt}: {self.wire()[start:]}")
+            status = (
+                (results[-1].get("details") or {}).get("analysis") or {}
+                if results
+                else {}
+            )
+            fail(f"{prompt}: {self.wire()[start:]} · {status.get('stage', '')}")
+        # A short viewport can show identical results for consecutive turns.
+        self.pane.see(f"{prompt}: rendered result", last_label)
         for result in results:
             if result["toolName"] != "xcsh_quotas":
                 continue
@@ -771,26 +776,40 @@ class Audit:
 
 
 def select_family(pane: Pane, provider: str) -> str:
-    """Select and confirm the requested live model family through /model."""
+    """Apply the single configured provider or select its requested family."""
     query, label, utility = LIVE_FAMILIES[provider]
-    before = pane.submit("/model")
-    pane.see("Model families picker", "Model families", before=before)
-    pane.text(query)
-    pane.see("Qualified family", label, utility, "apply and save")
-    before = pane.keys("enter")
-    pane.see("Applied family", "idle", absent=("Model families",), before=before)
-    before = pane.submit("/model")
-    pane.wait(
-        "Selected family and utility",
-        lambda view: (
-            re.search(r"Current(?: and default)? · " + re.escape(label), view)
-            is not None
-            and utility in view
-        ),
-        before=before,
-    )
-    before = pane.keys("esc")
-    pane.see("Model picker closed", "idle", absent=("Model families",), before=before)
+    selector = ("Model providers", "Model families", "Review model family")
+    try:
+        frame = pane.wait(
+            "Startup model setup",
+            lambda view: any(title in view for title in selector),
+            timeout=20,
+        )
+    except TimeoutError:
+        pane.see("Editor ready for model setup", "idle")
+        pane.submit("/model")
+        frame = pane.wait(
+            "Configured model provider or family",
+            lambda view: any(title in view for title in selector),
+        )
+    if "Model providers" in frame:
+        pane.see("Configured provider", query, "Add Model Provider")
+        before = pane.keys("enter")
+        frame = pane.wait(
+            "Provider qualification",
+            lambda view: (
+                "Model providers" not in view
+                and (any(title in view for title in selector[1:]) or "idle" in view)
+            ),
+            before=before,
+            timeout=90,
+        )
+    if "Model families" in frame or "Review model family" in frame:
+        if "Search families" in frame:
+            pane.text(query)
+        pane.see("Qualified family", label, utility, "select family")
+        before = pane.keys("enter")
+        pane.see("Applied family", "idle", absent=selector, before=before)
     return utility
 
 
@@ -800,6 +819,8 @@ def start_installed(
     project: pathlib.Path,
     env: dict[str, str],
     args: list[str],
+    *,
+    wait_for_editor: bool = True,
 ) -> None:
     """Launch the supplied, separately verified executable in the private mock tenant."""
     launcher = root / "launch-support"
@@ -817,7 +838,8 @@ def start_installed(
     launcher.write_text("#!/bin/sh\nexec " + command + "\n")
     launcher.chmod(0o700)
     herdr("pane", "run", pane.pane, shlex.quote(str(launcher)))
-    pane.see("Installed editor", "idle")
+    if wait_for_editor:
+        pane.see("Installed editor", "idle")
 
 
 def in_pane(
@@ -867,15 +889,17 @@ def in_pane(
         write_json(configuration, config)
         args[args.index("--tools") + 1] = "xcsh_support,xcsh_quotas"
         if executable:
-            start_installed(pane, root, project, env, args)
+            start_installed(
+                pane, root, project, env, args, wait_for_editor=provider is None
+            )
         else:
-            start_source(pane, project, env, args)
+            start_source(pane, project, env, args, wait_for_editor=provider is None)
+        utility = select_family(pane, provider) if provider else SCRIPTED_UTILITY
         activate_fixture(pane, quota.CONTEXT_A, fixture.events.requests)
 
         audit = Audit(pane, fixture, profile)
         audit.checks = checks
         if provider:
-            utility = select_family(pane, provider)
             audit.sidebar(utility, trace)
             checks.append(f"Selected and observed one completed request on {utility}")
             audit.workflows(live=True)
