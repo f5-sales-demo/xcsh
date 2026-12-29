@@ -146,4 +146,49 @@ esac
 			await rm(directory, { recursive: true, force: true });
 		}
 	});
+	test("generated PR submission repeats preflight after a base change", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "xcsh-generated-pr-test-"));
+		const enqueue = new URL("../../../../scripts/enqueue-generated-pr.sh", import.meta.url).pathname;
+		const head = "b".repeat(40);
+		const base = "a".repeat(40);
+		const moved = "c".repeat(40);
+		const put = (file: string, content: string) => writeFile(join(directory, file), content, { mode: 0o755 });
+		try {
+			await mkdir(join(directory, "scripts"));
+			await put(
+				"gh",
+				`#!/bin/sh
+case "$1 $2" in
+  "pr view") printf '%s\\n' '{"state":"OPEN","headRefOid":"${head}","headRefName":"generated","baseRefName":"main","isCrossRepository":false}' ;;
+  "pr checks") printf '%s\\n' '[{"name":"Check linked issues","bucket":"pass"},{"name":"lint / Lint Code Base","bucket":"pass"},{"name":"lint / Shell Unit Tests","bucket":"pass"}]' ;;
+  *) if test -f drifted; then printf '%s\\n' '${moved}'; else printf '%s\\n' '${base}'; fi ;;
+esac
+`,
+			);
+			await put("git", "#!/bin/sh\nexit 0\n");
+			await put("bun", '#!/bin/sh\nprintf "%s\\n" "$*" >> preflights\n');
+			await put(
+				"scripts/submit-merge-preflight.sh",
+				`#!/bin/sh
+printf '%s\\n' "$*" >> submissions
+if ! test -f drifted; then touch drifted; exit 75; fi
+`,
+			);
+			const result = Bun.spawnSync(["bash", enqueue, "42", "generated"], {
+				cwd: directory,
+				env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
+			});
+			expect(result.exitCode, result.stderr.toString()).toBe(0);
+			expect((await Bun.file(join(directory, "preflights")).text()).trim().split("\n")).toEqual([
+				`scripts/merge-preflight.ts --head ${head} --base ${base}`,
+				`scripts/merge-preflight.ts --head ${head} --base ${moved}`,
+			]);
+			expect((await Bun.file(join(directory, "submissions")).text()).trim().split("\n")).toEqual([
+				`42 ${base} ${head}`,
+				`42 ${moved} ${head}`,
+			]);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
 });
