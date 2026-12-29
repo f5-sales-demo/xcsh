@@ -137,7 +137,7 @@ export async function handleResourceCommand(
 
 	const { ContextService } = await import("../services/xcsh-context");
 	const { createContextEnv } = await import("../services/context-env");
-	const { settings } = await import("../config/settings");
+	const settings = ctx.settings;
 
 	const loadConnection = (batchQuotas?: Map<string, CreateQuotaPreflight>) => {
 		let svc: typeof ContextService.prototype;
