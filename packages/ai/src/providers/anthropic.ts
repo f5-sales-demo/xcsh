@@ -625,7 +625,8 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 					options?.apiKey ??
 					(abliteration || !options?.authentication ? getEnvApiKey(model.provider) : undefined) ??
 					"";
-				if (abliteration && !apiKey) throw new Error("Abliteration requires reauthentication.");
+				if (abliteration && !apiKey)
+					throw new Error("Abliteration requires reauthentication. Reconnect Abliteration in /model.");
 
 				client = createClient(model, {
 					model,
@@ -1845,7 +1846,7 @@ export async function countAbliterationMessageTokens(
 ): Promise<number> {
 	assertAbliterationModel(model);
 	const apiKey = options?.apiKey ?? getEnvApiKey(model.provider);
-	if (!apiKey) throw new Error("Abliteration requires reauthentication. Run /login abliteration.");
+	if (!apiKey) throw new Error("Abliteration requires reauthentication. Reconnect Abliteration in /model.");
 	const imageBudget = new AbliterationImageBudget(model.api, context.messages);
 	const params = buildParams(model, model.baseUrl, context, options, imageBudget);
 	imageBudget.project(params);

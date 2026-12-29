@@ -198,7 +198,10 @@ export function abliterationFailure(status?: number, error?: unknown): { code: s
 		type === "auth_error" ||
 		/requires reauthentication/i.test(message)
 	)
-		return { code: "invalid_api_key", message: "Abliteration requires reauthentication. Run /login abliteration." };
+		return {
+			code: "invalid_api_key",
+			message: "Abliteration requires reauthentication. Reconnect Abliteration in /model.",
+		};
 	if (
 		status === 402 ||
 		type === "billing_error" ||

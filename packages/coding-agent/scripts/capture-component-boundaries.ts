@@ -23,7 +23,6 @@ import { CompactionSummaryMessageComponent } from "../src/modes/components/compa
 import { CustomMessageComponent } from "../src/modes/components/custom-message";
 import { HookMessageComponent } from "../src/modes/components/hook-message";
 import { appKeyHint, rawKeyHint } from "../src/modes/components/keybinding-hints";
-import { LiteLLMModelSelectorComponent } from "../src/modes/components/litellm-model-selector";
 import { PlanPreviewComponent } from "../src/modes/components/plan-preview";
 import { QueueModeSelectorComponent } from "../src/modes/components/queue-mode-selector";
 import { selectorCompactRow, selectorFrame, selectorFrameContentWidth } from "../src/modes/components/selector-frame";
@@ -33,8 +32,6 @@ import { ThemeSelectorComponent } from "../src/modes/components/theme-selector";
 import { ThinkingSelectorComponent } from "../src/modes/components/thinking-selector";
 import { TranscriptNoticeComponent } from "../src/modes/components/transcript-notice";
 import { TtsrNotificationComponent } from "../src/modes/components/ttsr-notification";
-import { VllmModelSelectorComponent } from "../src/modes/components/vllm-model-selector";
-import { LITELLM_LOGIN_MODEL_CHOICES } from "../src/modes/controllers/login-model";
 import {
 	getCurrentThemeName,
 	getEditorTheme,
@@ -292,31 +289,6 @@ function makeScenarios(tui: TUI, rows: number): Scenario[] {
 			component: new ThinkingSelectorComponent(
 				ReasoningEffort.Low,
 				[ReasoningEffort.Low, ReasoningEffort.High],
-				() => {},
-				() => {},
-			),
-		},
-		{
-			name: "litellm-model-selector",
-			purpose: "Provider-qualified default-model draft after validation.",
-			component: new LiteLLMModelSelectorComponent(
-				LITELLM_LOGIN_MODEL_CHOICES,
-				() => {},
-				() => {},
-			),
-		},
-		{
-			name: "vllm-model-selector",
-			purpose: "Discovered local-model draft after validation.",
-			component: new VllmModelSelectorComponent(
-				[
-					{
-						label: "synthetic-model",
-						description: "Disposable model",
-						provider: "vllm",
-						modelId: "synthetic-model",
-					},
-				],
 				() => {},
 				() => {},
 			),

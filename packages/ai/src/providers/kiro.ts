@@ -206,10 +206,10 @@ export function streamKiro(
 			try {
 				credentials = JSON.parse(options.apiKey ?? "");
 			} catch {
-				throw new Error("Kiro credentials required. Run /login kiro.");
+				throw new Error("Kiro credentials required.");
 			}
 			if (!credentials.access || !credentials.profileArn || !credentials.serviceRegion)
-				throw new Error("Select a Kiro account/profile with /login kiro.");
+				throw new Error("Select a Kiro account/profile.");
 			const binding = model.kiroConnection;
 			if (
 				binding &&
@@ -222,7 +222,7 @@ export function streamKiro(
 				);
 			const endpoint = `${kiroEndpoint(credentials.serviceRegion)}/generateAssistantResponse`;
 			if (model.baseUrl !== endpoint)
-				throw new Error("Kiro model region differs from the selected account/profile. Reconnect with /login kiro.");
+				throw new Error("Kiro model region differs from the selected account/profile.");
 			const request = buildKiroRequest(
 				model,
 				context,
@@ -244,7 +244,7 @@ export function streamKiro(
 			});
 			if (!response.ok)
 				throw new Error(
-					`Kiro inference HTTP ${response.status}. ${response.status === 401 || response.status === 403 ? "Reconnect with /login kiro." : "Retry when the service is available."}`,
+					`Kiro inference HTTP ${response.status}.${response.status === 401 || response.status === 403 ? "" : " Retry when the service is available."}`,
 				);
 			if (!response.body) throw new Error("Kiro returned no response stream");
 			stream.push({ type: "start", partial: output });

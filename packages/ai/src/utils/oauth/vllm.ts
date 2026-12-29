@@ -4,7 +4,7 @@
  * vLLM is commonly self-hosted with an OpenAI-compatible API at a local base URL.
  * Some deployments require a bearer token, others allow unauthenticated access.
  *
- * This flow stores an API-key-style credential used by `/login` and auth storage.
+ * This flow stores an API-key-style credential used by auth storage.
  */
 
 import type { OAuthController, OAuthProvider } from "./types";

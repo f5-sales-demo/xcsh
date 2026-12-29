@@ -254,7 +254,7 @@ export function streamGitLabDuo(
 	(async () => {
 		try {
 			if (!options?.apiKey) {
-				throw new Error("Missing GitLab access token. Run /login gitlab-duo or set GITLAB_TOKEN.");
+				throw new Error("Missing GitLab access token. Set GITLAB_TOKEN.");
 			}
 
 			const mapping = getModelMapping(model.id);

@@ -17,8 +17,7 @@ export function kiroEndpoint(region: string): string {
 	return `https://q.${region}.amazonaws.com`;
 }
 export function kiroCacheNamespace(c: KiroCredentials): string {
-	if (!c.accountId || !c.profileArn || !c.serviceRegion)
-		throw new Error("Kiro account/profile selection required. Run /login kiro.");
+	if (!c.accountId || !c.profileArn || !c.serviceRegion) throw new Error("Kiro account/profile selection required.");
 	return `kiro:${createHash("sha256")
 		.update(JSON.stringify([c.accountId, c.profileArn, c.serviceRegion]))
 		.digest("hex")}`;
@@ -36,7 +35,7 @@ function headers(c: KiroCredentials): Record<string, string> {
 async function jsonResponse(response: Response): Promise<Record<string, any>> {
 	if (!response.ok)
 		throw new Error(
-			`Kiro service HTTP ${response.status}${response.status === 401 || response.status === 403 ? ". Reconnect with /login kiro." : ". Retry when the service is available."}`,
+			`Kiro service HTTP ${response.status}.${response.status === 401 || response.status === 403 ? "" : " Retry when the service is available."}`,
 		);
 	const body = await response.json();
 	if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Malformed Kiro response");
@@ -109,7 +108,7 @@ export async function discoverKiroModels(
 	c: KiroCredentials,
 	options: KiroServiceOptions = {},
 ): Promise<{ models: Model<"kiro-api">[]; defaultModel?: string }> {
-	if (!c.profileArn || !c.serviceRegion) throw new Error("Select a Kiro profile with /login kiro");
+	if (!c.profileArn || !c.serviceRegion) throw new Error("Select a Kiro profile");
 	const result = await pages<Record<string, any>>(async nextToken => {
 		const url = new URL(`${kiroEndpoint(c.serviceRegion!)}/ListAvailableModels`);
 		url.searchParams.set("origin", "KIRO_CLI");

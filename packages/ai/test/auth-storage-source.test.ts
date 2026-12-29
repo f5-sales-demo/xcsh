@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -45,6 +46,7 @@ describe("AuthStorage credential source", () => {
 		expect(storage.getCredentialSource("openai-codex")).toBe("stored-oauth");
 		expect(storage.getCredentialSource("openai")).toBe("environment");
 		expect(storage.getCredentialSource("configured-provider")).toBe("configuration");
+		expect(storage.listPersistedProviderIds()).toEqual(["openai-codex", "stored-key"]);
 		expect(storage.getCredentialSource("missing-provider")).toBeUndefined();
 	});
 	it("keeps a retired Claude subscription row on disk without selecting it", async () => {
@@ -77,6 +79,21 @@ describe("AuthStorage credential source", () => {
 				},
 			}),
 		).rejects.toThrow(/ANTHROPIC_API_KEY/);
+		expect(storage.listPersistedProviderIds()).toContain("anthropic");
+		await storage.logout("anthropic");
+		expect(storage.listPersistedProviderIds()).not.toContain("anthropic");
+		expect(storage.getCredentialSource("anthropic")).toBe("configuration");
+	});
+
+	it("keeps the persisted credential and its runtime record when the logout write fails", async () => {
+		await storage.set("fixture", { type: "api_key", key: "fixture-key" });
+		using db = new Database(path.join(directory, "agent.db"));
+		db.run(`CREATE TRIGGER reject_logout BEFORE UPDATE OF disabled_cause ON auth_credentials
+				BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`);
+
+		await expect(storage.logout("fixture")).rejects.toThrow("still in the credential store");
+		expect(storage.listPersistedProviderIds()).toEqual(["fixture"]);
+		expect(storage.getCredentialSource("fixture")).toBe("stored-api-key");
 	});
 
 	it("rejects a direct Claude subscription token in the API-key slot", () => {

@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { Model } from "@f5-sales-demo/pi-ai";
 import { parse } from "yaml";
 import { generateModelsYml } from "../src/config/auto-config";
-import { filterCurrentBrowserModels } from "../src/config/model-catalog";
 import { DEFAULT_MODEL_ROLES } from "../src/config/settings-schema";
 
 describe("GPT-6.1 Sol configuration", () => {
@@ -26,9 +24,5 @@ describe("GPT-6.1 Sol configuration", () => {
 			plan: "litellm/latest-sol:high",
 			smol: "litellm/latest-luna:low",
 		});
-	});
-	it("shows an advertised Sol in both existing picker groups", () => {
-		const models = ["litellm", "openai-codex"].map(provider => ({ provider, id: "gpt-6.1-sol" }) as Model);
-		expect(filterCurrentBrowserModels(models)).toEqual(models);
 	});
 });

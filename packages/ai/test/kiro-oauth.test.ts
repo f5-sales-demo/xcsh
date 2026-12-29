@@ -190,7 +190,9 @@ it("rereads newer imported credentials without accepting a changed native login 
 	expect((await provider.refreshToken(base, new AbortController().signal)).access).toBe("new");
 	expect(requests).toBe(0);
 	newer.refresh = "another-session";
-	await expect(provider.refreshToken(base, new AbortController().signal)).rejects.toThrow("fresh login");
+	await expect(provider.refreshToken(base, new AbortController().signal)).rejects.toThrow(
+		"Kiro authorization invalid_grant.",
+	);
 	expect(requests).toBe(1);
 });
 it("does not activate tokens returned after the device authorization deadline", async () => {

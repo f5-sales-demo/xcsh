@@ -1,11 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
-import { getBundledModel } from "@f5-sales-demo/pi-ai";
-import { setKeybindings, type TUI } from "@f5-sales-demo/pi-tui";
+import { setKeybindings } from "@f5-sales-demo/pi-tui";
 import { KeybindingsManager } from "../src/config/keybindings";
-import type { ModelRegistry } from "../src/config/model-registry";
-import { Settings } from "../src/config/settings";
 import { HistorySearchComponent } from "../src/modes/components/history-search";
-import { ModelSelectorComponent } from "../src/modes/components/model-selector";
+import { ConnectionChoiceComponent } from "../src/modes/components/selector-frame";
 import { SessionSelectorComponent } from "../src/modes/components/session-selector";
 import { TreeSelectorComponent } from "../src/modes/components/tree-selector";
 import { initTheme } from "../src/modes/theme/theme";
@@ -138,38 +135,15 @@ describe("component escape bindings", () => {
 		});
 		setKeybindings(keybindings);
 
-		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
-		if (!model) {
-			throw new Error("Expected bundled model anthropic/claude-sonnet-4-5");
-		}
-
-		const settings = Settings.isolated({
-			modelRoles: {
-				default: `${model.provider}/${model.id}`,
-			},
-		});
-		const modelRegistry = {
-			getAll: () => [model],
-			getDiscoverableProviders: () => [],
-			getCanonicalModels: () => [],
-			resolveCanonicalModel: () => undefined,
-		} as unknown as ModelRegistry;
-		const ui = {
-			requestRender: vi.fn(),
-		} as unknown as TUI;
 		const onCancel = vi.fn();
-
-		const selector = new ModelSelectorComponent(
-			ui,
-			model,
-			settings,
-			modelRegistry,
-			[{ model, thinkingLevel: "off" }],
-			() => {},
+		const selector = new ConnectionChoiceComponent(
+			"Add Model Provider",
+			"Choose a provider to connect.",
+			[{ label: "ChatGPT Plus/Pro" }],
+			vi.fn(),
 			onCancel,
+			() => 24,
 		);
-
-		await Bun.sleep(0);
 
 		selector.handleInput("\x1b");
 		expect(onCancel).not.toHaveBeenCalled();

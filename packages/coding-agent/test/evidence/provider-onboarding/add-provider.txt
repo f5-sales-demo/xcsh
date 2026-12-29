@@ -1,0 +1,16 @@
+╭──────────────────────────────────────────────────────────────────────────╮
+│ Add Model Provider                                                       │
+│ Choose a provider to connect.                                            │
+├──────────────────────────────────────────────────────────────────────────┤
+│ ❯ LiteLLM                                                                │
+│   ChatGPT Plus/Pro                                                       │
+│   Gemini · Vertex AI                                                     │
+│   Abliteration                                                           │
+│   Claude Pro · Unavailable                                               │
+│                                                                          │
+│ LiteLLM                                                                  │
+│ Connect a gateway for OpenAI Responses and Anthropic Messages.           │
+│                                                                          │
+│ Enter: select                                                            │
+│ ↑↓: move · Esc: back                                                     │
+╰──────────────────────────────────────────────────────────────────────────╯

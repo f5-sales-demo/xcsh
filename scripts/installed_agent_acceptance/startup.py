@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import uuid
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from .common import (
@@ -35,14 +36,14 @@ PROFILE = "Optional F5 XC setup · /context"
 DOWN = "\x1b[B"
 WIDTHS = (36, 76, 120)
 MODEL_SETUP_CASES = ("startup-family-submit", "startup-family-focused-card")
+PROVIDER_RECOVERY_CASES = ("startup-provider-empty", "startup-provider-unavailable")
 SETUP_PROMPT = "Please give a short greeting."
 SETUP_REPLY = "ENTER_SETUP_OK"
 SETUP_REOPEN = "Enter to reopen setup"
 STARTUP_CASES = (
     *MODEL_SETUP_CASES,
     "startup-first-run",
-    "startup-provider-empty",
-    "startup-provider-unavailable",
+    *PROVIDER_RECOVERY_CASES,
     "startup-model-banner",
     "startup-quiet",
     "startup-project",
@@ -81,6 +82,7 @@ class StartupJourney:
         self.private.mkdir(mode=0o700)
         self.captures: dict[str, str] = {}
         self.observations: Json = {}
+        self.catalog_model_ids: list[str] = []
         self._terminal: Terminal | None = None
 
     @property
@@ -117,7 +119,7 @@ class StartupJourney:
             env["COLORTERM"] = "truecolor"
             contexts = profile / "xdg-config/xcsh/contexts"
             local = cwd / ".xcsh/contexts"
-            self.configure_provider(profile, fixture)
+            first_run_config = self.configure_provider(profile, fixture)
             project_cases = (
                 ("startup-project", "startup-mixed")
                 if fixture.shared_profiles
@@ -153,7 +155,9 @@ class StartupJourney:
                 args, env, cwd, self.private, columns=self.columns, rows=54
             )
             try:
-                self.exercise(fixture, profile, env_case, (args, env, cwd))
+                self.exercise(
+                    fixture, profile, env_case, (args, env, cwd), first_run_config
+                )
             finally:
                 if self._terminal is not None:
                     self._terminal.close()
@@ -180,11 +184,17 @@ class StartupJourney:
         self,
         profile: pathlib.Path,
         fixture: Fixture,
-    ) -> None:
+    ) -> Json | None:
         """Select a synthetic provider profile for the startup case."""
         contexts = profile / "xdg-config/xcsh/contexts"
-        if self.case in MODEL_SETUP_CASES or self.case.startswith("startup-provider-"):
+        if self.case in (*MODEL_SETUP_CASES, *PROVIDER_RECOVERY_CASES):
             qualify_scripted_family(profile, fixture, select_family=True)
+        if self.case in PROVIDER_RECOVERY_CASES:
+            self.catalog_model_ids = fixture.state.model_ids
+            if self.case == "startup-provider-empty":
+                fixture.state.model_ids = []
+            else:
+                fixture.state.model_status = HTTPStatus.SERVICE_UNAVAILABLE
         if self.case in ("startup-first-run", "startup-quiet"):
             shutil.rmtree(contexts)
             (profile / "config/agent/models.yml").unlink()
@@ -193,6 +203,9 @@ class StartupJourney:
             config.pop("routing", None)
             config.pop("modelProviderAllowlist", None)
             write_json(config_path, config)
+            if self.case == "startup-first-run":
+                return config
+        return None
 
     @staticmethod
     def set_environment_case(
@@ -405,6 +418,7 @@ class StartupJourney:
         profile: pathlib.Path,
         env_case: str,
         launch: tuple[list[str], dict[str, str], pathlib.Path],
+        first_run_config: Json | None,
     ) -> None:
         """Drive the command or journey relevant to this starting condition."""
         self.terminal.wait(lambda: "\x1b[?2004h" in self.terminal.raw, "input-handler")
@@ -412,9 +426,11 @@ class StartupJourney:
             self.model_setup(fixture, profile)
             return
         if self.case == "startup-first-run":
-            self.first_run(fixture, profile, launch)
+            if first_run_config is None:
+                fail("missing first-run fixture configuration")
+            self.first_run(fixture, profile, launch, first_run_config)
             return
-        if self.case.startswith("startup-provider-"):
+        if self.case in PROVIDER_RECOVERY_CASES:
             self.provider_recovery(fixture)
             return
         if self.case == "startup-quiet":
@@ -583,6 +599,7 @@ class StartupJourney:
         fixture: Fixture,
         profile: pathlib.Path,
         launch: tuple[list[str], dict[str, str], pathlib.Path],
+        config: Json,
     ) -> None:
         """Open setup from an empty profile, then configure a saved provider and tenant."""
         self.capture("connect", "Add Model Provider", "Claude Pro", absent=(PROFILE,))
@@ -594,7 +611,7 @@ class StartupJourney:
         args, env, cwd = launch
         self.terminal.close()
         self._terminal = None
-        qualify_scripted_family(profile, fixture, select_family=True)
+        qualify_scripted_family(profile, fixture, select_family=True, config=config)
         connected = self.private / "connected"
         connected.mkdir()
         self._terminal = Terminal(
@@ -603,7 +620,10 @@ class StartupJourney:
         self.capture("connected", "Model providers", "LiteLLM")
         self.terminal.send("\r")
         self.capture("family-choice", "Model families", "Anthropic", "OpenAI")
-        self.terminal.send("anthropic\r")
+        self.terminal.send("anthropic")
+        self.capture("family-focused", "Search families: anthropic", "select family")
+        self.terminal.send("\r")
+        self.capture("family-saved", "Model family saved.", absent=("Model families",))
         self.capture_ready("model-active", PROFILE, model=MODEL_ID)
         self.terminal.send("/context create\r")
         self.capture("wizard-url", "Operating tenant API URL")
@@ -643,18 +663,42 @@ class StartupJourney:
     def provider_recovery(self, fixture: Fixture) -> None:
         """Refresh an empty or unreachable LiteLLM catalog from the family review."""
         self.capture("configured", "Model providers", "LiteLLM")
-        previous_ids = fixture.state.model_ids
-        if self.case == "startup-provider-empty":
-            fixture.state.model_ids = []
-        else:
-            fixture.state.model_status = 503
         self.terminal.send("\r")
         self.capture("family-choice", "Model families")
-        self.terminal.send("anthropic\t" + DOWN + "\r")
-        self.capture("catalog-unavailable", "Refresh catalog")
-        fixture.state.model_status = 200
-        fixture.state.model_ids = previous_ids
+        self.terminal.send("anthropic")
+        empty = self.case == "startup-provider-empty"
+        self.capture(
+            "catalog-unavailable",
+            "Search families: anthropic",
+            "No approved route" if empty else "Refresh catalog",
+            "Enter: refresh catalog",
+            absent=("claude-sonnet-5-5",),
+        )
+        failure_status = HTTPStatus.OK if empty else HTTPStatus.SERVICE_UNAVAILABLE
+        require(
+            any(
+                event["status"] == failure_status and event["modelCount"] == 0
+                for event in fixture.events.catalog
+            ),
+            "did not observe the requested catalog failure",
+        )
+        before = len(fixture.events.catalog)
+        fixture.state.model_status = HTTPStatus.OK
+        fixture.state.model_ids = self.catalog_model_ids
         self.terminal.send("\r")
-        self.capture("catalog-refreshed", "claude-sonnet-5-5")
-        self.terminal.send("\x1b\x1b\x1b")
-        self.capture("retry-exited", SETUP_REOPEN)
+        self.capture("catalog-refreshed", "claude-sonnet-5-5", "select family")
+        require(
+            any(
+                event["status"] == HTTPStatus.OK
+                and event["modelCount"] == len(self.catalog_model_ids)
+                for event in fixture.events.catalog[before:]
+            ),
+            "catalog recovery did not request fresh assignments",
+        )
+        self.observations["catalogRequests"] = len(fixture.events.catalog) - before
+        self.terminal.send("\r")
+        self.capture(
+            "returned-to-composer", "Model family saved.", absent=("Model families",)
+        )
+        self.terminal.send(SETUP_PROMPT)
+        self.capture("draft-ready", SETUP_PROMPT)
