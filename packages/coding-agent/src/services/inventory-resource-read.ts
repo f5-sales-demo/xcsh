@@ -1,7 +1,16 @@
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
 import type { ConsoleContext } from "../internal-urls/console-links";
 import type { InventoryResourceDocument } from "../modes/components/artifact-destination";
-import { type InventorySubject, namedInventoryItem } from "./console-inventory";
+import {
+	consoleInventoryColumns,
+	type InventorySubject,
+	inventoryCollectionRows,
+	isSharedInventory,
+	namedInventoryItem,
+	newConsoleInventoryQuery,
+	projectConsoleRows,
+} from "./console-inventory";
+import { checkedSharedInventoryObject } from "./console-inventory-read";
 import {
 	type HealthCheckAnalysisEvidence,
 	prepareHealthCheckAnalysis,
@@ -30,12 +39,16 @@ import { isWaapProfilePath, OPENAPI_FILES_PATH } from "./waap-inventory-fields";
 import { readWaapResourceDocument } from "./waap-resource-read";
 import type { XCSHApiClient } from "./xcsh-api-client";
 
-export function hasInventoryResourceReader(path: string | undefined): boolean {
+export function hasInventoryResourceReader(path: string | undefined, route?: ConsoleInventoryRoute): boolean {
 	return (
 		path === ORIGIN_POOL_COLLECTION_PATH ||
 		path === HEALTH_CHECK_COLLECTION_PATH ||
 		path === OPENAPI_FILES_PATH ||
-		isWaapProfilePath(path)
+		isWaapProfilePath(path) ||
+		(isSharedInventory(route) &&
+			route?.reader?.kind === "collection" &&
+			route.reader.path === path &&
+			!!route.reader.detail)
 	);
 }
 
@@ -80,7 +93,33 @@ export async function readInventoryResourceDocument(
 			console,
 			analyze,
 		);
-	if (path !== HEALTH_CHECK_COLLECTION_PATH) return;
+	if (path !== HEALTH_CHECK_COLLECTION_PATH) {
+		if (!isSharedInventory(route) || !route.reader.detail) return;
+		const { text, link, consoleLinks } = inventoryResourceDocument(scope.secrets ?? [], console);
+		checkCurrent();
+		signal.throwIfAborted();
+		const response = await client.readConsoleInventoryObject(route.id, scope.namespace, name, signal);
+		checkCurrent();
+		signal.throwIfAborted();
+		const object = checkedSharedInventoryObject(response, route.reader.detail.objectKind, name, scope);
+		if (!object)
+			return { markdown: joinInventorySections(["## " + text(title), "XC could not find this resource."]) };
+		const columns = consoleInventoryColumns(route).filter(field => field.id !== "name" && field.id !== "namespace");
+		const query = { ...newConsoleInventoryQuery(route, scope.namespace), columns: columns.map(field => field.id) };
+		const { rows, incomplete } = inventoryCollectionRows([object], query, scope, true);
+		const projected = projectConsoleRows(rows, query, incomplete, scope.secrets);
+		const values = columns.map((field, index) => {
+			const value = projected.rows[0]?.[index];
+			return [field.label, field.id === "disabled" && value === "false" ? undefined : text(value)] as const;
+		});
+		return {
+			markdown: joinInventorySections([
+				"## " + link(title, response.path, response.body, route.detailRoute),
+				inventoryValuesTable(values),
+			]),
+			consoleLinks,
+		};
+	}
 	const { text, link, consoleLinks } = inventoryResourceDocument(scope.secrets ?? [], console);
 	const heading = `## ${text(title)}`;
 	const objectPath = `${path.replace("{namespace}", scope.namespace)}/${name}`;

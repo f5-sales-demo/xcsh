@@ -52,10 +52,11 @@ import {
 	inventoryTitle,
 	isHealthCheckRoute,
 	isOriginPoolRoute,
+	isSharedInventory,
 	newConsoleInventoryQuery,
 	resolveInventoryScope,
 } from "../services/console-inventory";
-import { consoleInventoryIntent } from "../services/console-inventory-intent";
+import { consoleInventoryIntent, firstInventoryRow } from "../services/console-inventory-intent";
 import {
 	readConsoleInventoryObject,
 	readConsoleInventoryRoute,
@@ -126,6 +127,7 @@ import {
 	requestFits,
 } from "./context-budget";
 import {
+	findAdjacentInventoryCards,
 	findInventoryCard,
 	findOriginPoolRoute,
 	inventoryAnalysis,
@@ -4904,6 +4906,7 @@ export class AgentSession {
 					scopedReadText,
 					priorCard,
 					findOriginPoolRoute(this.sessionManager.getBranch(), this.contextService?.getStatus()),
+					scopedInventory ? findAdjacentInventoryCards(this.sessionManager.getBranch(), scopedInventory) : [],
 				)
 			: undefined;
 		const localHttp =
@@ -4946,15 +4949,43 @@ export class AgentSession {
 		}
 		if (
 			direct &&
-			(scopedInventory || (direct.kind !== "origin-pool" && direct.kind !== "query")) &&
+			(scopedInventory ||
+				(direct.kind !== "origin-pool" && direct.kind !== "query" && direct.kind !== "compound")) &&
 			!(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))
 		) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
 			await this.#showLocalReadTurn(
 				humanText,
-				async () => {
+				async publish => {
 					if (!scopedCurrent()) return;
+					if (direct.kind === "compound") {
+						const batchExecution = captureNextContextExecution(this.settings);
+						const current = () =>
+							scopedCurrent() &&
+							!options?.signal?.aborted &&
+							isUnchangedConsoleExecution(this.settings, batchExecution);
+						let previous: InventoryCard | undefined;
+						for (const read of direct.reads) {
+							if (!current()) break;
+							const next = read === "first-row" && previous ? firstInventoryRow(previous) : undefined;
+							const query = read === "first-row" ? (next?.kind === "query" ? next.query : undefined) : read;
+							if (!query) {
+								await publish(
+									inventoryMessage(
+										next?.kind === "clarify" ? next.message : "The preceding inventory was unavailable.",
+										{},
+									),
+								);
+								break;
+							}
+							const result = await this.#readInventoryTurn({ kind: "list", query }, options?.signal);
+							if (!result || !current()) break;
+							previous = inventoryCard(result.message.details);
+							await publish(result.message);
+						}
+						return;
+					}
 					if (direct.kind === "clarify") return { message: inventoryMessage(direct.message, {}) };
 					if (direct.kind === "details") {
 						const card = this.getInventoryCard(direct.card.id);
@@ -5769,17 +5800,19 @@ export class AgentSession {
 	}
 
 	supportsInventoryResource(target: InventoryResourceTarget): boolean {
+		const id = this.getInventoryCard(target.report)?.query.routeId;
+		const route = id ? consoleInventoryRoute(id) : undefined;
 		return (
-			hasInventoryResourceReader(target.resourceType) &&
+			hasInventoryResourceReader(target.resourceType, route) &&
 			!!target.context &&
 			target.context === this.getInventoryResourceScope()
 		);
 	}
 
 	async readInventoryResource(target: InventoryResourceTarget, signal: AbortSignal) {
-		if (!hasInventoryResourceReader(target.resourceType)) return;
 		const card = this.getInventoryCard(target.report);
 		const route = card?.query.routeId ? consoleInventoryRoute(card.query.routeId) : undefined;
+		if (!hasInventoryResourceReader(target.resourceType, route)) return;
 		const context = this.contextService;
 		const client = context?.getActiveApiClient();
 		const status = context?.getStatus();
@@ -5898,6 +5931,17 @@ export class AgentSession {
 
 	async showInventory(query: InventoryQuery, input?: string, cardId?: string): Promise<void> {
 		await this.#showLocalReadTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
+	}
+
+	async showInventoryFromTool(query: InventoryQuery, execution: ContextExecutionSnapshot, signal?: AbortSignal) {
+		const current = () => !signal?.aborted && isUnchangedConsoleExecution(this.settings, execution);
+		if (!current()) return "The XC inventory context changed.";
+		const result = await this.#readInventoryTurn({ kind: "list", query }, signal);
+		if (!result || !current()) return "The XC inventory read was cancelled.";
+		await this.#publishLocalTurn(undefined, result.message);
+		return inventoryReadFailed(result.message)
+			? "The inventory could not be read. See the inventory card."
+			: "See the inventory card for the result.";
 	}
 
 	async showInventoryObject(query: InventoryQuery, name: string, input: string, signal?: AbortSignal): Promise<void> {
@@ -6098,7 +6142,7 @@ export class AgentSession {
 
 	async #showLocalReadTurn(
 		input: string | undefined,
-		read: () => Promise<{ message: CustomMessage } | undefined>,
+		read: (publish: (message: CustomMessage) => Promise<void>) => Promise<{ message: CustomMessage } | undefined>,
 		signal?: AbortSignal,
 	): Promise<void> {
 		this.#sessionTransitions.assertAvailable();
@@ -6112,10 +6156,19 @@ export class AgentSession {
 		this.#localReadTurn = turn;
 		try {
 			await this.#runLocalTurn(async () => {
-				const result = await read();
-				if (!result || signal?.aborted || !this.#isPromptCurrent(generation)) return "aborted";
-				await this.#publishLocalTurn(user, result.message);
-				return inventoryReadFailed(result.message) ? "error" : "stop";
+				let published = false;
+				let failed = false;
+				const publish = async (message: CustomMessage) => {
+					if (signal?.aborted || !this.#isPromptCurrent(generation)) return;
+					failed ||= inventoryReadFailed(message);
+					const input = published ? undefined : user;
+					published = true;
+					await this.#publishLocalTurn(input, message);
+				};
+				const result = await read(publish);
+				if (result) await publish(result.message);
+				if (!published || signal?.aborted || !this.#isPromptCurrent(generation)) return "aborted";
+				return failed ? "error" : "stop";
 			}, signal);
 		} finally {
 			if (this.#localReadTurn === turn) {
@@ -6368,9 +6421,12 @@ export class AgentSession {
 						secrets,
 						contextUsername,
 					};
-					return action.kind === "detail" && action.object
-						? readConsoleInventoryObject(route, scopedQuery, client, subject, action.object, signal)
-						: readConsoleInventoryRoute(route, scopedQuery, client, subject, this.settings, execution, signal);
+					if (action.kind === "detail" && action.object) {
+						if (!isSharedInventory(route))
+							return readConsoleInventoryObject(route, scopedQuery, client, subject, action.object, signal);
+						scopedQuery.filters = { ...scopedQuery.filters, exactName: action.object };
+					}
+					return readConsoleInventoryRoute(route, scopedQuery, client, subject, this.settings, execution, signal);
 				};
 				const result = allNamespaces
 					? await readInventoryAcrossNamespaces(client, readRoute, checkCurrent, signal)

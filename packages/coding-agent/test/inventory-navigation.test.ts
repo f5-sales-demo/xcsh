@@ -25,7 +25,7 @@ test("projects a unique selectable path for every list destination", () => {
 			.map(route => route.id)
 			.sort(),
 	);
-	expect(new Set(paths.map(([path]) => path)).size).toBe(325);
+	expect(new Set(paths.map(([path]) => path)).size).toBe(330);
 	for (const [path] of paths) expect(path).not.toMatch(/(?:^| )(?:manage|overview) /);
 	const discovery = "route-4d7c1ba98ae5ef4bd40c";
 	for (const [path, id] of [
