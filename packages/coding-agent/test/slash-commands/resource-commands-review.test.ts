@@ -7,7 +7,9 @@ import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { _resetSettingsForTest, Settings } from "../../src/config/settings";
 import { getThemeByName, setThemeInstance } from "../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../src/modes/types";
+import { setContextExecutionDelegatedTenant } from "../../src/services/context-execution";
 import { ContextService } from "../../src/services/xcsh-context";
+import { delegatedApiBase } from "../../src/services/xcsh-delegated-access";
 import { handleExportResourceCommand } from "../../src/slash-commands/export-command";
 import { handleResourceCommand } from "../../src/slash-commands/resource-commands";
 import { fixtureContextId, saveContextFixture } from "../context-fixture";
@@ -48,7 +50,7 @@ async function fixture(responses: string[][], getResult: "missing" | "present" =
 			);
 		return new Response(JSON.stringify({ code: 5, message: "not found" }), { status: 404 });
 	}) as typeof fetch;
-	await Settings.init({ inMemory: true, cwd: root, agentDir: root });
+	const settings = await Settings.init({ inMemory: true, cwd: root, agentDir: root });
 	const service = ContextService.init(root);
 	await saveContextFixture(service, {
 		name: "fixture",
@@ -77,6 +79,7 @@ async function fixture(responses: string[][], getResult: "missing" | "present" =
 	const errors: string[] = [];
 	let current: Component | undefined;
 	const ctx = {
+		settings,
 		editor: { addToHistory() {}, setText() {} },
 		showStatus: (message: string) => statuses.push(Bun.stripANSI(message)),
 		showError: (message: string) => errors.push(Bun.stripANSI(message)),
@@ -118,6 +121,46 @@ function terminalValue(value: string): string {
 function expectTerminalValue(text: string, value: string): void {
 	expect(terminalValue(text)).toContain(terminalValue(value));
 }
+
+test("resource reads and manifest export use the interactive tenant binding", async () => {
+	const h = await fixture([["\x1b"], ["\x1b"], ["\x1b"]]);
+	const requests: Array<{ path: string; redirect?: RequestInit["redirect"] }> = [];
+	globalThis.fetch = (async (input, init) => {
+		requests.push({ path: new URL(String(input)).pathname, redirect: init?.redirect });
+		return Response.json({
+			metadata: { name: "reviewed-lb", namespace: "demo" },
+			spec: { domains: ["reviewed.invalid"], routes: [], origin_pools: [] },
+		});
+	}) as typeof fetch;
+	const origin = "https://fixture.invalid";
+	const tenant = { routeName: "managed-route", tenantId: "immutable-tenant-123" };
+	const managedBase = delegatedApiBase(origin, tenant);
+	const sessionSettings = Settings.isolated({
+		"xcsh.contextAuthority": "context",
+		"bash.environment": { XCSH_API_URL: origin, XCSH_API_TOKEN: "fixture-token", XCSH_NAMESPACE: "demo" },
+	});
+	const ctx = { ...h.ctx, settings: sessionSettings };
+	const args = "http_loadbalancer reviewed-lb";
+	const get = () => handleResourceCommand("get", { name: "get", args, text: `/get ${args}` }, ctx);
+	setContextExecutionDelegatedTenant(sessionSettings, managedBase, tenant, true);
+
+	await get();
+	await handleExportResourceCommand({ name: "manifest", args, text: `/manifest ${args}` }, ctx);
+
+	setContextExecutionDelegatedTenant(sessionSettings, origin);
+	await get();
+
+	const resourcePath = "/api/config/namespaces/demo/http_loadbalancers/reviewed-lb";
+	expect(requests.map(request => request.path)).toEqual([
+		`/managed_tenant/${tenant.routeName}${resourcePath}`,
+		`/managed_tenant/${tenant.routeName}${resourcePath}`,
+		resourcePath,
+	]);
+	expect(requests.slice(0, 2).map(request => request.redirect)).toEqual(["manual", "manual"]);
+	expect(h.screens[0]).toContain(`Tenant ${tenant.tenantId}`);
+	expect(h.screens[2]).toContain("Tenant fixture");
+	expect(h.errors).toEqual([]);
+});
 
 test("resource create is Cancel-first and performs no remote write before review", async () => {
 	const h = await fixture([["\r"]]);
