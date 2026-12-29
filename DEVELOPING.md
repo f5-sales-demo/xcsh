@@ -305,6 +305,8 @@ Refer to the [Office add-in development guide](packages/office-pane/DEVELOPING.m
 ## Commit conventions
 
 The local pre-commit hook requires ShellCheck and shfmt 3.15.0 for staged shell sources.
+For staged Python, it uses uv to run the governed Super-Linter versions of Ruff lint,
+Ruff format, and mypy with the repository's configuration.
 Run `python3 scripts/check_shell.py` for a full tracked-shell audit before pushing.
 Repair existing findings locally; missing linters and failed checks block commits.
 
@@ -330,11 +332,36 @@ git push -u origin "$(git branch --show-current)"
 gh pr create --title "<TYPE>(<SCOPE>): <DESCRIPTION>" --body "Closes #<N>"
 ```
 
-Enable auto-merge where authorized:
+### Submit the reviewed head from Ubuntu
+
+Wait for the required PR checks. From an xcsh checkout with the preflight command,
+fetch the exact head and current `main`. Use the SHA you reviewed and tested for
+`head`.
 
 ```bash
-gh pr merge --auto --squash
+repo=f5-sales-demo/xcsh
+pr=123
+head=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid)
+base=$(gh api "repos/$repo/branches/main" --jq .commit.sha)
+git fetch --no-tags origin refs/heads/main "refs/pull/$pr/head"
+bun scripts/merge-preflight.ts --head "$head" --base "$base"
+bash scripts/submit-merge-preflight.sh "$pr" "$base" "$head"
 ```
+
+The check combines both committed trees in a disposable detached worktree and
+reports merge conflicts or stale source-boundary audit rows. Run it for all
+PRs, including test-only changes. If the audit is stale, incorporate the
+reported base into the PR branch and run
+`bun packages/coding-agent/scripts/audit-tui-source-boundaries.ts`. Commit
+the refreshed audit and repeat the check on the new head. If either live SHA
+changes before submission, repeat with the new pair and verify any new head.
+
+Trusted same-repository PRs also run this preflight after Super-Linter succeeds.
+If main advances before submission, repeat the Ubuntu procedure or dispatch
+**Auto-Merge** on main with the PR number. Generated release branches are
+submitted by the release producer once their required checks pass and the queue
+is empty. See the [queue runbook](https://github.com/f5-sales-demo/docs-control/blob/main/docs/xcsh-merge-queue.md)
+for recovery.
 
 ---
 

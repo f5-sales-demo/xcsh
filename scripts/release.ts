@@ -9,7 +9,7 @@
  *
  * Release flow (since enforce_admins + required_status_checks blocks direct
  * push to main): this script creates a release/vX.Y.Z branch, commits the
- * version bump there, opens a PR, and enables auto-merge. Once the PR
+ * version bump there, opens a PR, and waits to enqueue it. Once the PR
  * squash-merges to main, `.github/workflows/tag-on-version-bump.yml` pushes
  * the git tag, which triggers the downstream build / sign / publish chain.
  */
@@ -748,33 +748,103 @@ type ReleaseCandidate = OpenReleasePR & { number: number; head: string };
 
 const releaseQueueQuery = `query($owner: String!, $repo: String!, $number: Int!) {
 	repository(owner: $owner, name: $repo) {
+		defaultBranchRef { name target { oid } }
+		mergeQueue(branch: "main") { entries(first: 1) { totalCount } }
 		pullRequest(number: $number) {
 			state
 			headRefOid
+			baseRefName
 			autoMergeRequest { enabledAt }
 			mergeQueueEntry { id }
+			commits(last: 1) { nodes { commit {
+				oid
+				parents(first: 1) { totalCount nodes { oid } }
+				statusCheckRollup { contexts(first: 100) {
+					pageInfo { hasNextPage }
+					nodes {
+						... on CheckRun { name status conclusion checkSuite { app { databaseId } } }
+					}
+				} }
+			} } }
 		}
 	}
 }`;
 
+const releaseQueueBudget = 30 * 60_000;
+const releaseRequiredChecks = ["Check linked issues", "lint / Lint Code Base", "lint / Shell Unit Tests"];
+const passingCheckConclusions = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
+
+type QueueCheck = {
+	name?: string;
+	status?: string;
+	conclusion?: string;
+	checkSuite?: { app?: { databaseId?: number } };
+};
+
 export async function ensureReleaseMerge(
 	pr: Pick<ReleaseCandidate, "number" | "head">,
 	run: RunGitHub = runGitHub,
-): Promise<void> {
-	const { data } = JSON.parse(await run([
-		"api", "graphql", "-f", `query=${releaseQueueQuery}`,
-		"-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${pr.number}`,
-	]));
-	const current = data?.repository?.pullRequest;
-	if (current?.state !== "OPEN" || current.headRefOid !== pr.head) {
-		throw new Error(`Release PR #${pr.number} is no longer open at ${pr.head}`);
+	timing = { now: Date.now, wait: (milliseconds: number) => Bun.sleep(milliseconds) },
+): Promise<"queued" | "stale"> {
+	const deadline = timing.now() + releaseQueueBudget;
+	while (true) {
+		const { data } = JSON.parse(await run([
+			"api", "graphql", "-f", `query=${releaseQueueQuery}`,
+			"-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${pr.number}`,
+		]));
+		const repository = data?.repository;
+		const current = repository?.pullRequest;
+		if (!current || current.headRefOid !== pr.head || current.baseRefName !== "main") {
+			throw new Error(`Release PR #${pr.number} is no longer at the verified head ${pr.head} on main`);
+		}
+		if (current.state === "MERGED") return "queued";
+		if (current.state !== "OPEN") throw new Error(`Release PR #${pr.number} is no longer open at ${pr.head}`);
+		const base = repository.defaultBranchRef?.target?.oid;
+		const queued = repository.mergeQueue?.entries?.totalCount;
+		const commit = current.commits?.nodes?.[0]?.commit;
+		if (repository.defaultBranchRef?.name !== "main" || !base || !Number.isSafeInteger(queued) ||
+			queued < 0 || commit?.oid !== pr.head || !Number.isSafeInteger(commit.parents?.totalCount)) {
+			throw new Error(`Cannot verify queue, main, and bump commit for release PR #${pr.number} at ${pr.head}`);
+		}
+		const parent = commit.parents.totalCount === 1 ? commit.parents.nodes?.[0]?.oid : undefined;
+		const receipt = `Release PR #${pr.number}: base=${base} head=${pr.head} parent=${parent ?? "no sole parent"}`;
+		// Cancel legacy deferred submission paths. A new release enters only after the final read below.
+		if (current.autoMergeRequest && !current.mergeQueueEntry) {
+			await run(["pr", "merge", String(pr.number), "--disable-auto", "--match-head-commit", pr.head]);
+		}
+		if (parent !== base) {
+			console.log(`${receipt}; stale bump handed to reconciliation on current main.`);
+			return "stale";
+		}
+		if (current.mergeQueueEntry) {
+			console.log(`${receipt}; already queued.`);
+			return "queued";
+		}
+		const contexts = commit.statusCheckRollup?.contexts;
+		if (contexts?.pageInfo?.hasNextPage) {
+			throw new Error(`${receipt}; required checks could not be verified within the check response.`);
+		}
+		const nodes: QueueCheck[] = contexts?.nodes ?? [];
+		const waiting = releaseRequiredChecks.filter(name => {
+			const checks = nodes.filter(check => check?.name === name && check.checkSuite?.app?.databaseId === 15368);
+			return checks.length === 0 || checks.some(check =>
+				check.status !== "COMPLETED" || !passingCheckConclusions.has(check.conclusion ?? ""),
+			);
+		});
+		const remaining = deadline - timing.now();
+		if (remaining > 0 && !current.autoMergeRequest && queued === 0 && waiting.length === 0) {
+			console.log(`${receipt}; enqueueing the verified head.`);
+			await run(["pr", "merge", String(pr.number), "--match-head-commit", pr.head]);
+			return "queued";
+		}
+		const reason = [
+			queued > 0 ? `${queued} queue entries ahead` : "",
+			waiting.length ? `required checks awaiting success: ${waiting.join(", ")}` : "",
+			current.autoMergeRequest ? "legacy auto-merge request was being disabled" : "",
+		].filter(Boolean).join("; ");
+		if (remaining <= 0) throw new Error(`${receipt}; 30-minute queue wait expired: ${reason || "readiness arrived after the deadline"}`);
+		await timing.wait(Math.min(15_000, remaining));
 	}
-	if (current.autoMergeRequest || current.mergeQueueEntry) {
-		console.log(`Release PR #${pr.number} already has auto-merge enabled or is queued at ${pr.head}.`);
-		return;
-	}
-	console.log(`Enabling auto-merge for release PR #${pr.number} at ${pr.head}…`);
-	await run(["pr", "merge", String(pr.number), "--squash", "--auto", "--match-head-commit", pr.head]);
 }
 
 /** Use the bump commit's single parent. GitHub's reported PR base moves with main. */
@@ -816,8 +886,8 @@ export async function listOpenReleasePRs(
 
 /** Current default-branch commit queried from GitHub, independent of local checkout state. */
 async function readDefaultBranchOid(): Promise<string> {
-	const endpoint = "repos/{owner}/{repo}/commits/HEAD";
-	const oid = (await $`gh api ${endpoint} --jq .sha`.text()).trim();
+	const endpoint = "repos/{owner}/{repo}/branches/main";
+	const oid = (await $`gh api ${endpoint} --jq .commit.sha`.text()).trim();
 	if (!oid) throw new Error("GitHub returned an empty default-branch commit OID");
 	return oid;
 }

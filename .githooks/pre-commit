@@ -1,5 +1,5 @@
 #!/bin/sh
-# Pre-commit hook: checks staged shell files and Biome, then runs the full
+# Pre-commit hook: checks staged shell and Python files and runs Biome, then runs the full
 # TypeScript gate used by CI. It also blocks staged F5 XC context files (credentials).
 # Installed automatically via `bun install` (prepare script sets core.hooksPath).
 # To bypass in emergencies: git commit --no-verify
@@ -32,6 +32,7 @@ if [ -n "$UNSTAGED_FILES" ] || [ -n "$UNTRACKED_FILES" ]; then
 fi
 
 python3 scripts/check_shell.py --staged || exit 1
+python3 scripts/check_staged_python.py || exit 1
 
 EXPECTED_BUN=$(python3 scripts/resolve_toolchains.py --project-bun-version) || exit 1
 if ! command -v bun >/dev/null 2>&1; then
