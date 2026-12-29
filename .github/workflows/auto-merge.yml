@@ -1,12 +1,11 @@
 ---
 name: Auto-Merge
 
-# Only the completed PR workflow is a trigger. Queue runs validate a synthetic
-# SHA and must never start another enqueue request.
+# Same-repository pull requests use the read-only verifier before submission.
 on:
-  workflow_run:
-    workflows: [Super-Linter]
-    types: [completed]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       pull_request:
@@ -17,20 +16,18 @@ on:
 permissions: {}
 
 concurrency:
-  group: caller-auto-merge-${{ github.repository }}-${{ github.event.workflow_run.head_sha || inputs.pull_request }}
+  group: caller-auto-merge-${{ github.repository }}-${{ github.event.pull_request.number || inputs.pull_request }}
   cancel-in-progress: true
 
 jobs:
   preflight:
     name: Verify combined source audit
     if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
-    runs-on: xcsh-socketless
-    timeout-minutes: 10
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
     permissions:
       contents: read
       pull-requests: read
@@ -44,30 +41,45 @@ jobs:
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUESTED_PR: ${{ inputs.pull_request }}
-          RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
-          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          REQUESTED_PR: ${{ github.event.pull_request.number || inputs.pull_request }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -n "$REQUESTED_PR" ]]; then
-            [[ "$REQUESTED_PR" =~ ^[1-9][0-9]*$ ]]
-            candidate=$(gh pr view "$REQUESTED_PR" -R "$GITHUB_REPOSITORY" \
-              --json number,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid)
-            candidate=$(jq -c 'select(.state == "OPEN" and .baseRefName == "main")' <<<"$candidate")
-          else
-            [[ "$RUN_HEAD" =~ ^[a-f0-9]{40}$ ]]
-            candidate=$(gh pr list --head "$RUN_BRANCH" --base main --state open -R "$GITHUB_REPOSITORY" \
-              --json number,isDraft,isCrossRepository,headRefName,headRefOid \
-              | jq -c --arg head "$RUN_HEAD" 'map(select(.headRefOid == $head)) | if length == 1 then .[0] else empty end')
-          fi
+          [[ "$REQUESTED_PR" =~ ^[1-9][0-9]*$ ]]
+          candidate=$(gh pr view "$REQUESTED_PR" -R "$GITHUB_REPOSITORY" \
+            --json number,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid)
+          candidate=$(jq -c 'select(.state == "OPEN" and .baseRefName == "main")' <<<"$candidate")
           [[ -n "$candidate" ]] || exit 0
           jq -e '
             (.isDraft or .isCrossRepository or (.headRefName | startswith("release/v"))) | not
           ' <<<"$candidate" >/dev/null || exit 0
           pr=$(jq -er .number <<<"$candidate")
           head=$(jq -er .headRefOid <<<"$candidate")
-          gh pr checks "$pr" --repo "$GITHUB_REPOSITORY" --required
+          [[ -z "$EVENT_HEAD" || "$head" == "$EVENT_HEAD" ]] || exit 0
+          stop=$((SECONDS + 1800))
+          while (( SECONDS < stop )); do
+            checks=$(gh pr checks "$pr" -R "$GITHUB_REPOSITORY" --required --json name,bucket) || true
+            if jq -e '
+              ([.[] | select(.name == "Check linked issues" or .name == "lint / Lint Code Base" or
+                .name == "lint / Shell Unit Tests")] | length == 3) and
+              all(.[]; .bucket == "pass" or .bucket == "skipping")
+            ' <<<"$checks" >/dev/null && [[ -n "$checks" ]]; then
+              break
+            fi
+            if jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"$checks" >/dev/null; then
+              echo "Required PR checks failed for #$pr at $head." >&2
+              exit 1
+            fi
+            current=$(gh pr view "$pr" -R "$GITHUB_REPOSITORY" --json state,headRefOid \
+              --jq 'select(.state == "OPEN") | .headRefOid')
+            [[ "$current" == "$head" ]] || exit 0
+            sleep 15
+          done
+          if (( SECONDS >= stop )); then
+            echo "Required PR checks did not pass in 30 minutes for #$pr at $head." >&2
+            exit 1
+          fi
           base=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)
           [[ "$base" =~ ^[a-f0-9]{40}$ && "$head" =~ ^[a-f0-9]{40}$ && "$pr" =~ ^[1-9][0-9]*$ ]]
           printf 'pr=%s\nhead=%s\nbase=%s\n' "$pr" "$head" "$base" >> "$GITHUB_OUTPUT"
@@ -76,7 +88,7 @@ jobs:
         if: steps.candidate.outputs.pr != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -116,7 +128,7 @@ jobs:
       - name: Check out trusted enqueue script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
 
       - name: Enqueue exact head for a trusted author
