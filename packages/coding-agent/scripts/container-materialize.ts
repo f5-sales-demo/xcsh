@@ -11,14 +11,15 @@ const home = "/home/xcsh/.xcsh";
 const hash = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 async function run(argv: string[], cwd?: string) {
 	const child = Bun.spawn(argv, { cwd, stdout: "inherit", stderr: "inherit" });
-	if ((await child.exited) !== 0) throw new Error(`Build command failed: ${argv[0]}`);
+	if ((await child.exited) !== 0) throw new Error(`Build command failed: ${argv[0]}${cwd ? ` in ${cwd}` : ""}`);
 }
 const { catalog, json: snapshot } = getBuiltinMarketplaceSnapshot();
 if (catalog.plugins.length === 0) throw new Error("Pinned marketplace catalog is empty");
 if (new Set(catalog.plugins.map(plugin => plugin.name)).size !== catalog.plugins.length)
 	throw new Error("Duplicate plugin name in pinned marketplace catalog");
-await run(["git", "clone", "--no-checkout", provenance.repository, repository]);
-await run(["git", "checkout", "--detach", provenance.commit], repository);
+await run(["git", "init", "--quiet", repository]);
+await run(["git", "fetch", "--quiet", "--depth=1", provenance.repository, provenance.commit], repository);
+await run(["git", "checkout", "--quiet", "--detach", provenance.commit], repository);
 const sourceCatalog = await readFile(join(repository, provenance.sourcePath));
 if (hash(sourceCatalog) !== provenance.sha256) throw new Error("Marketplace source differs from embedded snapshot");
 const registry: Record<string, unknown[]> = {};
@@ -34,9 +35,22 @@ for (const plugin of catalog.plugins) {
 	const target = join(seed, relativeCache);
 	await cp(source, target, { recursive: true });
 	await rm(join(target, ".git"), { recursive: true, force: true });
-	// Install declared runtime dependencies, but never execute plugin setup or install hooks.
-	if (await Bun.file(join(target, "package.json")).exists()) {
-		await run(["bun", "install", "--production", "--ignore-scripts", "--omit=peer"], target);
+	// Passing --production to an unlocked manifest can still resolve its dev graph.
+	// Peer dependencies are provided by the xcsh host.
+	const manifest = Bun.file(join(target, "package.json"));
+	if (await manifest.exists()) {
+		const { dependencies = {}, optionalDependencies = {} } = await manifest.json();
+		if (Object.keys(dependencies).length > 0 || Object.keys(optionalDependencies).length > 0) {
+			if (!(await Bun.file(join(target, "bun.lock")).exists())) {
+				throw new Error(
+					`Marketplace plugin ${plugin.name} requires a committed bun.lock for production dependencies`,
+				);
+			}
+			await run(
+				[process.execPath, "install", "--frozen-lockfile", "--production", "--ignore-scripts", "--omit=peer"],
+				target,
+			);
+		}
 	}
 	const files: Record<string, string> = {};
 	const visit = async (directory: string, prefix = "") => {

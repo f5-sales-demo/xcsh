@@ -25,6 +25,17 @@ def job_block(workflow: str, job: str, next_job: str | None) -> str:
 
 
 class ContainerWorkflowContractTests(unittest.TestCase):
+    def test_marketplace_materialization_gates_both_pr_builds(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        preflight = job_block(
+            workflow, "marketplace-materialization", "container-build"
+        )
+        self.assertIn("runs-on: xcsh-socketless", preflight)
+        self.assertIn("container-materialize.ts", preflight)
+        self.assertIn("needs: trust-gate", preflight)
+        self.assertNotIn("release-toolchains", preflight)
+        self.assertIn("--project-bun-version", preflight)
+
     def test_plugin_inventory_compares_pinned_names_and_versions(self) -> None:
         jq = shutil.which("jq")
         self.assertIsNotNone(jq)
@@ -209,7 +220,10 @@ class ContainerWorkflowContractTests(unittest.TestCase):
         self.assertIn("runs-on: xcsh-container-build-arm64", arm64)
         self.assertIn("platforms: linux/arm64", arm64)
         for block in (amd64, arm64):
-            self.assertIn("needs: [release-toolchains, trust-gate]", block)
+            self.assertIn(
+                "needs: [release-toolchains, trust-gate, marketplace-materialization]",
+                block,
+            )
             self.assertIn("uses: $/.github/actions/setup-toolchains", block)
             self.assertIn(
                 "toolchain_selection=${{ env.XCSH_TOOLCHAIN_SELECTION }}", block
@@ -249,7 +263,9 @@ class ContainerWorkflowContractTests(unittest.TestCase):
             ("container-build-arm64", "podman-uat-harness"),
         ):
             pr_job = job_block(workflow, job, following)
-            self.assertIn("needs: [toolchains, trust-gate]", pr_job)
+            self.assertIn(
+                "needs: [toolchains, trust-gate, marketplace-materialization]", pr_job
+            )
             self.assertIn("scripts/tdd-docker.sh", pr_job)
         self.assertNotIn("setup-qemu-action", workflow)
         self.assertNotIn("platforms: linux/amd64,linux/arm64", workflow)
