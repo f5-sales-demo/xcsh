@@ -209,7 +209,7 @@ async function runTerminal(
 	run: (
 		output: () => string,
 		send: (text: string) => void,
-		child: { exited: Promise<number>; rawOutput: () => string; waitForInput: () => Promise<void> },
+		child: { exited: Promise<number>; rawOutput: () => string; waitForInput: (context?: string) => Promise<void> },
 	) => Promise<void>,
 ) {
 	const runtimeCwdFile = join(profile.home, "runtime-cwd");
@@ -245,15 +245,26 @@ async function runTerminal(
 				{
 					exited: child.exited,
 					rawOutput: () => output,
-					waitForInput: () =>
-						eventually(async () => {
-							const text = Bun.stripANSI(output);
-							return (
-								(await Bun.file(runtimeCwdFile).exists()) &&
-								text.includes("OpenAI · LiteLLM") &&
-								text.split("\n").some(line => line.trimStart().startsWith("╭─") && line.includes(" idle "))
-							);
-						}, "the session_start hook and idle editor"),
+					waitForInput: context =>
+						eventually(
+							async () => {
+								const text = Bun.stripANSI(output);
+								const idleComposer = text
+									.split("\n")
+									.some(
+										line =>
+											line.trimStart().startsWith("╭─") &&
+											line.includes(" idle ") &&
+											(!context || line.includes(context)),
+									);
+								return (
+									idleComposer &&
+									text.includes("OpenAI · LiteLLM") &&
+									(context !== undefined || (await Bun.file(runtimeCwdFile).exists()))
+								);
+							},
+							context ? `the idle editor bound to ${context}` : "the session_start hook and idle editor",
+						),
 				},
 			);
 		} finally {
@@ -515,6 +526,7 @@ test.skipIf(process.platform === "win32")(
 		const profile = await fixture();
 		try {
 			const origin = "https://xcsh-exit-fixture.example.test";
+			const composerContext = "xcsh-exit-fixture:default";
 			const preload = join(profile.home, "tenant-fetch.ts");
 			const seed = join(profile.home, "seed-tenant.ts");
 			await Bun.write(
@@ -560,11 +572,13 @@ console.log(JSON.stringify({ id: journal.getSessionId(), file: journal.getSessio
 			const argv = profile.argv;
 			profile.argv = (...args: string[]) => [process.execPath, "--preload", preload, ...argv(...args).slice(1)];
 			let command = "";
-			const waitForEditor = (output: () => string) =>
-				eventually(() => output().includes(" idle "), "tenant journal editor");
 			await runTerminal(profile, ["resume", saved.file], async (output, send, child) => {
-				await waitForEditor(output);
+				await child.waitForInput(composerContext);
 				send("/exit\r");
+				await eventually(
+					() => output().includes("To continue this session, run:"),
+					"the resume command after opening by file",
+				);
 				expect(await child.exited).toBe(0);
 				command = printedResume(output());
 				expect(command).toBe(`xcsh resume ${saved.id}`);
@@ -574,7 +588,7 @@ console.log(JSON.stringify({ id: journal.getSessionId(), file: journal.getSessio
 			expect(result.state).toMatchObject({ sessionId: saved.id, sessionFile: saved.file });
 			expect(result.messages).toEqual([]);
 			await runTerminal(profile, ["resume", saved.id], async (output, send, child) => {
-				await waitForEditor(output);
+				await child.waitForInput(composerContext);
 				send("/rename Settings journal\r");
 				await eventually(() => output().includes("Review session rename"), "rename review");
 				send("\x1b[B\r");
@@ -583,6 +597,10 @@ console.log(JSON.stringify({ id: journal.getSessionId(), file: journal.getSessio
 					"saved tenant title",
 				);
 				send("/exit\r");
+				await eventually(
+					() => output().includes("To continue this session, run:"),
+					"the resume command after renaming",
+				);
 				expect(await child.exited).toBe(0);
 				expect(printedResume(output())).toBe(command);
 				expect(output()).toContain("Or run xcsh resume --all and select Settings journal.");
@@ -590,8 +608,12 @@ console.log(JSON.stringify({ id: journal.getSessionId(), file: journal.getSessio
 			await runTerminal(profile, ["resume", "--all"], async (output, send, child) => {
 				await eventually(() => output().includes("Settings journal"), "named tenant in picker");
 				send("\r");
-				await waitForEditor(output);
+				await child.waitForInput(composerContext);
 				send("/exit\r");
+				await eventually(
+					() => output().includes("To continue this session, run:"),
+					"the resume command after picker selection",
+				);
 				expect(await child.exited).toBe(0);
 				expect(printedResume(output())).toBe(command);
 			});
