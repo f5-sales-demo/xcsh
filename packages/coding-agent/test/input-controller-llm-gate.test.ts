@@ -347,22 +347,24 @@ it("dispatches the previous-context shortcut locally without a provider", async 
 it("records the canonical command name once when opening a picker", async () => {
 	const { ctx, editor } = createContext({ hasProvider: true });
 	const recordSlashCommand = vi.fn();
-	const showModelSelector = vi.fn();
-	Object.assign(ctx, { historyStorage: { recordSlashCommand }, showModelSelector });
+	const handleModelCommand = vi.fn();
+	Object.assign(ctx, { historyStorage: { recordSlashCommand }, handleModelCommand });
 	new InputController(ctx).setupEditorSubmitHandler();
 	await editor.onSubmit?.("/MODEL");
-	expect(showModelSelector).toHaveBeenCalledTimes(1);
+	expect(handleModelCommand).toHaveBeenCalledWith("");
 	expect(recordSlashCommand.mock.calls).toEqual([["model"]]);
 });
 
 it("keeps a built-in name reserved when an extension or template shares it", async () => {
 	const { ctx, editor, spies } = createContext({ hasProvider: true });
 	const emitInput = vi.fn();
+	const handleModelCommand = vi.fn();
+	Object.assign(ctx, { handleModelCommand });
 	Object.assign(ctx.session, { extensionRunner: { hasHandlers: () => true, emitInput } });
 	const controller = new InputController(ctx);
 	controller.setupEditorSubmitHandler();
 	await editor.onSubmit?.("/MODEL extra");
-	expect(spies.showWarning).toHaveBeenCalledWith("Usage: /model");
+	expect(handleModelCommand).toHaveBeenCalledWith("extra");
 	expect(emitInput).not.toHaveBeenCalled();
 	expect(spies.onInputCallback).not.toHaveBeenCalled();
 });

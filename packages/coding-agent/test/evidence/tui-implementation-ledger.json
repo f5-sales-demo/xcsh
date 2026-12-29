@@ -3613,45 +3613,6 @@
     },
     {
       "surface": {
-        "id": "/logout",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "command"
-      },
-      "status": "verified",
-      "adapter": "SelectorController.handleLogoutCommand / OAuthSelectorComponent / runReviewedAction",
-      "reviewPolicy": "Credential removal uses exact provider identity, credential-store scope, a masked old→removed change and Cancel-first review; catalog refresh occurs only after deletion and cannot turn completed removal into a false failure.",
-      "states": [
-        "browse",
-        "search",
-        "review",
-        "cancelled",
-        "success",
-        "warning",
-        "empty"
-      ],
-      "tests": [
-        "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
-        "packages/coding-agent/test/oauth-selector-search.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --foundation-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --foundation-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-foundation-login-model-final-v1/matrix.json"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-foundation-login-model-final-v1"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-foundation-login-model-final-v1/visual-review.md"
-      ],
-      "fingerprint": "cab2030cff07244c81c82dbc146ec40ec63b2e21ce7d3a396c871c5e8589fb89",
-      "notes": [
-        "The actual-terminal matrix proves cancellation retains the credential and selection, confirmation removes it, database reopen observes removal, and a second invocation reports the explicit empty state. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
         "id": "/manifest",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -4322,6 +4283,126 @@
         "Fresh-session selection is materialized before success, rollback is persisted, saved role writes merge one role under the file lock, and exact no-ops do not write. The actual-terminal matrix passed 16/16 variants with reopened conversation pin, default, sibling role, Cancel/no-write and no-op byte proof. Complete-candidate convergence remains pending.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass.",
         "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/model <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/model"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/model apply",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/model"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/model list",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/model"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/model login",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/model"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/model refresh",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/model"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/model remove",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/model"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {
@@ -14254,47 +14335,6 @@
       "fingerprint": null,
       "notes": [
         "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "source:packages/coding-agent/src/modes/controllers/provider-connection-flow.ts",
-        "source": "packages/coding-agent/src/modes/controllers/provider-connection-flow.ts",
-        "kind": "integration"
-      },
-      "status": "verified",
-      "adapter": "provider login, model selection, and authenticated startup lifecycle; packages/coding-agent/src/modes/controllers/provider-connection-flow.ts is individually classified as runtime-lifecycle in the foundation domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract.",
-      "reviewPolicy": "Lifecycle orchestration does not bypass caller authority; applicable mutations retain Cancel-first review, revalidation, and truthful outcomes.",
-      "states": [
-        "browse",
-        "draft",
-        "cancelled",
-        "validated",
-        "connected",
-        "failure",
-        "reopen"
-      ],
-      "tests": [
-        "packages/coding-agent/test/provider-connection-preservation.test.ts",
-        "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
-        "packages/coding-agent/test/component-boundary-contract.test.ts"
-      ],
-      "persistence": [
-        "Lifecycle orchestration does not bypass caller authority; applicable mutations retain Cancel-first review, revalidation, and truthful outcomes.",
-        "Applicable domain matrices prove isolated cancellation/no-op, truthful outcomes, and reopen behavior."
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/source-boundary-audit-v1/audit.json · packages/coding-agent/src/modes/controllers/provider-connection-flow.ts · sha256 493d339f4be73f7e819b792d9504b1ead559fdc7f1c47590dc079fa3adf5cfd0",
-        "packages/coding-agent/test/evidence/terminal-foundation-login-model-final-v1 · complete 16-variant actual-terminal domain matrix"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-foundation-login-model-final-v1/visual-review.md · pass-actual-terminal"
-      ],
-      "fingerprint": "3adfeaa845976956a74e8feab04c995e42916efdde3d5dc91b1883bf4227daed",
-      "notes": [
-        "Individually classified from current source SHA-256 493d339f4be73f7e819b792d9504b1ead559fdc7f1c47590dc079fa3adf5cfd0.",
-        "Ownership: runtime-lifecycle; domain: foundation; direct tests: 1.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
       ]
     },
     {

@@ -5,7 +5,7 @@
 │ Search families:                                                         │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ LiteLLM                                                                  │
-│ ❯ Anthropic                                                              │
+│  Anthropic                                                              │
 │   OpenAI                                                                 │
 │                                                                          │
 │                                                                          │
@@ -19,6 +19,6 @@
 │   Reconnect provider                                                     │
 │   Refresh provider catalog                                               │
 │ Enter: select family · Tab: group                                        │
-│ ↑↓: move · Esc: back                                                     │
+│ ↑↓: move · Esc: close                                                    │
 │                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────╯

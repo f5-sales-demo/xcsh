@@ -1135,7 +1135,7 @@ export class ModelRegistry {
 
 	async #refreshAll(strategy: ModelRefreshStrategy): Promise<void> {
 		// On first refresh, probe LiteLLM proxy and upgrade config with discovery if available
-		if (!this.#hasProbed && hasLiteLLMEnv()) {
+		if (strategy !== "offline" && !this.#hasProbed && hasLiteLLMEnv()) {
 			this.#hasProbed = true;
 			const upgraded = await probeAndUpgradeLiteLLMConfig(this.#modelsConfigFile.path());
 			if (upgraded) {
@@ -3017,7 +3017,8 @@ export class ModelRegistry {
 		else if (!credentialSource && !detected) status = "unconfigured";
 		else if (discovery?.status === "checking") status = "checking";
 		else if (discovery?.status === "unauthenticated") status = "reauth-required";
-		else if (discovery?.status === "unavailable" || discovery?.status === "cached") status = "unreachable";
+		else if (discovery?.status === "unavailable" || (discovery?.status === "cached" && discovery.error))
+			status = "unreachable";
 		else if (discovery?.status === "ok") status = "connected";
 		else status = "configured-unverified";
 		return {

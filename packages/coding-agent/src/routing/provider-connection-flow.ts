@@ -11,14 +11,14 @@ export async function runProviderConnectionFlow<Credentials, Probe>(options: {
 	while (true) {
 		const credentials = await options.collectCredentials();
 		if (!credentials) return { status: "cancelled" };
-		let probe: Probe | undefined;
-		let discoveryError: string | undefined;
-		try {
-			probe = await options.probe(credentials);
-		} catch (error) {
-			discoveryError = error instanceof Error ? error.message : String(error);
-		}
 		while (true) {
+			let probe: Probe | undefined;
+			let discoveryError: string | undefined;
+			try {
+				probe = await options.probe(credentials);
+			} catch (error) {
+				discoveryError = error instanceof Error ? error.message : String(error);
+			}
 			if (options.review && !(await options.review({ credentials, probe }))) return { status: "cancelled" };
 			try {
 				await options.commit({ credentials, probe });

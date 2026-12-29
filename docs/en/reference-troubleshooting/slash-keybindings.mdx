@@ -12,7 +12,7 @@ Slash commands are interactive terminal user interface (TUI) controls, not shell
 
 Type `/` in the prompt to open the current command menu. An exact match comes first, followed by prefix matches. Within each group, commands used more often in the last 50 accepted invocations appear first, with alphabetical order breaking ties.
 
-Use Up, Down, Ctrl+P, or Ctrl+N to move through the menu. Tab completes the highlighted name and keeps the draft. Enter runs the highlighted command. Escape closes the menu and keeps the draft. To run `/exit` or `/logout` from a partial name, move the highlight with a navigation key or complete the name with Tab before pressing Enter. Run `/hotkeys` to see the active terminal key map.
+Use Up, Down, Ctrl+P, or Ctrl+N to move through the menu. Tab completes the highlighted name and keeps the draft. Enter runs the highlighted command. Escape closes the menu and keeps the draft. To run `/exit` from a partial name, move the highlight with a navigation key or complete the name with Tab before pressing Enter. Run `/hotkeys` to see the active terminal key map.
 
 ## Which subsystems have their own commands?
 
@@ -30,7 +30,7 @@ Use `/dump` to copy the transcript to the clipboard.
 - `/new` starts an empty conversation. `/fork` creates a saved copy of the current conversation.
 - `/resume` opens the session picker. Press Enter on a saved session to resume it in the current working directory. If switching would discard an in-memory conversation, xcsh asks you first.
 - `/exit` starts graceful shutdown on submission, even during a response. Use the printed `xcsh resume` command to return to the saved session. Sessions started with `--no-session` have no resume command.
-- `/logout` opens the provider picker. Press Enter on a provider to remove its saved credentials. Escape closes the picker before selection.
+- `/model` opens the provider panel. Choose **Remove connection**, select a provider, and confirm to remove its saved connection.
 
 Open the plugin dashboard with `/plugins`. Use `/plugins list` to see the installed-plugin report and `/plugins marketplace list` to see configured marketplace sources.
 

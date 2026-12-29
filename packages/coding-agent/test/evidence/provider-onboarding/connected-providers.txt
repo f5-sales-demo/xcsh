@@ -1,12 +1,15 @@
 ╭──────────────────────────────────────────────────────────────────────────╮
 │ Model providers                                                          │
-│ Choose a connected provider or add one.                                  │
+│ ChatGPT Plus/Pro: unconfigured · LiteLLM: connected · Abliteration:      │
+│ unconfigured · Gemini · Vertex AI: unconfigured                          │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ ❯ LiteLLM                                                                │
+│  Apply model family                                                     │
 │   Add Model Provider                                                     │
+│   Reconnect provider                                                     │
+│   Refresh catalog                                                        │
+│   Remove connection                                                      │
 │                                                                          │
-│ LiteLLM                                                                  │
-│ Connect a gateway for OpenAI Responses and Anthropic Messages.           │
+│ Apply model family                                                       │
 │                                                                          │
 │ Enter: select                                                            │
 │ ↑↓: move · Esc: back                                                     │

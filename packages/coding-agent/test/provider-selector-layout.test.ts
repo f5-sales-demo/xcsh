@@ -20,6 +20,7 @@ for (const theme of ["xcsh-dark", "xcsh-light"]) {
 				deviceSignIn: "Sign in to ChatGPT",
 				connectedProviders: "Model providers",
 				modelFamilies: "Model families",
+				removeConfirmation: "Remove connection",
 			};
 			for (const name of Object.keys(frames) as (keyof typeof frames)[]) {
 				const lines = frames[name];

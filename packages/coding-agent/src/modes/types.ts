@@ -252,7 +252,7 @@ export interface InteractiveModeContext {
 	handleResumeSession(sessionPath: string): Promise<void>;
 	restoreStartupContext(): Promise<void>;
 	handleSessionDeleteCommand(): Promise<void>;
-	showProviderLogout(): Promise<void>;
+	handleModelCommand(args: string): Promise<void>;
 	showHookConfirm(title: string, message: string): Promise<boolean>;
 	showDebugSelector(): void;
 	showSessionObserver(): void;

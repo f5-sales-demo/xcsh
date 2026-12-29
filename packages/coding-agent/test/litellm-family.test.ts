@@ -19,6 +19,7 @@ import {
 	previewLiteLLMFamilyModels,
 } from "../src/routing/litellm-family";
 import { reviewModelFamily } from "../src/routing/model-families";
+import { ModelProviderOperations } from "../src/routing/model-provider-operations";
 import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -96,7 +97,7 @@ async function withFamilyFixture(
 ) {
 	const tmp = TempDir.createSync("xcsh-litellm-family-");
 	const auth = await AuthStorage.create(join(tmp.path(), "auth.db"));
-	const settings = Settings.isolated();
+	const settings = await Settings.open({ agentDir: join(tmp.path(), "profile") });
 	const registry = new ModelRegistry(auth, join(tmp.path(), "models.yml"));
 	await Bun.write(
 		join(tmp.path(), "models.yml"),
@@ -143,6 +144,35 @@ async function withFamilyFixture(
 		tmp.removeSync();
 	}
 }
+
+test("persists a shell family choice and requires a new family after removing the active connection", async () => {
+	await withFamilyFixture(async ({ session, settings, registry, manager }) => {
+		const operations = new ModelProviderOperations(registry, settings);
+		const answers: Model[] = [];
+		session.agent.streamFn = captureAnswers(answers);
+		await registry.authStorage.set("litellm", { type: "api_key", key: "synthetic-test-key" });
+		const review = await operations.reviewFamily(openaiFamily, session.sessionId, false);
+		await operations.applyFamily(openaiFamily, session.sessionId, review);
+		const readSaved = async () =>
+			(await Settings.open({ agentDir: settings.getAgentDir() })).get("routing.defaultModelFamily");
+		expect(await readSaved()).toBe(openaiFamily);
+		await session.applyModelFamily(openaiFamily, review, false);
+		await session.prompt("Give me a concise overview.");
+		const history = manager.getBranch().filter(entry => entry.type === "message");
+		expect(history.length).toBeGreaterThan(0);
+		expect(answers).toHaveLength(1);
+
+		const result = await operations.remove("litellm", async () => {
+			await session.requireFamilyAfterProviderRemoval("litellm", ["litellm", "anthropic"]);
+		});
+		expect(result).toMatchObject({ removed: true, issues: [] });
+		expect(await readSaved()).toBe("none");
+		expect(session.getModelPickerStatus()).toMatchObject({ familyAction: "/model" });
+		expect(manager.getBranch().filter(entry => entry.type === "message")).toEqual(history);
+		await expect(session.prompt("Give me another overview.")).rejects.toThrow("Choose a model family");
+		expect(answers).toHaveLength(1);
+	});
+});
 
 test("requires an online agent-qualified model for all tiers and previews the newest exact available route", async () => {
 	await withFamilyFixture(async ({ registry, session, available }) => {
@@ -367,6 +397,7 @@ test.each([
 				updateEditorBorderColor: vi.fn(),
 				setHookStatus: vi.fn(),
 				showStatus: vi.fn(),
+				showWarning: vi.fn(),
 				showError,
 			} as unknown as InteractiveModeContext);
 			const render = () => Bun.stripANSI(active.render(100).join("\n"));
@@ -441,6 +472,7 @@ test("the controller shows the committed family and saved default across answer-
 			statusLine: { invalidate: vi.fn() },
 			updateEditorBorderColor: vi.fn(),
 			setHookStatus,
+			showWarning: vi.fn(),
 			showError: vi.fn(),
 		} as unknown as InteractiveModeContext);
 		const render = () => Bun.stripANSI(active.render(100).join("\n"));
