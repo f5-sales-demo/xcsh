@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inspectCsd } from "../src/services/chrome-diagnostics/csd";
 import {
 	captureHar,
 	NetworkCapture,
@@ -281,4 +282,88 @@ test("CSD inventory uses the admitted namespace and an epoch-second window in a 
 	]);
 	expect(() => api.readClientSideDefense("client-side-defense", "scripts", signal)).toThrow("observation window");
 	expect(() => api.readClientSideDefense("../another", "status", signal)).toThrow("active XC namespace");
+});
+
+test("deployment CSD correlates first-party instrumentation and windowed XC inventory without a beacon", async () => {
+	const origin = "https://staging.example.test";
+	const namespace = "deployment";
+	const script = `${origin}/__imp_apg__/js/monitor.js`;
+	const capture = new NetworkCapture(origin, "Chrome/test");
+	const event = {
+		requestId: "document",
+		loaderId: "main",
+		documentURL: origin,
+		redirectHasExtraInfo: false,
+		timestamp: 1,
+		wallTime: Date.now() / 1000,
+		type: "Document" as const,
+		initiator: { type: "other" as const },
+		request: {
+			url: origin,
+			method: "GET",
+			headers: {},
+			initialPriority: "High" as const,
+			referrerPolicy: "no-referrer" as const,
+		},
+	};
+	for (const [requestId, type, url] of [
+		["document", "Document", origin],
+		["script", "Script", script],
+	] as const) {
+		capture.request({ ...event, requestId, type, request: { ...event.request, url } });
+		capture.response({ requestId, type, response: { status: 200, headers: {}, encodedDataLength: 1 } } as never);
+		capture.finish({ requestId, timestamp: 2, encodedDataLength: 1 });
+	}
+	capture.stop("complete");
+	let bound = true;
+	let inventory = true;
+	const respond = async (...[input, init]: Parameters<typeof globalThis.fetch>) => {
+		expect(init?.method).toBe("GET");
+		const url = new URL(String(input));
+		expect(url.origin).toBe("https://xc.example.test");
+		switch (url.pathname.split("/").at(-1)) {
+			case namespace:
+				return Response.json({ metadata: { name: namespace }, system_metadata: { tenant: "fixture-tenant" } });
+			case "protected_domains":
+				return Response.json({ items: bound ? [{ name: "staging.example.test", namespace }] : [] });
+			case "scripts":
+				expect(url.searchParams.get("startTime")).toBe(String(Math.floor(Date.parse(capture.startedAt) / 1000)));
+				expect(url.searchParams.get("endTime")).toBe(String(Math.ceil(Date.parse(capture.endedAt!) / 1000)));
+				return Response.json({
+					scripts: inventory ? [{ script_name: script, protected_domain: "staging.example.test" }] : [],
+				});
+			default:
+				return Response.json({ items: [] });
+		}
+	};
+	const fetch = spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(respond, { preconnect: globalThis.fetch.preconnect }),
+	);
+	const settings = {
+		get(key: string) {
+			if (key === "xcsh.contextAuthority") return "context";
+			if (key === "bash.environment")
+				return {
+					XCSH_API_URL: "https://xc.example.test",
+					XCSH_API_TOKEN: "fixture-token",
+					XCSH_NAMESPACE: namespace,
+					XCSH_CONTEXT_NAME: "fixture",
+				};
+		},
+	};
+	const signal = AbortSignal.timeout(5000);
+	try {
+		expect((await inspectCsd(capture, settings, signal)).conclusion).toBe("inconclusive");
+		capture.verificationScope = { outsideOrigin: 0, restrictedMethod: 0 };
+		expect((await inspectCsd(capture, settings, signal)).conclusion).toBe(
+			"browser-and-windowed-xc-inventory-observed",
+		);
+		inventory = false;
+		expect((await inspectCsd(capture, settings, signal)).conclusion).toBe("inconclusive");
+		inventory = true;
+		bound = false;
+		expect((await inspectCsd(capture, settings, signal)).conclusion).toBe("inconclusive");
+	} finally {
+		fetch.mockRestore();
+	}
 });
