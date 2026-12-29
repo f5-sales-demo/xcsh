@@ -303,8 +303,8 @@ test("the typed Console tool dispatches the grounded query once and returns a re
 	expect(calls).toHaveLength(3);
 });
 
-test.each(["denied", "context change"] as const)(
-	"publishes completed compound cards before a later %s",
+test.each(["denied", "context change", "matching tool checkpoint", "unrelated tool checkpoint"] as const)(
+	"keeps inventory reads scoped through %s",
 	async ending => {
 		const auth = await AuthStorage.create(":memory:");
 		const local = Settings.isolated({
@@ -373,6 +373,62 @@ test.each(["denied", "context change"] as const)(
 			contextService: context as unknown as ContextService,
 		});
 		try {
+			if (ending === "matching tool checkpoint" || ending === "unrelated tool checkpoint") {
+				const route = routeFor("Known Labels");
+				journal.appendMessage({ role: "user", content: "List known labels", timestamp: Date.now() });
+				const run = session.showInventoryFromTool(
+					newConsoleInventoryQuery(route),
+					captureNextContextExecution(local),
+					undefined,
+					"inventory-call",
+				);
+				try {
+					await Promise.race([
+						secondRequest.promise,
+						run.then(() => {
+							throw new Error("No inventory request");
+						}),
+					]);
+					journal.appendMessage({
+						role: "assistant",
+						api: "openai-responses",
+						provider: "openai-codex",
+						model: "fixture",
+						timestamp: Date.now(),
+						stopReason: "toolUse",
+						usage: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 0,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+						content: [
+							{
+								type: "toolCall",
+								id: ending === "matching tool checkpoint" ? "inventory-call" : "another-call",
+								name: "xcsh_console",
+								arguments: { action: "inventory", query: route.id },
+							},
+						],
+					});
+					secondResponse.resolve(Response.json({ label: [{ key: "example", value: "enabled" }] }));
+					const response = await run;
+					const card = session.getInventoryCard();
+					if (ending === "matching tool checkpoint") {
+						expect(response).toBe("See the inventory card for the result.");
+						expect(card?.query).toMatchObject({ namespace, routeId: route.id });
+					} else {
+						expect(response).toBe("The XC inventory read was cancelled.");
+						expect(card).toBeUndefined();
+					}
+				} finally {
+					secondResponse.resolve(Response.json({ label: [] }));
+					await run.catch(() => {});
+				}
+				return;
+			}
 			await session.prompt("Show certificates in Shared Configuration in namespace other");
 			expect(requests).toHaveLength(0);
 			const run = session.prompt("List certificates and known labels in Shared Configuration");

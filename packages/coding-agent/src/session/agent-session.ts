@@ -5973,10 +5973,15 @@ export class AgentSession {
 		await this.#showLocalReadTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
 	}
 
-	async showInventoryFromTool(query: InventoryQuery, execution: ContextExecutionSnapshot, signal?: AbortSignal) {
+	async showInventoryFromTool(
+		query: InventoryQuery,
+		execution: ContextExecutionSnapshot,
+		signal?: AbortSignal,
+		toolCallId?: string,
+	) {
 		const current = () => !signal?.aborted && isUnchangedConsoleExecution(this.settings, execution);
 		if (!current()) return "The XC inventory context changed.";
-		const result = await this.#readInventoryTurn({ kind: "list", query }, signal);
+		const result = await this.#readInventoryTurn({ kind: "list", query }, signal, undefined, toolCallId);
 		if (!result || !current()) return "The XC inventory read was cancelled.";
 		await this.#publishLocalTurn(undefined, result.message);
 		return inventoryReadFailed(result.message)
@@ -6263,6 +6268,7 @@ export class AgentSession {
 		action: Exclude<InventoryAction, { kind: "other" | "clarify" }>,
 		externalSignal?: AbortSignal,
 		cardId?: string,
+		toolCallId?: string,
 	): Promise<
 		{ message: CustomMessage; analysis?: import("@f5-sales-demo/pi-agent-core").PreparedAnalysis } | undefined
 	> {
@@ -6341,13 +6347,36 @@ export class AgentSession {
 			return state("missing-scope", "Select an XC context with /context before reading the inventory.");
 
 		const generation = this.#promptGeneration;
-		const leaf = this.sessionManager.getLeafId();
+		const owner = this.sessionManager;
+		const sessionId = this.sessionId;
+		const leaf = owner.getLeafId();
+		const onReadBranch = () => {
+			if (this.sessionManager !== owner || this.sessionId !== sessionId) return false;
+			if (owner.getLeafId() === leaf) return true;
+			if (!toolCallId || !leaf) return false;
+			const branch = owner.getBranch();
+			const start = branch.findIndex(entry => entry.id === leaf);
+			// Some providers start the read before the assistant's tool call is
+			// persisted. That append belongs to this read on the same branch.
+			return (
+				start !== -1 &&
+				branch
+					.slice(start + 1)
+					.every(
+						entry =>
+							(entry.type === "custom" && entry.customType === "remote-history") ||
+							(entry.type === "message" &&
+								entry.message.role === "assistant" &&
+								entry.message.content.some(part => part.type === "toolCall" && part.id === toolCallId)),
+					)
+			);
+		};
 		const controller = new AbortController();
 		const checkCurrent = () => {
 			const current = context.getStatus();
 			if (
 				!this.#isPromptCurrent(generation) ||
-				this.sessionManager.getLeafId() !== leaf ||
+				!onReadBranch() ||
 				current.contextRevision !== status.contextRevision ||
 				inventoryScope(current) !== scope
 			)
@@ -6587,12 +6616,7 @@ export class AgentSession {
 		} finally {
 			context.offContextChange(changed);
 			if (this.#inventoryRequest === controller) this.#inventoryRequest = undefined;
-			if (
-				receipts.length &&
-				!signal.aborted &&
-				this.#isPromptCurrent(generation) &&
-				this.sessionManager.getLeafId() === leaf
-			) {
+			if (receipts.length && !signal.aborted && this.#isPromptCurrent(generation) && onReadBranch()) {
 				this.sessionManager.appendCustomEntry("xcsh_inventory_reads", { receipts });
 			}
 		}

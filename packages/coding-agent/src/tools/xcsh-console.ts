@@ -40,12 +40,12 @@ export class XcshConsoleTool implements AgentTool<typeof schema, ConsoleLookup> 
 	readonly parameters = schema;
 	constructor(private readonly session: ToolSession) {}
 
-	async execute(_id: string, params: Static<typeof schema>, signal?: AbortSignal) {
+	async execute(id: string, params: Static<typeof schema>, signal?: AbortSignal) {
 		const execution = captureXcshToolExecution(this.session.settings);
 		const { action } = params;
 		let lookup: ConsoleLookup;
 		if (action === "inventory") {
-			const message = await this.#inventory(params, execution, signal);
+			const message = await this.#inventory(id, params, execution, signal);
 			lookup = { message, links: [], matches: [] };
 		} else {
 			lookup = lookupConsole(consoleContext(execution), {
@@ -58,6 +58,7 @@ export class XcshConsoleTool implements AgentTool<typeof schema, ConsoleLookup> 
 	}
 
 	async #inventory(
+		id: string,
 		params: Static<typeof schema>,
 		execution: ReturnType<typeof captureXcshToolExecution>,
 		signal?: AbortSignal,
@@ -103,6 +104,6 @@ export class XcshConsoleTool implements AgentTool<typeof schema, ConsoleLookup> 
 			(namespace && namespace !== (exact.namespace || (route.scope.kind === "fixed" ? route.scope.namespace : "")))
 		)
 			return "Give the exact inventory destination and any scope or filter in your request.";
-		return this.session.showInventory(exact, execution, signal);
+		return this.session.showInventory(exact, execution, signal, id);
 	}
 }

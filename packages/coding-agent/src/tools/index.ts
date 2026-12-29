@@ -190,6 +190,7 @@ export interface ToolSession {
 		query: import("../services/http-load-balancer-inventory").InventoryQuery,
 		execution: import("../services/context-execution").ContextExecutionSnapshot,
 		signal?: AbortSignal,
+		toolCallId?: string,
 	) => Promise<string>;
 	/** Original human input and its admission clock for the running turn. */
 	getActiveHumanInput?: () => ActiveHumanInput | undefined;
