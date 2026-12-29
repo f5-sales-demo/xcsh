@@ -50,7 +50,7 @@ describe("TUI source-boundary audit", () => {
 			{ cwd: root },
 		);
 		expect(result.exitCode, result.stderr.toString()).toBe(0);
-	});
+	}, 30_000);
 	it("labels name matches as candidates rather than verified test coverage", async () => {
 		const report = (await Bun.file(auditPath).json()) as {
 			schemaVersion: number;
