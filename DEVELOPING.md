@@ -356,9 +356,10 @@ reported base into the PR branch and run
 the refreshed audit and repeat the check on the new head. If either live SHA
 changes before submission, repeat with the new pair and verify any new head.
 
-Trusted same-repository PRs also run this preflight after Super-Linter succeeds.
-If main advances before submission, repeat the Ubuntu procedure or dispatch
-**Auto-Merge** on main with the PR number. Generated release branches are
+When the general Auto-Merge workflow is enabled, trusted same-repository PRs
+also run preflight after Super-Linter succeeds. Use the Ubuntu procedure for
+manual submission. API-spec and Console catalog workflows submit their generated
+PRs directly through preflight. Generated release branches are
 submitted by the release producer once their required checks pass and the queue
 is empty. See the [queue runbook](https://github.com/f5-sales-demo/docs-control/blob/main/docs/xcsh-merge-queue.md)
 for recovery.
