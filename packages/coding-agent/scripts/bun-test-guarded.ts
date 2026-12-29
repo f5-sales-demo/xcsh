@@ -17,9 +17,11 @@
  * stderr (where bun writes results) is streamed through unchanged so CI logs are
  * identical; we only tee it to scan for the summary line.
  */
-const args = process.argv.slice(2);
+const isolateResume = process.argv.includes("--isolate-session-resume");
+const args = process.argv.slice(2).filter(argument => argument !== "--isolate-session-resume");
+const SESSION_RESUME_TEST = "test/cli/session-resume.test.ts";
 export const SERIAL_TEST_FILES = [
-	"test/cli/session-resume.test.ts",
+	SESSION_RESUME_TEST,
 	"test/remote-control/command.test.ts",
 	"test/update-cli.test.ts",
 	"test/remote-control/supervisor-process.test.ts",
@@ -29,7 +31,12 @@ export const SERIAL_TEST_FILES = [
 const parallelWorkers = Number(
 	args.find(argument => argument.startsWith("--parallel="))?.slice("--parallel=".length) ?? "0",
 );
-const shouldFenceExternalProcessTests = Number.isInteger(parallelWorkers) && parallelWorkers > 1;
+const serialTests =
+	Number.isInteger(parallelWorkers) && parallelWorkers > 1
+		? SERIAL_TEST_FILES
+		: isolateResume
+			? [SESSION_RESUME_TEST]
+			: [];
 
 async function runGuarded(testArgs: string[]): Promise<number> {
 	// Use the running bun (process.execPath), not a PATH lookup of "bun", so the
@@ -66,14 +73,14 @@ async function runGuarded(testArgs: string[]): Promise<number> {
 	return 0;
 }
 
-if (!shouldFenceExternalProcessTests) process.exit(await runGuarded(args));
+if (!serialTests.length) process.exit(await runGuarded(args));
 
-const parallelArgs = [...args, ...SERIAL_TEST_FILES.map(file => `--path-ignore-patterns=${file}`)];
+const mainArgs = [...args, ...serialTests.map(file => `--path-ignore-patterns=${file}`)];
 const serialArgs = args.filter(argument => argument !== "--parallel" && !argument.startsWith("--parallel="));
 
-let code = await runGuarded(parallelArgs);
+let code = await runGuarded(mainArgs);
 if (code !== 0) process.exit(code);
-for (const file of SERIAL_TEST_FILES) {
+for (const file of serialTests) {
 	code = await runGuarded([...serialArgs, file]);
 	if (code !== 0) process.exit(code);
 }

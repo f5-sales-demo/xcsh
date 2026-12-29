@@ -57,7 +57,16 @@ export function parseShard(args: readonly string[]): TestShard | undefined {
 
 export function shardTestCommands(packages: readonly string[], fileWorkers: FileWorkers): string[][] {
 	const flags = bunTestFlags(fileWorkers);
-	return packages.map(packageName => ["bun", "run", "--filter", packageName, "test", "--", ...flags]);
+	return packages.map(packageName => [
+		"bun",
+		"run",
+		"--filter",
+		packageName,
+		"test",
+		"--",
+		...flags,
+		...(packageName === "@f5-sales-demo/xcsh" ? ["--isolate-session-resume"] : []),
+	]);
 }
 
 export async function loadShardPackages(shard: TestShard, sourceRoot: string): Promise<string[]> {
