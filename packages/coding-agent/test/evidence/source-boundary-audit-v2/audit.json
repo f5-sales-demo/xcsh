@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "266e8e765a227cfcfc0405485b84ae49303df4a9",
+  "revision": "eb39fc04045ad440959aa62e8c82900e29bf64c5",
   "fingerprint": "d97f395d48947d7fea723ce36ba36df7efb72622744e48c1002447d82bfb55db",
   "counts": {
     "total": 301,
@@ -12745,6 +12745,7 @@
         "packages/coding-agent/test/chat-handler-ttft.test.ts",
         "packages/coding-agent/test/chat-handler-web-search.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
