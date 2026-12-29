@@ -10,12 +10,23 @@ import {
 	chromeConsoleRequirements,
 	launchConsoleBrowser,
 } from "../chrome-console/browser";
-import { type captureXcshToolExecution, consoleContextChangeSignal } from "../context-execution";
+import {
+	captureXcshToolExecution,
+	consoleContextChangeSignal,
+	isUnchangedConsoleExecution,
+} from "../context-execution";
 import { compareCaptures } from "./compare";
 import { inspectCsd } from "./csd";
 import { captureHar, harRedactions, NetworkCapture, type NetworkFilter, parseImportedHar } from "./evidence";
 import { type FixtureScenario, fixtureScenarios, startFixture } from "./fixture";
-import { frameStatus, type InspectionArea, inspectPage, type Observation, observe } from "./observer";
+import {
+	frameStatus,
+	type InspectionArea,
+	inspectDeploymentDocument,
+	inspectPage,
+	type Observation,
+	observe,
+} from "./observer";
 
 type Settings = Parameters<typeof captureXcshToolExecution>[0];
 
@@ -58,7 +69,7 @@ type ScopedBrowser = {
 	expires: ReturnType<typeof setTimeout>;
 };
 
-function selectedOrigin(input: string): string {
+export function selectedOrigin(input: string): string {
 	if (
 		typeof input !== "string" ||
 		input.length > 512 ||
@@ -298,7 +309,13 @@ export class ChromeDiagnosticsSession {
 		}
 	}
 
-	async #open(origin: string, signal: AbortSignal, display?: ConsoleDisplay, fixture = false): Promise<ScopedBrowser> {
+	async #open(
+		origin: string,
+		signal: AbortSignal,
+		display?: ConsoleDisplay,
+		fixture = false,
+		verification = false,
+	): Promise<ScopedBrowser> {
 		if (this.#active) throw new Error("Close the current diagnostics session before opening another.");
 		await this.#closing;
 		signal.throwIfAborted();
@@ -314,7 +331,10 @@ export class ChromeDiagnosticsSession {
 			browser = await launchConsoleBrowser({
 				signal: AbortSignal.any([signal, owner.signal]),
 				display,
-				diagnostics: { fixtureOrigin: fixture ? origin : undefined },
+				diagnostics: {
+					fixtureOrigin: fixture ? origin : undefined,
+					verificationOrigin: verification ? origin : undefined,
+				},
 				onClosed: revoke,
 			});
 			const observation = await observe(
@@ -322,6 +342,7 @@ export class ChromeDiagnosticsSession {
 				origin,
 				() => (this.#active?.id === id ? this.#active.capture : undefined),
 				revoke,
+				verification,
 			);
 			signal.throwIfAborted();
 			owner.signal.throwIfAborted();
@@ -519,6 +540,58 @@ export class ChromeDiagnosticsSession {
 		}
 	}
 
+	/** A standalone deployment check owns its browser and never attaches to an existing profile. */
+	async captureDeploymentPage(options: {
+		origin: string;
+		path: string;
+		settleMs: number;
+		areas: ReadonlySet<"dom" | "accessibility" | "storage">;
+		csd: boolean;
+		exportHar: boolean;
+		signal: AbortSignal;
+	}) {
+		const origin = selectedOrigin(options.origin);
+		const destination = scopedUrl(origin, options.path);
+		const signal = options.signal;
+		const binding = options.csd && this.settings ? captureXcshToolExecution(this.settings) : undefined;
+		const active = await this.#open(origin, signal, undefined, false, true);
+		const capture = this.#begin(active);
+		capture.verificationScope = { outsideOrigin: 0, restrictedMethod: 0 };
+		const deadline = AbortSignal.any([signal, active.owner.signal]);
+		const stop = () => {
+			void this.#closeBrowser().catch(() => {});
+		};
+		signal.addEventListener("abort", stop, { once: true });
+		let document: Awaited<ReturnType<typeof inspectDeploymentDocument>>;
+		try {
+			await this.#navigate(active, destination, deadline);
+			await delay(options.settleMs, undefined, { signal: deadline });
+			document = await inspectDeploymentDocument(active.observation, origin, options.areas);
+			deadline.throwIfAborted();
+			capture.stop("complete");
+		} catch {
+			capture.omissions.add(
+				signal.aborted ? "Deployment observation cancelled or timed out" : "Deployment observation interrupted",
+			);
+			capture.stop("interrupted");
+		} finally {
+			signal.removeEventListener("abort", stop);
+			await this.reset();
+		}
+		const csd =
+			binding && this.settings && !signal.aborted && isUnchangedConsoleExecution(this.settings, binding)
+				? await inspectCsd(capture, this.settings, signal).catch(() => undefined)
+				: undefined;
+		const artifact =
+			options.exportHar && !signal.aborted
+				? await saveArtifact("capture.har", "application/json", JSON.stringify(captureHar(capture)), signal).catch(
+						() => undefined,
+					)
+				: undefined;
+		if (options.exportHar && !artifact) capture.omissions.add("HAR export unavailable");
+		return { capture, document, csd, artifact };
+	}
+
 	async #runFixture(scenario: FixtureScenario, signal: AbortSignal): Promise<ChromeDiagnosticsResult> {
 		if (this.#active) throw new Error("Close the active Chrome session before starting a fixture.");
 		const fixture = startFixture(scenario);
@@ -551,9 +624,19 @@ export class ChromeDiagnosticsSession {
 					value => value.result.value === true,
 					() => false,
 				);
+			const domMarker =
+				scenario === "request-header"
+					? await cdp
+							.send("Runtime.evaluate", {
+								expression: 'document.querySelector("#deployment-marker")?.textContent === "Fixture candidate"',
+								returnByValue: true,
+								timeout: 1000,
+							})
+							.then(value => value.result.value === true)
+					: undefined;
 			capture.stop("complete");
 			await this.#closeBrowser();
-			return { capture, rendered };
+			return { capture, rendered, domMarker };
 		};
 		try {
 			const baseline = await run(false);
@@ -565,6 +648,10 @@ export class ChromeDiagnosticsSession {
 					expected: fixtureScenarios[scenario],
 					checkoutRendered: { baseline: baseline.rendered, candidate: candidate.rendered },
 					markerObserved: scenario === "request-header" ? fixture.markerObserved() : undefined,
+					domMarkerObserved:
+						scenario === "request-header"
+							? { baseline: baseline.domMarker, candidate: candidate.domMarker }
+							: undefined,
 					...compareCaptures(baseline.capture, candidate.capture),
 				},
 			};
