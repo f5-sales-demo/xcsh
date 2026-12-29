@@ -6,7 +6,8 @@ import type { SessionEntry } from "./session-manager";
 
 export const IAM_TOOL = "xcsh_iam";
 export const IAM_MODEL_ACK =
-	"The IAM operation finished. Its result is visible locally. Continue any other requested work.";
+	"The IAM operation finished. Its result is visible locally. Do not repeat this IAM request. Continue any other requested work.";
+export const IAM_REPORT_ALREADY_SHOWN = "The matching IAM report is already visible in this turn.";
 
 export function iamBinding(execution: ContextExecutionSnapshot): string | undefined {
 	const url = execution.environment[XCSH_API_URL];
@@ -41,7 +42,9 @@ export function findIamReport(branch: readonly SessionEntry[], binding: string):
 		if (entry?.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== IAM_TOOL)
 			continue;
 		const report = entry.message.details;
-		return isIamToolReport(report) && report.binding === binding ? report : undefined;
+		if (isIamToolReport(report)) return report.binding === binding ? report : undefined;
+		const content = entry.message.content[0];
+		if (content?.type !== "text" || content.text !== IAM_REPORT_ALREADY_SHOWN) return;
 	}
 }
 

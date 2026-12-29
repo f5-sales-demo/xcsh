@@ -7,8 +7,14 @@ import { XCSH_CONTEXT_NAME } from "../services/xcsh-env";
 import { type IamQuery, type IamToolReport, readIamReport, reuseIamList, validateIamQuery } from "../services/xcsh-iam";
 import { iamCollectionNames, iamCollections } from "../services/xcsh-iam-paths";
 import { xcshRequestScope } from "../services/xcsh-request-scope";
-import { findIamReport, IAM_TOOL, iamBinding, isIamFollowUp } from "../session/xcsh-iam-intent";
-import type { ToolSession } from "./index";
+import {
+	findIamReport,
+	IAM_REPORT_ALREADY_SHOWN,
+	IAM_TOOL,
+	iamBinding,
+	isIamFollowUp,
+} from "../session/xcsh-iam-intent";
+import type { ActiveHumanInput, ToolSession } from "./index";
 import { XcshApiTool } from "./xcsh-api";
 
 const inputText = Type.String({ minLength: 1, maxLength: 253 });
@@ -53,6 +59,7 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 	readonly lenientArgValidation = true;
 	readonly concurrency = "exclusive";
 	readonly #api: XcshApiTool;
+	readonly #shownReports = new WeakMap<ActiveHumanInput, Set<string>>();
 
 	constructor(private readonly session: ToolSession) {
 		this.#api = new XcshApiTool(session);
@@ -64,16 +71,29 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 		if (!Value.Check(schema, params)) return failure("Provide a read-only IAM action and supported arguments.");
 		const issue = validateIamQuery(params);
 		if (issue) return failure(issue);
+		const turn = this.session.getActiveHumanInput?.();
+		const shown = turn && (this.#shownReports.get(turn) ?? new Set<string>());
+		let reportKey: string | undefined;
 		try {
 			const report = await this.#api.withIamRead(
 				params.contextName,
-				async (get, snapshot): Promise<IamToolReport> => {
+				async (get, snapshot): Promise<IamToolReport | undefined> => {
 					const scope = {
 						tenant: xcshRequestScope(snapshot, []).tenant ?? null,
 						contextName:
 							snapshot.authority === "context" ? (snapshot.environment[XCSH_CONTEXT_NAME] ?? null) : null,
 					};
 					const binding = iamBinding(snapshot);
+					if (binding && shown) {
+						reportKey = JSON.stringify([
+							binding,
+							params.action,
+							params.collection,
+							params.name,
+							Object.entries(params.filters ?? {}).sort(),
+						]);
+						if (shown.has(reportKey)) return;
+					}
 					if (binding && isIamFollowUp(this.session.getActiveHumanQuestion?.() ?? "")) {
 						const previous = findIamReport(this.session.getSessionManager?.().getBranch() ?? [], binding);
 						const reused = previous && reuseIamList(previous, params);
@@ -99,6 +119,11 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 				},
 				signal,
 			);
+			if (!report) return { content: [{ type: "text", text: IAM_REPORT_ALREADY_SHOWN }], details: undefined };
+			if (turn && shown && reportKey && report.completeness === "complete") {
+				shown.add(reportKey);
+				this.#shownReports.set(turn, shown);
+			}
 			return {
 				content: [{ type: "text", text: JSON.stringify(report) }],
 				details: report,
