@@ -41,7 +41,10 @@ Run `xcsh models list` for provider and family IDs. Use `xcsh models apply <fami
 
 ## Where does LiteLLM fit?
 
-The connection flow saves the gateway URL and API key for the current profile. Removing the connection preserves manually configured or ambiguous routes in `models.yml`. You can also supply `LITELLM_BASE_URL` and `LITELLM_API_KEY` in the runtime environment. In a split-route configuration, discovery uses the gateway's OpenAI model catalog, and generation uses `/openai/v1/responses` for GPT models and `/anthropic/v1/messages` for Claude models.
+The connection flow saves the gateway URL and API key for the current profile.
+Removing the connection preserves manually configured or ambiguous routes in `models.yml`.
+You can also supply `LITELLM_BASE_URL` and `LITELLM_API_KEY` in the runtime environment.
+In a split-route configuration, discovery uses the gateway's OpenAI model catalog, and generation uses `/openai/v1/responses` for GPT models and `/anthropic/v1/messages` for Claude models.
 
 The provider's `modelAllowlist` in `models.yml` can narrow its catalog. Use the `modelProviderAllowlist` setting to limit which supported providers appear in `/model`.
 

@@ -52,7 +52,11 @@ Use `--browser-auth` for ChatGPT browser sign-in. The `login` action saves the c
 | Apply a family | `xcsh models apply <family>` | `/model apply <family>` |
 | Remove a saved connection | `xcsh models remove <provider> --confirm` | `/model remove <provider>` |
 
-Use provider IDs `openai`, `litellm`, `abliteration`, and `google-vertex`. LiteLLM accepts `--base-url <url>`, and Vertex accepts `--project <project>`. For LiteLLM or Abliteration, pass an environment variable name with `--api-key-env <name>`, or pipe a key to `--api-key-stdin` in the shell. An interactive terminal can prompt for missing values and hides API key input. Run `xcsh models login --help` for provider options.
+Use provider IDs `openai`, `litellm`, `abliteration`, and `google-vertex`.
+LiteLLM accepts `--base-url <url>`, and Vertex accepts `--project <project>`.
+For LiteLLM or Abliteration, pass an environment variable name with `--api-key-env <name>`, or pipe a key to `--api-key-stdin` in the shell.
+An interactive terminal can prompt for missing values and hides API key input.
+Run `xcsh models login --help` for provider options.
 
 ### Connect Gemini on Vertex AI
 
