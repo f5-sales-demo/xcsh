@@ -8189,6 +8189,20 @@ export class AgentSession {
 									return clarificationText;
 								}
 							: undefined;
+			const explain = consoleCall?.explanation;
+			const consoleReceipt: AgentPromptOptions["preparedToolAnswer"] = consoleCall
+				? result => {
+						if (result.toolCallId !== calls[0]?.id) return;
+						if (explain) {
+							return {
+								instructions: "Answer only the explanation in the user's request.",
+								localTranscriptFor: result.toolName,
+								projectContext: () => [{ role: "user", content: explain, timestamp: message.timestamp }],
+							};
+						}
+						return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+					}
+				: undefined;
 			const preparedCallsOnChat =
 				!!consoleCall ||
 				!!schemaDocumentation ||
@@ -8207,7 +8221,7 @@ export class AgentSession {
 							preparedResponse,
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
-							continueAfterPreparedCalls: !!consoleCall,
+							preparedToolAnswer: consoleReceipt,
 							signal: options?.signal,
 							toolChoice: options?.toolChoice,
 							serverTools: options?.serverTools,

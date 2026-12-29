@@ -316,6 +316,8 @@ test.each([
 	"Use xcsh_console inventory to list route-99d9accf98afe2366855",
 	"Explain in one sentence what a Shared Configuration certificate is, then list certificates in Shared Configuration.",
 ])("prepares one Console call and a tool-free response for %s", async question => {
+	const explain = question.startsWith("Explain");
+	let modelCalls = 0;
 	const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 	const auth = await AuthStorage.create(":memory:");
 	auth.setRuntimeApiKey(model.provider, "test-key");
@@ -349,10 +351,11 @@ test.each([
 		getPreparedToolCall: () => session?.toolChoiceQueue.peekPreparedToolCall(),
 		getPreparedTool: name => session?.getPreparedTool(name),
 		convertToLlm,
-		streamFn: (_model, context, options) => {
-			expect(options?.toolChoice).toBe("none");
-			const reads = context.messages.filter(message => message.role === "toolResult");
-			expect(reads.map(read => read.toolName)).toEqual([consoleTool.name]);
+		streamFn: (_model, context) => {
+			modelCalls++;
+			expect(context.tools).toBeUndefined();
+			expect(context.messages.map(message => message.role)).toEqual(["user"]);
+			expect(context.messages[0]?.content).toBe(question.split(", then ")[0]);
 			const response: AssistantMessage = {
 				role: "assistant",
 				content: [{ type: "text", text: "A Shared Configuration certificate is a reusable TLS certificate." }],
@@ -388,7 +391,10 @@ test.each([
 		const result = session.messages.findLast(message => message.role === "toolResult");
 		expect(result?.toolName).toBe(consoleTool.name);
 		expect(JSON.stringify(result?.content)).toContain("inventory card");
-		expect(JSON.stringify(session.messages.at(-1))).toContain("reusable TLS certificate");
+		expect(modelCalls).toBe(explain ? 1 : 0);
+		expect(JSON.stringify(session.messages.at(-1))).toContain(
+			explain ? "reusable TLS certificate" : "inventory card",
+		);
 	} finally {
 		await session.dispose();
 		auth.close();

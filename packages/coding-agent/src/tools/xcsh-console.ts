@@ -40,16 +40,13 @@ function consoleInventoryToolRead(question: string) {
 	const input = question.trim();
 	const text = input.replace(prefix, "");
 	const clauses = text.split(/[,;]\s*then\s+/i);
-	const explanation = /^(?:explain|define)\s+[^"'\x60“”‘’\r\n]+$/i;
+	const definition = /^(?:explain|define)\s+[^"'\x60“”‘’\r\n]+$/i;
 	// Only split an unquoted explanation and one independently parsed read.
-	let read: string | undefined;
-	if (clauses.length === 2) {
-		if (explanation.test(clauses[0]!)) read = clauses[1];
-		else if (explanation.test(clauses[1]!)) read = clauses[0];
-	}
-	const intent = consoleInventoryIntent(read ?? text);
-	const prepare = read !== undefined || prefix.test(input);
-	if (intent?.kind === "query" || intent?.kind === "origin-pool") return { query: intent.query, prepare };
+	const split = clauses.length === 2 ? clauses.findIndex(clause => definition.test(clause)) : -1;
+	const explanation = clauses[split];
+	const intent = consoleInventoryIntent((explanation && clauses[1 - split]) || text);
+	const prepare = explanation !== undefined || prefix.test(input);
+	if (intent?.kind === "query" || intent?.kind === "origin-pool") return { query: intent.query, prepare, explanation };
 	if (intent?.kind !== "list" && intent?.kind !== "detail") return;
 	const route = consoleInventoryRoute(intent.routeId);
 	if (!route) return;
@@ -60,13 +57,18 @@ function consoleInventoryToolRead(question: string) {
 			filters: intent.object ? { exactName: intent.object } : {},
 		},
 		prepare,
+		explanation,
 	};
 }
 
 export function prepareConsoleInventoryRead(question: string) {
 	const read = consoleInventoryToolRead(question);
 	if (read?.prepare && read.query.routeId)
-		return { name: "xcsh_console", arguments: { action: "inventory", query: read.query.routeId } };
+		return {
+			name: "xcsh_console",
+			arguments: { action: "inventory", query: read.query.routeId },
+			explanation: read.explanation,
+		};
 }
 
 export class XcshConsoleTool implements AgentTool<typeof schema, ConsoleLookup> {
