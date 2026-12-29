@@ -802,13 +802,12 @@ export class InteractiveMode implements InteractiveModeContext {
 	#renderComposerModelSetup(width: number): string[] {
 		const action = this.#modelSetupAction();
 		if (action === "discovering") return renderModelSetup(width, { state: "discovering" });
-		if (!action && !this.#modelSetupInProgress) return [];
-		const hint = this.#modelSetupInProgress
-			? "Checking model setup…"
-			: this.editor.getText().trim() && !this.#canComposeSupportList()
-				? "Model setup required · Enter to reopen setup · Ctrl+D to quit"
-				: "Enter to reopen setup · /map and /cloud-status are available";
-		return wrapTextWithAnsi(theme.fg("muted", hint), width);
+		if (this.#modelSetupInProgress) return wrapTextWithAnsi(theme.fg("muted", "Checking model setup…"), width);
+		if (!action || !this.editor.getText().trim() || this.#canComposeSupportList()) return [];
+		return wrapTextWithAnsi(
+			theme.fg("muted", "Model setup required · Enter to reopen setup · Ctrl+D to quit"),
+			width,
+		);
 	}
 
 	#composerOwnsInput(): boolean {
