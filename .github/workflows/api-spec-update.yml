@@ -488,6 +488,9 @@ jobs:
             echo "::error::Could not resolve the generated-artifact PR number"
             exit 1
           }
+          if [[ "$PR_STATE" != "MERGED" ]]; then
+            bash scripts/enqueue-generated-pr.sh "$PR_NUMBER" "$BRANCH"
+          fi
           echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
 
       - name: Wait for generated artifacts to merge
@@ -811,6 +814,9 @@ jobs:
             echo "::error::Could not resolve the acknowledgment PR number"
             exit 1
           }
+          if [[ "$PR_STATE" != "MERGED" ]]; then
+            bash scripts/enqueue-generated-pr.sh "$PR_NUMBER" "$ACK_BRANCH"
+          fi
           echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
 
       - name: Verify acknowledgment reached main

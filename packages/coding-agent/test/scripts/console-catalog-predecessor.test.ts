@@ -136,9 +136,7 @@ describe("console catalog workflow contract", () => {
 		};
 		const steps = workflow.jobs["update-console-catalog"].steps;
 		const cleanup = steps.findIndex(step => step.name === "Close superseded console-catalog PR");
-		const create = steps.findIndex(
-			step => step.name === "Create issue and auto-merging PR with the refreshed catalog",
-		);
+		const create = steps.findIndex(step => step.name === "Create issue and PR with the refreshed catalog");
 
 		expect(cleanup).toBeGreaterThan(-1);
 		expect(create).toBeGreaterThan(cleanup);
