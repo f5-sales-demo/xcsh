@@ -17,20 +17,35 @@ import {
 	supportHasErrors,
 	supportUtcTimestamp,
 } from "./xcsh-support";
+import {
+	compareSupportConfiguration,
+	dnsConfigurationFacts,
+	dnsHealthSymptom,
+	latestDnsHealth,
+	reportedSupportExpectation,
+} from "./xcsh-support-verification";
 
-export const supportCollections: Record<GuidanceKind, string> = {
+type SupportTarget = Omit<GuidanceTarget, "kind"> & { kind: GuidanceKind | "dns-load-balancer" };
+
+const supportCollections: Record<SupportTarget["kind"], string> = {
 	listener: "http_loadbalancers",
 	pool: "origin_pools",
 	"health-check": "healthchecks",
 	"waf-policy": "app_firewalls",
+	"dns-load-balancer": "dns_load_balancers",
 };
-const auditKinds: Record<GuidanceKind, string> = {
+const auditKinds: Record<SupportTarget["kind"], string> = {
 	listener: "http_loadbalancer",
 	pool: "origin_pool",
 	"health-check": "healthcheck",
 	"waf-policy": "app_firewall",
+	"dns-load-balancer": "dns_load_balancer",
 };
-const kinds = guidanceKinds.map(kind => Type.Literal(kind));
+function supportConfigurationPath(namespace: string, kind: SupportTarget["kind"], name?: string) {
+	const prefix = kind === "dns-load-balancer" ? "/api/config/dns/namespaces/" : "/api/config/namespaces/";
+	return prefix + namespace + "/" + supportCollections[kind] + (name ? "/" + name : "");
+}
+const kinds = [...guidanceKinds, "dns-load-balancer" as const].map(kind => Type.Literal(kind));
 const mention = Type.Object(
 	{
 		kind: Type.Union([...kinds, Type.Literal("unsupported")]),
@@ -45,6 +60,17 @@ const mention = Type.Object(
 const planSchema = Type.Object(
 	{
 		clues: Type.Array(mention, { maxItems: 8 }),
+		expectation: Type.Optional(
+			Type.Object(
+				{
+					resource: Type.String({ minLength: 1, maxLength: 253 }),
+					field: Type.String({ minLength: 1, maxLength: 160 }),
+					value: Type.String({ minLength: 1, maxLength: 160 }),
+					quote: Type.String({ minLength: 1, maxLength: 350 }),
+				},
+				{ additionalProperties: false },
+			),
+		),
 		interval: Type.Optional(
 			Type.Object(
 				{
@@ -77,7 +103,7 @@ type SupportReport = Static<typeof reportSchema>;
 
 export interface SupportEvidence {
 	id: string;
-	source: "case" | "comment" | "configuration" | "audit";
+	source: "case" | "comment" | "configuration" | "audit" | "health";
 	label: string;
 	time?: string;
 	text: string;
@@ -86,7 +112,8 @@ export interface SupportEvidence {
 export interface SupportAnalysis {
 	status: "loading" | "choice" | "complete" | "unavailable";
 	stage: string;
-	choices?: GuidanceTarget[];
+	choices?: SupportTarget[];
+	verification?: { configuration: string[]; recovery: string[] };
 	report?: SupportReport;
 	evidence: SupportEvidence[];
 	gaps: string[];
@@ -131,7 +158,7 @@ export function supportModel(
 
 const day = 86_400_000;
 const utc = (time: number) => new Date(Math.floor(time / 1000) * 1000).toISOString().replace(".000Z", "Z");
-export function supportTargetLabel(target: GuidanceTarget, kind: string = target.kind): string {
+export function supportTargetLabel(target: SupportTarget, kind: string = target.kind): string {
 	return `${kind} ${target.namespace ? `${target.namespace}/` : ""}${target.name}`;
 }
 const instruction =
@@ -151,10 +178,11 @@ function containsName(quote: string, name: string): boolean {
 	return new RegExp(`(?<![a-z0-9.-])${escaped}(?![a-z0-9.-])`).test(quote);
 }
 
-const resourceFields = new Map<string, GuidanceKind>([
+const resourceFields = new Map<string, SupportTarget["kind"]>([
 	["lb", "listener"],
 	["load balancer", "listener"],
 	["http load balancer", "listener"],
+	["dns load balancer", "dns-load-balancer"],
 	["origin pool", "pool"],
 	["health check", "health-check"],
 	["app firewall", "waf-policy"],
@@ -163,7 +191,7 @@ const resourceFields = new Map<string, GuidanceKind>([
 ]);
 
 // Pair fields only within the same case entry, with the namespace immediately before the resource.
-function reportedFieldTargets(evidence: readonly SupportEvidence[]): GuidanceTarget[] {
+function reportedFieldTargets(evidence: readonly SupportEvidence[]): SupportTarget[] {
 	return evidence.flatMap(entry => {
 		const lines = entry.text.split("\n");
 		return lines.flatMap((line, index) => {
@@ -176,6 +204,25 @@ function reportedFieldTargets(evidence: readonly SupportEvidence[]): GuidanceTar
 			return kind && guidanceName(name) ? [{ kind, name, namespace }] : [];
 		});
 	});
+}
+
+const explicitResource =
+	/\b(dns load balancer|http load balancer|origin pool|health check|app firewall|application firewall|waf policy)\s+(?:named\s+)?[\x60"']?([a-z0-9][a-z0-9.-]*?)[\x60"']?\s+(?:in|within)\s+(?:the\s+)?namespace\s+[\x60"']?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?![a-z0-9-])/gi;
+
+function reportedInlineClues(evidence: readonly SupportEvidence[]): Static<typeof mention>[] {
+	return evidence.flatMap(entry =>
+		entry.text
+			.split("\n")
+			.filter(line => !instruction.test(line))
+			.flatMap(line =>
+				Array.from(line.matchAll(explicitResource)).flatMap(([quote, label, name, namespace]) => {
+					const kind = resourceFields.get(label.toLowerCase());
+					return kind && guidanceName(name) && isNamespaceName(namespace)
+						? [{ kind, name, namespace, quote, match: "exact" as const }]
+						: [];
+				}),
+			),
+	);
 }
 
 function evidenceFor(detail: SupportDetail, thread: SupportThread): SupportEvidence[] {
@@ -197,6 +244,7 @@ function evidenceFor(detail: SupportDetail, thread: SupportThread): SupportEvide
 				source: "comment",
 				label: [
 					comment.author ?? "Author unavailable",
+					comment.id ? "Reply " + comment.id : undefined,
 					comment.author && comment.author === item.author
 						? "case author"
 						: comment.f5Author
@@ -217,8 +265,8 @@ export class SupportCaseAnalysis {
 	#plan?: Static<typeof planSchema>;
 	#prepared = false;
 	#verifiedNamespace?: string;
-	#pending: GuidanceTarget[][] = [];
-	#targets: GuidanceTarget[] = [];
+	#pending: SupportTarget[][] = [];
+	#targets: SupportTarget[] = [];
 	#reads = new Set<string>();
 	#state: SupportAnalysis;
 
@@ -228,6 +276,7 @@ export class SupportCaseAnalysis {
 		thread: SupportThread,
 		private readonly model: SupportModel,
 		private readonly now = Date.now,
+		private readonly verify = false,
 	) {
 		const evidence = evidenceFor(detail, thread);
 		this.#state = {
@@ -235,6 +284,7 @@ export class SupportCaseAnalysis {
 			stage: "Reading case evidence",
 			evidence,
 			requests: [],
+			...(verify && { verification: { configuration: [], recovery: [] } }),
 			gaps: thread.coverage === "complete" ? [] : [`Conversation coverage: ${thread.coverage}.`],
 		};
 		if (
@@ -281,10 +331,15 @@ export class SupportCaseAnalysis {
 			const client = this.service.client();
 			if (!this.#plan) {
 				update("loading", "Identifying reported resources");
-				const value = await this.model("plan", this.#state.evidence, signal);
+				const reported = this.verify ? reportedInlineClues(this.#state.evidence) : [];
+				const value = await this.model("plan", this.#state.evidence, signal).catch(error => {
+					if (!reported.length) throw error;
+					return undefined;
+				});
 				scope();
-				if (!Value.Check(planSchema, value)) throw new Error("Invalid support plan");
-				this.#plan = value;
+				if (Value.Check(planSchema, value)) this.#plan = { ...value, clues: [...value.clues, ...reported] };
+				else if (reported.length) this.#plan = { clues: reported };
+				else throw new Error("Invalid support plan");
 			}
 			if (!this.#prepared) {
 				const namespace = item.namespace;
@@ -303,7 +358,7 @@ export class SupportCaseAnalysis {
 				for (const clue of clues.filter(clue => clue.kind === "unsupported"))
 					gap(`Unsupported automatic inspection: ${this.service.redact(clue.name)}.`);
 				if (namespace === undefined) {
-					const candidates = new Map<string, GuidanceTarget>();
+					const candidates = new Map<string, SupportTarget>();
 					let requiresConfirmation = false;
 					for (const clue of clues) {
 						if (
@@ -333,7 +388,7 @@ export class SupportCaseAnalysis {
 
 				if (isNamespaceName(namespace) && this.#verifiedNamespace === namespace) {
 					update("loading", "Resolving configuration references");
-					const inventory = new Map<GuidanceKind, { names: string[]; complete: boolean }>();
+					const inventory = new Map<SupportTarget["kind"], { names: string[]; complete: boolean }>();
 					for (const clue of clues) {
 						const { kind, name } = clue;
 						if (kind === "unsupported" || !guidanceName(name)) continue;
@@ -347,7 +402,7 @@ export class SupportCaseAnalysis {
 						}
 						let collection = inventory.get(kind);
 						if (!collection) {
-							const path = `/api/config/namespaces/${namespace}/${supportCollections[kind]}`;
+							const path = supportConfigurationPath(namespace, kind);
 							const reply = await client.readGuidanceObject(path, signal, true).catch(() => undefined);
 							scope();
 							this.#state.requests.push({
@@ -402,7 +457,7 @@ export class SupportCaseAnalysis {
 						const matches = collection.names
 							.filter(candidate => candidate.includes(name))
 							.map(candidate => ({ kind, name: candidate, namespace }));
-						if (matches.length === 1 && collection.complete) this.#targets.push(matches[0]!);
+						if (matches.length === 1 && collection.complete && !this.verify) this.#targets.push(matches[0]!);
 						else if (matches.length > 1 || (matches.length === 1 && !collection.complete))
 							this.#pending.push(matches);
 						else gap(`No verified ${kind} matched “${name}” in the returned inventory.`);
@@ -411,9 +466,17 @@ export class SupportCaseAnalysis {
 				this.#prepared = true;
 			}
 
-			const candidates = this.#pending[0];
-			if (candidates && selection) {
-				const selected = candidates.find(target => supportTargetLabel(target) === selection);
+			if (this.verify && !selection && (this.#pending.length || this.#targets.length > 1)) {
+				const all = [...this.#targets, ...this.#pending.flat()];
+				const unique = [...new Map(all.map(target => [supportTargetLabel(target), target])).values()];
+				if (this.#pending.length || unique.length > 1) {
+					this.#targets = [];
+					this.#pending = [unique];
+				}
+			}
+			const available = this.#pending[0];
+			if (available && selection) {
+				const selected = available.find(target => supportTargetLabel(target) === selection);
 				if (selected) {
 					this.#targets.push(selected);
 					this.#pending.shift();
@@ -441,7 +504,7 @@ export class SupportCaseAnalysis {
 					const target = this.#targets.shift()!;
 					if (this.#reads.has(supportTargetLabel(target))) continue;
 					this.#reads.add(supportTargetLabel(target));
-					const path: string = `/api/config/namespaces/${namespace}/${supportCollections[target.kind]}/${target.name}`;
+					const path = supportConfigurationPath(namespace, target.kind, target.name);
 					const reply = await client.readGuidanceObject(path, signal).catch(() => undefined);
 					scope();
 					this.#state.requests.push({
@@ -466,19 +529,107 @@ export class SupportCaseAnalysis {
 							apiFields(body.system_metadata)?.tenant,
 						)
 					) {
-						const { facts, related } = inspectGuidanceConfiguration(target, spec, tenant =>
-							this.service.matchesTenant(tenantId, tenant),
-						);
+						const { facts, related } =
+							target.kind === "dns-load-balancer"
+								? { facts: dnsConfigurationFacts(spec), related: [] }
+								: inspectGuidanceConfiguration({ ...target, kind: target.kind }, spec, tenant =>
+										this.service.matchesTenant(tenantId, tenant),
+									);
+						const configId = "config-" + this.#reads.size;
+						const safeFacts = facts.flatMap(({ field, value }) => {
+							const safe = this.service.redact(value);
+							return safe === undefined ? [] : [{ field, value: safe }];
+						});
 						this.#state.evidence.push({
-							id: `config-${this.#reads.size}`,
+							id: configId,
 							source: "configuration",
 							label: supportTargetLabel(target),
 							time: new Date(this.now()).toISOString(),
-							text: facts
-								.map(fact => this.service.redact(`${fact.field} · ${fact.value}`))
-								.filter(Boolean)
-								.join("\n"),
+							text: safeFacts.map(fact => fact.field + " · " + fact.value).join("\n"),
 						});
+						const verification = this.#state.verification;
+						if (verification) {
+							const reported = reportedSupportExpectation(target.name, this.#state.evidence);
+							const expectation = reported === undefined ? this.#plan.expectation : reported;
+							const result =
+								expectation &&
+								!instruction.test(expectation.quote) &&
+								compareSupportConfiguration(
+									target.name,
+									expectation,
+									safeFacts,
+									this.#state.evidence,
+									configId,
+								);
+							if (result) verification.configuration.push(supportTargetLabel(target) + " · " + result);
+							if (target.kind === "dns-load-balancer") {
+								const symptom = dnsHealthSymptom(this.#state.evidence, target.name);
+								if (symptom && !symptom.ambiguous) {
+									const health = await client
+										.readDnsLoadBalancerHealth(namespace, signal)
+										.catch(() => undefined);
+									scope();
+									this.#state.requests.push({
+										method: "GET",
+										path:
+											health?.path ??
+											"/api/data/namespaces/" + namespace + "/dns_load_balancers/health_status",
+										status: health?.status ?? 0,
+										requestId: health?.requestId,
+									});
+									const envelope = apiFields(health?.body);
+									const observation =
+										health?.status === 200 && this.service.matchesTenant(tenantId, envelope?.tenant)
+											? latestDnsHealth(
+													health.body,
+													target.name,
+													symptom.virtualHost,
+													row =>
+														(row.namespace === undefined || row.namespace === namespace) &&
+														this.service.matchesTenant(tenantId, row.tenant),
+													now,
+													item.createdAt,
+												)
+											: undefined;
+									if (observation) {
+										const healthId = "health-" + this.#reads.size;
+										const identity =
+											supportTargetLabel(target) +
+											(observation.virtualHost ? " · " + observation.virtualHost : "");
+										this.#state.evidence.push({
+											id: healthId,
+											source: "health",
+											label: this.service.redact(identity) ?? supportTargetLabel(target),
+											time: observation.time,
+											text: observation.state,
+										});
+										const verdict =
+											observation.state === "healthy"
+												? "Reported DNS health recovered at the observation"
+												: observation.state === "disabled"
+													? "Unverified. DNS health monitoring is disabled"
+													: "Reported DNS health has not recovered at the observation";
+										verification.recovery.push(
+											verdict +
+												" · " +
+												observation.state +
+												" at " +
+												observation.time +
+												" [" +
+												symptom.ref +
+												", " +
+												healthId +
+												"].",
+										);
+									} else
+										gap(
+											"No exact DNS health observation was available" +
+												(health ? " (HTTP " + health.status + ")" : "") +
+												".",
+										);
+								} else if (symptom?.ambiguous) gap("Reported DNS health refers to multiple virtual hosts.");
+							}
+						}
 						for (const entry of related) {
 							if (entry.namespace === namespace) this.#targets.push(entry);
 							else gap(`Related ${entry.kind} ${entry.name} is outside the verified case namespace.`);
@@ -551,6 +702,7 @@ export class SupportCaseAnalysis {
 			}
 			if (!this.#state.evidence.some(entry => entry.source === "configuration"))
 				gap("No verified configuration target was available.");
+			if (this.verify) return update("complete", "Case evidence compared with current XC records");
 			update("loading", "Summarizing case and evidence");
 			const value = await this.model("report", { evidence: this.#state.evidence, gaps: this.#state.gaps }, signal);
 			scope();
@@ -565,7 +717,7 @@ export class SupportCaseAnalysis {
 							(statement.basis === "inferred" ||
 								(statement.basis === "reported"
 									? source === "case" || source === "comment"
-									: source === "configuration" || source === "audit"))
+									: source === "configuration" || source === "audit" || source === "health"))
 						);
 					})
 				)

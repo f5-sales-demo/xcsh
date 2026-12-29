@@ -165,17 +165,26 @@ export class XCSHApiClient {
 
 	/** Read one exact configuration object for administrative guidance. */
 	readGuidanceObject(path: string, signal?: AbortSignal, inventory = false) {
-		if (
-			!/^\/api\/config\/namespaces\/[a-z0-9.-]+\/(?:http_loadbalancers|origin_pools|healthchecks|app_firewalls)(?:\/[a-z0-9.-]+)?$/.test(
-				path,
-			) ||
-			path.includes("..") ||
-			inventory === (path.split("/").length === 7)
-		)
+		const collection = inventory ? "$" : "/[a-z0-9.-]+$";
+		const supported = new RegExp(
+			"^/api/config/(?:namespaces/[a-z0-9.-]+/(?:http_loadbalancers|origin_pools|healthchecks|app_firewalls)|dns/namespaces/[a-z0-9.-]+/dns_load_balancers)" +
+				collection,
+		);
+		if (!supported.test(path) || path.includes(".."))
 			throw new Error("Configuration guidance requires a supported configuration read.");
 		const requestId = crypto.randomUUID();
 		return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs, requestId).then(
 			response => ({ ...response, requestId }),
+		);
+	}
+
+	/** The existing DNS health collection is scoped to one verified namespace. */
+	readDnsLoadBalancerHealth(namespace: string, signal: AbortSignal) {
+		if (!isNamespaceName(namespace)) throw new Error("Choose an exact DNS Load Balancer namespace.");
+		const path = "/api/data/namespaces/" + namespace + "/dns_load_balancers/health_status";
+		const requestId = crypto.randomUUID();
+		return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs, requestId).then(
+			response => ({ ...response, requestId, path }),
 		);
 	}
 

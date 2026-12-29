@@ -1,4 +1,5 @@
 import { analyzeCapabilityRequest } from "./capability-classification";
+import { prepareSupportWorkflow } from "./support-chat-workflow";
 
 const support = /\b(?:(?:support )?(?:tickets?|cases?)|support requests?)\b/i;
 const quota = /\b(?:quotas?|headroom|capacity|configured limits?)\b/i;
@@ -7,15 +8,19 @@ const dependency =
 
 export function supportQuotaClauses(question: string) {
 	const { clauses } = analyzeCapabilityRequest(question);
-	const parts = clauses.map(({ text }) => ({
-		text: text.replace(/^(?:also|then)\s+/i, ""),
-		domain:
-			support.test(text) && !quota.test(text)
-				? "support"
-				: quota.test(text) && !support.test(text)
-					? "quota"
-					: undefined,
-	}));
+	const parts = clauses.map(({ text }) => {
+		const input = text.replace(/^(?:also|then)\s+/i, "");
+		const workflow = prepareSupportWorkflow(input);
+		return {
+			text: input,
+			domain:
+				workflow || (support.test(input) && !quota.test(input))
+					? "support"
+					: quota.test(input) && !support.test(input)
+						? "quota"
+						: undefined,
+		};
+	});
 	if (!parts.some(part => part.domain === "support") || !parts.some(part => part.domain === "quota")) {
 		// A dependency may keep both domains in one clause. Leave its interpretation to the router.
 		if (!support.test(question) || !quota.test(question) || !dependency.test(question)) return;
