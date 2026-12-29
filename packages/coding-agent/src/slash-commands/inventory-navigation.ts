@@ -2,7 +2,12 @@ import type { AutocompleteItem } from "@f5-sales-demo/pi-tui";
 import navigation from "../internal-urls/console-inventory-navigation.generated.json";
 import type { InventoryNavigationNode } from "../internal-urls/console-inventory-types";
 import type { ConsoleAccess } from "../internal-urls/console-link-types";
-import { consoleInventoryRoute, isOriginPoolRoute, parseInventoryOptions } from "../services/console-inventory";
+import {
+	consoleInventoryRoute,
+	isOriginPoolRoute,
+	parseInventoryOptions,
+	supportsInventoryNameFilter,
+} from "../services/console-inventory";
 import { isNamespaceName } from "../services/xcsh-namespace";
 
 export type { InventoryNavigationNode } from "../internal-urls/console-inventory-types";
@@ -98,10 +103,12 @@ export function completeInventoryArguments(
 			items.push(completion(`${base}${namespaceFlag} `, namespaceFlag, "continue", "Read one namespace"));
 		if (allNamespacesFlag.startsWith(fragment))
 			items.push(completion(base + allNamespacesFlag, allNamespacesFlag, "submit", "Read all namespaces"));
-		if (isOriginPoolRoute(route)) {
-			for (const flag of ["--name", "--filter", "--for-load-balancer", "--show-load-balancers"])
-				if (flag.startsWith(fragment)) items.push(completion(`${base}${flag} `, flag, "continue"));
-		}
+	}
+	if (supportsInventoryNameFilter(route)) {
+		const flags = ["--name", "--filter"];
+		if (isOriginPoolRoute(route)) flags.push("--for-load-balancer", "--show-load-balancers");
+		for (const flag of flags)
+			if (flag.startsWith(fragment)) items.push(completion(base + flag + " ", flag, "continue"));
 	}
 	return items.length ? items : null;
 }

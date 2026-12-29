@@ -2,7 +2,12 @@ import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { regionalEdgesPath } from "./cloudstatus/regional-edge-path";
-import { type InventoryCollectionOptions, inventoryCollectionPath, inventoryObjectPath } from "./console-inventory";
+import {
+	consoleInventoryRoute,
+	type InventoryCollectionOptions,
+	inventoryCollectionPath,
+	inventoryObjectPath,
+} from "./console-inventory";
 import { type InventoryReadOptions, inventoryReadPath, isInventoryObjectName } from "./http-load-balancer-inventory";
 import { ORIGIN_POOL_COLLECTION_PATH, TCP_LOAD_BALANCER_COLLECTION_PATH } from "./origin-pool-inventory";
 import {
@@ -216,6 +221,30 @@ export class XCSHApiClient {
 			options,
 		);
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
+	/** Execute only the documented history query for the fixed Shared Configuration route. */
+	readConsoleReportsHistory(routeId: string, namespace: string, signal: AbortSignal) {
+		const route = consoleInventoryRoute(routeId);
+		const reader = route?.reader;
+		const mode = this.#delegatedTenant ? "managed_support" : "direct";
+		if (
+			!route ||
+			reader?.kind !== "reports-history" ||
+			!reader.modes.includes(mode) ||
+			route.scope.kind !== "fixed" ||
+			route.scope.namespace !== namespace
+		)
+			throw new Error("This Console destination has no verified Reports History query in the requested scope.");
+		return this.#jsonOnce(
+			reader.path.replace("{namespace}", namespace),
+			"POST",
+			{ namespace, include_all: true },
+			signal,
+			8 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
 	}
 
 	/** List Swagger metadata or query one qualified name without downloading the file. */

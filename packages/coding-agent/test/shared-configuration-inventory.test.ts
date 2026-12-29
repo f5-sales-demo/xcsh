@@ -1,0 +1,395 @@
+import { expect, test } from "bun:test";
+import { Agent } from "@f5-sales-demo/pi-agent-core";
+import { ModelRegistry } from "../src/config/model-registry";
+import { Settings } from "../src/config/settings";
+import type { ConsoleRoute } from "../src/internal-urls/console-link-types";
+import {
+	consoleInventoryDrawer,
+	consoleInventoryLink,
+	consoleInventoryRoute,
+	consoleInventoryRoutes,
+	inventoryObjectPath,
+	newConsoleInventoryQuery,
+} from "../src/services/console-inventory";
+import { consoleInventoryIntent } from "../src/services/console-inventory-intent";
+import { readConsoleInventoryRoute } from "../src/services/console-inventory-read";
+import { captureNextContextExecution } from "../src/services/context-execution";
+import type { InventoryCard } from "../src/services/http-load-balancer-inventory";
+import { readInventoryResourceDocument } from "../src/services/inventory-resource-read";
+import { XCSHApiClient } from "../src/services/xcsh-api-client";
+import type { ContextService } from "../src/services/xcsh-context";
+import { AgentSession } from "../src/session/agent-session";
+import { AuthStorage } from "../src/session/auth-storage";
+import { findAdjacentInventoryCards, inventoryCard } from "../src/session/http-load-balancer-inventory";
+import { SessionManager } from "../src/session/session-manager";
+import type { ToolSession } from "../src/tools";
+import { XcshConsoleTool } from "../src/tools/xcsh-console";
+
+const workspace = "shared-configuration";
+const tenant = "example-corp";
+const origin = "https://example-corp.console.ves.volterra.io";
+const context = { base: origin, mode: "direct" as const, namespace: "demo" };
+const namespace = "shared";
+const secret = "fixture-secret-580f";
+const subject = { tenant, namespace, secrets: [secret] };
+const signal = new AbortController().signal;
+const settings = Settings.isolated();
+const execution = captureNextContextExecution(settings);
+const routes = consoleInventoryRoutes().filter(route => route.workspace === workspace);
+const routeFor = (label: string) => routes.find(route => route.label === label)!;
+const item = {
+	name: "sample-edge",
+	metadata: { name: "sample-edge", namespace, description: "Summary " + secret, annotations: { key: secret } },
+	tenant,
+	get_spec: {
+		api_token: secret,
+		blocking: {},
+		http_health_check: { path: "/ready" },
+		interval: 5,
+		timeout: 2,
+		healthy_threshold: 2,
+		unhealthy_threshold: 2,
+		any_server: {},
+		rules: [],
+	},
+};
+const responseFor = (body: unknown, status = 200) =>
+	new XCSHApiClient({ apiUrl: origin, apiToken: secret, fetch: async () => Response.json(body, { status }) });
+
+test("reconciles all 84 pinned Shared Configuration destinations", () => {
+	const catalog = require("../src/internal-urls/console-links.generated.json") as ConsoleRoute[];
+	const pinned = catalog.filter(route => route[2] === workspace);
+	expect(pinned).toHaveLength(84);
+	expect(routes).toHaveLength(48);
+	for (const [id, template, , , , type] of pinned) {
+		if (type === "object") {
+			const parent = consoleInventoryDrawer(id);
+			expect(parent?.detailRoute).toBe(id);
+			expect(parent?.scope).toEqual({ kind: "fixed", namespace });
+			expect(parent?.reader?.kind).toBe("collection");
+			if (parent?.reader?.kind === "collection" && parent.reader.detail)
+				expect(inventoryObjectPath(parent.id, namespace, "direct", "sample-edge")).toBe(
+					parent.reader.path.replace("{namespace}", namespace) + "/sample-edge",
+				);
+		} else {
+			const route = consoleInventoryRoute(id);
+			expect(route?.breadcrumbs[0]).toBe("Shared Configuration");
+			expect(route?.reader || route?.unavailable).toBeTruthy();
+			if (route?.consoleLinks.direct)
+				expect(consoleInventoryLink(context, route)?.url).toStartWith(origin + template);
+		}
+	}
+});
+
+test.each(routes.map(route => [route.label, route] as const))(
+	"reads the %s fixture within its route contract",
+	async (_label, route) => {
+		const reader = route.reader;
+		if (!reader) {
+			expect(route.unavailable).toBeTruthy();
+			return;
+		}
+		const path = ("path" in reader ? reader.path : "").replace("{namespace}", namespace);
+		const body =
+			reader.kind === "reports-history"
+				? { reports_list: [{ metadata: item.metadata, spec: { report_generation_status: "SUCCESS" } }] }
+				: reader.kind === "openapi-files"
+					? {
+							items: [
+								{
+									name: "shared/sample-edge",
+									versions: [{ version: "v1", url: origin + path + "/sample-edge/v1", latest_version: true }],
+								},
+							],
+						}
+					: reader.kind === "collection" && reader.arrayField
+						? { [reader.arrayField]: [{ key: "sample-edge", value: "blue", description: "Summary " + secret }] }
+						: { items: [item] };
+		const calls: string[] = [];
+		const client = new XCSHApiClient({
+			apiUrl: origin,
+			apiToken: secret,
+			fetch: async (input, init) => {
+				const url = new URL(String(input));
+				calls.push(url.pathname);
+				expect(url.pathname).toBe(path);
+				expect(init?.method).toBe(reader.kind === "reports-history" ? "POST" : "GET");
+				if (reader.kind === "reports-history")
+					expect(JSON.parse(String(init?.body))).toEqual({ namespace, include_all: true });
+				return Response.json(body);
+			},
+		});
+		const query = newConsoleInventoryQuery(route, namespace);
+		const result = await readConsoleInventoryRoute(route, query, client, subject, settings, execution, signal);
+		expect(calls).toEqual([path]);
+		expect(result.matched).toBe(1);
+		expect(result.rows[0]?.[0]).toBe("sample-edge");
+		expect(JSON.stringify(result)).not.toContain(secret);
+	},
+);
+
+test.each(routes.filter(route => route.reader?.kind === "collection" && route.reader.detail))(
+	"verifies the named identity for $label",
+	async route => {
+		const client = responseFor({ ...item, spec: item.get_spec });
+		const query = { ...newConsoleInventoryQuery(route, namespace), filters: { exactName: item.name } };
+		const result = await readConsoleInventoryRoute(route, query, client, subject, settings, execution, signal);
+		expect(result.matched).toBe(1);
+		expect(JSON.stringify(result)).not.toContain(secret);
+
+		const wrongScope = responseFor({
+			...item,
+			metadata: { ...item.metadata, namespace: "other" },
+			spec: item.get_spec,
+		});
+		await expect(
+			readConsoleInventoryRoute(route, query, wrongScope, subject, settings, execution, signal),
+		).rejects.toThrow(/invalid|mismatched/);
+	},
+);
+
+test("keeps label keys and values distinct, and signals malformed or partial results", async () => {
+	const route = routeFor("Known Labels");
+	const query = newConsoleInventoryQuery(route, namespace);
+	const read = (body: unknown, status?: number, cancel = signal) =>
+		readConsoleInventoryRoute(route, query, responseFor(body, status), subject, settings, execution, cancel);
+	expect(await read({ label: [] })).toMatchObject({ matched: 0, incomplete: false });
+	expect(
+		await read({
+			label: [
+				{ key: "scope", value: "blue" },
+				{ key: "scope", value: "" },
+				{ key: "scope", value: "blue" },
+				{ key: "scope", value: "wrong namespace", namespace: "other" },
+				{ key: "scope" },
+			],
+			has_more: true,
+		}),
+	).toMatchObject({ matched: 2, incomplete: true });
+	await expect(read({ items: [] })).rejects.toThrow("invalid");
+	await expect(read({ label: [], tenant: "different" })).rejects.toThrow("scope");
+	await expect(read({}, 403)).rejects.toThrow("denied");
+	await expect(read({ label: [] }, 200, AbortSignal.abort())).rejects.toThrow();
+});
+
+test("renders a projected named sidebar and links its verified drawer without raw configuration", async () => {
+	const route = routeFor("Service Policies");
+	const response = { ...item, spec: { rules: [{}], algo: "FIRST_MATCH", secret_value: secret } };
+	const document = await readInventoryResourceDocument(
+		responseFor(response),
+		route,
+		item.name,
+		subject,
+		new Map(),
+		() => {},
+		signal,
+		{ console: context },
+	);
+	expect(document?.markdown).toContain("shared/sample-edge");
+	expect(document?.markdown).toContain("| Rules | 1 |");
+	expect(document?.consoleLinks?.size).toBe(1);
+	expect(document?.markdown).not.toContain(secret);
+});
+
+test("resolves exact, polite, filtered, compound, and conflicting Shared Configuration requests", () => {
+	const cert = routeFor("Certificates");
+	const labels = routeFor("Known Labels");
+	const list = (prompt: string) => consoleInventoryIntent(prompt);
+	expect(list("Show all certificates in Shared Configuration")).toMatchObject({
+		kind: "query",
+		query: { routeId: cert.id, namespace: "", filters: {} },
+	});
+	expect(list("Could you pull up certificates with names containing edge in Shared Configuration?")).toMatchObject({
+		kind: "query",
+		query: { routeId: cert.id, filters: { name: "edge" } },
+	});
+	expect(list("Inspect certificate named edge-cert in Shared Configuration")).toMatchObject({
+		kind: "query",
+		query: { routeId: cert.id, filters: { exactName: "edge-cert" } },
+	});
+	expect(list("List certificates and known labels in Shared Configuration")).toMatchObject({
+		kind: "compound",
+		reads: [{ routeId: cert.id }, { routeId: labels.id }],
+	});
+	expect(list("List certificates in Shared Configuration, then open the first one")).toMatchObject({
+		kind: "compound",
+		reads: [{ routeId: cert.id }, "first-row"],
+	});
+	expect(list("Show certificates in Shared Configuration and delete label keys")).toMatchObject({ kind: "clarify" });
+	expect(list("Show certificates across all namespaces in Shared Configuration")).toMatchObject({ kind: "clarify" });
+	expect(list("Show certificates in Shared Configuration in namespace demo")).toMatchObject({ kind: "clarify" });
+	expect(list("Show certificates with name and description columns in Shared Configuration")).toMatchObject({
+		kind: "query",
+		query: { columns: ["name", "description"], customColumns: true },
+	});
+	expect(list("Show health checks in Shared Configuration")).toMatchObject({
+		kind: "query",
+		query: { routeId: routeFor("Health Checks").id },
+	});
+	expect(list("Show OpenAPI files in Shared Configuration")).toMatchObject({
+		kind: "query",
+		query: { routeId: routeFor("OpenAPI Files").id },
+	});
+});
+
+test("grounds follow-ups in a specific adjacent card and refuses ambiguous drill-downs", () => {
+	const route = routeFor("Certificates");
+	const card: InventoryCard = {
+		version: 1,
+		id: "one",
+		scope: "demo",
+		tenant,
+		title: route.label,
+		breadcrumbs: route.breadcrumbs,
+		query: newConsoleInventoryQuery(route, namespace),
+		rows: [[item.name]],
+		rowNames: [item.name],
+		matched: 1,
+		examined: 1,
+		unclassified: 0,
+		incomplete: false,
+	};
+	expect(consoleInventoryIntent("Only the ones with names containing edge", card)).toMatchObject({
+		kind: "update",
+		query: { filters: { name: "edge" } },
+	});
+	expect(consoleInventoryIntent("Open the first one", card)).toMatchObject({
+		kind: "query",
+		query: { namespace, filters: { exactName: item.name } },
+	});
+	expect(consoleInventoryIntent("Open the first one", card, undefined, [card, { ...card, id: "two" }])).toMatchObject({
+		kind: "clarify",
+	});
+});
+
+test("the typed Console tool dispatches the grounded query once and returns a receipt without rows", async () => {
+	const route = routeFor("Certificates");
+	const calls: string[] = [];
+	const tool = new XcshConsoleTool({
+		settings,
+		getActiveHumanQuestion: () => "Use xcsh_console to list certificates in Shared Configuration",
+		showInventory: async (query: InventoryCard["query"]) => {
+			calls.push(query.routeId!);
+			return "See the inventory card for the result.";
+		},
+	} as unknown as ToolSession);
+	const result = await tool.execute("one", { action: "inventory", query: route.id }, signal);
+	expect(result.details.message).toContain("inventory card");
+	expect(result.details.links).toEqual([]);
+	await tool.execute("two", { action: "inventory", query: routeFor("Known Keys").id }, signal);
+	await tool.execute("three", { action: "inventory", query: route.id, namespace: "other" }, signal);
+	expect(calls).toEqual([route.id]);
+});
+
+test.each(["denied", "context change"] as const)(
+	"publishes completed compound cards before a later %s",
+	async ending => {
+		const auth = await AuthStorage.create(":memory:");
+		const local = Settings.isolated({
+			"compaction.enabled": false,
+			"xcsh.contextAuthority": "context",
+			"bash.environment": {
+				XCSH_API_TOKEN: secret,
+				XCSH_API_URL: origin,
+				XCSH_CONTEXT_NAME: tenant,
+				XCSH_NAMESPACE: "active",
+			},
+		});
+		const requests: string[] = [];
+		const secondRequest = Promise.withResolvers<void>();
+		const secondResponse = Promise.withResolvers<Response>();
+		let revision = 1;
+		let contextListener: (() => void) | undefined;
+		const client = responseFor({});
+		const readNamespace = async () => ({ tenantId: tenant });
+		const wrappedClient = new Proxy(client, {
+			get(target, prop) {
+				if (prop === "readNamespace") return readNamespace;
+				if (prop === "readConsoleInventory") {
+					return async (routeId: string, scope: string) => {
+						expect(scope).toBe(namespace);
+						requests.push(routeId);
+						if (routeId === routeFor("Known Labels").id) {
+							secondRequest.resolve();
+							const response = await secondResponse.promise;
+							return { status: response.status, body: await response.json() };
+						}
+						return { status: 200, body: { items: [item] } };
+					};
+				}
+				const value = Reflect.get(target, prop);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		const context = {
+			getStatus: () => ({
+				activeContextName: tenant,
+				activeContextTenant: tenant,
+				activeContextNamespace: "active",
+				activeContextRestoreIdentity: "restore-binding",
+				credentialSource: "context",
+				contextRevision: revision,
+			}),
+			getActiveApiClient: () => wrappedClient,
+			onContextChange: (listener: () => void) => {
+				contextListener = listener;
+			},
+			offContextChange: () => {
+				contextListener = undefined;
+			},
+		};
+		const journal = SessionManager.inMemory();
+		const session = new AgentSession({
+			agent: new Agent({
+				streamFn: () => {
+					throw new Error("Inventory must resolve before inference");
+				},
+			}),
+			modelRegistry: new ModelRegistry(auth),
+			settings: local,
+			sessionManager: journal,
+			contextService: context as unknown as ContextService,
+		});
+		try {
+			await session.prompt("Show certificates in Shared Configuration in namespace other");
+			expect(requests).toHaveLength(0);
+			const run = session.prompt("List certificates and known labels in Shared Configuration");
+			try {
+				await Promise.race([
+					secondRequest.promise,
+					run.then(() => {
+						throw new Error("No second inventory request");
+					}),
+				]);
+				const scope = session.getInventoryResourceScope()!;
+				const cards = findAdjacentInventoryCards(journal.getBranch(), scope);
+				expect(cards.map(card => card.title)).toEqual(["Certificates"]);
+				expect(requests).toEqual([routeFor("Certificates").id, routeFor("Known Labels").id]);
+				if (ending === "context change") {
+					revision++;
+					contextListener?.();
+					secondResponse.resolve(Response.json({ label: [{ key: "late", value: "wrong" }] }));
+				} else secondResponse.resolve(Response.json({}, { status: 403 }));
+				await run;
+				const details = journal.getBranch().flatMap(entry => {
+					const card = entry.type === "custom_message" ? inventoryCard(entry.details) : undefined;
+					return card ? [[card.title, card.state]] : [];
+				});
+				expect(details).toEqual(
+					ending === "denied"
+						? [
+								["Certificates", undefined],
+								["Known Labels", "denied"],
+							]
+						: [["Certificates", undefined]],
+				);
+			} finally {
+				secondResponse.resolve(Response.json({ label: [] }));
+				await run.catch(() => {});
+			}
+		} finally {
+			await session.dispose();
+			auth.close();
+		}
+	},
+);

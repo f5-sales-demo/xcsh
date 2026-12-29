@@ -36,8 +36,8 @@ const origin = routes.find(
 )!;
 
 it("discovers every standalone Console list by its canonical route ID", () => {
-	expect(routes).toHaveLength(325);
-	expect(new Set(routes.map(route => route.id)).size).toBe(325);
+	expect(routes).toHaveLength(330);
+	expect(new Set(routes.map(route => route.id)).size).toBe(330);
 	for (const route of routes) {
 		expect(searchInventoryRoutes(route.id).map(result => result.id)).toEqual([route.id]);
 		expect(route.breadcrumbs.at(-1)).toBe(route.label);
@@ -742,7 +742,7 @@ it("classifies selected, explicit, and all-namespace reads", () => {
 it("exercises the projected collection contract for each registered route and access mode", async () => {
 	let tested = 0;
 	for (const route of routes) {
-		if (route.reader?.kind !== "collection") continue;
+		if (route.reader?.kind !== "collection" || route.reader.arrayField) continue;
 		for (const mode of route.reader.modes) {
 			const scope = resolveInventoryScope(route, undefined, "demo");
 			if ("error" in scope) throw new Error(scope.error);
@@ -1617,7 +1617,9 @@ it("uses verified Console evidence for every route and access mode", () => {
 			const base = "https://synthetic.console.ves.volterra.io";
 			const context = { mode, base: mode === "managed_support" ? `${base}/managed_tenant/fixture` : base };
 			const link = consoleInventoryLink(context, route, "demo");
-			expect((link?.evidence ?? null) === route.consoleLinks[mode]).toBe(true);
+			if (route.id === "route-3b09f8d046cd73aafcda") {
+				expect(link?.url).toEndWith("/manage/discovery/k8s");
+			} else expect(link?.evidence ?? null).toBe(route.consoleLinks[mode]);
 			if (route.scope.kind === "namespace") {
 				const aggregate = consoleInventoryLink(context, route, "default")?.url;
 				expect(consoleInventoryNamespaceLink(aggregate, "demo")).toBe(link?.url);

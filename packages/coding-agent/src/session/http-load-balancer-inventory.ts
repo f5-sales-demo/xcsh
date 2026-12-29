@@ -49,6 +49,18 @@ export function findInventoryCard(branch: readonly SessionEntry[], scope: string
 	}
 }
 
+export function findAdjacentInventoryCards(branch: readonly SessionEntry[], scope: string) {
+	const cards: InventoryCard[] = [];
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if (entry.type === "context_change" || (entry.type === "message" && entry.message.role === "user")) break;
+		if (entry.type !== "custom_message" || entry.customType !== INVENTORY_TRANSCRIPT) continue;
+		const card = inventoryCard(entry.details);
+		if (card?.scope === scope && !card.state && !cards.some(previous => previous.id === card.id)) cards.unshift(card);
+	}
+	return cards;
+}
+
 export function findOriginPoolRoute(branch: readonly SessionEntry[], status: ContextStatus | undefined) {
 	const scope = inventoryScope(status);
 	if (!scope) return;
