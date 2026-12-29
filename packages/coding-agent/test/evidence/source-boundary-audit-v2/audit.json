@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0bace0b2a1e61e8959f7c390996567bfa65115ef",
+  "revision": "2dc9d0e85fc75f0cd9a8ae8ba546cef794788b6d",
   "fingerprint": "0abace5838b704942f0a2b773312504e4cacabd44474f9f40d4d2a0215c9fd8e",
   "counts": {
     "total": 301,
@@ -16765,6 +16765,7 @@
         "packages/coding-agent/test/sandbox-session-fence.test.ts",
         "packages/coding-agent/test/scripts/api-spec-delivery.test.ts",
         "packages/coding-agent/test/scripts/api-spec-update-workflow.test.ts",
+        "packages/coding-agent/test/scripts/bun-test-guarded.test.ts",
         "packages/coding-agent/test/scripts/ci-native-manifest.test.ts",
         "packages/coding-agent/test/scripts/corpus-failure-lifetime.test.ts",
         "packages/coding-agent/test/scripts/dependency-install-state.test.ts",

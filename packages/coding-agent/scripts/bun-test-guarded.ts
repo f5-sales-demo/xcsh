@@ -19,6 +19,7 @@
  */
 const args = process.argv.slice(2);
 export const SERIAL_TEST_FILES = [
+	"test/cli/session-resume.test.ts",
 	"test/remote-control/command.test.ts",
 	"test/update-cli.test.ts",
 	"test/remote-control/supervisor-process.test.ts",
