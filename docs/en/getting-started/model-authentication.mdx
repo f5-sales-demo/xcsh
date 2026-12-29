@@ -19,6 +19,7 @@ Open `/model` to connect a provider or change your model family. A fresh interac
 | --- | --- |
 | LiteLLM | Gateway URL and API key for OpenAI Responses and Anthropic Messages |
 | ChatGPT Plus/Pro | ChatGPT subscription, using browser sign-in or a device code |
+| Gemini on Vertex AI | Google OAuth and a confirmed Google Cloud project |
 | Abliteration | Abliteration Console project API key |
 
 Direct Claude Pro sign-in is unavailable. Choose the Anthropic family under LiteLLM to use Anthropic Messages through a configured gateway.
@@ -39,3 +40,15 @@ xcsh --model-family openai-codex/openai --no-tools --print "Reply with only: xcs
 ```
 
 The shell sign-in command stores the connection. Open `/model` in an interactive session and choose ChatGPT to save its family as the default. Keep credentials and one-time codes out of prompts, command arguments, and repository files.
+
+### Connect Gemini on Vertex AI
+
+Choose **Gemini · Vertex AI** from **Add Model Provider**. Confirm the Google Cloud project and sign in with Google. xcsh checks the following assignments in the global Vertex AI location before saving the family.
+
+| Tier | Model ID | Effort |
+| --- | --- | --- |
+| Utility | `gemini-helium` | Low |
+| Balanced | `gemini-4-neon` | Medium |
+| Frontier and Plan | `gemini-4-argon` | High |
+
+If access changes, open the Gemini family in `/model` to refresh it or choose **Reconnect provider** to confirm a project and sign in again. Every tier must pass the access check. In a configured profile, use `--model-family google-vertex/gemini` to select Gemini for one launch.

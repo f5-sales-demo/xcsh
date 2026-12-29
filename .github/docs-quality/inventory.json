@@ -2291,6 +2291,16 @@
           "purpose": "Show the shell device sign-in command and how to launch the configured family.",
           "readerQuestion": "How do I authenticate ChatGPT from a headless terminal?",
           "text": "Connect ChatGPT from a headless terminal"
+        },
+        {
+          "evidence": [
+            "source-authority",
+            "candidate-cli"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Describe Google OAuth, project confirmation, tier assignments, and reconnection.",
+          "readerQuestion": "How do I connect Gemini on Vertex AI?",
+          "text": "Connect Gemini on Vertex AI"
         }
       ],
       "path": "docs/en/getting-started/model-authentication.mdx",
@@ -2298,6 +2308,9 @@
       "readerNeed": "Authenticate a model provider: Configure an API key or supported subscription login without placing credentials in project files.",
       "sourceAuthority": [
         "packages/coding-agent/src/cli.ts",
+        "packages/coding-agent/src/modes/controllers/selector-controller.ts",
+        "packages/coding-agent/src/routing/model-families.ts",
+        "packages/coding-agent/src/routing/vertex-family-access.ts",
         "scripts/install.sh",
         ".github/workflows/release-reconcile.yml"
       ]

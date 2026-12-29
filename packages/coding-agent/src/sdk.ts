@@ -55,6 +55,7 @@ import { recordRoutingBenchmark } from "./routing/benchmark-trace";
 import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
 import { isModelFamilyId, type ModelFamilyId } from "./routing/model-families";
 import { supportQuotaClauses } from "./routing/support-quota-clauses";
+import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "./routing/vertex-family-access";
 import { isRemoteAsk, registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
 import { cloudstatusLocationAnswer } from "./services/cloudstatus/location";
 import {
@@ -763,6 +764,7 @@ async function createAgentSessionInternal(
 		options.modelRegistry ??
 		new ModelRegistry(authStorage, undefined, {
 			getProviderOrder: () => settings.get("modelProviderOrder"),
+			getVertexProject: () => settings.inspectScopes("providers.vertexProject").userValue,
 			supportedModelsOnly: familyOnly,
 			getOpenAIContextTier: () => settings.get("providers.openaiContextTier"),
 			getLiteLLMContextTier: () => settings.get("providers.litellmContextTier"),
@@ -2129,6 +2131,8 @@ async function createAgentSessionInternal(
 			preferWebsockets: preferOpenAICodexWebsockets,
 			getToolContext: tc => toolContextStore.getContext(tc),
 			getApiKey: async provider => {
+				if (provider === VERTEX_FAMILY_PROVIDER && session?.modelFamily === VERTEX_FAMILY_ID && session.model)
+					return (await session.authorizeFamilyRequest(session.model)).apiKey;
 				// Use the provider-facing session id for sticky credential selection so cache keys
 				// and provider auth affinity stay aligned across fresh benchmark sessions.
 				const key = await modelRegistry.getApiKeyForProvider(provider, providerSessionId);
@@ -2138,11 +2142,13 @@ async function createAgentSessionInternal(
 				return key;
 			},
 			streamFn: async (requestModel, context, requestOptions) => {
+				let vertexProject: string | undefined;
 				if (familyOnly || session?.modelFamily) {
 					if (!session) throw new Error("Select a qualified model family before starting a request.");
 					const authorized = await session.authorizeFamilyRequest(requestModel);
 					requestOptions?.signal?.throwIfAborted();
 					requestModel = authorized.model;
+					vertexProject = authorized.project;
 					requestOptions = { ...requestOptions, apiKey: authorized.apiKey };
 				}
 				if (
@@ -2176,7 +2182,11 @@ async function createAgentSessionInternal(
 							}
 						: context,
 				);
-				return streamSimple(requestModel, providerContext, requestOptions);
+				return streamSimple(
+					requestModel,
+					providerContext,
+					vertexProject ? { ...requestOptions, project: vertexProject, location: "global" } : requestOptions,
+				);
 			},
 			cursorExecHandlers: workspace ? undefined : cursorExecHandlers,
 			transformToolCallArguments: (args, _toolName) => {
