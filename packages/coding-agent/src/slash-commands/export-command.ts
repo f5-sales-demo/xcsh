@@ -132,7 +132,7 @@ export async function handleExportResourceCommand(
 
 	const { ContextService } = await import("../services/xcsh-context");
 	const { createContextEnv } = await import("../services/context-env");
-	const { settings } = await import("../config/settings");
+	const settings = ctx.settings;
 
 	const fmt = parsed.outputFormat;
 
@@ -162,6 +162,7 @@ export async function handleExportResourceCommand(
 				client: new ResourceClient({
 					apiUrl,
 					apiToken,
+					tenant: delegatedTenant?.tenantId,
 					namespace,
 					transport: delegatedTenant
 						? new SingleAttemptTransport(apiToken, undefined, url => assertDelegatedRequest(apiUrl, url))

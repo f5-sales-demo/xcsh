@@ -30,8 +30,8 @@ jobs:
     timeout-minutes: 35
     permissions:
       contents: read
-      pull-requests: read
-      checks: read
+      pull-requests: read # Resolve the active PR and its exact head.
+      checks: read # Wait for the three required PR checks before preflight.
     outputs:
       pr: ${{ steps.candidate.outputs.pr }}
       head: ${{ steps.candidate.outputs.head }}

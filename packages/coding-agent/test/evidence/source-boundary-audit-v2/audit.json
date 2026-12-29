@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "8f36efde842f3086d9d49bc1fb1a095b3e49ae0b",
-  "fingerprint": "43a6a8747975cd830c6fe29f61405760d13632f1bcae6e2c8216680fa17dd8f4",
+  "revision": "0d42a5616a5999eb916060fb634852e02975033a",
+  "fingerprint": "f3cbf23e094a95cc0430447101c82c66b3006d5b9c7ebc3e0680b2817c8ba7c5",
   "counts": {
     "total": 301,
     "components": 138,
@@ -12534,7 +12534,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "resources",
-      "sha256": "bc57cc0782b714499d87b7d56686569807e2c62ed82a179775264fddc5c9a222",
+      "sha256": "3184359993a1491d07a79ab107ccc3380fad6d04968682357026d8eb7d805590",
       "exports": [
         "getExportKindCompletions",
         "handleExportResourceCommand"
@@ -13239,7 +13239,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "resources",
-      "sha256": "af9badd5c809c5aaae77a65e41896ca2edd14715721e2d6f2fa40c39d878a4b8",
+      "sha256": "e8c7dbef02f84ca7e532ebb282c3578eb26bddd9af8e90f7caf2f5c4a2604f39",
       "exports": [
         "getKindCompletions",
         "handleResourceCommand"
@@ -14040,6 +14040,7 @@
         "packages/coding-agent/test/session/messages-repair.test.ts",
         "packages/coding-agent/test/session/messages-sanitize.test.ts",
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
+        "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/status-line-path.test.ts",
         "packages/coding-agent/test/system-prompt-absent-plugins.test.ts",
         "packages/coding-agent/test/system-prompt-command-execution.test.ts",
@@ -19714,6 +19715,7 @@
         "packages/coding-agent/test/settings-theme-active-marker.test.ts",
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
+        "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/sol-uat-launch.test.ts",
         "packages/coding-agent/test/status-line-token-rate.test.ts",
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
