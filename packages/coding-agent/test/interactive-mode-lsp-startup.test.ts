@@ -255,7 +255,8 @@ describe("InteractiveMode welcome banner status checks", () => {
 		await Bun.sleep(0);
 		mode.editorContainer.children[0].handleInput?.("\x1b");
 		expect(mode.editor.focused).toBe(true);
-		expect(render()).toContain("/map and /cloud-status are available");
+		expect(render()).not.toContain("Enter to reopen setup");
+		expect(render()).not.toContain("/map and /cloud-status are available");
 
 		for (const chunk of chunks) mode.editor.handleInput(chunk);
 		expect(mode.editor.getText()).toBe("/cloud-status invalid");
@@ -287,7 +288,10 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(render()).not.toContain("/context");
 		expect(mode.editor.focused).toBe(false);
 		mode.editorContainer.children[0].handleInput?.("\x1b");
-		expect(render()).toContain("Enter to reopen setup");
+		expect(render()).not.toContain("Enter to reopen setup");
+		mode.editor.handleInput("\r");
+		expect(mode.editor.focused).toBe(false);
+		mode.editorContainer.children[0].handleInput?.("\x1b");
 		mode.editor.setText("keep this draft");
 		mode.editor.handleInput("\x04");
 		expect(shutdown).toHaveBeenCalledTimes(1);

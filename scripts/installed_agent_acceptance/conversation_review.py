@@ -48,7 +48,10 @@ def check_support_panel(
         )
         terminal.send("\x1b")
         terminal.wait(
-            lambda: "Enter to reopen setup" in terminal.screen.text(),
+            lambda: (
+                "Command Center" in terminal.screen.text()
+                and "Add Model Provider" not in terminal.screen.text()
+            ),
             "support-composer-without-model",
         )
     terminal.paste_prompt(turn.prompt)
