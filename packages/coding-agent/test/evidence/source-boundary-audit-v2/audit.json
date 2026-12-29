@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d0d5697954e6a12a9119a23e72d5bd426d903088",
+  "revision": "a2d00dfc62fb1cfd21487755e726163d40e2a737",
   "fingerprint": "bc0551d6e6ce9d0720f59a7c6756942101f40622c6dcfb9fc71ba96e72d23dce",
   "counts": {
     "total": 288,
@@ -12262,6 +12262,7 @@
         "packages/coding-agent/test/scripts/macos-homebrew-app.test.ts",
         "packages/coding-agent/test/scripts/macos-release-provenance.test.ts",
         "packages/coding-agent/test/scripts/release-staged-guard.test.ts",
+        "packages/coding-agent/test/scripts/sanitize-generated-content.test.ts",
         "packages/coding-agent/test/sdk-profile-builder.test.ts",
         "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/services/ai-assistant-admission.test.ts",
