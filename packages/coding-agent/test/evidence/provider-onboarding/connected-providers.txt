@@ -1,0 +1,16 @@
+╭──────────────────────────────────────────────────────────────────────────╮
+│ Model providers                                                          │
+│ ChatGPT Plus/Pro: unconfigured · LiteLLM: connected · Abliteration:      │
+│ unconfigured · Gemini · Vertex AI: unconfigured                          │
+├──────────────────────────────────────────────────────────────────────────┤
+│  Apply model family                                                     │
+│   Add Model Provider                                                     │
+│   Reconnect provider                                                     │
+│   Refresh catalog                                                        │
+│   Remove connection                                                      │
+│                                                                          │
+│ Apply model family                                                       │
+│                                                                          │
+│ Enter: select                                                            │
+│ ↑↓: move · Esc: back                                                     │
+╰──────────────────────────────────────────────────────────────────────────╯

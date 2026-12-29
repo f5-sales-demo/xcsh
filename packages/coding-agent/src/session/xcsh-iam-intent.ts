@@ -6,7 +6,8 @@ import type { SessionEntry } from "./session-manager";
 
 export const IAM_TOOL = "xcsh_iam";
 export const IAM_MODEL_ACK =
-	"The IAM operation finished. Its result is visible locally. Continue any other requested work.";
+	"The IAM operation finished. Its result is visible locally. Do not repeat this IAM request. Continue any other requested work.";
+export const IAM_REPORT_ALREADY_SHOWN = "The matching IAM report is already visible in this turn.";
 
 export function iamBinding(execution: ContextExecutionSnapshot): string | undefined {
 	const url = execution.environment[XCSH_API_URL];
@@ -41,13 +42,15 @@ export function findIamReport(branch: readonly SessionEntry[], binding: string):
 		if (entry?.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== IAM_TOOL)
 			continue;
 		const report = entry.message.details;
-		return isIamToolReport(report) && report.binding === binding ? report : undefined;
+		if (isIamToolReport(report)) return report.binding === binding ? report : undefined;
+		const content = entry.message.content[0];
+		if (content?.type !== "text" || content.text !== IAM_REPORT_ALREADY_SHOWN) return;
 	}
 }
 
 type AnalysisField = "status" | "tenantOwner" | "groups" | "namespaces" | "assignments" | "expiry";
 export type IamAnalysis = { field: AnalysisField; aggregate: boolean };
-type IamIntent = { queries: IamQuery[]; analysis?: IamAnalysis } | { message: string };
+type IamIntent = { queries: IamQuery[]; analysis?: IamAnalysis; acronym?: string } | { message: string };
 
 const collections: Record<string, IamCollection> = {
 	user: "users",
@@ -194,6 +197,14 @@ export function prepareIamIntent(input: string, prior?: IamToolReport): IamInten
 	const question = requestText(input);
 	if (asksIamWriteCapability(question))
 		return { message: "IAM reporting is read-only. It displays IAM records and their configuration." };
+
+	const acronymRequest = /^use `?xcsh_iam`? to (.+?) and tell me what ([a-z][a-z0-9]{1,11}) stands for$/i.exec(
+		question,
+	);
+	if (acronymRequest) {
+		const read = parseIamRead(acronymRequest[1], prior);
+		if (read && typeof read !== "string") return { queries: [read], acronym: acronymRequest[2] };
+	}
 	const analysis = targeted(
 		`(?:analy[sz]e|assess|compare) (?:the )?(status|tenant ownership|groups|namespaces|assignments|expiry) (?:of|for|across) (?:(the|those|that) )?(${collectionPattern})(?: ${canonical})?`,
 		question,

@@ -967,8 +967,14 @@ export class AuthStorage {
 	 * Remove credential for a provider.
 	 */
 	async remove(provider: string): Promise<void> {
-		provider = canonicalizeOAuthProviderId(provider);
+		this.#removeStoredCredential(canonicalizeOAuthProviderId(provider));
+	}
+
+	#removeStoredCredential(provider: string, verify = false): void {
 		this.#store.deleteAuthCredentialsForProvider(provider, "deleted by user");
+		if (verify && this.listPersistedProviderIds().includes(provider)) {
+			throw new Error("The credential is still in the credential store.");
+		}
 		this.#data.delete(provider);
 		this.#resetProviderAssignments(provider);
 	}
@@ -978,6 +984,11 @@ export class AuthStorage {
 	 */
 	list(): string[] {
 		return [...this.#data.keys()];
+	}
+
+	/** List provider IDs from disk, including credentials hidden from runtime auth. */
+	listPersistedProviderIds(): string[] {
+		return this.#store.listProviders().sort();
 	}
 
 	/**
@@ -1079,6 +1090,8 @@ export class AuthStorage {
 			onAuth: (info: { url: string; openUrl?: string; instructions?: string }) => void;
 			/** onPrompt is required for some providers (github-copilot, openai-codex) */
 			onPrompt: (prompt: OAuthPrompt) => Promise<string>;
+			/** Serialize the final credential write with other profile mutations. */
+			commitCredential?: (commit: () => Promise<void>) => Promise<void>;
 			/** Validate the confirmed Vertex project before replacing its stored connection. */
 			confirmVertexProject?: (accessToken: string, loginId: string) => Promise<string>;
 		},
@@ -1086,9 +1099,20 @@ export class AuthStorage {
 		let credentials: OAuthCredentials;
 		const credentialProvider = canonicalizeOAuthProviderId(provider);
 		if (credentialProvider === "anthropic") throw new Error(ANTHROPIC_SUBSCRIPTION_RETIRED);
+		const readBinding = () => JSON.stringify(this.#store.listAuthCredentials(credentialProvider));
+		const priorBinding = ctrl.commitCredential ? readBinding() : undefined;
+		const commitCredential = (commit: () => Promise<void>) => {
+			const guarded = () => {
+				ctrl.signal?.throwIfAborted();
+				if (priorBinding !== undefined && priorBinding !== readBinding())
+					throw new Error("The saved provider connection changed during sign-in. Start sign-in again.");
+				return commit();
+			};
+			return ctrl.commitCredential ? ctrl.commitCredential(guarded) : guarded();
+		};
 		const saveApiKeyCredential = async (apiKey: string): Promise<void> => {
 			const newCredential: ApiKeyCredential = { type: "api_key", key: apiKey };
-			await this.set(credentialProvider, newCredential);
+			await commitCredential(() => this.set(credentialProvider, newCredential));
 		};
 		const manualCodeInput = () => ctrl.onPrompt({ message: "Paste the authorization code (or full redirect URL):" });
 		switch (provider) {
@@ -1340,18 +1364,19 @@ export class AuthStorage {
 				newCredential.access,
 				newCredential.vertexLoginId,
 			);
-			ctrl.signal?.throwIfAborted();
-			await this.set(credentialProvider, newCredential);
+			await commitCredential(() => this.set(credentialProvider, newCredential));
 			return;
 		}
-		await this.#upsertOAuthCredential(credentialProvider, newCredential);
+		await commitCredential(() => this.#upsertOAuthCredential(credentialProvider, newCredential));
 	}
 
 	/**
 	 * Logout from a provider.
 	 */
 	async logout(provider: string): Promise<void> {
-		await this.remove(provider);
+		const canonical = canonicalizeOAuthProviderId(provider);
+		const persisted = canonical !== provider && this.listPersistedProviderIds().includes(provider);
+		this.#removeStoredCredential(persisted ? provider : canonical, true);
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────────
@@ -2599,6 +2624,7 @@ function extractOAuthTokenIdentifiers(token: string | undefined): string[] | und
 export class AuthCredentialStore {
 	#db: Database;
 	#listActiveStmt: Statement;
+	#listProviderIdsStmt: Statement;
 	#listActiveByProviderStmt: Statement;
 	#listDisabledByProviderStmt: Statement;
 	#insertStmt: Statement;
@@ -2623,6 +2649,9 @@ export class AuthCredentialStore {
 
 		this.#listActiveStmt = this.#db.prepare(
 			"SELECT id, provider, credential_type, data, disabled_cause, identity_key FROM auth_credentials WHERE disabled_cause IS NULL ORDER BY id ASC",
+		);
+		this.#listProviderIdsStmt = this.#db.prepare(
+			"SELECT provider FROM auth_credentials WHERE disabled_cause IS NULL GROUP BY provider ORDER BY MIN(id)",
 		);
 		this.#listActiveByProviderStmt = this.#db.prepare(
 			"SELECT id, provider, credential_type, data, disabled_cause, identity_key FROM auth_credentials WHERE provider = ? AND disabled_cause IS NULL ORDER BY id ASC",
@@ -3304,12 +3333,7 @@ export class AuthCredentialStore {
 	 * List all providers with credentials.
 	 */
 	listProviders(): string[] {
-		const rows = this.#listActiveStmt.all() as AuthRow[];
-		const providers = new Set<string>();
-		for (const row of rows) {
-			providers.add(row.provider);
-		}
-		return Array.from(providers);
+		return (this.#listProviderIdsStmt.all() as { provider: string }[]).map(row => row.provider);
 	}
 
 	/**
@@ -3323,6 +3347,7 @@ export class AuthCredentialStore {
 		if (this.#closed) return;
 		this.#closed = true;
 		this.#listActiveStmt.finalize();
+		this.#listProviderIdsStmt.finalize();
 		this.#listActiveByProviderStmt.finalize();
 		this.#listDisabledByProviderStmt.finalize();
 		this.#insertStmt.finalize();

@@ -83,7 +83,7 @@ export function rewriteCopilotAuthError(errorMessage: string, error: unknown, pr
 	if (provider !== "github-copilot") return errorMessage;
 	const status = extractHttpStatusFromError(error);
 	if (status === 401) {
-		return `GitHub Copilot authentication failed (HTTP 401). Your token may have been revoked. Please re-login with /login github-copilot`;
+		return `GitHub Copilot authentication failed (HTTP 401). Your token may have been revoked. Set COPILOT_GITHUB_TOKEN to a valid token.`;
 	}
 	if (status === 403) {
 		return `GitHub Copilot access denied (HTTP 403). Your account may not have access to this model or feature. Check your Copilot plan or model policy settings.`;

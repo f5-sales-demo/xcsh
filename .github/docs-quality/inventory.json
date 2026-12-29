@@ -2301,13 +2301,23 @@
             "candidate-cli"
           ],
           "legacyConceptIds": [],
+          "purpose": "Show equivalent provider actions, accepted provider IDs, and safe key input.",
+          "readerQuestion": "How do I manage provider connections from the shell?",
+          "text": "Manage connections from the shell"
+        },
+        {
+          "evidence": [
+            "source-authority",
+            "candidate-cli"
+          ],
+          "legacyConceptIds": [],
           "purpose": "Describe Google OAuth, project confirmation, tier assignments, and reconnection.",
           "readerQuestion": "How do I connect Gemini on Vertex AI?",
           "text": "Connect Gemini on Vertex AI"
         }
       ],
       "path": "docs/en/getting-started/model-authentication.mdx",
-      "purpose": "Guide users through provider-owned sign-in, explicit model selection, verification, and logout.",
+      "purpose": "Guide users through provider sign-in, family selection, catalog refresh, and connection removal.",
       "readerNeed": "Authenticate a model provider: Configure an API key or supported subscription login without placing credentials in project files.",
       "sourceAuthority": [
         "packages/coding-agent/src/cli.ts",

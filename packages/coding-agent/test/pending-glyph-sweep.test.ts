@@ -17,8 +17,8 @@ async function readSrc(rel: string): Promise<string> {
 }
 
 describe("pending glyph — removed from tool-call-context renderers (PR #207)", () => {
-	it("oauth-selector checking fallback no longer uses theme.status.pending", async () => {
-		const src = await readSrc("modes/components/oauth-selector.ts");
+	it("model family selector checking fallback no longer uses theme.status.pending", async () => {
+		const src = await readSrc("modes/components/model-family-selector.ts");
 		expect(src).not.toMatch(/theme\.status\.pending/);
 	});
 

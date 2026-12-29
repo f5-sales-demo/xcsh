@@ -2179,8 +2179,12 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.#selectorController.handleSessionDeleteCommand();
 	}
 
-	showProviderLogout(): Promise<void> {
-		return this.#selectorController.showProviderLogout();
+	async handleModelCommand(args: string): Promise<void> {
+		try {
+			await this.#selectorController.handleModelCommand(args);
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
 	}
 
 	showHookConfirm(title: string, message: string): Promise<boolean> {

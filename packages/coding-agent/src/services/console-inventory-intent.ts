@@ -1,12 +1,16 @@
+import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
 import { normalizeConsoleTerm as normalize } from "../internal-urls/console-link-types";
 import {
 	consoleInventoryColumns,
+	consoleInventoryDrawer,
 	consoleInventoryRoute,
 	consoleInventoryRoutes,
+	inventoryCardRowNamespace,
 	inventoryQueryForOptions,
 	inventoryRouteLabel,
 	isHealthCheckRoute,
 	isOriginPoolRoute,
+	isSharedInventory,
 	newConsoleInventoryQuery,
 	parseInventoryRouteSelection,
 } from "./console-inventory";
@@ -36,7 +40,29 @@ type LocalIntent =
 	| { kind: "query"; query: InventoryQuery }
 	| { kind: "update"; query: InventoryQuery; cardId: string }
 	| { kind: "details"; card: InventoryCard }
+	| { kind: "compound"; reads: (InventoryQuery | "first-row")[] }
 	| { kind: "clarify"; message: string };
+
+const firstRow = /^(?:open|show|inspect|describe)(?: me)? (?:the )?first (?:one|result|row)$/i;
+const narrowNames =
+	/^(?:only (?:the )?(?:ones|rows|results) with names? containing|(?:filter (?:by )?)?names? contain(?:s|ing)?)\s+["'`]?([\w.@ -]{1,253}?)["'`]?$/i;
+
+export function firstInventoryRow(card: InventoryCard): Extract<LocalIntent, { kind: "query" | "clarify" }> {
+	const route = card.query.routeId ? consoleInventoryRoute(card.query.routeId) : undefined;
+	const name = card.rowNames?.[0] ?? card.rows[0]?.[card.query.columns.indexOf("name")];
+	if (
+		!route ||
+		card.state ||
+		!isInventoryObjectName(name) ||
+		(route.reader?.kind !== "openapi-files" && !(route.reader?.kind === "collection" && route.reader.detail))
+	)
+		return { kind: "clarify", message: "This inventory has no verified named first row to open." };
+	const namespace = inventoryCardRowNamespace(card, 0, route);
+	return {
+		kind: "query",
+		query: { ...newConsoleInventoryQuery(route, namespace ?? undefined), filters: { exactName: name } },
+	};
+}
 
 function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 	const query = card.query;
@@ -47,6 +73,9 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 		query: { ...query, ...changes },
 		cardId: card.id,
 	});
+	if (firstRow.test(text) && isSharedInventory(route)) return firstInventoryRow(card);
+	const narrowed = narrowNames.exec(text)?.[1];
+	if (narrowed && isSharedInventory(route)) return update({ filters: { ...query.filters, name: narrowed } });
 	if (/^(?:(?:show|open)(?: me)? (?:the )?)?(?:details|full values)$/i.test(text)) return { kind: "details", card };
 	if (/^(?:clear|reset|remove)(?: all)? (?:the )?filters$/i.test(text))
 		return update({
@@ -93,6 +122,8 @@ export function consoleInventoryIntent(
 	question: string,
 	prior?: InventoryCard,
 	originPoolRoute?: string,
+	adjacentCards: readonly InventoryCard[] = [],
+	includeShared = true,
 ): LocalIntent | undefined {
 	const text = question
 		.trim()
@@ -115,6 +146,16 @@ export function consoleInventoryIntent(
 					message: "Use /inventory --route ROUTE_ID [--namespace NAMESPACE] with a registered Console route ID.",
 				};
 	}
+	if (
+		adjacentCards.length > 1 &&
+		adjacentCards.some(card => isSharedInventory(consoleInventoryRoute(card.query.routeId ?? ""))) &&
+		adjacentCards.some(card => followUp(text, card))
+	) {
+		return {
+			kind: "clarify",
+			message: "Which inventory should I use? " + adjacentCards.map(card => card.title).join(", ") + ".",
+		};
+	}
 	if (prior) {
 		if (
 			/^(?:(?:show|go to) (?:me )?(?:the )?)?(?:(?:next|previous|first|last) page|page \d+)$|^(?:(?:show|use|set) )?(?:\d+ (?:rows )?per page|(?:a )?page size of \d+)$/i.test(
@@ -125,6 +166,8 @@ export function consoleInventoryIntent(
 		const intent = followUp(text, prior);
 		if (intent) return intent;
 	}
+	const shared = includeShared ? sharedConfigurationIntent(text) : undefined;
+	if (shared) return shared;
 	const origin = originPoolIntent(text, originPoolRoute, true);
 	if (origin) return origin;
 	const request =
@@ -299,6 +342,143 @@ export function consoleInventoryIntent(
 			kind: "clarify",
 			message: `Choose a Console destination:\n${matches.map(inventoryRouteLabel).join("\n")}`,
 		};
+}
+
+const sharedWorkspace = /\b(?:in|from|within|under)\s+(?:the\s+)?shared configuration(?:\s+workspace)?\b/i;
+const sharedReadVerb =
+	/^(?:(?:could|would|can) you\s+)?(?:please\s+)?(?:show|list|display|fetch|retrieve|pull up|bring up|get|find|view|open|inspect|describe|what (?:are|is))(?: me)?\s+/i;
+const leadingQuantity = /^(?:(?:all|every|the|my)\s+)+/i;
+
+function sharedConfigurationIntent(text: string): LocalIntent | undefined {
+	const workspace = sharedWorkspace.test(text);
+	const verb = sharedReadVerb.exec(text);
+	if (!verb) return;
+	const subject = text.slice(verb[0].length);
+	const parts = subject.split(
+		/\s*;\s*|,?\s+(?:and\s+)?then\s+|,?\s+and\s+(?=(?:(?:please\s+)?(?:show|list|display|fetch|retrieve|pull up|get|find|view|inspect|describe)\s+)|[a-z])/i,
+	);
+	const intents = parts.map(clause => {
+		const ownWorkspace = sharedWorkspace.test(clause);
+		if (firstRow.test(clause.trim())) return "first-row" as const;
+		const terms = clause.replace(sharedReadVerb, "");
+		const shared = sharedConfigurationRead(
+			terms,
+			ownWorkspace || (workspace && !/\b(?:in|from)\b.+\bworkspace\b/i.test(terms)),
+		);
+		if (shared || ownWorkspace || !workspace || !/\b(?:in|from|within)\b/i.test(terms)) return shared;
+		const other = consoleInventoryIntent("Show " + terms, undefined, undefined, [], false);
+		if (other?.kind === "origin-pool" || other?.kind === "query")
+			return { kind: "query" as const, query: other.query };
+		if (other?.kind !== "list" || !other.routeId) return undefined;
+		const route = consoleInventoryRoute(other.routeId);
+		if (route)
+			return {
+				kind: "query" as const,
+				query: { ...newConsoleInventoryQuery(route, other.namespace), namespaceScope: other.namespaceScope },
+			};
+		return undefined;
+	});
+	if (parts.length > 1 && intents.some(intent => intent && intent !== "first-row")) {
+		const reads: (InventoryQuery | "first-row")[] = [];
+		for (const intent of intents) {
+			if (intent && intent !== "first-row" && intent.kind === "query") reads.push(intent.query);
+			else if (intent === "first-row" && reads.length === 1) reads.push(intent);
+			else
+				return intent && intent !== "first-row" && intent.kind === "clarify"
+					? intent
+					: { kind: "clarify", message: "Give the Console destination and scope for each inventory read." };
+		}
+		return { kind: "compound", reads };
+	}
+	return (
+		sharedConfigurationRead(subject, workspace) ??
+		(workspace
+			? {
+					kind: "clarify",
+					message: "Which Shared Configuration inventory should I open? Give its Console page name.",
+				}
+			: undefined)
+	);
+}
+
+function sharedConfigurationRead(
+	subject: string,
+	qualified: boolean,
+): Extract<LocalIntent, { kind: "query" | "clarify" }> | undefined {
+	const namespace = namedInventoryNamespace.exec(subject);
+	const selected = selectedInventoryNamespace.test(subject);
+	const all = allInventoryNamespaces.test(subject);
+	let words = subject
+		.replace(leadingQuantity, "")
+		.replace(sharedWorkspace, "")
+		.replace(namedInventoryNamespace, "")
+		.replace(allInventoryNamespaces, "")
+		.replace(selectedInventoryNamespace, "")
+		.replace(/^(?:the )?details? (?:for|of)\s+/i, "")
+		.replace(/\s+please$/i, "")
+		.trim();
+	const nameFilter =
+		/\s+(?:with names? containing|where (?:the )?name contains)\s+["'`]?([\w.@ -]{1,253}?)["'`]?$/i.exec(words);
+	if (nameFilter) words = words.slice(0, nameFilter.index).trim();
+	const named = /\s+(?:named|called)\s+["'`]?([a-z][a-z0-9-]{0,62})["'`]?$/i.exec(words);
+	if (named) words = words.slice(0, named.index).trim();
+	const columns = /\s+(?:with|showing)\s+(?:only\s+)?(.+?)\s+columns?$/i.exec(words);
+	if (columns) words = words.slice(0, columns.index).trim();
+	const drawer = consoleInventoryDrawer(words);
+	const routes = consoleInventoryRoutes().filter(route => isSharedInventory(route));
+	const normalized = normalize(words);
+	const exact = routes.filter(
+		route => route.id === words || (qualified && sharedRouteNames(route).includes(normalized)),
+	);
+	if (!qualified && !drawer && !exact.length) return;
+	if (drawer && !named)
+		return { kind: "clarify", message: "Give one exact object name for this Console configuration view." };
+	const candidates = drawer ? [drawer] : exact;
+	if (candidates.length > 1)
+		return {
+			kind: "clarify",
+			message: "Choose a Console destination:\n" + candidates.map(inventoryRouteLabel).join("\n"),
+		};
+	const route = candidates[0];
+	if (!route) return;
+	const requested = namespace?.[1]?.toLowerCase();
+	if (route.scope.kind === "fixed" && (all || selected || (requested && requested !== route.scope.namespace)))
+		return { kind: "clarify", message: "This Console destination uses namespace " + route.scope.namespace + "." };
+	if ((all || selected || requested) && route.scope.kind === "tenant")
+		return { kind: "clarify", message: "This Console destination does not use a namespace selector." };
+	if (named && (!isInventoryObjectName(named[1]) || !route.reader))
+		return { kind: "clarify", message: "Give a valid object name for a Console destination with inventory rows." };
+	const query = newConsoleInventoryQuery(route, requested);
+	if (requested) query.namespaceScope = "explicit";
+	if (named) query.filters.exactName = named[1];
+	if (nameFilter) query.filters.name = nameFilter[1];
+	if (columns) {
+		const fields = consoleInventoryColumns(route);
+		const ids = columns[1]!
+			.split(/\s*,\s*|\s+and\s+/i)
+			.map(
+				value =>
+					fields.find(field => [field.id, field.label].some(label => normalize(label) === normalize(value)))?.id,
+			);
+		if (!ids.every((id): id is string => id !== undefined))
+			return {
+				kind: "clarify",
+				message:
+					"Available columns for " + route.label + " are " + fields.map(field => field.label).join(", ") + ".",
+			};
+		query.columns = [...new Set(ids)];
+		query.customColumns = true;
+	}
+	return { kind: "query", query };
+}
+
+function sharedRouteNames(route: ConsoleInventoryRoute) {
+	const labels = [
+		route.label,
+		...route.aliases,
+		...route.breadcrumbs.slice(2).map((_label, index, rest) => rest.slice(index).join(" ")),
+	];
+	return labels.map(normalize);
 }
 
 function waapInventoryRequest(subject: string, named?: string) {

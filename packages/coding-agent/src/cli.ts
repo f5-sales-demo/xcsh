@@ -87,6 +87,13 @@ function requestsHelp(args: readonly string[]): boolean {
 
 /** Run the CLI with the given argv (no `process.argv` prefix). */
 export function runCli(argv: string[]): Promise<void> {
+	if (argv[0] === "models" && requestsHelp(argv.slice(1))) {
+		return import("./commands/models").then(m => {
+			const action = argv[1]?.startsWith("-") ? undefined : argv[1];
+			const output = m.formatModelsHelp(APP_NAME, action);
+			writeCliOutput(process.stdout, `${output || m.formatModelsHelp(APP_NAME)}\n`);
+		});
+	}
 	if (argv[0] === "context" && argv[1] === "validate" && requestsHelp(argv.slice(2))) {
 		return import("./cli/built-in-help").then(async m => {
 			writeCliOutput(process.stdout, await m.getBuiltInHelp(["context", "validate"]));

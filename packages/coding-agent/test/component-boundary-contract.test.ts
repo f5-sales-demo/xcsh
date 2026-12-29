@@ -28,7 +28,6 @@ import { CustomMessageComponent } from "../src/modes/components/custom-message";
 import { DynamicBorder } from "../src/modes/components/dynamic-border";
 import { HookMessageComponent } from "../src/modes/components/hook-message";
 import { appKeyHint, rawKeyHint } from "../src/modes/components/keybinding-hints";
-import { LiteLLMModelSelectorComponent } from "../src/modes/components/litellm-model-selector";
 import { createLoginPromptInput } from "../src/modes/components/login-prompt-input";
 import { PlanPreviewComponent } from "../src/modes/components/plan-preview";
 import { QueueModeSelectorComponent } from "../src/modes/components/queue-mode-selector";
@@ -38,9 +37,7 @@ import { ThemeSelectorComponent } from "../src/modes/components/theme-selector";
 import { ThinkingSelectorComponent } from "../src/modes/components/thinking-selector";
 import { TranscriptNoticeComponent } from "../src/modes/components/transcript-notice";
 import { TtsrNotificationComponent } from "../src/modes/components/ttsr-notification";
-import { VllmModelSelectorComponent } from "../src/modes/components/vllm-model-selector";
-import { LITELLM_LOGIN_MODEL_CHOICES } from "../src/modes/controllers/login-model";
-import { getProviderDisplayName, providerPresentation } from "../src/modes/controllers/provider-presentation";
+import { getProviderDisplayName } from "../src/modes/controllers/provider-presentation";
 import { getEditorTheme, getMarkdownTheme, getSelectListTheme, initTheme, theme } from "../src/modes/theme/theme";
 import { actionRenderer } from "../src/tools/action-renderer";
 import { runInteractiveBashPty } from "../src/tools/bash-interactive";
@@ -139,19 +136,6 @@ describe("remaining first-party component boundaries", () => {
 		const selected = vi.fn();
 		const cancelled = vi.fn();
 		const selectors = [
-			new LiteLLMModelSelectorComponent(LITELLM_LOGIN_MODEL_CHOICES, selected, cancelled),
-			new VllmModelSelectorComponent(
-				[
-					{
-						label: "synthetic-model",
-						description: "Disposable model",
-						provider: "vllm",
-						modelId: "synthetic-model",
-					},
-				],
-				selected,
-				cancelled,
-			),
 			new QueueModeSelectorComponent("one-at-a-time", selected, cancelled),
 			new ShowImagesSelectorComponent(true, selected, cancelled),
 			new ThinkingSelectorComponent(
@@ -293,7 +277,6 @@ describe("remaining first-party component boundaries", () => {
 		expect(ring.peek()).toBe("one");
 
 		expect(getProviderDisplayName("openai-codex")).toBe("ChatGPT");
-		expect(providerPresentation("openai-codex").category).toBe("Subscriptions");
 		expect(typeof selectSession).toBe("function");
 		expect(typeof actionRenderer.renderCall).toBe("function");
 		expect(typeof runInteractiveBashPty).toBe("function");

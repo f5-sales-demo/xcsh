@@ -27,6 +27,8 @@ import { theme } from "../modes/theme/theme";
 import type { InteractiveModeContext } from "../modes/types";
 import { personProfileService } from "../person-profile/service";
 import { resolveRemoteThreadId } from "../remote-control/thread-identity";
+import { MODEL_FAMILY_IDS } from "../routing/model-families";
+import { MODEL_PROVIDER_IDS, modelProviderActions, modelProviderOptions } from "../routing/model-provider-command";
 import { createContextEnv } from "../services/context-env";
 import { isInventoryObjectName } from "../services/http-load-balancer-inventory";
 import { ContextService } from "../services/xcsh-context";
@@ -530,9 +532,36 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	{
 		name: "model",
 		description: t("commands.model.description"),
-		handle: (_command, runtime) => {
-			runtime.ctx.showModelSelector();
+		allowArgs: true,
+		subcommands: Object.entries(modelProviderActions).map(([name, action]) => ({
+			name,
+			description: action.description,
+			usage: name === "remove" ? "<provider> [--confirm]" : name === "list" ? "" : action.usage,
+			submitExact: name === "list",
+			getArgumentCompletions(prefix) {
+				const [target, option, ...tail] = prefix.split(/\s+/);
+				if (option === undefined) {
+					const values =
+						name === "apply"
+							? MODEL_FAMILY_IDS
+							: ["login", "refresh", "remove"].includes(name)
+								? MODEL_PROVIDER_IDS
+								: [];
+					return values.filter(value => value.startsWith(target)).map(value => ({ value, label: value }));
+				}
+				if (tail.length) return null;
+				const provider = MODEL_PROVIDER_IDS.find(id => id === target);
+				if (!provider) return null;
+				const flags =
+					name === "login" ? modelProviderOptions(provider, "slash") : name === "remove" ? ["--confirm"] : [];
+				return flags
+					.filter(flag => flag.startsWith(option))
+					.map(flag => ({ value: `${target} ${flag}`, label: flag }));
+			},
+		})),
+		handle: (command, runtime) => {
 			runtime.ctx.editor.setText("");
+			void runtime.ctx.handleModelCommand(command.args);
 		},
 	},
 	{
@@ -853,14 +882,6 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		description: t("commands.tree.description"),
 		handle: (_command, runtime) => {
 			runtime.ctx.showTreeSelector();
-			runtime.ctx.editor.setText("");
-		},
-	},
-	{
-		name: "logout",
-		description: t("commands.logout.description"),
-		handle: (_command, runtime) => {
-			void runtime.ctx.showProviderLogout();
 			runtime.ctx.editor.setText("");
 		},
 	},

@@ -2369,7 +2369,7 @@ describe("ModelRegistry", () => {
 				},
 			});
 		});
-		test("a discovery cache without live membership cannot qualify bundled GPT-5.6 Sol at startup", () => {
+		test("a discovery cache without live membership cannot qualify bundled GPT-5.6 Sol at startup", async () => {
 			const cached = {
 				...getBundledModel("litellm", "gpt-5.6-sol"),
 				input: ["text"] as Array<"text" | "image">,
@@ -2386,7 +2386,13 @@ describe("ModelRegistry", () => {
 
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
 
+			await registry.refresh("offline");
 			expect(registry.getProviderDiscoveryState("litellm")?.status).toBe("cached");
+			expect(registry.getProviderAccessState("litellm")).toMatchObject({
+				status: "configured-unverified",
+				catalogFreshness: "stale",
+				selectable: false,
+			});
 			expect(registry.find("litellm", "gpt-5.6-sol")).toBeUndefined();
 		});
 

@@ -252,7 +252,10 @@ verify_current_install() {
       --output "$HOME/xcsh-installed-agent-evidence/$phase-model-setup" \
       --backend deterministic --artifact-origin published \
       --startup-matrix --startup-case startup-family-submit \
-      --startup-case startup-family-focused-card
+      --startup-case startup-family-focused-card \
+      --startup-case startup-first-run \
+      --startup-case startup-provider-empty \
+      --startup-case startup-provider-unavailable
   fi
   after=$(snapshot_installed)
   test "$before" = "$after"

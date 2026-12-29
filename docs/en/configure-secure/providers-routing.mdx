@@ -13,19 +13,19 @@ head:
 
 ## How do I choose a model family?
 
-Open `/model` or press Ctrl+L. The wizard lists configured providers, including connections that need attention. Choose **Add Model Provider** to connect another provider.
+Open `/model` or press Ctrl+L. The panel shows provider connection status. Choose **Apply model family** to review an existing connection or **Add Model Provider** to connect another provider.
 
 - **LiteLLM** opens a choice between Anthropic and OpenAI. The Anthropic family assigns Haiku, Sonnet, and Opus to utility, balanced, and frontier over Anthropic Messages. The OpenAI family assigns Luna, Terra, and Sol over OpenAI Responses.
 - **ChatGPT Plus/Pro** selects the OpenAI family. Sol is the approved default. Optional assignments can fall back to Sol.
 - **Abliteration** selects the Chat Completions family. Flash serves utility requests, Flash v2 handles balanced turns and images, and Large v2 handles comparisons and text-only planning.
 
-Selecting a family changes the current conversation and saves the default. Selecting a provider with one qualified family saves that family directly. When a turn is running, xcsh applies the change after the turn finishes. A fresh conversation restores a usable saved family. A resumed conversation restores its committed assignments.
+Selecting a family changes the current conversation and saves the default. Adding a provider with one qualified family saves that family directly. When a turn is running, xcsh applies the change after the turn finishes. A fresh conversation restores a usable saved family. A resumed conversation restores its committed assignments.
 
-Choose **Reconnect provider** if a credential has expired. Choose **Refresh provider catalog** after the connection or model inventory changes. A failed connection or selection preserves the current family.
+Choose **Reconnect provider** if a credential has expired. Choose **Refresh catalog** after the connection or model inventory changes. A failed connection or selection preserves the current family.
 
 ## How do I connect Abliteration?
 
-Choose **Abliteration** in **Add Model Provider**. Paste a project API key into the masked prompt. The wizard checks the key against the project catalog before saving the connection. You can also set `ABLITERATION_API_KEY` or `ABLIT_KEY` in your environment. Use `/logout` to remove a stored key.
+Choose **Abliteration** in **Add Model Provider**. Paste a project API key into the masked prompt. The wizard checks the key against the project catalog before saving the connection. You can also set `ABLITERATION_API_KEY` or `ABLIT_KEY` in your environment. Use `/model remove abliteration` and confirm to remove a stored key.
 
 ## How do I confirm a route?
 
@@ -37,11 +37,14 @@ Check the selected model and transport in the conversation. Send a no-tool promp
 xcsh --model-family openai-codex/openai --no-tools --print "Explain DNS TTL."
 ```
 
-Other family IDs are `litellm/openai`, `litellm/anthropic`, and `abliteration/abliteration`. List discovered models with `xcsh --list-models <PROVIDER>`. Use `/model` in an interactive session to make a connection or set a default for future sessions.
+Run `xcsh models list` for provider and family IDs. Use `xcsh models apply <family>` to save the profile default. List individual discovered models with `xcsh --list-models <PROVIDER>`.
 
 ## Where does LiteLLM fit?
 
-The wizard saves the gateway URL and API key for the current profile. You can also supply `LITELLM_BASE_URL` and `LITELLM_API_KEY` in the runtime environment. In a split-route configuration, discovery uses the gateway's OpenAI model catalog, and generation uses `/openai/v1/responses` for GPT models and `/anthropic/v1/messages` for Claude models.
+The connection flow saves the gateway URL and API key for the current profile.
+Removing the connection preserves manually configured or ambiguous routes in `models.yml`.
+You can also supply `LITELLM_BASE_URL` and `LITELLM_API_KEY` in the runtime environment.
+In a split-route configuration, discovery uses the gateway's OpenAI model catalog, and generation uses `/openai/v1/responses` for GPT models and `/anthropic/v1/messages` for Claude models.
 
 The provider's `modelAllowlist` in `models.yml` can narrow its catalog. Use the `modelProviderAllowlist` setting to limit which supported providers appear in `/model`.
 

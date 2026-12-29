@@ -36,7 +36,6 @@ export const commands: CommandEntry[] = [
 	{ name: "json", load: () => import("../commands/json").then(m => m.default) },
 	{ name: "jupyter", load: () => import("../commands/jupyter").then(m => m.default) },
 	{ name: "lifecycle", load: () => import("../commands/lifecycle").then(m => m.default) },
-	{ name: "login", load: () => import("../commands/login").then(m => m.default) },
 	{ name: "manager", load: () => import("../commands/manager").then(m => m.default) },
 	{ name: "models", load: () => import("../commands/models").then(m => m.default) },
 	{ name: "office", load: () => import("../commands/office").then(m => m.default) },

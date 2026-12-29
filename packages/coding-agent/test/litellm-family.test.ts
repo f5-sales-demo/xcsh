@@ -3,16 +3,15 @@ import { join } from "node:path";
 import { Agent, type StreamFn } from "@f5-sales-demo/pi-agent-core";
 import { type AssistantMessage, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
-import type { Component, TUI } from "@f5-sales-demo/pi-tui";
+import type { Component } from "@f5-sales-demo/pi-tui";
 import { getAgentDir, setAgentDir, TempDir } from "@f5-sales-demo/pi-utils";
 import * as autoConfig from "../src/config/auto-config";
 import { ModelRegistry, type ProviderDiscoveryState } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { SETTINGS_SCHEMA } from "../src/config/settings-schema";
 import { ModelFamilySelectorComponent } from "../src/modes/components/model-family-selector";
-import { ModelSelectorComponent } from "../src/modes/components/model-selector";
 import { SelectorController } from "../src/modes/controllers/selector-controller";
-import { initTheme, theme } from "../src/modes/theme/theme";
+import { initTheme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import {
 	discoverLiteLLMFamilyModels,
@@ -20,6 +19,7 @@ import {
 	previewLiteLLMFamilyModels,
 } from "../src/routing/litellm-family";
 import { reviewModelFamily } from "../src/routing/model-families";
+import { ModelProviderOperations } from "../src/routing/model-provider-operations";
 import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -97,7 +97,7 @@ async function withFamilyFixture(
 ) {
 	const tmp = TempDir.createSync("xcsh-litellm-family-");
 	const auth = await AuthStorage.create(join(tmp.path(), "auth.db"));
-	const settings = Settings.isolated();
+	const settings = await Settings.open({ agentDir: join(tmp.path(), "profile") });
 	const registry = new ModelRegistry(auth, join(tmp.path(), "models.yml"));
 	await Bun.write(
 		join(tmp.path(), "models.yml"),
@@ -144,6 +144,35 @@ async function withFamilyFixture(
 		tmp.removeSync();
 	}
 }
+
+test("persists a shell family choice and requires a new family after removing the active connection", async () => {
+	await withFamilyFixture(async ({ session, settings, registry, manager }) => {
+		const operations = new ModelProviderOperations(registry, settings);
+		const answers: Model[] = [];
+		session.agent.streamFn = captureAnswers(answers);
+		await registry.authStorage.set("litellm", { type: "api_key", key: "synthetic-test-key" });
+		const review = await operations.reviewFamily(openaiFamily, session.sessionId, false);
+		await operations.applyFamily(openaiFamily, session.sessionId, review);
+		const readSaved = async () =>
+			(await Settings.open({ agentDir: settings.getAgentDir() })).get("routing.defaultModelFamily");
+		expect(await readSaved()).toBe(openaiFamily);
+		await session.applyModelFamily(openaiFamily, review, false);
+		await session.prompt("Give me a concise overview.");
+		const history = manager.getBranch().filter(entry => entry.type === "message");
+		expect(history.length).toBeGreaterThan(0);
+		expect(answers).toHaveLength(1);
+
+		const result = await operations.remove("litellm", async () => {
+			await session.requireFamilyAfterProviderRemoval("litellm", ["litellm", "anthropic"]);
+		});
+		expect(result).toMatchObject({ removed: true, issues: [] });
+		expect(await readSaved()).toBe("none");
+		expect(session.getModelPickerStatus()).toMatchObject({ familyAction: "/model" });
+		expect(manager.getBranch().filter(entry => entry.type === "message")).toEqual(history);
+		await expect(session.prompt("Give me another overview.")).rejects.toThrow("Choose a model family");
+		expect(answers).toHaveLength(1);
+	});
+});
 
 test("requires an online agent-qualified model for all tiers and previews the newest exact available route", async () => {
 	await withFamilyFixture(async ({ registry, session, available }) => {
@@ -314,96 +343,6 @@ test("authorization and persistence failures preserve the prior conversation and
 	});
 });
 
-test("the model picker previews exact routes and cancellation leaves the model untouched", async () => {
-	await initTheme();
-	const apply = vi.fn(async () => {});
-	await withFamilyFixture(async ({ registry, settings, session, available }) => {
-		const terminal = { rows: 12 };
-		const selector = new ModelSelectorComponent(
-			{ terminal, requestRender: vi.fn() } as unknown as TUI,
-			base,
-			settings,
-			registry,
-			[],
-			vi.fn(),
-			vi.fn(),
-			{
-				familyPicker: {
-					getStatus: () => session.getModelPickerStatus(),
-					isConfigured: () => true,
-					prepare: family => previewLiteLLMFamilyModels(registry, session.sessionId, family),
-					apply,
-				},
-			},
-		);
-		try {
-			const entry = selector.render(55);
-			const choice = Bun.stripANSI(entry.join("\n"));
-			expect(entry.length).toBeLessThanOrEqual(12);
-			expect(choice).toContain("This conversation");
-			expect(choice).toContain("Saved for new conversations");
-			expect(choice).toContain("Anthropic · LiteLLM");
-			expect(choice).toContain("OpenAI · LiteLLM");
-			expect(choice).toContain("Browse individual models…");
-			terminal.rows = 7;
-			selector.handleInput("\x1b[A");
-			expect(Bun.stripANSI(selector.render(55).join("\n"))).toContain(
-				`${theme.nav.cursor} Browse individual models…`,
-			);
-			selector.handleInput("\x1b[B");
-			terminal.rows = 30;
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			const preview = Bun.stripANSI(selector.render(100).join("\n"));
-			for (const model of Object.values(claude)) expect(preview).toContain(`anthropic/${model.id}`);
-			expect(preview).toContain("anthropic-messages");
-			expect(preview).toContain("Haiku");
-			expect(preview).toContain("Classify intent when needed");
-			expect(preview).toContain("Apply to this conversation and save as default");
-			selector.handleInput("\x1b");
-			expect(apply).not.toHaveBeenCalled();
-			selector.handleInput("\x1b[B");
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			const openaiPreview = Bun.stripANSI(selector.render(100).join("\n"));
-			expect(openaiPreview).toContain("litellm/gpt-6.2-sol");
-			expect(openaiPreview).toContain("openai-completions");
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			expect(apply).toHaveBeenCalledWith(openaiFamily, models);
-
-			selector.handleInput("\x1b");
-			available.splice(available.indexOf(models.utility), 1);
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			const rejected = Bun.stripANSI(selector.render(100).join("\n"));
-			expect(rejected).toContain("Luna · Handle quick requests");
-			expect(rejected).toContain("No qualified route");
-			expect(rejected).toContain("litellm/gpt-6.2-sol");
-			expect(rejected).toContain("Check routes again");
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			expect(apply).toHaveBeenCalledTimes(1);
-			selector.handleInput("\x1b");
-			selector.handleInput("\x1b[B");
-			selector.handleInput("\r");
-			await Bun.sleep(0);
-			selector.handleInput("\t");
-			for (const key of "sonnet") selector.handleInput(key);
-			const context = selector.getNavigationContext();
-			selector.handleInput("\x06");
-			expect(Bun.stripANSI(selector.render(100).join("\n"))).toContain("Browse individual models…");
-			selector.handleInput("\x1b[A");
-			selector.handleInput("\r");
-			expect(selector.getNavigationContext()).toEqual(context);
-			selector.handleInput("\x1b");
-			expect(Bun.stripANSI(selector.render(100).join("\n"))).toContain("Saved for new conversations");
-		} finally {
-			selector.dispose();
-		}
-	});
-});
-
 test.each([
 	{ qualified: "OpenAI only", includeOpenAI: true, includeAnthropic: false, expected: openaiFamily },
 	{ qualified: "Anthropic only", includeOpenAI: false, includeAnthropic: true, expected: anthropicFamily },
@@ -458,6 +397,7 @@ test.each([
 				updateEditorBorderColor: vi.fn(),
 				setHookStatus: vi.fn(),
 				showStatus: vi.fn(),
+				showWarning: vi.fn(),
 				showError,
 			} as unknown as InteractiveModeContext);
 			const render = () => Bun.stripANSI(active.render(100).join("\n"));
@@ -532,6 +472,7 @@ test("the controller shows the committed family and saved default across answer-
 			statusLine: { invalidate: vi.fn() },
 			updateEditorBorderColor: vi.fn(),
 			setHookStatus,
+			showWarning: vi.fn(),
 			showError: vi.fn(),
 		} as unknown as InteractiveModeContext);
 		const render = () => Bun.stripANSI(active.render(100).join("\n"));

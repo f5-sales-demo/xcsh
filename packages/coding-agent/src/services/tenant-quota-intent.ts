@@ -191,7 +191,7 @@ function quotaTarget(text: string): string {
 		.replace(/\b(?:quota|quotas|counter|counters)\b/g, " ");
 }
 
-function exactQuotaKeys(label: string): string[] {
+export function exactQuotaKeys(label: string): string[] {
 	const { exact, aliases } = names();
 	return exact.has(label) ? [label] : [...(aliases.get(label.replace(/[_-]+/g, " ")) ?? [])];
 }

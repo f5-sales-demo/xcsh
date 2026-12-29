@@ -71,20 +71,27 @@ describe("readLiteLLMConfig", () => {
 		expect(result?.apiBasePath).toBe("/v1");
 	});
 
-	test("preserves a custom LiteLLM API base path", () => {
-		const yml = [
-			"providers:",
-			"  anthropic:",
-			'    baseUrl: "https://proxy.example.com/anthropic"',
-			'    apiKey: "my-literal-key"',
-			"  litellm:",
-			'    baseUrl: "https://proxy.example.com/api/v1"',
-			'    apiKey: "my-literal-key"',
-		].join("\n");
-		fs.writeFileSync(modelsPath, yml);
+	test.each(["/v1", "/api", "/api/v1"])(
+		"separates the gateway URL from the saved API path %s for reconnect",
+		apiBasePath => {
+			const yml = [
+				"providers:",
+				"  anthropic:",
+				'    baseUrl: "https://proxy.example.com/anthropic"',
+				'    apiKey: "my-literal-key"',
+				"  litellm:",
+				`    baseUrl: "https://proxy.example.com${apiBasePath}"`,
+				'    apiKey: "my-literal-key"',
+			].join("\n");
+			fs.writeFileSync(modelsPath, yml);
 
-		expect(readLiteLLMConfig(modelsPath)?.apiBasePath).toBe("/api/v1");
-	});
+			expect(readLiteLLMConfig(modelsPath)).toEqual({
+				baseUrl: "https://proxy.example.com",
+				apiKey: "my-literal-key",
+				apiBasePath,
+			});
+		},
+	);
 
 	test("strips /anthropic suffix from base URL", () => {
 		const yml = [

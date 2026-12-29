@@ -1,4 +1,6 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, vi } from "bun:test";
+import { AuthCredentialStore, AuthStorage } from "../src/auth-storage";
 import {
 	createOpenAICodexAuthorizationUrl,
 	formatOpenAICodexTokenEndpointError,
@@ -275,4 +277,123 @@ describe("OpenAI Codex device OAuth", () => {
 			"Device-code login is not enabled for this ChatGPT account or workspace",
 		);
 	});
+});
+
+describe("ChatGPT login cancellation", () => {
+	it.each(["init", "poll", "exchange", "browser exchange"] as const)(
+		"rejects a late %s response even when the transport ignores abort",
+		async stage => {
+			const abort = new AbortController();
+			const request = Promise.withResolvers<AbortSignal>();
+			const response = Promise.withResolvers<Response>();
+			const access = Buffer.from(
+				JSON.stringify({
+					"https://api.openai.com/auth": { chatgpt_account_id: "fixture-account" },
+				}),
+			).toString("base64url");
+			const token = () =>
+				Response.json({ access_token: `header.${access}.signature`, refresh_token: "fixture", expires_in: 3600 });
+			const onAuth = vi.fn();
+			let waiting = false;
+			const requestFixture = async (input: string | Request | URL, options?: RequestInit) => {
+				if (waiting) return token();
+				const url = String(input);
+				if (url.endsWith("/deviceauth/usercode") && stage !== "init") {
+					return Response.json({ device_auth_id: "fixture-device", user_code: "ABCD-EFGH" });
+				}
+				if (url.endsWith("/deviceauth/token") && stage === "exchange") {
+					return Response.json({ authorization_code: "fixture-code", code_verifier: "fixture-verifier" });
+				}
+				waiting = true;
+				request.resolve(options!.signal!);
+				return response.promise;
+			};
+			const fetchImpl = vi
+				.spyOn(globalThis, "fetch")
+				.mockImplementation(Object.assign(requestFixture, { preconnect: fetch.preconnect }));
+			let callback = "";
+			const login = loginOpenAICodex({
+				method: stage === "browser exchange" ? "browser" : "device",
+				signal: abort.signal,
+				waitForDeviceCodePrompt: false,
+				onAuth: info => {
+					onAuth(info);
+					callback = `http://localhost:1455/auth/callback?code=fixture&state=${new URL(info.url).searchParams.get("state")}`;
+				},
+				onManualCodeInput: async () => callback,
+			});
+			const failure = expect(login).rejects.toThrow("Cancelled by test");
+			const signal = await request.promise;
+			abort.abort(new Error("Cancelled by test"));
+			const requestAborted = signal.aborted;
+			response.resolve(
+				stage === "init"
+					? Response.json({ device_auth_id: "fixture-device", user_code: "ABCD-EFGH" })
+					: stage === "poll"
+						? Response.json({ authorization_code: "fixture-code", code_verifier: "fixture-verifier" })
+						: token(),
+			);
+			await failure;
+			expect(requestAborted).toBe(true);
+			expect(fetchImpl).toHaveBeenCalledTimes(stage === "poll" ? 2 : stage === "exchange" ? 3 : 1);
+			expect(onAuth).toHaveBeenCalledTimes(stage === "init" ? 0 : 1);
+		},
+	);
+});
+
+it("persists successful device sign-in and preserves the prior credential on a cancelled reconnect", async () => {
+	const store = new AuthCredentialStore(new Database(":memory:"));
+	const auth = new AuthStorage(store);
+	try {
+		const access = Buffer.from(
+			JSON.stringify({
+				"https://api.openai.com/auth": { chatgpt_account_id: "fixture-account" },
+			}),
+		).toString("base64url");
+		const callback = Promise.withResolvers<void>();
+		const lateResponse = Promise.withResolvers<Response>();
+		const abort = new AbortController();
+		const signal = abort.signal;
+		let reconnect = false;
+		const requestFixture = async (input: string | Request | URL) => {
+			const url = String(input);
+			if (url.endsWith("/deviceauth/usercode"))
+				return Response.json({ device_auth_id: "fixture-device", user_code: "ABCD-EFGH" });
+			if (url.endsWith("/deviceauth/token"))
+				return Response.json({ authorization_code: "fixture-code", code_verifier: "fixture-verifier" });
+			if (reconnect) {
+				callback.resolve();
+				return lateResponse.promise;
+			}
+			return Response.json({ access_token: `header.${access}.signature`, refresh_token: "prior", expires_in: 3600 });
+		};
+		vi.spyOn(globalThis, "fetch").mockImplementation(Object.assign(requestFixture, { preconnect: fetch.preconnect }));
+		const options = {
+			method: "device" as const,
+			waitForDeviceCodePrompt: false,
+			onAuth: vi.fn(),
+			onPrompt: async () => "",
+		};
+		await auth.login("openai-codex", options);
+		const prior = store.listAuthCredentials("openai-codex");
+		expect(prior).toHaveLength(1);
+		expect(prior[0]?.credential).toMatchObject({ refresh: "prior" });
+
+		reconnect = true;
+		const pending = auth.login("openai-codex", { ...options, signal });
+		const failed = expect(pending).rejects.toThrow("Cancelled reconnect");
+		await callback.promise;
+		abort.abort(new Error("Cancelled reconnect"));
+		lateResponse.resolve(
+			Response.json({
+				access_token: `header.${access}.signature`,
+				refresh_token: "late",
+				expires_in: 3600,
+			}),
+		);
+		await failed;
+		expect(store.listAuthCredentials("openai-codex")).toEqual(prior);
+	} finally {
+		auth.close();
+	}
 });

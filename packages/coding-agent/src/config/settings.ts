@@ -331,6 +331,37 @@ export class Settings {
 		}
 	}
 
+	/** Clear a removed connection's default while preserving a concurrent change in another process. */
+	async clearDefaultModelFamily(
+		matches: (family: SettingValue<"routing.defaultModelFamily">) => boolean,
+	): Promise<boolean> {
+		const setting = "routing.defaultModelFamily";
+		const configPath = this.#configPath;
+		if (!this.#persist || !configPath) {
+			if (!matches(this.inspectScopes(setting).userValue)) return false;
+			this.set(setting, "none");
+			return true;
+		}
+		await this.flush({ throwOnError: true });
+		return withFileLock(configPath, async () => {
+			const current = await this.#loadYaml(configPath, true);
+			const segments = setting.split(".");
+			const family = getByPath(current, segments) as SettingValue<typeof setting> | undefined;
+			let cleared = false;
+			if (family !== undefined && matches(family)) {
+				this.#deleteByPath(current, segments);
+				await writeAgentConfigFile(configPath, YAML.stringify(current, null, 2));
+				const persisted = await this.#loadYaml(configPath, true);
+				const saved = getByPath(persisted, segments) as SettingValue<typeof setting> | undefined;
+				if (saved !== undefined && matches(saved)) throw new Error("The model family is still saved.");
+				cleared = true;
+			}
+			setByPath(this.#global, segments, getByPath(current, segments));
+			this.#rebuildMerged();
+			return cleared;
+		});
+	}
+
 	async cloneForCwd(cwd: string): Promise<Settings> {
 		const cloned = new Settings({
 			cwd,
@@ -521,7 +552,7 @@ export class Settings {
 		return this;
 	}
 
-	async #loadYaml(filePath: string): Promise<RawSettings> {
+	async #loadYaml(filePath: string, throwOnError = false): Promise<RawSettings> {
 		try {
 			const content = await Bun.file(filePath).text();
 			const parsed = YAML.parse(content);
@@ -531,6 +562,7 @@ export class Settings {
 			return this.#migrateRawSettings(parsed as RawSettings);
 		} catch (error) {
 			if (isEnoent(error)) return {};
+			if (throwOnError) throw error;
 			logger.warn("Settings: failed to load", { path: filePath, error: String(error) });
 			return {};
 		}

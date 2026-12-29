@@ -34,6 +34,13 @@ import {
 	originPoolSettings,
 	TCP_LOAD_BALANCER_COLLECTION_PATH,
 } from "./origin-pool-inventory";
+import {
+	projectSharedInventorySpec,
+	SHARED_CONFIGURATION,
+	sharedInventoryColumns,
+	sharedInventoryFields,
+	sharedInventorySpecRequested,
+} from "./shared-configuration-inventory";
 import { OPENAPI_FILES_PATH, waapInventoryColumns } from "./waap-inventory-fields";
 import { isNamespaceName } from "./xcsh-namespace";
 
@@ -44,6 +51,15 @@ const routes = [...byId.values()].sort(
 
 export const consoleInventoryRoutes = (): readonly ConsoleInventoryRoute[] => routes;
 export const consoleInventoryRoute = (id: string): ConsoleInventoryRoute | undefined => byId.get(id);
+const routesByDrawer = new Map(
+	routes.flatMap(route => (route.detailRoute ? [[route.detailRoute, route] as const] : [])),
+);
+export const consoleInventoryDrawer = (id: string): ConsoleInventoryRoute | undefined => routesByDrawer.get(id);
+export const isSharedInventory = (route: ConsoleInventoryRoute | undefined) =>
+	route?.workspace === SHARED_CONFIGURATION;
+
+export const supportsInventoryNameFilter = (route: ConsoleInventoryRoute | undefined) =>
+	isOriginPoolRoute(route) || isHealthCheckRoute(route) || (isSharedInventory(route) && !!route?.reader);
 export const isOriginPoolRoute = (route: ConsoleInventoryRoute | undefined): boolean =>
 	route?.reader?.kind === "collection" && route.reader.path === ORIGIN_POOL_COLLECTION_PATH;
 export const isHealthCheckRoute = (route: ConsoleInventoryRoute | undefined): boolean =>
@@ -95,10 +111,15 @@ export function searchInventoryRoutes(search: string): ConsoleInventoryRoute[] {
 
 export function parseInventoryRouteSelection(args: string) {
 	const match = /^--route\s+(route-[0-9a-f]{20})(?:\s+(.*))?$/.exec(args);
-	const route = match?.[1] ? byId.get(match[1]) : undefined;
+	const drawer = match?.[1] ? consoleInventoryDrawer(match[1]) : undefined;
+	const route = match?.[1] ? (byId.get(match[1]) ?? drawer) : undefined;
 	if (!route) return;
 	const options = parseInventoryOptions(route, match?.[2] ?? "");
-	if (options) return { route, ...options };
+	if (
+		options &&
+		(!drawer || (options.filters?.exactName && route.reader?.kind === "collection" && route.reader.detail))
+	)
+		return { route, ...options };
 }
 
 export function inventoryPort(value: string): number | undefined {
@@ -125,14 +146,14 @@ export function parseInventoryOptions(
 	const options: InventoryOptions = {};
 	const tokens = input.match(/(?:[^\s"'\x60]+|"[^"]*"|'[^']*'|`[^`]*`)+/g) ?? [];
 	if (tokens.join(" ").replace(/\s+/g, " ") !== input.trim().replace(/\s+/g, " ")) return;
-	if (tokens.length && route?.scope.kind !== "namespace" && !isHealthCheckRoute(route)) return;
+	if (tokens.length && route?.scope.kind !== "namespace" && !supportsInventoryNameFilter(route)) return;
 	const isOrigin = isOriginPoolRoute(route);
-	const allowsName = isOrigin || isHealthCheckRoute(route) || !!waapInventoryColumns(route);
+	const allowsName = supportsInventoryNameFilter(route) || !!waapInventoryColumns(route);
 	for (let index = 0; index < tokens.length; index++) {
 		const flag = tokens[index];
 		if (
 			flag === "--all-namespaces" &&
-			route?.scope.kind === "namespace" &&
+			(route?.scope.kind === "namespace" || (isSharedInventory(route) && route?.scope.kind === "fixed")) &&
 			!options.namespace &&
 			!options.allNamespaces
 		) {
@@ -143,7 +164,7 @@ export function parseInventoryOptions(
 		if (!value || value.startsWith("--")) return;
 		if (
 			flag === "--namespace" &&
-			route?.scope.kind === "namespace" &&
+			(route?.scope.kind === "namespace" || (isSharedInventory(route) && route?.scope.kind === "fixed")) &&
 			!options.namespace &&
 			!options.allNamespaces &&
 			isNamespaceName(value)
@@ -238,7 +259,7 @@ export function consoleInventoryLink(
 	route: ConsoleInventoryRoute,
 	namespace?: string,
 ) {
-	if (!context || !route.consoleLinks[context.mode]) return undefined;
+	if (!context || (!route.consoleLinks[context.mode] && route.id !== "route-3b09f8d046cd73aafcda")) return undefined;
 	const binding = resolveInventoryScope(route, undefined, namespace);
 	if (binding.error) return undefined;
 	return lookupConsole(context, { action: "link", query: route.id, namespace: binding.namespace || undefined })
@@ -276,7 +297,7 @@ export function inventoryCollectionPath(
 	const params = new URLSearchParams();
 	if (options.systemMetadata && reader.reportsSystemMetadata) params.append("report_fields", "system_metadata");
 	if (
-		(options.spec && inventoryConfigurationSchema(reader.path, reader.operation)) ||
+		(options.spec && (inventoryConfigurationSchema(reader.path, reader.operation) || reader.reportsSystemMetadata)) ||
 		(options.publicIpSpec && reader.path === "/api/config/namespaces/{namespace}/public_ips")
 	)
 		params.append("report_fields", "get_spec");
@@ -285,17 +306,16 @@ export function inventoryCollectionPath(
 
 export function inventoryObjectPath(id: string, namespace: string, mode: ConsoleAccess, name: string) {
 	const route = byId.get(id);
-	if (
-		route?.reader?.kind !== "collection" ||
-		!route.reader.modes.includes(mode) ||
-		!/^[a-z0-9][a-z0-9_.-]{0,62}$/.test(name)
-	)
+	if (route?.reader?.kind !== "collection" || !route.reader.modes.includes(mode) || !isInventoryObjectName(name))
 		return;
 	const collection = inventoryCollectionPath(id, namespace, mode);
-	return consoleNamedInventoryPath(id, collection, name);
+	return route.reader.detail && route.scope.kind === "fixed"
+		? collection + "/" + name
+		: consoleNamedInventoryPath(id, collection, name);
 }
 
 const labels: Record<string, string> = {
+	...sharedInventoryFields,
 	...Object.fromEntries(
 		[...healthCheckColumns, ...healthCheckOptionalColumns, ...healthCheckMetadataColumns].map(field => [
 			field.id,
@@ -347,7 +367,10 @@ export function consoleInventoryColumns(
 	switch (route.reader?.kind) {
 		case "http-load-balancers":
 			return [...httpLoadBalancerFields().values()];
+		case "reports-history":
+			return [...fields(["name"]), ...sharedInventoryColumns(route)];
 		case "collection": {
+			if (route.reader.arrayField) return [...sharedInventoryColumns(route), ...fields(["description"])];
 			const columns = fields([
 				"name",
 				"namespace",
@@ -370,7 +393,7 @@ export function consoleInventoryColumns(
 								: [originPoolRelationshipColumns[relationship.loadBalancer]]
 							: []),
 					]
-				: columns;
+				: [...columns, ...sharedInventoryColumns(route)];
 		}
 		case "namespaces":
 			return fields(["name"]);
@@ -409,7 +432,16 @@ export function newConsoleInventoryQuery(route: ConsoleInventoryRoute, namespace
 				: route.reader?.kind === "http-load-balancers"
 					? base.columns
 					: route.reader?.kind === "collection"
-						? columns
+						? isSharedInventory(route) && !route.reader.arrayField && !waapInventoryColumns(route)
+							? [
+									...new Set([
+										"name",
+										...sharedInventoryColumns(route).map(field => field.id),
+										"description",
+										"disabled",
+									]),
+								]
+							: columns
 						: columns.slice(0, 5),
 	};
 }
@@ -422,16 +454,21 @@ export function namedInventoryQuery(
 ): InventoryQuery | undefined {
 	if (!isNamespaceName(namespace) || !isInventoryObjectName(name)) return;
 	const path = "/api/config/namespaces/{namespace}/" + kind + "s";
-	const route = routes.find(candidate => {
+	const matching = routes.filter(candidate => {
 		const { reader } = candidate;
 		if (!reader?.modes.includes(mode) || !resolveInventoryScope(candidate, namespace).namespace) return false;
 		if (kind === "http_loadbalancer") return reader.kind === "http-load-balancers";
 		return (
 			reader.kind === "collection" &&
-			reader.path === path &&
+			(reader.path === path || reader.detail?.objectKind === kind) &&
 			!!inventoryObjectPath(candidate.id, namespace, mode, name)
 		);
 	});
+	const route =
+		matching.find(
+			candidate =>
+				candidate.scope.kind === "fixed" && candidate.scope.namespace === namespace && isSharedInventory(candidate),
+		) ?? matching[0];
 	if (route) return { ...newConsoleInventoryQuery(route, namespace), namespaceScope: "explicit" };
 }
 
@@ -524,6 +561,12 @@ export function projectConsoleRows(
 			),
 		),
 		...(withNamespaces && { rowNamespaces: matches.map(row => clean(row.namespace, "namespace") ?? "") }),
+		...(query.routeId &&
+			byId.get(query.routeId)?.reader?.kind === "collection" &&
+			byId.get(query.routeId)?.workspace === SHARED_CONFIGURATION &&
+			matches.every(row => isInventoryObjectName(row.name) && clean(row.name, "name") === row.name) && {
+				rowNames: matches.map(row => String(row.name)),
+			}),
 		...(matches.some(row => row[configuration]) && {
 			rowConfigurations: matches.map(row => row[configuration] ?? null),
 		}),
@@ -628,7 +671,7 @@ export function inventoryCollectionRows(
 	const originPool = isOriginPoolRoute(route);
 	const healthCheck = isHealthCheckRoute(route) && healthCheckSpecRequired(query);
 	const includeSpec = originPool && originPoolSpecRequired(query);
-	const disclose = inventoryConfigurationRequested(query.columns);
+	const disclose = !isSharedInventory(route) && inventoryConfigurationRequested(query.columns);
 	const reader = route?.reader;
 	const schema =
 		disclose && !originPool && reader?.kind === "collection"
@@ -650,7 +693,13 @@ export function inventoryCollectionRows(
 			row.objectIndex = systemMetadata?.object_index;
 			row.uid = systemMetadata?.uid ?? item.uid;
 		}
-		const spec = healthCheck || includeSpec || schema ? apiFields(named ? item.spec : item.get_spec) : undefined;
+		const sharedSpec = sharedInventorySpecRequested(route, query.columns);
+		const spec =
+			healthCheck || includeSpec || schema || sharedSpec ? apiFields(named ? item.spec : item.get_spec) : undefined;
+		if (sharedSpec) {
+			if (spec) Object.assign(row, projectSharedInventorySpec(route, spec));
+			else incomplete = true;
+		}
 		if (healthCheck) {
 			if (spec) {
 				const settings = healthCheckInventoryFields(spec);

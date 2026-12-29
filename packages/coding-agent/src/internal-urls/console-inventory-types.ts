@@ -10,10 +10,15 @@ export type ConsoleInventoryReader = {
 			kind: "collection";
 			path: string;
 			operation: string;
-			evidence: "crosswalk" | "fixed-variant" | "operation";
+			evidence: "crosswalk" | "fixed-variant" | "operation" | "console-swagger";
+			schemaSha256?: string;
 			reportsSystemMetadata?: true;
+			arrayField?: "label_key" | "label";
+			detail?: { operation: string; objectKind: string };
 	  }
-	| { kind: "http-load-balancers" | "namespaces" | "openapi-files"; operation: string }
+	| { kind: "http-load-balancers" | "namespaces"; operation: string }
+	| { kind: "openapi-files"; path: string; operation: string }
+	| { kind: "reports-history"; path: string; operation: string }
 	| { kind: "iam"; collection: IamCollection }
 	| { kind: "quotas" }
 	| { kind: "support" }
@@ -28,6 +33,9 @@ export interface ConsoleInventoryRoute {
 	scope: InventoryRouteScope;
 	consoleLinks: Record<ConsoleAccess, string | null>;
 	reader?: ConsoleInventoryReader;
+	/** Object drawers are reached by selecting an inventory row. */
+	detailRoute?: string;
+	resource?: string;
 	unavailable?: string;
 }
 

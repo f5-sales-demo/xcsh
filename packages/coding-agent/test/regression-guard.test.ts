@@ -308,13 +308,14 @@ describe("LiteLLM integration (PRs #51, #60, #63, #85)", () => {
 		expect(src).toContain("startupHealthCheck");
 	});
 
-	it("selector-controller.ts has LiteLLM login handler (PR #85)", async () => {
-		const src = await fs.readFile(
-			path.join(import.meta.dir, "../src/modes/controllers/selector-controller.ts"),
-			"utf8",
-		);
-		expect(src).toContain("handleLiteLLMLogin");
-		expect(src).toContain("loginLiteLLM");
+	it("the selector delegates LiteLLM login to shared provider operations", async () => {
+		const [selector, operations] = await Promise.all([
+			fs.readFile(path.join(import.meta.dir, "../src/modes/controllers/selector-controller.ts"), "utf8"),
+			fs.readFile(path.join(import.meta.dir, "../src/routing/model-provider-operations.ts"), "utf8"),
+		]);
+		expect(selector).toContain("new ModelProviderOperations(");
+		expect(operations).toContain("loginLiteLLM(");
+		expect(operations).toContain("updateLiteLLMConnection(");
 	});
 
 	it("selector-controller.ts integrates GutterBlock unwrapping (PR #86)", async () => {

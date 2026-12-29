@@ -11,6 +11,7 @@ import {
 	supportUtcTimestamp,
 } from "./xcsh-support";
 import { type SupportAnalysis, supportTargetLabel } from "./xcsh-support-analysis";
+import { supportVerificationLines } from "./xcsh-support-verification";
 
 function fields(entries: Record<string, string | undefined>, showMissing = false): string[] {
 	return Object.entries(entries).flatMap(([label, value]) =>
@@ -435,16 +436,25 @@ export function supportAnalysisLines(analysis?: SupportAnalysis, expanded = true
 						return `• ${statement.basis}: ${statement.text} [${statement.refs.join(", ")}]`;
 					})),
 		]),
+		...supportVerificationLines(analysis),
 		...(gaps.length ? ["", ...gaps] : []),
 		...(expanded && (status === "complete" || status === "unavailable")
 			? [
 					"",
 					"Evidence",
 					...evidence
-						.filter(entry => cited.has(entry.id) || entry.source === "audit" || entry.source === "configuration")
+						.filter(
+							entry =>
+								cited.has(entry.id) ||
+								entry.source === "audit" ||
+								entry.source === "configuration" ||
+								entry.source === "health",
+						)
 						.flatMap(entry => [
 							`[${entry.id}] ${entry.source} · ${entry.label}${entry.time ? ` · ${entry.time}` : ""}`,
-							...(entry.source === "audit" || entry.source === "configuration" ? entry.text.split("\n") : []),
+							...(entry.source === "audit" || entry.source === "configuration" || entry.source === "health"
+								? entry.text.split("\n")
+								: []),
 						]),
 				]
 			: []),

@@ -17,7 +17,7 @@ export function sanitizeStatusText(text: string): string {
 // Tab Bar Theme
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Shared tab bar theme used by model-selector and settings-selector. */
+/** Tab bar theme used by the settings selector. */
 export function getTabBarTheme(): TabBarTheme {
 	return {
 		label: (text: string) => theme.bold(theme.fg("contentAccent", text)),
