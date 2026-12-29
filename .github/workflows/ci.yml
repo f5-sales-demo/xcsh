@@ -985,7 +985,9 @@ jobs:
   invalidate-stale-release-prs:
     environment: release
     name: Invalidate stale release pull requests
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore:')
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      !startsWith(github.event.head_commit.message, 'chore: bump version to v')
     runs-on: xcsh-socketless
     timeout-minutes: 5
     permissions: {}
@@ -1017,7 +1019,9 @@ jobs:
   auto-release:
     environment: release
     name: Prepare automatic release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore:')
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      !startsWith(github.event.head_commit.message, 'chore: bump version to v')
     needs: [toolchains, check, native, test, install_methods, prepare-documentation-index]
     runs-on: xcsh-socketless
     permissions: {}

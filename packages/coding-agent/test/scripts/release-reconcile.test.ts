@@ -117,48 +117,117 @@ describe("planStaleReleaseInvalidation", () => {
 
 describe("release queue handoff", () => {
 	const head = "b".repeat(40);
+	const base = "a".repeat(40);
 	const pr = { number: 42, head };
+	const checks = ["Check linked issues", "lint / Lint Code Base", "lint / Shell Unit Tests"];
+	const merge = ["pr", "merge", "42", "--match-head-commit", head];
 
-	for (const [description, autoMergeRequest, mergeQueueEntry] of [
-		["new or stranded", null, null],
-		["auto-merge pending", { enabledAt: "2026-12-16T00:00:00Z" }, null],
-		["already queued", null, { id: "queue-entry" }],
-	] as const) {
-		it(`handles a ${description} release PR at its verified head`, async () => {
-			const mutations: string[][] = [];
-			await ensureReleaseMerge(pr, async args => {
-				if (args[0] === "api") {
-					return JSON.stringify({
-						data: {
-							repository: {
-								pullRequest: { state: "OPEN", headRefOid: head, autoMergeRequest, mergeQueueEntry },
-							},
+	function snapshot({
+		main = base,
+		headRefOid = head,
+		parent = base,
+		count = 0,
+		ready = true,
+		autoMergeRequest = null as { enabledAt: string } | null,
+		mergeQueueEntry = null as { id: string } | null,
+	} = {}) {
+		return {
+			data: {
+				repository: {
+					defaultBranchRef: { name: "main", target: { oid: main } },
+					mergeQueue: { entries: { totalCount: count } },
+					pullRequest: {
+						state: "OPEN",
+						baseRefName: "main",
+						headRefOid,
+						autoMergeRequest,
+						mergeQueueEntry,
+						commits: {
+							nodes: [
+								{
+									commit: {
+										oid: headRefOid,
+										parents: { totalCount: 1, nodes: [{ oid: parent }] },
+										statusCheckRollup: {
+											contexts: {
+												nodes: checks.map(name => ({
+													name,
+													status: ready ? "COMPLETED" : "IN_PROGRESS",
+													conclusion: ready ? "SUCCESS" : null,
+													checkSuite: { app: { databaseId: 15368 } },
+												})),
+											},
+										},
+									},
+								},
+							],
 						},
-					});
-				}
+					},
+				},
+			},
+		};
+	}
+	function fixture(responses: ReturnType<typeof snapshot>[]) {
+		let now = 0;
+		const mutations: string[][] = [];
+		return {
+			mutations,
+			run: async (args: string[]) => {
+				if (args[0] === "api") return JSON.stringify(responses.shift() ?? snapshot({ ready: false }));
 				mutations.push(args);
 				return "";
-			});
-			expect(mutations).toEqual(
-				autoMergeRequest || mergeQueueEntry
-					? []
-					: [["pr", "merge", "42", "--squash", "--auto", "--match-head-commit", head]],
-			);
-		});
+			},
+			timing: {
+				now: () => now,
+				wait: async (milliseconds: number) => {
+					now += milliseconds;
+				},
+			},
+		};
 	}
 
-	it("rejects a closed PR or changed head before enqueueing", async () => {
-		for (const pullRequest of [
-			{ state: "CLOSED", headRefOid: head },
-			{ state: "OPEN", headRefOid: "c".repeat(40) },
-		]) {
-			await expect(
-				ensureReleaseMerge(pr, async args => {
-					expect(args[0]).toBe("api");
-					return JSON.stringify({ data: { repository: { pullRequest } } });
-				}),
-			).rejects.toThrow("no longer open");
-		}
+	it("waits for required checks and an empty queue, then submits the exact head", async () => {
+		const { mutations, run, timing } = fixture([snapshot({ ready: false }), snapshot({ count: 1 }), snapshot()]);
+		expect(await ensureReleaseMerge(pr, run, timing)).toBe("queued");
+		expect(timing.now()).toBe(30_000);
+		expect(mutations).toEqual([merge]);
+	});
+
+	it("does not enqueue a bump after the queued predecessor moves main", async () => {
+		const current = "c".repeat(40);
+		const { mutations, run, timing } = fixture([snapshot({ count: 1 }), snapshot({ main: current })]);
+		expect(await ensureReleaseMerge(pr, run, timing)).toBe("stale");
+		expect(mutations).toEqual([]);
+		const replacement = fixture([snapshot({ main: current, parent: current })]);
+		expect(await ensureReleaseMerge(pr, replacement.run, replacement.timing)).toBe("queued");
+		expect(replacement.mutations).toEqual([merge]);
+	});
+
+	it("fails closed on a changed PR head", async () => {
+		const { mutations, run, timing } = fixture([
+			snapshot({ ready: false }),
+			snapshot({ headRefOid: "c".repeat(40) }),
+		]);
+		await expect(ensureReleaseMerge(pr, run, timing)).rejects.toThrow("no longer at the verified head");
+		expect(mutations).toEqual([]);
+	});
+
+	it("disables deferred auto-merge and preserves an existing exact queue entry", async () => {
+		const { mutations, run, timing } = fixture([
+			snapshot({ autoMergeRequest: { enabledAt: "2026-12-16" } }),
+			snapshot({ mergeQueueEntry: { id: "queue-entry" } }),
+		]);
+		expect(await ensureReleaseMerge(pr, run, timing)).toBe("queued");
+		expect(mutations).toEqual([["pr", "merge", "42", "--disable-auto", "--match-head-commit", head]]);
+	});
+
+	it("includes the PR, pair and blocked checks in the bounded timeout", async () => {
+		const { mutations, run, timing } = fixture([]);
+		await expect(ensureReleaseMerge(pr, run, timing)).rejects.toThrow(
+			`Release PR #42: base=${base} head=${head} parent=${base}; 30-minute queue wait expired: required checks`,
+		);
+		expect(timing.now()).toBe(30 * 60_000);
+		expect(mutations).toEqual([]);
 	});
 
 	it("reconciles against the authenticated bump commit's parent", async () => {

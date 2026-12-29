@@ -438,7 +438,7 @@ describe("CI invalidates stale release PRs before the full test matrix", () => {
 		const job = match?.[0] ?? "";
 		expect(job).toContain("needs: [toolchains]");
 		expect(job).toContain("github.ref == 'refs/heads/main'");
-		expect(job).toContain("!startsWith(github.event.head_commit.message, 'chore:')");
+		expect(job).toContain("!startsWith(github.event.head_commit.message, 'chore: bump version to v')");
 		// The job authenticates checkout and gh with RELEASE_TOKEN. Its generated
 		// GITHUB_TOKEN must retain no repository permissions.
 		expect(job).toContain("permissions: {}");
