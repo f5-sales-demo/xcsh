@@ -1914,6 +1914,8 @@ export const SETTINGS_SCHEMA = {
 	"sandbox.allowWrite": { type: "array", default: [] as string[] },
 
 	// Provider selection
+	// Existing standalone OAuth connections used this setting before the wizard stored projects on the OAuth record.
+	"providers.vertexProject": { type: "string", default: undefined },
 	"providers.webSearch": {
 		type: "enum",
 		values: [
