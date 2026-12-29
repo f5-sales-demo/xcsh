@@ -119,7 +119,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Create issue and auto-merging PR with the refreshed catalog
+      - name: Create issue and PR with the refreshed catalog
         if: steps.changes.outputs.has_changes == 'true' && steps.predecessor.outputs.successor_exists != 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
@@ -145,6 +145,22 @@ jobs:
             --body "Automated refresh of the embedded console catalog + field metadata from f5-sales-demo/console@${CATALOG_VERSION}.
 
           Closes #${ISSUE_NUM}"
+      - name: Submit the refreshed catalog after merge preflight
+        if: steps.changes.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          CATALOG_VERSION: ${{ steps.changes.outputs.catalog_version }}
+        run: |
+          set -euo pipefail
+          branch="chore/console-catalog-${CATALOG_VERSION}"
+          pr=$(gh pr list --head "$branch" --base main --state all --json number,state,isCrossRepository \
+            --jq 'map(select(.isCrossRepository == false and .state == "OPEN")) | if length == 1 then .[0].number else empty end')
+          if [[ -n "$pr" ]]; then
+            bash scripts/enqueue-generated-pr.sh "$pr" "$branch"
+          else
+            gh pr list --head "$branch" --base main --state merged --json number,isCrossRepository \
+              --jq 'map(select(.isCrossRepository == false)) | .[0].number // empty' | grep -Eq '^[1-9][0-9]*$'
+          fi
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash
