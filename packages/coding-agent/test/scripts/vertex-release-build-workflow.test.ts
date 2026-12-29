@@ -28,6 +28,13 @@ const workflowPath = path.resolve(import.meta.dir, "../../../../.github/workflow
 const expression = (secret: string): string => ["$", `{{ secrets.${secret} }}`].join("");
 
 describe("Corporate Vertex release build credentials", () => {
+	it("requires licensed defines in the release Bun compile", async () => {
+		const compiler = await Bun.file(
+			path.resolve(import.meta.dir, "../../../../scripts/ci-release-build-binaries.ts"),
+		).text();
+		expect(compiler).toMatch(/define:\s*\{[^}]*\.\.\.vertexBuildDefines\(Bun\.env, true\)/);
+	});
+
 	it("injects licensed credentials only into protected release binary build steps", async () => {
 		const source = await Bun.file(workflowPath).text();
 		const workflow = parse(source) as WorkflowDocument;
