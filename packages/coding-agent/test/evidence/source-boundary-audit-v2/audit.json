@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "2c799066bede9d1125926b8e6f6c6564f7092c20",
-  "fingerprint": "1ddd5b9a8da948e37c0e54283d79d6744c765d955241fbadfa471df4f4980594",
+  "revision": "0bace0b2a1e61e8959f7c390996567bfa65115ef",
+  "fingerprint": "0abace5838b704942f0a2b773312504e4cacabd44474f9f40d4d2a0215c9fd8e",
   "counts": {
     "total": 301,
     "components": 138,
@@ -6345,6 +6345,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/model-family-selector.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/model-family-selector.ts is individually classified as caller-owned-draft in the foundation domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -9601,7 +9602,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "a534b82c08893f57b3bbe1eca70f1aa26784f2b6281b2ff5d4ea47bcf3fec720",
+      "sha256": "dea8b1fea0b5f4417e861e98b0f8fa304cda9484149d385328361fae18f5cc85",
       "exports": [
         "SelectorController"
       ],
