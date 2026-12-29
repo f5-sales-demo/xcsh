@@ -191,7 +191,9 @@ type State = {
 	progress: Record<string, SurveyProgress>;
 	scanProgress: Record<string, SurveyProgress>;
 	discoveryComplete?: true;
-	scan?: { templates: string[]; added: number };
+	scan?: { templates: string[]; added: number; unfinished?: string[] };
+	sweep?: { retries: string[]; discoveryTurn: boolean; progressAtStart: Record<string, number>; improved?: true };
+	stalled?: true;
 };
 export function surveyGap(result: SurveyResult | undefined): boolean {
 	return (
@@ -266,6 +268,14 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 		if (loaded?.version !== 2) await save();
 		const eligibleForScan = (result: SurveyResult | undefined) =>
 			["page-rendered", "subject-verified", "redirect", "unavailable"].includes(result?.outcome ?? "");
+		const progressCounts = (): Record<string, number> => ({
+			...Object.fromEntries(
+				Object.entries(state.progress).map(([route, progress]) => [route, progress.done.length]),
+			),
+			...Object.fromEntries(
+				Object.entries(state.scanProgress).map(([route, progress]) => [`scan:${route}`, progress.done.length]),
+			),
+		});
 		const next = (attempted = new Set<string>()): SurveyVisit | undefined => {
 			const unvisited = state.jobs.find(job => !state.results[job.template]);
 			if (
@@ -277,16 +287,51 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 				return state.jobs.find(job => state.results[job.template]?.outcome === "rate-limited");
 			const home = state.results[HOME];
 			if (home?.outcome !== "page-rendered") return attempted.has(HOME) ? undefined : queued.get(HOME);
-			const pending = state.jobs.find(job => !attempted.has(job.template) && surveyGap(state.results[job.template]));
-			if (pending) return pending;
-			if (state.discoveryComplete) return undefined;
+			if (state.discoveryComplete || state.stalled) return undefined;
+			state.sweep ??= {
+				retries: state.jobs.filter(job => surveyGap(state.results[job.template])).map(job => job.template),
+				discoveryTurn: false,
+				progressAtStart: progressCounts(),
+			};
 			state.scan ??= {
 				templates: state.jobs.filter(job => eligibleForScan(state.results[job.template])).map(job => job.template),
 				added: 0,
 			};
-			const template = state.scan.templates.find(route => !attempted.has(`scan:${route}`));
-			const job = template ? queued.get(template) : undefined;
+			const retry = state.sweep.retries.find(route => !attempted.has(route));
+			const scan = state.scan.templates.find(route => !attempted.has(`scan:${route}`));
+			if (retry && (!scan || !state.sweep.discoveryTurn)) return queued.get(retry);
+			const job = scan ? queued.get(scan) : undefined;
 			return job && { ...job, scan: true };
+		};
+		const finishSweep = () => {
+			const { scan, sweep } = state;
+			if (
+				!scan ||
+				!sweep ||
+				scan.templates.length ||
+				sweep.retries.length ||
+				state.jobs.some(job => !state.results[job.template])
+			)
+				return;
+			delete state.sweep;
+			if (scan.added > 0) {
+				// A new route invalidates the fixed-point pass. Start another full discovery pass.
+				delete state.scan;
+				return;
+			}
+			const unfinished = scan.unfinished ?? [];
+			if (!unfinished.length && state.jobs.every(job => !surveyGap(state.results[job.template]))) {
+				state.discoveryComplete = true;
+				delete state.scan;
+				return;
+			}
+			// Carry forward the branches that still need evidence. Completed discovery
+			// visits remain valid until a subsequent pass finds another route.
+			state.scan = { templates: unfinished, added: 0 };
+			const advanced = Object.entries(progressCounts()).some(
+				([key, count]) => count > (sweep.progressAtStart[key] ?? 0),
+			);
+			if (!sweep.improved && !advanced) state.stalled = true;
 		};
 		const addDiscovered = (discovered: SurveyJob[]) => {
 			let added = 0;
@@ -303,6 +348,7 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 				queued.set(job.template, job);
 				state.jobs.push(job);
 				delete state.discoveryComplete;
+				delete state.stalled;
 				added++;
 			}
 			if (state.scan) state.scan.added += added;
@@ -320,27 +366,49 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 			async record(template: string, result: SurveyResult, discovered: SurveyJob[] = [], scan?: true) {
 				if (scan && !state.scan?.templates.includes(template)) throw new Error("Unexpected discovery pass route.");
 				const added = addDiscovered(discovered);
+				const previous = state.results[template];
+				const rateLimited = result.outcome === "rate-limited" || result.replay === "rate-limited";
+				const incomplete = surveyGap(result);
 				if (scan) {
 					const discovery = state.scan!;
-					const original = state.results[template]!;
-					original.rescan = result.outcome;
-					original.rescanLanding = result.landing;
-					original.rescanCoverage = result.coverage;
-					if (result.retryAt) original.retryAt = result.retryAt;
-					if (!surveyGap(result)) {
+					if (
+						!incomplete &&
+						(previous?.rescanCoverage?.interactions === "pending" ||
+							previous?.rescanCoverage?.responses === "gap" ||
+							previous?.rescan === "inconclusive")
+					)
+						if (state.sweep) state.sweep.improved = true;
+					previous!.rescan = result.outcome;
+					previous!.rescanLanding = result.landing;
+					previous!.rescanCoverage = result.coverage;
+					if (result.retryAt) previous!.retryAt = result.retryAt;
+					if (!rateLimited) {
 						discovery.templates = discovery.templates.filter(route => route !== template);
-						delete state.scanProgress[template];
-					}
-					if (discovery.templates.length === 0) {
-						if (discovery.added === 0 && state.jobs.every(job => !surveyGap(state.results[job.template])))
-							state.discoveryComplete = true;
-						delete state.scan;
+						if (incomplete) {
+							discovery.unfinished ??= [];
+							discovery.unfinished.push(template);
+						} else delete state.scanProgress[template];
+						if (state.sweep) state.sweep.discoveryTurn = false;
 					}
 				} else {
+					if (previous?.rescan) {
+						result.rescan = previous.rescan;
+						result.rescanLanding = previous.rescanLanding;
+						result.rescanCoverage = previous.rescanCoverage;
+					}
 					state.results[template] = result;
-					if (surveyGap(result)) delete state.discoveryComplete;
-					if (!surveyGap(result)) delete state.progress[template];
+					if (incomplete) delete state.discoveryComplete;
+					else delete state.progress[template];
+					if (previous && surveyGap(previous) && !incomplete) {
+						delete state.stalled;
+						if (state.sweep) state.sweep.improved = true;
+					}
+					if (state.sweep?.retries.includes(template) && !rateLimited) {
+						state.sweep.retries = state.sweep.retries.filter(route => route !== template);
+						state.sweep.discoveryTurn = true;
+					}
 				}
+				finishSweep();
 				await save();
 				return added;
 			},
