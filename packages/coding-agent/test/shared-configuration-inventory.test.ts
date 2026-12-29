@@ -264,12 +264,13 @@ test("grounds follow-ups in a specific adjacent card and refuses ambiguous drill
 
 test("the typed Console tool dispatches the grounded query once and returns a receipt without rows", async () => {
 	const route = routeFor("Certificates");
-	const calls: string[] = [];
+	const calls: InventoryCard["query"][] = [];
+	let question = "Use xcsh_console to list certificates in Shared Configuration";
 	const tool = new XcshConsoleTool({
 		settings,
-		getActiveHumanQuestion: () => "Use xcsh_console to list certificates in Shared Configuration",
+		getActiveHumanQuestion: () => question,
 		showInventory: async (query: InventoryCard["query"]) => {
-			calls.push(query.routeId!);
+			calls.push(query);
 			return "See the inventory card for the result.";
 		},
 	} as unknown as ToolSession);
@@ -278,7 +279,28 @@ test("the typed Console tool dispatches the grounded query once and returns a re
 	expect(result.details.links).toEqual([]);
 	await tool.execute("two", { action: "inventory", query: routeFor("Known Keys").id }, signal);
 	await tool.execute("three", { action: "inventory", query: route.id, namespace: "other" }, signal);
-	expect(calls).toEqual([route.id]);
+	expect(calls.map(query => query.routeId)).toEqual([route.id]);
+
+	const strictProviderArgs = {
+		action: "inventory" as const,
+		query: route.id,
+		name: "",
+		nameContains: "",
+		columns: ["name", "namespace", "status"],
+		workspace: "",
+		namespace: "",
+		objectNamespace: "",
+		collection: "forms" as const,
+	};
+	await tool.execute("strict", strictProviderArgs, signal);
+	expect(calls[1]).toEqual(calls[0]);
+	question = "Explain what a certificate is, then list certificates in Shared Configuration.";
+	await tool.execute("mixed", strictProviderArgs, signal);
+	expect(calls[2]).toEqual(calls[0]);
+
+	question = 'Explain this quotation "Read the docs, then list certificates in Shared Configuration."';
+	await tool.execute("quoted", strictProviderArgs, signal);
+	expect(calls).toHaveLength(3);
 });
 
 test.each(["denied", "context change"] as const)(

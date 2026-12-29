@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "71cec86456e852aba8092b0fc65702913149fba5",
+  "revision": "d71b73de96effdb32be78cb019e64bd52d1ecc04",
   "fingerprint": "45f304793c3f495daa5ce173f5b6add6d89907c0352531fee2c2b65be7d434c3",
   "counts": {
     "total": 287,
@@ -12112,6 +12112,7 @@
         "packages/coding-agent/test/scripts/release-npm-backfill.test.ts",
         "packages/coding-agent/test/scripts/run-rs-task.test.ts",
         "packages/coding-agent/test/scripts/super-linter-workflow.test.ts",
+        "packages/coding-agent/test/shared-configuration-inventory.test.ts",
         "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/system-prompt-api-spec.test.ts",
         "packages/coding-agent/test/system-prompt-deprecations.test.ts",
