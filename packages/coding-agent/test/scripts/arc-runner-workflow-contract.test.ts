@@ -352,8 +352,16 @@ test("release Docker jobs remain tag-only and preserve their release dependencie
 		"publish-ghcr-amd64",
 		"publish-ghcr-arm64",
 	]);
-	expect(containerWorkflow.jobs?.["publish-ghcr-amd64"]?.needs).toEqual(["release-toolchains", "trust-gate"]);
-	expect(containerWorkflow.jobs?.["publish-ghcr-arm64"]?.needs).toEqual(["release-toolchains", "trust-gate"]);
+	expect(containerWorkflow.jobs?.["publish-ghcr-amd64"]?.needs).toEqual([
+		"release-toolchains",
+		"trust-gate",
+		"marketplace-materialization",
+	]);
+	expect(containerWorkflow.jobs?.["publish-ghcr-arm64"]?.needs).toEqual([
+		"release-toolchains",
+		"trust-gate",
+		"marketplace-materialization",
+	]);
 	expect(ciWorkflow.jobs?.["trust-gate"]?.if).toBe(releaseCondition);
 	expect(ciWorkflow.jobs?.["trust-gate"]?.needs).toBe("verify-npm-install");
 	expect(ciWorkflow.jobs?.["verify-npm-debian"]?.if).toBe(releaseCondition);

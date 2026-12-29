@@ -32,13 +32,17 @@ class ContainerWorkflowContractTests(unittest.TestCase):
         )
         self.assertIn("runs-on: xcsh-socketless", preflight)
         self.assertIn("container-materialize.ts", preflight)
+        self.assertIn("!cancelled()", preflight)
+        self.assertIn("needs.toolchains.result == 'success' ||", preflight)
         for job, next_job in (
             ("container-build", "container-build-arm64"),
             ("container-build-arm64", "podman-uat-harness"),
         ):
             block = job_block(workflow, job, next_job)
+            self.assertIn("!cancelled()", block)
+            self.assertIn("needs.toolchains.result == 'success'", block)
             self.assertIn(
-                "needs: [toolchains, trust-gate, marketplace-materialization]", block
+                "needs.marketplace-materialization.result == 'success'", block
             )
 
     def test_plugin_inventory_compares_pinned_names_and_versions(self) -> None:

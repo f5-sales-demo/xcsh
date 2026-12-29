@@ -78,7 +78,10 @@ jobs:
   container-build:
     name: container-build (native-amd64)
     needs: [toolchains, trust-gate, marketplace-materialization]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    # A skipped toolchain on the other lane is a transitive dependency.
+    if: >-
+      !cancelled() && needs.toolchains.result == 'success' &&
+      needs.trust-gate.result == 'success' && needs.marketplace-materialization.result == 'success'
     runs-on: xcsh-container-build
     timeout-minutes: 120
     permissions:
@@ -114,7 +117,10 @@ jobs:
   container-build-arm64:
     name: container-build (native-arm64)
     needs: [toolchains, trust-gate, marketplace-materialization]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    # A skipped toolchain on the other lane is a transitive dependency.
+    if: >-
+      !cancelled() && needs.toolchains.result == 'success' &&
+      needs.trust-gate.result == 'success' && needs.marketplace-materialization.result == 'success'
     runs-on: xcsh-container-build-arm64
     timeout-minutes: 120
     permissions:
@@ -187,7 +193,10 @@ jobs:
 
   publish-ghcr-amd64:
     name: publish-ghcr (native-amd64)
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.release-toolchains.result == 'success' &&
+      needs.trust-gate.result == 'success' && needs.marketplace-materialization.result == 'success'
     needs: [release-toolchains, trust-gate, marketplace-materialization]
     runs-on: xcsh-container-build
     timeout-minutes: 120
@@ -276,7 +285,10 @@ jobs:
 
   publish-ghcr-arm64:
     name: publish-ghcr (native-arm64)
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.release-toolchains.result == 'success' &&
+      needs.trust-gate.result == 'success' && needs.marketplace-materialization.result == 'success'
     needs: [release-toolchains, trust-gate, marketplace-materialization]
     runs-on: xcsh-container-build-arm64
     timeout-minutes: 120
