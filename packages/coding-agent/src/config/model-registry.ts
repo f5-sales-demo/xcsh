@@ -3017,7 +3017,8 @@ export class ModelRegistry {
 		else if (!credentialSource && !detected) status = "unconfigured";
 		else if (discovery?.status === "checking") status = "checking";
 		else if (discovery?.status === "unauthenticated") status = "reauth-required";
-		else if (discovery?.status === "unavailable" || discovery?.status === "cached") status = "unreachable";
+		else if (discovery?.status === "unavailable" || (discovery?.status === "cached" && discovery.error))
+			status = "unreachable";
 		else if (discovery?.status === "ok") status = "connected";
 		else status = "configured-unverified";
 		return {
