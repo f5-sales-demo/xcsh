@@ -1,5 +1,4 @@
-import { matchesKey, type SgrMouseEvent, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
-import type { ArtifactPanel } from "../modes/components/artifact-reader";
+import { type Component, matchesKey, type SgrMouseEvent, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { statusColor, statusGlyph } from "../modes/components/service-status-symbols";
 import { safeToolText } from "../modes/components/tool-evidence";
 import { theme } from "../modes/theme/theme";
@@ -64,7 +63,7 @@ interface Entry {
 
 interface ExplorerOptions {
 	data(): RegionalEdgeMapData;
-	query?: string;
+	maxRows?(): number;
 	suspend?(): void;
 	mapStyle(): RegionalEdgeMapStyle;
 	reducedMotion(): boolean;
@@ -75,7 +74,7 @@ interface ExplorerOptions {
 function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: RegionalEdge[] } {
 	const regions = data.groups.toSorted((a, b) => order.compare(a.name, b.name));
 	const matched = data.matched;
-	const national = matched ? administrativeLayer() : undefined;
+	const national = matched && administrativeLayer();
 	const countryBorders = national ? [national] : [];
 	const entries: Entry[] = [];
 	const sites: RegionalEdge[] = [];
@@ -96,18 +95,6 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 			mapLabel: title,
 		});
 		sites.push(...regionSites);
-		if (!matched) {
-			for (const member of region.members) {
-				entries.push({
-					id: `pop:${member.id}`,
-					title: member.name,
-					depth: 1,
-					status: member.status,
-					muted: regionalEdgeLocation(member.name).networkOnly,
-				});
-			}
-			continue;
-		}
 		const countries = Map.groupBy(
 			region.members.map(member => ({
 				member,
@@ -116,11 +103,11 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 			item => item.country,
 		);
 		for (const [country, locations] of [...countries].sort(([a], [b]) => order.compare(a, b))) {
-			const countrySites = locations.flatMap(({ member }) => matched[member.id] ?? []);
+			const countrySites = locations.flatMap(({ member }) => matched?.[member.id] ?? []);
 			const code = countryCode(country);
-			const subdivisions = code ? administrativeLayer(code) : undefined;
+			const subdivisions = matched && code ? administrativeLayer(code) : undefined;
 			const boundaries = subdivisions ? [subdivisions, ...countryBorders] : countryBorders;
-			const detail = code === "CA" ? canadaWater() : undefined;
+			const detail = matched && code === "CA" ? canadaWater() : undefined;
 			const cities = Map.groupBy(locations, location => location.metro);
 			entries.push({
 				id: `country:${region.id}:${country}`,
@@ -141,19 +128,21 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 			});
 			locations.sort((a, b) =>
 				order.compare(
-					[a.state, a.metro, matched[a.member.id]?.name].join(", "),
-					[b.state, b.metro, matched[b.member.id]?.name].join(", "),
+					[a.state, a.metro, matched?.[a.member.id]?.name].join(", "),
+					[b.state, b.metro, matched?.[b.member.id]?.name].join(", "),
 				),
 			);
 			for (const location of locations) {
 				const { member, metro, state, networkOnly } = location;
-				const site = matched[member.id];
-				const metroSites = cities.get(metro)!.flatMap(({ member }) => matched[member.id] ?? []);
-				const limits = code ? metroBoundary(code, metro) : undefined;
+				const site = matched?.[member.id];
+				const metroSites = cities.get(metro)!.flatMap(({ member }) => matched?.[member.id] ?? []);
+				const limits = matched && code ? metroBoundary(code, metro) : undefined;
 				const label = limits?.label ?? metro;
 				entries.push({
 					id: `pop:${member.id}`,
-					title: [metro + (networkOnly ? " (Network)" : ""), state, site?.name].filter(Boolean).join(", "),
+					title: site
+						? [metro + (networkOnly ? " (Network)" : ""), state, site.name].filter(Boolean).join(", ")
+						: member.name,
 					depth: 2,
 					status: member.status,
 					muted: networkOnly,
@@ -172,9 +161,13 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 	return { entries, sites };
 }
 
-export class RegionalEdgeExplorer implements ArtifactPanel {
+export class RegionalEdgeExplorer implements Component {
 	#data?: RegionalEdgeMapData;
 	#entries: Entry[] = [];
+	#open = false;
+	#alignFocus = false;
+	#userSelection?: string;
+	#bar = { toggleEnd: 0, closeStart: 0, closeEnd: 0 };
 	#sites: RegionalEdge[] = [];
 	#offset = 0;
 	#listHeight = 0;
@@ -194,36 +187,52 @@ export class RegionalEdgeExplorer implements ArtifactPanel {
 	#timer?: ReturnType<typeof setTimeout>;
 	#pressed?: Entry;
 	#hover?: Entry;
-	#hits = new Map<number, { entry: Entry; start: number; end: number }>();
 	#hasCoordinates = false;
 	readonly #image: RegionalEdgeMapImage;
 
 	constructor(private readonly options: ExplorerOptions) {
-		this.#image = new RegionalEdgeMapImage(options.requestRender, () => options.showImages?.() === true);
+		this.#image = new RegionalEdgeMapImage(
+			options.requestRender,
+			() => !this.#open && options.showImages?.() === true,
+		);
 	}
 
-	get footer(): string {
-		return this.#hasCoordinates ? "↑/↓ select · Enter zoom · Esc close" : "↑/↓ scroll · Esc close";
+	get bar() {
+		return this.#bar;
 	}
 
-	get hasMouseCapture(): boolean {
-		return this.#pressed !== undefined;
+	get dropdownOpen(): boolean {
+		return this.#open;
 	}
 
-	suspend(): void {
+	openDropdown(): void {
+		this.#open = true;
+		this.#alignFocus = true;
+		this.#focus = this.#selected.id === "matches" ? this.#world.id : this.#selected.id;
+		this.#image.dispose();
+	}
+
+	dismissDropdown(): boolean {
+		if (!this.#open) return false;
+		this.#open = false;
+		this.#pressed = this.#hover = undefined;
+		this.options.requestRender();
+		return true;
+	}
+
+	invalidate(): void {}
+
+	unmount(): void {
 		this.options.suspend?.();
-		this.#resetPresentation();
+		this.reset();
 	}
 
-	#resetPresentation(): void {
+	reset(): void {
+		this.dismissDropdown();
+		this.#userSelection = undefined;
+		this.#data = undefined;
 		this.#settle();
 		this.#image.dispose();
-		this.#pressed = this.#hover = undefined;
-		this.#hits.clear();
-	}
-
-	leaveMouse(): void {
-		this.#hover = undefined;
 	}
 
 	#settle(): void {
@@ -254,20 +263,21 @@ export class RegionalEdgeExplorer implements ArtifactPanel {
 	}
 
 	#fit(entry: Entry): MapBounds {
-		return entry.anchorNorth
-			? fitNorthAnchoredFrame(entry.bounds!, this.#aspect)
-			: fitMercatorFrame(entry.bounds!, this.#aspect, entry.keepCenter === true);
+		return !entry.bounds || entry.anchorNorth
+			? fitNorthAnchoredFrame(entry.bounds ?? this.#world.bounds, this.#aspect)
+			: fitMercatorFrame(entry.bounds, this.#aspect, entry.keepCenter === true);
 	}
 
 	#select(entry: Entry): void {
-		this.#focus = entry.id;
-		if (!entry.bounds || entry.id === this.#selected.id) return;
+		this.#focus = this.#userSelection = entry.id;
+		this.dismissDropdown();
+		if (entry.id === this.#selected.id) return;
 		const boundaries = this.#boundaryFrames().filter(frame => frame.opacity > 0);
 		const water = this.#waterFrame();
 		const from = this.#motion?.frame ?? this.#fit(this.#selected);
 		const to = this.#fit(entry);
 		this.#selected = entry;
-		if (this.options.reducedMotion() || from.every((value, i) => value === to[i])) {
+		if (!this.#hasCoordinates || this.options.reducedMotion() || from.every((value, i) => value === to[i])) {
 			this.#settle();
 		} else {
 			this.#motion = { from, to, frame: from, started: performance.now(), elapsed: 0, boundaries, water };
@@ -311,50 +321,90 @@ export class RegionalEdgeExplorer implements ArtifactPanel {
 
 	#scroll(offset: number): void {
 		this.#offset = Math.max(0, Math.min(offset, this.#entries.length - this.#listHeight));
-		this.leaveMouse();
+		this.#hover = this.#pressed = undefined;
 	}
 
 	#syncData(): void {
 		const data = this.options.data();
 		if (this.#data === data) return;
-		const previous = this.#data;
 		this.#data = data;
 		const { entries, sites } = regionalEntries(data);
-		this.#entries = entries;
+		this.#entries = [this.#world, ...entries];
 		this.#sites = sites;
 		this.#world.bounds = worldBounds(sites);
 		this.#hasCoordinates = sites.some(site => site.latitude !== undefined && site.longitude !== undefined);
 		const focus = entries.find(entry => entry.id === data.focus);
-		const bounds =
-			this.options.query && this.options.query.toLowerCase() !== "world" && !focus
-				? matchingSitesCamera(sites)
-				: undefined;
-		const overview = bounds
-			? { ...this.#world, bounds, anchorNorth: false, mapLabel: "Matching Regional Edges" }
-			: this.#world;
-		const preferred = focus?.bounds ? focus : overview;
-		this.#selected =
-			previous?.matched && data.matched && !data.focus
-				? (entries.find(entry => entry.id === this.#selected.id && entry.bounds) ?? preferred)
-				: preferred;
-		this.#focus = focus?.id ?? this.#selected.id;
-		this.#offset = Math.max(0, entries.indexOf(focus ?? this.#selected));
-		this.#resetPresentation();
+		const matches = data.queryMatches?.flatMap(id => data.matched?.[id] ?? []);
+		const overview: Entry =
+			data.queryMatches?.length && !focus
+				? {
+						id: "matches",
+						title: "Matching Regional Edges",
+						depth: 0,
+						bounds: matchingSitesCamera(matches ?? []),
+						sites: matches,
+						mapLabel: "Matching Regional Edges",
+					}
+				: this.#world;
+		const previous = this.#selected;
+		this.#selected = this.#entries.find(entry => entry.id === this.#userSelection) ?? focus ?? overview;
+		if (
+			!this.#open ||
+			!this.#entries.some(entry => entry.id === this.#focus) ||
+			(this.#focus === previous.id && this.#selected.id !== previous.id)
+		) {
+			this.#focus = this.#selected.id === "matches" ? this.#world.id : this.#selected.id;
+			this.#alignFocus = true;
+		}
+		this.#settle();
+		this.#image.dispose();
+		this.#pressed = this.#hover = undefined;
 	}
 
-	renderMap(width: number, maxRows?: number): string[] {
+	render(width: number): string[] {
 		this.#syncData();
+		const { count, rows } = this.#renderCanvas(width, this.options.maxRows?.());
+		const title = this.#selected.mapLabel ?? this.#world.title;
+		const ascii = theme.getSymbolPreset() === "ascii";
+		const close = ascii ? "x" : "×";
+		const arrow = this.#open ? (ascii ? "^" : "▴") : ascii ? "v" : "▾";
+		const toggle = truncateToWidth(`Regional Edges ${arrow}`, Math.max(0, width - 3));
+		const toggleEnd = visibleWidth(toggle);
+		const room = Math.max(0, width - toggleEnd - 5);
+		const full = [title, count, count && this.#selected.limitUnavailable && "City limits unavailable"]
+			.filter(Boolean)
+			.join(" · ");
+		const shortCount = count?.replace(/^(?:●|o) /, "").replace(" API", "");
+		const titleRoom = Math.max(0, room - (shortCount ? visibleWidth(shortCount) + 3 : 0));
+		const shortTitle = visibleWidth(title) <= titleRoom ? title : (title.split(" · ").at(-1) ?? title);
+		const summary =
+			visibleWidth(full) <= room
+				? full
+				: [truncateToWidth(shortTitle, titleRoom), shortCount].filter(Boolean).join(" · ");
+		const compact = truncateToWidth(safeToolText(summary), room);
+		const context = compact ? `  ${theme.fg("muted", compact)}` : "";
+		const gap = Math.min(2, Math.max(0, width - toggleEnd - visibleWidth(context) - 1));
+		const closeStart = toggleEnd + visibleWidth(context) + gap;
+		this.#bar = { toggleEnd, closeStart, closeEnd: closeStart + 1 };
+		return [
+			"",
+			theme.fg("mdLink", theme.underline(toggle)) + context + " ".repeat(gap) + theme.fg("muted", close),
+			...rows,
+		];
+	}
+
+	#renderCanvas(width: number, maxRows?: number): { count?: string; rows: string[] } {
 		const { columns, aspect } = regionalEdgeMapSize(width, maxRows);
-		if (!this.#hasCoordinates || columns < 20) {
+		if (!this.#hasCoordinates || !this.#selected.bounds || columns < 20) {
 			this.#image.dispose();
 			const message =
 				this.#data?.message ??
-				(this.#entries.length
-					? `${this.options.query || "World"} · PoP names in the sidebar`
-					: this.options.query
-						? `No Regional Edges match “${this.options.query}”.`
-						: "No published Regional Edges match.");
-			return [theme.fg("muted", truncateToWidth(safeToolText(message), width))];
+				(this.#entries.length === 1
+					? "No published Regional Edges available."
+					: columns < 20
+						? "Widen the terminal to view the map."
+						: "Regional Edge coordinates unavailable.");
+			return { rows: [theme.fg("muted", truncateToWidth(safeToolText(message), width))] };
 		}
 		this.#aspect = aspect;
 		const style = this.options.mapStyle();
@@ -362,7 +412,7 @@ export class RegionalEdgeExplorer implements ArtifactPanel {
 			this.#motion ? this.#sites : (this.#selected.sites ?? this.#sites),
 			width,
 			style === "auto" ? "braille" : style,
-			this.#image,
+			this.#open ? undefined : this.#image,
 			{
 				bounds: this.#motion?.frame ?? this.#fit(this.#selected),
 				keepCenter: true,
@@ -373,92 +423,98 @@ export class RegionalEdgeExplorer implements ArtifactPanel {
 				water: this.#waterFrame(),
 			},
 		);
-		if (!map.length) return [];
-		const count = Bun.stripANSI(mapLabel).replace(/^Regional Edge map · /, "");
-		const title = this.#selected.mapLabel ?? this.#world.title;
-		const label = truncateToWidth(
-			safeToolText(
-				[title, count, this.#selected.limitUnavailable && "City limits unavailable"].filter(Boolean).join(" · "),
-			),
-			width,
-		);
-		return [
-			theme.fg("muted", label),
-			...map,
-			...(this.#data?.message ? [theme.fg("muted", truncateToWidth(this.#data.message, width))] : []),
-		];
+		return {
+			count: Bun.stripANSI(mapLabel).replace(/^Regional Edge map · /, ""),
+			rows: this.#data?.message
+				? [...map, theme.fg("muted", truncateToWidth(safeToolText(this.#data.message), width))]
+				: map,
+		};
 	}
 
-	render(width: number, height: number): string[] {
-		this.#hits.clear();
-		this.#syncData();
-		const lines: string[] = [];
-		if (this.#hasCoordinates && width > 4 && height > 0) {
-			const label = this.#link(this.#world, this.#world.title);
-			this.#hits.set(0, { entry: this.#world, start: 0, end: visibleWidth(label) });
-			lines.push(label);
-		}
-		this.#listHeight = Math.max(0, height - lines.length);
-		this.#offset = Math.max(0, Math.min(this.#offset, this.#entries.length - this.#listHeight));
-		for (const entry of this.#entries.slice(this.#offset, this.#offset + this.#listHeight)) {
-			const prefix = " ".repeat(Math.min(entry.depth * 2, Math.max(0, width - 1)));
-			const room = width - prefix.length;
-			const badge = entry.status && room >= 10 ? theme.fg(statusColor(entry.status), statusGlyph(entry.status)) : "";
-			const titleWidth = room - (visibleWidth(badge) + 2);
-			const label = truncateToWidth(safeToolText(entry.title), Math.max(1, titleWidth));
-			const actionable = this.#hasCoordinates && Boolean(entry.bounds);
-			const text = actionable ? this.#link(entry, label) : theme.fg(entry.muted ? "muted" : "text", label);
-			if (actionable)
-				this.#hits.set(lines.length, { entry, start: prefix.length, end: prefix.length + visibleWidth(label) });
-			lines.push(
-				prefix +
-					text +
-					(badge ? " ".repeat(Math.max(0, room - visibleWidth(label) - visibleWidth(badge))) + badge : ""),
-			);
-		}
+	renderDropdown(width: number, height: number): string[] {
+		const ascii = theme.getSymbolPreset() === "ascii";
+		const border = (text: string) => theme.fg("muted", text);
+		const panel = (text: string) => theme.bg("toolPendingBg", text);
+		const bottom = height > 1;
+		const previousHeight = this.#listHeight;
+		this.#listHeight = Math.min(this.#entries.length, height - Number(bottom));
+		const focus = this.#focusIndex();
+		if (this.#alignFocus || previousHeight !== this.#listHeight) {
+			this.#scroll(focus - Math.floor(this.#listHeight / 2));
+			this.#alignFocus = false;
+		} else if (focus < this.#offset) this.#scroll(focus);
+		else if (focus >= this.#offset + this.#listHeight) this.#scroll(focus - this.#listHeight + 1);
+		else this.#offset = Math.max(0, Math.min(this.#offset, this.#entries.length - this.#listHeight));
+
+		const rail = ascii ? "|" : "│";
+		const lines = this.#entries.slice(this.#offset, this.#offset + this.#listHeight).map((entry, index) => {
+			const prefix = " ".repeat(Math.min(entry.depth * 2, Math.max(0, width - 6)));
+			const badge =
+				entry.status && width >= 14 ? theme.fg(statusColor(entry.status), statusGlyph(entry.status)) : "";
+			const room = width - 4 - prefix.length - (badge ? visibleWidth(badge) + 1 : 0);
+			const label = truncateToWidth(safeToolText(entry.title), Math.max(0, room));
+			const selected = entry.id === this.#selected.id;
+			const color = selected ? "accent" : entry.muted ? "muted" : "text";
+			const text = theme.fg(color, selected ? theme.bold(label) : label);
+			const active = entry.id === this.#focus || entry.id === this.#hover?.id;
+			const right =
+				index === 0 && this.#offset > 0
+					? ascii
+						? "^"
+						: "↑"
+					: index === this.#listHeight - 1 && this.#offset + this.#listHeight < this.#entries.length
+						? ascii
+							? "v"
+							: "↓"
+						: rail;
+			const row = prefix + text + " ".repeat(Math.max(0, room - visibleWidth(text))) + (badge ? ` ${badge}` : "");
+			return panel(`${border(rail)} ${active ? theme.inverse(row) : row} ${border(right)}`);
+		});
+		if (bottom) lines.push(panel(border(ascii ? `+${"-".repeat(width - 2)}+` : `╰${"─".repeat(width - 2)}╯`)));
 		return lines;
 	}
 
-	#link(entry: Entry, label: string): string {
-		const focused = entry.id === this.#focus || entry.id === this.#hover?.id;
-		const text = entry.id === this.#selected.id ? theme.bold(label) : label;
-		const line = theme.fg(entry.muted ? "muted" : "text", theme.underline(text));
-		return focused ? theme.inverse(line) : line;
+	leaveDropdown(): void {
+		this.#pressed = this.#hover = undefined;
+	}
+
+	#focusIndex(): number {
+		return Math.max(
+			0,
+			this.#entries.findIndex(entry => entry.id === this.#focus),
+		);
 	}
 
 	handleInput(data: string): void {
-		const up = matchesKey(data, "up") || matchesKey(data, "shift+tab");
-		const down = matchesKey(data, "down") || matchesKey(data, "tab");
-		if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) {
-			this.#scroll(this.#offset + (matchesKey(data, "pageUp") ? -1 : 1) * Math.max(1, this.#listHeight - 1));
+		if (matchesKey(data, "escape")) {
+			this.dismissDropdown();
 			return;
 		}
-		if (!this.#hasCoordinates) {
-			if (up || down) this.#scroll(this.#offset + (up ? -1 : 1));
+		const index = this.#focusIndex();
+		if (matchesKey(data, "enter")) {
+			const entry = this.#entries[index];
+			if (entry) this.#select(entry);
 			return;
 		}
-		const links = [this.#world, ...this.#entries.filter(entry => entry.bounds)];
-		const index = Math.max(
-			0,
-			links.findIndex(entry => entry.id === this.#focus),
-		);
-		if (matchesKey(data, "enter")) this.#select(links[index]!);
-		if (!up && !down) return;
-		const entry = links[Math.max(0, Math.min(links.length - 1, index + (up ? -1 : 1)))]!;
-		this.#focus = entry.id;
-		const row = this.#entries.indexOf(entry);
-		if (row < 0) return;
-		if (row < this.#offset) this.#scroll(row);
-		else if (row >= this.#offset + this.#listHeight) this.#scroll(row - this.#listHeight + 1);
+		let next = index;
+		const page = Math.max(1, this.#listHeight - 1);
+		if (matchesKey(data, "up") || matchesKey(data, "shift+tab")) next--;
+		else if (matchesKey(data, "down") || matchesKey(data, "tab")) next++;
+		else if (matchesKey(data, "pageUp")) next -= page;
+		else if (matchesKey(data, "pageDown")) next += page;
+		else if (matchesKey(data, "home")) next = 0;
+		else if (matchesKey(data, "end")) next = this.#entries.length - 1;
+		this.#focus = this.#entries[Math.max(0, Math.min(next, this.#entries.length - 1))]?.id ?? this.#world.id;
 	}
 
-	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
+	routeMouse(event: SgrMouseEvent, row: number): void {
 		if (event.wheel !== null) {
 			this.#scroll(this.#offset + event.wheel * 3);
+			const focus = Math.max(this.#offset, Math.min(this.#focusIndex(), this.#offset + this.#listHeight - 1));
+			this.#focus = this.#entries[focus]?.id ?? this.#world.id;
 			return;
 		}
-		const hit = this.#hits.get(row);
-		const entry = hit && col >= hit.start && col < hit.end ? hit.entry : undefined;
+		const entry = row >= 0 && row < this.#listHeight ? this.#entries[row + this.#offset] : undefined;
 		if (event.motion) {
 			this.#hover = (event.button & 3) === 3 ? entry : undefined;
 			if (entry !== this.#pressed) this.#pressed = undefined;

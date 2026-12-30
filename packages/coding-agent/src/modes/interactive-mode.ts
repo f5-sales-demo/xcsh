@@ -32,8 +32,7 @@ import {
 	loadSlashCommands,
 } from "../extensibility/slash-commands";
 import type { RegionalEdgeMapRequest } from "../map/regional-edge-data";
-import { RegionalEdgeExplorer } from "../map/regional-edge-explorer";
-import { createRegionalEdgePanel } from "../map/regional-edge-panel";
+import { createRegionalEdgeExplorer } from "../map/regional-edge-panel";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
 import { MAP_TOOL_NAME } from "../routing/regional-edge-intent";
@@ -157,7 +156,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	chatContainer: TranscriptViewport;
 	#artifactReader: ArtifactReader;
 	#commandCenter: CommandCenter;
-	#regionalEdgeCanvas?: Component;
 	#clearTenantOverview?: () => void;
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
@@ -602,6 +600,10 @@ export class InteractiveMode implements InteractiveModeContext {
 			const keys = this.keybindings;
 			const viewport = this.chatContainer;
 			const composerEmpty = !this.editor.getText() && !this.pendingImages.length && !this.#modelSetupInProgress;
+			if (viewport.handleMapKey(data)) {
+				this.ui.requestRender();
+				return { consume: true };
+			}
 			let handled = matchesKey(data, "escape") && this.editor.clearMouseSelection();
 			handled ||= viewport.handleSelectionKey(data);
 			handled ||=
@@ -1604,22 +1606,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.showError("Map is unavailable in this session.");
 			return;
 		}
-		const id = "regional-edge-map";
-		this.#artifactReader.closePanel(id);
-		if (this.#regionalEdgeCanvas) this.chatContainer.removeChild(this.#regionalEdgeCanvas);
-		this.#regionalEdgeCanvas = {
-			render: width => {
-				const explorer = this.#artifactReader.activePanel(id);
-				return explorer instanceof RegionalEdgeExplorer
-					? ["", ...explorer.renderMap(width, Math.max(1, this.ui.terminal.rows - 6))]
-					: [];
-			},
-			invalidate() {},
-			unmount: () => this.#artifactReader.closePanel(id),
-		};
-		this.chatContainer.addChild(this.#regionalEdgeCanvas);
-		this.chatContainer.follow();
-		this.#artifactReader.togglePanel(id, "Regional Edge Map", () => createRegionalEdgePanel(this, request));
+		this.chatContainer.openRegionalEdgeMap(createRegionalEdgeExplorer(this, request));
 	}
 
 	stop(): void {
@@ -1627,6 +1614,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#stopCloudstatus = undefined;
 		this.#clearTenantOverview?.();
 		this.#artifactReader.reset();
+		this.chatContainer.closeRegionalEdgeMap();
 		this.#inputController.dispose();
 		TenantSelectionController.for(this).dispose();
 		NamespaceController.for(this).dispose();

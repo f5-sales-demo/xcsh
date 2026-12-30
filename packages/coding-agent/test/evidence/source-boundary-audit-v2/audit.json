@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "112a089bd06dd242cc23fdd54cf246069057ccfc",
-  "fingerprint": "b6940bce788ff4029bdcd96610306fee82df514b9422d32720816e022e7dedc5",
+  "revision": "2f83d6e10e2e6a1706fd77a0a911e84e5372a36a",
+  "fingerprint": "a45e3899922a998b5f1356d4effb32a3a22c5d33dca6f2344414384665d309a7",
   "counts": {
     "total": 287,
     "components": 134,
@@ -451,6 +451,7 @@
         "packages/coding-agent/test/xcsh-iam-report.test.ts",
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
@@ -3724,7 +3725,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3234a9950fa30bb2fc61153b892052f0cfdf37e3ef8954cdeec97785384823a7",
+      "sha256": "356eb91967169666a050fb0b35e0494db5e408ff1330e7e891dcb15fb519e347",
       "exports": [
         "RegionalEdgeExplorer"
       ],
@@ -3735,7 +3736,8 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/cloudstatus-uptime.test.ts"
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts"
       ],
       "classification": "packages/coding-agent/src/map/regional-edge-explorer.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -8829,12 +8831,12 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "a06def792a9248afb6a61df0b1411eafb3f8812010eac94f3c6b6fad72e0d9b2",
+      "sha256": "6f4d8ee2070d5e2f96a67572204da8254b938066e8c5967270e1337a027a1a93",
       "exports": [
         "PaintedTooltip",
         "RelatedStatusNotice",
         "TranscriptTooltip",
-        "paintTranscriptTooltip",
+        "paintTranscriptOverlay",
         "placeTranscriptTooltip"
       ],
       "interactionSignals": [],
@@ -8849,7 +8851,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "b043efef3589c65e6c98850a71eb6a9c15925f284f89160da9f83fa43056cf9f",
+      "sha256": "0b1f7f2894a829adbe2c0b46878bb639a81d49208c8bbfba9db2ee67a0e6e5c4",
       "exports": [
         "TranscriptViewport"
       ],
@@ -8869,7 +8871,8 @@
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/transcript-image-scroll.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
-        "packages/coding-agent/test/waap-inventory.test.ts"
+        "packages/coding-agent/test/waap-inventory.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/transcript-viewport.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -9741,7 +9744,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6d1a0878853d4ff098c418da6a87b5723e64c5765e164a683dfc383f7f0fd1da",
+      "sha256": "e25384504ecf14cceb408b3bf2ebd9f0344333149a5ad4474434802fa455a401",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10795,6 +10798,7 @@
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",
@@ -14334,6 +14338,7 @@
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/coding-agent/test/xcsh-support.test.ts",
         "packages/tui/test/editor.test.ts",
@@ -18322,6 +18327,7 @@
         "packages/coding-agent/test/utils/image-convert.test.ts",
         "packages/coding-agent/test/utils/image-resize.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor-elements.test.ts",
@@ -20409,7 +20415,8 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/cloudstatus-uptime.test.ts"
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts"
       ],
       "classification": "packages/tui/src/image-frame.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -21093,6 +21100,7 @@
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/waap-inventory.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/emergency-fullscreen-restore.test.ts",
@@ -21232,6 +21240,7 @@
         "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/tui/hyperlink.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/tui/test/image-render.test.ts",
         "packages/tui/test/markdown-media.test.ts",
         "packages/tui/test/markdown.test.ts",
@@ -21441,6 +21450,7 @@
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
         "packages/coding-agent/test/xcsh-context-renderer.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",
         "packages/coding-agent/test/xcsh-support.test.ts",
@@ -21496,7 +21506,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "4748eca20b0f98f74c12f3aba75087f3cbdf82f0d60276f42ffa83cab0157b02",
+      "sha256": "66242aa3b4fa6b251acdd12b4a72248908313aff410c82a5b25f5422a119bd4d",
       "exports": [
         "CURSOR_MARKER",
         "Component",
@@ -21702,6 +21712,7 @@
         "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-iam-tool.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",

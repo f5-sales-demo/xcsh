@@ -1072,6 +1072,7 @@ export class TUI extends Container {
 		if (!region) return !primaryCaptured && !frame.primary.width;
 
 		this.#inlineViewport?.component.leaveMouse?.();
+		if (event.leftClick) this.#inlineViewport?.component.cancelInteraction();
 		region.pane.routeMouse(event, event.row, event.col - region.col);
 		return true;
 	}

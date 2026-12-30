@@ -448,16 +448,13 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 							componentIds: ids,
 						},
 					);
-					reader.togglePanel(
-						"map",
-						"Regional Edge Map",
-						() =>
-							new RegionalEdgeExplorer({
-								data: () => fresh,
-								mapStyle: () => "braille",
-								reducedMotion: () => reducedMotion,
-								requestRender,
-							}),
+					viewport.openRegionalEdgeMap(
+						new RegionalEdgeExplorer({
+							data: () => fresh,
+							mapStyle: () => "braille",
+							reducedMotion: () => reducedMotion,
+							requestRender,
+						}),
 					);
 				},
 				toggle: () =>
@@ -467,16 +464,32 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		},
 	);
 	viewport.addChild(card);
-	viewport.addChild({
-		render: width => {
-			const panel = reader.activePanel("map");
-			return panel instanceof RegionalEdgeExplorer ? panel.renderMap(width) : [];
-		},
-		invalidate() {},
-	});
-
 	const sidebar = () => reader.render(reader.width(120), 30).map(line => Bun.stripANSI(line));
-	const transcript = () => viewport.render(120 - reader.width(120) - 1).map(line => Bun.stripANSI(line));
+	const transcript = () => {
+		const width = 120 - (reader.available() ? reader.width(120) + 1 : 0);
+		const source = viewport.render(width);
+		const projected = viewport.project(source, 42, width);
+		return viewport.paint(projected, 0, width, 46).map(line => Bun.stripANSI(line));
+	};
+	const click = (row: number, col: number) => {
+		expect(row).toBeGreaterThanOrEqual(0);
+		for (const suffix of ["M", "m"]) {
+			const event = parseSgrMouse(`\x1b[<0;${col + 1};${row + 1}${suffix}`)!;
+			viewport.routeMouse(event, event.row, event.col);
+		}
+	};
+	const dropdown = () => {
+		click(
+			transcript().findIndex(line => line.includes("Regional Edges ▾")),
+			5,
+		);
+		return transcript();
+	};
+	const selectNext = (key: string) => {
+		dropdown();
+		viewport.handleMapKey(key);
+		viewport.handleMapKey("\r");
+	};
 	const map = () => {
 		const lines = transcript();
 		const start = lines.findIndex(line => line.includes("API site"));
@@ -497,15 +510,14 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		card.rowDisclosures.find(control => control.id === "cloud:pops:map")!.activate!();
 		expect(handoff).toEqual(["tokyo", "phoenix"]);
 		expect(reader.panelVisible("cloud")).toBe(false);
-		expect(reader.panelVisible("map")).toBe(true);
+		expect(reader.available()).toBe(false);
 		const original = map();
-		const initialList = sidebar();
 		expect(original[0]).toContain("World · ● 2 API sites");
+		const initialList = dropdown();
 		expect(initialList.some(line => line.includes("Tokyo, ty8-tky"))).toBe(true);
-		expect(initialList.some(line => line.includes("API site") || /[\u2800-\u28ff]/u.test(line))).toBe(false);
-
-		reader.handleInput("\x1b[B");
-		reader.handleInput("\r");
+		expect(initialList.some(line => line.includes("Dallas"))).toBe(false);
+		viewport.handleMapKey("\x1b[B");
+		viewport.handleMapKey("\r");
 		expect(map()[0]).toContain("Asia");
 		expect(map().slice(1)).toEqual(original.slice(1));
 		await Bun.sleep(180);
@@ -517,26 +529,22 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		expect(intermediate).toHaveLength(original.length);
 		expect(region).toHaveLength(original.length);
 		expect(region.slice(1)).not.toEqual(intermediate.slice(1));
-		expect(sidebar()).toEqual(initialList);
 
-		reader.handleInput("\x1b[A");
-		reader.handleInput("\r");
+		selectNext("\x1b[A");
 		await Bun.sleep(480);
 		expect(map()).toEqual(original);
 
 		reducedMotion = true;
-		const click = (title: string) => {
-			const row = sidebar().findIndex(line => line.trimStart().startsWith(title));
-			for (const suffix of ["M", "m"]) {
-				const event = parseSgrMouse(`\x1b[<0;6;${row + 1}${suffix}`)!;
-				reader.routeMouse(event, event.row, event.col);
-			}
-		};
-		click("Japan");
+		const select = (title: string) =>
+			click(
+				dropdown().findIndex(line => line.includes(title)),
+				6,
+			);
+		select("Japan");
 		const country = map();
 		expect(country[0]).toContain("Japan · ● 1 API site");
 		expect(country.slice(1)).not.toEqual(region.slice(1));
-		click("Tokyo, ty8-tky");
+		select("Tokyo, ty8-tky");
 		const metro = map();
 		expect(metro[0]).toContain("Japan · Tokyo (mainland) · ● 1 API site");
 		expect(country).toHaveLength(original.length);
@@ -544,13 +552,13 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		expect(metro.slice(1)).not.toEqual(country.slice(1));
 
 		reducedMotion = false;
-		reader.handleInput("\x1b[A");
-		reader.handleInput("\r");
-		reader.closePanel("map");
+		selectNext("\x1b[A");
+		const rows = transcript();
+		const bar = rows.findIndex(line => line.includes("Regional Edges"));
+		click(bar, rows[bar]!.indexOf("×"));
 		const afterClose = renders;
 		await Bun.sleep(100);
 		expect(renders).toBe(afterClose);
-		expect(reader.panelVisible("map")).toBe(false);
 		expect(map()).toEqual([]);
 
 		card.report = { ...saved, enrichment: undefined };
@@ -768,6 +776,7 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 		requestRender() {},
 	});
 	const selectNext = () => {
+		explorer.openDropdown();
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\r");
 	};
@@ -776,30 +785,30 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 	Bun.env.COLORTERM = "truecolor";
 	try {
 		await initTheme(false, "unicode");
-		const world = explorer.renderMap(76);
+		const world = explorer.render(76).slice(1);
 		expect(world.join("\n")).not.toContain(countryInk);
 
 		selectNext();
-		const asia = explorer.renderMap(76);
-		expect(Bun.stripANSI(asia[0]!)).toStartWith("Asia ·");
+		const asia = explorer.render(76).slice(1);
+		expect(Bun.stripANSI(asia[0]!)).toContain("Asia ·");
 		expect(asia.join("\n")).toContain(countryInk);
 		expect(asia.join("\n")).not.toContain(subdivisionInk);
 
 		reducedMotion = false;
 		selectNext();
 		await Bun.sleep(190);
-		const inFlight = explorer.renderMap(76);
+		const inFlight = explorer.render(76).slice(1);
 		expect(inFlight.join("\n")).toContain(countryInk);
 		expect(inFlight).toHaveLength(asia.length);
 
 		await Bun.sleep(300);
-		const india = explorer.renderMap(76);
-		expect(Bun.stripANSI(india[0]!)).toStartWith("India ·");
+		const india = explorer.render(76).slice(1);
+		expect(Bun.stripANSI(india[0]!)).toContain("India ·");
 		expect(india.join("\n")).toContain(countryInk);
 		expect(india.join("\n")).toContain(subdivisionInk);
 		expect(india).toHaveLength(asia.length);
 	} finally {
-		explorer.suspend();
+		explorer.unmount();
 		if (previous === undefined) delete Bun.env.COLORTERM;
 		else Bun.env.COLORTERM = previous;
 	}
@@ -840,8 +849,8 @@ test("renders the same 16:9 Kitty canvas from World through a metro and back", a
 	const expectCanvas = async (title: string) => {
 		const deadline = performance.now() + 2000;
 		do {
-			const [label, ...rows] = explorer.renderMap(64);
-			expect(Bun.stripANSI(label!)).toStartWith(title);
+			const [label, ...rows] = explorer.render(64).slice(1);
+			expect(Bun.stripANSI(label!)).toContain(title);
 			const marker = rows.at(-1)?.match(/\x1b\]777;xcsh-image-frame;(\d+);\d+;(\d+);(\d+);(\d+)\x07/u);
 			const id = Number(marker?.[1]);
 			if (marker && id !== lastImage) {
@@ -861,15 +870,17 @@ test("renders the same 16:9 Kitty canvas from World through a metro and back", a
 	try {
 		await expectCanvas("World ·");
 		for (const title of ["Asia ·", "Japan · ●", "Japan · Osaka"]) {
+			explorer.openDropdown();
 			explorer.handleInput("\x1b[B");
 			explorer.handleInput("\r");
 			await expectCanvas(title);
 		}
+		explorer.openDropdown();
 		for (let i = 0; i < 3; i++) explorer.handleInput("\x1b[A");
 		explorer.handleInput("\r");
 		await expectCanvas("World ·");
 	} finally {
-		explorer.suspend();
+		explorer.unmount();
 		setTerminalImageProtocol(previousProtocol);
 		setCellDimensions(previousCells);
 	}
@@ -992,11 +1003,12 @@ test("shows Lake Simcoe and distinguishes national and provincial borders in Can
 	Bun.env.COLORTERM = "truecolor";
 	try {
 		await initTheme(false, "unicode");
-		explorer.renderMap(108);
+		explorer.render(108).slice(1);
+		explorer.openDropdown();
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\r");
-		const [label, ...map] = explorer.renderMap(108);
+		const [label, ...map] = explorer.render(108).slice(1);
 		expect(Bun.stripANSI(label!)).toContain("Canada · ● 2 API sites");
 		const { widthPx, heightPx } = getCellDimensions();
 		const aspect = (108 * widthPx) / (map.length * heightPx);
@@ -1014,7 +1026,7 @@ test("shows Lake Simcoe and distinguishes national and provincial borders in Can
 		expect(map.some(line => line.includes("\x1b[38;2;227;187;121m"))).toBe(true);
 		expect(map.some(line => line.includes("\x1b[38;2;145;191;229m"))).toBe(true);
 	} finally {
-		explorer.suspend();
+		explorer.unmount();
 		if (previous === undefined) delete Bun.env.COLORTERM;
 		else Bun.env.COLORTERM = previous;
 	}
@@ -1134,14 +1146,16 @@ test("selecting either same-metro PoP puts its green marker at the center of the
 		requestRender() {},
 	});
 	const select = (code: string) => {
-		const rows = explorer.render(56, 20);
+		explorer.render(73).slice(1);
+		explorer.openDropdown();
+		const rows = explorer.renderDropdown(56, 20);
 		const row = rows.findIndex(line => Bun.stripANSI(line).includes(code));
 		expect(row).toBeGreaterThanOrEqual(0);
 		for (const suffix of ["M", "m"]) {
 			const event = parseSgrMouse(`\x1b[<0;6;${row + 1}${suffix}`)!;
-			explorer.routeMouse(event, event.row, event.col);
+			explorer.routeMouse(event, event.row);
 		}
-		const [label, ...map] = explorer.renderMap(73);
+		const [label, ...map] = explorer.render(73).slice(1);
 		expect(Bun.stripANSI(label!)).toContain("Italy · Milan");
 		const middle = (map.length - 1) / 2;
 		expect(
@@ -1152,7 +1166,7 @@ test("selecting either same-metro PoP puts its green marker at the center of the
 	try {
 		expect(select("Milan, mil1")).not.toEqual(select("Milan, mil2"));
 	} finally {
-		explorer.suspend();
+		explorer.unmount();
 		if (previous === undefined) delete Bun.env.COLORTERM;
 		else Bun.env.COLORTERM = previous;
 	}

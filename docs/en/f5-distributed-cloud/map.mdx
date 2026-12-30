@@ -7,11 +7,14 @@ sidebar:
 
 Run `/map` to open the Regional Edge explorer at World. It works before model
 setup. Run `/map regional-edges Canada` to focus Canada, or replace the query with
-a continent, metro, or site code. Multiple matches appear together. The
-viewport is in the transcript and the scrollable PoP list is in the sidebar.
+a continent, country, metro, or site code. Multiple matches appear together.
+Open **Regional Edges** above the map to browse World and the published PoPs
+by continent and country. Slash queries set the starting view and keep the
+worldwide list available. Maps opened from Cloudstatus show the PoPs supplied
+by that result.
 
-Public sessions show published PoP names by continent. With an authenticated
-F5 context, the explorer adds country and metro grouping, site codes, and green
+Public sessions can browse published PoP names while coordinates are unavailable.
+With an authenticated F5 context, the explorer adds API site codes and green
 markers for API coordinates. Choose a region to see country borders. Choose a
 country to add its first administrative subdivisions, or a metro to see its
 available city limits and mapped rivers, lakes, canals, and reservoirs. Choose **World** to reset. Green
@@ -33,8 +36,10 @@ Greater London is from the Office for National Statistics under the
 [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 Contains OS data © Crown copyright and database right.
 
-Use the mouse or the arrow keys and Enter to select a location. Escape closes
-the sidebar. **Regional Edge Map Style** under **Appearance** switches between
+Click **Regional Edges** or press Alt+Shift+L to focus the map control, then
+press Enter. Use the mouse wheel, arrow keys, or Page Up and Page Down to browse.
+Click a location or press Enter to select it. Press Escape or click outside
+to dismiss the dropdown and keep the current map view. Use **×** to close the map. **Regional Edge Map Style** under **Appearance** switches between
 Braille and shaded quadrants. Reduced motion skips the zoom animation.
 
 For a static PNG, ask for a Regional Edge map or call `xcsh_map` with

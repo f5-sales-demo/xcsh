@@ -5,7 +5,7 @@ import { RegionalEdgeExplorer } from "./regional-edge-explorer";
 
 const loading: RegionalEdgeMapData = { groups: [], message: "Loading Regional Edge map…" };
 
-export function createRegionalEdgePanel(
+export function createRegionalEdgeExplorer(
 	ctx: Pick<InteractiveModeContext, "session" | "settings" | "ui">,
 	request: RegionalEdgeMapRequest,
 ): RegionalEdgeExplorer {
@@ -32,6 +32,7 @@ export function createRegionalEdgePanel(
 			"abort",
 			() => {
 				stop();
+				explorer.reset();
 				requestRender();
 			},
 			{ signal },
@@ -46,8 +47,8 @@ export function createRegionalEdgePanel(
 			() => publish({ groups: [], message: "Regional Edge map data unavailable." }),
 		);
 	};
-	return new RegionalEdgeExplorer({
-		query: request.query,
+	const explorer = new RegionalEdgeExplorer({
+		maxRows: () => Math.max(1, ctx.ui.terminal.rows - 6),
 		data: () => {
 			if (!active && ctx.session === session && session.sessionId === sessionId) start();
 			return data;
@@ -58,4 +59,5 @@ export function createRegionalEdgePanel(
 		showImages: () => ctx.settings.get("terminal.showImages"),
 		requestRender,
 	});
+	return explorer;
 }

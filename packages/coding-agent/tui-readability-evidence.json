@@ -72,14 +72,14 @@
       "2bbda348"
     ],
     "packages/coding-agent/src/map/regional-edge-explorer.ts": [
-      "3234a995",
-      "0fa30bb2",
-      "fc61153b",
-      "892052f0",
-      "cfdf37e3",
-      "ef8954cd",
-      "eec97785",
-      "384823a7"
+      "356eb919",
+      "67169666",
+      "a050fb0b",
+      "35e0494d",
+      "b5e408ff",
+      "1330e7e8",
+      "91dcb15f",
+      "b519e347"
     ],
     "packages/coding-agent/src/modes/components/agent-dashboard.ts": [
       "8f6b8437",
@@ -562,24 +562,24 @@
       "67c9fc23"
     ],
     "packages/coding-agent/src/modes/components/transcript-tooltip.ts": [
-      "a06def79",
-      "2a9248af",
-      "b6a61df0",
-      "b1411eaf",
-      "b3f88120",
-      "10eac94f",
-      "3c6b6fad",
-      "72e0d9b2"
+      "6f4d8ee2",
+      "070d5e2f",
+      "96a67572",
+      "204da825",
+      "4b938066",
+      "e8c59672",
+      "70e1337a",
+      "027a1a93"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "b043efef",
-      "3589c65e",
-      "6c98850a",
-      "71eb6a9c",
-      "15925f28",
-      "4f89160d",
-      "a9f83fa4",
-      "3056cf9f"
+      "0b1f7f28",
+      "94a829ad",
+      "be2c0b46",
+      "878bb639",
+      "a81d4920",
+      "8c8bbfba",
+      "9db2ee67",
+      "a0e6e5c4"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -1071,25 +1071,37 @@
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 357,
+      "line": 371,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 379,
+      "line": 383,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 388,
+      "line": 384,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 408,
+      "line": 407,
+      "sink": "truncateToWidth",
+      "entry": "coding-agent-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
+      "line": 429,
+      "sink": "truncateToWidth",
+      "entry": "coding-agent-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
+      "line": 455,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
@@ -2355,13 +2367,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-tooltip.ts",
-      "line": 109,
+      "line": 113,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 540,
+      "line": 629,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

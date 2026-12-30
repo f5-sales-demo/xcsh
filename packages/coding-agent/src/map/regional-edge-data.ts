@@ -17,6 +17,7 @@ export interface RegionalEdgeMapData {
 	groups: readonly StatusGroup[];
 	matched?: Readonly<Record<string, RegionalEdge>>;
 	focus?: string;
+	queryMatches?: readonly string[];
 	message?: string;
 }
 
@@ -57,26 +58,23 @@ export function selectRegionalEdges(
 			: locations.filter(item =>
 					terms.some(term => item.names.some(name => name.includes(term)) || item.codes.has(term)),
 				);
-	const active = new Map<string, StatusGroup>();
-	for (const { group, member } of candidates) {
-		let selection = active.get(group.id);
-		if (!selection) {
-			selection = { ...group, members: [] };
-			active.set(group.id, selection);
-		}
-		selection.members.push(member);
-	}
-	let focus: string | undefined;
 	const first = candidates[0];
-	if (first && active.size === 1) {
-		if (first.names[0] === query || !matched) focus = `region:${first.group.id}`;
+	let focus: string | undefined;
+	if (first && (exact.length || terms.length === 1) && candidates.every(item => item.group === first.group)) {
+		if (first.names[0]!.includes(query)) focus = `region:${first.group.id}`;
 		else if (candidates.every(item => item.country === first.country)) {
-			const country = `country:${first.group.id}:${first.country}`;
 			const sameMetro = candidates.every(item => item.metro === first.metro);
-			focus = sameMetro && first.names[1] !== query ? `pop:${first.member.id}` : country;
+			if (first.names[1]!.includes(query)) focus = `country:${first.group.id}:${first.country}`;
+			else if (sameMetro) focus = `pop:${first.member.id}`;
 		}
 	}
-	return { groups: [...active.values()], matched, focus };
+	return {
+		groups: selected,
+		matched,
+		focus,
+		queryMatches: candidates.map(({ member }) => member.id),
+		message: candidates.length ? undefined : `No Regional Edges match “${request.query}”.`,
+	};
 }
 
 export async function collectRegionalEdgeMap(
@@ -98,10 +96,14 @@ export async function collectRegionalEdgeMap(
 	signal.throwIfAborted();
 	const publicData = selectRegionalEdges(groups, undefined, request);
 	if (!inventory) return publicData;
-	options.onPublic({ ...publicData, message: "Reading Regional Edge metadata…" });
+	options.onPublic({ ...publicData, message: publicData.message ?? "Reading Regional Edge metadata…" });
 	const sites = await inventory;
 	signal.throwIfAborted();
 	if (!isUnchangedConsoleExecution(settings, snapshot)) return publicData;
-	if (!sites) return { ...publicData, message: "Regional Edge metadata unavailable for the active context." };
+	if (!sites)
+		return {
+			...publicData,
+			message: publicData.message ?? "Regional Edge metadata unavailable for the active context.",
+		};
 	return selectRegionalEdges(groups, joinRegionalEdges(groups, sites).matched, request);
 }

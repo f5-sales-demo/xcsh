@@ -99,7 +99,11 @@ export function placeTranscriptTooltip(
 const reset = "\x1b]8;;\x1b\\\x1b[0m";
 
 /** The transcript retains its original layout and selection text. */
-export function paintTranscriptTooltip(lines: string[], popup: PaintedTooltip, width: number): string[] {
+export function paintTranscriptOverlay(
+	lines: string[],
+	popup: Omit<PaintedTooltip, "notices">,
+	width: number,
+): string[] {
 	if (lines.slice(popup.top, popup.top + popup.lines.length).some(line => TERMINAL.isImageLine(line))) return lines;
 	const result = [...lines];
 	const overlay = (row: number, left: number, right: number, line: string) => {
