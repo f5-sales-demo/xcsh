@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "aeaf2906fa58cefbde63d3c2ff8d3a4ffd8d5f26",
-  "fingerprint": "13c035a2bcb9faabfe9ee451642de236c78d45e450472027a04e8699cc5da4ea",
+  "revision": "c43731be9b2b948bc6c0938cd682c0fceff64680",
+  "fingerprint": "697319ffaadde95cbdc93dadf4e17ab5158fc39cf9b1ba6aca4c1130f1b03758",
   "counts": {
     "total": 288,
     "components": 134,
@@ -9311,7 +9311,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "de98864a71a00d7fd43e725a0c710206e8649dce15e402022a8d5d1f7a67ce56",
+      "sha256": "50194a2a309dcabc18e887f2d68bb110b6e2e3b27e52b32f9e9bc86496aec10c",
       "exports": [
         "NamespaceController",
         "namespaceGuidance"

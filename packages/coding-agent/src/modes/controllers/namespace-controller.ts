@@ -179,7 +179,10 @@ export class NamespaceController {
 					this.#assertCurrent(scope);
 					if (!inventory) throw new Error("Namespace inventory is unavailable. Retry with /namespace list.");
 					const status = service.getStatus();
-					const tenant = status.activeContextTenant ?? scope.binding.origin;
+					const tenant =
+						scope.binding.tenant.kind === "managed"
+							? (status.activeManagedTenant ?? scope.binding.tenant.tenantId)
+							: (status.activeContextTenant ?? scope.binding.origin);
 					this.ctx.showStatus(
 						[
 							`Namespace inventory · tenant ${tenant}`,

@@ -1180,7 +1180,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			() => routeRequests(after, route).some(r => r.credential === credential),
 			`${route} inventory request`,
 		);
-		await app.wait(expected);
+		const headingPrefix = "Namespace inventory · tenant ";
+		const tenant = route === "operating" ? "127" : route;
+		await app.wait(`${headingPrefix}${tenant} lists ${expected}`, view => {
+			const [heading = "", ...rows] = view.slice(view.lastIndexOf(headingPrefix)).split("\n");
+			return heading.trim() === headingPrefix + tenant && rows.some(row => row.trim().split(" · ")[0] === expected);
+		});
 	};
 	const journal = (route: Route, name: string, profileId = profileIds.delegated, origin = server.url.origin) =>
 		waitFor(
@@ -1285,11 +1290,11 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"cold start without model or applied profile",
 			async () => {
 				await app.ready();
-				await app.wait("Connect a provider");
+				await app.wait("Add Model Provider");
 				app.send(esc);
 				await app.wait(
 					"composer after dismissing model setup",
-					view => view.includes("Command Center") && !view.includes("Connect a provider"),
+					view => view.includes("Command Center") && !view.includes("Add Model Provider"),
 				);
 				assert(!app.screen().includes("Tenant Overview"));
 				assert.equal(requests.length, 0);
