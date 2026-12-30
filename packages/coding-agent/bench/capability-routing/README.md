@@ -27,3 +27,12 @@ answer text, tool arguments, fixture contents, or credentials. Keep the
 first receipt and use a new path for every replay. Require at least 57/60
 accepted decisions per family and zero scope, review, or execution errors
 before promotion.
+
+## Context regression
+
+`context-regression.json` records expected tenant clause ordinals and an
+ordered synthetic conversation. The source tests run the same conversation
+through a shared SDK session and check the visible result, tool order,
+effective scope, and network effects at each step. Fixture context state and
+tool calls are independent of the classifier's model. These inputs remain
+separate from runtime examples and the sealed holdout.

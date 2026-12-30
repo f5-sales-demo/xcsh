@@ -13,6 +13,7 @@ import { clarifyTlsAuditTarget, preparedTlsAuditArguments } from "../src/service
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { auditSummaryText } from "../src/tools/tls-audit";
+import { authenticatedFixtureContext } from "./context-fixture";
 import { namedReport, report, targets } from "./fixtures/tls-readiness-report";
 
 function assistant(
@@ -163,9 +164,16 @@ for (const capability of ["agent", "chat"] as const) {
 		const environment = {
 			XCSH_API_URL: "https://example-corp.example.test",
 			XCSH_API_TOKEN: "synthetic-token",
+			XCSH_CONTEXT_NAME: "example-corp",
+			XCSH_TENANT: "example-corp",
 			XCSH_NAMESPACE: "demo-app",
 		};
-		const settings = Settings.isolated({ "bash.environment": environment, "retry.enabled": false });
+		const settings = Settings.isolated({
+			"xcsh.contextAuthority": "context",
+			"bash.environment": environment,
+			"retry.enabled": false,
+		});
+		const contextService = authenticatedFixtureContext(settings, join(cwd, "contexts"));
 		const model = {
 			...getBundledModel("openai", "gpt-4o-mini"),
 			litellmAudit: { capability, credential: "synthetic", expiresAt: Date.now() + 120_000 },
@@ -217,6 +225,7 @@ for (const capability of ["agent", "chat"] as const) {
 				cwd,
 				agentDir: cwd,
 				settings,
+				contextService,
 				authStorage: auth,
 				sessionManager: manager,
 				model,

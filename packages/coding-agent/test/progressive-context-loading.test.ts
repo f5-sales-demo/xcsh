@@ -12,6 +12,7 @@ import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { buildSystemPrompt, prepareSystemPromptInputs, renderSystemPrompt } from "../src/system-prompt";
+import { mockAuthenticatedFixtureStatus } from "./context-fixture";
 
 const extension: ExtensionFactory = pi => {
 	pi.registerTool({
@@ -440,6 +441,15 @@ describe("progressive context loading", () => {
 					expect(requests[1]?.result).not.toHaveProperty("tools");
 				}
 
+				session.settings.override("xcsh.contextAuthority", "context");
+				session.settings.override("bash.environment", {
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "synthetic-token",
+					XCSH_CONTEXT_NAME: "fixture",
+					XCSH_TENANT: "fixture",
+					XCSH_NAMESPACE: "default",
+				});
+				mockAuthenticatedFixtureStatus(session.contextService!, session.settings);
 				await session.prompt("Show object quotas.");
 				expect(nativeReads[0]).toHaveBeenCalledTimes(1);
 			} finally {
@@ -683,6 +693,8 @@ describe("progressive context loading", () => {
 		const environment = {
 			XCSH_API_URL: "https://support-fixture.console.ves.volterra.io",
 			XCSH_API_TOKEN: "synthetic-support-token",
+			XCSH_CONTEXT_NAME: "fixture",
+			XCSH_TENANT: "support-fixture",
 			XCSH_NAMESPACE: "default",
 		};
 
@@ -700,6 +712,7 @@ describe("progressive context loading", () => {
 			);
 			session.settings.set("bash.environment", environment);
 			session.settings.set("xcsh.contextAuthority", "context");
+			mockAuthenticatedFixtureStatus(session.contextService!, session.settings);
 			session.settings.set("retry.enabled", false);
 			session.modelRegistry.authStorage.setRuntimeApiKey("openai", "synthetic-key");
 			const provider = mock(() => {
@@ -798,6 +811,22 @@ describe("progressive context loading", () => {
 				expect(provider).toHaveBeenCalled();
 				expect(fetch).not.toHaveBeenCalled();
 				expect(session.getActiveToolNames()).not.toContain(name);
+			} finally {
+				fetch.mockRestore();
+				await session.dispose();
+			}
+		});
+
+		it("publishes the context requirement without an inline Support call", async () => {
+			const { session } = await create("progressive");
+			const fetch = supportFetch(() => Response.json({ items: [] }));
+			try {
+				expect(await session.tryLocalSupportList("Show me my open tickets", "Show me my open tickets")).toBe(true);
+				expect(fetch).not.toHaveBeenCalled();
+				expect(session.messages.at(-1)).toMatchObject({
+					role: "custom",
+					content: expect.stringContaining("/context"),
+				});
 			} finally {
 				fetch.mockRestore();
 				await session.dispose();

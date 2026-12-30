@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7934fc876c0ff416817e241778e4665fa148f3be",
-  "fingerprint": "20e4e8dbd43b40b8b9f0a0556e1fb8c9b3364504f18c8b0fd6f3db52397867a2",
+  "revision": "f66655363bac1d94d1223d176b5f81d907469b1c",
+  "fingerprint": "6d87052b169a826baccda7fed059559ab212c5e92638af4ac8cd170e92f606b3",
   "counts": {
     "total": 288,
     "components": 134,
@@ -2520,6 +2520,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/agent-session-force-tool-choice.test.ts",
+        "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/chat-handler-slash-commands.test.ts",
         "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/holmes-intent.test.ts",
@@ -11314,7 +11315,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "baf42851e72a4f44ef781ff8fe1a48cccb7919164c1ae99d5ca79f572ee2294a",
+      "sha256": "e83d2f532bfc9853cbba5ed1bc2746bd16d274475c6f1911239922fe31a9c0e6",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -11949,6 +11950,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/agent-session-force-tool-choice.test.ts",
+        "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
@@ -12183,6 +12185,7 @@
         "packages/coding-agent/test/file-mentions.test.ts",
         "packages/coding-agent/test/generated-index-lint.test.ts",
         "packages/coding-agent/test/git-sops-progressive-hints.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-spec-network-allowlist.test.ts",
@@ -12988,6 +12991,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/deterministic-assessment.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
@@ -13670,6 +13674,7 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
+        "packages/coding-agent/test/agent-session-blindfold-awareness.test.ts",
         "packages/coding-agent/test/agent-session-concurrent.test.ts",
         "packages/coding-agent/test/agent-session-creator-inventory.test.ts",
         "packages/coding-agent/test/agent-session-eager-todo.test.ts",
