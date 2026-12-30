@@ -35,7 +35,8 @@ import {
 	unprojectLatitude,
 	worldBounds,
 } from "../src/map/regional-edge-geography";
-import { RegionalEdgeMapImage, renderRegionalEdgeMap } from "../src/map/regional-edge-map";
+import { RegionalEdgeMapImage, regionalEdgeMapSize, renderRegionalEdgeMap } from "../src/map/regional-edge-map";
+import { regionalEdgeLand } from "../src/map/regional-edge-map-land";
 import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
 import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
 import { ArtifactReader } from "../src/modes/components/artifact-reader";
@@ -1102,6 +1103,41 @@ test("shows Lake Simcoe and distinguishes national and provincial borders in Can
 		if (previous === undefined) delete Bun.env.COLORTERM;
 		else Bun.env.COLORTERM = previous;
 	}
+});
+
+test("resolves Japanese islands and nearby straits in the country-scale land atlas", async () => {
+	const { width, south, north, spans } = regionalEdgeLand;
+	const onLand = (longitude: number, latitude: number) => {
+		const column = Math.floor(((longitude + 180) * width) / 360);
+		const row = Math.floor(((north - latitude) * spans.length) / (north - south));
+		return spans[row]!.filter(edge => edge <= column).length % 2 === 1;
+	};
+	expect(onLand(138.38, 38.02)).toBe(true); // Sado
+	expect(onLand(133.29, 36.2)).toBe(true); // Dōgo
+	expect(onLand(129.55, 34.32)).toBe(false); // Tsushima Strait
+	expect(onLand(139.78, 35.48)).toBe(false); // Tokyo Bay
+
+	await initTheme(false, "unicode");
+	const sites = [
+		{ name: "Tokyo", latitude: 35.66, longitude: 139.72 },
+		{ name: "Osaka", latitude: 34.69, longitude: 135.5 },
+	];
+	const camera = countryCamera("Japan", sites)!;
+	const size = regionalEdgeMapSize(163, 49, true);
+	const [west, southEdge, east, northEdge] = fitMercatorFrame(camera, size.aspect, false);
+	const [label, ...map] = renderRegionalEdgeMap(sites, 163, "braille", undefined, {
+		bounds: camera,
+		maxRows: 49,
+		framed: true,
+	});
+	expect(Bun.stripANSI(label!)).toContain("2 API sites");
+	const x = Math.floor(((138.38 - west) / (east - west)) * size.columns * 2);
+	const northY = projectLatitude(northEdge);
+	const southY = projectLatitude(southEdge);
+	const y = Math.floor(((northY - projectLatitude(38.02)) / (northY - southY)) * size.rows * 4);
+	const glyph = Bun.stripANSI(map[Math.floor(y / 4)]!)[Math.floor(x / 2)]!;
+	const dots = [1, 8, 2, 16, 4, 32, 64, 128];
+	expect((glyph.codePointAt(0)! - 0x2800) & dots[(y % 4) * 2 + (x % 2)]!).toBeGreaterThan(0);
 });
 
 test("keeps a detailed shoreline when a wider map extends beyond its raster", async () => {

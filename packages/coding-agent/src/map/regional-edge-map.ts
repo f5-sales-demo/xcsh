@@ -48,8 +48,14 @@ interface MapViewport {
 	water?: WaterFrame;
 }
 
-const { north, south, width: landWidth, spans } = regionalEdgeLand;
-const worldLand: MetroLand = { bounds: atlasBounds, width: landWidth, spans };
+const { north, south, width: landWidth } = regionalEdgeLand;
+const worldLand: MetroLand = {
+	bounds: atlasBounds,
+	width: landWidth,
+	get spans() {
+		return regionalEdgeLand.spans;
+	},
+};
 const shadeSteps = 16;
 const brailleDots = [1, 8, 2, 16, 4, 32, 64, 128] as const;
 const blocks = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█";
