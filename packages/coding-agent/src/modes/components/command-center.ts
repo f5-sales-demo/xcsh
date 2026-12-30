@@ -1,11 +1,19 @@
-import { padding, type SgrMouseEvent, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import {
+	isKeyRepeat,
+	padding,
+	parseKey,
+	type SgrMouseEvent,
+	truncateToWidth,
+	visibleWidth,
+} from "@f5-sales-demo/pi-tui";
 import { theme } from "../theme/theme";
 
 const DEFAULT_WIDTH = 36;
 const MIN_WIDTH = 24;
 const MOTION_MS = 180;
 const TITLE = "Command Center";
-const MESSAGE = "Command Center features are coming soon.";
+const SECTIONS = ["Statistics", "Sites", "Load Balancers", "Shared", "Network", "System"] as const;
+const FIRST_SECTION_ROW = 2;
 
 export class CommandCenter {
 	focused = false;
@@ -19,7 +27,11 @@ export class CommandCenter {
 	#animationTimer?: ReturnType<typeof setTimeout>;
 	#drag?: { col: number; width: number };
 	#closeCol = -1;
-	#closePressed = false;
+	#pressed?: number | "close";
+	#expanded = new Set<number>();
+	#selected = 0;
+	#firstSection = 0;
+	#visibleSections = 0;
 
 	constructor(private readonly options: { focus: (focused: boolean) => void; requestRender: () => void }) {}
 
@@ -83,25 +95,59 @@ export class CommandCenter {
 		const title = theme.fg(this.focused ? "accent" : "text", truncateToWidth(` ${TITLE}`, width));
 		const header =
 			this.#closeCol < 0 ? title : title + padding(this.#closeCol - visibleWidth(title)) + theme.fg("muted", "×");
-		const message = width >= 3 ? wrapTextWithAnsi(MESSAGE, width - 2).map(line => ` ${theme.fg("muted", line)}`) : [];
-		return [header, "", ...message].slice(0, height);
+		this.#visibleSections = Math.max(0, Math.min(SECTIONS.length, height - FIRST_SECTION_ROW));
+		if (this.#visibleSections > 0) {
+			this.#firstSection = Math.min(
+				this.#selected,
+				Math.max(this.#firstSection, this.#selected - this.#visibleSections + 1),
+				SECTIONS.length - this.#visibleSections,
+			);
+		}
+		const sections = SECTIONS.slice(this.#firstSection, this.#firstSection + this.#visibleSections).map(
+			(label, row) => {
+				const index = row + this.#firstSection;
+				const arrow = this.#expanded.has(index) ? theme.nav.collapse : theme.nav.expand;
+				const line = truncateToWidth(` ${arrow} ${label}`, width);
+				if (!this.focused || index !== this.#selected) return theme.fg("text", line);
+				return theme.bg("selectedBg", theme.fg("accent", line + padding(width - visibleWidth(line))));
+			},
+		);
+		return [header, "", ...sections].slice(0, height);
+	}
+
+	handleInput(data: string): void {
+		switch (parseKey(data)) {
+			case "up":
+				this.#selected = Math.max(0, this.#selected - 1);
+				break;
+			case "down":
+				this.#selected = Math.min(SECTIONS.length - 1, this.#selected + 1);
+				break;
+			case "enter":
+			case "space":
+				if (!isKeyRepeat(data)) this.#toggleSection(this.#selected);
+				break;
+		}
+	}
+
+	#toggleSection(index: number): void {
+		if (!this.#expanded.delete(index)) this.#expanded.add(index);
 	}
 
 	invalidate(): void {}
 
 	get hasMouseCapture(): boolean {
-		return !!this.#drag || this.#closePressed;
+		return !!this.#drag || this.#pressed !== undefined;
 	}
 
 	cancelMouseInteraction(): void {
 		this.#drag = undefined;
-		this.#closePressed = false;
+		this.#pressed = undefined;
 	}
 
 	leaveMouse(): void {}
 
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
-		const close = this.#closeCol >= 0 && row === 0 && col === this.#closeCol;
 		if (this.#drag) {
 			if (event.motion || event.release) {
 				this.#preferredWidth = this.#constrain(this.#drag.width + event.col - this.#drag.col);
@@ -109,10 +155,27 @@ export class CommandCenter {
 			if (event.release) this.#drag = undefined;
 			return;
 		}
-		if (this.#closePressed) {
+		const close = this.#closeCol >= 0 && row === 0 && col === this.#closeCol;
+		const sectionRow = row - FIRST_SECTION_ROW;
+		const section =
+			col >= 0 &&
+			col < (this.#paintedWidth || this.#columns) &&
+			sectionRow >= 0 &&
+			sectionRow < this.#visibleSections
+				? this.#firstSection + sectionRow
+				: undefined;
+		const hit = close ? "close" : section;
+		if (this.#pressed !== undefined) {
 			if (event.release) {
-				this.#closePressed = false;
-				if (close && event.button === 0) this.close();
+				const pressed = this.#pressed;
+				this.#pressed = undefined;
+				if (pressed === hit && event.button === 0) {
+					if (pressed === "close") this.close();
+					else {
+						this.#selected = pressed;
+						this.#toggleSection(pressed);
+					}
+				}
 			}
 			return;
 		}
@@ -124,7 +187,7 @@ export class CommandCenter {
 			}
 			return;
 		}
-		if (close) this.#closePressed = true;
-		else this.open();
+		if (!close) this.open();
+		this.#pressed = hit;
 	}
 }

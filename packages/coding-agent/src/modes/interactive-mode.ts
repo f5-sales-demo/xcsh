@@ -591,8 +591,9 @@ export class InteractiveMode implements InteractiveModeContext {
 				if (!repeat && (key === "right" || key === "escape")) {
 					changeFocus(() => (key === "escape" ? center.close() : this.ui.focusOverlayOr(this.editor)));
 					this.ui.requestRender();
+					return { consume: true };
 				}
-				return { consume: key !== undefined };
+				return;
 			}
 			if (reader.focused) return;
 			const keys = this.keybindings;

@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { CommandCenter } from "../src/modes/components/command-center";
-import { initTheme } from "../src/modes/theme/theme";
+import { initTheme, theme } from "../src/modes/theme/theme";
 
 test("reverses slide motion from the displayed divider and preserves the chosen width", async () => {
 	await initTheme(false, "unicode");
@@ -47,4 +47,32 @@ test("reverses slide motion from the displayed divider and preserves the chosen 
 	} finally {
 		clock.mockRestore();
 	}
+});
+
+test("renders the parent sections in order and preserves their independent expansion state", async () => {
+	await initTheme(false, "unicode");
+	const center = new CommandCenter({ focus() {}, requestRender() {} });
+	const titles = ["Statistics", "Sites", "Load Balancers", "Shared", "Network", "System"];
+	const rows = (height = 20) =>
+		center
+			.render(36, height)
+			.slice(2)
+			.map(line => Bun.stripANSI(line).trim());
+	const collapsed = (title: string) => `${theme.nav.expand} ${title}`;
+	const expanded = (title: string) => `${theme.nav.collapse} ${title}`;
+
+	expect(rows()).toEqual(titles.map(collapsed));
+	center.open();
+	center.handleInput("\r");
+	center.handleInput("\x1b[B");
+	center.handleInput(" ");
+	expect(rows().slice(0, 2)).toEqual([expanded("Statistics"), expanded("Sites")]);
+	center.handleInput("\x1b[A");
+	center.handleInput("\r");
+	center.close();
+	center.open();
+	expect(rows().slice(0, 2)).toEqual([collapsed("Statistics"), expanded("Sites")]);
+
+	for (let i = 0; i < 5; i++) center.handleInput("\x1b[B");
+	expect(rows(4)).toEqual([collapsed("Network"), collapsed("System")]);
 });

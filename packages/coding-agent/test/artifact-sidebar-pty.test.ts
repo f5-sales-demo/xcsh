@@ -71,7 +71,7 @@ test.skipIf(process.platform === "win32")(
 				expect(lines()[0]).not.toContain("Command Center");
 				send("\x1b[27;1u\x1b[27;1u");
 				await until("Add Model Provider", false);
-				const center = "Command Center features are coming";
+				const center = "Statistics";
 				const left = "\x1b[D";
 				const right = "\x1b[C";
 				const chord = (key: string) => send(`\x18${key}`);
@@ -97,10 +97,28 @@ test.skipIf(process.platform === "win32")(
 				const composer = await until("DRAFT-PRESERVE");
 				expect(composer.join("\n")).not.toContain("← Command Center");
 				chord("a");
-				await until("Command Center features");
+				await until(center);
 				await waitFor(() => divider() === 36);
 				await Bun.sleep(180);
 				expect(terminal.buffer.active.type as string).toBe("alternate");
+				const marker = (section: string) =>
+					lines()
+						.find(line => line.includes(section))
+						?.trimStart()
+						.split(" ")[0];
+				const collapsed = marker("Statistics");
+				expect(collapsed).toBeDefined();
+				send("\r");
+				await waitFor(() => marker("Statistics") !== collapsed);
+				const expandedMarker = marker("Statistics");
+				expect(expandedMarker).toBeDefined();
+				click(lines(), "Sites");
+				await waitFor(() => marker("Sites") === expandedMarker);
+				expect(marker("Statistics")).toBe(expandedMarker);
+				click(lines(), "Statistics");
+				await waitFor(() => marker("Statistics") === collapsed);
+				expect(marker("Sites")).toBe(expandedMarker);
+
 				mouse(0, 36);
 				mouse(32, 40);
 				mouse(0, 44, true);
