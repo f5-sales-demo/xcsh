@@ -37,7 +37,10 @@ import { readInventoryDependencyChain } from "./inventory-resource-dependencies"
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
 import { readOriginPoolChildren } from "./origin-pool-children";
 import { ORIGIN_POOL_COLLECTION_PATH, TCP_LOAD_BALANCER_COLLECTION_PATH } from "./origin-pool-inventory";
-import { readTcpLoadBalancerResource } from "./tcp-load-balancer-resource";
+import {
+	readTransportLoadBalancerResource,
+	UDP_LOAD_BALANCER_COLLECTION_PATH,
+} from "./transport-load-balancer-resource";
 import { isWaapProfilePath, OPENAPI_FILES_PATH } from "./waap-inventory-fields";
 import { readWaapResourceDocument } from "./waap-resource-read";
 import type { XCSHApiClient } from "./xcsh-api-client";
@@ -48,6 +51,7 @@ export function hasInventoryResourceReader(path: string | undefined, route?: Con
 		path === ORIGIN_POOL_COLLECTION_PATH ||
 		path === HEALTH_CHECK_COLLECTION_PATH ||
 		path === TCP_LOAD_BALANCER_COLLECTION_PATH ||
+		path === UDP_LOAD_BALANCER_COLLECTION_PATH ||
 		path === OPENAPI_FILES_PATH ||
 		isWaapProfilePath(path) ||
 		(isSharedInventory(route) &&
@@ -88,8 +92,18 @@ export async function readInventoryResourceDocument(
 		return readWaapResourceDocument(client, route, name, scope, checkCurrent, signal, console);
 	if (route.reader?.kind !== "collection") return;
 	const { path } = route.reader;
-	if (path === TCP_LOAD_BALANCER_COLLECTION_PATH)
-		return readTcpLoadBalancerResource(client, name, scope, checkCurrent, signal, console, analyze);
+	if (path === TCP_LOAD_BALANCER_COLLECTION_PATH || path === UDP_LOAD_BALANCER_COLLECTION_PATH)
+		return readTransportLoadBalancerResource(
+			client,
+			route.id,
+			path === TCP_LOAD_BALANCER_COLLECTION_PATH ? "TCP" : "UDP",
+			name,
+			scope,
+			checkCurrent,
+			signal,
+			console,
+			analyze,
+		);
 	if (path === ORIGIN_POOL_COLLECTION_PATH)
 		return readOriginPoolChildren(
 			client,
