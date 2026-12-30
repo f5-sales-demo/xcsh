@@ -13,7 +13,7 @@ export const COLORS = {
 	alertRed: "#ff4757",
 	subtleGray: "#2a3038",
 	chromeAccent: "#00b4ff",
-	dim: "#6b7280",
+	dim: "#939daa",
 	mdCodeBlock: "#9CDCFE",
 	mdCodeBlockBorder: "#a0a8b4",
 	syntaxComment: "#6A9955",
