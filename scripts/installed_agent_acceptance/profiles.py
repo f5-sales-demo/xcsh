@@ -259,7 +259,9 @@ def qualify_scripted_family(
     """Configure the loopback Messages catalog and its synthetic qualification receipts."""
     agent = profile / "config/agent"
     base = fixture.provider_url
-    catalog = base + "/v1"
+    primary = base + "/v1"
+    catalog = base + "/openai/v1"
+    messages = base + "/anthropic"
     key = "synthetic-provider-key"
     transport_by_model = dict.fromkeys(SCRIPTED_ANTHROPIC_TIERS, "anthropic-messages")
     if select_family:
@@ -281,22 +283,27 @@ def qualify_scripted_family(
     write_json(
         agent / "models.yml",
         {
-            "configVersion": 2,
+            "configVersion": 14,
             "providers": {
                 "litellm": {
-                    "baseUrl": catalog,
+                    "baseUrl": primary,
                     "apiKey": key,
                     "api": "openai-completions",
-                    "discovery": {"type": "openai-compat", "baseUrl": catalog},
+                    "discovery": {
+                        "type": "openai-compat",
+                        "baseUrl": catalog,
+                        "modelFamily": "gpt",
+                    },
                 },
                 "anthropic": {
-                    "baseUrl": base,
+                    "baseUrl": messages,
                     "apiKey": key,
                     "api": "anthropic-messages",
                     "discovery": {
                         "type": "openai-compat",
                         "baseUrl": catalog,
                         "modelFamily": "claude",
+                        "fallbackBaseUrl": primary,
                     },
                 },
             },
@@ -307,7 +314,7 @@ def qualify_scripted_family(
         value = json.dumps(parts, separators=(",", ":")).encode()
         return hashlib.sha256(value).hexdigest()
 
-    receipts = agent / "litellm-audit" / binding(catalog, catalog, base, key)
+    receipts = agent / "litellm-audit" / binding(primary, catalog, messages, key)
     receipts.mkdir(parents=True, mode=0o700, exist_ok=True)
     for model, transport in transport_by_model.items():
         write_json(

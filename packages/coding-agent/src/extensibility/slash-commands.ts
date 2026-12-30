@@ -147,7 +147,7 @@ export function getBuiltinSlashCommandDiscoveryCandidates(
 			},
 		}),
 		caseInsensitive: true,
-		requiresExplicitSelection: command.name === "exit" || command.name === "logout",
+		requiresExplicitSelection: command.name === "exit",
 		discovery: { behavior: "execution", provenance: "xcsh built-in", scope: "native" },
 	}));
 }

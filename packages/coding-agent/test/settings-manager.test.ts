@@ -149,36 +149,18 @@ describe("Settings", () => {
 		expect((await readSettings()).providers).toMatchObject({ litellmContextTier: "codex-max" });
 	});
 
-	it("migrates the exact generated v8 LiteLLM roles and preserves custom roles", async () => {
-		await writeSettings({
-			modelRoles: {
-				smol: "litellm/gpt-5.6-luna:low",
-				default: "litellm/gpt-5.6-sol:medium",
-				slow: "litellm/gpt-5.6-sol:high",
-				plan: "litellm/gpt-5.6-sol:high",
-			},
-		});
-
-		const settings = await Settings.init({ cwd: projectDir, agentDir });
-		expect(settings.get("modelRoles")).toEqual({
-			smol: "litellm/latest-luna:low",
-			default: "litellm/latest-terra:medium",
-			slow: "litellm/latest-sol:high",
-			plan: "litellm/latest-sol:high",
-		});
-		expect((await readSettings()).modelRoles).toEqual(settings.get("modelRoles"));
-
-		_resetSettingsForTest();
-		const customRoles = {
+	it("leaves obsolete generated LiteLLM role settings unchanged on open", async () => {
+		const modelRoles = {
 			smol: "litellm/gpt-5.6-luna:low",
 			default: "litellm/gpt-5.6-sol:medium",
 			slow: "litellm/gpt-5.6-sol:high",
-			plan: "anthropic/claude-opus-5:high",
+			plan: "litellm/gpt-5.6-sol:high",
 		};
-		await writeSettings({ modelRoles: customRoles });
-		const customized = await Settings.init({ cwd: projectDir, agentDir });
-		expect(customized.get("modelRoles")).toEqual(customRoles);
-		expect((await readSettings()).modelRoles).toEqual(customRoles);
+		await writeSettings({ modelRoles });
+		const before = fs.readFileSync(getConfigPath(), "utf8");
+		const settings = await Settings.init({ cwd: projectDir, agentDir });
+		expect(settings.get("modelRoles")).toEqual(modelRoles);
+		expect(fs.readFileSync(getConfigPath(), "utf8")).toBe(before);
 	});
 
 	it("preserves explicitly pinned LiteLLM roles and efforts through migration", async () => {

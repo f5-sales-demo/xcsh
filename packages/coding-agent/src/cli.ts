@@ -87,6 +87,12 @@ function requestsHelp(args: readonly string[]): boolean {
 
 /** Run the CLI with the given argv (no `process.argv` prefix). */
 export function runCli(argv: string[]): Promise<void> {
+	// Keep retired command spellings from falling through to the implicit prompt.
+	if (argv[0] === "login" || argv[0] === "logout") {
+		writeCliOutput(process.stderr, "Error: Manage model providers with xcsh models.\n");
+		process.exitCode = 2;
+		return Promise.resolve();
+	}
 	if (argv[0] === "models" && requestsHelp(argv.slice(1))) {
 		return import("./commands/models").then(m => {
 			const action = argv[1]?.startsWith("-") ? undefined : argv[1];

@@ -94,7 +94,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
 
     def get(self) -> None:
         """Observe do GET for the acceptance fixture."""
-        if self.path in ("/v1/models", "/models"):
+        if self.path in ("/v1/models", "/openai/v1/models", "/models"):
             state = self.server.owner.state
             catalog_status, models = state.model_status, state.model_ids
             self.server.owner.events.catalog.append(

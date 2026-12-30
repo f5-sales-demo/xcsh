@@ -3,6 +3,7 @@ import type { ConsoleContext } from "../internal-urls/console-links";
 import type { InventoryResourceDocument } from "../modes/components/artifact-destination";
 import {
 	consoleInventoryColumns,
+	consoleInventoryLink,
 	type InventorySubject,
 	inventoryCollectionRows,
 	isSharedInventory,
@@ -31,12 +32,13 @@ import { readHealthCheckLocalStatus, readReportingSiteLocalStatus } from "./heal
 import { readHealthCheckUsage } from "./health-check-usage";
 import { HTTP_LOAD_BALANCER_ROUTE } from "./http-load-balancer-fields";
 import { readHttpLoadBalancerResource } from "./http-load-balancer-resource";
-import type { AnalyzeInventory } from "./inventory-analysis";
+import { type AnalyzeInventory, analyzeInventoryFacts } from "./inventory-analysis";
 import { renderInventoryDependencies } from "./inventory-dependency-presentation";
 import { readInventoryDependencyChain } from "./inventory-resource-dependencies";
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
 import { readOriginPoolChildren } from "./origin-pool-children";
 import { ORIGIN_POOL_COLLECTION_PATH, TCP_LOAD_BALANCER_COLLECTION_PATH } from "./origin-pool-inventory";
+import { sharedInventoryReport } from "./shared-inventory-report";
 import {
 	readTransportLoadBalancerResource,
 	UDP_LOAD_BALANCER_COLLECTION_PATH,
@@ -135,12 +137,33 @@ export async function readInventoryResourceDocument(
 			const value = projected.rows[0]?.[index];
 			return [field.label, field.id === "disabled" && value === "false" ? undefined : text(value)] as const;
 		});
+		const report = sharedInventoryReport(route.reader.detail.objectKind, object.spec, scope, text);
+		const configured = new Set(report?.values.filter(([, value]) => value).map(([label]) => label));
+		const heading = link(title, response.path, response.body, route.detailRoute);
+		const collection =
+			report && !consoleLinks.size ? consoleInventoryLink(console, route, scope.namespace)?.url : undefined;
+		if (collection && !(scope.secrets ?? []).some(secret => secret && collection.includes(secret)))
+			consoleLinks.add(collection);
 		return {
 			markdown: joinInventorySections([
-				`## ${link(title, response.path, response.body, route.detailRoute)}`,
-				inventoryValuesTable(values),
+				`## ${collection && consoleLinks.has(collection) ? `[${text(title)}](<${collection}>)` : heading}`,
+				inventoryValuesTable(values.filter(([label]) => !configured.has(label))),
+				...(report ? [inventoryValuesTable(report.values), ...report.sections, report.coverage] : []),
 			]),
 			consoleLinks,
+			...(analyze &&
+				report &&
+				Object.keys(report.facts).length > 0 && {
+					analyze: analysisSignal =>
+						analyzeInventoryFacts(
+							route.label,
+							report.facts,
+							report.coverage,
+							analyze,
+							checkCurrent,
+							analysisSignal,
+						),
+				}),
 		};
 	}
 	const { text, link, consoleLinks } = inventoryResourceDocument(scope.secrets ?? [], console);

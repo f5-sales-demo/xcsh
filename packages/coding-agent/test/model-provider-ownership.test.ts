@@ -1,11 +1,12 @@
 import { expect, it } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse, parseDocument } from "yaml";
 import {
 	generateModelsYml,
 	inspectLiteLLMConnection,
+	readLiteLLMConfig,
 	removeLiteLLMConnection,
 	updateLiteLLMConnection,
 } from "../src/config/auto-config";
@@ -23,13 +24,17 @@ async function withModels(content: string, run: (models: string) => Promise<void
 	}
 }
 
-it("recognizes matching legacy generated routes and preserves other providers", async () => {
+it("preserves unstamped routes even when they match the old generator", async () => {
 	const extra = "  custom:\n    apiKey: CUSTOM_API_KEY\n";
 	await withModels(generated + extra, async models => {
-		expect(inspectLiteLLMConnection(models)).toEqual({ managed: true, preserved: [] });
-		expect(await removeLiteLLMConnection(models)).toEqual([]);
-		expect(parse(await readFile(models, "utf8")).providers).toEqual({ custom: { apiKey: "CUSTOM_API_KEY" } });
-		expect(await removeLiteLLMConnection(models)).toEqual([]);
+		expect(inspectLiteLLMConnection(models)).toEqual({
+			managed: false,
+			preserved: ["litellm", "anthropic"],
+			obsolete: false,
+		});
+		expect(() => readLiteLLMConfig(models)).toThrow("manually configured");
+		expect(await removeLiteLLMConnection(models)).toEqual(["litellm", "anthropic"]);
+		expect(await readFile(models, "utf8")).toBe(generated + extra);
 	});
 });
 
@@ -46,7 +51,7 @@ providers:
 `;
 	await withModels(manual, async models => {
 		await updateLiteLLMConnection(models, generated);
-		expect(inspectLiteLLMConnection(models)).toEqual({ managed: true, preserved: ["anthropic"] });
+		expect(inspectLiteLLMConnection(models)).toEqual({ managed: true, preserved: ["anthropic"], obsolete: false });
 		expect(await removeLiteLLMConnection(models)).toEqual(["anthropic"]);
 		const after = await readFile(models, "utf8");
 		expect(after).toContain("# Hand-maintained");
@@ -70,8 +75,39 @@ it("preserves edited LiteLLM routes and rejects replacement of a manual primary"
 it("preserves manually configured routes even when they match a gateway layout", async () => {
 	const manual = generated.replace(/^#.*\n/, "");
 	await withModels(manual, async models => {
-		expect(inspectLiteLLMConnection(models)).toEqual({ managed: false, preserved: ["litellm", "anthropic"] });
+		expect(inspectLiteLLMConnection(models)).toEqual({
+			managed: false,
+			preserved: ["litellm", "anthropic"],
+			obsolete: false,
+		});
 		expect(await removeLiteLLMConnection(models)).toEqual(["litellm", "anthropic"]);
 		expect(await readFile(models, "utf8")).toBe(manual);
+	});
+});
+
+it("reads only a stamped primary and reconnects without exposing or replacing manual routes", async () => {
+	await withModels("providers: {}\n", async models => {
+		await updateLiteLLMConnection(models, generated);
+		if (process.platform !== "win32") expect((await stat(models)).mode & 0o777).toBe(0o600);
+		expect(readLiteLLMConfig(models)).toEqual({ baseUrl: "https://gateway.example.test", apiKey: "fixture-key" });
+		const updated = generateModelsYml("https://new-gateway.example.test", { apiKeyLiteral: 'synthetic:"escaped"' });
+		await updateLiteLLMConnection(models, updated);
+		expect(readLiteLLMConfig(models)).toEqual({
+			baseUrl: "https://new-gateway.example.test",
+			apiKey: 'synthetic:"escaped"',
+		});
+		await removeLiteLLMConnection(models);
+		expect(readLiteLLMConfig(models)).toBeUndefined();
+	});
+});
+
+it("blocks obsolete generated profiles before reading a credential or changing YAML", async () => {
+	const obsolete = generated.replace("configVersion: 14", "configVersion: 13");
+	await withModels(obsolete, async models => {
+		expect(inspectLiteLLMConnection(models).obsolete).toBe(true);
+		expect(() => readLiteLLMConfig(models)).toThrow("reconnect LiteLLM through /model");
+		await expect(updateLiteLLMConnection(models, generated)).rejects.toThrow("reconnect LiteLLM through /model");
+		await expect(removeLiteLLMConnection(models)).rejects.toThrow("reconnect LiteLLM through /model");
+		expect(await readFile(models, "utf8")).toBe(obsolete);
 	});
 });

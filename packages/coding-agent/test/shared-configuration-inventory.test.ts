@@ -592,3 +592,124 @@ test.each(["denied", "context change", "matching tool checkpoint", "unrelated to
 		}
 	},
 );
+
+test.each([
+	[
+		"Certificates",
+		{ manual: {}, infos: [{ issuer: "Example CA", public_key_algorithm: "RSA" }], private_key: secret },
+		["Manual", "Example CA", "RSA"],
+	],
+	[
+		"Public IP Addresses",
+		{
+			ip: "192.0.2.4",
+			virtual_sites: [
+				{ name: "edge-site", namespace },
+				{ name: "foreign-site", tenant: "other" },
+			],
+		},
+		["192.0.2.4", "shared/edge-site", "Unavailable"],
+	],
+	[
+		"Routes",
+		{ routes: [{ match: [{}], route_redirect: {} }, { route_direct_response: { response_body_encoded: secret } }] },
+		["Ordered routes", "| Redirect | 1 |", "| Direct response |"],
+	],
+	[
+		"Virtual Sites",
+		{ site_type: "CUSTOMER_EDGE", site_selector: { expressions: ["region=west"] } },
+		["CUSTOMER\\_EDGE", "region=west"],
+	],
+	[
+		"Workload Flavors",
+		{ vcpus: 2, memory: "1536", ephemeral_storage: "3072" },
+		["| Memory (MiB) | 1536 |", "| Ephemeral Storage (MiB) | 3072 |"],
+	],
+	[
+		"App Types",
+		{ features: [{ type: "BUSINESS_LOGIC_MARKUP" }], business_logic_markup_setting: { enable: {} } },
+		["BUSINESS\\_LOGIC\\_MARKUP", "| API Discovery | Enabled |"],
+	],
+	[
+		"Secret Policies",
+		{ rule_list: { rules: [{ metadata: { name: "permit-worker" }, spec: { action: "ALLOW" } }] }, allow_f5xc: false },
+		["permit-worker", "ALLOW", "| F5 XC decryption access | Disabled |"],
+	],
+	[
+		"Service Policies",
+		{ rule_list: { rules: [{ metadata: { name: "first-rule" }, spec: { action: "DENY" } }] }, any_server: {} },
+		["first-rule", "DENY", "| Server match | Any server |"],
+	],
+	[
+		"Malicious User Mitigation",
+		{ mitigation_type: { rules: [{ threat_level: { medium: {} }, mitigation_action: { captcha_challenge: {} } }] } },
+		["| Medium | CAPTCHA challenge |", "| Mitigation rules | 1 |"],
+	],
+] as const)("renders the named %s API fields with a bounded Summary", async (label, spec, markers) => {
+	const route = routeFor(label);
+	const document = await readInventoryResourceDocument(
+		responseFor({ ...item, spec }),
+		route,
+		item.name,
+		subject,
+		new Map(),
+		() => {},
+		signal,
+		{
+			console: context,
+			analyze: async analysis => {
+				const input = JSON.stringify(analysis.prepare());
+				for (const excluded of [secret, "foreign-site", "edge-site", "Example CA", "region=west", "first-rule"])
+					expect(input).not.toContain(excluded);
+				return analysis.render('{"order":["setting1"]}');
+			},
+		},
+	);
+	for (const marker of markers) expect(document?.markdown).toContain(marker);
+	expect(document?.markdown).not.toContain(secret);
+	expect(document?.markdown).not.toContain("foreign-site");
+	expect(document?.consoleLinks?.size).toBe(1);
+	expect(await document?.analyze?.(signal)).toContain("named object");
+});
+
+test("keeps the verified workload report when the model fails and rejects an expired scope", async () => {
+	const route = routeFor("Workload Flavors");
+	const abort = new AbortController();
+	const document = await readInventoryResourceDocument(
+		responseFor({ ...item, spec: { vcpus: 3, memory: "512" } }),
+		route,
+		item.name,
+		subject,
+		new Map(),
+		() => abort.signal.throwIfAborted(),
+		signal,
+		{
+			analyze: async () => {
+				throw new Error("Fixture model unavailable");
+			},
+		},
+	);
+	expect(document?.markdown).toContain("| Memory (MiB) | 512 |");
+	expect(await document?.analyze?.(signal)).toContain("Memory (MiB) · 512");
+	abort.abort();
+	await expect(document!.analyze!(signal)).rejects.toThrow();
+});
+
+test("preserves the resource heading and coverage on a named response without configuration", async () => {
+	const document = await readInventoryResourceDocument(
+		responseFor({ ...item, spec: {} }),
+		routeFor("Virtual Sites"),
+		item.name,
+		subject,
+		new Map(),
+		() => {},
+		signal,
+		{
+			analyze: async () => {
+				throw new Error("No usable settings");
+			},
+		},
+	);
+	expect(document?.markdown).toContain("XC returned no verified settings");
+	expect(document?.analyze).toBeUndefined();
+});
