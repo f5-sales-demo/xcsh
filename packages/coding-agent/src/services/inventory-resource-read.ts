@@ -6,6 +6,8 @@ import {
 	consoleInventoryLink,
 	type InventorySubject,
 	inventoryCollectionRows,
+	inventoryResourceType,
+	isInventoryCollectionReport,
 	isSharedInventory,
 	namedInventoryItem,
 	newConsoleInventoryQuery,
@@ -50,6 +52,7 @@ import type { XCSHApiClient } from "./xcsh-api-client";
 
 export function hasInventoryResourceReader(path: string | undefined, route?: ConsoleInventoryRoute): boolean {
 	return (
+		(isInventoryCollectionReport(route) && path === inventoryResourceType(route)) ||
 		(route?.reader?.kind === "http-load-balancers" && path === HTTP_LOAD_BALANCER_ROUTE) ||
 		path === ORIGIN_POOL_COLLECTION_PATH ||
 		path === HEALTH_CHECK_COLLECTION_PATH ||

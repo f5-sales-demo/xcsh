@@ -47,8 +47,10 @@ export interface InventoryResults {
 	rows: (string | null)[][];
 	/** Namespace of each aggregate row, aligned with rows even when Namespace is not selected. */
 	rowNamespaces?: string[];
-	/** Names of OpenAPI files, including when only Versions is displayed. */
-	rowNames?: string[];
+	/** Verified row names, including when the name column is hidden. */
+	rowNames?: (string | null)[];
+	/** Exact composite keys for rows whose display names can collide. */
+	rowKeys?: (string | null)[];
 	/** Sanitized configuration aligned with the projected rows. */
 	rowConfigurations?: (Record<string, unknown> | null)[];
 	matched: number;

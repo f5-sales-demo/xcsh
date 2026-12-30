@@ -174,7 +174,13 @@ export function namespaceFixture(cert: string, key: string) {
 					}
 
 					if (options.inventoryInteraction) {
-						if (JSON.stringify(messages).includes("inventory-fixture-secret-marker"))
+						if (
+							[
+								"inventory-fixture-secret-marker",
+								"private-inventory-account@example.test",
+								"Private inventory support matter",
+							].some(secret => JSON.stringify(messages).includes(secret))
+						)
 							failures.push("Inventory fixture secret reached a model request");
 						const healthCheck = typeof prompt === "string" && prompt.includes("XC Health Check sidebar");
 						if (healthCheck && process.env.XCSH_INVENTORY_UAT_INVALID_HEALTH_SUMMARY === "1")

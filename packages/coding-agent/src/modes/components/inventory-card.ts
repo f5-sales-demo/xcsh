@@ -16,6 +16,7 @@ import {
 	inventoryCardRowNamespace,
 	inventoryResourceType,
 	inventoryTitle,
+	isInventoryCollectionReport,
 	isOriginPoolRoute,
 	requiresCompleteDescription,
 } from "../../services/console-inventory";
@@ -281,8 +282,9 @@ export class InventoryCardComponent implements Component {
 		tableTheme: TableTheme,
 	): void {
 		const { card } = this;
-		const nameColumn = columns.findIndex(({ id }) => id === "name" || id === "metadata.name");
 		const route = card.query.routeId ? consoleInventoryRoute(card.query.routeId) : undefined;
+		const namedColumn = columns.findIndex(({ id }) => id === "name" || id === "metadata.name" || id === "labelKey");
+		const nameColumn = namedColumn < 0 && isInventoryCollectionReport(route) ? 0 : namedColumn;
 		const originPool = isOriginPoolRoute(route);
 		const fileVersions =
 			route?.reader?.kind === "openapi-files" ? columns.findIndex(column => column.id === "versionCount") : -1;
@@ -290,12 +292,16 @@ export class InventoryCardComponent implements Component {
 		const targets = rows.map((row): InventoryResourceTarget | undefined => {
 			const name = inventoryCardRowName(card, row);
 			if (!name) return undefined;
+			const rowKey = card.rowKeys?.[row];
+			if (route?.reader?.kind === "collection" && route.reader.arrayField && !rowKey) return undefined;
 			const namespace = inventoryCardRowNamespace(card, row, route);
 			return {
 				kind: "resource",
 				context: card.scope,
 				tenant: card.tenant === "Unavailable" ? undefined : card.tenant,
 				resourceType,
+				...(isInventoryCollectionReport(route) && { route: route?.id }),
+				...(rowKey && { rowKey }),
 				resourceLabel: card.title,
 				namespace,
 				name,
