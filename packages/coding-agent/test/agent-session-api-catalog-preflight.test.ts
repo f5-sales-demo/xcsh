@@ -14,6 +14,7 @@ import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
+import { authenticatedFixtureContext } from "./context-fixture";
 
 class MockAssistantStream extends AssistantMessageEventStream {}
 
@@ -168,13 +169,24 @@ describe("AgentSession API catalog preflight", () => {
 				return stream;
 			},
 		});
+		const settings = Settings.isolated({
+			"compaction.enabled": false,
+			...(xcshApi && {
+				"xcsh.contextAuthority": "context",
+				"bash.environment": {
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "synthetic",
+					XCSH_CONTEXT_NAME: "fixture",
+					XCSH_TENANT: "fixture",
+					XCSH_NAMESPACE: tlsAudit ? "same-name" : "example",
+				},
+			}),
+		});
 		session = new AgentSession({
 			agent,
 			sessionManager: SessionManager.inMemory(),
-			settings: Settings.isolated({
-				"compaction.enabled": false,
-				...(tlsAudit && { "bash.environment": { XCSH_NAMESPACE: "same-name" } }),
-			}),
+			settings,
+			contextService: xcshApi ? authenticatedFixtureContext(settings) : undefined,
 			modelRegistry: new ModelRegistry(auth),
 			toolRegistry: new Map(tools.map(tool => [tool.name, tool])),
 			apiCatalogPreflight: async (prompt, options) => preflight(prompt, options),

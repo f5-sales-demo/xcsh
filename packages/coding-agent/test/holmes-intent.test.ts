@@ -13,6 +13,7 @@ import {
 } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import type { TUI } from "@f5-sales-demo/pi-tui";
+import contextRegression from "../bench/capability-routing/context-regression.json";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { createProjectMarketplaceManager } from "../src/extensibility/plugins/marketplace/project-manager";
@@ -33,7 +34,27 @@ import { ContextService } from "../src/services/xcsh-context";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { handleSupport } from "../src/slash-commands/support";
-import { fixtureContextId, saveContextFixture } from "./context-fixture";
+import { authenticatedFixtureStatus, fixtureContextId, saveContextFixture } from "./context-fixture";
+
+function applySavedFixture(
+	session: Awaited<ReturnType<typeof createAgentSession>>["session"],
+	origin: string,
+	token: string,
+	namespace = "demo",
+) {
+	const tenant = new URL(origin).hostname.split(".")[0];
+	session.settings.override("xcsh.contextAuthority", "context");
+	session.settings.override("bash.environment", {
+		XCSH_API_URL: origin,
+		XCSH_API_TOKEN: token,
+		XCSH_CONTEXT_NAME: "fixture",
+		XCSH_TENANT: tenant,
+		XCSH_NAMESPACE: namespace,
+	});
+	vi.spyOn(session.contextService!, "getStatus").mockReturnValue(
+		authenticatedFixtureStatus("fixture", tenant, namespace),
+	);
+}
 
 const question = "What differs between origin pool iris and origin pool orchid in namespace demo?";
 const proposal = {
@@ -417,6 +438,7 @@ test("requires review before a model can change an XC resource", async () => {
 			toolNames: ["xcsh_api"],
 		}));
 
+		applySavedFixture(session, server.url.origin, "synthetic");
 		let next: Record<string, unknown> | undefined;
 		session.agent.streamFn = (model, context) => {
 			const content: AssistantMessage["content"] = [];
@@ -921,6 +943,7 @@ describe("Holmes initial intent", () => {
 					})
 				).session;
 			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
+			applySavedFixture(session, server.url.origin, "synthetic");
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			const classifiers: string[] = [];
@@ -1087,6 +1110,7 @@ describe("Holmes initial intent", () => {
 			if (!file) throw new Error("Expected a saved session");
 			await session.dispose();
 			session = await open(await SessionManager.open(file));
+			applySavedFixture(session, server.url.origin, "synthetic");
 			session.agent.streamFn = streamAnswer;
 			await session.prompt("Say hello after reopening.");
 			expectHistoricalReceipts(packets.at(-1)!);
@@ -1270,6 +1294,7 @@ describe("Holmes initial intent", () => {
 				slashCommands: [],
 				toolNames: ["xcsh_api"],
 			}));
+			applySavedFixture(session, server.url.origin, "initial-token");
 			const packets: Parameters<StreamFn>[1][] = [];
 			session.agent.streamFn = (model, context) => {
 				packets.push(context);
@@ -1424,11 +1449,8 @@ for (const family of Object.keys(familyIds) as FixtureFamilyId[]) {
 			}));
 			const context = {
 				getStatus: () => ({
-					credentialSource: "context",
+					...authenticatedFixtureStatus("fixture", "fixture", namespace),
 					activeContextRestoreIdentity: "https://fixture.console.ves.volterra.io",
-					activeContextName: "fixture",
-					activeContextTenant: "fixture",
-					activeContextNamespace: namespace,
 					contextRevision: 1,
 				}),
 				getActiveApiClient: () => ({
@@ -1468,6 +1490,7 @@ for (const family of Object.keys(familyIds) as FixtureFamilyId[]) {
 				XCSH_API_URL: origin,
 				XCSH_API_TOKEN: "fixture-context-token",
 				XCSH_CONTEXT_NAME: "fixture",
+				XCSH_TENANT: "fixture",
 				XCSH_NAMESPACE: namespace,
 			});
 			setContextExecutionDelegatedTenant(session.settings, origin, undefined, true);
@@ -1682,8 +1705,7 @@ test.each([
 	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false, ["xcsh_support"]);
 	const { session, tiers } = fixture;
 	const origin = "https://support-fixture.console.ves.volterra.io";
-	session.settings.set("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "synthetic-support-token" });
-	session.settings.set("xcsh.contextAuthority", "context");
+	applySavedFixture(session, origin, "synthetic-support-token");
 	const requests: string[] = [];
 	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
 		Object.assign(
@@ -1737,8 +1759,7 @@ test("summarizes filtered Support cases inline and resolves follow-up ticket ref
 		subject: "Quota review",
 		description: "Request to increase the quota.",
 	};
-	session.settings.set("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "synthetic-support-token" });
-	session.settings.set("xcsh.contextAuthority", "context");
+	applySavedFixture(session, origin, "synthetic-support-token");
 	const requests: string[] = [];
 	const calls: string[] = [];
 	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
@@ -1838,7 +1859,7 @@ test("summarizes filtered Support cases inline and resolves follow-up ticket ref
 		expect(last()).toMatchObject({ details: { action: "summarize", case: { caseId } } });
 		expect(requests).toHaveLength(9);
 
-		session.settings.set("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "changed-synthetic-token" });
+		applySavedFixture(session, origin, "changed-synthetic-token");
 		await session.prompt("Summarize that ticket");
 		expect(last()).toMatchObject({
 			details: { action: "summarize", synopsis: expect.stringContaining("Enter its ticket number") },
@@ -2408,3 +2429,102 @@ test.each(["current", "home", "shadowed", "disabled during classification"] as c
 		}
 	},
 );
+
+test("ordered context regression observes tool dispatch, scope, and visible results", async () => {
+	const { conversation } = contextRegression;
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, conversation.tools);
+	const { session, manager } = fixture;
+	const calls: string[] = [];
+	const transport: { method: string; path: string }[] = [];
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const request = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+				const url = new URL(input instanceof Request ? input.url : input);
+				expect(url.origin).toBe(origin);
+				if (init?.method !== "HEAD") transport.push({ method: init?.method ?? "GET", path: url.pathname });
+				return Response.json({ items: [] });
+			},
+			{ preconnect() {} },
+		),
+	);
+	const unsubscribe = session.subscribe(event => {
+		if (event.type === "tool_execution_start") calls.push(event.toolName);
+	});
+	session.agent.streamFn = (model, context) => {
+		expect(context.tools?.some(tool => tool.name === "bash")).not.toBe(true);
+		return fixtureStream(fixtureReply(model, [{ type: "text", text: "fixture answer" }]));
+	};
+	try {
+		let current = "none";
+		for (const step of conversation.steps) {
+			if (current !== step.context) {
+				current = step.context;
+				if (current === "none") {
+					session.settings.override("xcsh.contextAuthority", "environment");
+					session.settings.override("bash.environment", {});
+				} else {
+					const namespace = current === "staging" ? "staging" : "demo";
+					applySavedFixture(session, origin, "synthetic-token", namespace);
+					const status = authenticatedFixtureStatus("fixture", "synthetic", namespace);
+					if (current === "expired") status.tokenHealth = "expired";
+					if (current === "rejected") status.authStatus = "auth_error";
+					vi.spyOn(session.contextService!, "getStatus").mockReturnValue(status);
+					manager.appendContextChange("fixture", "synthetic", namespace);
+				}
+			}
+			calls.length = 0;
+			transport.length = 0;
+			await session.prompt(step.prompt);
+			expect(calls, step.prompt).toEqual(step.calls);
+			expect(JSON.stringify(session.messages.at(-1)), step.prompt).toContain(
+				JSON.stringify(step.outcome).slice(1, -1),
+			);
+			if (step.scope) {
+				expect(session.contextService!.getStatus().activeContextScope).toBe(step.scope);
+				expect(transport).toEqual([
+					{ method: "POST", path: "/api/config/namespaces/system/all_application_inventory" },
+				]);
+			} else {
+				expect(transport, step.prompt).toEqual([]);
+			}
+		}
+	} finally {
+		unsubscribe();
+		request.mockRestore();
+		await fixture.close();
+	}
+});
+
+test("a context change between prepared calls revokes the remaining tenant call", async () => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_docs", "xcsh_api"]);
+	const { session, manager } = fixture;
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const calls: string[] = [];
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async () => {
+				throw new Error("Unexpected network request");
+			},
+			{ preconnect() {} },
+		),
+	);
+	applySavedFixture(session, origin, "synthetic-token", "demo");
+	const unsubscribe = session.subscribe(event => {
+		if (event.type === "tool_execution_start") calls.push(event.toolName);
+		if (event.type === "tool_execution_end" && event.toolName === "xcsh_docs") {
+			applySavedFixture(session, origin, "synthetic-token", "staging");
+			manager.appendContextChange("fixture", "synthetic", "staging");
+		}
+	});
+	try {
+		await session.prompt(contextRegression.conversation.steps.find(step => step.scope)!.prompt);
+		expect(calls).toEqual(["xcsh_docs"]);
+		expect(fetch).not.toHaveBeenCalled();
+		expect(JSON.stringify(session.messages.at(-1))).toContain("active F5 XC context or namespace changed");
+	} finally {
+		unsubscribe();
+		fetch.mockRestore();
+		await fixture.close();
+	}
+});

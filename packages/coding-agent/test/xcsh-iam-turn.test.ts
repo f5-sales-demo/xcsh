@@ -19,6 +19,8 @@ import { SessionManager } from "../src/session/session-manager";
 import { IAM_MODEL_ACK, IAM_TOOL, parseIamRoute, prepareIamIntent } from "../src/session/xcsh-iam-intent";
 import { formatIamReportText } from "../src/tools/xcsh-iam-renderer";
 
+import { authenticatedFixtureStatus } from "./context-fixture";
+
 const host = "https://fixture.console.ves.volterra.io";
 const mockFetch = (implementation: (input: string | Request | URL, init?: RequestInit) => Promise<Response>) =>
 	Object.assign(implementation, { preconnect() {} });
@@ -99,7 +101,22 @@ async function fixture(
 			slashCommands: [],
 			enableLsp: false,
 		}));
-		await action(session, manager);
+		settings.override("xcsh.contextAuthority", "context");
+		settings.override("bash.environment", {
+			XCSH_API_URL: host,
+			XCSH_API_TOKEN: "synthetic-api-token",
+			XCSH_CONTEXT_NAME: "fixture",
+			XCSH_TENANT: "fixture",
+			XCSH_NAMESPACE: "default",
+		});
+		const context = spyOn(session.contextService!, "getStatus").mockReturnValue(
+			authenticatedFixtureStatus("fixture", "fixture", "default"),
+		);
+		try {
+			await action(session, manager);
+		} finally {
+			context.mockRestore();
+		}
 	} finally {
 		await session?.dispose();
 		await rm(cwd, { recursive: true, force: true });
@@ -434,7 +451,7 @@ it("completes denied and empty reports locally and invalidates references at con
 			manager.appendContextChange("different", "different", "sandbox");
 			await session.prompt("Show that user again.");
 			expect(session.messages.at(-1)).toMatchObject({
-				content: [{ type: "text", text: expect.stringContaining("Which IAM record") }],
+				content: expect.stringContaining("different F5 XC scope"),
 			});
 			expect(fetch).toHaveBeenCalledTimes(1);
 

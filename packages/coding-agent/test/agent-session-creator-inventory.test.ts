@@ -5,11 +5,13 @@ import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-st
 import { TempDir } from "@f5-sales-demo/pi-utils";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
+import type { ContextService } from "../src/services/xcsh-context";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
 import { XcshApiTool } from "../src/tools/xcsh-api";
+import { authenticatedFixtureStatus } from "./context-fixture";
 
 it("replays creator-filtered inventory through an agent session and follows scoped page evidence", async () => {
 	const tmp = TempDir.createSync("xcsh-creator-replay-");
@@ -22,6 +24,8 @@ it("replays creator-filtered inventory through an agent session and follows scop
 			XCSH_API_URL: "https://synthetic.example.test",
 			XCSH_API_TOKEN: "synthetic-standard-credential",
 			XCSH_NAMESPACE: "example-namespace",
+			XCSH_CONTEXT_NAME: "fixture",
+			XCSH_TENANT: "synthetic",
 		},
 	});
 	const tool = new XcshApiTool(
@@ -130,6 +134,11 @@ it("replays creator-filtered inventory through an agent session and follows scop
 		settings,
 		modelRegistry: new ModelRegistry(auth),
 		toolRegistry: new Map([[tool.name, tool as unknown as AgentTool]]),
+		contextService: {
+			getStatus: () => authenticatedFixtureStatus("fixture", "synthetic", "example-namespace"),
+			onContextChange() {},
+			offContextChange() {},
+		} as unknown as ContextService,
 	});
 	try {
 		await session.prompt("show me me my load balancers. I am person@example.com. Only HTTP.");

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { consolePageLink, consoleRequest, SESSION_COOKIE, surveyConsoleRequest } from "./routes";
+import { consolePageLink, consoleRequest, SESSION_COOKIE, siteMapGraphPaths, surveyConsoleRequest } from "./routes";
 import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
 
 const MAX_BODY = 1024 * 1024;
@@ -15,6 +15,7 @@ interface ProxyOptions {
 	signal: AbortSignal;
 	readOnly?: true;
 	bootstrapReads?: true;
+	siteMapNamespace?: string;
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -58,6 +59,26 @@ async function readBody(req: IncomingMessage, signal: AbortSignal): Promise<Uint
 	return Buffer.concat(chunks);
 }
 
+const graphFieldTypes = {
+	field_selector: "object",
+	start_time: "string",
+	end_time: "string",
+	step: "string",
+	group_by: "array",
+	label_filter: "array",
+	namespace: "string",
+} as const;
+
+function validSiteMapQuery(value: Record<string, unknown>, namespace: string): boolean {
+	if (value.namespace !== undefined && value.namespace !== namespace) return false;
+	for (const [key, field] of Object.entries(value)) {
+		if (!Object.hasOwn(graphFieldTypes, key) || field === null) return false;
+		const actual = Array.isArray(field) ? "array" : typeof field;
+		if (actual !== graphFieldTypes[key as keyof typeof graphFieldTypes]) return false;
+	}
+	return Object.hasOwn(value, "field_selector");
+}
+
 async function forward(
 	req: IncomingMessage,
 	res: ServerResponse,
@@ -83,10 +104,16 @@ async function forward(
 	// The XC OpenAPI operations EvaluateAPIAccess and pbac.catalog.List
 	// read permission and catalogue data. Bind their method and complete path.
 	const target = req.url ?? "";
+	const graphNamespace = options.siteMapNamespace;
+	const graphRead =
+		method === "POST" &&
+		graphNamespace !== undefined &&
+		siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
 	const bootstrapRead =
 		options.readOnly &&
 		options.bootstrapReads &&
-		((method === "POST" && target === `${options.prefix}/api/web/namespaces/system/evaluate-api-access`) ||
+		(graphRead ||
+			(method === "POST" && target === `${options.prefix}/api/web/namespaces/system/evaluate-api-access`) ||
 			(method === "PUT" && target === `${options.prefix}/api/web/namespaces/system/catalogs`));
 	if (options.readOnly && !safeMethod && !bootstrapRead)
 		return refuse(res, 405, "Console survey request method refused.");
@@ -116,6 +143,8 @@ async function forward(
 		const bytes = await readBody(req, signal);
 		if (!bytes) return refuse(res, 413, "Console API request exceeds the size limit.");
 		const type = req.headers["content-type"];
+		if (options.readOnly && graphRead && !bytes.length)
+			return refuse(res, 400, "Site Map graph reads require a JSON object.");
 		if (bootstrapRead && bytes.length) {
 			if (type?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json")
 				return refuse(res, 415, "Console startup reads require JSON.");
@@ -123,6 +152,8 @@ async function forward(
 				const value: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"));
 				if (!value || typeof value !== "object" || Array.isArray(value))
 					return refuse(res, 400, "Console startup reads require a JSON object.");
+				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
+					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
 			} catch {
 				return refuse(res, 400, "Console startup reads require a JSON object.");
 			}

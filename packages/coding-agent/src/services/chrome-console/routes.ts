@@ -7,6 +7,17 @@ const webPath = /^\/web(?:\/[\w.~-]+)*\/?$/;
 const apiPath = /^\/api(?:\/[\w.~-]+)+\/?$/;
 const apiMethods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 
+export function siteMapNamespace(path: string): string | undefined {
+	return /^\/web\/workspaces\/distributed-apps\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/sites\/site_map$/.exec(
+		path,
+	)?.[1];
+}
+
+export function siteMapGraphPaths(prefix: string, namespace: string): readonly [string, string] {
+	const base = `${prefix}/api/data/namespaces/${namespace}/graph`;
+	return [`${base}/site`, `${base}/service`];
+}
+
 export interface ConsoleRequest {
 	path: string;
 	query: string;
