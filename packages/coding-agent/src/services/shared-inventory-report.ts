@@ -57,6 +57,41 @@ function portRange(value: unknown) {
 	if (first <= last && last <= 65535) return value;
 }
 
+function boundedInteger(value: unknown, maximum: number) {
+	return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= maximum ? value : undefined;
+}
+
+function ipv4Prefix(value: unknown) {
+	if (typeof value !== "string" || !/^\d{1,3}(?:\.\d{1,3}){3}\/(?:[0-9]|[12][0-9]|3[0-2])$/.test(value)) return;
+	if (isIP(value.split("/", 1)[0]!) === 4) return value;
+}
+
+const sourceTypes = {
+	client_asn: "Client ASN",
+	client_city: "Client city",
+	client_country: "Client country",
+	client_ip: "Client IP",
+	client_region: "Client region",
+	cookie_name: "Cookie",
+	http_header_name: "HTTP header",
+	ip_and_http_header_name: "IP and HTTP header",
+	ip_and_ja4_tls_fingerprint: "IP and JA4 TLS fingerprint",
+	ip_and_tls_fingerprint: "IP and TLS fingerprint",
+	ja4_tls_fingerprint: "JA4 TLS fingerprint",
+	jwt_claim_name: "JWT claim",
+	none: "None",
+	query_param_key: "Query parameter",
+	tls_fingerprint: "TLS fingerprint",
+};
+
+function identifierSource(value: unknown) {
+	const rule = apiFields(value);
+	const selected = Object.entries(sourceTypes).filter(([key]) =>
+		typeof rule?.[key] === "string" ? Boolean(rule[key]) : Boolean(apiFields(rule?.[key])),
+	);
+	return selected.length === 1 ? selected[0]![1] : undefined;
+}
+
 export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, text: InventoryDocumentText) {
 	let fields: Rows;
 	const sections: string[] = [];
@@ -367,6 +402,260 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 			table("Configured ports", ["Port or range"], ports ?? [], value => [portRange(value)]);
 			break;
 		}
+		case "advertise_policy": {
+			const where = apiFields(spec.where);
+			const tls = apiFields(spec.tls_parameters);
+			fields = [
+				["Protocol", enumText(spec.protocol)],
+				["Bind address", typeof spec.address === "string" && isIP(spec.address) ? spec.address : undefined],
+				["Port", boundedInteger(spec.port, 65535)],
+				[
+					"Port ranges",
+					typeof spec.port_ranges === "string" && spec.port_ranges.length <= 128
+						? spec.port_ranges
+								.split(",")
+								.map(value => portRange(value.trim()))
+								.filter(Boolean)
+								.join(", ") || undefined
+						: undefined,
+				],
+				["Address family", choice(spec, { ipv4: "IPv4", ipv6: "IPv6", dualstack: "Dual stack" })],
+				["Sites", items(apiFields(where?.site)?.ref)?.length],
+				["Virtual Sites", items(apiFields(where?.virtual_site)?.ref)?.length],
+				["Virtual Networks", items(apiFields(where?.virtual_network)?.ref)?.length],
+				[
+					"Client certificates",
+					choice(tls, {
+						client_certificate_optional: "Optional",
+						client_certificate_required: "Required",
+						no_client_certificate: "Disabled",
+					}),
+				],
+			];
+			references("Configured Public IP Addresses", spec.public_ip);
+			references("Configured sites", apiFields(where?.site)?.ref);
+			references("Configured Virtual Sites", apiFields(where?.virtual_site)?.ref);
+			references("Configured Virtual Networks", apiFields(where?.virtual_network)?.ref);
+			break;
+		}
+		case "alert_policy": {
+			const routes = items(spec.routes);
+			fields = [
+				["Receivers", items(spec.receivers)?.length],
+				["Alert routes", routes?.length],
+				[
+					"Notification mode",
+					choice(apiFields(spec.notification_parameters), {
+						default: "Default",
+						custom: "Custom schedule",
+						individual: "Individual",
+						ves_io_group: "Grouped",
+					}),
+				],
+			];
+			references("Configured alert receivers", spec.receivers);
+			table("Ordered alert routes", ["Match", "Action"], routes ?? [], value => {
+				const route = apiFields(value);
+				return [
+					enumText(route?.alertname) ??
+						(typeof route?.alertname_regex === "string" && route.alertname_regex
+							? "Alert name pattern"
+							: choice(route, {
+									any: "Any alert",
+									custom: "Custom",
+									group: "Alert group",
+									severity: "Severity",
+								})),
+					choice(route, { send: "Send", dont_send: "Suppress" }),
+				];
+			});
+			break;
+		}
+		case "alert_receiver":
+			fields = [
+				[
+					"Delivery channel",
+					choice(spec, {
+						email: "Email",
+						opsgenie: "Opsgenie",
+						pagerduty: "PagerDuty",
+						slack: "Slack",
+						sms: "SMS",
+						webhook: "Webhook",
+					}),
+				],
+			];
+			break;
+		case "api_definition":
+			fields = [
+				["Schema coverage", choice(spec, { mixed_schema_origin: "Mixed", strict_schema_origin: "Strict" })],
+				["OpenAPI specifications", items(spec.swagger_specs)?.length],
+				["API groups", items(spec.api_groups)?.length],
+				["Non-API endpoints", items(spec.non_api_endpoints)?.length],
+				["Inventory inclusions", items(spec.api_inventory_inclusion_list)?.length],
+				["Inventory exclusions", items(spec.api_inventory_exclusion_list)?.length],
+			];
+			table("Configured API groups", ["Group"], items(spec.api_groups) ?? [], value => {
+				const name = apiFields(value)?.name;
+				return [isInventoryObjectName(name) ? name : undefined];
+			});
+			break;
+		case "cdn_cache_rule": {
+			const rules = apiFields(spec.cache_rules);
+			fields = [
+				["Cache action", choice(rules, { cache_bypass: "Bypass", eligible_for_cache: "Eligible" })],
+				["Rule expressions", items(rules?.rule_expression_list)?.length],
+			];
+			break;
+		}
+		case "report_config": {
+			const waap = apiFields(spec.waap);
+			const groups = apiFields(spec.report_recipients)?.user_groups;
+			fields = [
+				["Report type", waap ? "WAAP" : undefined],
+				["Generation frequency", choice(waap, { daily: "Daily", weekly: "Weekly", monthly: "Monthly" })],
+				[
+					"Namespace selection",
+					choice(waap, { current_namespace: "Current namespace", namespaces: "Selected namespaces" }),
+				],
+				["Selected namespaces", items(apiFields(waap?.namespaces)?.namespaces)?.length],
+				["Recipient groups", items(groups)?.length],
+			];
+			references("Configured recipient groups", groups);
+			break;
+		}
+		case "ticket_tracking_system": {
+			const jira = apiFields(spec.jira_config);
+			const api = apiFields(jira?.adhoc_rest_api);
+			fields = [
+				["Ticket system", jira ? "Jira" : undefined],
+				["API mode", api ? "Ad hoc REST API" : undefined],
+				["Organization host", registryHost(api?.organization_domain)],
+				[
+					"Account email",
+					typeof api?.account_email === "string" && api.account_email.trim() ? "Configured" : undefined,
+				],
+			];
+			break;
+		}
+		case "forward_proxy_policy": {
+			const rules = items(apiFields(spec.rule_list)?.rules);
+			const destinations = apiFields(spec.allow_list) ?? apiFields(spec.deny_list);
+			fields = [
+				[
+					"Policy action",
+					choice(spec, {
+						allow_all: "Allow all",
+						allow_list: "Allow list",
+						deny_list: "Deny list",
+						rule_list: "Ordered rules",
+					}),
+				],
+				[
+					"Proxy selection",
+					choice(spec, {
+						any_proxy: "Any proxy",
+						drp_http_connect: "HTTP CONNECT",
+						network_connector: "Network connector",
+						proxy_label_selector: "Label selector",
+					}),
+				],
+				["Network connector", reference(spec.network_connector, scope)],
+				["Destination entries", items(destinations?.dest_list)?.length],
+				["HTTP entries", items(destinations?.http_list)?.length],
+				["TLS entries", items(destinations?.tls_list)?.length],
+				["Policy rules", rules?.length],
+			];
+			table("Ordered proxy rules", ["Rule", "Action"], rules ?? [], value => {
+				const rule = apiFields(value);
+				const name = apiFields(rule?.metadata)?.name;
+				return [isInventoryObjectName(name) ? name : undefined, enumText(rule?.action)];
+			});
+			break;
+		}
+		case "authorization_server":
+			fields = [
+				["Last JWKS fetch status", enumText(spec.last_fetch_status)],
+				["Last successful JWKS fetch", timestamp(spec.last_successful_fetch)],
+				["Issuer checking", apiFields(spec.issuer_disable) ? "Disabled" : undefined],
+				["Issuer origin", directoryOrigin(spec.issuer)],
+				["JWKS origin", directoryOrigin(spec.jwks_uri)],
+			];
+			break;
+		case "bgp_asn_set": {
+			const numbers = items(spec.as_numbers);
+			fields = [["ASN entries", numbers?.length]];
+			table("Configured autonomous system numbers", ["ASN"], numbers ?? [], value => [
+				boundedInteger(value, 4294967295),
+			]);
+			break;
+		}
+		case "ip_prefix_set": {
+			const prefixes = items(spec.ipv4_prefixes);
+			fields = [["IPv4 prefix entries", prefixes?.length]];
+			table("Configured IPv4 prefixes", ["CIDR"], prefixes ?? [], value => [
+				ipv4Prefix(apiFields(value)?.ipv4_prefix),
+			]);
+			break;
+		}
+		case "rate_limiter": {
+			const limits = items(spec.limits);
+			fields = [
+				["Configured limits", limits?.length],
+				["User identification references", items(spec.user_identification)?.length],
+			];
+			references("Configured user identification", spec.user_identification);
+			table(
+				"Rate limits",
+				["Requests", "Period multiplier", "Period unit", "Algorithm", "Blocking", "State"],
+				limits ?? [],
+				value => {
+					const limit = apiFields(value);
+					return [
+						capacity(limit?.total_number),
+						capacity(limit?.period_multiplier),
+						enumText(limit?.unit),
+						choice(limit, { leaky_bucket: "Leaky bucket", token_bucket: "Token bucket" }),
+						flag(limit?.action_block),
+						typeof limit?.disabled === "boolean" ? flag(!limit.disabled) : undefined,
+					];
+				},
+			);
+			break;
+		}
+		case "user_identification": {
+			const rules = items(spec.rules);
+			const sources = [...new Set(rules?.flatMap(rule => identifierSource(rule) ?? []) ?? [])];
+			fields = [
+				["Identification rules", rules?.length],
+				["Identification sources", sources.length ? sources.slice(0, 4).join(", ") : undefined],
+			];
+			table("Ordered identification rules", ["Source"], rules ?? [], value => [identifierSource(value)]);
+			break;
+		}
+		case "waf_exclusion_policy": {
+			const rules = items(spec.waf_exclusion_rules);
+			fields = [["Exclusion rules", rules?.length]];
+			table(
+				"Configured exclusion rules",
+				["Rule", "HTTP method entries", "Expiry", "Processing"],
+				rules ?? [],
+				value => {
+					const rule = apiFields(value);
+					const name = apiFields(rule?.metadata)?.name;
+					return [
+						isInventoryObjectName(name) ? name : undefined,
+						items(rule?.methods)?.length,
+						timestamp(rule?.expiration_timestamp),
+						choice(rule, {
+							app_firewall_detection_control: "Detection exclusions",
+							waf_skip_processing: "Skip processing",
+						}),
+					];
+				},
+			);
+			break;
+		}
 		case "malicious_user_mitigation": {
 			const rules = items(apiFields(spec.mitigation_type)?.rules);
 			fields = [["Mitigation rules", rules?.length]];
@@ -392,12 +681,21 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 		values
 			.filter(
 				([label, value]) =>
-					value && !["Issuer", "Server name", "Certificate chain", "IPv4 address", "IPv6 address"].includes(label),
+					value &&
+					![
+						"Issuer",
+						"Server name",
+						"Certificate chain",
+						"IPv4 address",
+						"IPv6 address",
+						"Bind address",
+						"Network connector",
+					].includes(label),
 			)
 			.slice(0, 3)
 			.map(([label, value], index) => [
 				`setting${index + 1}`,
-				label === "Directory origin" || label === "Registry host"
+				["Directory origin", "Registry host", "Organization host", "Issuer origin", "JWKS origin"].includes(label)
 					? `${label} is configured.`
 					: `${label} · ${value}`,
 			]),

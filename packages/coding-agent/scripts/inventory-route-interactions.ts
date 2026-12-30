@@ -11,6 +11,7 @@ import { iamListPath } from "../src/services/xcsh-iam-paths";
 import type { FileEntry } from "../src/session/session-manager";
 import { inventoryNavigation } from "../src/slash-commands/inventory-navigation";
 import type { namespaceFixture } from "./context-namespace-uat-fixture";
+import { remainingSharedReportFixtures } from "./shared-report-fixtures";
 
 type Fixture = ReturnType<typeof namespaceFixture>;
 type Handler = NonNullable<Fixture["options"]["inventoryInteraction"]>;
@@ -191,6 +192,9 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 			elements: [{ name: "inventory-read" }],
 			write_only_secret: privateFixture,
 			...settings[detailKind ?? ""],
+			...(detailKind && item.route.workspace === "shared-configuration"
+				? remainingSharedReportFixtures(ns, tenant, privateFixture)[detailKind]?.spec
+				: undefined),
 		};
 		const row = {
 			name: item.subject,
@@ -290,6 +294,8 @@ function expectedMarkers(item: Case): string[] {
 	if (name === "app_firewalls") return ["Enforcement mode", "Blocking"];
 	if (name === "rate_limiter_policys") return ["Rules", "Reverse usage coverage"];
 	if (item.route.workspace !== "shared-configuration" || !reader.detail) return [];
+	const followUp = remainingSharedReportFixtures(item.namespace, "fixture", privateFixture)[reader.detail.objectKind];
+	if (followUp) return followUp.markers;
 	const detailMarkers: Record<string, string[]> = {
 		certificate: ["Certificate type", "Manual"],
 		acme_issuer: ["Directory origin", "https://acme.example.test"],
