@@ -6,9 +6,8 @@ import { getXCSHConfigDir } from "@f5-sales-demo/pi-utils";
  */
 
 import * as os from "node:os";
-import * as path from "node:path";
 import { createInterface } from "node:readline/promises";
-import { APP_NAME, getProjectDir } from "@f5-sales-demo/pi-utils";
+import { APP_NAME, getProjectDir, pathIsWithin } from "@f5-sales-demo/pi-utils";
 import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
 import chalk from "chalk";
 import { Settings } from "../config/settings";
@@ -238,8 +237,7 @@ export async function loadIntegrationHandles(
 ): Promise<IntegrationHandle<unknown>[]> {
 	await preloadPluginRoots(home, cwd);
 	const loaded = await discoverAndLoadExtensions([], cwd, undefined, [], home);
-	const matchesPath = (candidate: string) =>
-		!installPath || path.resolve(candidate).startsWith(path.resolve(installPath) + path.sep);
+	const matchesPath = (candidate: string) => !installPath || pathIsWithin(installPath, candidate);
 	const errors = loaded.errors.filter(error => matchesPath(error.path));
 	if (errors.length) {
 		const details = errors.map(({ path, error }) => `${path}: ${error}`).join("\n");
