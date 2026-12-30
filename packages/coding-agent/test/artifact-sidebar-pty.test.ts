@@ -94,7 +94,9 @@ test.skipIf(process.platform === "win32")(
 				send("!");
 				await until("DRAFT-PRESERV!E");
 				send("\x7f");
-				click(await until("DRAFT-PRESERVE"), "← Command Center");
+				const composer = await until("DRAFT-PRESERVE");
+				expect(composer.join("\n")).not.toContain("← Command Center");
+				chord("a");
 				await until("Command Center features");
 				await waitFor(() => divider() === 36);
 				await Bun.sleep(180);

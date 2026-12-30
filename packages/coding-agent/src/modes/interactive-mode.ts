@@ -376,10 +376,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			requestRender: () => this.ui.requestRender(),
 		});
 		this.ui.setInlineSidePane(this.#commandCenter, this.editor, "left");
-		this.editor.commandCenterTrigger = {
-			available: () => !this.ui.hasOverlay() && this.#composerOwnsInput(),
-			open: () => this.#commandCenter.open(),
-		};
 
 		this.imageDraft = new ImageDraft(this.editor, {
 			autoResize: () => this.settings.get("images.autoResize"),
