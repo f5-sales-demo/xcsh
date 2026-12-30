@@ -101,8 +101,21 @@ describe.each(profiles)("$name", profile => {
 					expect(ratio, String(pct)).toBeGreaterThanOrEqual(4.5);
 					expect(ratio).toBe(Math.max(contrast("#000000", bg), contrast("#ffffff", bg)));
 				}
-				for (const role of ["dim", "muted", "mdLinkUrl", "accent", "chromeAccent", "success", "error"] as const) {
+				for (const role of [
+					"dim",
+					"muted",
+					"mdLink",
+					"mdLinkUrl",
+					"accent",
+					"chromeAccent",
+					"success",
+					"error",
+				] as const) {
 					expect(contrast(emitted(theme.getFgAnsi(role)), profile.background), role).toBeGreaterThanOrEqual(4.5);
+				}
+				if (profile.name === "xcsh-light") {
+					const hover = emitted(theme.getFgAnsi("mdLinkHover"));
+					expect(contrast(hover, profile.background)).toBeGreaterThanOrEqual(4.5);
 				}
 			} finally {
 				setThemeInstance(previous);
