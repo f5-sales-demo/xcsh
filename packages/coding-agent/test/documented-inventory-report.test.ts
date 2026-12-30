@@ -235,6 +235,44 @@ test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] a
 	},
 );
 
+test("uses the verified managed Alert Policies collection when the drawer link contains redacted text", async () => {
+	const route = consoleInventoryRoute(mcnAlertPoliciesRoute)!;
+	const namespace = "system";
+	const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id", secrets: [subject] };
+	const fixture = documentedReportFixture(
+		documentedInventoryReportContract(route)!.fields,
+		namespace,
+		scope.tenant,
+		secret,
+	);
+	const base = `${origin}/managed_tenant/${scope.tenant}`;
+	const client = new XCSHApiClient({
+		apiUrl: base,
+		apiToken: secret,
+		delegatedTenant: { routeName: scope.tenant, tenantId: scope.tenantId },
+		fetch: async () =>
+			Response.json({
+				metadata: { name: subject, namespace },
+				tenant: scope.tenant,
+				...fixture.object,
+			}),
+	});
+	const doc = await readInventoryResourceDocument(
+		client,
+		route,
+		subject,
+		scope,
+		new Map(),
+		() => {},
+		new AbortController().signal,
+		{ console: { base, mode: "managed_support", namespace } },
+	);
+	const collection = `${base}/web/workspaces/multi-cloud-network-connect/manage/alert_config/alert_policies`;
+	expect([...(doc?.consoleLinks ?? [])]).toEqual([collection]);
+	expect(doc?.markdown).toContain(`(<${collection}>)`);
+	expect(doc?.markdown).not.toContain(subject);
+});
+
 test.each(modes)("rejects unverified Alert Policies identities and scope in %s access", async mode => {
 	const id = mcnAlertPoliciesRoute;
 	const route = consoleInventoryRoute(id)!;
