@@ -207,7 +207,7 @@ export async function readHttpLoadBalancerResource(
 		consoleLinks,
 		...(analyze && {
 			analyze: (analysisSignal: AbortSignal) =>
-				analyzeInventoryFacts("HTTP Load Balancer", facts, coverage, analyze, analysisSignal),
+				analyzeInventoryFacts("HTTP Load Balancer", facts, coverage, analyze, checkCurrent, analysisSignal),
 		}),
 	};
 }

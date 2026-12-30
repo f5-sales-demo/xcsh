@@ -357,6 +357,7 @@ it.each(waapBindings)("grounds the WAAP Summary for %s in %s", async (_, mode, r
 	const base = origin + prefix;
 	const collection = reader.path.replace("{namespace}", namespace);
 	let denied = false;
+	let providerFails = false;
 	const calls: URL[] = [];
 	const client = new XCSHApiClient({
 		apiUrl: base,
@@ -394,6 +395,7 @@ it.each(waapBindings)("grounds the WAAP Summary for %s in %s", async (_, mode, r
 		readInventoryResourceDocument(client, route, name, active, new Map(), current, signal, {
 			console: { base, namespace, mode },
 			analyze: async analysis => {
+				if (providerFails) throw new Error("Unavailable fixture utility provider");
 				const input = JSON.stringify(analysis.prepare());
 				expect(input).not.toContain(active.secrets[0]);
 				expect(input).not.toContain("private-match.example.com");
@@ -425,6 +427,16 @@ it.each(waapBindings)("grounds the WAAP Summary for %s in %s", async (_, mode, r
 	expect(summary).toContain(
 		rateLimiter ? "Reverse usage coverage is unavailable" : "Relationship coverage is partial",
 	);
+	providerFails = true;
+	const fallback = await doc?.analyze?.(signal);
+	expect(fallback).toContain(
+		openApi
+			? "XC verified 2 file versions."
+			: rateLimiter
+				? "XC reported 1 ordered rule entry."
+				: "Configured enforcement mode is blocking.",
+	);
+	await expect(doc!.analyze!(AbortSignal.abort())).rejects.toThrow();
 	denied = true;
 	await expect(open()).rejects.toThrow("denied");
 });

@@ -233,7 +233,7 @@ export async function readWaapResourceDocument(
 		consoleLinks,
 		...(analyze && {
 			analyze: (analysisSignal: AbortSignal) =>
-				analyzeInventoryFacts(resourceLabel, facts, coverage, analyze, analysisSignal),
+				analyzeInventoryFacts(resourceLabel, facts, coverage, analyze, checkCurrent, analysisSignal),
 		}),
 	});
 	available();

@@ -195,7 +195,7 @@ export async function readTransportLoadBalancerResource(
 		consoleLinks,
 		...(analyze && {
 			analyze: (analysisSignal: AbortSignal) =>
-				analyzeInventoryFacts(`${protocol} Load Balancer`, facts, coverage, analyze, analysisSignal),
+				analyzeInventoryFacts(`${protocol} Load Balancer`, facts, coverage, analyze, checkCurrent, analysisSignal),
 		}),
 	};
 }
