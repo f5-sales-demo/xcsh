@@ -102,14 +102,14 @@
       "3160fd9c"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "09a97da8",
-      "01b250d8",
-      "18a1a65d",
-      "38d3ea70",
-      "1d9dfcb1",
-      "7b4ed87d",
-      "b1d7e252",
-      "562febfa"
+      "0a6f94d7",
+      "37b4fff9",
+      "94a6d4df",
+      "c153004a",
+      "f1b00d85",
+      "188e853c",
+      "6d0106f9",
+      "1c960874"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -272,14 +272,14 @@
       "dddfe33a"
     ],
     "packages/coding-agent/src/modes/components/image-inspector.ts": [
-      "52648b27",
-      "1d5fc340",
-      "b0cb8e4a",
-      "a748a97a",
-      "82e54b05",
-      "1cfee909",
-      "da3beaeb",
-      "72a91f32"
+      "3e656463",
+      "1ad89009",
+      "94c272fe",
+      "2fa553c6",
+      "0bc6729f",
+      "736797dc",
+      "a076ac23",
+      "ee673a3c"
     ],
     "packages/coding-agent/src/modes/components/inventory-columns.ts": [
       "af1eef58",
@@ -412,14 +412,14 @@
       "96cd6699"
     ],
     "packages/coding-agent/src/modes/components/screenshot-gallery.ts": [
-      "4e90ba4f",
-      "5a92eb33",
-      "b338a73c",
-      "3874554f",
-      "fc2458a7",
-      "51727d88",
-      "185174e4",
-      "809c00a9"
+      "906cb18a",
+      "b91874ff",
+      "35cf4601",
+      "c06f834c",
+      "1d9a06fc",
+      "b0eab24e",
+      "233015df",
+      "44ca4833"
     ],
     "packages/coding-agent/src/modes/components/searchable-select-list.ts": [
       "75332bd8",
@@ -1195,25 +1195,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 831,
+      "line": 833,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 832,
+      "line": 834,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 847,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 958,
+      "line": 849,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -1225,25 +1219,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 974,
+      "line": 962,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 975,
+      "line": 976,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 1042,
+      "line": 977,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 1139,
+      "line": 1044,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
+      "line": 1141,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -1579,7 +1579,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/image-inspector.ts",
-      "line": 172,
+      "line": 239,
+      "sink": "truncateToWidth",
+      "entry": "image-inspector-5365"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/image-inspector.ts",
+      "line": 325,
       "sink": "truncateToWidth",
       "entry": "image-inspector-5365"
     },
@@ -1927,25 +1933,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/screenshot-gallery.ts",
-      "line": 109,
+      "line": 186,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/screenshot-gallery.ts",
-      "line": 121,
+      "line": 198,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/screenshot-gallery.ts",
-      "line": 129,
+      "line": 204,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/screenshot-gallery.ts",
-      "line": 130,
+      "line": 212,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/screenshot-gallery.ts",
+      "line": 213,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

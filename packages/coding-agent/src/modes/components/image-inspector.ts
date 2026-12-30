@@ -1,5 +1,6 @@
-import { type Component, Image, matchesKey, truncateToWidth } from "@f5-sales-demo/pi-tui";
+import { type Component, Image, matchesKey, padding, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
 import type { SgrMouseEvent } from "@f5-sales-demo/pi-tui/mouse";
+import { TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { settings } from "../../config/settings";
 import { theme } from "../theme/theme";
 
@@ -9,6 +10,7 @@ export interface InspectableImage {
 	data: string;
 	mimeType: string;
 	key?: string;
+	path?: string;
 	remove?: () => void;
 }
 
@@ -16,10 +18,14 @@ interface InspectorOptions {
 	rows: () => number;
 	changed: () => void;
 	done: () => void;
-	external: (source: InspectableImage) => Promise<boolean>;
+	external?: (source: InspectableImage) => Promise<boolean>;
+	lightbox?: { initialIndex: number; selected: (index: number) => void; showImages: () => boolean };
 	resolve?: (source: InspectableImage) => Promise<InspectableImage>;
 	closed?: () => void;
 }
+
+type ViewerAction = "previous" | "next" | "close";
+type ViewerHit = ViewerAction | "backdrop";
 
 export class ImageInspector implements Component {
 	#index = 0;
@@ -32,11 +38,22 @@ export class ImageInspector implements Component {
 	#lastRows?: number;
 	#lastWidth?: number;
 	#listStart = 0;
+	#viewerSource?: InspectableImage;
+	#viewerControls: { action: ViewerAction; start: number; end: number }[] = [];
+	#viewerFocus?: ViewerAction;
+	#viewerHover?: ViewerAction;
+	#viewerPress?: ViewerHit;
+	#viewerImageArea?: { row: number; col: number; rows: number; cols: number };
 
 	constructor(
 		private images: InspectableImage[],
 		private options: InspectorOptions,
-	) {}
+	) {
+		if (options.lightbox) {
+			this.#index = options.lightbox.initialIndex;
+			void this.#inspect();
+		}
+	}
 
 	async #source(): Promise<InspectableImage | undefined> {
 		const image = this.images[this.#index];
@@ -47,6 +64,7 @@ export class ImageInspector implements Component {
 		const generation = ++this.#generation;
 		this.#message = undefined;
 		this.#view = true;
+		this.#viewerSource = undefined;
 		this.#loading = true;
 		this.#image?.dispose();
 		this.#image = undefined;
@@ -54,17 +72,8 @@ export class ImageInspector implements Component {
 		try {
 			const source = await this.#source();
 			if (this.#closed || generation !== this.#generation || !source) return;
-			this.#image = new Image(
-				source.data,
-				source.mimeType,
-				{ fallbackColor: text => theme.fg("text", text) },
-				{
-					filename: source.label,
-					maxHeightCells: Math.max(1, this.options.rows() - 3 - this.#footer(this.#lastWidth ?? 60).length),
-					onReady: this.options.changed,
-					disabled: () => !settings.get("terminal.showImages"),
-				},
-			);
+			if (this.options.lightbox) this.#viewerSource = source;
+			this.#image = this.#createImage(source);
 		} catch {
 			if (!this.#closed && generation === this.#generation) this.#message = "Image unavailable";
 		} finally {
@@ -75,8 +84,29 @@ export class ImageInspector implements Component {
 		}
 	}
 
+	#createImage(source: InspectableImage): Image {
+		const height = this.options.lightbox ? 4 : 3 + this.#footer(this.#lastWidth ?? 60).length;
+		const showImages = this.options.lightbox?.showImages ?? (() => settings.get("terminal.showImages"));
+		return new Image(
+			source.data,
+			source.mimeType,
+			{ fallbackColor: text => theme.fg("text", text) },
+			{
+				filename: source.label,
+				maxHeightCells: Math.max(1, this.options.rows() - height),
+				onReady: this.options.changed,
+				disabled: () => !showImages(),
+			},
+		);
+	}
+
 	handleInput(data: string): void {
 		if (this.#closed) return;
+		if (this.options.lightbox) {
+			this.#viewerInput(data);
+			this.options.changed();
+			return;
+		}
 		if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
 			if (this.#view) {
 				this.#view = false;
@@ -91,13 +121,14 @@ export class ImageInspector implements Component {
 			this.#index = Math.min(this.images.length - 1, this.#index + 1);
 			if (this.#view) void this.#inspect();
 		} else if (matchesKey(data, "enter")) void this.#inspect();
-		else if (data.toLowerCase() === "o") {
+		else if (data.toLowerCase() === "o" && this.options.external) {
+			const external = this.options.external;
 			const generation = this.#generation;
 			const index = this.#index;
 			void this.#source()
 				.then(async image => {
 					if (!image || this.#closed || generation !== this.#generation || index !== this.#index) return;
-					const opened = await this.options.external(image);
+					const opened = await external(image);
 					if (this.#closed || generation !== this.#generation || index !== this.#index) return;
 					if (!opened) this.#message = "Could not open image viewer";
 					this.options.changed();
@@ -127,8 +158,12 @@ export class ImageInspector implements Component {
 		this.#image?.invalidate();
 	}
 
-	routeMouse(event: SgrMouseEvent, line: number): void {
+	routeMouse(event: SgrMouseEvent, line: number, col = event.col): void {
 		if (this.#closed) return;
+		if (this.options.lightbox) {
+			this.#viewerMouse(event, line, col);
+			return;
+		}
 		if (event.wheel !== null) {
 			this.handleInput(event.wheel > 0 ? "\x1b[B" : "\x1b[A");
 			return;
@@ -138,6 +173,117 @@ export class ImageInspector implements Component {
 		if (line < 2 || index < 0 || index >= this.images.length || line >= this.options.rows() - 3) return;
 		this.#index = index;
 		void this.#inspect();
+	}
+
+	#viewerInput(data: string): void {
+		if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) this.#viewerAction("close");
+		else if (matchesKey(data, "left") || matchesKey(data, "up")) this.#viewerAction("previous");
+		else if (matchesKey(data, "right") || matchesKey(data, "down")) this.#viewerAction("next");
+		else if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
+			const controls = this.#viewerControls;
+			if (!controls.length) return;
+			const current = controls.findIndex(control => control.action === this.#viewerFocus);
+			const backwards = matchesKey(data, "shift+tab");
+			const next =
+				current < 0
+					? backwards
+						? controls.length - 1
+						: 0
+					: (current + (backwards ? -1 : 1) + controls.length) % controls.length;
+			this.#viewerFocus = controls[next]!.action;
+		} else if (this.#viewerFocus && (matchesKey(data, "enter") || matchesKey(data, "space"))) {
+			this.#viewerAction(this.#viewerFocus);
+		}
+	}
+
+	#viewerAction(action: ViewerHit): void {
+		if (action === "close" || action === "backdrop") {
+			this.options.done();
+			return;
+		}
+		const index = this.#index + (action === "next" ? 1 : -1);
+		if (index < 0 || index >= this.images.length) return;
+		this.#index = index;
+		this.options.lightbox?.selected(index);
+		void this.#inspect();
+	}
+
+	#viewerMouse(event: SgrMouseEvent, row: number, col: number): void {
+		if (event.wheel !== null) {
+			this.#viewerAction(event.wheel > 0 ? "next" : "previous");
+			return;
+		}
+		const control =
+			row === 1 ? this.#viewerControls.find(target => col >= target.start && col < target.end)?.action : undefined;
+		const area = this.#viewerImageArea;
+		const onImage =
+			area && row >= area.row && row < area.row + area.rows && col >= area.col && col < area.col + area.cols;
+		const hit = control ?? (row >= 2 && row < (this.#lastRows ?? 0) - 2 && !onImage ? "backdrop" : undefined);
+		if (event.motion) {
+			this.#viewerHover = control;
+			if (hit !== this.#viewerPress) this.#viewerPress = undefined;
+		}
+		if (event.leftClick) {
+			this.#viewerPress = hit;
+			this.#viewerFocus = undefined;
+		}
+		if (event.release) {
+			const pressed = this.#viewerPress;
+			this.#viewerPress = undefined;
+			if (event.button === 0 && hit && hit === pressed) this.#viewerAction(hit);
+		}
+	}
+
+	#renderViewer(width: number, height: number): string[] {
+		const rows = Array.from({ length: Math.max(1, height) }, () => "");
+		const fit = (text: string) => truncateToWidth(text, width);
+		const source = this.images[this.#index];
+		const count = `${this.#index + 1} of ${this.images.length}`;
+		rows[0] = fit(theme.fg("accent", `Image viewer · ${source?.label ?? "Image"} · ${count}`));
+		this.#viewerControls = [];
+		this.#viewerImageArea = undefined;
+		if (height < 2) return rows;
+		const compact = width < 32;
+		const controls: { action: ViewerAction; label: string; enabled: boolean }[] = [
+			{ action: "previous", label: compact ? "[←]" : "[← Previous]", enabled: this.#index > 0 },
+			{ action: "next", label: compact ? "[→]" : "[Next →]", enabled: this.#index + 1 < this.images.length },
+			{ action: "close", label: compact ? "[×]" : "[× Close]", enabled: true },
+		];
+		const visible = width < 11 ? controls.slice(-1) : controls;
+		const total = visible.reduce((len, control) => len + visibleWidth(control.label), visible.length - 1);
+		let col = Math.max(0, Math.floor((width - total) / 2));
+		rows[1] = padding(col);
+		for (const { action, label, enabled } of visible) {
+			const text = fit(label);
+			const end = col + visibleWidth(text);
+			if (enabled) this.#viewerControls.push({ action, start: col, end });
+			const emphasized = this.#viewerFocus === action || this.#viewerHover === action;
+			rows[1] += (enabled && emphasized ? theme.selected(text) : theme.fg(enabled ? "accent" : "dim", text)) + " ";
+			col = end + 1;
+		}
+		rows[1] = fit(rows[1]);
+		if (this.#viewerFocus && !this.#viewerControls.some(control => control.action === this.#viewerFocus))
+			this.#viewerFocus = undefined;
+		if (height < 5) return rows;
+		rows[height - 2] = fit(theme.fg("dim", source?.path ?? ""));
+		rows[height - 1] = fit(theme.fg("dim", "←/→ browse · Tab controls · Esc close"));
+		const imageLines = this.#image?.render(width).slice(0, height - 4) ?? [
+			fit(this.#loading ? "Loading image…" : (this.#message ?? "Image unavailable")),
+		];
+		const top = 2 + Math.floor((height - 4 - imageLines.length) / 2);
+		const cols = this.#image?.renderedColumns ?? 0;
+		const left = Math.max(0, Math.floor((width - cols) / 2));
+		if (imageLines.some(line => TERMINAL.isImageLine(line)))
+			this.#viewerImageArea = { row: top, col: left, rows: imageLines.length, cols };
+		for (const [index, line] of imageLines.entries()) {
+			const offset = TERMINAL.isImageLine(line)
+				? left > 0
+					? `\x1b[${left}C`
+					: ""
+				: padding(Math.max(0, Math.floor((width - visibleWidth(line)) / 2)));
+			rows[top + index] = offset + line;
+		}
+		return rows;
 	}
 
 	#footer(width: number): string[] {
@@ -167,6 +313,13 @@ export class ImageInspector implements Component {
 		const resized = this.#lastRows !== rows || this.#lastWidth !== width;
 		this.#lastRows = rows;
 		this.#lastWidth = width;
+		if (this.options.lightbox) {
+			if (resized && this.#viewerSource) {
+				this.#image?.dispose();
+				this.#image = this.#createImage(this.#viewerSource);
+			}
+			return this.#renderViewer(width, rows);
+		}
 		if (resized && this.#view && this.#image) void this.#inspect();
 		const footer = this.#footer(width);
 		const fit = (text: string) => truncateToWidth(text, Math.max(1, width));
@@ -201,6 +354,7 @@ export class ImageInspector implements Component {
 		this.#closed = true;
 		this.#generation++;
 		this.#image?.dispose();
+		this.#viewerSource = undefined;
 		this.options.closed?.();
 	}
 }

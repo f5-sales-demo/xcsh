@@ -349,6 +349,13 @@ export class InteractiveMode implements InteractiveModeContext {
 				cwd: this.sessionManager.getCwd(),
 			}),
 			readScreenshots: runId => this.sessionManager.browserScreenshotsForRun(runId),
+			screenshotOverlay: {
+				rows: () => this.ui.terminal.rows,
+				show: component => {
+					const overlay = this.ui.showOverlay(component, { fullscreen: true, mouseTracking: true });
+					return () => overlay.hide();
+				},
+			},
 			readArtifact: (id, session, limit) => this.sessionManager.readToolOutputArtifact(id, session, limit),
 			resourceScope: () => this.session.getInventoryResourceScope(),
 			supportsResource: target => this.session.supportsInventoryResource(target),

@@ -28,7 +28,7 @@ import {
 	type ReaderDestination,
 	resolveReaderDestination,
 } from "./artifact-destination";
-import { ScreenshotGallery } from "./screenshot-gallery";
+import { ScreenshotGallery, type ScreenshotOverlay } from "./screenshot-gallery";
 import { safeToolText } from "./tool-evidence";
 import {
 	findTranscriptRanges,
@@ -116,6 +116,7 @@ interface Scope {
 
 interface ReaderOptions extends TranscriptSelectionOptions {
 	scope(): Scope;
+	screenshotOverlay?: ScreenshotOverlay;
 	readScreenshots?: (runId: string) => readonly Extract<BrowserScreenshotRecord, { path: string }>[];
 	readArtifact(id: string, session: string, limit: number): Promise<string | undefined>;
 	resourceScope?(): string | undefined;
@@ -332,6 +333,7 @@ export class ArtifactReader implements Focusable {
 						records,
 						this.options.showImages,
 						this.options.requestRender,
+						this.options.screenshotOverlay,
 					),
 				},
 				"Screenshots",

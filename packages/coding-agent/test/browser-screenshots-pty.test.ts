@@ -17,11 +17,28 @@ const png = Buffer.from(
 	"base64",
 );
 
-test.skipIf(process.platform === "win32")(
-	"reopens screenshot links in both the answer and tool cards from a resumed journal",
-	async () => {
+test.skipIf(process.platform === "win32").each([
+	["the path fallback", false],
+	["Kitty graphics", true],
+] as const)(
+	"opens screenshot links and a full-viewport viewer with %s",
+	async (_protocol, graphics) => {
 		const root = await realpath(await mkdtemp(join(tmpdir(), "xcsh-screenshot-pty-")));
 		const terminal = new xterm.Terminal({ cols: 152, rows: 32, allowProposedApi: true });
+		const rasters: { rows: number; width: number }[] = [];
+		terminal.parser.registerOscHandler(777, data => {
+			const frame = /^xcsh-image-frame;\d+;\d+;(\d+);(\d+);\d+$/.exec(data);
+			if (frame && Number(frame[1]) > 1) rasters.push({ rows: Number(frame[1]), width: Number(frame[2]) });
+			return false;
+		});
+		const waitForRaster = async (start: number, minWidth = 0) => {
+			for (let attempt = 0; attempt < 300; attempt++) {
+				const frame = rasters.slice(start).find(frame => frame.width > minWidth);
+				if (frame) return frame;
+				await Bun.sleep(20);
+			}
+			throw new Error("No rendered raster larger than " + minWidth + " pixels");
+		};
 		const lines = () => {
 			const buffer = terminal.buffer.active;
 			return Array.from(
@@ -47,7 +64,8 @@ test.skipIf(process.platform === "win32")(
 				.map(line => JSON.parse(line));
 			const captures: BrowserScreenshotRecord[] = [];
 			const run = new BrowserScreenshotRun(root, new AbortController().signal, record => captures.push(record));
-			for (const id of ["first", "second", "missing"]) await run.capture(id, async () => png);
+			const pixels = graphics ? await new Bun.Image(png).resize(1365, 768).png().bytes() : png;
+			for (const id of ["first", "second", "missing"]) await run.capture(id, async () => pixels);
 			await run.close();
 			await rm(join(root, captures[2]!.path!));
 			const timestamp = new Date().toISOString();
@@ -99,7 +117,7 @@ test.skipIf(process.platform === "win32")(
 			await Bun.write(fixture.session, entries.map(entry => JSON.stringify(entry)).join("\n") + "\n");
 			child = Bun.spawn([process.execPath, resolve(import.meta.dir, "../src/cli.ts"), ...fixture.args], {
 				cwd: root,
-				env: fixture.env,
+				env: { ...fixture.env, ...(graphics ? { PI_FORCE_IMAGE_PROTOCOL: "kitty" } : {}) },
 				terminal: { cols: 152, rows: 32, data: (_pty, bytes) => terminal.write(bytes) },
 			});
 			const pty = child.terminal!;
@@ -109,12 +127,13 @@ test.skipIf(process.platform === "win32")(
 				send("\x1b[?0u");
 				return true;
 			});
+			const mouseAt = (row: number, col: number) => send(`\x1b[<0;${col};${row}M\x1b[<0;${col};${row}m`);
 			const click = (frame: string[], label: string, fromRight = false) => {
 				const row = frame.findIndex(line => line.includes(label));
 				expect(row).toBeGreaterThanOrEqual(0);
 				const column = fromRight ? frame[row]!.lastIndexOf(label) : frame[row]!.indexOf(label);
 				const col = visibleWidth(frame[row]!.slice(0, column)) + 1;
-				send("\x1b[<0;" + col + ";" + (row + 1) + "M\x1b[<0;" + col + ";" + (row + 1) + "m");
+				mouseAt(row + 1, col);
 			};
 			try {
 				await until("Add Model Provider", true, 30_000);
@@ -122,9 +141,34 @@ test.skipIf(process.platform === "win32")(
 				await until("Add Model Provider", false);
 				await until("Audit Logs overview · Last 7 days");
 				await until("Screenshot 2");
+				const beforeThumb = rasters.length;
 				click(await until("The second page shows Audit Logs"), "audit screenshot");
 				await until("› Screenshot 2");
 				await until("002.png");
+				const thumbnail = await until("Open full size");
+				const thumbnailRaster = graphics ? await waitForRaster(beforeThumb) : undefined;
+				const beforePopup = rasters.length;
+				if (graphics) {
+					const action = thumbnail.findIndex(line => line.includes("Open full size"));
+					const start = visibleWidth(thumbnail[action]!.split("Open full size")[0]!);
+					mouseAt(action + 2, start + 1);
+				} else click(thumbnail, "Open full size");
+				await until("Image viewer");
+				if (thumbnailRaster) {
+					const popup = await waitForRaster(beforePopup, thumbnailRaster.width);
+					expect(popup.rows).toBeGreaterThan(thumbnailRaster.rows);
+				}
+				await until("Screenshot 2 · 2 of 3");
+				await until("Audit Logs overview · Last 7 days", false);
+				expect(terminal.buffer.active.type).toBe("alternate");
+				expect(terminal.modes.mouseTrackingMode).toBe("any");
+				click(await until("Previous"), "Previous");
+				await until("Screenshot 1 · 1 of 3");
+				send("\t\r");
+				await until("Screenshot 2 · 2 of 3");
+				click(await until("Close"), "Close");
+				await until("› Screenshot 2");
+				await until("Image viewer", false);
 				send("\x1b[A");
 				await until("› Screenshot 1");
 				await until("001.png");
@@ -137,7 +181,17 @@ test.skipIf(process.platform === "win32")(
 				await until("Screenshot 1");
 				send("\x1b[108;4u\r");
 				await until("› Screenshot 1");
-				send("\x1b[B\x1b[B");
+				send("\r");
+				await until("Screenshot 1 · 1 of 3");
+				send("\x1b[C");
+				await until("Screenshot 2 · 2 of 3");
+				send("\x1b[27;1u");
+				await until("› Screenshot 2");
+				send("\r");
+				await until("Screenshot 2 · 2 of 3");
+				mouseAt(3, 84);
+				await until("› Screenshot 2");
+				send("\x1b[B");
 				await until("Screenshot unavailable.");
 				await until("003.png");
 				send("\x1b[27;1u");
