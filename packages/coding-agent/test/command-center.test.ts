@@ -115,3 +115,52 @@ test("shows a separate focus marker and reflects remapped controls in the footer
 		await initTheme(false, "unicode");
 	}
 });
+
+test("discloses System entries, keeps their labels readable, and returns focus to System", async () => {
+	await initTheme(false, "unicode");
+	const center = new CommandCenter({
+		focus: focused => {
+			center.focused = focused;
+		},
+		requestRender() {},
+	});
+	const items = [
+		"File Management",
+		"Certificate Management",
+		"Platform",
+		"Quotas",
+		"Alert Receivers",
+		"Tenant Overview",
+		"Service Credentials",
+	];
+	const frame = (width = 36, height = 20) => center.render(width, height).map(line => Bun.stripANSI(line).trimEnd());
+	center.open();
+	expect(frame().some(line => items.some(item => line.includes(item)))).toBeFalse();
+	for (let i = 0; i < 7; i++) center.handleInput("\x1b[B");
+	center.handleInput("\r");
+	const shown = frame();
+	const parentRow = shown.findIndex(line => line.includes(theme.nav.collapse) && line.endsWith("System"));
+	expect(parentRow).toBeGreaterThanOrEqual(0);
+	const children = shown.slice(parentRow + 1, parentRow + 1 + items.length);
+	expect(children.map(line => line.trim())).toEqual(items);
+	expect(children[0]!.indexOf(items[0]!)).toBeGreaterThan(shown[parentRow]!.indexOf("System"));
+
+	center.handleInput("\x1b[B");
+	center.handleInput("\r");
+	expect(frame().some(line => line.includes(theme.nav.cursor) && line.endsWith("File Management"))).toBeTrue();
+
+	center.width(24);
+	const continuation = frame(24).findIndex(line => line.trim() === "Management");
+	expect(continuation).toBeGreaterThanOrEqual(0);
+	const press = { button: 0, row: continuation, col: 9, release: false, wheel: null, motion: false, leftClick: true };
+	center.routeMouse(press, continuation, 9);
+	center.routeMouse({ ...press, release: true, leftClick: false }, continuation, 9);
+
+	const narrow = frame(24, 6);
+	expect(narrow.some(line => line.includes(theme.nav.cursor) && line.endsWith("Certificate"))).toBeTrue();
+	expect(narrow.some(line => line.trim() === "Management")).toBeTrue();
+	center.handleInput("\x1b[D");
+	expect(frame().some(line => line.includes(theme.nav.cursor) && line.endsWith("System"))).toBeTrue();
+	center.handleInput(" ");
+	expect(frame().some(line => items.some(item => line.includes(item)))).toBeFalse();
+});

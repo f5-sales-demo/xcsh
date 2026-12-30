@@ -15,16 +15,37 @@ const DEFAULT_WIDTH = 36;
 const MIN_WIDTH = 24;
 const MOTION_MS = 180;
 const TITLE = "Command Center";
-const SECTIONS = [
-	"Statistics",
-	"DNS",
-	"Sites",
-	"Load Balancers",
-	"Shared Objects",
-	"Security",
-	"Network",
-	"System",
-] as const;
+interface CommandCenterItem {
+	readonly label: string;
+	readonly children?: readonly CommandCenterItem[];
+}
+
+interface MenuRow {
+	item: CommandCenterItem;
+	parent?: CommandCenterItem;
+}
+
+const SECTIONS: readonly CommandCenterItem[] = [
+	{ label: "Statistics" },
+	{ label: "DNS" },
+	{ label: "Sites" },
+	{ label: "Load Balancers" },
+	{ label: "Shared Objects" },
+	{ label: "Security" },
+	{ label: "Network" },
+	{
+		label: "System",
+		children: [
+			{ label: "File Management" },
+			{ label: "Certificate Management" },
+			{ label: "Platform" },
+			{ label: "Quotas" },
+			{ label: "Alert Receivers" },
+			{ label: "Tenant Overview" },
+			{ label: "Service Credentials" },
+		],
+	},
+];
 
 export class CommandCenter {
 	focused = false;
@@ -38,12 +59,12 @@ export class CommandCenter {
 	#animationTimer?: ReturnType<typeof setTimeout>;
 	#drag?: { col: number; width: number };
 	#closeCol = -1;
-	#pressed?: number | "close";
-	#expanded = new Set<number>();
-	#selected = 0;
-	#firstSection = 0;
-	#sectionStartRow = 2;
-	#visibleSections = 0;
+	#pressed?: CommandCenterItem | "close";
+	#expanded = new Set<CommandCenterItem>();
+	#selected = SECTIONS[0]!;
+	#firstLine = 0;
+	#bodyStartRow = 2;
+	#visibleItems: CommandCenterItem[] = [];
 
 	constructor(private readonly options: { focus: (focused: boolean) => void; requestRender: () => void }) {}
 
@@ -106,7 +127,32 @@ export class CommandCenter {
 		return theme.boxRound.vertical;
 	}
 
-	#footer(width: number, height: number): string[] {
+	#menuRows(): MenuRow[] {
+		const rows: MenuRow[] = [];
+		for (const item of SECTIONS) {
+			rows.push({ item });
+			if (this.#expanded.has(item) && item.children) {
+				rows.push(...item.children.map(child => ({ item: child, parent: item })));
+			}
+		}
+		return rows;
+	}
+
+	#renderRow({ item, parent }: MenuRow, width: number): string[] {
+		const focused = this.focused && item === this.#selected;
+		const cursor = focused ? theme.nav.cursor : padding(visibleWidth(theme.nav.cursor));
+		const arrow = this.#expanded.has(item) ? theme.nav.collapse : theme.nav.expand;
+		const prefix = parent ? ` ${cursor}     ` : ` ${cursor} ${arrow} `;
+		const indentation = visibleWidth(prefix);
+		const labels = width >= MIN_WIDTH ? wrapTextWithAnsi(item.label, Math.max(1, width - indentation)) : [item.label];
+		return labels.map((label, index) => {
+			const line = truncateToWidth((index === 0 ? prefix : padding(indentation)) + label, width);
+			if (!focused) return theme.fg("text", line);
+			return theme.bg("selectedBg", theme.fg("selectedText", line + padding(width - visibleWidth(line))));
+		});
+	}
+
+	#footer(width: number, height: number, hasParent: boolean): string[] {
 		if (!this.focused || width < MIN_WIDTH || height < 3) return [];
 		const up = selectorKeys("up");
 		const down = selectorKeys("down");
@@ -114,9 +160,11 @@ export class CommandCenter {
 		const cancel = selectorKeys("cancel");
 		const rightCloses = getKeybindings().getKeys("tui.select.cancel").includes("right");
 		const movement = [up, down].filter(Boolean).join("/");
+		const leftMoves = movement.split("/").includes("Left");
 		const controls = [
 			movement && movement !== "Up/Down" && `${movement} Move`,
-			toggle && toggle !== "Enter" && `${toggle} Toggle`,
+			!hasParent && toggle && toggle !== "Enter" && `${toggle} Toggle`,
+			hasParent && !leftMoves && "Left Parent",
 			!rightCloses && "Right Chat",
 			cancel && `${cancel} Close`,
 		].filter(Boolean);
@@ -133,29 +181,24 @@ export class CommandCenter {
 		const close = theme.getSymbolPreset() === "ascii" ? "x" : "×";
 		const header =
 			this.#closeCol < 0 ? title : title + padding(this.#closeCol - visibleWidth(title)) + theme.fg("text", close);
-		const footer = this.#footer(width, height);
-		const bodyHeight = height - 1 - footer.length;
-		this.#sectionStartRow = bodyHeight > SECTIONS.length ? 2 : 1;
-		this.#visibleSections = Math.max(0, Math.min(SECTIONS.length, height - this.#sectionStartRow - footer.length));
-		if (this.#visibleSections > 0) {
-			this.#firstSection = Math.min(
-				this.#selected,
-				Math.max(this.#firstSection, this.#selected - this.#visibleSections + 1),
-				SECTIONS.length - this.#visibleSections,
+		const rows = this.#menuRows();
+		const selectedRow = rows.find(row => row.item === this.#selected);
+		const footer = this.#footer(width, height, selectedRow?.parent !== undefined);
+		const lines = rows.flatMap(row => this.#renderRow(row, width).map(text => ({ item: row.item, text })));
+		this.#bodyStartRow = height - 1 - footer.length > lines.length ? 2 : 1;
+		const available = Math.max(0, Math.min(lines.length, height - this.#bodyStartRow - footer.length));
+		if (available > 0) {
+			const selectedStart = lines.findIndex(line => line.item === this.#selected);
+			const selectedEnd = lines.findLastIndex(line => line.item === this.#selected);
+			this.#firstLine = Math.min(
+				selectedStart,
+				Math.max(this.#firstLine, selectedEnd - available + 1),
+				lines.length - available,
 			);
 		}
-		const sections = SECTIONS.slice(this.#firstSection, this.#firstSection + this.#visibleSections).map(
-			(label, row) => {
-				const index = row + this.#firstSection;
-				const arrow = this.#expanded.has(index) ? theme.nav.collapse : theme.nav.expand;
-				const focused = this.focused && index === this.#selected;
-				const cursor = focused ? theme.nav.cursor : padding(visibleWidth(theme.nav.cursor));
-				const line = truncateToWidth(` ${cursor} ${arrow} ${label}`, width);
-				if (!focused) return theme.fg("text", line);
-				return theme.bg("selectedBg", theme.fg("selectedText", line + padding(width - visibleWidth(line))));
-			},
-		);
-		const body = [header, ...(this.#sectionStartRow === 2 ? [""] : []), ...sections];
+		const shown = lines.slice(this.#firstLine, this.#firstLine + available);
+		this.#visibleItems = shown.map(line => line.item);
+		const body = [header, ...(this.#bodyStartRow === 2 ? [""] : []), ...shown.map(line => line.text)];
 		if (footer.length && Number.isFinite(height)) {
 			body.push(...Array<string>(height - body.length - footer.length).fill(""));
 		}
@@ -163,15 +206,21 @@ export class CommandCenter {
 	}
 
 	handleInput(data: string): void {
-		if (matchesSelectorKey(data, "up")) this.#selected = Math.max(0, this.#selected - 1);
-		else if (matchesSelectorKey(data, "down")) this.#selected = Math.min(SECTIONS.length - 1, this.#selected + 1);
-		else if (!isKeyRepeat(data) && (matchesSelectorKey(data, "confirm") || parseKey(data) === "space")) {
-			this.#toggleSection(this.#selected);
+		const rows = this.#menuRows();
+		const selected = rows.findIndex(row => row.item === this.#selected);
+		const parent = rows[selected]?.parent;
+		const key = parseKey(data);
+		if (matchesSelectorKey(data, "up")) this.#selected = rows[Math.max(0, selected - 1)]!.item;
+		else if (matchesSelectorKey(data, "down")) this.#selected = rows[Math.min(rows.length - 1, selected + 1)]!.item;
+		else if (key === "left" && parent) this.#selected = parent;
+		else if (!isKeyRepeat(data) && (matchesSelectorKey(data, "confirm") || key === "space")) {
+			this.#activate(this.#selected);
 		}
 	}
 
-	#toggleSection(index: number): void {
-		if (!this.#expanded.delete(index)) this.#expanded.add(index);
+	#activate(item: CommandCenterItem): void {
+		this.#selected = item;
+		if (SECTIONS.includes(item) && !this.#expanded.delete(item)) this.#expanded.add(item);
 	}
 
 	invalidate(): void {}
@@ -196,25 +245,18 @@ export class CommandCenter {
 			return;
 		}
 		const close = this.#closeCol >= 0 && row === 0 && col === this.#closeCol;
-		const sectionRow = row - this.#sectionStartRow;
-		const section =
-			col >= 0 &&
-			col < (this.#paintedWidth || this.#columns) &&
-			sectionRow >= 0 &&
-			sectionRow < this.#visibleSections
-				? this.#firstSection + sectionRow
+		const item =
+			col >= 0 && col < (this.#paintedWidth || this.#columns)
+				? this.#visibleItems[row - this.#bodyStartRow]
 				: undefined;
-		const hit = close ? "close" : section;
+		const hit = close ? "close" : item;
 		if (this.#pressed !== undefined) {
 			if (event.release) {
 				const pressed = this.#pressed;
 				this.#pressed = undefined;
 				if (pressed === hit && event.button === 0) {
 					if (pressed === "close") this.close();
-					else {
-						this.#selected = pressed;
-						this.#toggleSection(pressed);
-					}
+					else this.#activate(pressed);
 				}
 			}
 			return;
