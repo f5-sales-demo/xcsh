@@ -363,6 +363,52 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 			table("Ordered egress rules", ["Rule", "Action", "Traffic"], egress ?? [], networkRule);
 			break;
 		}
+		case "kms_key": {
+			const age = spec.max_cache_age;
+			fields = [
+				[
+					"Sensitivity",
+					["SENSITIVITY_MEDIUM", "SENSITIVITY_HIGH", "SENSITIVITY_LOW"].find(value => value === spec.sensitivity),
+				],
+				[
+					"Maximum cache age",
+					typeof age === "string" && /^\d{1,20}(?:\.\d{1,9})?(?:ns|us|ms|s|m|h|d)?$/.test(age) ? age : undefined,
+				],
+				["Policies", items(spec.policies)?.length],
+			];
+			references("Configured KMS policies", spec.policies);
+			break;
+		}
+		case "kms_policy":
+			fields = [["Policy rules", items(spec.rules)?.length]];
+			references("Ordered KMS policy rules", spec.rules);
+			break;
+		case "kms_policy_rule": {
+			const selected = items(apiFields(spec.operation)?.operation);
+			const operations = [
+				"OperEncrypt",
+				"OperDecrypt",
+				"OperHmac",
+				"OperHmacVerify",
+				"OperSign",
+				"OperVerify",
+				"OperGet",
+			].filter(operation => selected?.includes(operation));
+			const matcher = apiFields(spec.client_name_matcher);
+			fields = [
+				["Action", ["DENY", "ALLOW", "NEXT_POLICY"].find(value => value === spec.action)],
+				["Operations", operations.join(", ")],
+				[
+					"Named client condition",
+					typeof spec.client_name === "string" && spec.client_name.trim() ? "Configured" : undefined,
+				],
+				["Exact client matches", items(matcher?.exact_values)?.length],
+				["Client regular expressions", items(matcher?.regex_values)?.length],
+				["Selector expressions", items(apiFields(spec.client_selector)?.expressions)?.length],
+				["Label match keys", items(apiFields(spec.label_matcher)?.keys)?.length],
+			];
+			break;
+		}
 		case "network_policy_rule": {
 			const ports = items(spec.ports);
 			const prefixSets = items(apiFields(spec.ip_prefix_set)?.ref);

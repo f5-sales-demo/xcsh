@@ -75,6 +75,38 @@ export function remainingSharedReportFixtures(
 			},
 			markers: ["Last JWKS fetch status", "STATUS_SUCCEEDED"],
 		},
+		kms_key: {
+			spec: {
+				max_cache_age: "420s",
+				sensitivity: "SENSITIVITY_HIGH",
+				policies: [
+					{ ...reference, name: "fixture-kms-policy" },
+					{ ...reference, name: "foreign-kms-reference", tenant: "foreign-tenant" },
+				],
+				key_material: secret,
+			},
+			markers: ["Maximum cache age", "420s", "SENSITIVITY_HIGH"],
+		},
+		kms_policy: {
+			spec: {
+				rules: [
+					{ ...reference, name: "fixture-kms-rule" },
+					{ ...reference, name: "foreign-kms-reference", tenant: "foreign-tenant" },
+				],
+			},
+			markers: ["Policy rules", "fixture-kms-rule"],
+		},
+		kms_policy_rule: {
+			spec: {
+				action: "NEXT_POLICY",
+				operation: { operation: ["OperSign", "OperGet", secret] },
+				client_name: secret,
+				client_name_matcher: { exact_values: [secret], regex_values: [secret] },
+				client_selector: { expressions: [secret] },
+				label_matcher: { keys: [secret] },
+			},
+			markers: ["Action", "NEXT_POLICY", "OperSign"],
+		},
 		bgp_asn_set: {
 			spec: { as_numbers: [64512, 64520] },
 			markers: ["ASN entries", "64512"],

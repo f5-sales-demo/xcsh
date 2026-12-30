@@ -527,7 +527,11 @@ export async function inventoryRouteInteractions(
 				continue;
 			}
 			const { card } = emitted;
-			if (!supported && card.state === "coverage" && requests.every(request => request.path !== expectedPath)) {
+			if (
+				!supported &&
+				card.state === "coverage" &&
+				requests.every(request => request.path !== expectedPath && !request.path.startsWith(`${expectedPath}/`))
+			) {
 				receipt.list = "coverage";
 				receipt.outcome = "coverage";
 			} else if (
@@ -621,7 +625,11 @@ export async function inventoryRouteInteractions(
 				.slice(modelStart)
 				.filter(request => request.method === "POST").length;
 			receipt.fixtureFailures = fixture.failures.slice(failureStart);
-			if (supported && documentedInventoryReportContract(item.route)) {
+			const reader = item.route.reader;
+			const requiresScopedReport =
+				documentedInventoryReportContract(item.route) ||
+				(reader.kind === "collection" && reader.evidence === "console-swagger");
+			if (supported && requiresScopedReport) {
 				const matched = receipt.matchedReportMarkers.length === receipt.expectedReportMarkers.length;
 				const named = fixture.requests
 					.slice(start)
@@ -632,9 +640,7 @@ export async function inventoryRouteInteractions(
 							request.route === (mode === "managed_support" ? "alpha" : "operating"),
 					);
 				if (!named || !matched || receipt.outcome !== "document-with-summary" || !receipt.summaryRequests)
-					receipt.fixtureFailures.push(
-						"Documented named report did not pass the scoped read, field, and Summary checks.",
-					);
+					receipt.fixtureFailures.push("Named report did not pass the scoped read, field, and Summary checks.");
 			}
 			if (receipts.length % 20 === 0 || receipts.length === planned.length * 2) {
 				await save();

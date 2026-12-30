@@ -840,11 +840,27 @@ const firstFacts: Readonly<Record<string, string>> = {
 	ticket_tracking_system: "Ticket system · Jira",
 	forward_proxy_policy: "Policy action · Ordered rules",
 	authorization_server: "Last JWKS fetch status · STATUS_SUCCEEDED",
+	kms_key: "Sensitivity · SENSITIVITY_HIGH",
+	kms_policy: "Policy rules · 2",
+	kms_policy_rule: "Action · NEXT_POLICY",
 	bgp_asn_set: "ASN entries · 2",
 	ip_prefix_set: "IPv4 prefix entries · 1",
 	rate_limiter: "Configured limits · 1",
 	user_identification: "Identification rules · 2",
 	waf_exclusion_policy: "Exclusion rules · 1",
+};
+
+const kmsReportRows: Readonly<Record<string, readonly string[]>> = {
+	kms_key: ["| Policies | 2 |", "shared/fixture-kms-policy", "Unavailable"],
+	kms_policy: ["| Policy rules | 2 |", "Unavailable"],
+	kms_policy_rule: [
+		"| Operations | OperSign, OperGet |",
+		"| Named client condition | Configured |",
+		"| Exact client matches | 1 |",
+		"| Client regular expressions | 1 |",
+		"| Selector expressions | 1 |",
+		"| Label match keys | 1 |",
+	],
 };
 
 test.each(Object.entries(reportFixtures))(
@@ -889,13 +905,14 @@ test.each(Object.entries(reportFixtures))(
 				},
 			},
 		);
-		for (const marker of fixture.markers) expect(document?.markdown.replaceAll("\\", "")).toContain(marker);
+		const markdown = document?.markdown.replaceAll("\\", "");
+		for (const marker of [...fixture.markers, ...(kmsReportRows[kind] ?? [])]) expect(markdown).toContain(marker);
 		expect(document?.markdown).toContain(`(<${expectedUrl}>)`);
 		expect(document?.consoleLinks).toEqual(new Set([expectedUrl]));
 		const summary = await document?.analyze?.(signal);
 		expect(summary?.replaceAll("\\", "")).toContain(firstFacts[kind]!);
 		expect(summaryInput).toBeDefined();
-		for (const excluded of [secret, transportValue]) {
+		for (const excluded of [secret, transportValue, "foreign-kms-reference"]) {
 			expect(document?.markdown).not.toContain(excluded);
 			expect(summary).not.toContain(excluded);
 		}
@@ -905,10 +922,48 @@ test.each(Object.entries(reportFixtures))(
 			"fixture-target",
 			"fixture-api",
 			"fixture-rule",
+			"fixture-kms-policy",
+			"fixture-kms-rule",
+			"foreign-kms-reference",
 			"tickets.example.test",
 			"auth.example.test",
 			item.name,
 		])
 			expect(summaryInput).not.toContain(excluded);
+	},
+);
+
+test.each(["KMS Keys", "KMS Policies", "KMS Policy Rules"])(
+	"preserves named %s scope, denied, missing and cancelled behavior",
+	async label => {
+		const route = routeFor(label);
+		const managedBase = `${origin}/managed_tenant/${tenant}`;
+		let called = false;
+		const blocked = new XCSHApiClient({
+			apiUrl: managedBase,
+			apiToken: secret,
+			delegatedTenant: { routeName: tenant, tenantId: "fixture-id" },
+			fetch: async () => {
+				called = true;
+				throw new Error("Coverage admitted a request");
+			},
+		});
+		const read = (client: XCSHApiClient, cancellation = signal) =>
+			readInventoryResourceDocument(client, route, item.name, subject, new Map(), () => {}, cancellation);
+		expect(inventoryObjectPath(route.id, namespace, "managed_support", item.name)).toBeUndefined();
+		await expect(read(blocked)).rejects.toThrow("no verified named reader");
+		await expect(read(blocked, AbortSignal.abort())).rejects.toThrow();
+		expect(called).toBe(false);
+		await expect(read(responseFor({}, 403))).rejects.toThrow("denied");
+		const missing = await read(responseFor({}, 404));
+		expect(missing?.markdown).toContain("could not find this resource");
+		expect(missing?.analyze).toBeUndefined();
+		for (const payload of [
+			{ ...item, spec: [] },
+			{ ...item, spec: {}, tenant: "foreign-tenant" },
+			{ ...item, spec: {}, metadata: { ...item.metadata, namespace: "other" } },
+			{ ...item, spec: {}, metadata: { ...item.metadata, kind: "policer" } },
+		])
+			await expect(read(responseFor(payload))).rejects.toThrow("mismatched named inventory object");
 	},
 );

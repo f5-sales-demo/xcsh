@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c58ae7322aaaa9ba0e0fbe8915e9a5b02ff79538",
+  "revision": "7c8bbdfa90659d3e6147ee723c3e82754c6f899f",
   "fingerprint": "6d512bf6565618b29fcf4e519bfe46e6f7914c2d015c2d1d0e6439e4db6fa944",
   "counts": {
     "total": 288,
@@ -13162,6 +13162,7 @@
         "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/draft.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
+        "packages/coding-agent/test/shared-configuration-inventory.test.ts",
         "packages/coding-agent/test/skills.test.ts",
         "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands/exit.test.ts",
