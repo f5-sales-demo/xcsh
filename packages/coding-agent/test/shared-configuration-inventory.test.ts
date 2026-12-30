@@ -762,3 +762,56 @@ test.each([
 	expect(document?.consoleLinks?.size).toBe(1);
 	expect(await document?.analyze?.(signal)).toContain("named object");
 });
+
+test.each([
+	[
+		"Container Registries",
+		{
+			registry: `https://credential:${secret}@registry.example.test/team?key=${secret}`,
+			user_name: "operator",
+			email: "operator@example.test",
+		},
+		["| Registry host | registry.example.test |", "| Username | Configured |", "| Contact | Configured |"],
+	],
+	[
+		"Global Log Receiver",
+		{
+			http_receiver: {
+				url: `https://sink.example.test/api?key=${secret}`,
+				headers: [{ name: "authorization", value: secret }],
+			},
+			ns_current: {},
+			request_logs: {},
+			dns_logs: {},
+		},
+		[
+			"| Receiver type | HTTP |",
+			"| Namespace selection | Current namespace |",
+			"| Configured streams | DNS, Requests |",
+		],
+	],
+] as const)("reports verified %s fields without transport credentials", async (label, spec, markers) => {
+	const document = await readInventoryResourceDocument(
+		responseFor({ ...item, spec }),
+		routeFor(label),
+		item.name,
+		subject,
+		new Map(),
+		() => {},
+		signal,
+		{
+			console: context,
+			analyze: async analysis => {
+				const input = JSON.stringify(analysis.prepare());
+				for (const value of ["registry.example.test", "sink.example.test", "operator", secret])
+					expect(input).not.toContain(value);
+				return analysis.render('{"order":["setting1"]}');
+			},
+		},
+	);
+	for (const marker of markers) expect(document?.markdown).toContain(marker);
+	for (const value of ["sink.example.test", "operator", "credential:", "/team", secret])
+		expect(document?.markdown).not.toContain(value);
+	expect(await document?.analyze?.(signal)).toContain("named object");
+	expect(document?.consoleLinks?.size).toBe(1);
+});

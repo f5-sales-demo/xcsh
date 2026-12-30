@@ -33,6 +33,12 @@ function directoryOrigin(value: unknown) {
 	if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
 }
 
+function registryHost(value: unknown) {
+	if (typeof value !== "string" || !value.trim()) return;
+	const origin = directoryOrigin(value.includes("://") ? value : `https://${value}`);
+	return origin ? new URL(origin).host : undefined;
+}
+
 function choice(value: Fields | undefined, labels: Readonly<Record<string, string>>) {
 	const selected = Object.entries(labels).filter(([key]) => apiFields(value?.[key]));
 	return selected.length === 1 ? selected[0]![1] : undefined;
@@ -134,6 +140,59 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 			];
 			references("Configured Virtual Sites", spec.virtual_sites);
 			break;
+		case "container_registry":
+			fields = [
+				["Registry host", registryHost(spec.registry)],
+				["Username", typeof spec.user_name === "string" && spec.user_name.trim() ? "Configured" : undefined],
+				["Contact", typeof spec.email === "string" && spec.email.trim() ? "Configured" : undefined],
+				[
+					"Password",
+					choice(apiFields(spec.password), {
+						blindfold_secret_info: "Configured",
+						clear_secret_info: "Configured",
+						none: "None",
+					}),
+				],
+			];
+			break;
+		case "global_log_receiver": {
+			const streams = {
+				audit_logs: "Audit",
+				dns_logs: "DNS",
+				request_logs: "Requests",
+				security_events: "Security events",
+			};
+			const selected = Object.entries(streams).flatMap(([key, label]) => (apiFields(spec[key]) ? [label] : []));
+			fields = [
+				[
+					"Receiver type",
+					choice(spec, {
+						aws_cloud_watch_receiver: "AWS CloudWatch",
+						azure_event_hubs_receiver: "Azure Event Hubs",
+						azure_receiver: "Azure",
+						datadog_receiver: "Datadog",
+						gcp_bucket_receiver: "Google Cloud Storage",
+						http_receiver: "HTTP",
+						kafka_receiver: "Kafka",
+						new_relic_receiver: "New Relic",
+						qradar_receiver: "QRadar",
+						s3_receiver: "Amazon S3",
+						splunk_receiver: "Splunk",
+						sumo_logic_receiver: "Sumo Logic",
+					}),
+				],
+				[
+					"Namespace selection",
+					choice(spec, {
+						ns_all: "All namespaces",
+						ns_current: "Current namespace",
+						ns_list: "Selected namespaces",
+					}),
+				],
+				["Configured streams", selected.length ? selected.join(", ") : undefined],
+			];
+			break;
+		}
 		case "route": {
 			const routes = items(spec.routes);
 			fields = [["Routes", routes?.length]];
@@ -338,7 +397,9 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 			.slice(0, 3)
 			.map(([label, value], index) => [
 				`setting${index + 1}`,
-				label === "Directory origin" ? "ACME directory origin is configured." : `${label} · ${value}`,
+				label === "Directory origin" || label === "Registry host"
+					? `${label} is configured.`
+					: `${label} · ${value}`,
 			]),
 	);
 	const coverage =
