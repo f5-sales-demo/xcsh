@@ -508,6 +508,9 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 	return { reason: "accepted", operations: [...operations.values()].sort((a, b) => a.clause.start - b.clause.start) };
 }
 
+export const clientSideDefenseDefinitionUri =
+	"xcsh://docs/f5/docs-cloud-f5-com/client-side-defense/concepts/about-csd/index.md#about-client-side-defense";
+
 export const terraformLoadBalancerExampleUri =
 	"xcsh://docs/terraform/documentation/resources/http_loadbalancer/index.md?view=full";
 
@@ -529,11 +532,11 @@ export function prepareGroundedDocumentationCall(clause: CapabilityClause) {
 		return { name: "xcsh_docs", arguments: { source: "terraform", query: terraformLoadBalancerExampleUri } };
 	if (
 		Buffer.byteLength(text) <= 512 &&
-		/^(?:please\s+)?(?:also\s+)?(?:what (?:is|does)|what['’]s|define|explain|describe|tell me about)\s+(?:F5\s+)?client[- ]side defense\b/i.test(
+		/^(?:please\s+)?(?:also\s+)?(?:what (?:is|does)|what['’]s|define|explain|describe|tell me about)\s+(?:F5\s+)?client[- ]side defense(?:\s+do)?[.!?]?$/i.test(
 			text,
 		)
 	)
-		return { name: "xcsh_docs", arguments: { source: "f5", query: text } };
+		return { name: "xcsh_docs", arguments: { source: "f5", query: clientSideDefenseDefinitionUri } };
 	return prepareSchemaDocumentationCall([clause]);
 }
 

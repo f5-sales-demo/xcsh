@@ -258,3 +258,14 @@ export function formatDocs(result: DocsResult): string {
 	}
 	return lines.join("\n");
 }
+
+export function formatClientSideDefenseDefinition(result: DocsResult, readUri: string): string {
+	const passage = result.passages.find(item => "readUri" in item && item.readUri === readUri);
+	if (result.status !== "pinned" || !passage || !("text" in passage) || !("citation" in passage))
+		return formatDocs(result);
+	const lead = passage.text
+		.split(/\n\n/)
+		.find(paragraph => /^F5®? Distributed Cloud Client-Side Defense\b/i.test(paragraph));
+	if (!lead) return formatDocs(result);
+	return lead + "\n\n[" + passage.title + "](" + passage.citation + ")";
+}

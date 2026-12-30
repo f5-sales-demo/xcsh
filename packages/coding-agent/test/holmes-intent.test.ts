@@ -2518,7 +2518,7 @@ test("a context change between prepared calls revokes the remaining tenant call"
 		}
 	});
 	try {
-		await session.prompt(contextRegression.conversation.steps[1]!.prompt);
+		await session.prompt(contextRegression.conversation.steps.find(step => step.scope)!.prompt);
 		expect(calls).toEqual(["xcsh_docs"]);
 		expect(fetch).not.toHaveBeenCalled();
 		expect(JSON.stringify(session.messages.at(-1))).toContain("active F5 XC context or namespace changed");

@@ -316,6 +316,7 @@ import {
 	type CapabilityReference,
 	type CapabilityRequest,
 	type CapabilitySelection,
+	clientSideDefenseDefinitionUri,
 	isChromeConsoleOperation,
 	isRestrictedCapabilityRequest,
 	prepareCapabilityNativeCall,
@@ -412,7 +413,7 @@ import {
 } from "../routing/xc-context-classification";
 import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
-import { requestedDocsLocale } from "../services/docs";
+import { type DocsResult, formatClientSideDefenseDefinition, requestedDocsLocale } from "../services/docs";
 import { isTenantOverviewFieldId, type TenantOverviewFieldId } from "../services/tenant-overview-fields";
 import { ADMIN_LOGIN_OPTIONS_ROUTE } from "../services/tenant-overview-paths";
 import { quotaRequestHasWrite, type TenantQuotaIntent } from "../services/tenant-quota-intent";
@@ -8339,27 +8340,37 @@ export class AgentSession {
 								}
 							: undefined;
 			const explain = consoleCall?.explanation;
-			const staticTerraformExample =
-				calls.length === 1 &&
-				calls[0]?.name === "xcsh_docs" &&
-				"query" in calls[0].arguments &&
-				calls[0].arguments.query === terraformLoadBalancerExampleUri;
-			const consoleReceipt: AgentPromptOptions["preparedToolAnswer"] = staticTerraformExample
-				? result => result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
-				: consoleCall
-					? result => {
-							if (result.toolCallId !== calls[0]?.id) return;
-							if (explain) {
-								return {
-									systemPrompt: "You explain F5 Distributed Cloud concepts.",
-									instructions: "Answer the user directly and concisely.",
-									localTranscriptFor: result.toolName,
-									projectContext: () => [{ role: "user", content: explain, timestamp: message.timestamp }],
-								};
-							}
-							return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
-						}
+			const docsQuery =
+				calls.length === 1 && calls[0]?.name === "xcsh_docs" && "query" in calls[0].arguments
+					? calls[0].arguments.query
 					: undefined;
+			const consoleReceipt: AgentPromptOptions["preparedToolAnswer"] =
+				docsQuery === clientSideDefenseDefinitionUri
+					? result =>
+							result.isError || !result.details
+								? result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
+								: formatClientSideDefenseDefinition(
+										result.details as DocsResult,
+										clientSideDefenseDefinitionUri,
+									)
+					: docsQuery === terraformLoadBalancerExampleUri
+						? result => result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
+						: consoleCall
+							? result => {
+									if (result.toolCallId !== calls[0]?.id) return;
+									if (explain) {
+										return {
+											systemPrompt: "You explain F5 Distributed Cloud concepts.",
+											instructions: "Answer the user directly and concisely.",
+											localTranscriptFor: result.toolName,
+											projectContext: () => [
+												{ role: "user", content: explain, timestamp: message.timestamp },
+											],
+										};
+									}
+									return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+								}
+							: undefined;
 			const routedReceipt: AgentPromptOptions["preparedToolAnswer"] =
 				routedCalls?.length && capabilityRoute
 					? result => (!capabilityRoute.isCurrent() ? contextChangedMessage : consoleReceipt?.(result))
@@ -8852,7 +8863,11 @@ export class AgentSession {
 		const calls = turn.flatMap(message => (message.role === "assistant" ? message.content : []));
 		const call = calls.find(part => part.type === "toolCall" && part.id === prior.toolCallId);
 		if (call?.type !== "toolCall" || typeof call.arguments.query !== "string") return;
-		const query = `${call.arguments.query.replace(/\s+locale:[a-z-]+$/i, "")} locale:${locale}`;
+		const sourceQuery =
+			call.arguments.query === clientSideDefenseDefinitionUri
+				? "What is F5 Distributed Cloud Client-Side Defense?"
+				: call.arguments.query;
+		const query = `${sourceQuery.replace(/\s+locale:[a-z-]+$/i, "")} locale:${locale}`;
 		if (Buffer.byteLength(query) > 512) return;
 		return { name: "xcsh_docs", arguments: { ...call.arguments, query } };
 	}
