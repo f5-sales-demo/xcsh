@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
+import { maxSurveyPages, type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { surveyResponseLimit } from "../src/services/chrome-console/survey-response";
 
@@ -45,7 +45,11 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				if (path === "/api/web/namespaces/system/heartbeat") return Response.json({});
 				if (path === "/api/web/malformed")
 					return new Response("{", { headers: { "content-type": "application/json" } });
-				if (path === "/api/web/large") return Response.json({ payload: "x".repeat(surveyResponseLimit) });
+				if (path === "/api/web/large")
+					return Response.json({
+						payload: "x".repeat(surveyResponseLimit),
+						destination: "/web/workspaces/large-json",
+					});
 				if (path === late)
 					return new Response(
 						'<main><vsui-breadcrumbs><span class="breadcrumb-item-title">Late JSON</span></vsui-breadcrumbs></main><script>' +
@@ -208,9 +212,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				const responseGaps = await visit(late);
 				expect(responseGaps.result.outcome).toBe("page-rendered");
 				expect(responseGaps.coverage.responses).toBe("gap");
-				expect(responseGaps.responses.map(reply => reply.outcome)).toEqual(
-					expect.arrayContaining(["truncated", "parse-failed"]),
-				);
+				expect(responseGaps.responses.some(reply => reply.outcome === "parse-failed")).toBeTrue();
+				expect(responseGaps.responses.some(reply => reply.outcome === "truncated")).toBeFalse();
+				expect(responseGaps.discovered).toContainEqual({
+					template: "/web/workspaces/large-json",
+					path: "/web/workspaces/large-json",
+				});
 				expect(result.controls).toContainEqual(
 					expect.objectContaining({ role: "tab", label: "Items Items", selected: true }),
 				);
@@ -271,7 +278,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		try {
 			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
 			try {
-				const visit = (progress?: SurveyProgress) =>
+				const visit = (progress?: SurveyProgress, maxPages?: number) =>
 					visitSurveyPage({
 						page: browser.page,
 						proxy,
@@ -282,6 +289,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						mode: "direct",
 						signal: controller.signal,
 						progress,
+						maxPages,
 						timeout: { navigation: 5_000, action: 4_000 },
 					});
 				const first = await visit();
@@ -292,6 +300,11 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				expect(resumed.structure.at(-1)?.pageRange).toEqual({ first: 14, last: 14, total: 14 });
 				expect(resumed.coverage).toEqual({ interactions: "complete", responses: "complete" });
 				expect(resumed.progress.pending).toEqual([]);
+
+				await browser.page.goto("about:blank");
+				const complete = await visit(undefined, maxSurveyPages);
+				expect(complete.structure.at(-1)?.pageRange).toEqual({ first: 14, last: 14, total: 14 });
+				expect(complete.coverage).toEqual({ interactions: "complete", responses: "complete" });
 			} finally {
 				await browser.close();
 			}
@@ -300,7 +313,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			proxy.close();
 		}
 	},
-	45_000,
+	70_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
@@ -378,6 +391,93 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"keeps repeated segmented tabs in their own dashboard widgets",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/widgets";
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			readOnly: true,
+			fetch: (async url => {
+				const target = new URL(String(url)).pathname;
+				if (target === "/api/web/widget-proof") return new Response(null, { status: 204 });
+				if (target !== path) return new Response(null, { status: 404 });
+				const widgets = ["Requests", "Errors"].map(
+					title => `<udd-widget><div class="widget-header-layout"><h3>${title}</h3></div>
+						<div role="tablist"><button role="tab" aria-selected="true">Chart</button>
+						<button role="tab" aria-selected="false">Table</button></div></udd-widget>`,
+				);
+				return new Response(
+					`<main aria-busy="true"><h1>Widgets</h1>${widgets.join("")}</main><script>
+						async function load() {
+							for (let offset = 0; offset < 2050; offset += 50) {
+								await Promise.all(Array.from({length: 50}, (_, i) => fetch("/api/web/widget-proof?i=" + (offset + i))));
+							}
+							document.querySelector("main").removeAttribute("aria-busy");
+						}
+						load();
+						for (const group of document.querySelectorAll('[role="tablist"]')) {
+							for (const tab of group.querySelectorAll('[role="tab"]')) {
+								tab.onclick = () => {
+									for (const peer of group.querySelectorAll('[role="tab"]')) {
+										peer.setAttribute("aria-selected", String(peer === tab));
+									}
+								};
+							}
+						}
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const result = await visitSurveyPage({
+					page: browser.page,
+					proxy,
+					prefix: "",
+					path,
+					template: path,
+					catalog,
+					mode: "direct",
+					signal: controller.signal,
+					timeout: { navigation: 15_000, action: 4_000 },
+				});
+				expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(result.requestsTruncated).toBeTrue();
+				expect(result.requestSummaryTruncated).toBeFalse();
+				const documents = result.requestSummary?.find(
+					entry => entry.resource === "document" && entry.status === 200,
+				);
+				expect(documents?.count).toBeGreaterThan(0);
+				expect(result.requestSummary).toContainEqual({
+					method: "GET",
+					status: 204,
+					resource: "fetch",
+					count: (documents?.count ?? 0) * 2050,
+				});
+				expect(result.readiness.filter(entry => entry.settled && entry.signal === "selected-panel")).toHaveLength(
+					4,
+				);
+				expect(
+					result.controls.filter(control => control.label === "Table").map(control => control.hierarchy),
+				).toEqual([["Requests"], ["Errors"]]);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
