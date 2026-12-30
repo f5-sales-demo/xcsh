@@ -279,7 +279,7 @@ def extra_cases() -> list[dict]:
                     "route": "ask",
                     "postCount": 1,
                     "state": "success",
-                    "required": "Connect a chat model with /login to compare",
+                    "required": "Connect a chat model with /model to compare",
                     "forbidden": ["The fixture site is healthy."],
                     "fixture": "filter",
                     "request": {

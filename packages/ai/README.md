@@ -37,7 +37,7 @@ Unified LLM API with automatic model discovery, provider configuration, token an
   - [Checking Environment Variables](#checking-environment-variables)
 - [OAuth Providers](#oauth-providers)
   - [Vertex AI (ADC)](#vertex-ai-adc)
-  - [CLI Login](#cli-login)
+  - [Search integration credentials](#cli-authentication-for-search-integrations)
   - [Programmatic OAuth](#programmatic-oauth)
   - [Login Flow Example](#login-flow-example)
   - [Using OAuth Tokens](#using-oauth-tokens)
@@ -63,7 +63,7 @@ Unified LLM API with automatic model discovery, provider configuration, token an
 - **xAI**
 - **Venice** (requires `VENICE_API_KEY`)
 - **OpenRouter**
-- **Kilo Gateway** (supports OAuth `/login kilo` or `KILO_API_KEY`)
+- **Kilo Gateway** (supports OAuth through the SDK or `KILO_API_KEY`)
 - **LiteLLM** (requires `LITELLM_API_KEY`)
 - **zAI** (requires `ZAI_API_KEY`)
 - **MiniMax Coding Plan** (requires `MINIMAX_CODE_API_KEY` or `MINIMAX_CODE_CN_API_KEY`)
@@ -1033,23 +1033,19 @@ import { getModel, complete } from "@f5-sales-demo/pi-ai";
 
 Official docs: [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials)
 
-### CLI Login
+### CLI authentication for search integrations
 
-The quickest way to authenticate:
+The pi-ai CLI manages credentials for Kagi, Tavily, and Parallel. Use `/model` or
+`xcsh models` for model-provider connections in xcsh.
 
 ```bash
-bunx @f5-sales-demo/pi-ai login              # interactive provider selection
-bunx @f5-sales-demo/pi-ai login anthropic    # login to specific provider
-bunx @f5-sales-demo/pi-ai login vllm         # store vLLM API key (or placeholder for local no-auth)
-bunx @f5-sales-demo/pi-ai list               # list available providers
+bunx @f5-sales-demo/pi-ai list
+bunx @f5-sales-demo/pi-ai login tavily
+bunx @f5-sales-demo/pi-ai status
+bunx @f5-sales-demo/pi-ai logout tavily
 ```
 
-Credentials are saved to `agent.db` in the agent directory. `/login qianfan` opens the Qianfan console and stores the pasted API key.
-
-`login` supports OAuth providers (Anthropic, GitHub Copilot, Gemini CLI, Antigravity) and API-key onboarding flows.
-OpenAI has two credential paths. Use `OPENAI_API_KEY` for usage-based Platform API access. Use `login openai-codex` for ChatGPT Plus/Pro subscription OAuth; SSH/headless terminals automatically receive a short device code, while local desktops use browser PKCE. `login openai` explains the API-key path.
-
-For the current OpenAI-compatible integrations, API-key onboarding covers Together, Moonshot, Qianfan, NVIDIA, NanoGPT, Hugging Face, Venice, Xiaomi, vLLM, LiteLLM, Cloudflare AI Gateway, and Qwen Portal. Ollama is typically local and unauthenticated; set `OLLAMA_API_KEY` only when your Ollama deployment enforces bearer auth.
+Search integration credentials are saved to `agent.db` in the agent directory.
 
 ### Programmatic OAuth
 

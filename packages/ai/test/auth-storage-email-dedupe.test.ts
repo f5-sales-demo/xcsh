@@ -3,14 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import {
-	AuthCredentialStore,
-	AuthStorage,
-	type OAuthCredential,
-	OPENAI_CODEX_REGRESSION_DISABLED_CAUSE,
-} from "../src/auth-storage";
+import { AuthCredentialStore, AuthStorage, type OAuthCredential } from "../src/auth-storage";
 
-const LEGACY_TIMESTAMP = 1_700_000_000;
+const FORMER_CODEX_DISABLED_CAUSE = "unsupported OpenAI Codex OAuth; remove manually with logout";
 
 function syntheticId(...segments: string[]): string {
 	return segments.join("-");
@@ -68,20 +63,6 @@ function readDisabledCauses(dbPath: string, provider: string): string[] {
 			)
 			.all(provider) as Array<{ disabled_cause?: string | null }>;
 		return rows.flatMap(row => (typeof row.disabled_cause === "string" ? [row.disabled_cause] : []));
-	} finally {
-		db.close();
-	}
-}
-
-function readStoredIdentityRows(
-	dbPath: string,
-	provider: string,
-): Array<{ identity_key: string | null; disabled_cause: string | null }> {
-	const db = new Database(dbPath, { readonly: true });
-	try {
-		return db
-			.prepare("SELECT identity_key, disabled_cause FROM auth_credentials WHERE provider = ? ORDER BY id ASC")
-			.all(provider) as Array<{ identity_key: string | null; disabled_cause: string | null }>;
 	} finally {
 		db.close();
 	}
@@ -401,58 +382,6 @@ describe("AuthStorage openai-codex email dedupe", () => {
 		expect(remaining.credential.email).toBe("shared.user@example.com");
 	});
 
-	describe("AuthStorage anthropic email identity", () => {
-		it("backfills anthropic identity_key from email when migrating v1 auth schema", async () => {
-			if (!tempDir) throw new Error("test setup failed");
-
-			const legacyDbPath = path.join(tempDir, "legacy-v1-anthropic-agent.db");
-			const legacyDb = new Database(legacyDbPath);
-			legacyDb.exec(`
-				CREATE TABLE auth_schema_version (
-					id INTEGER PRIMARY KEY CHECK (id = 1),
-					version INTEGER NOT NULL
-				);
-				INSERT INTO auth_schema_version(id, version) VALUES (1, 1);
-				CREATE TABLE auth_credentials (
-					id INTEGER PRIMARY KEY AUTOINCREMENT,
-					provider TEXT NOT NULL,
-					credential_type TEXT NOT NULL,
-					data TEXT NOT NULL,
-					disabled_cause TEXT DEFAULT NULL,
-					created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-					updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-				);
-			`);
-			legacyDb
-				.prepare(
-					"INSERT INTO auth_credentials (provider, credential_type, data, disabled_cause, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-				)
-				.run(
-					"anthropic",
-					"oauth",
-					JSON.stringify(
-						createCredential({
-							suffix: "legacy-v1-anthropic",
-							accountId: syntheticId("legacy", "org"),
-							email: "legacy-anthropic@example.com",
-						}),
-					),
-					null,
-					LEGACY_TIMESTAMP,
-					LEGACY_TIMESTAMP,
-				);
-			legacyDb.close();
-
-			const migratedStore = await AuthCredentialStore.open(legacyDbPath);
-			try {
-				expect(readStoredIdentityRows(legacyDbPath, "anthropic")).toEqual([
-					{ identity_key: "email:legacy-anthropic@example.com", disabled_cause: null },
-				]);
-			} finally {
-				migratedStore.close();
-			}
-		});
-	});
 	it("stores the disable cause when a credential is soft-disabled", async () => {
 		if (!store || !dbPath) throw new Error("test setup failed");
 
@@ -470,7 +399,7 @@ describe("AuthStorage openai-codex email dedupe", () => {
 		expect(readDisabledCauses(dbPath, "openai-codex")).toEqual([disabledCause]);
 	});
 
-	it("reactivates only #3210-disabled Codex rows and deduplicates active identities idempotently", async () => {
+	it("keeps previously disabled ChatGPT rows and their identities unchanged", async () => {
 		if (!store || !dbPath) throw new Error("test setup failed");
 
 		store.replaceAuthCredentialsForProvider("openai-codex", [
@@ -497,7 +426,7 @@ describe("AuthStorage openai-codex email dedupe", () => {
 					email: "shared@example.com",
 				}),
 			),
-			OPENAI_CODEX_REGRESSION_DISABLED_CAUSE,
+			FORMER_CODEX_DISABLED_CAUSE,
 			"email:shared@example.com",
 		);
 		insert.run(
@@ -510,7 +439,7 @@ describe("AuthStorage openai-codex email dedupe", () => {
 					email: "restore@example.com",
 				}),
 			),
-			OPENAI_CODEX_REGRESSION_DISABLED_CAUSE,
+			FORMER_CODEX_DISABLED_CAUSE,
 			"email:restore@example.com",
 		);
 		insert.run(
@@ -528,26 +457,18 @@ describe("AuthStorage openai-codex email dedupe", () => {
 		);
 		db.close();
 
+		const bytes = await fs.readFile(dbPath);
 		store = await AuthCredentialStore.open(dbPath);
-		const activeCredentials = store.listAuthCredentials("openai-codex");
-		expect(
-			activeCredentials
-				.flatMap(row => (row.credential.type === "oauth" && row.credential.email ? [row.credential.email] : []))
-				.sort(),
-		).toEqual(["restore@example.com", "shared@example.com"]);
-		const restored = activeCredentials.find(
-			row => row.credential.type === "oauth" && row.credential.email === "restore@example.com",
-		);
-		expect(restored?.credential.type).toBe("oauth");
-		if (restored?.credential.type !== "oauth") throw new Error("expected restored oauth credential");
-		expect(restored.credential.expires).toBe(0);
-		expect(readDisabledCauses(dbPath, "openai-codex")).toEqual(["oauth refresh failed: invalid_grant"]);
-		expect(countCredentialRows(dbPath, "openai-codex")).toBe(3);
-
-		store.close();
-		store = await AuthCredentialStore.open(dbPath);
-		expect(store.listAuthCredentials("openai-codex")).toHaveLength(2);
-		expect(readDisabledCauses(dbPath, "openai-codex")).toEqual(["oauth refresh failed: invalid_grant"]);
+		expect(store.listAuthCredentials("openai-codex").map(item => item.credential)).toMatchObject([
+			{ email: "shared@example.com" },
+		]);
+		expect(readDisabledCauses(dbPath, "openai-codex")).toEqual([
+			FORMER_CODEX_DISABLED_CAUSE,
+			FORMER_CODEX_DISABLED_CAUSE,
+			"oauth refresh failed: invalid_grant",
+		]);
+		expect(countCredentialRows(dbPath, "openai-codex")).toBe(4);
+		expect(await fs.readFile(dbPath)).toEqual(bytes);
 	});
 
 	it("creates fresh auth schema without unixepoch defaults", async () => {
@@ -564,189 +485,27 @@ describe("AuthStorage openai-codex email dedupe", () => {
 		}
 	});
 
-	it("preserves newer auth schema versions instead of downgrading them", async () => {
+	it.each([null, 1, 3, 4, 6])("rejects auth schema %s before opening it for writes", async version => {
 		if (!tempDir) throw new Error("test setup failed");
 
-		const futureDbPath = path.join(tempDir, "future-schema-agent.db");
-		const futureDb = new Database(futureDbPath);
-		futureDb.exec(`
-			CREATE TABLE auth_schema_version (
-				id INTEGER PRIMARY KEY CHECK (id = 1),
-				version INTEGER NOT NULL
-			);
-			INSERT INTO auth_schema_version(id, version) VALUES (1, 6);
-			CREATE TABLE auth_credentials (
-				id INTEGER PRIMARY KEY AUTOINCREMENT,
-				provider TEXT NOT NULL,
-				credential_type TEXT NOT NULL,
-				data TEXT NOT NULL,
-				disabled_cause TEXT DEFAULT NULL,
-				identity_key TEXT DEFAULT NULL,
-				created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-				updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-			);
+		const incompatible = path.join(tempDir, "incompatible-agent.db");
+		const db = new Database(incompatible);
+		db.exec(`
+			CREATE TABLE auth_credentials (id INTEGER PRIMARY KEY, data TEXT);
+			INSERT INTO auth_credentials (data) VALUES ('synthetic credential');
 		`);
-		futureDb.close();
-
-		const reopenedStore = await AuthCredentialStore.open(futureDbPath);
-		try {
-			expect(readAuthSchemaVersion(futureDbPath)).toBe(6);
-		} finally {
-			reopenedStore.close();
+		if (version !== null) {
+			db.exec("CREATE TABLE auth_schema_version (id INTEGER PRIMARY KEY, version INTEGER NOT NULL)");
+			db.run("INSERT INTO auth_schema_version VALUES (1, ?)", [version]);
 		}
-	});
-
-	it("migrates v3 auth schema away from unixepoch defaults", async () => {
-		if (!tempDir) throw new Error("test setup failed");
-
-		const legacyDbPath = path.join(tempDir, "legacy-v3-agent.db");
-		const legacyDb = new Database(legacyDbPath);
-		legacyDb.exec(`
-			CREATE TABLE auth_schema_version (
-				id INTEGER PRIMARY KEY CHECK (id = 1),
-				version INTEGER NOT NULL
-			);
-			INSERT INTO auth_schema_version(id, version) VALUES (1, 3);
-			CREATE TABLE auth_credentials (
-				id INTEGER PRIMARY KEY AUTOINCREMENT,
-				provider TEXT NOT NULL,
-				credential_type TEXT NOT NULL,
-				data TEXT NOT NULL,
-				disabled_cause TEXT DEFAULT NULL,
-				identity_key TEXT DEFAULT NULL,
-				created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-				updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-			);
-		`);
-		legacyDb
-			.prepare(
-				"INSERT INTO auth_credentials (provider, credential_type, data, disabled_cause, identity_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			)
-			.run(
-				"openai-codex",
-				"oauth",
-				JSON.stringify(
-					createCredential({
-						suffix: "legacy-v3",
-						accountId: syntheticId("legacy", "v3", "account"),
-						email: "legacy-v3@example.com",
-					}),
-				),
-				null,
-				"email:legacy-v3@example.com",
-				LEGACY_TIMESTAMP,
-				LEGACY_TIMESTAMP,
-			);
-		legacyDb.close();
-
-		const migratedStore = await AuthCredentialStore.open(legacyDbPath);
-		try {
-			expect(readAuthSchemaVersion(legacyDbPath)).toBe(5);
-			expect(readTableSql(legacyDbPath, "auth_credentials")).not.toContain("unixepoch(");
-			expect(readTableSql(legacyDbPath, "auth_credentials")).toContain("strftime('%s','now')");
-			expect(readStoredIdentityRows(legacyDbPath, "openai-codex")).toEqual([
-				{ identity_key: "email:legacy-v3@example.com", disabled_cause: null },
-			]);
-		} finally {
-			migratedStore.close();
-		}
-	});
-
-	it("backfills identity_key when migrating v1 auth schema", async () => {
-		if (!tempDir) throw new Error("test setup failed");
-
-		const legacyDbPath = path.join(tempDir, "legacy-v1-agent.db");
-		const legacyDb = new Database(legacyDbPath);
-		legacyDb.exec(`
-			CREATE TABLE auth_schema_version (
-				id INTEGER PRIMARY KEY CHECK (id = 1),
-				version INTEGER NOT NULL
-			);
-			INSERT INTO auth_schema_version(id, version) VALUES (1, 1);
-			CREATE TABLE auth_credentials (
-				id INTEGER PRIMARY KEY AUTOINCREMENT,
-				provider TEXT NOT NULL,
-				credential_type TEXT NOT NULL,
-				data TEXT NOT NULL,
-				disabled_cause TEXT DEFAULT NULL,
-				created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-				updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-			);
-		`);
-		legacyDb
-			.prepare(
-				"INSERT INTO auth_credentials (provider, credential_type, data, disabled_cause, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-			)
-			.run(
-				"openai-codex",
-				"oauth",
-				JSON.stringify(
-					createCredential({
-						suffix: "legacy-v1",
-						accountId: syntheticId("legacy", "v1", "account"),
-						email: "legacy-v1@example.com",
-					}),
-				),
-				null,
-				LEGACY_TIMESTAMP,
-				LEGACY_TIMESTAMP,
-			);
-		legacyDb.close();
-
-		const migratedStore = await AuthCredentialStore.open(legacyDbPath);
-		try {
-			expect(readStoredIdentityRows(legacyDbPath, "openai-codex")).toEqual([
-				{ identity_key: "email:legacy-v1@example.com", disabled_cause: null },
-			]);
-		} finally {
-			migratedStore.close();
-		}
-	});
-
-	it("backfills disabled cause and identity_key when migrating legacy disabled rows", async () => {
-		if (!tempDir) throw new Error("test setup failed");
-
-		const legacyDbPath = path.join(tempDir, "legacy-agent.db");
-		const legacyDb = new Database(legacyDbPath);
-		legacyDb.exec(`
-			CREATE TABLE auth_credentials (
-				id INTEGER PRIMARY KEY AUTOINCREMENT,
-				provider TEXT NOT NULL,
-				credential_type TEXT NOT NULL,
-				data TEXT NOT NULL,
-				disabled INTEGER NOT NULL DEFAULT 0,
-				created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-				updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-			);
-		`);
-		legacyDb
-			.prepare(
-				"INSERT INTO auth_credentials (provider, credential_type, data, disabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-			)
-			.run(
-				"openai-codex",
-				"oauth",
-				JSON.stringify(
-					createCredential({
-						suffix: "legacy",
-						accountId: syntheticId("legacy", "account"),
-						email: "legacy@example.com",
-					}),
-				),
-				1,
-				LEGACY_TIMESTAMP,
-				LEGACY_TIMESTAMP,
-			);
-		legacyDb.close();
-
-		const migratedStore = await AuthCredentialStore.open(legacyDbPath);
-		try {
-			expect(migratedStore.listAuthCredentials("openai-codex")).toHaveLength(0);
-			expect(readStoredIdentityRows(legacyDbPath, "openai-codex")).toEqual([
-				{ identity_key: "email:legacy@example.com", disabled_cause: "disabled" },
-			]);
-		} finally {
-			migratedStore.close();
-		}
+		db.close();
+		const bytes = await fs.readFile(incompatible);
+		await expect(AuthCredentialStore.open(incompatible)).rejects.toThrow(
+			"Start xcsh with PI_CODING_AGENT_DIR set to a fresh profile directory",
+		);
+		expect(await fs.readFile(incompatible)).toEqual(bytes);
+		expect((await fs.readdir(tempDir)).filter(name => name.startsWith("incompatible"))).toEqual([
+			"incompatible-agent.db",
+		]);
 	});
 });

@@ -58,6 +58,10 @@ For LiteLLM or Abliteration, pass an environment variable name with `--api-key-e
 An interactive terminal can prompt for missing values and hides API key input.
 Run `xcsh models login --help` for provider options.
 
+If xcsh reports an unsupported credential database, set `PI_CODING_AGENT_DIR` to a new directory before starting xcsh. Reconnect each provider through `/model` or `xcsh models`. Keep the previous profile directory for any conversations you still need.
+
+If `/model` reports an obsolete generated LiteLLM `models.yml`, move that file out of the profile before reconnecting LiteLLM. Keep the file private because it can contain credentials. For environment-only access, set `LITELLM_BASE_URL` and `LITELLM_API_KEY` before launching xcsh.
+
 ### Connect Gemini on Vertex AI
 
 Choose **Gemini · Vertex AI** from **Add Model Provider**. Confirm the Google Cloud project and sign in with Google. xcsh checks the following assignments in the global Vertex AI location before saving the family.

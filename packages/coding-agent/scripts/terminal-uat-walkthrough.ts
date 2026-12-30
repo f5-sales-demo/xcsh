@@ -152,8 +152,10 @@ if (sessionsFixture) {
 }
 // These walkthroughs use a disposable loopback provider. The launch CLI now selects model families.
 const useFixtureFamily = exitFixture || sessionsFixture;
+const foundationClaudeModels = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 const fixtureClaudeModels = ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"];
 if (useFixtureFamily) profile.args.splice(profile.args.indexOf("--provider"), 4, "--model-family", "litellm/anthropic");
+if (foundationFixture) profile.args.splice(profile.args.indexOf("--provider"), 4);
 const chromeRequests: Array<{ method: string; path: string; status: number }> = [];
 let cleanupBrowserFixture = async () => {};
 let stopBrowserEndpoint = async () => {};
@@ -935,14 +937,14 @@ const anthropicPlanningResponse = () => {
 		{ type: "message_stop" },
 	]);
 };
-const anthropicTextResponse = (text: string) => {
+const anthropicTextResponse = (text: string, model = "claude-sonnet-4-5") => {
 	const id = `msg_xcsh_uat_text_${++anthropicMessageNumber}`;
 	return anthropicStream([
 		{
 			type: "message_start",
 			message: {
 				id,
-				model: "claude-sonnet-4-5",
+				model,
 				usage: {
 					input_tokens: 1,
 					output_tokens: 0,
@@ -983,6 +985,8 @@ const localProvider = usesProviderFixture
 				const originalPath = new URL(request.url).pathname;
 				const requestPath = useFixtureFamily ? originalPath.replace(/^\/anthropic(?=\/v1\/)/, "") : originalPath;
 				providerRequests.push({ method: request.method, path: requestPath });
+				if (foundationFixture && request.method === "POST" && requestPath === "/anthropic/v1/messages")
+					return anthropicTextResponse("MODEL_CONNECTION_UAT_OK", "claude-sonnet-5-5");
 				if (reportsFixture && request.method === "POST" && requestPath === "/v1/messages") {
 					const body = await request.text();
 					if (body.includes("trigger synthetic failure"))
@@ -1016,7 +1020,7 @@ const localProvider = usesProviderFixture
 						},
 					});
 				}
-				if (request.method === "GET" && ["/models", "/v1/models", "/anthropic/v1/models"].includes(requestPath)) {
+				if (request.method === "GET" && ["/models", "/v1/models", "/openai/v1/models"].includes(requestPath)) {
 					if (
 						foundationFixture &&
 						request.headers.get("authorization") === "Bearer xcsh-uat-foundation-litellm-key" &&
@@ -1025,9 +1029,7 @@ const localProvider = usesProviderFixture
 						await Bun.sleep(750);
 					return Response.json({
 						data: (foundationFixture
-							? requestPath === "/anthropic/v1/models"
-								? ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"]
-								: ["gpt-5.6-sol", "claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"]
+							? ["gpt-6.2-sol", ...foundationClaudeModels]
 							: useFixtureFamily
 								? fixtureClaudeModels
 								: ["claude-sonnet-4-5"]
@@ -1077,16 +1079,6 @@ const localProvider = usesProviderFixture
 			},
 		})
 	: undefined;
-// The foundation fixture exercises LiteLLM persistence. Startup configuration
-// health checks intentionally treat a configured environment endpoint as
-// authoritative, so bind that endpoint to this disposable server as well.
-// Otherwise a host-provided endpoint can rewrite the freshly saved loopback
-// models.yml before the model browser opens, turning a fixture test into an
-// external-network probe.
-if (foundationFixture && localProvider) {
-	profile.env.LITELLM_BASE_URL = localProvider.url.toString();
-	profile.env.LITELLM_API_KEY = "xcsh-uat-foundation-litellm-key";
-}
 if (localProvider && useFixtureFamily) {
 	const baseUrl = new URL("/v1", localProvider.url).href;
 	const apiKey = "synthetic-terminal-walkthrough-key";
@@ -1095,13 +1087,13 @@ if (localProvider && useFixtureFamily) {
 	await Bun.write(
 		join(profile.agentDir, "models.yml"),
 		JSON.stringify({
-			configVersion: 2,
+			configVersion: 14,
 			providers: {
 				litellm: { baseUrl, api: "openai-completions", apiKey, discovery: { type: "openai-compat", baseUrl } },
 			},
 		}),
 	);
-} else if (localProvider)
+} else if (localProvider && !foundationFixture)
 	await Bun.write(
 		join(profile.agentDir, "models.yml"),
 		JSON.stringify({
@@ -1134,15 +1126,12 @@ if (reportsFixture) {
 		auth.close();
 	}
 }
-if (foundationFixture) {
-	const agentDb = getAgentDbPath(profile.agentDir);
-	await mkdir(resolve(agentDb, ".."), { recursive: true });
-	const auth = await AuthStorage.create(agentDb);
-	try {
-		await auth.set("anthropic", { type: "api_key", key: "xcsh-uat-synthetic-stored-key" });
-	} finally {
-		auth.close();
-	}
+const foundationKey = "xcsh-uat-foundation-litellm-key";
+if (foundationFixture && localProvider) {
+	const baseUrl = new URL("/v1", localProvider.url).href;
+	seedLiteLLMQualifications(profile.agentDir, liteLLMGateway(baseUrl, foundationKey), foundationClaudeModels);
+	await Bun.write(join(profile.agentDir, "models.yml"), "providers: {}\n");
+	await mkdir(join(profile.root, "sessions"), { recursive: true });
 }
 const clipboardSentinel = "xcsh-uat-synthetic-clipboard-sentinel";
 const readClipboard = () => {
@@ -1294,7 +1283,7 @@ const capture = async (name: string, persistenceProof = false, stableMillisecond
 									: inventoriesFixture
 										? "disposable-settings-inventories-v1"
 										: foundationFixture
-											? "disposable-foundation-login-model-v1"
+											? "disposable-model-providers-v1"
 											: reportsFixture
 												? "disposable-reports-v1"
 												: exportFixture
@@ -1357,27 +1346,19 @@ try {
 		await wait(() => screen().includes("Add Model Provider"), "optional provider setup");
 		send("\x1b", "Dismiss optional provider setup without authentication");
 		await wait(() => !screen().includes("Add Model Provider"), "isolated editor");
-	} else if (!usesProviderFixture) {
+	} else if (!usesProviderFixture || foundationFixture) {
 		await wait(
-			() => screen().includes("Connect a provider") && stream.includes("\x1b[?2004h"),
+			() => screen().includes("Add Model Provider") && stream.includes("\x1b[?2004h"),
 			"provider onboarding",
 		);
 		await capture("provider-onboarding");
 		send("\x1b[B", "Highlight the next provider");
-		await wait(() => !/[❯>] Abliteration/.test(screen()), "next provider highlighted");
+		await wait(() => /[❯>] ChatGPT Plus/.test(screen()), "ChatGPT provider highlighted");
 		await capture("provider-paged");
 		send("\x1b[A", "Restore first provider");
-		await wait(() => /[❯>] Abliteration/.test(screen()), "first provider highlighted");
-		send("\x1b[200~xcsh-uat-no-such-provider\x1b[201~", "Bracketed paste into provider search");
-		await wait(() => screen().includes("No matching providers"), "empty search result");
-		await capture("provider-no-match");
-		send("\x1b", "First Escape clears provider search without closing");
-		await wait(
-			() => screen().includes("Connect a provider") && /Search providers:\s*[│|]/.test(screen()),
-			"cleared search",
-		);
-		send("\x1b", "Escape onboarding without authentication");
-		await wait(() => !screen().includes("Connect a provider"), "editor");
+		await wait(() => /[❯>] LiteLLM/.test(screen()), "LiteLLM provider highlighted");
+		send("\x1b", "Dismiss onboarding without authentication");
+		await wait(() => !screen().includes("Add Model Provider"), "editor");
 	} else {
 		await wait(
 			() =>
@@ -2406,218 +2387,92 @@ try {
 		const configFile = Bun.file(join(profile.agentDir, "config.yml"));
 		const modelsFile = Bun.file(join(profile.agentDir, "models.yml"));
 		const sessionDir = join(profile.root, "sessions");
-		const sessionFiles = () => [...new Bun.Glob("*.jsonl").scanSync({ cwd: sessionDir })].sort();
-		const sessionBytes = async () => {
-			const files = sessionFiles();
-			return files.length ? await Bun.file(join(sessionDir, files[0])).text() : undefined;
+		const readJournals = async () => {
+			const files = [...new Bun.Glob("*.jsonl").scanSync({ cwd: sessionDir })].sort();
+			return Promise.all(files.map(async file => [file, await Bun.file(join(sessionDir, file)).text()] as const));
 		};
-		const hasAnthropicCredential = async () => {
-			const auth = await AuthStorage.create(getAgentDbPath(profile.agentDir));
-			try {
-				await auth.reload();
-				return auth.hasAuth("anthropic");
-			} finally {
-				auth.close();
-			}
-		};
-		const pageReview = async (prefix: string, target: string) => {
-			let pages = 0;
-			while (screen().includes("review details") && pages < 12) {
-				const before = screen();
-				send("\x1b[6~", `Page down through ${prefix} review details`);
-				await Bun.sleep(75);
-				await writes;
-				if (screen() === before) break;
-				pages++;
-				await capture(`${prefix}-paged-${pages}`);
-			}
-			for (let page = 0; page < pages; page++) {
-				const before = screen();
-				send("\x1b[5~", `Page up to restore ${prefix} target`);
-				await wait(() => screen() !== before, `${prefix} previous review page`);
-			}
-			if (!screen().includes(target)) throw new Error(`${prefix} paging lost its stable target`);
-		};
-		const escapeUntil = async (predicate: () => boolean, label: string, action: string) => {
-			for (let attempt = 1; attempt <= 5; attempt++) {
-				send(
-					"\x1b",
-					attempt === 1 ? action : `Repeat Escape after the PTY retained terminal response bytes (${attempt})`,
-				);
-				await Bun.sleep(300);
-				await writes;
-				if (predicate()) return;
-			}
-			throw new Error(`Escape hierarchy did not reach ${label}`);
-		};
-
 		const initialConfig = await configFile.text();
 		const initialModels = await modelsFile.text();
-		if (!(await hasAnthropicCredential())) throw new Error("Foundation credential seed was not persisted");
 
-		send("/login\r", "Open the configured-provider manager");
-		await wait(() => screen().includes("Your providers") && screen().includes("Add provider"), "provider manager");
-		await capture("login-provider-manager", true);
-		send("\x03", "Ctrl+C remains execution control and does not navigate back from provider management");
+		send("/model\r", "Reopen provider setup");
+		await wait(() => screen().includes("Model providers"), "reopened provider setup");
+		send("\x1b", "Return to the editor without connecting");
+		await wait(() => !screen().includes("Model providers"), "editor after provider setup");
+
+		const openLiteLLM = async () => {
+			send("/model login litellm\r", "Open LiteLLM sign-in");
+			await wait(() => screen().includes("LiteLLM Base URL"), "LiteLLM endpoint prompt");
+		};
+		await openLiteLLM();
+		send("\x1b", "Cancel the endpoint prompt");
+		await wait(() => screen().includes("Provider operation cancelled."), "cancelled connection");
+		if ((await modelsFile.text()) !== initialModels || (await configFile.text()) !== initialConfig)
+			throw new Error("Cancelled sign-in changed provider state");
+
+		await openLiteLLM();
+		send(`${localProvider!.url.toString()}\r`, "Enter the synthetic endpoint");
+		await wait(() => screen().includes("LiteLLM API Key"), "masked credential prompt");
+		send(foundationKey, "Enter the synthetic key");
 		await Bun.sleep(100);
 		await writes;
-		if (!screen().includes("Your providers")) throw new Error("Ctrl+C acted as Back in provider management");
-		send("\t", "Move focus to Actions");
-		await wait(() => /[❯>] Add provider/.test(screen()), "add-provider action");
-		send("\r", "Open the complete provider catalog");
-		await wait(
-			() => screen().includes("Connect a provider") && screen().includes("Search providers"),
-			"provider catalog",
-		);
-		await capture("login-provider-catalog");
-		send("\x1b[200~antigravity\x1b[201~", "Search the provider catalog by stable identity");
-		await wait(
-			() => screen().includes("Google Antigravity") && !screen().includes("No matching providers"),
-			"provider result",
-		);
-		await capture("login-provider-search");
-		const beforeProviderReviewConfig = await configFile.text();
-		const beforeProviderReviewModels = await modelsFile.text();
-		send("\r", "Open credential-persistence review without starting authentication");
-		await wait(() => screen().includes("Review provider sign-in"), "provider sign-in review");
-		await capture("login-provider-review");
-		await pageReview("login-provider-review", "Target: provider:google-antigravity");
-		if (screen().includes("xcsh-uat-synthetic-stored-key"))
-			throw new Error("Provider review exposed a stored credential");
-		send("\r", "Cancel the initially selected provider sign-in action");
-		await wait(
-			() => screen().includes("Connect a provider") && screen().includes("antigravity"),
-			"retained provider search after review cancellation",
-		);
-		await capture("login-provider-review-cancelled", true);
-		if (
-			(await configFile.text()) !== beforeProviderReviewConfig ||
-			(await modelsFile.text()) !== beforeProviderReviewModels ||
-			!(await hasAnthropicCredential())
-		)
-			throw new Error("Cancelled provider sign-in changed persisted state");
-		await escapeUntil(
-			() => screen().includes("Connect a provider") && /Search providers:\s*[│|]/.test(screen()),
-			"cleared provider search",
-			"First Escape clears the active provider search",
-		);
-		await escapeUntil(
-			() => screen().includes("Your providers"),
-			"configured provider parent",
-			"Second Escape returns to configured providers",
-		);
-		await escapeUntil(
-			() => !screen().includes("Your providers"),
-			"editor after provider management",
-			"Third Escape closes provider management",
-		);
-
-		const liteLlmSessionBefore = await sessionBytes();
-		const openLiteLlmReview = async (enterDefaults: boolean) => {
-			send("/login litellm\r", "Start the typed LiteLLM connection workflow");
-			await wait(() => screen().includes("LiteLLM Base URL"), "LiteLLM endpoint input");
-			if (enterDefaults) send("\r", "Retain the previously entered exact LiteLLM endpoint");
-			else send(`${localProvider!.url.toString()}\r`, "Enter the isolated loopback LiteLLM endpoint");
-			await wait(() => screen().includes("LiteLLM API Key"), "masked LiteLLM credential input");
-			if (enterDefaults) send("\r", "Retain the previously entered masked LiteLLM credential");
-			else {
-				send("xcsh-uat-foundation-litellm-key", "Enter a synthetic credential into the masked input");
-				await Bun.sleep(100);
-				await writes;
-				if (screen().includes("xcsh-uat-foundation-litellm-key"))
-					throw new Error("LiteLLM credential input rendered its secret value");
-				await capture("login-litellm-masked-input");
-				send("\r", "Submit the masked synthetic LiteLLM credential");
-			}
-			await wait(
-				() =>
-					screen().includes("Connecting to") &&
-					screen().includes(localProvider!.url.host) &&
-					!screen().includes("LiteLLM API Key") &&
-					!screen().includes("Review LiteLLM connection"),
-				"LiteLLM probe",
-			);
-			await capture("login-litellm-loading", false, 0);
-			await wait(() => screen().includes("Review LiteLLM connection"), "LiteLLM connection review");
-		};
-		await openLiteLlmReview(false);
-		await capture("login-litellm-review");
-		await pageReview("login-litellm-review", "Target: provider:litellm");
-		if (screen().includes("xcsh-uat-foundation-litellm-key"))
-			throw new Error("LiteLLM connection review exposed its credential");
-		send("\r", "Cancel the initially selected LiteLLM persistence action");
-		await wait(() => screen().includes("LiteLLM login cancelled"), "cancelled LiteLLM connection");
-		if (
-			(await modelsFile.text()) !== initialModels ||
-			(await configFile.text()) !== initialConfig ||
-			(await sessionBytes()) !== liteLlmSessionBefore
-		)
-			throw new Error("Cancelled LiteLLM connection changed persisted state");
-		await openLiteLlmReview(false);
-		send("\x1b[B\r", "Confirm the reviewed LiteLLM connection");
-		await wait(
-			() => screen().includes("LiteLLM") && screen().includes("Anthropic") && screen().includes("OpenAI"),
-			"LiteLLM family handoff",
-		);
-		await capture("login-litellm-saved", true);
+		if (screen().includes(foundationKey)) throw new Error("Credential prompt revealed the synthetic key");
+		await capture("model-credential-masked");
+		send("\r", "Connect the synthetic gateway");
+		await wait(() => screen().includes("Refreshed LiteLLM."), "saved and refreshed connection");
 		const connectedModels = await modelsFile.text();
-		if (connectedModels === initialModels || !connectedModels.includes("litellm"))
-			throw new Error("Confirmed LiteLLM connection was not persisted");
-		send("\x1b", "Keep the connection without applying a family");
-		await wait(() => !screen().includes("Esc: back"), "editor after family handoff");
-		if ((await configFile.text()) !== initialConfig || (await sessionBytes()) !== liteLlmSessionBefore)
-			throw new Error("Cancelled family handoff changed model roles or the active session");
+		if (!connectedModels.includes("# xcsh LiteLLM route ownership"))
+			throw new Error("Confirmed connection omitted route ownership stamps");
+		await capture("model-connection-saved", true);
 
-		send("/model\r", "Open the family picker");
-		await wait(() => screen().includes("Model families") && screen().includes("LiteLLM"), "family picker");
-		await capture("model-provider-choices", true);
-		await wait(() => screen().includes("Unavailable"), "unqualified family details");
-		await capture("model-family-review", true);
-		send("\r", "An unqualified family has no apply action");
-		await wait(() => screen().includes("Model families"), "family picker stays open");
-		send("\x1b", "Close the family picker");
-		await wait(() => !screen().includes("Model families"), "editor after family picker");
-		if ((await configFile.text()) !== initialConfig || (await sessionBytes()) !== liteLlmSessionBefore)
-			throw new Error("Unqualified family review changed persisted state");
+		const waitForRefresh = async (offset: number, label: string) =>
+			wait(() => Bun.stripANSI(stream.slice(offset)).includes("Refreshed LiteLLM."), label);
+		const reconnectStart = stream.length;
+		await openLiteLLM();
+		send("\r", "Keep the saved endpoint");
+		await wait(() => screen().includes("LiteLLM API Key"), "saved key prompt");
+		send("\r", "Keep the masked saved key");
+		await waitForRefresh(reconnectStart, "reconnected provider");
+		if ((await modelsFile.text()) !== connectedModels) throw new Error("Reconnect changed the unchanged gateway");
+		const refreshStart = stream.length;
+		send("/model refresh litellm\r", "Refresh the configured catalog");
+		await waitForRefresh(refreshStart, "refreshed catalog");
+		send("/model apply litellm/anthropic\r", "Apply the qualified Anthropic family");
+		await wait(() => screen().includes("Model family saved."), "saved default family");
+		send("Reply with the fixture marker.\r", "Write a turn through the applied family");
+		await wait(() => screen().includes("MODEL_CONNECTION_UAT_OK"), "gateway response");
+		let journalBefore: Awaited<ReturnType<typeof readJournals>> = [];
+		await wait(async () => {
+			journalBefore = await readJournals();
+			return journalBefore.some(([, bytes]) => bytes.includes("MODEL_CONNECTION_UAT_OK"));
+		}, "persisted provider turn");
 
-		send("/logout\r", "Open stored-credential removal");
+		send("/model remove litellm\r", "Review removal of the gateway");
 		await wait(
-			() => screen().includes("Disconnect a provider") && screen().includes("Anthropic"),
-			"logout provider selector",
+			() => screen().includes("Remove connection") && screen().includes("Cancel"),
+			"connection removal confirmation",
 		);
-		await capture("logout-provider-selector", true);
-		send("\x1b[200~anthropic\x1b[201~", "Search logout targets by exact provider identity");
-		await wait(() => screen().includes("Search providers: anthropic"), "exact logout target");
-		send("\x1b", "Clear provider search");
-		send("\x1b", "Close logout before selecting a credential");
-		await wait(() => !screen().includes("Disconnect a provider"), "closed logout picker");
-		if (!(await hasAnthropicCredential())) throw new Error("Cancelled logout removed the credential");
-		send("/logout\r", "Reopen the stored-credential picker");
-		await wait(() => screen().includes("Disconnect a provider"), "reopened logout picker");
-		send("\x1b[200~anthropic\x1b[201~", "Select the stored Anthropic credential");
-		await wait(() => screen().includes("Search providers: anthropic"), "selected logout target");
-		send("\r", "Remove the selected provider credential with one Enter");
-		await wait(() => screen().includes("Successfully logged out of anthropic"), "credential removal success");
-		await capture("logout-saved", true);
-		if (await hasAnthropicCredential()) throw new Error("Confirmed logout credential remained in the reopened store");
-		send("/logout\r", "Report the empty stored-credential state");
-		await wait(() => screen().includes("No stored provider credentials to remove"), "empty logout state");
-		await capture("logout-empty", true);
+		await capture("model-removal-review");
+		send("\r", "Cancel removal");
+		await wait(() => !screen().includes("Remove the saved"), "cancelled removal");
+		if ((await modelsFile.text()) !== connectedModels) throw new Error("Cancelled removal changed provider state");
 
-		send("/login not-a-provider\r", "Exercise typed manual-callback recovery without a pending login");
-		await wait(() => screen().includes("No OAuth login is waiting"), "typed login recovery warning");
-		await capture("login-manual-callback-unavailable");
-
+		send("/model remove litellm --confirm\r", "Remove the saved gateway");
+		await wait(async () => !(await modelsFile.text()).includes("apiKey:"), "removed gateway credentials");
+		const journalAfter = new Map(await readJournals());
+		if (journalBefore.some(([file, bytes]) => !journalAfter.get(file)?.startsWith(bytes)))
+			throw new Error("Removal changed existing journal history");
+		await capture("model-connection-removed", true);
+		if (screen().includes("Add Model Provider")) {
+			send("\x1b", "Dismiss provider setup after removal");
+			await wait(() => !screen().includes("Add Model Provider"), "editor after removal");
+		}
 		persistence = {
-			providerReviewCancelPreservedConfig: true,
-			providerReviewCancelPreservedCredential: true,
-			liteLlmCancelBytesUnchanged: true,
-			liteLlmConnectionPersisted: connectedModels.includes("litellm"),
-			liteLlmConnectionLeftAssignmentsUnchanged: true,
-			familyReviewCancelBytesUnchanged: true,
-			unqualifiedFamilyReviewBytesUnchanged: true,
-			logoutCancelPreservedCredential: true,
-			logoutRemovalReopened: !(await hasAnthropicCredential()),
+			cancelledSignInPreservedConfig: true,
+			connectionOwned: true,
+			reconnected: true,
+			familyApplied: true,
+			cancelledRemovalPreservedConnection: true,
+			confirmedRemovalPreservedJournal: true,
 			providerRequests,
 		};
 	} else if (browserFixture) {
@@ -4198,8 +4053,10 @@ try {
 			request =>
 				!(
 					(request.method === "GET" && request.path === "/v1/models") ||
-					(foundationFixture && request.method === "GET" && request.path === "/anthropic/v1/models") ||
-					(foundationFixture && request.method === "POST" && request.path === "/v1/chat/completions") ||
+					(foundationFixture && request.method === "GET" && request.path === "/openai/v1/models") ||
+					(foundationFixture &&
+						request.method === "POST" &&
+						["/v1/chat/completions", "/anthropic/v1/messages"].includes(request.path)) ||
 					(reportsFixture && request.method === "GET" && request.path === "/wham/usage") ||
 					(reportsFixture && request.method === "POST" && request.path === "/v1/messages") ||
 					((planFixture || compactFixture || backgroundFixture || exitFixture || sessionsFixture) &&

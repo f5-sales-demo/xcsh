@@ -48,12 +48,7 @@ import {
 import { $env, $envExact, getModelDbPath, isRecord, logger } from "@f5-sales-demo/pi-utils";
 import { type Static, Type } from "@sinclair/typebox";
 import { type ConfigError, ConfigFile } from "../config";
-import {
-	hasLiteLLMEnv,
-	isLiteLLMMessagesConfig,
-	probeAndUpgradeLiteLLMConfig,
-	startupHealthCheck,
-} from "../config/auto-config";
+import { hasLiteLLMEnv, hasObsoleteLiteLLMConfig, isLiteLLMMessagesConfig } from "../config/auto-config";
 import { isGatewayChatModel } from "../config/model-catalog";
 import { parseModelString, resolveProviderModelReference } from "../config/model-resolver";
 import { parseVllmModelsPayload } from "../config/vllm-config";
@@ -1028,7 +1023,6 @@ export class ModelRegistry {
 	#suppressedSelectors: Map<string, number> = new Map();
 	#backgroundRefresh?: Promise<void>;
 	#lastDiscoveryWarnings: Map<string, string> = new Map();
-	#hasProbed = false;
 	#fullRefresh: Promise<void> = Promise.resolve();
 	#providerRefreshes = new Map<string, Promise<void>>();
 	#automaticCatalogRefreshes = new Map<string, Promise<void>>();
@@ -1111,7 +1105,7 @@ export class ModelRegistry {
 			provider === "openai-codex" ||
 			provider === VERTEX_FAMILY_PROVIDER ||
 			provider === "litellm" ||
-			this.#isLegacyLiteLLMProvider(provider)
+			this.#isLiteLLMMessagesProvider(provider)
 		);
 	}
 
@@ -1134,14 +1128,6 @@ export class ModelRegistry {
 	}
 
 	async #refreshAll(strategy: ModelRefreshStrategy): Promise<void> {
-		// On first refresh, probe LiteLLM proxy and upgrade config with discovery if available
-		if (strategy !== "offline" && !this.#hasProbed && hasLiteLLMEnv()) {
-			this.#hasProbed = true;
-			const upgraded = await probeAndUpgradeLiteLLMConfig(this.#modelsConfigFile.path());
-			if (upgraded) {
-				this.#modelsConfigFile.invalidate();
-			}
-		}
 		this.#reloadStaticModels();
 		this.#suppressedSelectors.clear();
 		await this.#refreshRuntimeDiscoveries(strategy);
@@ -1507,37 +1493,20 @@ export class ModelRegistry {
 
 	#normalizeDiscoverableModels(providerConfig: DiscoveryProviderConfig, models: Model<Api>[]): Model<Api>[] {
 		const { modelFamily, baseUrl: catalogBase } = providerConfig.discovery;
-		if (providerConfig.provider === "litellm" || this.#isLegacyLiteLLMProvider(providerConfig.provider))
+		if (providerConfig.provider === "litellm" || this.#isLiteLLMMessagesProvider(providerConfig.provider))
 			return models.filter(model => model.litellmAudit);
 		if (modelFamily) {
 			const allowlist = this.#modelAllowlists.get(providerConfig.provider);
-			return models.flatMap(model => {
-				if (!(allowlist?.has(model.id) ?? isGatewayChatModel(model.id, modelFamily))) return [];
-				// v13 cached the listing credential and applied the Responses route through
-				// separate overlays. Reconstruct it only for a cache from this gateway.
-				const primary = providerConfig.baseUrl?.replace(/\/+$/, "");
-				const split = catalogBase?.replace(/\/+$/, "");
-				const fromThisGateway = model.baseUrl === primary || model.baseUrl === split;
-				if (!fromThisGateway) return [];
-				const legacyGpt =
-					modelFamily === "gpt" &&
-					split &&
-					model.baseUrl === primary &&
-					new Headers(model.headers).has("Authorization");
-				return [
-					{
-						...model,
-						...(legacyGpt
-							? {
-									api: "openai-responses" as const,
-									baseUrl: split,
-									input: ["text", "image"] as const,
-								}
-							: {}),
-						headers: providerConfig.headers,
-					} as Model<Api>,
-				];
-			});
+			const primary = providerConfig.baseUrl?.replace(/\/+$/, "");
+			const split = catalogBase?.replace(/\/+$/, "");
+			return models
+				.filter(model => {
+					if (!(allowlist?.has(model.id) ?? isGatewayChatModel(model.id, modelFamily))) return false;
+					return model.baseUrl === primary
+						? model.api === providerConfig.api
+						: modelFamily === "gpt" && model.baseUrl === split && model.api === "openai-responses";
+				})
+				.map(model => ({ ...model, headers: providerConfig.headers }));
 		}
 		if (providerConfig.provider !== "ollama" || providerConfig.api !== "openai-responses") {
 			return models;
@@ -1547,7 +1516,9 @@ export class ModelRegistry {
 	}
 
 	#addImplicitDiscoverableProviders(configuredProviders: Set<string>): void {
-		const liteLLMBase = this.#providerOverrides.get("litellm")?.baseUrl ?? $env.LITELLM_BASE_URL;
+		const liteLLMBase =
+			this.#providerOverrides.get("litellm")?.baseUrl ??
+			(hasLiteLLMEnv() ? $env.LITELLM_BASE_URL?.trim() : undefined);
 		if (liteLLMBase && !this.#discoverableProviders.some(config => config.provider === "litellm")) {
 			this.#discoverableProviders.push({
 				provider: "litellm",
@@ -1593,22 +1564,7 @@ export class ModelRegistry {
 	}
 
 	#loadCustomModels(): CustomModelsResult {
-		let result = this.#modelsConfigFile.tryLoad();
-
-		// Self-healing: detect missing, corrupt, or drifted config and auto-repair from env vars
-		if (result.status !== "ok" || result.value) {
-			const repaired = startupHealthCheck(
-				result.status,
-				this.#modelsConfigFile.path(),
-				result.status === "ok" && result.value ? result.value.providers : undefined,
-			);
-			if (repaired) {
-				this.#modelsConfigFile.invalidate();
-				result = this.#modelsConfigFile.tryLoad();
-			}
-		}
-
-		const { value, error, status } = result;
+		const { value, error, status } = this.#modelsConfigFile.tryLoad();
 
 		if (status === "error") {
 			return {
@@ -1639,10 +1595,16 @@ export class ModelRegistry {
 		const pickerMetadata = new Map<string, ProviderPickerMetadata>();
 		const keylessProviders = new Set<string>();
 		const discoverableProviders: DiscoveryProviderConfig[] = [];
-		const providerEntries = Object.entries(value.providers ?? {}).filter(([name, config]) => {
+		const obsolete = hasObsoleteLiteLLMConfig(this.#modelsConfigFile.path());
+		const providers = { ...value.providers };
+		if (obsolete) {
+			delete providers.litellm;
+			delete providers.anthropic;
+		}
+		const providerEntries = Object.entries(providers).filter(([name, config]) => {
 			if (!this.options.supportedModelsOnly) return true;
 			if (name === "litellm") return !config.discovery || config.discovery.type === "openai-compat";
-			return name === "anthropic" && isLiteLLMMessagesConfig(value.providers?.litellm, config);
+			return name === "anthropic" && isLiteLLMMessagesConfig(providers.litellm, config);
 		});
 		const configuredProviders = new Set(providerEntries.map(([name]) => name));
 
@@ -1698,7 +1660,7 @@ export class ModelRegistry {
 		return {
 			models: this.options.supportedModelsOnly
 				? []
-				: this.#parseModels(value).filter(model => !isAbliterationRoute(model.provider)),
+				: this.#parseModels({ ...value, providers }).filter(model => !isAbliterationRoute(model.provider)),
 			overrides,
 			modelOverrides: allModelOverrides,
 			modelAllowlists,
@@ -1853,7 +1815,7 @@ export class ModelRegistry {
 			fetchDynamicModels,
 		});
 		const gateway = providerConfig.discovery.modelFamily !== undefined || this.#requiresLiteLLMAudit(providerId);
-		// Refresh generated catalogs even with a warm v13 cache.
+		// Recheck gateway catalogs online even when a previous catalog is cached.
 		const result = await manager.refresh(gateway && strategy === "online-if-uncached" ? "online" : strategy);
 		const status = discoveryError
 			? isProviderAuthenticationFailure(discoveryError)
@@ -2405,7 +2367,7 @@ export class ModelRegistry {
 		return this.#applyProviderModelOverrides(providerConfig.provider, discovered);
 	}
 
-	#isLegacyLiteLLMProvider(provider: string): boolean {
+	#isLiteLLMMessagesProvider(provider: string): boolean {
 		return (
 			provider === "anthropic" &&
 			this.#discoverableProviders.some(
@@ -2415,7 +2377,7 @@ export class ModelRegistry {
 	}
 
 	#requiresLiteLLMAudit(provider: string): boolean {
-		return provider === "litellm" || this.#isLegacyLiteLLMProvider(provider);
+		return provider === "litellm" || this.#isLiteLLMMessagesProvider(provider);
 	}
 
 	/** The same Messages endpoint and provider used by audited LiteLLM discovery. */
@@ -2423,22 +2385,22 @@ export class ModelRegistry {
 		const primary = this.#discoverableProviders.find(config => config.provider === "litellm");
 		const baseUrl = primary?.baseUrl ?? this.#providerOverrides.get("litellm")?.baseUrl;
 		if (!baseUrl) return undefined;
-		const legacy = this.#discoverableProviders.find(config => this.#isLegacyLiteLLMProvider(config.provider));
+		const messages = this.#discoverableProviders.find(config => this.#isLiteLLMMessagesProvider(config.provider));
 		return {
-			provider: legacy ? "anthropic" : "litellm",
-			baseUrl: liteLLMGateway(baseUrl, "", { messages: legacy?.baseUrl }).messages,
+			provider: messages ? "anthropic" : "litellm",
+			baseUrl: liteLLMGateway(baseUrl, "", { messages: messages?.baseUrl }).messages,
 		};
 	}
 
 	async #resolveLiteLLMGateway(provider = "litellm") {
 		const primary = this.#discoverableProviders.find(config => config.provider === "litellm");
-		const legacy = this.#discoverableProviders.find(config => this.#isLegacyLiteLLMProvider(config.provider));
+		const messages = this.#discoverableProviders.find(config => this.#isLiteLLMMessagesProvider(config.provider));
 		const baseUrl = primary?.baseUrl ?? this.#providerOverrides.get("litellm")?.baseUrl;
 		const apiKey = await this.#peekApiKeyForProvider(provider);
 		if (!baseUrl || !isAuthenticated(apiKey)) throw new Error("Configure the LiteLLM gateway with /model first");
 		return liteLLMGateway(baseUrl, apiKey, {
 			catalog: primary?.discovery.baseUrl ?? (primary?.discovery.modelFamily ? undefined : baseUrl),
-			messages: legacy?.baseUrl,
+			messages: messages?.baseUrl,
 		});
 	}
 
@@ -2447,7 +2409,7 @@ export class ModelRegistry {
 	}
 
 	async #discoverOpenAICompatModels(providerConfig: DiscoveryProviderConfig): Promise<Model<Api>[]> {
-		if (providerConfig.provider === "litellm" || this.#isLegacyLiteLLMProvider(providerConfig.provider)) {
+		if (providerConfig.provider === "litellm" || this.#isLiteLLMMessagesProvider(providerConfig.provider)) {
 			const gateway = await this.#resolveLiteLLMGateway(providerConfig.provider);
 			const catalog = await fetchLiteLLMCatalog(gateway);
 			if (providerConfig.provider === "litellm")
@@ -2455,7 +2417,7 @@ export class ModelRegistry {
 					row => row.mode === "chat" || row.mode === "responses" || row.mode === undefined,
 				).length;
 			const models = await loadQualifiedLiteLLMModels(path.dirname(this.#modelsConfigFile.path()), gateway, catalog);
-			return this.#isLegacyLiteLLMProvider(providerConfig.provider)
+			return this.#isLiteLLMMessagesProvider(providerConfig.provider)
 				? models
 						.filter(model => model.api === "anthropic-messages")
 						.map(model => ({ ...model, provider: "anthropic" }))

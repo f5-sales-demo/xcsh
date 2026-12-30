@@ -39,10 +39,11 @@ failed candidate or driver before another run. `--scenario` selects a diagnostic
 its receipt does not claim complete-matrix acceptance.
 
 Use `--startup-matrix` with the deterministic backend to exercise the interactive
-startup banner at 36, 76, and 120 columns. The matrix opens `/login`, reviews a
-synthetic provider and model, applies a wizard profile, and relaunches the same
-profile. It also checks resume, quiet startup, environment credential diagnostics,
-the optional F5 XC shortcut, and explicit profile summaries. Use `--startup-case` and `--columns`
+startup banner at 36, 76, and 120 columns. The matrix checks first-run provider
+setup and cancellation, then opens `/model` again. It loads a synthetic connection,
+applies a model family, and checks the saved selection after relaunch.
+It also checks resume, quiet startup, environment credential diagnostics, the
+optional F5 XC shortcut, and explicit profile summaries. Use `--startup-case` and `--columns`
 to select a diagnostic subset. Startup receipts include synthetic viewports and
 the exact executable fingerprint. Raw streams and fixtures remain private.
 
