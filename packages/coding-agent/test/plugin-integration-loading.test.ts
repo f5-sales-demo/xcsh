@@ -110,69 +110,110 @@ describe("plugin CLI integration loading", () => {
 		expect(JSON.parse(probeOut)).toEqual({ id: "salesforce" });
 	}, 20_000);
 
-	test("reports every extension path and cause before refusing partial integration status", async () => {
-		tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-plugin-cli-home-"));
-		tempProject = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-plugin-cli-project-"));
-		const plugins: Record<string, unknown[]> = {};
-		const extensionPaths: string[] = [];
-		for (const fixtureId of ["first", "second"]) {
-			const pluginRoot = path.join(tempHome, "plugin-cache", fixtureId);
-			const extensionPath = path.join(pluginRoot, "extensions", "integration.ts");
-			extensionPaths.push(extensionPath);
-			await fs.mkdir(path.dirname(extensionPath), { recursive: true });
-			await fs.mkdir(path.join(pluginRoot, ".xcsh-plugin"), { recursive: true });
-			await fs.writeFile(
-				path.join(pluginRoot, ".xcsh-plugin", "plugin.json"),
-				JSON.stringify({
-					name: fixtureId,
-					version: "1.0.0",
-					extensions: ["extensions/integration.ts"],
-					lifecycle: {
-						mode: "integrated",
-						integrations: [fixtureId],
-						requirements: [],
-						collectedData: [],
-						pluginDependencies: [],
-						setupRequired: false,
-					},
-				}),
-			);
-			await fs.writeFile(
-				extensionPath,
-				`export default function () { throw new Error("${fixtureId} fixture import failed"); }`,
-			);
-			plugins[`${fixtureId}@test-marketplace`] = [{ scope: "user", installPath: pluginRoot, version: "1.0.0" }];
-		}
-		await fs.mkdir(path.join(tempHome, ".xcsh", "plugins"), { recursive: true });
-		await fs.writeFile(
-			path.join(tempHome, ".xcsh", "plugins", "installed_plugins.json"),
-			JSON.stringify({ version: 2, plugins }),
-		);
-		const child = Bun.spawn(
-			[process.execPath, new URL("../src/cli.ts", import.meta.url).pathname, "plugin", "status", "first", "--json"],
-			{ cwd: tempProject, env: { ...process.env, HOME: tempHome }, stdout: "pipe", stderr: "pipe" },
-		);
-		const [exitCode, stdout, stderr] = await Promise.all([
-			child.exited,
-			new Response(child.stdout).text(),
-			new Response(child.stderr).text(),
-		]);
-		expect(exitCode).toBe(1);
-		expect(stdout).toBe("");
-		expect(stderr).toContain("Unable to load 2 plugin extension(s)");
-		for (const extensionPath of extensionPaths) expect(stderr).toContain(extensionPath);
-		expect(stderr).toContain("first fixture import failed");
-		expect(stderr).toContain("second fixture import failed");
-	}, 20_000);
-
-	test.each([true, false])(
-		"project enabled=%s selects one integration across different marketplaces",
-		async enabled => {
+	const loadFailureModes = ["unscoped", "scoped", "missing-entry"] as const;
+	test.each(loadFailureModes)(
+		"reports %s integration load errors",
+		async mode => {
 			tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-plugin-cli-home-"));
 			tempProject = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-plugin-cli-project-"));
+			const cache = path.join(await fs.realpath(tempHome), "plugin-cache");
+			const cacheAlias = path.join(tempHome, "plugin-cache-alias");
+			await fs.mkdir(cache);
+			await fs.symlink(cache, cacheAlias, "dir");
+			const plugins: Record<string, unknown[]> = {};
+			const extensionPaths: string[] = [];
+			for (const fixtureId of ["first", "first-other"]) {
+				const pluginRoot = path.join(cache, fixtureId);
+				const extensionPath = path.join(pluginRoot, "extensions", "integration.ts");
+				extensionPaths.push(extensionPath);
+				await fs.mkdir(path.dirname(extensionPath), { recursive: true });
+				await fs.mkdir(path.join(pluginRoot, ".xcsh-plugin"), { recursive: true });
+				await fs.writeFile(
+					path.join(pluginRoot, ".xcsh-plugin", "plugin.json"),
+					JSON.stringify({
+						name: fixtureId,
+						version: "1.0.0",
+						extensions: ["extensions/integration.ts"],
+						lifecycle: {
+							mode: "integrated",
+							integrations: [fixtureId],
+							requirements: [],
+							collectedData: [],
+							pluginDependencies: [],
+							setupRequired: false,
+						},
+					}),
+				);
+				if (mode !== "missing-entry" || fixtureId !== "first") {
+					await fs.writeFile(
+						extensionPath,
+						`export default function () { throw new Error("${fixtureId} fixture import failed"); }`,
+					);
+				}
+				plugins[`${fixtureId}@test-marketplace`] = [
+					{ scope: "user", installPath: path.join(cacheAlias, fixtureId), version: "1.0.0" },
+				];
+			}
+			await fs.mkdir(path.join(tempHome, ".xcsh", "plugins"), { recursive: true });
+			await fs.writeFile(
+				path.join(tempHome, ".xcsh", "plugins", "installed_plugins.json"),
+				JSON.stringify({ version: 2, plugins }),
+			);
+			const scopeArgs = mode === "unscoped" ? [] : ["--scope", "user"];
+			const child = Bun.spawn(
+				[
+					process.execPath,
+					new URL("../src/cli.ts", import.meta.url).pathname,
+					"plugin",
+					"status",
+					"first",
+					"--json",
+					...scopeArgs,
+				],
+				{ cwd: tempProject, env: { ...process.env, HOME: tempHome }, stdout: "pipe", stderr: "pipe" },
+			);
+			const [exitCode, stdout, stderr] = await Promise.all([
+				child.exited,
+				new Response(child.stdout).text(),
+				new Response(child.stderr).text(),
+			]);
+			expect(exitCode).toBe(1);
+			expect(stdout).toBe("");
+			if (mode === "unscoped") {
+				expect(stderr).toContain("Unable to load 2 plugin extension(s)");
+				expect(stderr).toContain(extensionPaths[1]);
+				expect(stderr).toContain("first-other fixture import failed");
+			} else {
+				expect(stderr).toContain("Unable to load 1 plugin extension(s)");
+				expect(stderr).not.toContain("first-other");
+			}
+			if (mode === "missing-entry") {
+				expect(stderr).toContain(path.join(cacheAlias, "first"));
+				expect(stderr).toContain("no extension entrypoint could be loaded");
+			} else {
+				expect(stderr).toContain(extensionPaths[0]);
+				expect(stderr).toContain("first fixture import failed");
+			}
+		},
+		20_000,
+	);
+
+	test.each([
+		{ enabled: true, statusScope: undefined },
+		{ enabled: false, statusScope: undefined },
+		{ enabled: true, statusScope: "project" },
+	])(
+		"project enabled=$enabled status scope=$statusScope selects one integration across different marketplaces",
+		async ({ enabled, statusScope }) => {
+			tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-plugin-cli-home-"));
+			tempProject = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-plugin-cli-project-"));
+			const cache = path.join(tempHome, "plugin-cache");
+			const cacheAlias = path.join(tempHome, "plugin-cache-alias");
+			await fs.mkdir(cache);
+			await fs.symlink(cache, cacheAlias, "dir");
 			for (const scope of ["user", "project"] as const) {
 				const marketplace = scope === "user" ? "canonical" : "staging";
-				const pluginRoot = path.join(tempHome, "plugin-cache", scope);
+				const pluginRoot = path.join(cache, scope);
 				await fs.mkdir(path.join(pluginRoot, "extensions"), { recursive: true });
 				await fs.mkdir(path.join(pluginRoot, ".xcsh-plugin"), { recursive: true });
 				await fs.writeFile(
@@ -213,7 +254,12 @@ describe("plugin CLI integration loading", () => {
 						version: 2,
 						plugins: {
 							[`scope-test@${marketplace}`]: [
-								{ scope, installPath: pluginRoot, version: "1.0.0", enabled: scope === "user" || enabled },
+								{
+									scope,
+									installPath: path.join(cacheAlias, scope),
+									version: "1.0.0",
+									enabled: scope === "user" || enabled,
+								},
 							],
 						},
 					}),
@@ -227,6 +273,7 @@ describe("plugin CLI integration loading", () => {
 					"status",
 					"scope-test",
 					"--json",
+					...(statusScope ? ["--scope", statusScope] : []),
 				],
 				{ cwd: tempProject, env: { ...process.env, HOME: tempHome }, stdout: "pipe", stderr: "pipe" },
 			);
