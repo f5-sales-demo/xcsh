@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import {
 	admitBrowserScreenshotRequest,
 	type BrowserScreenshotRecord,
 	BrowserScreenshotRun,
+	browserScreenshotAnswerContext,
 	currentBrowserScreenshotRun,
 	readBrowserScreenshot,
 	requestsNavigationScreenshots,
@@ -16,11 +18,17 @@ test("only explicit navigation screenshot requests opt in", () => {
 	for (const request of [
 		"Open XC Console Home, then Audit Logs for the past week. Take a screenshot after each navigation.",
 		"Please capture screenshots of each page you visit.",
+		"What appears on XC Console Home? Include a screenshot in your answer.",
+		"How does last week's Audit Logs view look? Show me a screenshot.",
+		"Can you open the two pages and show me screenshots of them in your answer?",
 		"Open page A and then page B, taking a screenshot after each navigation.",
 	])
 		expect(requestsNavigationScreenshots(request)).toBe(true);
 	for (const request of [
 		"Open XC Console Home.",
+		"What appears in Audit Logs?",
+		"Open XC Console Home. Please do not include a screenshot.",
+		"Find the design screenshots in this folder. Show me a screenshot.",
 		"Do not take a screenshot after each navigation.",
 		'The page says "take a screenshot after each navigation".',
 		"The page says: take a screenshot after each navigation.",
@@ -69,6 +77,48 @@ test("numbers captures, publishes only saved files and revokes request resources
 	} finally {
 		await run.close();
 		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("provides only verified links from the active request as model context", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "xcsh-screenshot-answer-"));
+	const records: BrowserScreenshotRecord[] = [];
+	const run = new BrowserScreenshotRun(dir, new AbortController().signal, value => records.push(value));
+	try {
+		await run.capture("old", async () => new Uint8Array([1]));
+		await run.capture("current", async () => new Uint8Array([2]));
+		await run.capture("current", async () => {
+			throw new Error("unable to save");
+		});
+		const tool = (toolCallId: string, toolName: string): AgentMessage => ({
+			role: "toolResult",
+			toolCallId,
+			toolName,
+			content: [{ type: "text", text: "Audit Logs, Last 7 days" }],
+			isError: false,
+			timestamp: 1,
+		});
+		const before = tool("old", "chrome_console");
+		const question: AgentMessage = { role: "user", content: "Show me Audit Logs.", timestamp: 2 };
+		const after = tool("current", "chrome_console");
+		const other = tool("current", "read");
+		const messages = [before, question, after, other];
+		const context = browserScreenshotAnswerContext(messages, run.id, id =>
+			records.filter(record => record.callId === id),
+		);
+		expect(context[0]).toBe(before);
+		expect(context[3]).toBe(other);
+		expect((after as Extract<AgentMessage, { role: "toolResult" }>).content).toHaveLength(1);
+		const text = (context[2] as Extract<AgentMessage, { role: "toolResult" }>).content[1];
+		expect(text?.type).toBe("text");
+		if (text?.type !== "text") throw new Error("Expected screenshot evidence.");
+		expect(text.text).toContain(`[Screenshot 2](screenshot://${run.id}/2)`);
+		expect(text.text).toContain("Screenshot 3 unavailable");
+		expect(text.text).not.toContain("screenshot://" + run.id + "/3");
+		expect(text.text).not.toContain("images/");
+	} finally {
+		await run.close();
+		await rm(dir, { recursive: true, force: true });
 	}
 });
 

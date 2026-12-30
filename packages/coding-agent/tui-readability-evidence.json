@@ -552,14 +552,14 @@
       "c4fd3c74"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
-      "3252b664",
-      "6c41974e",
-      "1f2ac5a5",
-      "5ca15065",
-      "416a8f4c",
-      "fd091f9b",
-      "223e1666",
-      "c56d2f78"
+      "70679429",
+      "5f4cdeda",
+      "fe1e0337",
+      "4cd3a4a7",
+      "6d84a941",
+      "2751bf7c",
+      "ae1a3c80",
+      "a14574a9"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
@@ -2377,19 +2377,25 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 938,
+      "line": 942,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 955,
+      "line": 951,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 979,
+      "line": 968,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
+      "line": 992,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

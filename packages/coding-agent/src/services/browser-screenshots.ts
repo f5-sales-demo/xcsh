@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import { readBoundedFile } from "../utils/bounded-file";
 
 export const BROWSER_SCREENSHOT_ENTRY = "browser_screenshot";
@@ -60,14 +61,55 @@ export function requestsNavigationScreenshots(text: string): boolean {
 		.replace(/\x60+[\s\S]*?(?:\x60+|$)|"[^"]*(?:"|$)|“[^”]*(?:”|$)|‘[^’]*(?:’|$)|(?<!\w)'[^']*'(?!\w)/g, " ");
 	const request =
 		/(?:^|[.!?;\n]\s*|\b(?:and|then)\s+|,\s+)(?:(?:please|also|now|can you|could you|would you|i want you to)\s+)*(?:take|taking|capture|capturing|save|saving)\s+(?:(?:a|one|the)\s+)?screenshots?\s+(?:(?:after|for|on|of)\s+(?:each|every)\s+(?:(?:completed|new|browser)\s+)?(?:navigation|page(?:\s+you\s+(?:visit|open))?|route(?:\s+change)?)|as\s+you\s+navigate)\b/i;
+	const asksForScreenshot =
+		/(?:^|\b(?:and|then)\s+|[,–—]\s+)(?:(?:please|also|can you|could you|would you)\s+)*(?:include|take|capture|provide|attach|show(?: me)?)\s+(?:(?:a|the|one|some)\s+)?screenshots?\b/i;
+	const hasBrowserTarget =
+		/\b(?:chrome|browser|xc console|f5 distributed cloud console|audit logs?|pages?|website|navigate|visit|https?:\/\/)\b/i.test(
+			visible,
+		);
 	// A negated or reported instruction must not become an imperative when split at "and" or "then".
 	const clauses = visible.split(/(?:[!?;]|\.(?=\s|$)|\n)+/);
 	return clauses.some(
 		clause =>
 			!/(\b(?:do not|don['’]t|never|avoid|without|instead of|should not|must not|no need|skip)\b|\b(?:says?|said|reads?|mentions?|quote|example|instructions?)\s*[:,])/i.test(
 				clause,
-			) && request.test(clause.trim()),
+			) &&
+			(request.test(clause.trim()) || (hasBrowserTarget && asksForScreenshot.test(clause.trim()))),
 	);
+}
+
+/** Expose only committed receipts to the answer model. The tool result and journal retain their original content. */
+export function browserScreenshotAnswerContext(
+	messages: AgentMessage[],
+	runId: string,
+	read: (callId: string) => readonly BrowserScreenshotRecord[],
+): AgentMessage[] {
+	const user = messages.findLastIndex(message => message.role === "user");
+	return messages.map((message, index) => {
+		if (
+			index <= user ||
+			message.role !== "toolResult" ||
+			(message.toolName !== "puppeteer" && message.toolName !== "chrome_console")
+		)
+			return message;
+		const captures = read(message.toolCallId).filter(record => record.runId === runId);
+		if (!captures.length) return message;
+		const evidence = captures.map(record =>
+			record.path !== undefined
+				? `[Screenshot ${record.order}](${browserScreenshotHref(record)})`
+				: `Screenshot ${record.order} unavailable`,
+		);
+		return {
+			...message,
+			content: [
+				...message.content,
+				{
+					type: "text",
+					text: `Screenshot evidence recorded by xcsh for this tool call: ${evidence.join("; ")}. Cite the saved Markdown links inline in the sentences that explain what the navigation showed or which page supports the answer. Use the tool result to answer and describe only what it supports.`,
+				},
+			],
+		};
+	});
 }
 
 async function requireDirectory(directory: string): Promise<void> {

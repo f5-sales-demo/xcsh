@@ -44,6 +44,8 @@ import {
 	admitBrowserScreenshotRequest,
 	BROWSER_SCREENSHOT_ENTRY,
 	BrowserScreenshotRun,
+	browserScreenshotAnswerContext,
+	currentBrowserScreenshotRun,
 	requestsNavigationScreenshots,
 	withBrowserScreenshotRequests,
 } from "../services/browser-screenshots";
@@ -1324,12 +1326,18 @@ export class AgentSession {
 			this.agent.setSessionContextTransform(messages => {
 				const active = this.getActiveToolNames();
 				const available = this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold");
-				return this.#blindfoldTaskIntent.context(
+				const contextual = this.#blindfoldTaskIntent.context(
 					messages,
 					this.sessionId,
 					active.includes("xcsh_blindfold"),
 					available && (active.includes("xcsh_blindfold") || active.includes("search_tool_bm25")),
 				);
+				const screenshots = currentBrowserScreenshotRun();
+				return screenshots
+					? browserScreenshotAnswerContext(contextual, screenshots.id, callId =>
+							this.sessionManager.browserScreenshotsForCall(callId),
+						)
+					: contextual;
 			}),
 		);
 		this.#restoreModelFamilyFromBranch();
@@ -8015,7 +8023,7 @@ export class AgentSession {
 						contextOnly: true,
 						display: false,
 						content:
-							"For this request xcsh automatically saves a screenshot after each browser navigation. Use the browser tool (named puppeteer) for ordinary pages and chrome_console for XC Console navigation. Navigate each requested page in sequence. The host displays saved screenshots in the transcript. You do not need to call a separate screenshot action.",
+							"For this request xcsh automatically saves a screenshot after each browser navigation. Use the browser tool (named puppeteer) for ordinary pages and chrome_console for XC Console navigation. Navigate each requested page in sequence. Answer the user's question in natural language using the tool results. Work the provided saved screenshot Markdown links into the relevant explanation sentences and pair each one with the page or finding it supports. Call a separate screenshot action only when automatic navigation capture was not requested.",
 						attribution: "agent",
 						timestamp: Date.now(),
 					});

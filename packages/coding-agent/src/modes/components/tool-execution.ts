@@ -929,7 +929,20 @@ export class ToolExecutionComponent extends Container {
 		if (!pending && !this.#incomplete && api) lines.push(...api.preview(width));
 		const namedLink = this.#consoleLinks?.named;
 		if (namedLink && !this.#incomplete) lines.push(...this.#renderConsoleLink(namedLink, width, false));
-		for (const capture of this.#readScreenshots?.() ?? []) {
+		const captures = this.#readScreenshots?.() ?? [];
+		if (captures.length && complete && !complete.isError) {
+			const details = complete.details;
+			const page =
+				this.#toolName === "chrome_console"
+					? [details?.title, details?.timeRange]
+					: [details?.action === "goto" ? details.result : undefined];
+			const evidence = page.filter(value => typeof value === "string" && value.trim()).join(" · ");
+			if (evidence) {
+				const text = safeToolText(evidence).replace(/\s+/g, " ").trim();
+				lines.push(theme.fg("dim", truncateToWidth(text, width)));
+			}
+		}
+		for (const capture of captures) {
 			const label = `Screenshot ${capture.order}`;
 			if (capture.path === undefined) {
 				const reason = capture.error === "settle" ? "requested page did not render" : "could not save";

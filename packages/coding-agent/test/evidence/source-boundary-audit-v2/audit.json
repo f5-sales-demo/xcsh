@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "1271ac420186045c6403a10e39359d11edb99838",
-  "fingerprint": "196edc2d96be352f08323afc7fdae64072711b5b9dbed04ca27c671ef9d668f7",
+  "revision": "f8cf18eebf3516c2954cd83dc76174f668c5588b",
+  "fingerprint": "548db2d6848e35890f8eab2927845a0dba1f06682eaaebd71a488e57adfe0b0d",
   "counts": {
     "total": 289,
     "components": 135,
@@ -558,6 +558,7 @@
         "packages/coding-agent/test/blindfold-tool.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/branding-lowercase.test.ts",
+        "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/browser/chat-handler.configure.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
         "packages/coding-agent/test/browser/chat-handler.server-tools.test.ts",
@@ -8833,7 +8834,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "3252b6646c41974e1f2ac5a55ca15065416a8f4cfd091f9b223e1666c56d2f78",
+      "sha256": "706794295f4cdedafe1e03374cd3a4a76d84a9412751bf7cae1a3c80a14574a9",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -12028,6 +12029,7 @@
         "packages/coding-agent/test/blindfold-service.test.ts",
         "packages/coding-agent/test/blindfold-tool.test.ts",
         "packages/coding-agent/test/browser-screenshots-pty.test.ts",
+        "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/browser/auth-detect.test.ts",
         "packages/coding-agent/test/browser/chat-handler.test.ts",
         "packages/coding-agent/test/browser/extension-contract.test.ts",

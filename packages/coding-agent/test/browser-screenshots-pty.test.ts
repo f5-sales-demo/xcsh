@@ -8,6 +8,7 @@ import {
 	BROWSER_SCREENSHOT_ENTRY,
 	type BrowserScreenshotRecord,
 	BrowserScreenshotRun,
+	browserScreenshotHref,
 } from "../src/services/browser-screenshots";
 import { writeArtifactSidebarFixture } from "./fixtures/artifact-sidebar";
 
@@ -17,7 +18,7 @@ const png = Buffer.from(
 );
 
 test.skipIf(process.platform === "win32")(
-	"reopens recorded screenshot links from a resumed journal",
+	"reopens screenshot links in both the answer and tool cards from a resumed journal",
 	async () => {
 		const root = await realpath(await mkdtemp(join(tmpdir(), "xcsh-screenshot-pty-")));
 		const terminal = new xterm.Terminal({ cols: 152, rows: 32, allowProposedApi: true });
@@ -77,10 +78,24 @@ test.skipIf(process.platform === "win32")(
 						toolName: name,
 						isError: false,
 						content: [{ type: "text", text: "Opened fixture" }],
+						details: index === 1 ? { title: "Audit Logs overview", timeRange: "Last 7 days" } : undefined,
 						timestamp: Date.now(),
 					},
 				});
 			}
+			append({
+				type: "message",
+				message: {
+					...assistant,
+					stopReason: "stop",
+					content: [
+						{
+							type: "text",
+							text: `The second page shows Audit Logs ([audit screenshot](${browserScreenshotHref(captures[1]!)})).`,
+						},
+					],
+				},
+			});
 			await Bun.write(fixture.session, entries.map(entry => JSON.stringify(entry)).join("\n") + "\n");
 			child = Bun.spawn([process.execPath, resolve(import.meta.dir, "../src/cli.ts"), ...fixture.args], {
 				cwd: root,
@@ -105,7 +120,9 @@ test.skipIf(process.platform === "win32")(
 				await until("Add Model Provider", true, 30_000);
 				send("\x1b[27;1u\x1b[27;1u");
 				await until("Add Model Provider", false);
-				click(await until("Screenshot 2"), "Screenshot 2");
+				await until("Audit Logs overview · Last 7 days");
+				await until("Screenshot 2");
+				click(await until("The second page shows Audit Logs"), "audit screenshot");
 				await until("› Screenshot 2");
 				await until("002.png");
 				send("\x1b[A");
