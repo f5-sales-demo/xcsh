@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
+import { maxSurveyPages, type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { surveyResponseLimit } from "../src/services/chrome-console/survey-response";
 
@@ -278,7 +278,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		try {
 			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
 			try {
-				const visit = (progress?: SurveyProgress) =>
+				const visit = (progress?: SurveyProgress, maxPages?: number) =>
 					visitSurveyPage({
 						page: browser.page,
 						proxy,
@@ -289,6 +289,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						mode: "direct",
 						signal: controller.signal,
 						progress,
+						maxPages,
 						timeout: { navigation: 5_000, action: 4_000 },
 					});
 				const first = await visit();
@@ -299,6 +300,11 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				expect(resumed.structure.at(-1)?.pageRange).toEqual({ first: 14, last: 14, total: 14 });
 				expect(resumed.coverage).toEqual({ interactions: "complete", responses: "complete" });
 				expect(resumed.progress.pending).toEqual([]);
+
+				await browser.page.goto("about:blank");
+				const complete = await visit(undefined, maxSurveyPages);
+				expect(complete.structure.at(-1)?.pageRange).toEqual({ first: 14, last: 14, total: 14 });
+				expect(complete.coverage).toEqual({ interactions: "complete", responses: "complete" });
 			} finally {
 				await browser.close();
 			}
@@ -307,7 +313,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			proxy.close();
 		}
 	},
-	45_000,
+	70_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
