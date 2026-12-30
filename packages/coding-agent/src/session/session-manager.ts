@@ -32,6 +32,8 @@ import type { ImageDraftSnapshot } from "../modes/components/image-draft";
 import {
 	BROWSER_SCREENSHOT_ENTRY,
 	type BrowserScreenshotRecord,
+	browserScreenshotLabel,
+	browserScreenshotPurpose,
 	browserScreenshotRecord,
 } from "../services/browser-screenshots";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
@@ -1659,6 +1661,7 @@ export class SessionManager {
 	#browserScreenshots?: {
 		leaf: string | null;
 		calls: Map<string, BrowserScreenshotRecord[]>;
+		labels: Map<string, string>;
 		runs: Map<string, Extract<BrowserScreenshotRecord, { path: string }>[]>;
 	};
 	#usageStatistics = {
@@ -3368,8 +3371,14 @@ export class SessionManager {
 	#browserScreenshotIndex() {
 		if (this.#browserScreenshots?.leaf === this.#leafId) return this.#browserScreenshots;
 		const calls = new Map<string, BrowserScreenshotRecord[]>();
+		const labels = new Map<string, string>();
 		const runs = new Map<string, Extract<BrowserScreenshotRecord, { path: string }>[]>();
 		for (const entry of this.getBranch()) {
+			if (entry.type === "message" && entry.message.role === "toolResult") {
+				const { toolName, toolCallId, details } = entry.message;
+				if (toolName === "puppeteer" || toolName === "chrome_console")
+					labels.set(toolCallId, browserScreenshotPurpose(toolName, details));
+			}
 			if (entry.type !== "custom" || entry.customType !== BROWSER_SCREENSHOT_ENTRY) continue;
 			const record = browserScreenshotRecord(entry.data);
 			if (!record) continue;
@@ -3382,8 +3391,14 @@ export class SessionManager {
 				runs.set(record.runId, run);
 			}
 		}
-		this.#browserScreenshots = { leaf: this.#leafId, calls, runs };
+		this.#browserScreenshots = { leaf: this.#leafId, calls, labels, runs };
 		return this.#browserScreenshots;
+	}
+
+	browserScreenshotCaption(record: BrowserScreenshotRecord): string {
+		return browserScreenshotLabel(record, undefined, {
+			title: this.#browserScreenshotIndex().labels.get(record.callId),
+		});
 	}
 
 	browserScreenshotsForCall(callId: string): readonly BrowserScreenshotRecord[] {

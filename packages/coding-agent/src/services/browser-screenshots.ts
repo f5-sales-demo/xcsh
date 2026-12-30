@@ -17,6 +17,7 @@ export type BrowserScreenshotRecord = {
 	callId: string;
 	runId: string;
 	order: number;
+	label?: string;
 } & ({ path: string; project: string; digest: string; error?: never } | { error: "save" | "settle"; path?: never });
 
 type SavedScreenshot = Extract<BrowserScreenshotRecord, { path: string }>;
@@ -43,6 +44,77 @@ export function browserScreenshotRecord(value: unknown): BrowserScreenshotRecord
 		/^[a-f0-9]{64}$/.test(record.digest)
 	)
 		return record;
+}
+
+function shortCaptureLabel(value: unknown): string | undefined {
+	if (typeof value !== "string") return;
+	const words = (
+		Bun.stripANSI(value)
+			.slice(0, 512)
+			.match(/[\p{L}\p{M}\p{N}]+(?:[’'-][\p{L}\p{M}\p{N}]+)*/gu) ?? []
+	)
+		.filter(word => word.length <= 32 && !/^(?:screen-?shots?|captures?)(?:-?\d+)?$/i.test(word))
+		.slice(0, 3);
+	if (!words.some(word => /\p{L}/u.test(word))) return;
+	return words.map(word => word.replace(/^\p{L}/u, letter => letter.toUpperCase())).join(" ");
+}
+
+function capturePageTitle(value: unknown): string | undefined {
+	if (typeof value !== "string" || /^[a-z][a-z\d+.-]*:\/\//i.test(value.trim())) return;
+	for (const part of value.split(/\s*\|\s*|\s+[-–—]\s+/)) {
+		const label = shortCaptureLabel(part);
+		if (label) return label;
+	}
+}
+
+function capturePathLabel(value: unknown): string | undefined {
+	if (typeof value !== "string" || !URL.canParse(value)) return;
+	const url = new URL(value);
+	if (url.protocol !== "http:" && url.protocol !== "https:") return;
+	try {
+		const segment = decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) ?? "");
+		if (!/^[\p{L}][\p{L}\p{M}\p{N}_ -]{0,63}(?:\.[a-z\d]{1,8})?$/iu.test(segment)) return;
+		return shortCaptureLabel(segment.replace(/\.[a-z\d]{1,8}$/i, "").replace(/[_-]/g, " "));
+	} catch {
+		return;
+	}
+}
+
+export function browserScreenshotPurpose(toolName?: string, details?: unknown): string {
+	const page = details as
+		| {
+				view?: unknown;
+				title?: unknown;
+				result?: unknown;
+				url?: unknown;
+				headings?: unknown;
+				timeRange?: unknown;
+		  }
+		| undefined;
+	if (toolName === "chrome_console") {
+		if (page?.view === "home") return "Console Home";
+		if (page?.view === "audit-logs") {
+			if (typeof page.timeRange === "string") {
+				if (/\b7 days\b/i.test(page.timeRange)) return "Weekly Audit Logs";
+				if (/\b24 hours\b/i.test(page.timeRange)) return "Daily Audit Logs";
+			}
+			return "Audit Logs";
+		}
+		const heading = Array.isArray(page?.headings) ? page.headings[0] : undefined;
+		return capturePageTitle(heading) ?? capturePageTitle(page?.title) ?? "Console Page";
+	}
+	const heading = Array.isArray(page?.headings) ? page.headings[0] : undefined;
+	return (
+		capturePageTitle(heading) ??
+		capturePageTitle(page?.title) ??
+		capturePageTitle(page?.result) ??
+		capturePathLabel(page?.url) ??
+		"Browser Page"
+	);
+}
+
+export function browserScreenshotLabel(record: BrowserScreenshotRecord, toolName?: string, details?: unknown): string {
+	return shortCaptureLabel(record.label) ?? browserScreenshotPurpose(toolName, details);
 }
 
 export function browserScreenshotHref(record: BrowserScreenshotRecord): string {
@@ -94,11 +166,12 @@ export function browserScreenshotAnswerContext(
 			return message;
 		const captures = read(message.toolCallId).filter(record => record.runId === runId);
 		if (!captures.length) return message;
-		const evidence = captures.map(record =>
-			record.path !== undefined
-				? `[Screenshot ${record.order}](${browserScreenshotHref(record)})`
-				: `Screenshot ${record.order} unavailable`,
-		);
+		const evidence = captures.map(record => {
+			const label = browserScreenshotLabel(record, message.toolName, message.details);
+			return record.path !== undefined
+				? `[${label}](${browserScreenshotHref(record)})`
+				: `${label} capture unavailable`;
+		});
 		return {
 			...message,
 			content: [
@@ -199,12 +272,15 @@ export class BrowserScreenshotRun {
 	async capture(
 		callId: string,
 		getPixels: () => Promise<Uint8Array>,
-		signal = this.signal,
-		error: "save" | "settle" = "save",
+		options: { signal?: AbortSignal; error?: "save" | "settle"; label?: string | (() => string) } = {},
 	): Promise<void> {
+		const { signal = this.signal, error = "save" } = options;
 		signal.throwIfAborted();
 		const order = ++this.#order;
-		const record = { callId, runId: this.id, order };
+		const record = () => {
+			const label = shortCaptureLabel(typeof options.label === "function" ? options.label() : options.label);
+			return { callId, runId: this.id, order, ...(label && { label }) };
+		};
 		const path = screenshotPath(this.id, order);
 		let created: { file: string; dir: string } | undefined;
 		try {
@@ -226,7 +302,7 @@ export class BrowserScreenshotRun {
 			}
 			await requireDirectory(dir);
 			signal.throwIfAborted();
-			this.publish({ ...record, path, project: digestOf(project), digest: digestOf(bytes) });
+			this.publish({ ...record(), path, project: digestOf(project), digest: digestOf(bytes) });
 		} catch {
 			if (created) {
 				const { file, dir } = created;
@@ -235,7 +311,7 @@ export class BrowserScreenshotRun {
 					.catch(() => {});
 			}
 			signal.throwIfAborted();
-			this.publish({ ...record, error });
+			this.publish({ ...record(), error });
 		}
 	}
 

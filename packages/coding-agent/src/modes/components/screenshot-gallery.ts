@@ -9,7 +9,11 @@ import {
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
-import { type BrowserScreenshotRecord, readBrowserScreenshot } from "../../services/browser-screenshots";
+import {
+	type BrowserScreenshotRecord,
+	browserScreenshotLabel,
+	readBrowserScreenshot,
+} from "../../services/browser-screenshots";
 import { theme } from "../theme/theme";
 import type { ArtifactPanel } from "./artifact-reader";
 import { ImageInspector } from "./image-inspector";
@@ -112,6 +116,7 @@ export class ScreenshotGallery implements ArtifactPanel {
 		private readonly showImages: () => boolean,
 		private readonly requestRender: () => void,
 		private readonly overlay?: ScreenshotOverlay,
+		private readonly caption: (record: SavedScreenshot) => string = browserScreenshotLabel,
 	) {
 		this.#order = order;
 	}
@@ -174,7 +179,7 @@ export class ScreenshotGallery implements ArtifactPanel {
 		if (initialIndex < 0) return;
 		const images = captures.map(record => ({
 			id: String(record.order),
-			label: `Screenshot ${record.order}`,
+			label: this.caption(record),
 			path: record.path,
 			data: "",
 			mimeType: "image/png",
@@ -246,7 +251,7 @@ export class ScreenshotGallery implements ArtifactPanel {
 		}
 		for (const record of visible) {
 			const active = record.order === this.#order;
-			const label = truncateToWidth(`${active ? "› " : "  "}Screenshot ${record.order}`, width - labelInset.length);
+			const label = truncateToWidth(`${active ? "› " : "  "}${this.caption(record)}`, width - labelInset.length);
 			const start = lines.length;
 			lines.push(labelInset + (active ? theme.selected(label) : theme.fg("text", label)));
 			if (graphics) {

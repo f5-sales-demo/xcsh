@@ -117,9 +117,11 @@ test.skipIf(process.platform === "win32").each([
 						isError: false,
 						content: [{ type: "text", text: "Opened fixture" }],
 						details:
-							index === 1
-								? { view: "audit-logs", title: "Audit Logs overview", timeRange: "Last 7 days" }
-								: undefined,
+							index === 0
+								? { action: "goto", result: "Navigation fixture one" }
+								: index === 1
+									? { view: "audit-logs", title: "Audit Logs overview", timeRange: "Last 7 days" }
+									: { view: "home" },
 						timestamp: Date.now(),
 					},
 				});
@@ -164,12 +166,12 @@ test.skipIf(process.platform === "win32").each([
 				await until("Add Model Provider", false);
 				await until("Chrome Console · Audit Logs");
 				await until("Last 7 days · Audit Logs overview");
-				await until("[Screenshot 2]");
+				await until("[Weekly Audit Logs]");
 				let beforeThumb = rasters.length;
 				if (graphics) {
 					let target: (typeof rasters)[number] | undefined;
 					for (let attempt = 0; attempt < 300 && !target; attempt++) {
-						const card = lines().findIndex(line => line.includes("[Screenshot 2]"));
+						const card = lines().findIndex(line => line.includes("[Weekly Audit Logs]"));
 						target = rasters.findLast(frame => frame.row === card + 2 && frame.rows <= 4);
 						if (!target) await Bun.sleep(20);
 					}
@@ -180,27 +182,29 @@ test.skipIf(process.platform === "win32").each([
 					beforeThumb = rasters.length;
 					mouseAt(target.row, target.col + 1);
 				} else click(await until("The second page shows Audit Logs"), "audit screenshot");
-				await until("› Screenshot 2");
+				await until("› Weekly Audit Logs");
 				if (!graphics) await until("002.png");
 				await until("Open full size", false);
-				const thumbnail = await until("› Screenshot 2");
-				const actionRow = thumbnail.find(line => line.includes("› Screenshot 2"))!;
+				const thumbnail = await until("› Weekly Audit Logs");
+				const actionRow = thumbnail.find(line => line.includes("› Weekly Audit Logs"))!;
 				const galleryStart = visibleWidth(actionRow.slice(0, actionRow.lastIndexOf("│") + 1));
 				expect(terminal.cols - galleryStart).toBe(30);
-				const actionStart = visibleWidth(actionRow.slice(0, actionRow.indexOf("› Screenshot 2")));
+				const actionStart = visibleWidth(actionRow.slice(0, actionRow.indexOf("› Weekly Audit Logs")));
 				expect(actionStart - galleryStart).toBe(1);
 				const galleryRasters = graphics ? await waitForGalleryRasters(beforeThumb) : [];
 				const thumbnailRaster = galleryRasters[0];
 				const beforePopup = rasters.length;
 				if (graphics) {
-					const action = thumbnail.findIndex(line => line.includes("› Screenshot 2"));
-					const previous = thumbnail.findIndex(line => line.split("│").at(-1)?.trim() === "Screenshot 1");
+					const action = thumbnail.findIndex(line => line.includes("› Weekly Audit Logs"));
+					const previous = thumbnail.findIndex(
+						line => line.split("│").at(-1)?.trim() === "Navigation Fixture One",
+					);
 					expect(action - previous).toBe(9);
 					expect(thumbnail[action - 1]!.split("│").at(-1)!.trim()).toBe("");
 					const placement = galleryRasters.find(frame => frame.row === action + 2);
 					expect(placement?.col).toBe(galleryStart + 5);
 					mouseAt(placement!.row, placement!.col + 1);
-				} else click(thumbnail, "› Screenshot 2");
+				} else click(thumbnail, "› Weekly Audit Logs");
 				const viewer = await until("Image viewer");
 				const title = viewer.find(line => line.includes("Image viewer"))!;
 				expect(Math.abs(2 * title.length - title.trimStart().length - terminal.cols)).toBeLessThan(2);
@@ -208,43 +212,43 @@ test.skipIf(process.platform === "win32").each([
 					const popup = await waitForRaster(beforePopup, thumbnailRaster.width);
 					expect(popup.rows).toBeGreaterThan(thumbnailRaster.rows);
 				}
-				await until("Screenshot 2 · 2 of 3");
+				await until("Weekly Audit Logs · 2 of 3");
 				await until("Last 7 days · Audit Logs overview", false);
 				expect(terminal.buffer.active.type).toBe("alternate");
 				expect(terminal.modes.mouseTrackingMode).toBe("any");
 				click(await until("Previous"), "Previous");
-				await until("Screenshot 1 · 1 of 3");
+				await until("Navigation Fixture One · 1 of 3");
 				send("\t\r");
-				await until("Screenshot 2 · 2 of 3");
+				await until("Weekly Audit Logs · 2 of 3");
 				click(await until("Close"), "Close");
-				await until("› Screenshot 2");
+				await until("› Weekly Audit Logs");
 				await until("Image viewer", false);
 				send("\x1b[A");
-				await until("› Screenshot 1");
+				await until("› Navigation Fixture One");
 				if (!graphics) await until("001.png");
 				send("\x1b[B");
-				await until("› Screenshot 2");
+				await until("› Weekly Audit Logs");
 				send("\x1b[27;1u");
 				await until("Screenshots", false);
 				terminal.resize(84, 32);
 				pty.resize(84, 32);
-				await until("Screenshot 1");
+				await until("Navigation Fixture One");
 				send("\x1b[108;4u\r");
-				const narrowGallery = await until("› Screenshot 1");
-				const narrowRow = narrowGallery.find(line => line.includes("› Screenshot 1"))!;
+				const narrowGallery = await until("› Navigation Fixture One");
+				const narrowRow = narrowGallery.find(line => line.includes("› Navigation Fixture One"))!;
 				expect(terminal.cols - visibleWidth(narrowRow.slice(0, narrowRow.lastIndexOf("│") + 1))).toBe(30);
 				send("\r");
-				const narrow = await until("Screenshot 1 · 1 of 3");
+				const narrow = await until("Navigation Fixture One · 1 of 3");
 				const narrowTitle = narrow.find(line => line.includes("Image viewer"))!;
 				expect(Math.abs(2 * narrowTitle.length - narrowTitle.trimStart().length - terminal.cols)).toBeLessThan(2);
 				send("\x1b[C");
-				await until("Screenshot 2 · 2 of 3");
+				await until("Weekly Audit Logs · 2 of 3");
 				send("\x1b[27;1u");
-				await until("› Screenshot 2");
+				await until("› Weekly Audit Logs");
 				send("\r");
-				await until("Screenshot 2 · 2 of 3");
+				await until("Weekly Audit Logs · 2 of 3");
 				mouseAt(3, 84);
-				await until("› Screenshot 2");
+				await until("› Weekly Audit Logs");
 				send("\x1b[B");
 				await until("Screenshot unavailable.");
 				await until("003.png");

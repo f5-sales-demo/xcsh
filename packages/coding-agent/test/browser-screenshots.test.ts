@@ -8,11 +8,35 @@ import {
 	type BrowserScreenshotRecord,
 	BrowserScreenshotRun,
 	browserScreenshotAnswerContext,
+	browserScreenshotPurpose,
 	currentBrowserScreenshotRun,
 	readBrowserScreenshot,
 	requestsNavigationScreenshots,
 	withBrowserScreenshotRequests,
 } from "../src/services/browser-screenshots";
+
+test("names captures by page purpose in up to three words", () => {
+	expect(browserScreenshotPurpose("chrome_console", { view: "home" })).toBe("Console Home");
+	expect(browserScreenshotPurpose("chrome_console", { view: "audit-logs", timeRange: "Last 7 days" })).toBe(
+		"Weekly Audit Logs",
+	);
+	expect(browserScreenshotPurpose("chrome_console", { view: "audit-logs", timeRange: "Last 24 hours" })).toBe(
+		"Daily Audit Logs",
+	);
+	expect(browserScreenshotPurpose("puppeteer", { result: "Navigation fixture one | Example Site" })).toBe(
+		"Navigation Fixture One",
+	);
+	expect(
+		browserScreenshotPurpose("puppeteer", {
+			title: "Screenshot 3",
+			url: "https://example.test/usage-report?token=PRIVATE",
+		}),
+	).toBe("Usage Report");
+	expect(browserScreenshotPurpose("puppeteer", { title: "\x1b[31m [Network details overview report]" })).toBe(
+		"Network Details Overview",
+	);
+	expect(browserScreenshotPurpose("puppeteer", { title: "Screenshot-8", url: "about:blank" })).toBe("Browser Page");
+});
 
 test("an open gallery adds new saved captures and keeps its selection", async () => {
 	const { ScreenshotGallery } = await import("../src/modes/components/screenshot-gallery");
@@ -29,18 +53,22 @@ test("an open gallery adds new saved captures and keeps its selection", async ()
 		() => {},
 	);
 	try {
-		await run.capture("first", async () => new Uint8Array([1]));
-		expect(Bun.stripANSI(gallery.render(50, 20).join("\n"))).toContain("› Screenshot 1");
-		await run.capture("pending", async () => {
-			throw new Error("save failed");
-		});
-		await run.capture("next", async () => new Uint8Array([3]));
+		await run.capture("first", async () => new Uint8Array([1]), { label: "Fixture Landing" });
+		expect(Bun.stripANSI(gallery.render(50, 20).join("\n"))).toContain("› Fixture Landing");
+		await run.capture(
+			"pending",
+			async () => {
+				throw new Error("save failed");
+			},
+			{ label: "Skipped Page" },
+		);
+		await run.capture("next", async () => new Uint8Array([3]), { label: "Usage Overview" });
 		const extended = Bun.stripANSI(gallery.render(50, 20).join("\n"));
-		expect(extended).toContain("› Screenshot 1");
-		expect(extended).toContain("Screenshot 3");
-		expect(extended).not.toContain("Screenshot 2");
+		expect(extended).toContain("› Fixture Landing");
+		expect(extended).toContain("Usage Overview");
+		expect(extended).not.toContain("Skipped Page");
 		gallery.handleInput("\x1b[B");
-		expect(Bun.stripANSI(gallery.render(50, 20).join("\n"))).toContain("› Screenshot 3");
+		expect(Bun.stripANSI(gallery.render(50, 20).join("\n"))).toContain("› Usage Overview");
 	} finally {
 		gallery.suspend();
 		await run.close();
@@ -129,6 +157,7 @@ test("provides only verified links from the active request as model context", as
 			toolCallId,
 			toolName,
 			content: [{ type: "text", text: "Audit Logs, Last 7 days" }],
+			details: { view: "audit-logs", timeRange: "Last 7 days" },
 			isError: false,
 			timestamp: 1,
 		});
@@ -146,8 +175,8 @@ test("provides only verified links from the active request as model context", as
 		const text = (context[2] as Extract<AgentMessage, { role: "toolResult" }>).content[1];
 		expect(text?.type).toBe("text");
 		if (text?.type !== "text") throw new Error("Expected screenshot evidence.");
-		expect(text.text).toContain(`[Screenshot 2](screenshot://${run.id}/2)`);
-		expect(text.text).toContain("Screenshot 3 unavailable");
+		expect(text.text).toContain(`[Weekly Audit Logs](screenshot://${run.id}/2)`);
+		expect(text.text).toContain("Weekly Audit Logs capture unavailable");
 		expect(text.text).not.toContain("screenshot://" + run.id + "/3");
 		expect(text.text).not.toContain("images/");
 	} finally {
@@ -191,7 +220,7 @@ test("steering replaces the request and cancellation discards an in-flight captu
 						capturing.resolve();
 						return pixels.promise;
 					},
-					signal,
+					{ signal },
 				),
 			);
 			await capturing.promise;
@@ -245,6 +274,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				await tool.execute("manual", { action: "screenshot" });
 			});
 			expect(records.map(record => record.callId)).toEqual(["goto", "click"]);
+			expect(records.map(record => record.label)).toEqual(["First Page", "Second Page"]);
 			for (const record of records) {
 				expect(record.path).toBeDefined();
 				const png = await readFile(join(root, record.path!));

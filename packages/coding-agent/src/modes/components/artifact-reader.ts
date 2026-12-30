@@ -118,6 +118,7 @@ interface Scope {
 interface ReaderOptions extends TranscriptSelectionOptions {
 	scope(): Scope;
 	screenshotOverlay?: ScreenshotOverlay;
+	screenshotCaption?: (record: BrowserScreenshotRecord) => string;
 	readScreenshots?: (runId: string) => readonly Extract<BrowserScreenshotRecord, { path: string }>[];
 	readArtifact(id: string, session: string, limit: number): Promise<string | undefined>;
 	resourceScope?(): string | undefined;
@@ -336,6 +337,7 @@ export class ArtifactReader implements Focusable {
 						this.options.showImages,
 						this.options.requestRender,
 						this.options.screenshotOverlay,
+						this.options.screenshotCaption,
 					),
 				},
 				"Screenshots",

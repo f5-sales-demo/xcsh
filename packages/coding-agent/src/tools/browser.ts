@@ -28,6 +28,7 @@ import browserDescription from "../prompts/tools/browser.md" with { type: "text"
 import type { ToolSession } from "../sdk";
 import {
 	type BrowserScreenshotRun,
+	browserScreenshotPurpose,
 	currentBrowserScreenshotRun,
 	settledViewport,
 } from "../services/browser-screenshots";
@@ -900,6 +901,7 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 			if (!navigations && ["click", "click_id", "press", "evaluate"].includes(params.action))
 				await delay(500, undefined, { signal });
 			if (navigations || params.action === "goto") {
+				let label = browserScreenshotPurpose(this.name, result.details);
 				await run.capture(
 					callId,
 					async () => {
@@ -907,11 +909,24 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 						for (;;) {
 							const committed = navigations;
 							const pixels = await settledViewport(page, signal);
-							if (committed === navigations) return pixels;
+							if (committed === navigations) {
+								const [title, heading] = await untilAborted(signal, () =>
+									Promise.all([
+										page.title().catch(() => undefined),
+										page
+											.$eval("h1", element => (element.getClientRects().length ? element.textContent : null))
+											.catch(() => undefined),
+									]),
+								);
+								if (committed === navigations) {
+									label = browserScreenshotPurpose(this.name, { title, headings: [heading], url: page.url() });
+									return pixels;
+								}
+							}
 							if (Date.now() >= expires) throw new Error("The browser did not settle on a page.");
 						}
 					},
-					signal,
+					{ signal, label: () => label },
 				);
 			}
 			return result;

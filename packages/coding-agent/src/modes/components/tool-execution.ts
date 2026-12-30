@@ -23,7 +23,11 @@ import { usablePluginView } from "../../extensibility/presentation-validity";
 import type { ConsoleLink } from "../../internal-urls/console-links";
 import { theme } from "../../modes/theme/theme";
 import { TENANT_OVERVIEW_TOOL } from "../../routing/tenant-overview-intent";
-import { type BrowserScreenshotRecord, browserScreenshotHref } from "../../services/browser-screenshots";
+import {
+	type BrowserScreenshotRecord,
+	browserScreenshotHref,
+	browserScreenshotLabel,
+} from "../../services/browser-screenshots";
 import { isCloudstatusReport } from "../../services/cloudstatus/briefing";
 import {
 	quotaDecision,
@@ -968,7 +972,7 @@ export class ToolExecutionComponent extends Container {
 		if (namedLink && !this.#incomplete) lines.push(...this.#renderConsoleLink(namedLink, width, false));
 		if (browser?.evidence) lines.push(detailIndent + theme.fg("text", truncateToWidth(browser.evidence, innerWidth)));
 		for (const capture of captures) {
-			const label = `Screenshot ${capture.order}`;
+			const label = browserScreenshotLabel(capture, this.#toolName, result?.details);
 			if (capture.path === undefined) {
 				const reason = capture.error === "settle" ? "requested page did not render" : "could not save";
 				lines.push(

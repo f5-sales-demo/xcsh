@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { postmortem } from "@f5-sales-demo/pi-utils";
 import type { Page } from "puppeteer-core";
 import { consoleContext, lookupConsole } from "../../internal-urls/console-links";
-import { type BrowserScreenshotRun, settledViewport } from "../browser-screenshots";
+import { type BrowserScreenshotRun, browserScreenshotPurpose, settledViewport } from "../browser-screenshots";
 import {
 	type ContextExecutionSnapshot,
 	captureXcshToolExecution,
@@ -145,7 +145,7 @@ export class ChromeConsoleSession {
 				await this.#navigate(current, href, signal);
 			}
 			const evidence = await this.#inspect(current, signal);
-			if (action.action === "follow") await this.#capture(current, callId, signal);
+			if (action.action === "follow") await this.#capture(current, evidence, callId, signal);
 			return evidence;
 		} finally {
 			this.#busy = false;
@@ -242,7 +242,7 @@ export class ChromeConsoleSession {
 				!expectedAuditRange ||
 				(evidence.view === "audit-logs" &&
 					evidence.timeRange?.replace(/^Last /i, "").toLowerCase() === expectedAuditRange);
-			await this.#capture(current, callId, signal, rangeReady);
+			await this.#capture(current, evidence, callId, signal, rangeReady);
 			return evidence;
 		} catch (error) {
 			await this.close();
@@ -250,7 +250,13 @@ export class ChromeConsoleSession {
 		}
 	}
 
-	async #capture(session: OpenSession, callId?: string, signal?: AbortSignal, rangeReady = true): Promise<void> {
+	async #capture(
+		session: OpenSession,
+		evidence: ChromeConsoleResult,
+		callId?: string,
+		signal?: AbortSignal,
+		rangeReady = true,
+	): Promise<void> {
 		if (!this.screenshots || callId === undefined) return;
 		this.#assertCurrent(session, signal);
 		const active = AbortSignal.any([
@@ -268,8 +274,11 @@ export class ChromeConsoleSession {
 				if (page.url() !== document) throw new Error("The Console changed pages while capturing.");
 				return pixels;
 			},
-			active,
-			rangeReady ? "save" : "settle",
+			{
+				signal: active,
+				error: rangeReady ? "save" : "settle",
+				label: browserScreenshotPurpose("chrome_console", evidence),
+			},
 		);
 	}
 

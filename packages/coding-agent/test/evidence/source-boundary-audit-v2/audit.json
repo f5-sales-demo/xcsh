@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "99d1ef1d59bca8b6deab4736f6989178f668d3ce",
-  "fingerprint": "3d3e70fd838bb1a8f2855efeb891de5bb8375436bbbbf7e7fadcb4c002a9a309",
+  "revision": "617440a1d3df51f39eeef08c23e0d7858e0abc60",
+  "fingerprint": "2d8c8a5198838877bf3a8a75797727db69baf936c15efc140497ed051c4e4f79",
   "counts": {
     "total": 289,
     "components": 135,
@@ -4298,7 +4298,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "a1042f4cc49a0195e95d19fa1765bd00bad717ae24e5b6fe20f84a44e5138c1a",
+      "sha256": "5bd9f25076675fbda5261a4524530aabb78c3e2f57853e857f08ef3a4d40c9a9",
       "exports": [
         "ArtifactConversation",
         "ArtifactConversationHandle",
@@ -7626,7 +7626,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "0eeb45cef966a68b3737bae342327921b78ad6b56aa2b58d1593ef75a8bf5a73",
+      "sha256": "08234fdfc6181291057362cb64a0ae199f996bcf170f642853c5fe7058d3271d",
       "exports": [
         "SavedScreenshot",
         "ScreenshotGallery",
@@ -8845,7 +8845,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "55394c2189402cdce806c268a9483270ed32e7c7f813e90dd60a7f8e9ec1d224",
+      "sha256": "850a9d72ea86a49fcc1d9731356d9f68cb718883b97b9f085cd913e0a7b6b790",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -9852,7 +9852,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "9b5371a737b691c77187c7f0a0246584de5bd7b33018b0769bd40d2bd969923f",
+      "sha256": "817cd98ad8cbf2200736ed4324368ea4142d4a16191e84838ac4debebdb66dbe",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11684,7 +11684,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "ece3399578ec4b3272028f85510a12ae1a2adbccd350419ad2d6f9dfb5036da9",
+      "sha256": "d03aa0c25d531057ca8f97a0bb5875089dfa8fa670a84cfa4160ace57c901493",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",

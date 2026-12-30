@@ -349,6 +349,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				cwd: this.sessionManager.getCwd(),
 			}),
 			readScreenshots: runId => this.sessionManager.browserScreenshotsForRun(runId),
+			screenshotCaption: record => this.sessionManager.browserScreenshotCaption(record),
 			screenshotOverlay: {
 				rows: () => this.ui.terminal.rows,
 				show: component => {
