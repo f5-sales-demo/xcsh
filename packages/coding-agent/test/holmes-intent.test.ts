@@ -21,6 +21,7 @@ import { EMBEDDED_TERRAFORM_DOCUMENTATION } from "../src/internal-urls/terraform
 import type { ArtifactConversation } from "../src/modes/components/artifact-reader";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
+import { canReadFreshHttpInventory } from "../src/routing/context-admission";
 import {
 	evaluateHolmesIntent,
 	holmesAnswerTier,
@@ -2499,6 +2500,23 @@ test("ordered context regression observes tool dispatch, scope, and visible resu
 	}
 });
 
+test("recognizes the complete HTTP inventory follow-up in the verified active namespace", () => {
+	const manager = SessionManager.inMemory(process.cwd());
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const binding = createTenantSessionBinding(manager.getCwd(), "fixture", origin, { kind: "operating" });
+	manager.appendContextChange("fixture", "synthetic", "demo", origin, { owner: binding });
+	const result = manager.appendMessage(
+		fixtureReply(getBundledModel("anthropic", "claude-sonnet-4-5")!, [{ type: "text", text: "Previous inventory." }]),
+	);
+	manager.appendContextChange("fixture", "synthetic", "example-old", origin, { owner: binding });
+	const branch = manager.getBranch();
+	const index = branch.findIndex(entry => entry.id === result);
+	const question = "And what about the HTTP load balancers in example-old?";
+	expect(canReadFreshHttpInventory(question, "example-old", binding, branch, index)).toBe(true);
+	const other = createTenantSessionBinding(manager.getCwd(), "other-fixture", origin, { kind: "operating" });
+	expect(canReadFreshHttpInventory(question, "example-old", other, branch, index)).toBe(false);
+});
+
 test.each([
 	["pointer-only follow-up", "And what about them in example-old?", "synthetic"],
 	["different namespace", "And what about the HTTP load balancers in demo?", "synthetic"],
@@ -2527,6 +2545,10 @@ test.each([
 		),
 	);
 	applySavedFixture(session, origin, "synthetic-token", "example-old");
+	vi.spyOn(session.contextService!, "getStatus").mockReturnValue({
+		...authenticatedFixtureStatus("fixture", "synthetic", "example-old"),
+		activeContextBinding: binding,
+	});
 	manager.appendContextChange("fixture", "synthetic", "example-old", origin, { owner: binding });
 	const model = vi.fn(() => {
 		throw new Error("The stale inventory reference reached a model.");

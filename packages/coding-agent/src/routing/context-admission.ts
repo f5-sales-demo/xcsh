@@ -3,7 +3,7 @@ import { consoleInventoryIntent } from "../services/console-inventory-intent";
 import { type ContextExecutionSnapshot, contextExecutionScope } from "../services/context-execution";
 import { routineHttpInventoryParaphrase } from "../services/http-load-balancer-intent";
 import { quotaAdmissionSignal } from "../services/tenant-quota-intent";
-import { sameTenantSessionBinding } from "../services/tenant-session-binding";
+import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { requestsTlsAuditReview } from "../services/tls-audit-review";
 import { preparedTlsAuditArguments, requestsTlsAudit } from "../services/tls-audit-target";
 import { prepareApplicationInventoryRead, requestsExplicitXcApi } from "../services/xcsh-api-paths";
@@ -157,6 +157,7 @@ const explicitHttpInventoryFollowup =
 export function canReadFreshHttpInventory(
 	question: string,
 	verifiedNamespace: string | undefined,
+	verifiedBinding: TenantSessionBinding | undefined,
 	branch: readonly SessionEntry[],
 	resultIndex: number,
 ): boolean {
@@ -166,8 +167,9 @@ export function canReadFreshHttpInventory(
 	const previous = branch.slice(0, resultIndex).findLast(entry => entry.type === "context_change");
 	const changes = branch.slice(resultIndex + 1).filter(entry => entry.type === "context_change");
 	return (
+		sameTenantSessionBinding(previous?.contextBinding, verifiedBinding) &&
 		changes.at(-1)?.namespace === namespace &&
-		changes.every(entry => sameTenantSessionBinding(previous?.contextBinding, entry.contextBinding))
+		changes.every(entry => sameTenantSessionBinding(verifiedBinding, entry.contextBinding))
 	);
 }
 

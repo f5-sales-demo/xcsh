@@ -4871,7 +4871,15 @@ export class AgentSession {
 		let stale = false;
 		const result = (index: number) => ({
 			needsContext: true,
-			stale: stale && !canReadFreshHttpInventory(question, verifiedNamespace, branch, index),
+			stale:
+				stale &&
+				!canReadFreshHttpInventory(
+					question,
+					verifiedNamespace,
+					this.contextService?.getStatus().activeContextBinding,
+					branch,
+					index,
+				),
 		});
 		for (let index = branch.length - 1; index >= 0; index--) {
 			const entry = branch[index]!;
