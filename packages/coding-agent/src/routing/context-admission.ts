@@ -1,8 +1,12 @@
 import { consoleQuestion } from "../internal-urls/console-question";
 import { consoleInventoryIntent } from "../services/console-inventory-intent";
 import { type ContextExecutionSnapshot, contextExecutionScope } from "../services/context-execution";
-import { localHttpInventoryAction, routineHttpInventoryParaphrase } from "../services/http-load-balancer-intent";
+import {
+	explicitHttpInventoryFollowupNamespace,
+	routineHttpInventoryParaphrase,
+} from "../services/http-load-balancer-intent";
 import { quotaAdmissionSignal } from "../services/tenant-quota-intent";
+import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { requestsTlsAuditReview } from "../services/tls-audit-review";
 import { preparedTlsAuditArguments, requestsTlsAudit } from "../services/tls-audit-target";
 import { prepareApplicationInventoryRead, requestsExplicitXcApi } from "../services/xcsh-api-paths";
@@ -61,18 +65,8 @@ const foreignScope = /\b(?:github|gitlab|salesforce|jira|aws support|azure suppo
 const instructions = /^(?:please\s+)?(?:explain|define|how (?:can|do|does|should)|what (?:is|are))\b/i;
 const illustrative = /\b(?:examples?|samples?|hypothetical)\b/i;
 
-const inventoryFollowUp = /^\s*(?:(?:and|now)\s+)?(?:what|how) about\s+/i;
-const shortInventoryNamespace = /\s+in\s+(?=["'\x60]?[a-z][a-z0-9-]{0,62}["'\x60]?[.!?]*\s*$)/i;
-
-function namedHttpInventoryFollowUpScope(question: string): string | undefined {
-	const list = question.replace(inventoryFollowUp, "list ");
-	if (list === question) return;
-	const intent = localHttpInventoryAction(list.replace(shortInventoryNamespace, " in namespace "), "");
-	if (intent?.kind === "list" && intent.query.namespaceScope === "explicit") return intent.query.namespace;
-}
-
 function clauseNeedsContext(text: string, branch: readonly SessionEntry[]): boolean {
-	if (namedHttpInventoryFollowUpScope(text)) return true;
+	if (explicitHttpInventoryFollowupNamespace(text)) return true;
 	const explicitTool = toolRequest.exec(text)?.[1]?.toLowerCase();
 	const plain = unquotedCapabilityText(text).trim();
 	if (explicitTool === "tls_audit") {
@@ -154,10 +148,28 @@ function clauseNeedsContext(text: string, branch: readonly SessionEntry[]): bool
 	);
 }
 
-export function referencesPreviousResult(question: string, activeNamespace?: string | null): boolean {
-	if (activeNamespace && namedHttpInventoryFollowUpScope(question) === activeNamespace) return false;
+export function referencesPreviousResult(question: string): boolean {
 	return /^\s*(?:(?:and|now)\s+)?(?:what about|how about|same|continue|again|(?:show|check|open|inspect|read|describe|summarize) (?:me )?(?:that|those|it|them|the (?:first|next|previous)))\b/i.test(
 		question,
+	);
+}
+
+/** A fully specified list can restart in the verified namespace of the same tenant. */
+export function canReadFreshHttpInventory(
+	question: string,
+	verifiedNamespace: string | undefined,
+	verifiedBinding: TenantSessionBinding | undefined,
+	branch: readonly SessionEntry[],
+	resultIndex: number,
+): boolean {
+	const namespace = explicitHttpInventoryFollowupNamespace(question);
+	if (!namespace || namespace !== verifiedNamespace) return false;
+	const previous = branch.slice(0, resultIndex).findLast(entry => entry.type === "context_change");
+	const changes = branch.slice(resultIndex + 1).filter(entry => entry.type === "context_change");
+	return (
+		sameTenantSessionBinding(previous?.contextBinding, verifiedBinding) &&
+		changes.at(-1)?.namespace === namespace &&
+		changes.every(entry => sameTenantSessionBinding(verifiedBinding, entry.contextBinding))
 	);
 }
 
