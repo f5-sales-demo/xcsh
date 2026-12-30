@@ -100,118 +100,116 @@ test.each([
 	{ scope: prefix, enableGraph: true, enableAccessLogs: true },
 	{ scope: prefix, enableGraph: false, enableAccessLogs: false },
 	{ scope: "", enableGraph: false, enableAccessLogs: true },
-])(
-	"read-only survey operations are limited to the enabled scope (%o)",
-	async ({ scope, enableGraph, enableAccessLogs }) => {
-		const controller = new AbortController();
-		const forwarded: string[] = [];
-		const proxy = await startConsoleProxy({
-			upstream,
-			prefix: scope,
-			token: "fixture",
-			signal: controller.signal,
-			readOnly: true,
-			bootstrapReads: true,
-			siteMapNamespace: enableGraph ? "default" : undefined,
-			accessLogReportReads: enableAccessLogs ? true : undefined,
-			fetch: (async (url, init) => {
-				forwarded.push([init?.method, new URL(String(url)).pathname].join(" "));
-				return Response.json({});
-			}) as typeof fetch,
+])("read-only survey operations are limited to the enabled scope (%o)", async options => {
+	const { scope, enableGraph, enableAccessLogs } = options;
+	const controller = new AbortController();
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		readOnly: true,
+		bootstrapReads: true,
+		siteMapNamespace: enableGraph ? "default" : undefined,
+		accessLogReportReads: enableAccessLogs ? true : undefined,
+		fetch: (async (url, init) => {
+			forwarded.push([init?.method, new URL(String(url)).pathname].join(" "));
+			return Response.json({});
+		}) as typeof fetch,
+	});
+	const send = (method: string, path: string, body = "{}", contentType = "application/json", foreign = false) =>
+		new Promise<number | undefined>((resolve, reject) => {
+			const url = new URL(proxy.origin);
+			const req = request(
+				{
+					host: "127.0.0.1",
+					port: url.port,
+					path,
+					method,
+					headers: {
+						host: url.host,
+						origin: foreign ? "https://other.example.test" : proxy.origin,
+						cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+						"content-type": contentType,
+					},
+				},
+				response => {
+					response.resume();
+					response.once("end", () => resolve(response.statusCode));
+				},
+			);
+			req.on("error", reject);
+			req.end(body);
 		});
-		const send = (method: string, path: string, body = "{}", contentType = "application/json", foreign = false) =>
-			new Promise<number | undefined>((resolve, reject) => {
-				const url = new URL(proxy.origin);
-				const req = request(
-					{
-						host: "127.0.0.1",
-						port: url.port,
-						path,
-						method,
-						headers: {
-							host: url.host,
-							origin: foreign ? "https://other.example.test" : proxy.origin,
-							cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
-							"content-type": contentType,
-						},
-					},
-					response => {
-						response.resume();
-						response.once("end", () => resolve(response.statusCode));
-					},
-				);
-				req.on("error", reject);
-				req.end(body);
-			});
-		try {
-			const evaluate = `${scope}/api/web/namespaces/system/evaluate-api-access`;
-			const catalogs = `${scope}/api/web/namespaces/system/catalogs`;
-			expect(await send("POST", evaluate)).toBe(200);
-			expect(await send("PUT", catalogs)).toBe(200);
-			expect(await send("PUT", evaluate)).toBe(405);
-			expect(await send("POST", catalogs)).toBe(405);
-			expect(await send("PUT", `${catalogs}?unsafe=1`)).toBe(405);
-			expect(await send("PUT", "/managed_tenant/other/api/web/namespaces/system/catalogs")).toBe(405);
-			expect(await send("POST", `${scope}/api/config/namespaces`)).toBe(405);
-			expect(await send("DELETE", catalogs)).toBe(405);
-			expect(await send("PUT", catalogs, "[]")).toBe(400);
-			expect(await send("PUT", catalogs, "{}", "text/plain")).toBe(415);
-			expect(await send("POST", evaluate, "{}", "application/json", true)).toBe(403);
-			const [site, service] = siteMapGraphPaths(scope, "default");
-			const body = JSON.stringify({ field_selector: {}, step: "60s", namespace: "default" });
-			expect(await send("POST", site, body)).toBe(enableGraph ? 200 : 405);
-			expect(await send("POST", service, body)).toBe(enableGraph ? 200 : 405);
-			expect(await send("POST", site.replace("/default/", "/system/"), body)).toBe(405);
-			expect(await send("POST", `${site}?namespace=system`, body)).toBe(405);
-			expect(await send("POST", siteMapGraphPaths("/managed_tenant/other", "default")[0], body)).toBe(405);
-			if (enableGraph) {
-				expect(await send("POST", site, JSON.stringify({ field_selector: {}, namespace: "system" }))).toBe(400);
-				expect(await send("POST", site, JSON.stringify({ field_selector: {}, tenant: "other" }))).toBe(400);
-				expect(await send("POST", site, "{}", "application/json")).toBe(400);
-				expect(await send("POST", site, "", "application/json")).toBe(400);
-				expect(await send("POST", site, body, "text/plain")).toBe(415);
-				expect(await send("POST", site, body, "application/json", true)).toBe(403);
-			}
-			const [query, aggregation] = accessLogQueryPaths(scope);
-			const requestBody = {
-				query: "{}",
-				namespace: "default",
-				aggs: {},
-				start_time: "2024-01-01T00:00:00Z",
-				end_time: "2024-01-01T01:00:00Z",
-			};
-			const logBody = JSON.stringify(requestBody);
-			expect(await send("POST", query, logBody)).toBe(enableAccessLogs ? 200 : 405);
-			expect(await send("POST", aggregation, logBody)).toBe(enableAccessLogs ? 200 : 405);
-			expect(await send("POST", query.replace("/default/", "/system/"), logBody)).toBe(405);
-			expect(await send("POST", accessLogQueryPaths("/managed_tenant/other")[0], logBody)).toBe(405);
-			expect(await send("POST", `${query}?namespace=system`, logBody)).toBe(405);
-			expect(await send("PUT", query, logBody)).toBe(405);
-			if (enableAccessLogs) {
-				for (const invalid of [
-					{ namespace: "system" },
-					{ tenant: "other" },
-					{ scroll: true },
-					{ query: null },
-					{ aggs: [] },
-					{ end_time: "2024-01-01T02:00:00Z" },
-					{ start_time: "1704067200" },
-				]) {
-					expect(await send("POST", query, JSON.stringify({ ...requestBody, ...invalid }))).toBe(400);
-				}
-				expect(await send("POST", query, "")).toBe(400);
-				expect(await send("POST", aggregation, logBody, "text/plain")).toBe(415);
-				expect(await send("POST", query, logBody, "application/json", true)).toBe(403);
-			}
-			expect(forwarded).toEqual([
-				`POST ${evaluate}`,
-				`PUT ${catalogs}`,
-				...(enableGraph ? [`POST ${site}`, `POST ${service}`] : []),
-				...(enableAccessLogs ? [`POST ${query}`, `POST ${aggregation}`] : []),
-			]);
-		} finally {
-			controller.abort();
-			proxy.close();
+	try {
+		const evaluate = `${scope}/api/web/namespaces/system/evaluate-api-access`;
+		const catalogs = `${scope}/api/web/namespaces/system/catalogs`;
+		expect(await send("POST", evaluate)).toBe(200);
+		expect(await send("PUT", catalogs)).toBe(200);
+		expect(await send("PUT", evaluate)).toBe(405);
+		expect(await send("POST", catalogs)).toBe(405);
+		expect(await send("PUT", `${catalogs}?unsafe=1`)).toBe(405);
+		expect(await send("PUT", "/managed_tenant/other/api/web/namespaces/system/catalogs")).toBe(405);
+		expect(await send("POST", `${scope}/api/config/namespaces`)).toBe(405);
+		expect(await send("DELETE", catalogs)).toBe(405);
+		expect(await send("PUT", catalogs, "[]")).toBe(400);
+		expect(await send("PUT", catalogs, "{}", "text/plain")).toBe(415);
+		expect(await send("POST", evaluate, "{}", "application/json", true)).toBe(403);
+		const [site, service] = siteMapGraphPaths(scope, "default");
+		const body = JSON.stringify({ field_selector: {}, step: "60s", namespace: "default" });
+		expect(await send("POST", site, body)).toBe(enableGraph ? 200 : 405);
+		expect(await send("POST", service, body)).toBe(enableGraph ? 200 : 405);
+		expect(await send("POST", site.replace("/default/", "/system/"), body)).toBe(405);
+		expect(await send("POST", `${site}?namespace=system`, body)).toBe(405);
+		expect(await send("POST", siteMapGraphPaths("/managed_tenant/other", "default")[0], body)).toBe(405);
+		if (enableGraph) {
+			expect(await send("POST", site, JSON.stringify({ field_selector: {}, namespace: "system" }))).toBe(400);
+			expect(await send("POST", site, JSON.stringify({ field_selector: {}, tenant: "other" }))).toBe(400);
+			expect(await send("POST", site, "{}", "application/json")).toBe(400);
+			expect(await send("POST", site, "", "application/json")).toBe(400);
+			expect(await send("POST", site, body, "text/plain")).toBe(415);
+			expect(await send("POST", site, body, "application/json", true)).toBe(403);
 		}
-	},
-);
+		const [query, aggregation] = accessLogQueryPaths(scope);
+		const requestBody = {
+			query: "{}",
+			namespace: "default",
+			aggs: {},
+			start_time: "2024-01-01T00:00:00Z",
+			end_time: "2024-01-01T01:00:00Z",
+		};
+		const logBody = JSON.stringify(requestBody);
+		expect(await send("POST", query, logBody)).toBe(enableAccessLogs ? 200 : 405);
+		expect(await send("POST", aggregation, logBody)).toBe(enableAccessLogs ? 200 : 405);
+		expect(await send("POST", query.replace("/default/", "/system/"), logBody)).toBe(405);
+		expect(await send("POST", accessLogQueryPaths("/managed_tenant/other")[0], logBody)).toBe(405);
+		expect(await send("POST", `${query}?namespace=system`, logBody)).toBe(405);
+		expect(await send("PUT", query, logBody)).toBe(405);
+		if (enableAccessLogs) {
+			for (const invalid of [
+				{ namespace: "system" },
+				{ tenant: "other" },
+				{ scroll: true },
+				{ query: null },
+				{ aggs: [] },
+				{ end_time: "2024-01-01T02:00:00Z" },
+				{ start_time: "1704067200" },
+			]) {
+				expect(await send("POST", query, JSON.stringify({ ...requestBody, ...invalid }))).toBe(400);
+			}
+			expect(await send("POST", query, "")).toBe(400);
+			expect(await send("POST", aggregation, logBody, "text/plain")).toBe(415);
+			expect(await send("POST", query, logBody, "application/json", true)).toBe(403);
+		}
+		expect(forwarded).toEqual([
+			`POST ${evaluate}`,
+			`PUT ${catalogs}`,
+			...(enableGraph ? [`POST ${site}`, `POST ${service}`] : []),
+			...(enableAccessLogs ? [`POST ${query}`, `POST ${aggregation}`] : []),
+		]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
