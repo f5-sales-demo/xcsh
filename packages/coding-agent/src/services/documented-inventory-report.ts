@@ -125,7 +125,8 @@ export async function readDocumentedInventoryReport(
 	const { text, link, consoleLinks } = inventoryResourceDocument(secrets, console);
 	if (!object) return { markdown: `## ${text(title)}\n\nXC could not find this resource.` };
 
-	const heading = route.detailRoute ? link(title, response.path, response.body, route.detailRoute) : text(title);
+	const detailRoute = (console && contract.consoleDetailRoutes?.[console.mode]) ?? route.detailRoute;
+	const heading = detailRoute ? link(title, response.path, response.body, detailRoute) : text(title);
 	const collection = consoleLinks.size ? undefined : consoleInventoryLink(console, route, scope.namespace)?.url;
 	if (collection && !secrets.some(secret => secret && collection.includes(secret))) consoleLinks.add(collection);
 	const projected = contract.fields.flatMap(field => {

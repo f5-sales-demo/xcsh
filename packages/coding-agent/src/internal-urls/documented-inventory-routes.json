@@ -329,7 +329,10 @@
 	},
 	"route-3ff9e3db0433a2e3d49e": {
 		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",
-		"operation": "ves.io.schema.alert_policy.API.Get"
+		"operation": "ves.io.schema.alert_policy.API.Get",
+		"consoleDetailRoutes": {
+			"managed_support": "route-8732773b7aae8bfaf71e"
+		}
 	},
 	"route-e060db89037b468fdf06": {
 		"path": "/api/config/namespaces/{namespace}/alert_receivers/{name}",
