@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ea3690919fcd95b96aaddcc9e7f06942e6e2aec4",
+  "revision": "75a6bdc70d4b3d17ac810ea12a9f820dee0d8f7e",
   "fingerprint": "c4562c8fd8ec0a191cebfe0be4a9ab0f0170a840125ae1784c59e76507d6b97d",
   "counts": {
     "total": 288,
@@ -12357,6 +12357,7 @@
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
+        "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
