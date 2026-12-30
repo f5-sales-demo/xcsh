@@ -1,4 +1,8 @@
 import type { Context } from "@f5-sales-demo/pi-ai";
+import { prompt } from "@f5-sales-demo/pi-utils";
+import summaryTemplate from "../prompts/system/load-balancer-summary.md" with { type: "text" };
+import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
+import { joinInventorySections } from "./inventory-resource-document";
 
 export interface InventoryAnalysis {
 	resourceLabel: string;
@@ -12,4 +16,37 @@ export type AnalyzeInventory = (analysis: InventoryAnalysis, signal: AbortSignal
 export function inventoryReportText(markdown: string): string {
 	// The sidebar displays labels. Console destinations are transport metadata.
 	return markdown.replace(/\[((?:\\.|[^\]\\\n])+)\]\(<https:\/\/[^\n>]+>\)/gu, "$1");
+}
+
+export function analyzeLoadBalancerFacts(
+	resourceLabel: string,
+	facts: Readonly<Record<string, string>>,
+	coverage: string,
+	analyze: AnalyzeInventory,
+	signal: AbortSignal,
+) {
+	const keys = Object.keys(facts);
+	const render = (order: readonly string[]) => joinInventorySections([...order.map(id => `- ${facts[id]}`), coverage]);
+	return analyze(
+		{
+			resourceLabel,
+			prepare: () => ({
+				systemPrompt: prompt.render(summaryTemplate),
+				messages: [{ role: "user", content: JSON.stringify(facts), timestamp: Date.now() }],
+			}),
+			render: output => {
+				const parsed = apiFields(parseApiJson(output));
+				const order = parsed?.order;
+				const valid =
+					Array.isArray(order) &&
+					order.length > 0 &&
+					order.length <= 3 &&
+					new Set(order).size === order.length &&
+					order.every(id => typeof id === "string" && Object.hasOwn(facts, id));
+				return render(valid ? order : keys);
+			},
+			fallback: () => render(keys),
+		},
+		signal,
+	);
 }

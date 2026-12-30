@@ -1,8 +1,6 @@
-import { prompt } from "@f5-sales-demo/pi-utils";
 import { type ConsoleContext, consoleApiIdentity } from "../internal-urls/console-links";
 import type { InventoryResourceDocument } from "../modes/components/artifact-destination";
-import summaryTemplate from "../prompts/system/http-load-balancer-summary.md" with { type: "text" };
-import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
+import { apiFields } from "../tools/xcsh-api-presentation";
 import { type InventorySubject, namedInventoryItem } from "./console-inventory";
 import { inventoryFieldValue } from "./http-load-balancer-fields";
 import {
@@ -11,7 +9,7 @@ import {
 	isInventoryDns,
 	isInventoryObjectName,
 } from "./http-load-balancer-inventory";
-import type { AnalyzeInventory } from "./inventory-analysis";
+import { type AnalyzeInventory, analyzeLoadBalancerFacts } from "./inventory-analysis";
 import { referenceLocation } from "./inventory-resource-dependencies";
 import {
 	inventoryDocumentTable,
@@ -88,38 +86,6 @@ function configuredRoutes(
 		});
 		return [String(index + 1), action, text(paths.join(", ")), text(ref ?? pools.join(", "))] as const;
 	});
-}
-
-function analysisFor(
-	facts: Readonly<Record<string, string>>,
-	coverage: string,
-	analyze: AnalyzeInventory,
-	signal: AbortSignal,
-) {
-	const keys = Object.keys(facts);
-	const render = (order: readonly string[]) => joinInventorySections([...order.map(id => `- ${facts[id]}`), coverage]);
-	return analyze(
-		{
-			resourceLabel: "HTTP Load Balancer",
-			prepare: () => ({
-				systemPrompt: prompt.render(summaryTemplate),
-				messages: [{ role: "user", content: JSON.stringify(facts), timestamp: Date.now() }],
-			}),
-			render: output => {
-				const parsed = apiFields(parseApiJson(output));
-				const order = parsed?.order;
-				const valid =
-					Array.isArray(order) &&
-					order.length > 0 &&
-					order.length <= 3 &&
-					new Set(order).size === order.length &&
-					order.every(id => typeof id === "string" && Object.hasOwn(facts, id));
-				return render(valid ? order : keys);
-			},
-			fallback: () => render(keys),
-		},
-		signal,
-	);
 }
 
 export async function readHttpLoadBalancerResource(
@@ -240,7 +206,8 @@ export async function readHttpLoadBalancerResource(
 		]),
 		consoleLinks,
 		...(analyze && {
-			analyze: (analysisSignal: AbortSignal) => analysisFor(facts, coverage, analyze, analysisSignal),
+			analyze: (analysisSignal: AbortSignal) =>
+				analyzeLoadBalancerFacts("HTTP Load Balancer", facts, coverage, analyze, analysisSignal),
 		}),
 	};
 }
