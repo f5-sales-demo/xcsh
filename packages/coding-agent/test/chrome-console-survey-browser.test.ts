@@ -99,7 +99,11 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						'<div role="tablist"><button role="tab" id="itemsTab" aria-controls="items" aria-selected="false">Items</button>' +
 						'<button role="tab" id="create" aria-selected="false">Create item</button></div><section id="items" hidden>' +
 						"<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td>First row</td></tr></tbody></table>" +
-						'<nav aria-label="Pagination"><button id="more" aria-label="Next page">Next</button></nav></section></main>' +
+						'<footer><span class="pager-caption">1–1 / 2</span><volterra-table-pager><div class="pager-buttons">' +
+						'<button class="pager-btn disabled"><i class="vsi-angle-left_s"></i></button>' +
+						'<button id="more" class="pager-btn"><i class="vsi-angle-right_s"></i></button>' +
+						"</div></volterra-table-pager></footer></section>" +
+						'<nav><vs-stellar-alerts-dropdown><button id="badge" aria-expanded="false" aria-haspopup="true">9+</button></vs-stellar-alerts-dropdown></nav></main>' +
 						'<script>const panel = document.querySelector("section"); const items = document.querySelector("#itemsTab");' +
 						"setTimeout(() => { tile.hidden = false; }, 800);" +
 						'setInterval(() => fetch("/api/web/namespaces/system/heartbeat").then(res => res.json()), 300);' +
@@ -117,7 +121,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						'items.replaceWith(replacement); panel.setAttribute("role", "tabpanel");' +
 						'panel.setAttribute("aria-labelledby", "renderedTab"); panel.hidden = false; }, 700); };' +
 						'create.onclick = () => fetch("/api/config/namespaces", { method: "POST" });' +
-						"more.onclick = () => { setTimeout(() => { more.disabled = true;" +
+						'badge.onclick = () => setTimeout(() => document.body.insertAdjacentHTML("beforeend",' +
+						JSON.stringify(
+							'<vsui-side-modeless role="dialog"><ui-collapsible-notification-component>Notice</ui-collapsible-notification-component></vsui-side-modeless>',
+						) +
+						"), 700);" +
+						"more.onclick = () => { setTimeout(() => { more.disabled = true; document.querySelector('.pager-caption').textContent = '2–2 / 2';" +
 						'document.querySelector("td").textContent = "Second row"; panel.insertAdjacentHTML("beforeend",' +
 						JSON.stringify(`<a href="${workspace}">Fixture workspace</a>`) +
 						"); }, 700); };</script>",
@@ -175,6 +184,15 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				);
 				expect(result.discovered.some(job => job.template.includes("/create"))).toBeFalse();
 				expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(result.readiness).toContainEqual(
+					expect.objectContaining({ action: '["9+"]', signal: "open-flyout", settled: true }),
+				);
+				expect(result.readiness).toContainEqual(
+					expect.objectContaining({ signal: "changed-table", settled: true }),
+				);
+				expect(result.structure).toContainEqual(
+					expect.objectContaining({ pageRange: { first: 2, last: 2, total: 2 } }),
+				);
 				expect((await visit(vanished)).result.outcome).toBe("unavailable");
 				expect((await visit(denied)).result.outcome).toBe("access-denied");
 				const unknown = await visit(unconfirmed, { timeout: { navigation: 1_500, action: 4_000 } });
