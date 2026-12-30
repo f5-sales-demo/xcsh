@@ -3,6 +3,7 @@ import { expect, it } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { AuthCredentialStore } from "@f5-sales-demo/pi-ai";
 import { registerLocales } from "@f5-sales-demo/pi-utils";
 import { commands } from "../../src/cli/built-in-commands";
@@ -58,8 +59,8 @@ it("rejects removed credential entry points before touching the profile", async 
 	const task = await mkdtemp(join(tmpdir(), "xcsh-retired-provider-commands-"));
 	const home = join(task, "profile");
 	const dbPath = join(home, "agent.db");
-	const cli = new URL("../../src/cli.ts", import.meta.url).pathname;
-	const piAi = new URL("../../../ai/src/cli.ts", import.meta.url).pathname;
+	const cli = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
+	const piAi = fileURLToPath(new URL("../../../ai/src/cli.ts", import.meta.url));
 	const run = (entry: string, args: string[], stdin?: string) =>
 		Bun.spawnSync([process.execPath, entry, ...args], {
 			cwd: task,
@@ -131,7 +132,7 @@ it("rejects obsolete auth schemas at the application entry point without changin
 		);
 		db.close();
 		const original = await readFile(file);
-		const cli = new URL("../../src/cli.ts", import.meta.url).pathname;
+		const cli = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
 		const result = Bun.spawnSync([process.execPath, cli, "models", "list"], {
 			cwd: task,
 			env: { HOME: task, PATH: process.env.PATH, PI_CODING_AGENT_DIR: task },
@@ -147,7 +148,7 @@ it("rejects obsolete auth schemas at the application entry point without changin
 }, 20000);
 
 it("keeps retired provider commands out of maintained guidance", () => {
-	const root = new URL("../../../../", import.meta.url).pathname;
+	const root = fileURLToPath(new URL("../../../../", import.meta.url));
 	const scope = [
 		"README.md",
 		"docs",
