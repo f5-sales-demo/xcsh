@@ -52,7 +52,7 @@ export function authenticatedClassificationContext(
 const toolRequest =
 	/^(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:call|invoke|run|execute|use|using|with)\s+(?:(?:only|exactly)\s+)?(?:the\s+)?(?:tool\s+)?[\x60"']?([a-z][\w-]*)[\x60"']?(?=\s|[.,!?;]|$)/i;
 const tenantResources =
-	/\b(?:origin pools?|(?:http[s]? |tcp |xc |configured )load balancers?|health[ -]?checks?|(?:app|application|xc) firewalls?|(?:XC|tenant|namespace) (?:resources?|inventory|configuration|settings|users|roles|quotas?|access)|tenant quotas?|pending (?:domain |dns )?validation challenges?|domain challenges?|role bindings|service credentials|application inventory|support (?:cases?|tickets?)|managed tenants|audit (?:logs?|activity)|(?:my|our|open|closed) tickets|which (?:of (?:my|our) )?tickets|blindfold(?: keys?| certificates?))\b/i;
+	/\b(?:origin pools?|(?:http[s]? |tcp |xc |configured )?load balancers?|health[ -]?checks?|(?:app|application|xc) firewalls?|(?:XC|tenant|namespace) (?:resources?|inventory|configuration|settings|users|roles|quotas?|access)|tenant quotas?|pending (?:domain |dns )?validation challenges?|domain challenges?|role bindings|service credentials|application inventory|support (?:cases?|tickets?)|managed tenants|audit (?:logs?|activity)|(?:my|our|open|closed) tickets|which (?:of (?:my|our) )?tickets|blindfold(?: keys?| certificates?))\b/i;
 const scopeWords =
 	/\b(?:my|our|active|selected|current|this|configured|existing)\b|\b(?:in|from|under|across) (?:the )?(?:tenant|namespace)\b/i;
 const operational =

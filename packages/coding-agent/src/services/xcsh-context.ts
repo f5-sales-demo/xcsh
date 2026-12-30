@@ -493,9 +493,7 @@ export class ContextService extends ProfileStore {
 			: (this.#effectiveEnvironment()[XCSH_NAMESPACE] ?? null);
 	}
 
-	async #verifyDelegatedActivation(context: XCSHContext): Promise<void> {
-		const tenant = context.delegatedTenant;
-		if (!tenant) return;
+	async #verifyDelegatedActivation(context: XCSHContext, tenant: DelegatedTenant): Promise<TokenValidationResult> {
 		const verified = await verifyManagedTenantRoute(
 			context.apiUrl,
 			context.apiToken,
@@ -507,6 +505,7 @@ export class ContextService extends ProfileStore {
 			throw new ContextError(
 				"Unable to verify the saved managed tenant. Select the profile and recheck its Delegated Access.",
 			);
+		return result;
 	}
 
 	/** In-memory approval fingerprint. Never expose this credential-derived digest to tools or logs. */
@@ -612,8 +611,10 @@ export class ContextService extends ProfileStore {
 		}
 
 		const revision = this.#activationRevision(saved.context, saved.file);
+		const checkedAt = Date.now();
+		let validation: TokenValidationResult | undefined;
 		if (context.delegatedTenant) {
-			await this.#verifyDelegatedActivation(context);
+			validation = await this.#verifyDelegatedActivation(context, context.delegatedTenant);
 			context = { ...context, delegatedAccess: true };
 		} else if (verifyOperating) {
 			const result = await this.validateToken({
@@ -627,6 +628,7 @@ export class ContextService extends ProfileStore {
 					`Unable to verify the operating tenant${status}. Check the saved profile and retry.`,
 				);
 			}
+			validation = result;
 		}
 
 		const verifyCurrentSelection = () => {
@@ -661,6 +663,8 @@ export class ContextService extends ProfileStore {
 				this.#activeTarget = target;
 				this.#activeContextBinding = binding;
 				this.#resetActivation();
+				// The prepared verification was for this exact saved credential and route.
+				if (validation) this.#recordAuthValidation(validation, checkedAt);
 				this.#refreshApiClient(selected);
 				this.#applyToSettings(selected, true, adoption?.restore ?? Boolean(restore));
 				return selected;
@@ -874,6 +878,12 @@ export class ContextService extends ProfileStore {
 		};
 	}
 
+	#recordAuthValidation(result: TokenValidationResult, checkedAt: number): void {
+		this.#lastAuthLatencyMs = result.latencyMs;
+		this.#lastAuthCheckedAt = checkedAt;
+		this.#authStatus = result.status;
+	}
+
 	async validateToken(options?: {
 		timeoutMs?: number;
 		apiUrl?: string;
@@ -949,9 +959,7 @@ export class ContextService extends ProfileStore {
 			current[XCSH_API_TOKEN] === effectiveToken &&
 			(this.#lastAuthCheckedAt === undefined || checkedAt >= this.#lastAuthCheckedAt)
 		) {
-			this.#lastAuthLatencyMs = shared.latencyMs;
-			this.#lastAuthCheckedAt = checkedAt;
-			this.#authStatus = shared.status;
+			this.#recordAuthValidation(shared, checkedAt);
 			if (!this.#activeContext && shared.status !== "offline") {
 				this.#rejectedEnvironmentCredentials =
 					shared.status === "auth_error"

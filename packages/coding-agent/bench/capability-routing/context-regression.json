@@ -159,6 +159,13 @@
       "tenantClauses": [
         2
       ]
+    },
+    {
+      "id": "xc-inventory-plain-language",
+      "prompt": "Read the load balancers and reply with numbered rows.",
+      "tenantClauses": [
+        1
+      ]
     }
   ],
   "conversation": {
