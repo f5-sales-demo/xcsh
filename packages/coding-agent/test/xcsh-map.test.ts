@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
-import { parseSgrMouse, Text } from "@f5-sales-demo/pi-tui";
-import { ImageProtocol, setTerminalImageProtocol, TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
+import { getCellDimensions, parseSgrMouse, setCellDimensions, Text } from "@f5-sales-demo/pi-tui";
+import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
+import {
+	getImageDimensions,
+	ImageProtocol,
+	setTerminalImageProtocol,
+	TERMINAL,
+} from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { Settings } from "../src/config/settings";
 import { collectRegionalEdgeMap, selectRegionalEdges } from "../src/map/regional-edge-data";
 import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
@@ -144,7 +150,7 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 	let stops = 0;
 	const explorer = new RegionalEdgeExplorer({
 		data: () => data,
-		mapStyle: () => "braille",
+		mapStyle: () => "auto",
 		reducedMotion: () => true,
 		showImages: () => true,
 		requestRender() {},
@@ -166,7 +172,10 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		}
 	};
 	const protocol = TERMINAL.imageProtocol;
-	setTerminalImageProtocol(ImageProtocol.Kitty);
+	const cells = getCellDimensions();
+	const braille = /[\u2801-\u28ff]/u;
+	setCellDimensions({ widthPx: 16, heightPx: 33 });
+	setTerminalImageProtocol(null);
 	try {
 		let rows = view();
 		expect(rows.find(line => line.includes("Regional Edges"))).toContain("Canada");
@@ -187,16 +196,28 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		);
 		expect(view().find(line => line.includes("Regional Edges"))).toContain("Dallas");
 
+		expect(view().join("\n")).not.toMatch(braille);
+		setTerminalImageProtocol(ImageProtocol.Kitty);
 		const graphics = async () => {
-			for (let i = 0; i < 50; i++) {
-				if (paint().some(line => line.includes("xcsh-image-frame"))) return true;
+			for (let i = 0; i < 100; i++) {
+				const marker = paint()
+					.join("\n")
+					.match(/\x1b\]777;xcsh-image-frame;(\d+);/u);
+				const image = marker && inspectionImages().find(image => image.id === Number(marker[1]));
+				if (image) {
+					expect(getImageDimensions(image.data, image.mimeType)).toEqual({ widthPx: 1120, heightPx: 627 });
+					return image.data;
+				}
 				await Bun.sleep(10);
 			}
-			return false;
+			throw new Error("The map did not produce a Kitty image at the measured cell resolution.");
 		};
-		expect(await graphics()).toBe(true);
+		const firstImage = await graphics();
 		expect(key("\r")).toBe(true);
-		expect(paint().some(line => line.includes("xcsh-image-frame"))).toBe(false);
+		const open = paint().join("\n");
+		expect(open).not.toContain("xcsh-image-frame");
+		expect(Bun.stripANSI(open)).toMatch(braille);
+		expect(Bun.stripANSI(open)).not.toMatch(/[\u2580-\u259f]/u);
 		expect(key("\x1b[5~")).toBe(true);
 		expect(view().some(line => line.includes("Metro"))).toBe(true);
 		click(
@@ -207,7 +228,7 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		);
 		expect(key("\x1b")).toBe(true);
 		expect(view().find(line => line.includes("Regional Edges"))).toContain("Dallas");
-		expect(await graphics()).toBe(true);
+		expect(await graphics()).toBe(firstImage);
 
 		expect(key("\r")).toBe(true);
 		expect(key("\x1b[H")).toBe(true);
@@ -227,12 +248,18 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		expect(view().some(line => line.includes("╯"))).toBe(false);
 
 		click(bar, 2);
+		// A terminal can send Page Down and Enter in the same input batch as the opener.
+		expect(key("\x1b[6~")).toBe(true);
+		expect(key("\r")).toBe(true);
+		expect(view().find(line => line.includes("Regional Edges"))).toContain("Metro");
+		click(bar, 2);
 		view();
 		session = "two";
 		expect(view().some(line => line.includes("Regional Edges"))).toBe(false);
 		expect(stops).toBe(1);
 	} finally {
 		viewport.clear();
+		setCellDimensions(cells);
 		setTerminalImageProtocol(protocol);
 	}
 });

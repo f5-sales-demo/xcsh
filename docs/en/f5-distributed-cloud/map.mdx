@@ -40,7 +40,10 @@ Click **Regional Edges** or press Alt+Shift+L to focus the map control, then
 press Enter. Use the mouse wheel, arrow keys, or Page Up and Page Down to browse.
 Click a location or press Enter to select it. Press Escape or click outside
 to dismiss the dropdown and keep the current map view. Use **×** to close the map. **Regional Edge Map Style** under **Appearance** switches between
-Braille and shaded quadrants. Reduced motion skips the zoom animation.
+Braille and shaded quadrants. Auto draws Braille as an image when the terminal
+supports graphics and inline images are enabled. Opening the dropdown temporarily
+uses Braille text on those terminals. Auto uses shaded quadrants when graphics
+are unavailable. Reduced motion skips the zoom animation.
 
 For a static PNG, ask for a Regional Edge map or call `xcsh_map` with
 `operation: "regional_edges"` and an optional `query`. The result includes the

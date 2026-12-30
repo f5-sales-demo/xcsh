@@ -1,6 +1,7 @@
 /**
  * Minimal TUI implementation with differential rendering
  */
+import { randomInt } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { $flag, getDebugLogPath } from "@f5-sales-demo/pi-utils";
@@ -11,9 +12,11 @@ import { type MouseRoutable, routeSgrMouseInput } from "./mouse";
 import { setAlternateScreenActive, type Terminal } from "./terminal";
 import {
 	deleteKittyImage,
+	getCellDimensions,
 	ImageProtocol,
 	setCellDimensions,
 	setTerminalImageProtocol,
+	shouldProbeKittyGraphics,
 	TERMINAL,
 } from "./terminal-capabilities";
 import { isInsideHerdr, isInsideTerminalMultiplexer } from "./terminal-multiplexer";
@@ -439,8 +442,7 @@ export class TUI extends Container {
 	#cursorRow = 0; // Logical cursor row (end of rendered content)
 	#hardwareCursorRow = 0; // Actual terminal cursor row (may differ due to IME positioning)
 	#viewportTopRow = 0; // Content row currently mapped to screen row 0
-	#inputBuffer = ""; // Buffer for parsing terminal responses
-	#cellSizeQueryPending = false;
+	#kittyGraphicsProbeId?: number;
 	#sixelProbePendingDa = false;
 	#sixelProbePendingGraphics = false;
 	#sixelProbeBuffer = "";
@@ -716,11 +718,15 @@ export class TUI extends Container {
 				}
 				this.#handleInput(data);
 			},
-			() => this.requestRender(),
+			() => {
+				this.#queryCellSize();
+				this.requestRender();
+			},
 			() => this.stop(),
 		);
 		if (this.#stopped) return;
 		this.terminal.hideCursor();
+		this.#queryKittyGraphics();
 		this.#querySixelSupport();
 		this.#queryCellSize();
 		this.requestRender(clearScreen);
@@ -735,6 +741,49 @@ export class TUI extends Container {
 
 	removeInputListener(listener: InputListener): void {
 		this.#inputListeners.delete(listener);
+	}
+
+	#queryKittyGraphics(): void {
+		if (TERMINAL.imageProtocol || !process.stdin.isTTY || !process.stdout.isTTY || !shouldProbeKittyGraphics()) {
+			return;
+		}
+		const id = randomInt(1, 2 ** 32);
+		this.#kittyGraphicsProbeId = id;
+		// Query with one RGB pixel. Kitty replies without storing or displaying it.
+		this.terminal.write(`\x1b_Gi=${id},a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\`);
+	}
+
+	#handleGraphicsResponse(data: string): boolean {
+		// ProcessTerminal's stdin buffer emits complete APC and CSI sequences.
+		if (data.startsWith("\x1b_G")) {
+			const reply = /^\x1b_Gi=(\d+);([^\x1b]*)\x1b\\$/u.exec(data);
+			if (reply && Number(reply[1]) === this.#kittyGraphicsProbeId) {
+				this.#kittyGraphicsProbeId = undefined;
+				if (reply[2] === "OK" && !TERMINAL.imageProtocol) {
+					setTerminalImageProtocol(ImageProtocol.Kitty);
+					this.#queryCellSize();
+					this.invalidate();
+					this.requestRender();
+				}
+			}
+			return true;
+		}
+		const cellSize = /^\x1b\[6;(\d+);(\d+)t$/u.exec(data);
+		if (!cellSize) return false;
+		const heightPx = Number(cellSize[1]);
+		const widthPx = Number(cellSize[2]);
+		const previous = getCellDimensions();
+		if (
+			TERMINAL.imageProtocol &&
+			heightPx > 0 &&
+			widthPx > 0 &&
+			(previous.heightPx !== heightPx || previous.widthPx !== widthPx)
+		) {
+			setCellDimensions({ widthPx, heightPx });
+			this.invalidate();
+			this.requestRender();
+		}
+		return true;
 	}
 
 	#querySixelSupport(): void {
@@ -871,7 +920,6 @@ export class TUI extends Container {
 		}
 		// Query terminal for cell size in pixels: CSI 16 t
 		// Response format: CSI 6 ; height ; width t
-		this.#cellSizeQueryPending = true;
 		this.terminal.write("\x1b[16t");
 	}
 
@@ -879,6 +927,7 @@ export class TUI extends Container {
 		this.#imageLifecycleRelease?.();
 		this.#imageLifecycleRelease = undefined;
 		this.#clearSixelProbeState();
+		this.#kittyGraphicsProbeId = undefined;
 		this.#stopped = true;
 		this.#leaveFullscreen();
 		this.#setMouseTracking(false);
@@ -931,6 +980,7 @@ export class TUI extends Container {
 	}
 
 	#handleInput(data: string): void {
+		if (this.#handleGraphicsResponse(data)) return;
 		if (this.#inputListeners.size > 0) {
 			let current = data;
 			for (const listener of this.#inputListeners) {
@@ -946,14 +996,6 @@ export class TUI extends Container {
 				return;
 			}
 			data = current;
-		}
-
-		// If we're waiting for cell size response, buffer input and parse
-		if (this.#cellSizeQueryPending) {
-			this.#inputBuffer += data;
-			const filtered = this.#parseCellSizeResponse();
-			if (filtered.length === 0) return;
-			data = filtered;
 		}
 
 		// Global debug key handler (Shift+Ctrl+D)
@@ -1075,48 +1117,6 @@ export class TUI extends Container {
 		if (event.leftClick) this.#inlineViewport?.component.cancelInteraction();
 		region.pane.routeMouse(event, event.row, event.col - region.col);
 		return true;
-	}
-
-	#parseCellSizeResponse(): string {
-		// Response format: ESC [ 6 ; height ; width t
-		// Match the response pattern
-		const responsePattern = /\x1b\[6;(\d+);(\d+)t/;
-		const match = this.#inputBuffer.match(responsePattern);
-
-		if (match) {
-			const heightPx = parseInt(match[1], 10);
-			const widthPx = parseInt(match[2], 10);
-
-			if (heightPx > 0 && widthPx > 0) {
-				setCellDimensions({ widthPx, heightPx });
-				// Invalidate all components so images re-render with correct dimensions
-				this.invalidate();
-				this.requestRender();
-			}
-
-			// Remove the response from buffer
-			this.#inputBuffer = this.#inputBuffer.replace(responsePattern, "");
-			this.#cellSizeQueryPending = false;
-		}
-
-		// Check if we have a partial cell size response starting (wait for more data)
-		// Patterns that could be incomplete cell size response: \x1b, \x1b[, \x1b[6, \x1b[6;...(no t yet)
-		const partialCellSizePattern = /\x1b(\[6?;?[\d;]*)?$/;
-		if (partialCellSizePattern.test(this.#inputBuffer)) {
-			// Check if it's actually a complete different escape sequence (ends with a letter)
-			// Cell size response ends with 't', Kitty keyboard ends with 'u', arrows end with A-D, etc.
-			const lastChar = this.#inputBuffer[this.#inputBuffer.length - 1];
-			if (!/[a-zA-Z~]/.test(lastChar)) {
-				// Doesn't end with a terminator, might be incomplete - wait for more
-				return "";
-			}
-		}
-
-		// No cell size response found, return buffered data as user input
-		const result = this.#inputBuffer;
-		this.#inputBuffer = "";
-		this.#cellSizeQueryPending = false; // Give up waiting
-		return result;
 	}
 
 	/**

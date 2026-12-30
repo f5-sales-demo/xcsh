@@ -98,6 +98,7 @@ function layout(lines: string[] = []): Layout {
 const RETURN = "return";
 const PROMPT = "prompt";
 const MAP_DROPDOWN = "regional-edge-dropdown";
+const MAP_DROPDOWN_ROWS = 16;
 const CLOSE_MAP = "close-regional-edge-map";
 const LINK = "link:";
 const OSC8_WEB_LINK =
@@ -198,6 +199,10 @@ export class TranscriptViewport extends DisposableContainer {
 		this.options.requestRender();
 	}
 
+	#mapDropdownHeight(row: number): number {
+		return Math.min(MAP_DROPDOWN_ROWS, this.#height - row - 1);
+	}
+
 	#dismissMapMenu(returnFocus = false): void {
 		this.#mapMenu = undefined;
 		if (!this.#regionalEdges?.dismissDropdown()) return;
@@ -270,9 +275,11 @@ export class TranscriptViewport extends DisposableContainer {
 							separate: true,
 							component,
 							action: () => {
+								const height = this.#mapDropdownHeight(row - this.#sourceTop);
+								if (height < 1) return;
 								this.cancelInteraction();
 								this.#keyboardLink = MAP_DROPDOWN;
-								this.#regionalEdges?.openDropdown();
+								explorer.openDropdown(height);
 							},
 						});
 					rendered.actions.set(CLOSE_MAP, {
@@ -565,7 +572,7 @@ export class TranscriptViewport extends DisposableContainer {
 		if (explorer?.dropdownOpen) {
 			const anchor = source.actions.get(MAP_DROPDOWN);
 			const row = anchor === undefined ? -1 : anchor.row - top;
-			const height = Math.min(16, this.#height - row - 1);
+			const height = this.#mapDropdownHeight(row);
 			const left = anchor?.start ?? 0;
 			const menuWidth = Math.min(46, width - left);
 			if (row < 0 || row >= visible.length || height < 1 || menuWidth < 6) {

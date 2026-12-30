@@ -35,7 +35,7 @@ import {
 	unprojectLatitude,
 	worldBounds,
 } from "../src/map/regional-edge-geography";
-import { renderRegionalEdgeMap } from "../src/map/regional-edge-map";
+import { RegionalEdgeMapImage, renderRegionalEdgeMap } from "../src/map/regional-edge-map";
 import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
 import { ArtifactReader } from "../src/modes/components/artifact-reader";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
@@ -749,6 +749,72 @@ test("rasterizes fractional map dots and applies each border fade once", () => {
 	expect(colorAt(5, 4)).toEqual([4, 13, 32]);
 });
 
+test("renders Auto at measured resolution with evenly spaced dots across terminal cells", async () => {
+	await initTheme(false, "unicode");
+	const previousCells = getCellDimensions();
+	const previousProtocol = TERMINAL.imageProtocol;
+	const sites = [{ name: "test site", latitude: 23, longitude: 24 }];
+	const viewport = {
+		bounds: [22, 22.5, 26, 23.5] as const,
+		land: {
+			bounds: [20, 20, 28, 26] as const,
+			width: 32,
+			spans: Array.from({ length: 24 }, () => [0, 32]),
+		},
+	};
+	let showImages = true;
+	const image = new RegionalEdgeMapImage(
+		() => {},
+		() => showImages,
+	);
+	const render = (style: "auto" | "braille" | "quadrants" = "auto") =>
+		renderRegionalEdgeMap(sites, 40, style, image, viewport);
+	const braille = /[\u2801-\u28ff]/u;
+	try {
+		setCellDimensions({ widthPx: 16, heightPx: 33 });
+		setTerminalImageProtocol(null);
+		expect(Bun.stripANSI(render().join("\n"))).not.toMatch(braille);
+		expect(Bun.stripANSI(render("braille").join("\n"))).toMatch(braille);
+		setTerminalImageProtocol(ImageProtocol.Kitty);
+		showImages = false;
+		expect(Bun.stripANSI(render().join("\n"))).not.toMatch(braille);
+		showImages = true;
+		expect(Bun.stripANSI(render("quadrants").join("\n"))).not.toMatch(braille);
+		render();
+		const deadline = performance.now() + 2000;
+		let source: ReturnType<typeof inspectionImages>[number] | undefined;
+		do {
+			const lines = render();
+			const id = lines.at(-1)?.match(/\x1b\]777;xcsh-image-frame;(\d+);/u)?.[1];
+			if (id) source = inspectionImages().find(entry => entry.id === Number(id));
+			if (!source) await Bun.sleep(10);
+		} while (!source && performance.now() < deadline);
+		expect(source).toBeDefined();
+
+		const widthPx = 640;
+		const heightPx = 363;
+		expect(getImageDimensions(source!.data, source!.mimeType)).toEqual({ widthPx, heightPx });
+		const png = Buffer.from(source!.data, "base64");
+		const idat = png.indexOf("IDAT");
+		const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+		const redAt = (x: number, y: number) => pixels[y * (widthPx * 3 + 1) + x * 3 + 1]!;
+		const gap = redAt(0, 0);
+		// Sample multiple adjacent columns and rows, including across the 2×4 cell boundaries.
+		for (let col = 0; col < 8; col++) {
+			expect(redAt(col * 8 + 4, 4)).toBeGreaterThan(gap + 20);
+			expect(redAt(col * 8, 4)).toBe(gap);
+		}
+		for (let row = 0; row < 12; row++) {
+			expect(redAt(4, Math.floor((row + 0.5) * 8.25))).toBeGreaterThan(gap + 20);
+			expect(redAt(4, Math.floor(row * 8.25))).toBe(gap);
+		}
+	} finally {
+		image.dispose();
+		setCellDimensions(previousCells);
+		setTerminalImageProtocol(previousProtocol);
+	}
+});
+
 test("keeps country outlines during the Asia to India zoom and adds India's subdivisions", async () => {
 	const previous = Bun.env.COLORTERM;
 	const view: CloudstatusReport = {
@@ -776,7 +842,7 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 		requestRender() {},
 	});
 	const selectNext = () => {
-		explorer.openDropdown();
+		explorer.openDropdown(20);
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\r");
 	};
@@ -870,12 +936,12 @@ test("renders the same 16:9 Kitty canvas from World through a metro and back", a
 	try {
 		await expectCanvas("World ·");
 		for (const title of ["Asia ·", "Japan · ●", "Japan · Osaka"]) {
-			explorer.openDropdown();
+			explorer.openDropdown(20);
 			explorer.handleInput("\x1b[B");
 			explorer.handleInput("\r");
 			await expectCanvas(title);
 		}
-		explorer.openDropdown();
+		explorer.openDropdown(20);
 		for (let i = 0; i < 3; i++) explorer.handleInput("\x1b[A");
 		explorer.handleInput("\r");
 		await expectCanvas("World ·");
@@ -1004,7 +1070,7 @@ test("shows Lake Simcoe and distinguishes national and provincial borders in Can
 	try {
 		await initTheme(false, "unicode");
 		explorer.render(108).slice(1);
-		explorer.openDropdown();
+		explorer.openDropdown(20);
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\r");
@@ -1048,6 +1114,45 @@ test("fits Canada around Toronto and Montréal when their coordinates are availa
 
 	const [fullWest, , fullEast] = countryCamera("CA", [])!;
 	expect(fullEast - fullWest).toBeGreaterThan(60);
+});
+
+test.each([
+	{
+		border: "California–Nevada",
+		points: [
+			[-120, 41.25],
+			[-120, 39.5],
+			[-117.76, 37.42],
+			[-116.18, 36.21],
+		] as const,
+	},
+	{
+		border: "Colorado–Kansas",
+		points: [
+			[-102.04, 37.56],
+			[-102.04, 38.12],
+			[-102.05, 38.69],
+			[-102.05, 39.81],
+		] as const,
+	},
+	{
+		border: "Iowa–Illinois",
+		points: [
+			[-91.41, 40.55],
+			[-90.95, 41.03],
+			[-90.34, 41.66],
+			[-90.17, 42.1],
+		] as const,
+	},
+])("projects the $border state border", ({ points }) => {
+	const layer = administrativeLayer("US")!;
+	// Sample Natural Earth v5.1.2 along each line, allowing for simplification and rounding.
+	const tolerance = 0.07;
+	for (const [lon, lat] of points) {
+		const bounds = [lon - tolerance, lat - tolerance, lon + tolerance, lat + tolerance] as const;
+		const [boundary] = projectBoundaries([{ layer, opacity: 1 }], bounds, 160, 90);
+		expect(boundary?.segments.length ?? 0).toBeGreaterThan(0);
+	}
 });
 
 test("uses continent, country, and metro zoom levels with the corresponding borders", async () => {
@@ -1147,7 +1252,7 @@ test("selecting either same-metro PoP puts its green marker at the center of the
 	});
 	const select = (code: string) => {
 		explorer.render(73).slice(1);
-		explorer.openDropdown();
+		explorer.openDropdown(20);
 		const rows = explorer.renderDropdown(56, 20);
 		const row = rows.findIndex(line => Bun.stripANSI(line).includes(code));
 		expect(row).toBeGreaterThanOrEqual(0);

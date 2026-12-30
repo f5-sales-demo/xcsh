@@ -691,13 +691,7 @@ export function renderRegionalEdgeMap(
 	}
 
 	const ascii = theme.getSymbolPreset() === "ascii";
-	const style = ascii
-		? "ascii"
-		: preference === "auto"
-			? TERMINAL.id === "ghostty"
-				? "braille"
-				: "quadrants"
-			: preference;
+	const textStyle = ascii ? "ascii" : preference === "braille" ? "braille" : "quadrants";
 	const local = viewport.land;
 	const land =
 		local && west >= local.bounds[0] && bottom >= local.bounds[1] && east <= local.bounds[2] && top <= local.bounds[3]
@@ -730,14 +724,14 @@ export function renderRegionalEdgeMap(
 		: viewport.boundaries;
 	const borders = [...coastline.outlets];
 	if (layers) borders.push(...projectBoundaries(layers, frame, columns * 2, rows * 4, viewport.moving));
-	const graphics =
-		style === "braille" && TERMINAL.imageProtocol ? image?.render(coastline, rows, markers, borders, wet) : undefined;
-	if (style !== "braille" || !TERMINAL.imageProtocol) image?.dispose();
+	const canRenderGraphics = !ascii && preference !== "quadrants" && TERMINAL.imageProtocol;
+	const graphics = canRenderGraphics ? image?.render(coastline, rows, markers, borders, wet) : undefined;
+	if (!canRenderGraphics) image?.dispose();
 	const bordersByCell = graphics ? undefined : boundaryCells(borders, columns, rows);
 	const map =
 		graphics ??
 		Array.from({ length: rows }, (_, row) =>
-			paintRow(coastline, row, style, markers, bordersByCell!, truecolor, wet),
+			paintRow(coastline, row, textStyle, markers, bordersByCell!, truecolor, wet),
 		);
 	if (map.length < rows) map.push(...Array<string>(rows - map.length).fill(""));
 	const dot = theme.fg("success", ascii ? "o" : "●");

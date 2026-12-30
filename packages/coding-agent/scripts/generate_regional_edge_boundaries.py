@@ -230,6 +230,11 @@ def admin_geometry(source: Path) -> dict[str, Any]:
         "Admin-1 region boundary",
         "Unrecognized Admin-1 boundary",
     }
+    # Natural Earth uses these classes for U.S. state lines as well.
+    us_admin_types = admin_types | {
+        "Admin-1 statistical boundary",
+        "Admin-1 statistical meta bounds",
+    }
     for feature in read_json(source / "states.geojson")["features"]:
         props = feature["properties"]
         iso = codes.get(props["ADM0_A3"])
@@ -241,7 +246,7 @@ def admin_geometry(source: Path) -> dict[str, Any]:
             "Québec",
         }:
             ontario_quebec.append(shape(feature["geometry"]))
-        elif props["FEATURECLA"] in admin_types:
+        elif props["FEATURECLA"] in (us_admin_types if iso == "US" else admin_types):
             states.setdefault(iso, []).append(shape(feature["geometry"]))
     subdivisions = {}
     for iso, lines in states.items():

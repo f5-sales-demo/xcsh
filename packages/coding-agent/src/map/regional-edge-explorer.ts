@@ -1,4 +1,5 @@
 import { type Component, matchesKey, type SgrMouseEvent, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { statusColor, statusGlyph } from "../modes/components/service-status-symbols";
 import { safeToolText } from "../modes/components/tool-evidence";
 import { theme } from "../modes/theme/theme";
@@ -205,9 +206,10 @@ export class RegionalEdgeExplorer implements Component {
 		return this.#open;
 	}
 
-	openDropdown(): void {
+	openDropdown(height: number): void {
 		this.#open = true;
 		this.#alignFocus = true;
+		this.#listHeight = Math.min(this.#entries.length, height > 1 ? height - 1 : height);
 		this.#focus = this.#selected.id === "matches" ? this.#world.id : this.#selected.id;
 		this.#image.dispose();
 	}
@@ -408,10 +410,11 @@ export class RegionalEdgeExplorer implements Component {
 		}
 		this.#aspect = aspect;
 		const style = this.options.mapStyle();
+		const useBrailleText = this.#open && style === "auto" && TERMINAL.imageProtocol && this.options.showImages?.();
 		const [mapLabel = "", ...map] = renderRegionalEdgeMap(
 			this.#motion ? this.#sites : (this.#selected.sites ?? this.#sites),
 			width,
-			style === "auto" ? "braille" : style,
+			useBrailleText ? "braille" : style,
 			this.#open ? undefined : this.#image,
 			{
 				bounds: this.#motion?.frame ?? this.#fit(this.#selected),

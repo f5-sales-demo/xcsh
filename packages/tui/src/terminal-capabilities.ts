@@ -125,6 +125,16 @@ function getForcedImageProtocol(env: NodeJS.ProcessEnv): ImageProtocol | null | 
 	return null;
 }
 
+/** SSH can forward graphics without forwarding the terminal's capability hints. */
+export function shouldProbeKittyGraphics(env: NodeJS.ProcessEnv = Bun.env): boolean {
+	return (
+		Boolean(env.SSH_TTY) &&
+		env.TERM !== "dumb" &&
+		!isInsideTerminalMultiplexer(env) &&
+		getForcedImageProtocol(env) === undefined
+	);
+}
+
 function parseMajorMinorVersion(versionRaw?: string): { major: number; minor: number } | null {
 	if (!versionRaw) return null;
 	const match = /^(\d+)\.(\d+)/u.exec(versionRaw.trim());
