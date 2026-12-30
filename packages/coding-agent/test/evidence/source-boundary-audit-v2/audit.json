@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "1ecf952e3b1c387bcb1dac8343e5544755a62be9",
+  "revision": "32cf5af82ea6ed1fd0bacb42992203f3361ac741",
   "fingerprint": "3f13354108ec1f656dbeeaad30f0c1591d13bef0f6e2669c1a86423c6b09c6b1",
   "counts": {
     "total": 288,
@@ -13143,6 +13143,7 @@
         "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/udp-load-balancer-resource.test.ts",
         "packages/coding-agent/test/vertex-family-selection.test.ts",
+        "packages/coding-agent/test/waap-inventory.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",

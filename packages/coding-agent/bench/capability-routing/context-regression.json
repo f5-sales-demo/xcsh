@@ -194,18 +194,18 @@
       },
       {
         "context": "demo",
-        "prompt": "What about those applications?",
-        "calls": [],
-        "outcome": "fixture answer"
-      },
-      {
-        "context": "demo",
         "prompt": "List application inventory and then explain Client-Side Defense.",
         "calls": [
           "xcsh_api",
           "xcsh_docs"
         ],
         "scope": "synthetic:demo",
+        "outcome": "fixture answer"
+      },
+      {
+        "context": "demo",
+        "prompt": "What about those applications?",
+        "calls": [],
         "outcome": "fixture answer"
       },
       {

@@ -81,6 +81,16 @@ export function namespaceFixture(cert: string, key: string) {
 	const options = {
 		startupTranscript: false,
 		consoleRouting: false,
+		inventoryInteraction: undefined as
+			| ((input: {
+					url: URL;
+					path: string;
+					method: string;
+					route: Route;
+					tenant: string;
+					hasNamespace: (namespace: string) => boolean;
+			  }) => Response | undefined)
+			| undefined,
 		consoleClassifierGate: undefined as Promise<void> | undefined,
 		consoleRowSuffix: "fixture-web",
 		deniedConsoleDetail: false,
@@ -162,6 +172,21 @@ export function namespaceFixture(cert: string, key: string) {
 							responses,
 						);
 					}
+
+					if (options.inventoryInteraction) {
+						if (JSON.stringify(messages).includes("inventory-fixture-secret-marker"))
+							failures.push("Inventory fixture secret reached a model request");
+						const content =
+							typeof prompt === "string" && prompt.includes("XC Health Check sidebar")
+								? JSON.stringify({
+										summary: "No probe outcomes were reported for this fixture.",
+										configuration: "The configured probe is HTTP.",
+									})
+								: typeof prompt === "string" && prompt.includes("XC Origin Pool sidebar")
+									? '{"relationships":"","configuration":"Backend port 8443."}'
+									: '{"order":["listener"]}';
+						return modelResponse(model, { role: "assistant", content }, "stop", responses);
+					}
 					if (options.consoleRouting) {
 						const turn = messages.findLast(message => message.role === "user");
 						let candidates: unknown;
@@ -235,6 +260,16 @@ export function namespaceFixture(cert: string, key: string) {
 			if (!Object.hasOwn(routes, routeName) || credential === "unknown") return unexpected();
 			const route = routeName as Route;
 			const { id } = routes[route];
+			const interaction = options.inventoryInteraction?.({
+				url,
+				path,
+				method: request.method,
+				route,
+				tenant: id,
+				hasNamespace: namespace => objects.get(route)?.has(namespace) === true,
+			});
+			if (interaction) return interaction;
+
 			if (path === DELEGATED_ACCESS_STANDARD_PATH && route === "operating" && request.method === "GET") {
 				return Response.json({ state: credential === "plain" ? "AS_NONE" : "AS_SUBSCRIBED" });
 			}
@@ -409,7 +444,7 @@ export function namespaceFixture(cert: string, key: string) {
 				}
 				if (options.consoleRouting) {
 					const detail = /^\/api\/config\/namespaces\/([^/]+)\/http_loadbalancers\/([^/]+)$/.exec(path);
-					if (detail?.[2] === route + "-" + options.consoleRowSuffix) {
+					if (detail?.[2] === `${route}-${options.consoleRowSuffix}`) {
 						if (options.deniedConsoleDetail) return new Response(null, { status: 403 });
 						return Response.json({
 							metadata: { name: detail[2], namespace: detail[1] },
@@ -423,7 +458,7 @@ export function namespaceFixture(cert: string, key: string) {
 						return Response.json({
 							items: [
 								{
-									name: route + "-" + options.consoleRowSuffix,
+									name: `${route}-${options.consoleRowSuffix}`,
 									namespace: collection[1],
 									tenant: id,
 									get_spec: {},

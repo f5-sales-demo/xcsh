@@ -332,6 +332,7 @@ import {
 	contextChangedMessage,
 	contextRequiredClauses,
 	contextRequiredMessage,
+	referencesPreviousResult,
 	tenantReferenceChangedMessage,
 } from "../routing/context-admission";
 import { isReportedDocsRequest } from "../routing/docs-intent";
@@ -1442,6 +1443,12 @@ export class AgentSession {
 		this.agent.setConversationTurnScope?.(async (action, followUp) => {
 			if (followUp) this.#executionSnapshot = captureNextContextExecution(this.settings);
 			const snapshot = this.#executionSnapshot ?? captureContextExecution(this.settings);
+			if (followUp && this.#activeHumanQuestion && !/^\s*[/!]/.test(this.#activeHumanQuestion)) {
+				this.#classificationTurns.set(snapshot, {
+					needsContext: this.#contextForQuestion(this.#activeHumanQuestion).needsContext,
+					ready: this.#classificationContextReady(snapshot),
+				});
+			}
 			return runWithContextExecution(snapshot, async () => {
 				if (followUp) await this.refreshBaseSystemPrompt();
 				return action();
@@ -4857,28 +4864,28 @@ export class AgentSession {
 	#contextForQuestion(question: string) {
 		const branch = this.sessionManager.getBranch();
 		const clauses = contextRequiredClauses(question, branch);
-		const refersBack =
-			/^\s*(?:and\s+)?(?:what about|how about|same|continue|again|(?:show|check|open|inspect|read|describe|summarize) (?:me )?(?:that|those|it|them|the (?:first|next|previous)))\b/i.test(
-				question,
-			);
-		if (!refersBack) return { needsContext: clauses.length > 0, stale: false };
-		const previousUser = branch.findLastIndex(entry => entry.type === "message" && entry.message.role === "user");
-		const previousTurn = previousUser >= 0 ? branch.slice(previousUser + 1) : [];
-		const previousTenantRead = previousTurn.findIndex(
-			entry =>
-				(entry.type === "custom_message" && !!inventoryCard(entry.details)) ||
-				(entry.type === "message" &&
-					entry.message.role === "assistant" &&
-					entry.message.content.some(
-						part => part.type === "toolCall" && nativeCallNeedsContext(part.name, part.arguments),
-					)),
-		);
-		return {
-			needsContext: clauses.length > 0 || previousTenantRead >= 0,
-			stale:
-				previousTenantRead >= 0 &&
-				previousTurn.slice(previousTenantRead + 1).some(entry => entry.type === "context_change"),
-		};
+		if (!referencesPreviousResult(question)) return { needsContext: clauses.length > 0, stale: false };
+		let stale = false;
+		for (let index = branch.length - 1; index >= 0; index--) {
+			const entry = branch[index]!;
+			if (entry.type === "context_change") stale = true;
+			if (entry.type === "custom_message" && inventoryCard(entry.details)) return { needsContext: true, stale };
+			if (entry.type !== "message") continue;
+			const { message } = entry;
+			if (
+				message.role === "assistant" &&
+				message.content.some(part => part.type === "toolCall" && nativeCallNeedsContext(part.name, part.arguments))
+			)
+				return { needsContext: true, stale };
+			if (message.role === "user") {
+				const text =
+					typeof message.content === "string"
+						? message.content
+						: message.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+				if (!referencesPreviousResult(text)) break;
+			}
+		}
+		return { needsContext: clauses.length > 0, stale: false };
 	}
 
 	/** Only conversation dispatch uses this check. Explicit CLI and SDK calls retain their own admission. */

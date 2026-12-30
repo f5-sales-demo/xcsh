@@ -133,6 +133,12 @@ function clauseNeedsContext(text: string, branch: readonly SessionEntry[]): bool
 	);
 }
 
+export function referencesPreviousResult(question: string): boolean {
+	return /^\s*(?:(?:and|now)\s+)?(?:what about|how about|same|continue|again|(?:show|check|open|inspect|read|describe|summarize) (?:me )?(?:that|those|it|them|the (?:first|next|previous)))\b/i.test(
+		question,
+	);
+}
+
 export function contextRequiredClauses(question: string, branch: readonly SessionEntry[] = []): readonly number[] {
 	return analyzeCapabilityRequest(question, false, true).clauses.flatMap(clause =>
 		clauseNeedsContext(clause.positive.replace(/^(?:please\s+)?also\s+/i, ""), branch) ? [clause.id] : [],
