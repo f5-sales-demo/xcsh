@@ -15,6 +15,7 @@ import { centerViewerImage, centerViewerText, ImageInspector } from "./image-ins
 
 export type SavedScreenshot = Extract<BrowserScreenshotRecord, { path: string }>;
 const MAX_SCREENSHOT_PIXELS = 16_000_000;
+const THUMBNAIL_COLUMNS = 28;
 
 export function showScreenshotThumbnails(showImages: boolean): boolean {
 	return showImages && !!TERMINAL.imageProtocol;
@@ -94,7 +95,8 @@ export interface ScreenshotOverlay {
 }
 
 export class ScreenshotGallery implements ArtifactPanel {
-	readonly footer = "↑/↓ select · Enter enlarge · Esc close";
+	readonly preferredWidth = THUMBNAIL_COLUMNS + 2;
+	readonly footer = "↑/↓ · Enter view · Esc";
 	#order: number;
 	#start = 0;
 	#tileRows = 0;
@@ -249,7 +251,7 @@ export class ScreenshotGallery implements ArtifactPanel {
 			if (graphics) {
 				let thumbnail = this.#thumbnails.get(record);
 				if (!thumbnail) {
-					thumbnail = new ScreenshotThumbnail(this.cwd, record, imageRows, 32, this.requestRender);
+					thumbnail = new ScreenshotThumbnail(this.cwd, record, imageRows, THUMBNAIL_COLUMNS, this.requestRender);
 					this.#thumbnails.set(record, thumbnail);
 				}
 				const preview = thumbnail.render(width, true);

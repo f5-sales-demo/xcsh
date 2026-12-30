@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "92c72c011ef97a4acb49d13c6c879c33831ff205",
-  "fingerprint": "57527710d7385e6c7bed0c0e7fbb96e0f6808b0cd6582c8390e8871323429884",
+  "revision": "5809237b32d4e4c8671557c11d47782c789b260a",
+  "fingerprint": "2552afb5178841a5c46c387db01968941e7a90f5af3bac5dd72cce647b049c23",
   "counts": {
     "total": 289,
     "components": 135,
@@ -4298,7 +4298,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "0a6f94d737b4fff994a6d4dfc153004af1b00d85188e853c6d0106f91c960874",
+      "sha256": "a1042f4cc49a0195e95d19fa1765bd00bad717ae24e5b6fe20f84a44e5138c1a",
       "exports": [
         "ArtifactConversation",
         "ArtifactConversationHandle",
@@ -5627,6 +5627,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/browser/ax.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
@@ -7625,7 +7626,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "bdc5529a223cfcb853b656c27f39f436c90401693e7c0546bca604c31ad78e48",
+      "sha256": "09865dd06393069312e51811a9d976240184bebd4374fc94433596aba003ae91",
       "exports": [
         "SavedScreenshot",
         "ScreenshotGallery",

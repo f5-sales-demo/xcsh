@@ -186,6 +186,7 @@ test.skipIf(process.platform === "win32").each([
 				const thumbnail = await until("› Screenshot 2");
 				const actionRow = thumbnail.find(line => line.includes("› Screenshot 2"))!;
 				const galleryStart = visibleWidth(actionRow.slice(0, actionRow.lastIndexOf("│") + 1));
+				expect(terminal.cols - galleryStart).toBe(30);
 				const actionStart = visibleWidth(actionRow.slice(0, actionRow.indexOf("› Screenshot 2")));
 				expect(
 					Math.abs(
@@ -227,7 +228,9 @@ test.skipIf(process.platform === "win32").each([
 				pty.resize(84, 32);
 				await until("Screenshot 1");
 				send("\x1b[108;4u\r");
-				await until("› Screenshot 1");
+				const narrowGallery = await until("› Screenshot 1");
+				const narrowRow = narrowGallery.find(line => line.includes("› Screenshot 1"))!;
+				expect(terminal.cols - visibleWidth(narrowRow.slice(0, narrowRow.lastIndexOf("│") + 1))).toBe(30);
 				send("\r");
 				const narrow = await until("Screenshot 1 · 1 of 3");
 				const narrowTitle = narrow.find(line => line.includes("Image viewer"))!;

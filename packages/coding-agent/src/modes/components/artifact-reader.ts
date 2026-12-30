@@ -60,6 +60,7 @@ export interface ArtifactPanel {
 	suspend(): void;
 	readonly hasMouseCapture: boolean;
 	readonly footer: string;
+	readonly preferredWidth?: number;
 }
 
 type PreviewLoader = (signal: AbortSignal, publish: (text: string) => void) => Promise<string>;
@@ -151,6 +152,7 @@ interface Tab {
 	conversation?: { onClose: () => void; restoreVisible: boolean };
 	expandedMessages?: Set<string>;
 	label: string;
+	widthOverride?: number;
 	generation: number;
 	loading?: boolean;
 	liveResource?: boolean;
@@ -245,7 +247,7 @@ export class ArtifactReader implements Focusable {
 	#terminalWidth = 0;
 	#height = 0;
 	#watch?: () => void;
-	#resizeStart?: number;
+	#resizeStart?: { ratio: number; widthOverride?: number };
 	#drag?: { col: number; width: number };
 	#search?: Input;
 	#tabFocus = false;
@@ -740,7 +742,7 @@ export class ArtifactReader implements Focusable {
 				break;
 			case "app.artifacts.resize":
 				if (!this.#visible || !this.#canSplit(this.#terminalWidth)) return false;
-				this.#resizeStart = this.#activeWidthRatio();
+				this.#resizeStart = { ratio: this.#activeWidthRatio(), widthOverride: tab.widthOverride };
 				this.options.focus(true);
 				break;
 			default:
@@ -796,7 +798,12 @@ export class ArtifactReader implements Focusable {
 			return 0;
 		}
 		if (!this.#canSplit(columns)) return this.focused ? columns : 0;
-		return Math.max(22, Math.min(columns - 23, Math.round(columns * this.#activeWidthRatio())));
+		const preferred = this.#preferredPanelWidth();
+		const width =
+			preferred === undefined
+				? Math.round(columns * this.#activeWidthRatio())
+				: (this.#active?.widthOverride ?? preferred);
+		return Math.max(22, Math.min(columns - 23, width));
 	}
 
 	#layoutConversation(tab: Tab, layout: DocumentLayout, content: ArtifactConversation): void {
@@ -1155,6 +1162,11 @@ export class ArtifactReader implements Focusable {
 		return columns >= (this.#active?.target.kind === "panel" ? MIN_PANEL_SPLIT_WIDTH : MIN_SPLIT_WIDTH);
 	}
 
+	#preferredPanelWidth(): number | undefined {
+		const target = this.#active?.target;
+		return target?.kind === "panel" ? target.panel.preferredWidth : undefined;
+	}
+
 	#activeWidthRatio(): number {
 		return this.#active?.target.kind === "panel" ? this.#panelWidthRatio : this.#widthRatio;
 	}
@@ -1165,7 +1177,9 @@ export class ArtifactReader implements Focusable {
 	}
 
 	#resize(width: number): void {
-		this.#setWidthRatio(Math.max(22, Math.min(this.#terminalWidth - 23, width)) / this.#terminalWidth);
+		const clamped = Math.max(22, Math.min(this.#terminalWidth - 23, width));
+		if (this.#active && this.#preferredPanelWidth() !== undefined) this.#active.widthOverride = clamped;
+		else this.#setWidthRatio(clamped / this.#terminalWidth);
 	}
 
 	#cycleTab(delta: number): void {
@@ -1204,7 +1218,10 @@ export class ArtifactReader implements Focusable {
 								? -10
 								: 0;
 			if (step) this.#resize(this.width(this.#terminalWidth) + step);
-			if (is("escape")) this.#setWidthRatio(this.#resizeStart);
+			if (is("escape")) {
+				tab.widthOverride = this.#resizeStart.widthOverride;
+				this.#setWidthRatio(this.#resizeStart.ratio);
+			}
 			if (is("escape") || is("enter")) this.#resizeStart = undefined;
 		} else if (this.#search) {
 			if (is("escape") || is("enter")) {
