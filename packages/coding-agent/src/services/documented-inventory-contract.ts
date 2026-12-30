@@ -1,4 +1,5 @@
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
+import type { ConsoleAccess } from "../internal-urls/console-link-types";
 import fields from "../internal-urls/documented-inventory-fields.json";
 import routes from "../internal-urls/documented-inventory-routes.json";
 
@@ -26,7 +27,13 @@ export type DocumentedInventoryField = {
 	| { format: "enum"; values: readonly string[] }
 );
 
-export const documentedInventoryRoutes: Readonly<Record<string, { path: string; operation: string }>> = routes;
+type DocumentedInventoryRoute = {
+	path: string;
+	operation: string;
+	consoleDetailRoutes?: Readonly<Partial<Record<ConsoleAccess, string>>>;
+};
+
+export const documentedInventoryRoutes: Readonly<Record<string, DocumentedInventoryRoute>> = routes;
 export const documentedInventoryFields = fields as Readonly<Record<string, readonly DocumentedInventoryField[]>>;
 
 export function documentedInventoryReportContract(route: ConsoleInventoryRoute | undefined) {

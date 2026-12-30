@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "afa4e4a3f82c4715e806c13cbc28a09be30515c4",
+  "revision": "2d23b190bedfca3d5635a7eb5dbe7a8b021b6085",
   "fingerprint": "be4bcfd8db83330394da0db5ae593d567918ebe71ee5656355842ca2694658ed",
   "counts": {
     "total": 288,
@@ -18293,6 +18293,7 @@
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/custom-editor-keybindings.test.ts",
+        "packages/coding-agent/test/documented-inventory-report.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
