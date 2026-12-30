@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5bc477f749ee94282aba33e01bc52449abd21b11",
+  "revision": "ca6f3745fc7e1421676d185bed000f420b8b5de3",
   "fingerprint": "be4bcfd8db83330394da0db5ae593d567918ebe71ee5656355842ca2694658ed",
   "counts": {
     "total": 288,
@@ -18133,6 +18133,7 @@
         "packages/coding-agent/test/browser/presentation-profile.test.ts",
         "packages/coding-agent/test/browser/selector.test.ts",
         "packages/coding-agent/test/chat-handler-context-paths.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/chrome-diagnostics.test.ts",

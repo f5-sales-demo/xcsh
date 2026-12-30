@@ -50,6 +50,7 @@ type Structure = {
 	notificationsOpen: boolean;
 	siteMapVisible: boolean;
 	accessLogsVisible: boolean;
+	vsuiListboxCount: number;
 	loading: boolean;
 };
 type RequestStatus = { method: string; resource: string; status?: number; retryAfter?: string; refusedPath?: string };
@@ -74,7 +75,7 @@ type Target = {
 const noAction =
 	/^(?:add|create|edit|new|delete|remove|clone|duplicate|import|apply|submit|save|reset|log out|sign out|update|deploy|enable|disable|rotate|revoke|approve|publish)\b/i;
 const controlSelector =
-	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
+	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next],vsui-overlay [role=option]";
 const controlLimit = 40;
 const requestLogLimit = 2000;
 const pageLimit = 12;
@@ -434,6 +435,9 @@ function inspectDocument(
 			["ves-access-logs-nav", "ves-logs-agg", "ves-logs-filter", "volterra-table ngx-datatable"].every(selector =>
 				Array.from(main.querySelectorAll(selector)).some(visible),
 			),
+		vsuiListboxCount: Array.from(document.querySelectorAll('vsui-overlay [role="listbox"]')).filter(
+			listbox => visible(listbox) && !listbox.closest('[hidden],[inert],[aria-hidden="true"]'),
+		).length,
 		loading:
 			document.readyState === "loading" ||
 			mainElement?.getAttribute("aria-busy") === "true" ||
@@ -586,6 +590,14 @@ function actionSignal(choice: Control, before: Structure, after: Structure): boo
 		);
 	if (choice.action === "select") return Boolean(control?.selected && (!choice.panel || control.panelVisible));
 	if (choice.notificationToggle) return !before.notificationsOpen && after.notificationsOpen;
+	// The VSUI portal replaces the declared panel with a listbox that has another ID.
+	if (
+		choice.panel?.startsWith("vsui-overlay") &&
+		control?.open &&
+		before.vsuiListboxCount === 0 &&
+		after.vsuiListboxCount === 1
+	)
+		return true;
 	// A flyout's expanded attribute can flip before a portal renders its contents.
 	const newChildren = after.controls.some(candidate => {
 		const inGroup =
