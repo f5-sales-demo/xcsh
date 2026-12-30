@@ -54,7 +54,7 @@ test("reverses slide motion from the displayed divider and preserves the chosen 
 test("renders the parent sections in order and preserves their independent expansion state", async () => {
 	await initTheme(false, "unicode");
 	const center = new CommandCenter({ focus() {}, requestRender() {} });
-	const titles = ["Statistics", "Sites", "Load Balancers", "Shared", "Network", "System"];
+	const titles = ["Statistics", "Sites", "Load Balancers", "Shared", "Network", "Security", "System"];
 	const rows = (height = 20) =>
 		center
 			.render(36, height)
@@ -75,8 +75,13 @@ test("renders the parent sections in order and preserves their independent expan
 	center.open();
 	expect(rows().slice(0, 2)).toEqual([collapsed("Statistics"), expanded("Sites")]);
 
-	for (let i = 0; i < 5; i++) center.handleInput("\x1b[B");
-	expect(rows(4)).toEqual([collapsed("Shared"), collapsed("Network"), collapsed("System")]);
+	for (let i = 0; i < titles.length - 2; i++) center.handleInput("\x1b[B");
+	center.handleInput("\r");
+	center.handleInput("\x1b[B");
+	expect(rows(4)).toEqual([collapsed("Network"), expanded("Security"), collapsed("System")]);
+	center.handleInput("\x1b[A");
+	center.handleInput("\r");
+	expect(rows(4)).toEqual([collapsed("Network"), collapsed("Security"), collapsed("System")]);
 });
 
 test("shows a separate focus marker and reflects remapped controls in the footer", async () => {
