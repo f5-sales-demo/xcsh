@@ -1,7 +1,7 @@
 import { consoleQuestion } from "../internal-urls/console-question";
 import { consoleInventoryIntent } from "../services/console-inventory-intent";
 import { type ContextExecutionSnapshot, contextExecutionScope } from "../services/context-execution";
-import { routineHttpInventoryParaphrase } from "../services/http-load-balancer-intent";
+import { localHttpInventoryAction, routineHttpInventoryParaphrase } from "../services/http-load-balancer-intent";
 import { quotaAdmissionSignal } from "../services/tenant-quota-intent";
 import { requestsTlsAuditReview } from "../services/tls-audit-review";
 import { preparedTlsAuditArguments, requestsTlsAudit } from "../services/tls-audit-target";
@@ -61,7 +61,18 @@ const foreignScope = /\b(?:github|gitlab|salesforce|jira|aws support|azure suppo
 const instructions = /^(?:please\s+)?(?:explain|define|how (?:can|do|does|should)|what (?:is|are))\b/i;
 const illustrative = /\b(?:examples?|samples?|hypothetical)\b/i;
 
+const inventoryFollowUp = /^\s*(?:(?:and|now)\s+)?(?:what|how) about\s+/i;
+const shortInventoryNamespace = /\s+in\s+(?=["'\x60]?[a-z][a-z0-9-]{0,62}["'\x60]?[.!?]*\s*$)/i;
+
+function namedHttpInventoryFollowUpScope(question: string): string | undefined {
+	const list = question.replace(inventoryFollowUp, "list ");
+	if (list === question) return;
+	const intent = localHttpInventoryAction(list.replace(shortInventoryNamespace, " in namespace "), "");
+	if (intent?.kind === "list" && intent.query.namespaceScope === "explicit") return intent.query.namespace;
+}
+
 function clauseNeedsContext(text: string, branch: readonly SessionEntry[]): boolean {
+	if (namedHttpInventoryFollowUpScope(text)) return true;
 	const explicitTool = toolRequest.exec(text)?.[1]?.toLowerCase();
 	const plain = unquotedCapabilityText(text).trim();
 	if (explicitTool === "tls_audit") {
@@ -143,7 +154,8 @@ function clauseNeedsContext(text: string, branch: readonly SessionEntry[]): bool
 	);
 }
 
-export function referencesPreviousResult(question: string): boolean {
+export function referencesPreviousResult(question: string, activeNamespace?: string | null): boolean {
+	if (activeNamespace && namedHttpInventoryFollowUpScope(question) === activeNamespace) return false;
 	return /^\s*(?:(?:and|now)\s+)?(?:what about|how about|same|continue|again|(?:show|check|open|inspect|read|describe|summarize) (?:me )?(?:that|those|it|them|the (?:first|next|previous)))\b/i.test(
 		question,
 	);
