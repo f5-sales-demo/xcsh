@@ -1,5 +1,6 @@
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
 import type { ConsoleContext } from "../internal-urls/console-links";
+import type { InventoryResourceDocument } from "../modes/components/artifact-destination";
 import { apiFields, sensitiveField } from "../tools/xcsh-api-presentation";
 import {
 	consoleInventoryLink,
@@ -7,6 +8,7 @@ import {
 	inventoryResourceType,
 	namedInventoryItem,
 } from "./console-inventory";
+import { type AnalyzeInventory, analyzeInventoryFacts } from "./inventory-analysis";
 import {
 	type InventoryDocumentText,
 	inventoryDocumentTable,
@@ -180,6 +182,13 @@ function rateLimiterSummary(spec: Fields, namespace: string, text: InventoryDocu
 	return [summary, heading, inventoryDocumentTable(["Order", "Rule", "Match", "Action"], rows)];
 }
 
+const partialUsage = "Relationship coverage is partial. XC could not verify every configuration read.";
+const rateLimiterUsage = "Reverse usage coverage is unavailable for Rate Limiter Policies.";
+
+function usageFact(count: number) {
+	return `XC verified ${count} configuration usage ${count === 1 ? "reference" : "references"}.`;
+}
+
 function renderUsage(usage: Awaited<ReturnType<typeof readWaapUsage>>, document: Document) {
 	return joinInventorySections([
 		"### Used by",
@@ -187,7 +196,7 @@ function renderUsage(usage: Awaited<ReturnType<typeof readWaapUsage>>, document:
 			({ label, path, item, detail }) =>
 				`- ${document.link(label, path, item, undefined, true)}${detail ? ` · ${document.text(detail)}` : ""}`,
 		),
-		usage.incomplete ? "Relationship coverage is partial. XC could not verify every configuration read." : "",
+		usage.incomplete ? partialUsage : "",
 		(!usage.matches.length &&
 			(usage.incomplete
 				? "No references were verified in the available configuration."
@@ -204,6 +213,7 @@ export async function readWaapResourceDocument(
 	checkCurrent: () => void,
 	signal: AbortSignal,
 	console?: ConsoleContext,
+	analyze?: AnalyzeInventory,
 ) {
 	const available = () => {
 		checkCurrent();
@@ -213,6 +223,19 @@ export async function readWaapResourceDocument(
 	const title = `${namespace}/${name}`;
 	const document = inventoryResourceDocument(secrets, console);
 	const { text, link, consoleLinks } = document;
+	const report = (
+		sections: readonly string[],
+		resourceLabel: string,
+		facts: Readonly<Record<string, string>>,
+		coverage = "",
+	): InventoryResourceDocument => ({
+		markdown: joinInventorySections(sections),
+		consoleLinks,
+		...(analyze && {
+			analyze: (analysisSignal: AbortSignal) =>
+				analyzeInventoryFacts(resourceLabel, facts, coverage, analyze, checkCurrent, analysisSignal),
+		}),
+	});
 	available();
 	if (route.reader?.kind === "openapi-files") {
 		const { files } = await readOpenApiCatalog(client, scope, signal, { namespace, name });
@@ -225,8 +248,8 @@ export async function readWaapResourceDocument(
 		const latest = latestOpenApiVersion(file.versions);
 		const usage = await readWaapUsage(client, scope, { kind: "openapi", file }, checkCurrent, signal);
 		available();
-		return {
-			markdown: joinInventorySections([
+		return report(
+			[
 				`## ${heading}`,
 				latest ? `Latest version · ${text(latest.version)}` : "XC did not identify a single latest version.",
 				"### Versions",
@@ -235,9 +258,15 @@ export async function readWaapResourceDocument(
 					file.versions.map(version => [text(version.version), text(version.created), text(version.description)]),
 				),
 				renderUsage(usage, document),
-			]),
-			consoleLinks,
-		};
+			],
+			"OpenAPI File",
+			{
+				versions: `XC verified ${file.versions.length} file ${file.versions.length === 1 ? "version" : "versions"}.`,
+				latest: latest ? "XC identified the latest version." : "XC could not identify a single latest version.",
+				usage: usageFact(usage.matches.length),
+			},
+			usage.incomplete ? partialUsage : "",
+		);
 	}
 	const path = inventoryResourceType(route);
 	if (path !== APP_FIREWALL_PATH && path !== RATE_LIMITER_POLICY_PATH) return;
@@ -246,20 +275,35 @@ export async function readWaapResourceDocument(
 	const object = namedInventoryItem(response, scope, name);
 	if (!object) return { markdown: `## ${text(title)}\n\nXC could not find this resource.` };
 	const heading = `## ${link(title, response.path, response.body, undefined, true)}`;
-	if (path === RATE_LIMITER_POLICY_PATH)
-		return {
-			markdown: joinInventorySections([
-				heading,
-				...rateLimiterSummary(object.spec, namespace, text),
-				"### Used by",
-				"Reverse usage coverage is unavailable for Rate Limiter Policies.",
-			]),
-			consoleLinks,
-		};
+	if (path === RATE_LIMITER_POLICY_PATH) {
+		const rules = object.spec.rules;
+		const server = policyServerMatch(object.spec);
+		return report(
+			[heading, ...rateLimiterSummary(object.spec, namespace, text), "### Used by", rateLimiterUsage],
+			"Rate Limiter Policy",
+			{
+				rules: Array.isArray(rules)
+					? `XC reported ${rules.length} ordered rule ${rules.length === 1 ? "entry" : "entries"}.`
+					: "XC did not report the policy rules.",
+				match: server
+					? `Configured server match is ${server[0].toLowerCase()}.`
+					: "XC did not return a single server match.",
+			},
+			rateLimiterUsage,
+		);
+	}
 	const usage = await readWaapUsage(client, scope, { kind: APP_FIREWALL_PATH, profile: object }, checkCurrent, signal);
 	available();
-	return {
-		markdown: joinInventorySections([heading, firewallSummary(object.spec, text), renderUsage(usage, document)]),
-		consoleLinks,
-	};
+	const mode = enforcementMode(object.spec);
+	return report(
+		[heading, firewallSummary(object.spec, text), renderUsage(usage, document)],
+		"App Firewall",
+		{
+			enforcement: mode
+				? `Configured enforcement mode is ${mode.toLowerCase()}.`
+				: "XC did not return a single enforcement mode.",
+			usage: usageFact(usage.matches.length),
+		},
+		usage.incomplete ? partialUsage : "",
+	);
 }
