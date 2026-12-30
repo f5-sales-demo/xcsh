@@ -146,9 +146,86 @@ const directDiscoveryPages = new Map([
 	["route-d2707b74697eb2d4bcf0", "consul"],
 	["route-d11e34edc091477f8465", "third-party"],
 ]);
+// Scoped browser replays with the exact collection GET in xcsh#7107.
+const requalifiedLists = [
+	[
+		"route-a427fd78edca6eb6cc32",
+		"direct",
+		"/web/workspaces/multi-cloud-app-connect/namespaces/{ns}/security/shared_objects/rate_limiters",
+		"/api/config/namespaces/{namespace}/rate_limiters",
+		"rate_limiter",
+		"redirect",
+	],
+	[
+		"route-2514be06324748b0f0c0",
+		"managed_support",
+		"/web/workspaces/multi-cloud-app-connect/namespaces/{ns}/manage/certificate_management/tls_certificate",
+		"/api/config/namespaces/{namespace}/certificates",
+		"certificate",
+		"redirect",
+	],
+	[
+		"route-3ff9e3db0433a2e3d49e",
+		"managed_support",
+		"/web/workspaces/multi-cloud-network-connect/manage/alert_config/alert_policies",
+		"/api/config/namespaces/{namespace}/alert_policys",
+		"alert_policy",
+		"redirect",
+	],
+	[
+		"route-729fe605277276b36cc9",
+		"managed_support",
+		"/web/workspaces/multi-cloud-network-connect/manage/firewall/policers",
+		"/api/config/namespaces/{namespace}/policers",
+		"policer",
+		"redirect",
+	],
+	[
+		"route-fe44833974320759563b",
+		"managed_support",
+		"/web/workspaces/multi-cloud-network-connect/manage/nfv_services",
+		"/api/config/namespaces/{namespace}/nfv_services",
+		"nfv_service",
+		"conflicting",
+	],
+	[
+		"route-5d0585ccbc9457fe6666",
+		"managed_support",
+		"/web/workspaces/web-app-and-api-protection/namespaces/{ns}/manage/certificate_management/intermediate_certificate_chains",
+		"/api/config/namespaces/{namespace}/certificate_chains",
+		"certificate_chain",
+		"redirect",
+	],
+] as const satisfies readonly (readonly [
+	id: string,
+	mode: ConsoleAccess,
+	template: string,
+	listPath: string,
+	kind: string,
+	priorStatus: string,
+])[];
+const requalifiedListEvidence = new Map<string, string>();
+for (const [id, mode, template, listPath, kind, priorStatus] of requalifiedLists) {
+	const route = byId.get(id);
+	const key = `${id}/${mode}`;
+	if (
+		!route ||
+		route.template !== template ||
+		route.object_view ||
+		!route.page_types.includes("list") ||
+		!route.kinds.includes(kind) ||
+		route.evidence[mode].status !== priorStatus ||
+		!catalog.corrected_rows.some(row => row.route_id === id && row.kind === kind && row.list_path === listPath) ||
+		requalifiedListEvidence.has(key)
+	)
+		throw new Error(`Requalified Console collection no longer matches the pinned route ${key}`);
+	requalifiedListEvidence.set(key, `xcsh-7107/${key}`);
+}
 const projection: ConsoleRoute[] = catalog.routes.map(route => {
 	const evidence = modes.map(mode => {
 		const expected = route.object_view ? "subject-verified" : "page-rendered";
+		const requalified = requalifiedListEvidence.get(`${route.id}/${mode}`);
+		if (requalified) return requalified;
 		const summary = route.evidence[mode];
 		if (summary.status !== expected) {
 			const discovery = directDiscoveryPages.get(route.id);
@@ -190,7 +267,7 @@ const projection: ConsoleRoute[] = catalog.routes.map(route => {
 	});
 	const redirects: [string | null, string | null] = [null, null];
 	for (const [index, mode] of modes.entries()) {
-		if (route.object_view || route.evidence[mode].status !== "redirect") continue;
+		if (evidence[index] || route.object_view || route.evidence[mode].status !== "redirect") continue;
 		const destinations = new Set(
 			catalog.relationships
 				.filter(edge => edge.type === "redirect" && edge.mode === mode && edge.from === route.id)
@@ -462,6 +539,16 @@ const inventory = projectConsoleInventory(
 	[...mappings.values()],
 	Object.values(API_CATALOG_DATA).flatMap(category => category.operations),
 );
+for (const [id, mode, , listPath] of requalifiedLists) {
+	const row = inventory.find(entry => entry.id === id);
+	if (
+		row?.reader?.kind !== "collection" ||
+		row.reader.path !== listPath ||
+		!row.reader.modes.includes(mode) ||
+		row.consoleLinks[mode] !== requalifiedListEvidence.get(`${id}/${mode}`)
+	)
+		throw new Error(`Requalified Console list has no matching inventory reader for ${id}/${mode}`);
+}
 await emit("inventory", inventory);
 await emit("inventory-navigation", projectConsoleInventoryNavigation(catalog, inventory));
 await emit("navigation", buildSearchIndex(navigation));
