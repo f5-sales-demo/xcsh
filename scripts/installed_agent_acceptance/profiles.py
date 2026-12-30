@@ -45,25 +45,20 @@ def session_files(profile: pathlib.Path) -> list[pathlib.Path]:
 
 def messages_in(profile: pathlib.Path) -> list[Json]:
     """Read complete persisted messages while a session writer may still be active."""
-    records = []
-    for file in session_files(profile):
-        data = file.read_bytes()
-        # A partial writer record is not completion evidence. Retry until its newline appears.
-        for line in data.splitlines(keepends=True):
-            if not line.endswith(b"\n"):
-                continue
-            record = json.loads(line)
-            if record.get("type") == "message":
-                records.append(record["message"])
-    return records
+    return [
+        entry["message"]
+        for entry in persisted_entries(profile)
+        if entry.get("type") == "message"
+    ]
 
 
 def persisted_entries(profile: pathlib.Path) -> list[Json]:
-    """Read all persisted session entries after a completed message."""
+    """Read complete journal records while a session writer may still be active."""
     return [
         json.loads(line)
         for file in session_files(profile)
-        for line in file.read_text().splitlines()
+        for line in file.read_bytes().splitlines(keepends=True)
+        if line.endswith(b"\n")
     ]
 
 

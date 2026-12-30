@@ -15,6 +15,7 @@ from .common import (
     API_PATH,
     CONTEXT_A,
     CONTEXT_B,
+    CONTEXT_REQUIRED,
     NEGATIVE_SCENARIOS,
     PROMPT,
     SHELL_COMMAND,
@@ -22,6 +23,7 @@ from .common import (
     AcceptanceError,
     Json,
     digest,
+    expects_context_admission,
     fail,
     write_json,
 )
@@ -34,13 +36,19 @@ from .profiles import (
     messages_in,
     namespace_command,
     observe_profile,
+    persisted_entries,
     requires_interactive_family,
     session_files,
     startup_pointer,
 )
-from .provider import is_inventory_classifier
+from .provider import classifier_answer
 from .terminal import Terminal, TerminalWaitError
-from .validation import validate_evidence
+from .validation import (
+    is_context_clarification,
+    validate_context_rejection,
+    validate_evidence,
+    validate_observations,
+)
 
 if TYPE_CHECKING:
     import pathlib
@@ -99,6 +107,7 @@ class ProfileState:
     original_pointer: bytes | None = None
     start: int = 0
     network_start: int = 0
+    entry_start: int = 0
 
 
 @dataclass
@@ -129,6 +138,9 @@ class ScenarioRun:
         """Create one evidence directory and independent transport fixture."""
         self.options, self.scenario = options, scenario
         self.run_name = scenario + "-" + str(repetition)
+        self.expects_context_rejection = expects_context_admission(
+            scenario, options.fingerprint["version"]
+        )
         self.private = options.output / "private" / self.run_name
         self.private.mkdir(parents=True, mode=0o700)
         self.fixture = Fixture(
@@ -161,12 +173,14 @@ class ScenarioRun:
             self.reject_invalid()
             self.plugin()
             self.override()
-            self.active_terminal.send(self.prompt() + "\r")
+            prompt = self.prompt()
+            self.active_terminal.send(prompt + "\r")
             self.admit()
             self.completion()
-            self.evaluate()
-            self.subsequent()
-            self.finalize()
+            if not self.expects_context_rejection:
+                self.evaluate()
+                self.subsequent()
+            self.finalize(prompt if self.expects_context_rejection else None)
         except (
             AcceptanceError,
             OSError,
@@ -493,6 +507,8 @@ class ScenarioRun:
     def prompt(self) -> str:
         """Prompt one fresh installed acceptance scenario."""
         self.state.start = len(messages_in(self.state.profile))
+        if self.expects_context_rejection:
+            self.state.entry_start = len(persisted_entries(self.state.profile))
         self.state.network_start = len(self.fixture.events.requests)
         self.evidence.provider_start = len(self.fixture.events.provider)
         prompt = WORKSPACE_PROMPT if self.fixture.workspace_active else PROMPT
@@ -596,7 +612,24 @@ class ScenarioRun:
 
     def completion(self) -> None:
         """Completion one fresh installed acceptance scenario."""
-        self.active_terminal.wait(self.completed, "completed-agent-turn", seconds=180)
+        if self.expects_context_rejection:
+            self.active_terminal.wait(
+                lambda: (
+                    self.active_terminal.has_editor()
+                    and CONTEXT_REQUIRED in self.active_terminal.screen.text()
+                    and any(
+                        is_context_clarification(entry)
+                        for entry in persisted_entries(self.state.profile)[
+                            self.state.entry_start :
+                        ]
+                    )
+                ),
+                "local-context-clarification",
+            )
+        else:
+            self.active_terminal.wait(
+                self.completed, "completed-agent-turn", seconds=180
+            )
         self.active_terminal.settle()
         final_namespace = (
             "example-b"
@@ -609,9 +642,21 @@ class ScenarioRun:
             if self.scenario == "no-context"
             else "default"
         )
+        required: tuple[str, ...] = (
+            ("127:" + final_namespace,) if final_namespace else ()
+        )
+        if self.expects_context_rejection:
+            if (
+                final_namespace is not None
+                and not self.active_terminal.has_context_indicator(final_namespace)
+            ) or (
+                final_namespace is None and self.active_terminal.has_context_indicator()
+            ):
+                fail("local clarification changed the visible context")
+            required += (CONTEXT_REQUIRED,)
         self.active_terminal.capture(
             "completion",
-            required=("127:" + final_namespace,) if final_namespace else (),
+            required=required,
             forbidden=("Unhandled Rejection",),
         )
         self.evidence.observations.update(
@@ -742,7 +787,7 @@ class ScenarioRun:
         provider_calls = [
             call
             for call in self.fixture.events.provider[self.evidence.provider_start :]
-            if not is_inventory_classifier(call)
+            if classifier_answer(call) is None
         ]
         if self.options.backend == "deterministic":
             requested = set(
@@ -842,7 +887,7 @@ class ScenarioRun:
             self.evidence.observations,
         )
 
-    def finalize(self) -> None:
+    def finalize(self, rejected_prompt: str | None = None) -> None:
         """Finalize one fresh installed acceptance scenario."""
         self.active_terminal.close()
         self.terminal = None
@@ -860,6 +905,16 @@ class ScenarioRun:
         self.evidence.observations["credentialNotRecorded"] = credential_is_absent(
             self.private, self.options.token
         )
+        if rejected_prompt is not None:
+            validate_observations({}, self.evidence.receipt, self.evidence.observations)
+            self.evidence.receipt.update(
+                validate_context_rejection(
+                    rejected_prompt,
+                    persisted_entries(self.state.profile)[self.state.entry_start :],
+                    self.fixture.events.requests[self.state.network_start :],
+                    self.fixture.events.provider[self.evidence.provider_start :],
+                )
+            )
         for batch, transport, oracle in self.evidence.evaluations:
             validate_evidence(
                 self.evidence.receipt,

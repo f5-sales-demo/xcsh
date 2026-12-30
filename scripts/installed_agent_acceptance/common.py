@@ -98,6 +98,29 @@ SCENARIOS = [
     "provider-missing-tool",
 ]
 NEGATIVE_SCENARIOS = set(SCENARIOS[-3:])
+CONTEXT_ADMISSION_MAJOR_VERSION = 35
+CONTEXT_ADMISSION_SCENARIOS = {
+    "environment",
+    "environment-name-guard",
+    "environment-missing-token",
+    "no-context",
+    "auth-error",
+    "offline",
+}
+CONTEXT_REQUIRED = (
+    "Select an authenticated F5 XC context with /context, then resubmit your request."
+)
+
+
+def expects_context_admission(scenario: str, version: str) -> bool:
+    """Published release v35 first requires an authenticated saved XC context."""
+    major = version.removeprefix("xcsh/").partition(".")[0]
+    return (
+        scenario in CONTEXT_ADMISSION_SCENARIOS
+        and major.isascii()
+        and major.isdecimal()
+        and int(major) >= CONTEXT_ADMISSION_MAJOR_VERSION
+    )
 
 
 def text_content(message: Json) -> str:

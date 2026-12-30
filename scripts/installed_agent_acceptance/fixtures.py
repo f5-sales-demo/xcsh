@@ -14,7 +14,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from .common import Json, write_json
-from .provider import is_inventory_classifier, response
+from .provider import classifier_answer, response
 
 if TYPE_CHECKING:
     import pathlib
@@ -280,7 +280,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
         )
         if (
             self.server.owner.scenario == "provider-failure"
-            and not is_inventory_classifier(body)
+            and classifier_answer(body) is None
         ):
             self.server.owner.events.provider_faults.append("failure")
             self.respond(
@@ -295,7 +295,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             return
         if (
             self.server.owner.scenario == "provider-malformed"
-            and not is_inventory_classifier(body)
+            and classifier_answer(body) is None
         ):
             self.server.owner.events.provider_faults.append("malformed")
             events = [
