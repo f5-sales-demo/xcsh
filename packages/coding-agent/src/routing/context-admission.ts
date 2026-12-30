@@ -3,6 +3,7 @@ import { consoleInventoryIntent } from "../services/console-inventory-intent";
 import { type ContextExecutionSnapshot, contextExecutionScope } from "../services/context-execution";
 import { routineHttpInventoryParaphrase } from "../services/http-load-balancer-intent";
 import { quotaAdmissionSignal } from "../services/tenant-quota-intent";
+import { sameTenantSessionBinding } from "../services/tenant-session-binding";
 import { requestsTlsAuditReview } from "../services/tls-audit-review";
 import { preparedTlsAuditArguments, requestsTlsAudit } from "../services/tls-audit-target";
 import { prepareApplicationInventoryRead, requestsExplicitXcApi } from "../services/xcsh-api-paths";
@@ -146,6 +147,27 @@ function clauseNeedsContext(text: string, branch: readonly SessionEntry[]): bool
 export function referencesPreviousResult(question: string): boolean {
 	return /^\s*(?:(?:and|now)\s+)?(?:what about|how about|same|continue|again|(?:show|check|open|inspect|read|describe|summarize) (?:me )?(?:that|those|it|them|the (?:first|next|previous)))\b/i.test(
 		question,
+	);
+}
+
+const explicitHttpInventoryFollowup =
+	/^\s*(?:(?:and|now)\s+)?(?:what|how) about\s+(?:the\s+)?http[ -]+load[ -]+balancers\s+in\s+(?:namespace\s+)?(["'\x60]?)([a-z][a-z0-9-]{0,62})\1[.!?]*\s*$/i;
+
+/** A fully specified list can restart in the verified namespace of the same tenant. */
+export function canReadFreshHttpInventory(
+	question: string,
+	verifiedNamespace: string | undefined,
+	branch: readonly SessionEntry[],
+	resultIndex: number,
+): boolean {
+	const namespace = explicitHttpInventoryFollowup.exec(question)?.[2]?.toLowerCase();
+	if (!namespace || namespace !== verifiedNamespace || /^(?:namespace|tenant|current|active|here)$/.test(namespace))
+		return false;
+	const previous = branch.slice(0, resultIndex).findLast(entry => entry.type === "context_change");
+	const changes = branch.slice(resultIndex + 1).filter(entry => entry.type === "context_change");
+	return (
+		changes.at(-1)?.namespace === namespace &&
+		changes.every(entry => sameTenantSessionBinding(previous?.contextBinding, entry.contextBinding))
 	);
 }
 

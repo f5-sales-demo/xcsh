@@ -331,6 +331,7 @@ import {
 import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "../routing/cloudstatus-intent";
 import {
 	authenticatedClassificationContext,
+	canReadFreshHttpInventory,
 	contextChangedMessage,
 	contextRequiredClauses,
 	contextRequiredMessage,
@@ -4863,22 +4864,26 @@ export class AgentSession {
 		return authenticatedClassificationContext(this.contextService?.getStatus(), execution);
 	}
 
-	#contextForQuestion(question: string) {
+	#contextForQuestion(question: string, verifiedNamespace?: string) {
 		const branch = this.sessionManager.getBranch();
 		const clauses = contextRequiredClauses(question, branch);
 		if (!referencesPreviousResult(question)) return { needsContext: clauses.length > 0, stale: false };
 		let stale = false;
+		const result = (index: number) => ({
+			needsContext: true,
+			stale: stale && !canReadFreshHttpInventory(question, verifiedNamespace, branch, index),
+		});
 		for (let index = branch.length - 1; index >= 0; index--) {
 			const entry = branch[index]!;
 			if (entry.type === "context_change") stale = true;
-			if (entry.type === "custom_message" && inventoryCard(entry.details)) return { needsContext: true, stale };
+			if (entry.type === "custom_message" && inventoryCard(entry.details)) return result(index);
 			if (entry.type !== "message") continue;
 			const { message } = entry;
 			if (
 				message.role === "assistant" &&
 				message.content.some(part => part.type === "toolCall" && nativeCallNeedsContext(part.name, part.arguments))
 			)
-				return { needsContext: true, stale };
+				return result(index);
 			if (message.role === "user") {
 				const text =
 					typeof message.content === "string"
@@ -4931,8 +4936,10 @@ export class AgentSession {
 			(options?.attribution ?? "user") === "user" &&
 			!options?.toolChoice &&
 			!/^\s*[/!]/.test(humanText);
-		const context = naturalLanguage ? this.#contextForQuestion(humanText) : undefined;
 		const contextReady = this.#classificationContextReady(execution);
+		const context = naturalLanguage
+			? this.#contextForQuestion(humanText, contextReady ? execution.environment.XCSH_NAMESPACE : undefined)
+			: undefined;
 		const contextProblem =
 			context?.needsContext && !contextReady
 				? contextRequiredMessage
@@ -7510,8 +7517,11 @@ export class AgentSession {
 					? this.#activeHumanQuestion
 					: null;
 			if (question && execution && !/^\s*[/!]/.test(question)) {
-				const { needsContext, stale } = this.#contextForQuestion(question);
 				const ready = this.#classificationContextReady(execution);
+				const { needsContext, stale } = this.#contextForQuestion(
+					question,
+					ready ? execution.environment.XCSH_NAMESPACE : undefined,
+				);
 				const problem =
 					needsContext && !isUnchangedConsoleExecution(this.settings, execution)
 						? contextChangedMessage

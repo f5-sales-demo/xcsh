@@ -31,6 +31,7 @@ import {
 import { ABLITERATION_FAMILY_ID } from "../src/routing/model-families";
 import { createAgentSession } from "../src/sdk";
 import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
+import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { ContextService } from "../src/services/xcsh-context";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
@@ -2494,6 +2495,60 @@ test("ordered context regression observes tool dispatch, scope, and visible resu
 	} finally {
 		unsubscribe();
 		request.mockRestore();
+		await fixture.close();
+	}
+});
+
+test.each([
+	["pointer-only follow-up", "And what about them in example-old?", "synthetic"],
+	["different namespace", "And what about the HTTP load balancers in demo?", "synthetic"],
+	["ambiguous namespace list", "And what about the HTTP load balancers in example-old and demo?", "synthetic"],
+	["prior tenant", "And what about the HTTP load balancers in example-old?", "other-tenant"],
+] as const)("blocks a stale inventory %s before any model or XC read", async (_label, followUp, priorTenant) => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_api"]);
+	const { session, manager } = fixture;
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const priorOrigin = `https://${priorTenant}.console.ves.volterra.io`;
+	const priorBinding = createTenantSessionBinding(manager.getCwd(), "fixture", priorOrigin, { kind: "operating" });
+	const binding = createTenantSessionBinding(manager.getCwd(), "fixture", origin, { kind: "operating" });
+	manager.appendContextChange("fixture", priorTenant, "demo", priorOrigin, { owner: priorBinding });
+	manager.appendMessage(
+		fixtureReply(
+			getBundledModel("anthropic", "claude-sonnet-4-5")!,
+			[
+				{
+					type: "toolCall",
+					id: "inventory_fixture",
+					name: "xcsh_api",
+					arguments: { method: "GET", path: "/api/config/namespaces/demo/http_loadbalancers" },
+				},
+			],
+			"toolUse",
+		),
+	);
+	applySavedFixture(session, origin, "synthetic-token", "example-old");
+	manager.appendContextChange("fixture", "synthetic", "example-old", origin, { owner: binding });
+	const model = vi.fn(() => {
+		throw new Error("The stale inventory reference reached a model.");
+	});
+	session.agent.streamFn = model;
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async () => {
+				throw new Error("The stale inventory reference reached XC.");
+			},
+			{ preconnect() {} },
+		),
+	);
+	try {
+		await session.prompt(followUp);
+		expect(JSON.stringify(session.messages.at(-1))).toContain(
+			"The previous result belongs to a different F5 XC scope.",
+		);
+		expect(model).not.toHaveBeenCalled();
+		expect(fetch).not.toHaveBeenCalled();
+	} finally {
+		fetch.mockRestore();
 		await fixture.close();
 	}
 });
