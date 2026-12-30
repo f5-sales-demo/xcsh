@@ -9,7 +9,7 @@ import {
 	isInventoryDns,
 	isInventoryObjectName,
 } from "./http-load-balancer-inventory";
-import { type AnalyzeInventory, analyzeLoadBalancerFacts } from "./inventory-analysis";
+import { type AnalyzeInventory, analyzeInventoryFacts } from "./inventory-analysis";
 import { referenceLocation } from "./inventory-resource-dependencies";
 import {
 	inventoryDocumentTable,
@@ -207,7 +207,7 @@ export async function readHttpLoadBalancerResource(
 		consoleLinks,
 		...(analyze && {
 			analyze: (analysisSignal: AbortSignal) =>
-				analyzeLoadBalancerFacts("HTTP Load Balancer", facts, coverage, analyze, analysisSignal),
+				analyzeInventoryFacts("HTTP Load Balancer", facts, coverage, analyze, analysisSignal),
 		}),
 	};
 }

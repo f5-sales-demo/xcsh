@@ -1,6 +1,6 @@
 import type { Context } from "@f5-sales-demo/pi-ai";
 import { prompt } from "@f5-sales-demo/pi-utils";
-import summaryTemplate from "../prompts/system/load-balancer-summary.md" with { type: "text" };
+import summaryTemplate from "../prompts/system/inventory-fact-summary.md" with { type: "text" };
 import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
 import { joinInventorySections } from "./inventory-resource-document";
 
@@ -18,7 +18,7 @@ export function inventoryReportText(markdown: string): string {
 	return markdown.replace(/\[((?:\\.|[^\]\\\n])+)\]\(<https:\/\/[^\n>]+>\)/gu, "$1");
 }
 
-export function analyzeLoadBalancerFacts(
+export function analyzeInventoryFacts(
 	resourceLabel: string,
 	facts: Readonly<Record<string, string>>,
 	coverage: string,

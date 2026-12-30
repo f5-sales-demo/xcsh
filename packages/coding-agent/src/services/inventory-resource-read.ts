@@ -89,7 +89,7 @@ export async function readInventoryResourceDocument(
 		route.reader?.kind === "openapi-files" ||
 		(route.reader?.kind === "collection" && isWaapProfilePath(route.reader.path))
 	)
-		return readWaapResourceDocument(client, route, name, scope, checkCurrent, signal, console);
+		return readWaapResourceDocument(client, route, name, scope, checkCurrent, signal, console, analyze);
 	if (route.reader?.kind !== "collection") return;
 	const { path } = route.reader;
 	if (path === TCP_LOAD_BALANCER_COLLECTION_PATH || path === UDP_LOAD_BALANCER_COLLECTION_PATH)

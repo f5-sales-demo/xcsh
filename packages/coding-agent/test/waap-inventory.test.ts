@@ -3,7 +3,11 @@ import { parseSgrMouse } from "@f5-sales-demo/pi-tui";
 import { InventoryCardComponent, inventoryNameLinkStyle } from "../src/modes/components/inventory-card";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme } from "../src/modes/theme/theme";
-import { consoleInventoryRoute, newConsoleInventoryQuery } from "../src/services/console-inventory";
+import {
+	consoleInventoryRoute,
+	consoleInventoryRoutes,
+	newConsoleInventoryQuery,
+} from "../src/services/console-inventory";
 import { consoleInventoryIntent } from "../src/services/console-inventory-intent";
 import { readInventoryAcrossNamespaces } from "../src/services/console-inventory-read";
 import { readInventoryResourceDocument } from "../src/services/inventory-resource-read";
@@ -315,7 +319,7 @@ it("opens both OpenAPI cells on the same painted row with the same verified owne
 	);
 	const hovered = viewport.paint(viewport.project(viewport.render(120), 30), 0, 120, 30)[versionLink.row];
 	expect(hovered).toContain(inventoryNameLinkStyle() + fixtureFile);
-	expect(hovered).toContain(inventoryNameLinkStyle(true) + "2");
+	expect(hovered).toContain(`${inventoryNameLinkStyle(true)}2`);
 	for (const { row, start } of card.resourceLinks) {
 		for (const suffix of ["M", "m"])
 			viewport.routeMouse(parseSgrMouse(`\x1b[<0;${start + 1};${row + 1}${suffix}`)!, row, start);
@@ -327,4 +331,100 @@ it("opens both OpenAPI cells on the same painted row with the same verified owne
 		expect(viewport.handleLinkKey("\r")).toBeTrue();
 	}
 	expect(opened).toHaveLength(4);
+});
+
+const waapDetails = consoleInventoryRoutes().filter(
+	({ reader }) =>
+		reader?.kind === "openapi-files" ||
+		(reader?.kind === "collection" &&
+			(reader.path.endsWith("/app_firewalls") || reader.path.endsWith("/rate_limiter_policys"))),
+);
+const waapBindings = waapDetails.flatMap(route => route.reader!.modes.map(mode => [route.id, mode, route] as const));
+it("covers all specialized WAAP resource report routes and access modes", () => {
+	expect(waapDetails).toHaveLength(9);
+	expect(waapBindings).toHaveLength(18);
+});
+
+it.each(waapBindings)("grounds the WAAP Summary for %s in %s", async (_, mode, route) => {
+	const namespace = route.scope.kind === "fixed" ? route.scope.namespace : "demo";
+	const active = { ...scope, namespace, secrets: ["private-summary-sentinel"] };
+	const reader = route.reader!;
+	if (reader.kind !== "collection" && reader.kind !== "openapi-files") throw new Error("Unexpected route");
+	const openApi = reader.kind === "openapi-files";
+	const rateLimiter = !openApi && reader.path.endsWith("/rate_limiter_policys");
+	const name = openApi ? fixtureFile : "verified-waap-resource";
+	const prefix = mode === "managed_support" ? "/managed_tenant/synthetic" : "";
+	const base = origin + prefix;
+	const collection = reader.path.replace("{namespace}", namespace);
+	let denied = false;
+	const calls: URL[] = [];
+	const client = new XCSHApiClient({
+		apiUrl: base,
+		apiToken: active.secrets[0]!,
+		...(prefix && { delegatedTenant: { tenantId: active.tenantId, routeName: active.tenant } }),
+		fetch: async (input, init) => {
+			const url = new URL(String(input));
+			expect(url.origin).toBe(origin);
+			expect(url.pathname.startsWith(`${prefix}/api/`)).toBeTrue();
+			expect(init?.method).toBe("GET");
+			expect(init?.body).toBeUndefined();
+			calls.push(url);
+			const path = url.pathname.slice(prefix.length);
+			if (path === (openApi ? collection : `${collection}/${name}`)) {
+				if (denied) return new Response(null, { status: 403 });
+				if (openApi) return Response.json({ items: [swaggerFile(namespace)] });
+				return Response.json({
+					metadata: { name, namespace },
+					system_metadata: { tenant: active.tenantId },
+					spec: rateLimiter
+						? {
+								server_name: "private-match.example.com",
+								rules: [{ metadata: { name: "restricted-rule" }, spec: { bypass_rate_limiter: {} } }],
+							}
+						: { blocking: {}, secrets: active.secrets },
+				});
+			}
+			if (path === "/api/web/namespaces") return namespaceInventory(namespace);
+			if (path === configPath(namespace, openApi ? "api_definitions" : "http_loadbalancers"))
+				return new Response(null, { status: 403 });
+			throw new Error("Unexpected lookup");
+		},
+	});
+	const open = () =>
+		readInventoryResourceDocument(client, route, name, active, new Map(), current, signal, {
+			console: { base, namespace, mode },
+			analyze: async analysis => {
+				const input = JSON.stringify(analysis.prepare());
+				expect(input).not.toContain(active.secrets[0]);
+				expect(input).not.toContain("private-match.example.com");
+				expect(input).not.toContain("restricted-rule");
+				expect(input).not.toContain(fixtureFile);
+				expect(input).not.toContain(origin);
+				expect(analysis.render('{"order":["unverified"]}')).toBe(analysis.fallback?.());
+				return analysis.render(
+					openApi
+						? '{"order":["versions","latest"]}'
+						: rateLimiter
+							? '{"order":["rules","match"]}'
+							: '{"order":["enforcement","usage"]}',
+				);
+			},
+		});
+	const doc = await open();
+	expect(doc?.markdown).toContain(`${namespace}/${name}`);
+	expect(doc?.markdown).not.toContain(active.secrets[0]);
+	expect(calls[0]?.pathname).toBe(prefix + (openApi ? collection : `${collection}/${name}`));
+	const summary = await doc?.analyze?.(signal);
+	expect(summary).toContain(
+		openApi
+			? "XC verified 2 file versions."
+			: rateLimiter
+				? "XC reported 1 ordered rule entry."
+				: "Configured enforcement mode is blocking.",
+	);
+	expect(summary).toContain(
+		rateLimiter ? "Reverse usage coverage is unavailable" : "Relationship coverage is partial",
+	);
+	denied = true;
+	await expect(open()).rejects.toThrow("denied");
 });

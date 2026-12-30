@@ -3,7 +3,7 @@ import type { InventoryResourceDocument } from "../modes/components/artifact-des
 import { apiFields } from "../tools/xcsh-api-presentation";
 import { type InventorySubject, namedInventoryItem } from "./console-inventory";
 import { InventoryReadError, isInventoryDns, isInventoryObjectName } from "./http-load-balancer-inventory";
-import { type AnalyzeInventory, analyzeLoadBalancerFacts } from "./inventory-analysis";
+import { type AnalyzeInventory, analyzeInventoryFacts } from "./inventory-analysis";
 import { referenceLocation } from "./inventory-resource-dependencies";
 import {
 	inventoryDocumentTable,
@@ -195,7 +195,7 @@ export async function readTransportLoadBalancerResource(
 		consoleLinks,
 		...(analyze && {
 			analyze: (analysisSignal: AbortSignal) =>
-				analyzeLoadBalancerFacts(`${protocol} Load Balancer`, facts, coverage, analyze, analysisSignal),
+				analyzeInventoryFacts(`${protocol} Load Balancer`, facts, coverage, analyze, analysisSignal),
 		}),
 	};
 }
