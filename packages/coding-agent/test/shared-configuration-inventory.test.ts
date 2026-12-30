@@ -702,3 +702,63 @@ test("preserves the resource heading and coverage on a named response without co
 	expect(document?.markdown).toContain("XC returned no verified settings");
 	expect(document?.analyze).toBeUndefined();
 });
+
+test.each([
+	[
+		"ACME Issuers",
+		{
+			server: `https://user:${secret}@acme.example.test/directory?account=${secret}#private`,
+			email: ["operator@example.test"],
+			external_account_binding: { key_id: secret, hmac_key_secret_ref: { name: secret } },
+			fallback_issuer_ref: [
+				{ name: "alternate-ca", namespace },
+				{ name: "foreign-ca", tenant: "other" },
+			],
+		},
+		[
+			"https://acme.example.test",
+			"| Account contacts | 1 |",
+			"| External account binding | Configured |",
+			"shared/alternate-ca",
+		],
+	],
+	[
+		"Intermediate Certificate Chains",
+		{
+			infos: [{ common_name: "Example Intermediate CA", issuer: "Example Root CA", expiry: "2030-01-02T03:04:05Z" }],
+			certificate_url: secret,
+		},
+		["Example Intermediate CA", "Example Root CA", "2030-01-02T03:04:05Z"],
+	],
+	[
+		"Root CA Certificates",
+		{ infos: [{ common_name: "Example Root CA", public_key_algorithm: "RSA" }], trusted_ca_url: secret },
+		["Example Root CA", "RSA", "| Reported certificates | 1 |"],
+	],
+] as const)("renders safe named %s metadata and summary evidence", async (label, spec, markers) => {
+	const document = await readInventoryResourceDocument(
+		responseFor({ ...item, spec }),
+		routeFor(label),
+		item.name,
+		subject,
+		new Map(),
+		() => {},
+		signal,
+		{
+			console: context,
+			analyze: async analysis => {
+				const evidence = JSON.stringify(analysis.prepare());
+				expect(evidence).not.toContain("acme.example.test");
+				expect(evidence).not.toContain("Example Root CA");
+				expect(evidence).not.toContain("alternate-ca");
+				expect(evidence).not.toContain(secret);
+				return analysis.render('{"order":["setting1"]}');
+			},
+		},
+	);
+	for (const marker of markers) expect(document?.markdown).toContain(marker);
+	for (const forbidden of [secret, "operator@example.test", "/directory", "foreign-ca"])
+		expect(document?.markdown).not.toContain(forbidden);
+	expect(document?.consoleLinks?.size).toBe(1);
+	expect(await document?.analyze?.(signal)).toContain("named object");
+});
