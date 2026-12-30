@@ -23,6 +23,7 @@ import { usablePluginView } from "../../extensibility/presentation-validity";
 import type { ConsoleLink } from "../../internal-urls/console-links";
 import { theme } from "../../modes/theme/theme";
 import { TENANT_OVERVIEW_TOOL } from "../../routing/tenant-overview-intent";
+import { type BrowserScreenshotRecord, browserScreenshotHref } from "../../services/browser-screenshots";
 import { isCloudstatusReport } from "../../services/cloudstatus/briefing";
 import {
 	quotaDecision,
@@ -85,6 +86,7 @@ function cloneToolArgs<T>(args: T): T {
 }
 
 export interface ToolExecutionOptions {
+	readScreenshots?: () => readonly BrowserScreenshotRecord[];
 	showImages?: boolean; // default: true (only used if terminal supports images)
 	editFuzzyThreshold?: number;
 	editAllowFuzzy?: boolean;
@@ -126,6 +128,10 @@ export function createTranscriptToolCard(
 		name,
 		args,
 		{
+			readScreenshots:
+				name === "puppeteer" || name === "chrome_console"
+					? () => ctx.sessionManager.browserScreenshotsForCall(id)
+					: undefined,
 			showImages: settings.get("terminal.showImages"),
 			editFuzzyThreshold: settings.get("edit.fuzzyThreshold"),
 			editAllowFuzzy: settings.get("edit.fuzzyMatch"),
@@ -156,6 +162,8 @@ export class ToolExecutionComponent extends Container {
 	disclosureControl?: DisclosureControl;
 	disclosureDetailsStart?: number;
 	artifactLink?: MarkdownLinkSpan & { row: number };
+	screenshotLinks: (MarkdownLinkSpan & { row: number })[] = [];
+	#readScreenshots?: () => readonly BrowserScreenshotRecord[];
 	supportTableActions: SupportTableAction[] = [];
 	#supportSort?: SupportListSortField;
 	#selectedSupportCase?: string;
@@ -207,6 +215,7 @@ export class ToolExecutionComponent extends Container {
 	) {
 		super();
 		this.#toolName = toolName;
+		this.#readScreenshots = options.readScreenshots;
 		this.disclosureId = toolCallId;
 		this.#toolLabel =
 			tool?.label ??
@@ -760,6 +769,7 @@ export class ToolExecutionComponent extends Container {
 		this.disclosureControl = undefined;
 		this.disclosureDetailsStart = undefined;
 		this.artifactLink = undefined;
+		this.screenshotLinks = [];
 		if (width < 1) return [];
 		if (inline) {
 			if (!this.#result || this.#isPartial) {
@@ -823,6 +833,7 @@ export class ToolExecutionComponent extends Container {
 		this.disclosureControl = undefined;
 		this.disclosureDetailsStart = undefined;
 		this.artifactLink = undefined;
+		this.screenshotLinks = [];
 		if (width < 1) return [];
 		const detailIndent = this.#toolName === "xcsh_quotas" || width < 3 ? "" : "  ";
 		const innerWidth = width - detailIndent.length;
@@ -918,6 +929,22 @@ export class ToolExecutionComponent extends Container {
 		if (!pending && !this.#incomplete && api) lines.push(...api.preview(width));
 		const namedLink = this.#consoleLinks?.named;
 		if (namedLink && !this.#incomplete) lines.push(...this.#renderConsoleLink(namedLink, width, false));
+		for (const capture of this.#readScreenshots?.() ?? []) {
+			const label = `Screenshot ${capture.order}`;
+			if (capture.path === undefined) {
+				const reason = capture.error === "settle" ? "requested page did not render" : "could not save";
+				lines.push(...wrapTextWithAnsi(theme.fg("warning", `${label} unavailable · ${reason}`), width));
+			} else {
+				const text = truncateToWidth(label, width);
+				this.screenshotLinks.push({
+					href: browserScreenshotHref(capture),
+					row: lines.length,
+					start: 0,
+					end: visibleWidth(text),
+				});
+				lines.push(theme.fg("accent", theme.underline(text)));
+			}
+		}
 		this.#appendDisclosureControl(lines, width);
 		for (const warning of view?.warnings ?? []) lines.push(...wrapTextWithAnsi(theme.fg("warning", warning), width));
 		this.disclosureDetailsStart = lines.length;

@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
 	AgentTool,
 	AgentToolContext,
@@ -22,9 +23,14 @@ import type {
 	SerializedAXNode,
 } from "puppeteer";
 import { click, fill, resolve, scrollIntoView, waitFor } from "../browser";
-import { locateChrome } from "../browser/chrome-locate";
+import { chromeProcessEnvironment, locateChrome } from "../browser/chrome-locate";
 import browserDescription from "../prompts/tools/browser.md" with { type: "text" };
 import type { ToolSession } from "../sdk";
+import {
+	type BrowserScreenshotRun,
+	currentBrowserScreenshotRun,
+	settledViewport,
+} from "../services/browser-screenshots";
 import { resizeImage } from "../utils/image-resize";
 import { htmlToBasicMarkdown } from "../web/scrapers/types";
 import { buildStealthBundle } from "./browser-stealth";
@@ -406,6 +412,9 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 	readonly parameters = browserSchema;
 	readonly strict = true;
 	#browser: Browser | null = null;
+	#requestBrowsers = new WeakMap<BrowserScreenshotRun, BrowserTool>();
+	#requestLaunch?: Promise<Page>;
+	#browserAttached = false;
 	#page: Page | null = null;
 	#currentHeadless: boolean | null = null;
 	#browserSession: CDPSession | null = null;
@@ -414,14 +423,16 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 	readonly #elementCache = new Map<number, ElementHandle>();
 	readonly #patchedClients = new WeakSet<object>();
 
-	constructor(private readonly session: ToolSession) {
+	constructor(
+		private readonly session: ToolSession,
+		private readonly captureSignal?: AbortSignal,
+	) {
 		this.description = prompt.render(browserDescription, {});
 	}
 
 	async #closeBrowser(): Promise<void> {
 		await this.#clearElementCache();
-		const connectUrl = resolveBrowserConnectUrl(this.session.settings);
-		if (connectUrl) {
+		if (this.#browserAttached) {
 			// Attached mode: detach the CDP connection without touching the human's
 			// Chrome instance or their active tab.
 			if (this.#browser?.connected) {
@@ -438,13 +449,14 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 		}
 		this.#page = null;
 		this.#browser = null;
+		this.#browserAttached = false;
 		this.#browserSession = null;
 		this.#userAgentOverride = null;
 	}
 
 	async #resetBrowser(params?: BrowserParams): Promise<Page> {
 		await this.#closeBrowser();
-		this.#currentHeadless = this.session.settings.get("browser.headless");
+		this.#currentHeadless = !!this.captureSignal || this.session.settings.get("browser.headless");
 		const vp = params?.viewport;
 		const initialViewport = vp
 			? {
@@ -453,12 +465,13 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 					deviceScaleFactor: vp.device_scale_factor ?? DEFAULT_VIEWPORT.deviceScaleFactor,
 				}
 			: DEFAULT_VIEWPORT;
-		const puppeteer = await loadPuppeteer();
-		const connectUrl = resolveBrowserConnectUrl(this.session.settings);
+		const puppeteer = this.captureSignal ? (await import("puppeteer-core")).default : await loadPuppeteer();
+		const connectUrl = this.captureSignal ? undefined : resolveBrowserConnectUrl(this.session.settings);
 		if (connectUrl) {
 			assertLoopbackBrowserUrl(connectUrl);
 			try {
 				this.#browser = await puppeteer.connect({ browserURL: connectUrl });
+				this.#browserAttached = true;
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
 				const connectPort = new URL(connectUrl).port || "80";
@@ -468,8 +481,7 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 			}
 		} else {
 			const launchArgs = [
-				"--no-sandbox",
-				"--disable-setuid-sandbox",
+				...(this.captureSignal ? [] : ["--no-sandbox", "--disable-setuid-sandbox"]),
 				"--disable-blink-features=AutomationControlled",
 				`--window-size=${initialViewport.width},${initialViewport.height}`,
 			];
@@ -492,10 +504,17 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 			if (ignoreCert === "true" || ignoreCert === "1" || ignoreCert === "yes" || ignoreCert === "on") {
 				launchArgs.push("--ignore-certificate-errors");
 			}
+			const executablePath = locateChrome(
+				this.captureSignal ? { settings: this.session.settings } : undefined,
+			)?.path;
+			if (this.captureSignal && !executablePath)
+				throw new ToolError("Install Google Chrome to capture browser navigation.");
 			this.#browser = await puppeteer.launch({
 				headless: this.#currentHeadless,
+				signal: this.captureSignal,
+				env: this.captureSignal ? chromeProcessEnvironment() : undefined,
 				defaultViewport: this.#currentHeadless ? initialViewport : null,
-				executablePath: locateChrome()?.path,
+				executablePath,
 				args: launchArgs,
 				ignoreDefaultArgs: [...STEALTH_IGNORE_DEFAULT_ARGS],
 			});
@@ -515,7 +534,7 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 	}
 
 	async #ensurePage(params?: BrowserParams): Promise<Page> {
-		const desiredHeadless = this.session.settings.get("browser.headless");
+		const desiredHeadless = !!this.captureSignal || this.session.settings.get("browser.headless");
 		if (this.#currentHeadless !== null && this.#currentHeadless !== desiredHeadless) {
 			return this.#resetBrowser(params);
 		}
@@ -526,7 +545,7 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 			return this.#resetBrowser(params);
 		}
 		// co-drive: reuse the human's current tab when attached, else a fresh page
-		const connectUrl = resolveBrowserConnectUrl(this.session.settings);
+		const connectUrl = this.captureSignal ? undefined : resolveBrowserConnectUrl(this.session.settings);
 		if (connectUrl) {
 			const pages = await this.#browser.pages();
 			this.#page = pages.length ? pages[pickCoDrivePage(pages)] : await this.#browser.newPage();
@@ -825,6 +844,83 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 	}
 
 	async execute(
+		toolCallId: string,
+		params: BrowserParams,
+		signal?: AbortSignal,
+		onUpdate?: AgentToolUpdateCallback<BrowserToolDetails>,
+		ctx?: AgentToolContext,
+	): Promise<AgentToolResult<BrowserToolDetails>> {
+		const run = currentBrowserScreenshotRun();
+		if (!run || this.captureSignal) return this.#execute(toolCallId, params, signal, onUpdate, ctx);
+
+		return run.execute(signal, async active => {
+			let browser = this.#requestBrowsers.get(run);
+			if (!browser) {
+				const owned = new BrowserTool(this.session, run.signal);
+				run.own(async () => {
+					await owned.#requestLaunch?.catch(() => {});
+					await owned.#closeBrowser();
+				});
+				this.#requestBrowsers.set(run, owned);
+				browser = owned;
+			}
+			return browser.#executeWithCapture(run, toolCallId, params, active);
+		});
+	}
+
+	async #executeWithCapture(
+		run: BrowserScreenshotRun,
+		callId: string,
+		params: BrowserParams,
+		signal: AbortSignal,
+	): Promise<AgentToolResult<BrowserToolDetails>> {
+		if (params.action === "screenshot")
+			return toolResult<BrowserToolDetails>({ action: params.action })
+				.text("Navigation screenshots are captured automatically for this request.")
+				.done();
+		if (params.action === "close") return this.#execute(callId, params, signal);
+
+		this.#requestLaunch = params.action === "open" ? this.#resetBrowser(params) : this.#ensurePage(params);
+		const page = await this.#requestLaunch;
+		this.#requestLaunch = undefined;
+		signal.throwIfAborted();
+		if (params.action === "open") {
+			return toolResult<BrowserToolDetails>({ action: params.action, viewport: page.viewport() ?? DEFAULT_VIEWPORT })
+				.text("Opened browser session (headless)")
+				.done();
+		}
+		let navigations = 0;
+		const navigation = (frame: ReturnType<Page["mainFrame"]>) => {
+			if (frame === page.mainFrame()) navigations++;
+		};
+		page.on("framenavigated", navigation);
+		try {
+			const result = await this.#execute(callId, params, signal);
+			// A click, form submit or script can return before its navigation commits.
+			if (!navigations && ["click", "click_id", "press", "evaluate"].includes(params.action))
+				await delay(500, undefined, { signal });
+			if (navigations || params.action === "goto") {
+				await run.capture(
+					callId,
+					async () => {
+						const expires = Date.now() + 9000;
+						for (;;) {
+							const committed = navigations;
+							const pixels = await settledViewport(page, signal);
+							if (committed === navigations) return pixels;
+							if (Date.now() >= expires) throw new Error("The browser did not settle on a page.");
+						}
+					},
+					signal,
+				);
+			}
+			return result;
+		} finally {
+			page.off("framenavigated", navigation);
+		}
+	}
+
+	async #execute(
 		_toolCallId: string,
 		params: BrowserParams,
 		signal?: AbortSignal,

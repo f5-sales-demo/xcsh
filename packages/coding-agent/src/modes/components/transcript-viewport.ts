@@ -9,6 +9,7 @@ import {
 import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
+import { parseBrowserScreenshotHref } from "../../services/browser-screenshots";
 import type { SupportTicketSelection } from "../../services/xcsh-support";
 import { consoleLinkForeground, theme } from "../theme/theme";
 import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
@@ -316,12 +317,13 @@ export class TranscriptViewport extends DisposableContainer {
 						});
 					}
 				}
-				const link = card?.artifactLink;
-				if (link && link.row < rows.length) {
+				const links = card?.artifactLink ? [card.artifactLink, ...card.screenshotLinks] : card?.screenshotLinks;
+				for (const link of links ?? []) {
+					if (link.row >= rows.length) continue;
 					const row = start + link.row;
 					rendered.rows.set(row, {
 						start: offset + link.start,
-						text: transcriptText(rows[link.row]!).slice(link.start),
+						text: transcriptText(rows[link.row]!).slice(offset + link.start),
 						after: "\n",
 						links: [{ ...link, start: offset + link.start, end: offset + link.end }],
 					});
@@ -704,7 +706,7 @@ export class TranscriptViewport extends DisposableContainer {
 					id: `${LINK}${sourceRow}:${start}:${href}`,
 					start,
 					end: Math.min(end, this.#width),
-					destination: href,
+					destination: parseBrowserScreenshotHref(href) ? "Open Screenshots" : href,
 					action: () => this.options.openLink?.(href),
 				});
 			};

@@ -348,6 +348,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				id: this.sessionManager.getSessionId(),
 				cwd: this.sessionManager.getCwd(),
 			}),
+			readScreenshots: runId => this.sessionManager.browserScreenshotsForRun(runId),
 			readArtifact: (id, session, limit) => this.sessionManager.readToolOutputArtifact(id, session, limit),
 			resourceScope: () => this.session.getInventoryResourceScope(),
 			supportsResource: target => this.session.supportsInventoryResource(target),

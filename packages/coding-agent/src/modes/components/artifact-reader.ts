@@ -17,6 +17,7 @@ import {
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { getImageDimensions } from "@f5-sales-demo/pi-tui/terminal-capabilities";
+import { type BrowserScreenshotRecord, parseBrowserScreenshotHref } from "../../services/browser-screenshots";
 import { readBoundedFile } from "../../utils/bounded-file";
 import { getConsoleMarkdownTheme, getMarkdownTheme, highlightCode, theme } from "../theme/theme";
 import {
@@ -27,6 +28,7 @@ import {
 	type ReaderDestination,
 	resolveReaderDestination,
 } from "./artifact-destination";
+import { ScreenshotGallery } from "./screenshot-gallery";
 import { safeToolText } from "./tool-evidence";
 import {
 	findTranscriptRanges,
@@ -114,6 +116,7 @@ interface Scope {
 
 interface ReaderOptions extends TranscriptSelectionOptions {
 	scope(): Scope;
+	readScreenshots?: (runId: string) => readonly Extract<BrowserScreenshotRecord, { path: string }>[];
 	readArtifact(id: string, session: string, limit: number): Promise<string | undefined>;
 	resourceScope?(): string | undefined;
 	supportsResource?(target: InventoryResourceTarget): boolean;
@@ -312,6 +315,30 @@ export class ArtifactReader implements Focusable {
 			this.#action = this.#hover = undefined;
 			this.options.focus(false);
 			action();
+			return true;
+		}
+		const screenshot = from?.kind === "resource" ? undefined : parseBrowserScreenshotHref(href);
+		if (screenshot) {
+			const { runId, order } = screenshot;
+			const records = () => this.options.readScreenshots?.(runId) ?? [];
+			if (!records().some(record => record.order === order)) return false;
+			const tab = this.#tab(
+				`panel:screenshot:${runId}`,
+				{
+					kind: "panel",
+					panel: new ScreenshotGallery(
+						order,
+						scope.cwd,
+						records,
+						this.options.showImages,
+						this.options.requestRender,
+					),
+				},
+				"Screenshots",
+			);
+			if (tab.target.kind === "panel" && tab.target.panel instanceof ScreenshotGallery)
+				tab.target.panel.select(order);
+			this.#activate(tab, true);
 			return true;
 		}
 		const destination = resolveReaderDestination(href, from?.kind === "file" ? path.dirname(from.path) : scope.cwd);

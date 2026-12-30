@@ -4,6 +4,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { locateChrome } from "../src/browser/chrome-locate";
+import { settledViewport } from "../src/services/browser-screenshots";
 import { chromeConsoleRequirements, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { type ConsoleProxy, startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { AUDIT_LOGS, HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
@@ -450,4 +451,39 @@ test.skipIf(process.platform !== "linux" || process.env.XCSH_CHROME_CONSOLE_TEST
 		}
 	},
 	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"headless Console renders the requested range before capturing the proxied viewport",
+	async () => {
+		const controller = new AbortController();
+		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
+		try {
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				signal: controller.signal,
+				fetch: (async url => {
+					if (!new URL(String(url)).pathname.startsWith(prefix + AUDIT_LOGS))
+						return new Response(null, { status: 404 });
+					return new Response(
+						'<h1>Audit Logs</h1><button>Loading</button><script>setTimeout(() => document.querySelector("button").textContent = "Last 7 days", 700)</script>',
+						{ headers: { "content-type": "text/html" } },
+					);
+				}) as typeof fetch,
+			});
+			browser = await launchConsoleBrowser({ signal: controller.signal, proxy: active, headless: true });
+			await browser.page.goto(active.origin + prefix + AUDIT_LOGS + ";dateTime=604800");
+			const evidence = await readChromeConsoleEvidence(browser.page, controller.signal, "7 days");
+			expect(evidence.range).toBe("Last 7 days");
+			const png = Buffer.from(await settledViewport(browser.page, controller.signal));
+			expect(png.subarray(1, 4).toString()).toBe("PNG");
+			expect(browser.page.viewport()).toEqual({ width: 1365, height: 850 });
+		} finally {
+			controller.abort();
+			await browser?.close();
+		}
+	},
+	15_000,
 );

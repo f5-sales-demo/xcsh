@@ -41,6 +41,13 @@ import {
 	runAIAssistantOperation,
 } from "../services/ai-assistant-operations";
 import {
+	admitBrowserScreenshotRequest,
+	BROWSER_SCREENSHOT_ENTRY,
+	BrowserScreenshotRun,
+	requestsNavigationScreenshots,
+	withBrowserScreenshotRequests,
+} from "../services/browser-screenshots";
+import {
 	ConsoleInventoryError,
 	consoleInventoryColumns,
 	consoleInventoryLink,
@@ -68,6 +75,7 @@ import {
 	captureContextExecution,
 	captureNextContextExecution,
 	captureXcshToolExecution,
+	consoleContextChangeSignal,
 	contextExecutionScope,
 	currentContextExecution,
 	isUnchangedConsoleExecution,
@@ -1156,6 +1164,7 @@ export class AgentSession {
 	#checkpointState: CheckpointState | undefined = undefined;
 	#pendingRewindReport: string | undefined = undefined;
 	#promptGeneration = 0;
+	#navigationScreenshotInputs = new WeakSet<AgentMessage>();
 	#humanTaskText = new WeakMap<Extract<AgentMessage, { role: "user" }>, string>();
 	#activeHumanQuestion: string | null = null;
 	#activeHumanInput: ActiveHumanInput | undefined;
@@ -1746,8 +1755,10 @@ export class AgentSession {
 		await this.agent.waitForIdle();
 		if (this.#isPromptCurrent(generation) && this.agent.hasQueuedMessages()) {
 			await (this.#executionSnapshot
-				? runWithContextExecution(this.#executionSnapshot, () => this.agent.continue())
-				: this.agent.continue());
+				? runWithContextExecution(this.#executionSnapshot, () =>
+						withBrowserScreenshotRequests(this, () => this.agent.continue()),
+					)
+				: withBrowserScreenshotRequests(this, () => this.agent.continue()));
 		}
 		if (this.#isPromptCurrent(generation)) {
 			if (this.agent.state.error)
@@ -2264,6 +2275,19 @@ export class AgentSession {
 		// When a user message starts, check if it's from either queue and remove it BEFORE emitting
 		// This ensures the UI sees the updated queue state
 		if (event.type === "message_start" && event.message.role === "user") {
+			const manager = this.sessionManager;
+			const id = manager.getSessionId();
+			admitBrowserScreenshotRequest(
+				this,
+				this.#navigationScreenshotInputs.has(event.message)
+					? () =>
+							new BrowserScreenshotRun(manager.getCwd(), consoleContextChangeSignal(this.settings), record => {
+								if (this.sessionManager !== manager || manager.getSessionId() !== id)
+									throw new Error("The screenshot request belongs to a previous session.");
+								manager.appendCustomEntry(BROWSER_SCREENSHOT_ENTRY, record);
+							})
+					: undefined,
+			);
 			const text = this.#humanTaskText.get(event.message);
 			this.#activeHumanInput =
 				event.message.attribution === "user" && text !== undefined
@@ -2511,8 +2535,10 @@ export class AgentSession {
 								}
 								try {
 									await (this.#executionSnapshot
-										? runWithContextExecution(this.#executionSnapshot, () => this.agent.continue())
-										: this.agent.continue());
+										? runWithContextExecution(this.#executionSnapshot, () =>
+												withBrowserScreenshotRequests(this, () => this.agent.continue()),
+											)
+										: withBrowserScreenshotRequests(this, () => this.agent.continue()));
 								} catch {
 									this.#resolveTtsrResume();
 								}
@@ -2820,8 +2846,10 @@ export class AgentSession {
 				try {
 					await this.#maybeRestoreRetryFallbackPrimary();
 					await (this.#executionSnapshot
-						? runWithContextExecution(this.#executionSnapshot, () => this.agent.continue())
-						: this.agent.continue());
+						? runWithContextExecution(this.#executionSnapshot, () =>
+								withBrowserScreenshotRequests(this, () => this.agent.continue()),
+							)
+						: withBrowserScreenshotRequests(this, () => this.agent.continue()));
 				} catch {
 					options?.onError?.();
 				}
@@ -4839,6 +4867,12 @@ export class AgentSession {
 	): Promise<void> {
 		this.#sessionTransitions.assertAvailable();
 		const humanText = options?.userTaskText ?? text;
+		const navigationScreenshots =
+			!reviewed &&
+			!assistantEvidence &&
+			!options?.synthetic &&
+			(options?.attribution ?? "user") === "user" &&
+			requestsNavigationScreenshots(humanText);
 		const generation = this.#promptGeneration;
 		const queueAfterLocalRead = this.#localReadTurn !== undefined && !!options?.streamingBehavior;
 		const identityRequest =
@@ -4855,7 +4889,10 @@ export class AgentSession {
 		const execution = captureNextContextExecution(this.settings);
 
 		const eligibleForLocalRead =
-			identityRequest && !this.#planModeState?.enabled && !requestsExplicitXcApi(humanText);
+			identityRequest &&
+			!navigationScreenshots &&
+			!this.#planModeState?.enabled &&
+			!requestsExplicitXcApi(humanText);
 		const xcContext = classifyXcContext(execution);
 		const contextIntent = eligibleForLocalRead
 			? resolveXcContextIntent(humanText, xcContext, xcContextTenant(execution))
@@ -5237,6 +5274,7 @@ export class AgentSession {
 			if (this.#startupModel) await this.#startupModel;
 			if (!this.#isPromptCurrent(generation)) return;
 			if (message.role === "user") {
+				if (navigationScreenshots) this.#navigationScreenshotInputs.add(message);
 				await this.#assertModelFamilyReady();
 				if (!this.#isPromptCurrent(generation)) return;
 				await this.#prepareUserInput(message, humanText);
@@ -5247,14 +5285,16 @@ export class AgentSession {
 			if (!reviewed) await this.#maybeRestoreRetryFallbackPrimary();
 			if (!this.#isPromptCurrent(generation)) return;
 
-			await this.#promptWithMessage(
-				message,
-				expandedText,
-				reviewed
-					? { ...options, prependMessages: reviewed.messages, beforeAdmission: reviewed.admit }
-					: assistantEvidence
-						? { ...options, prependMessages: [assistantEvidence] }
-						: options,
+			await withBrowserScreenshotRequests(this, () =>
+				this.#promptWithMessage(
+					message,
+					expandedText,
+					reviewed
+						? { ...options, prependMessages: reviewed.messages, beforeAdmission: reviewed.admit }
+						: assistantEvidence
+							? { ...options, prependMessages: [assistantEvidence] }
+							: options,
+				),
 			);
 		});
 	}
@@ -7387,10 +7427,12 @@ export class AgentSession {
 			const documentationClauses = humanQuestion
 				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
 				: [];
-			const chromeConsoleRequested = documentationClauses.some(clause => isChromeConsoleOperation(clause.positive));
+			const navigationScreenshots = this.#navigationScreenshotInputs.has(message);
+			const browserNavigationRequested =
+				navigationScreenshots || documentationClauses.some(clause => isChromeConsoleOperation(clause.positive));
 			const consoleCall =
 				humanQuestion &&
-				!chromeConsoleRequested &&
+				!browserNavigationRequested &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
@@ -7414,7 +7456,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
-				!chromeConsoleRequested &&
+				!browserNavigationRequested &&
 				!consoleCall &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
@@ -7430,7 +7472,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
-				!chromeConsoleRequested &&
+				!browserNavigationRequested &&
 				!consoleCall &&
 				(!documentationRequested || options?.tenantOverviewQuestion) &&
 				!options?.beforeAdmission &&
@@ -7455,7 +7497,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
-				!chromeConsoleRequested &&
+				!browserNavigationRequested &&
 				!consoleCall &&
 				!documentationRequested &&
 				!options?.beforeAdmission &&
@@ -7544,7 +7586,7 @@ export class AgentSession {
 			const explicitXcApi = humanQuestion && requestsExplicitXcApi(humanQuestion);
 			const nativeQuestion =
 				humanQuestion &&
-				!chromeConsoleRequested &&
+				!browserNavigationRequested &&
 				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
@@ -7598,7 +7640,7 @@ export class AgentSession {
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
-				!chromeConsoleRequested &&
+				!browserNavigationRequested &&
 				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
@@ -7794,7 +7836,7 @@ export class AgentSession {
 			const holmes =
 				humanQuestion &&
 				!mixedRead &&
-				!chromeConsoleRequested &&
+				!browserNavigationRequested &&
 				!documentationRequested &&
 				!evidenceOnly &&
 				!nativeCall &&
@@ -7966,6 +8008,17 @@ export class AgentSession {
 			// hidden/context injection so it remains the final instruction to the model.
 			const messages: AgentMessage[] = await logger.ttftAttr("ttft.build-context", async () => {
 				const built: AgentMessage[] = [];
+				if (navigationScreenshots)
+					built.push({
+						role: "custom",
+						customType: "browser-navigation-screenshots",
+						contextOnly: true,
+						display: false,
+						content:
+							"For this request xcsh automatically saves a screenshot after each browser navigation. Use the browser tool (named puppeteer) for ordinary pages and chrome_console for XC Console navigation. Navigate each requested page in sequence. The host displays saved screenshots in the transcript. You do not need to call a separate screenshot action.",
+						attribution: "agent",
+						timestamp: Date.now(),
+					});
 				if (terraformPreflight) {
 					built.push({
 						role: "custom",
@@ -9451,7 +9504,10 @@ export class AgentSession {
 				timestamp: Date.now(),
 			};
 			await this.#prepareUserInput(message, humanText);
-			if (learn) this.#profileLearningInputs.set(message, signal);
+			if (learn) {
+				this.#profileLearningInputs.set(message, signal);
+				if (requestsNavigationScreenshots(humanText)) this.#navigationScreenshotInputs.add(message);
+			}
 			(delivery === "steer" ? this.#steeringMessages : this.#followUpMessages).push(displayText);
 			this.agent[delivery](message);
 		} finally {
@@ -12627,7 +12683,7 @@ export class AgentSession {
 					this.#realtimeContext.beginTurn(this.sessionId);
 					beforeAdmission?.();
 				}
-				await this.agent.prompt(messages, options);
+				await withBrowserScreenshotRequests(this, () => this.agent.prompt(messages, options));
 				return;
 			} catch (err) {
 				if (!(err instanceof AgentBusyError)) {

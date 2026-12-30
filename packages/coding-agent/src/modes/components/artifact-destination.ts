@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { padding, sliceByColumn, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
+import { parseBrowserScreenshotHref } from "../../services/browser-screenshots";
 import { theme } from "../theme/theme";
 
 export interface SourceRange {
@@ -88,7 +89,7 @@ export function resolveReaderDestination(href: string, cwd: string): ReaderDesti
 }
 
 export function isReaderLink(href: string): boolean {
-	return resolveReaderDestination(href, "/") !== undefined;
+	return parseBrowserScreenshotHref(href) !== undefined || resolveReaderDestination(href, "/") !== undefined;
 }
 
 /** Keep the transient URL in the painted frame, outside the searchable transcript. */

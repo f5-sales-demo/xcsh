@@ -29,6 +29,11 @@ import {
 } from "@f5-sales-demo/pi-utils";
 import type { MediaMessage } from "../media/types";
 import type { ImageDraftSnapshot } from "../modes/components/image-draft";
+import {
+	BROWSER_SCREENSHOT_ENTRY,
+	type BrowserScreenshotRecord,
+	browserScreenshotRecord,
+} from "../services/browser-screenshots";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { MANAGED_TENANT_WORKSPACE_LAYOUT, type TenantWorkspace } from "../services/tenant-workspace";
 import { legacySecurityEventArtifact, securityTelemetryRoute } from "../services/xcsh-security-telemetry";
@@ -1651,6 +1656,11 @@ export class SessionManager {
 	#byId: Map<string, SessionEntry> = new Map();
 	#labelsById: Map<string, string> = new Map();
 	#leafId: string | null = null;
+	#browserScreenshots?: {
+		leaf: string | null;
+		calls: Map<string, BrowserScreenshotRecord[]>;
+		runs: Map<string, Extract<BrowserScreenshotRecord, { path: string }>[]>;
+	};
 	#usageStatistics = {
 		input: 0,
 		output: 0,
@@ -3354,6 +3364,35 @@ export class SessionManager {
 	// =========================================================================
 	// Tree Traversal
 	// =========================================================================
+
+	#browserScreenshotIndex() {
+		if (this.#browserScreenshots?.leaf === this.#leafId) return this.#browserScreenshots;
+		const calls = new Map<string, BrowserScreenshotRecord[]>();
+		const runs = new Map<string, Extract<BrowserScreenshotRecord, { path: string }>[]>();
+		for (const entry of this.getBranch()) {
+			if (entry.type !== "custom" || entry.customType !== BROWSER_SCREENSHOT_ENTRY) continue;
+			const record = browserScreenshotRecord(entry.data);
+			if (!record) continue;
+			const captures = calls.get(record.callId) ?? [];
+			captures.push(record);
+			calls.set(record.callId, captures);
+			if (record.path !== undefined) {
+				const run = runs.get(record.runId) ?? [];
+				run.push(record);
+				runs.set(record.runId, run);
+			}
+		}
+		this.#browserScreenshots = { leaf: this.#leafId, calls, runs };
+		return this.#browserScreenshots;
+	}
+
+	browserScreenshotsForCall(callId: string): readonly BrowserScreenshotRecord[] {
+		return this.#browserScreenshotIndex().calls.get(callId) ?? [];
+	}
+
+	browserScreenshotsForRun(runId: string): readonly Extract<BrowserScreenshotRecord, { path: string }>[] {
+		return this.#browserScreenshotIndex().runs.get(runId) ?? [];
+	}
 
 	getLeafId(): string | null {
 		return this.#leafId;
