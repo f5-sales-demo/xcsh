@@ -41,20 +41,20 @@ describe("formatContextLabel", () => {
 		expect(formatContextLabel(status({ activeContextNamespace: "staging" }))).toBe("env:staging");
 	});
 
-	it("appends warning icon when token is expiring", () => {
+	it("names expiring authentication", () => {
 		expect(
 			formatContextLabel(
 				status({ activeContextTenant: "example-corp", activeContextNamespace: "prod", tokenHealth: "expiring" }),
 			),
-		).toBe("example-corp:prod ⚠");
+		).toBe("example-corp:prod · Auth expiring");
 	});
 
-	it("appends warning icon when token is expired", () => {
+	it("names expired authentication", () => {
 		expect(
 			formatContextLabel(
 				status({ activeContextTenant: "example-corp", activeContextNamespace: "prod", tokenHealth: "expired" }),
 			),
-		).toBe("example-corp:prod ⚠");
+		).toBe("example-corp:prod · Auth expired");
 	});
 
 	it("no suffix when token health is ok", () => {

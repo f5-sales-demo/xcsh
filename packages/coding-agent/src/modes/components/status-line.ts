@@ -483,7 +483,7 @@ export class StatusLineComponent implements Component {
 		const separatorDef = getSeparator(effectiveSettings.separator ?? "powerline-thin", theme);
 
 		const defaultBg = theme.getBgAnsi("statusLineBg");
-		const defaultFg = theme.getFgAnsi("text");
+		const defaultFg = theme.getFgAnsi("statusLineText");
 		const sepAnsi = theme.getFgAnsi("statusLineSep");
 
 		type SegPart = {

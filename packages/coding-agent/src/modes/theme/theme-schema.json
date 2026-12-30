@@ -179,6 +179,10 @@
 					"$ref": "#/$defs/colorValue",
 					"description": "Thinking text color"
 				},
+				"selectedText": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Optional foreground for selected rows. Falls back to the existing row foreground."
+				},
 				"selectedBg": {
 					"$ref": "#/$defs/colorValue",
 					"description": "Selected background (list highlight)"
@@ -350,6 +354,10 @@
 				"pythonMode": {
 					"$ref": "#/$defs/colorValue",
 					"description": "Editor border color in python mode"
+				},
+				"statusLineText": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Optional foreground for text on the status line background. Falls back to existing status line foregrounds."
 				},
 				"statusLineBg": {
 					"$ref": "#/$defs/colorValue",

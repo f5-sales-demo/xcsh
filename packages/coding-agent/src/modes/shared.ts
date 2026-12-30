@@ -21,7 +21,7 @@ export function sanitizeStatusText(text: string): string {
 export function getTabBarTheme(): TabBarTheme {
 	return {
 		label: (text: string) => theme.bold(theme.fg("contentAccent", text)),
-		activeTab: (text: string) => theme.bold(theme.bg("selectedBg", theme.fg("text", text))),
+		activeTab: (text: string) => theme.bold(theme.selected(text, "text")),
 		inactiveTab: (text: string) => theme.fg("muted", text),
 		hint: (text: string) => theme.fg("dim", text),
 	};

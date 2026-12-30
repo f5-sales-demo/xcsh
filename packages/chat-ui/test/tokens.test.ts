@@ -25,7 +25,7 @@ describe("COLORS (generated from xcsh-dark.json)", () => {
 		expect(COLORS.deepCharcoal).toBe("#0f1216");
 		expect(COLORS.f5DarkRed).toBe("#8a1a07");
 		expect(COLORS.chromeAccent).toBe("#00b4ff");
-		expect(COLORS.dim).toBe("#6b7280");
+		expect(COLORS.dim).toBe("#939daa");
 	});
 
 	test("every value is a hex color", () => {

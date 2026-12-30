@@ -2,7 +2,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { formatDuration, formatNumber, relativePathWithinRoot } from "@f5-sales-demo/pi-utils";
-import { theme } from "../../../modes/theme/theme";
+import { contrastingAnsiPair, theme } from "../../../modes/theme/theme";
 import { shortenPath } from "../../../tools/render-utils";
 import { urlHyperlink } from "../../../tui/hyperlink";
 import { getSessionAccentAnsi, getSessionAccentHex } from "../../../utils/session-color";
@@ -54,7 +54,7 @@ const piSegment: StatusLineSegment = {
 	id: "pi",
 	render(_ctx) {
 		const content = theme.icon.pi ? `${theme.icon.pi} ` : "";
-		return { content: theme.fg("contentAccent", content), visible: true };
+		return { content: theme.statusText(content, theme.fg("contentAccent", content)), visible: true };
 	},
 };
 
@@ -87,7 +87,7 @@ const modelSegment: StatusLineSegment = {
 			}
 		}
 
-		return { content: theme.fg("statusLineModel", content), visible: true };
+		return { content: theme.statusText(Bun.stripANSI(content), theme.fg("statusLineModel", content)), visible: true };
 	},
 };
 
@@ -211,7 +211,7 @@ const prSegment: StatusLineSegment = {
 
 		const label = withIcon(theme.icon.pr, `#${pr.number}`);
 		const content = urlHyperlink(pr.url, label);
-		return { content: theme.fg("contentAccent", content), visible: true };
+		return { content: theme.statusText(content, theme.fg("contentAccent", content)), visible: true };
 	},
 };
 
@@ -295,6 +295,7 @@ const costSegment: StatusLineSegment = {
 function renderContextPercentage(ctx: SegmentContext, compact: boolean): RenderedSegment {
 	const pct = ctx.contextPercent;
 	const { bg, fg } = getContextGradientColors(pct);
+	const mode = theme.getColorMode();
 	const autoIcon = ctx.autoCompactEnabled && theme.icon.auto ? ` ${theme.icon.auto}` : "";
 	const content = compact
 		? `${Math.round(pct)}%`
@@ -302,8 +303,7 @@ function renderContextPercentage(ctx: SegmentContext, compact: boolean): Rendere
 	return {
 		content,
 		visible: true,
-		bg: hexToBgAnsi(bg),
-		fg: hexToFgAnsi(fg),
+		...(mode === "truecolor" ? { bg: hexToBgAnsi(bg), fg: hexToFgAnsi(fg) } : contrastingAnsiPair(bg, mode)),
 	};
 }
 

@@ -850,6 +850,7 @@ const ThemeJsonSchema = Type.Object({
 			thinkingText: ColorValueSchema,
 			// Backgrounds & Content Text (11 colors)
 			selectedBg: ColorValueSchema,
+			selectedText: Type.Optional(ColorValueSchema),
 			userMessageBg: ColorValueSchema,
 			userMessageText: ColorValueSchema,
 			customMessageBg: ColorValueSchema,
@@ -900,6 +901,7 @@ const ThemeJsonSchema = Type.Object({
 			pythonMode: ColorValueSchema,
 			// Footer Status Line
 			statusLineBg: ColorValueSchema,
+			statusLineText: Type.Optional(ColorValueSchema),
 			statusLineSep: ColorValueSchema,
 			statusLineModel: ColorValueSchema,
 			statusLinePath: ColorValueSchema,
@@ -968,6 +970,7 @@ export type ThemeColor =
 	| "gutterWarning"
 	| "text"
 	| "thinkingText"
+	| "selectedText"
 	| "userMessageText"
 	| "customMessageText"
 	| "customMessageLabel"
@@ -1005,6 +1008,7 @@ export type ThemeColor =
 	| "thinkingXhigh"
 	| "bashMode"
 	| "pythonMode"
+	| "statusLineText"
 	| "statusLineSep"
 	| "statusLineModel"
 	| "statusLinePath"
@@ -1056,6 +1060,7 @@ const THEME_COLOR_RECORD = {
 	gutterWarning: true,
 	text: true,
 	thinkingText: true,
+	selectedText: true,
 	userMessageText: true,
 	customMessageText: true,
 	customMessageLabel: true,
@@ -1093,6 +1098,7 @@ const THEME_COLOR_RECORD = {
 	thinkingXhigh: true,
 	bashMode: true,
 	pythonMode: true,
+	statusLineText: true,
 	statusLineSep: true,
 	statusLineModel: true,
 	statusLinePath: true,
@@ -1189,6 +1195,22 @@ function bgAnsi(color: string | number, mode: ColorMode): string {
 	if (typeof color === "number") return `\x1b[48;5;${color}m`;
 	const ansi = colorToAnsi(color, mode);
 	return ansi.replace("\x1b[38;", "\x1b[48;");
+}
+
+/** Return an ANSI color pair based on the RGB that the terminal will display. */
+export function contrastingAnsiPair(hex: string, mode: ColorMode): { bg: string; fg: string } {
+	const bg = bgAnsi(hex, mode);
+	const displayed = mode === "256color" ? ansi256ToHex(Number(bg.slice("\x1b[48;5;".length, -1))) : hex;
+	const rgb = Bun.color(displayed, "[rgb]");
+	if (!rgb) throw new Error("Invalid background color: " + displayed);
+	const [r, g, b] = rgb.map(channel => {
+		const value = channel / 255;
+		return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+	});
+	const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	const black = (luminance + 0.05) / 0.05;
+	const white = 1.05 / (luminance + 0.05);
+	return { bg, fg: fgAnsi(black >= white ? "#000000" : "#ffffff", mode) };
 }
 
 function resolveVarRefs(
@@ -1363,8 +1385,7 @@ export class Theme {
 	}
 
 	fg(color: ThemeColor, text: string): string {
-		const ansi = this.#fgColors[color];
-		if (!ansi) throw new Error(`Unknown theme color: ${color}`);
+		const ansi = this.getFgAnsi(color);
 		return `${ansi}${text}\x1b[39m`; // Reset only foreground color
 	}
 
@@ -1372,6 +1393,23 @@ export class Theme {
 		const ansi = this.#bgColors[color];
 		if (!ansi) throw new Error(`Unknown theme background color: ${color}`);
 		return `${ansi}${text}\x1b[49m`; // Reset only background color
+	}
+
+	/** Preserve legacy row styling unless the theme supplies a foreground for the selection surface. */
+	selected(text: string, legacyForeground?: ThemeColor): string {
+		const fg = this.#fgColors.selectedText;
+		if (!fg) return this.bg("selectedBg", legacyForeground ? this.fg(legacyForeground, text) : text);
+
+		const bg = this.getBgAnsi("selectedBg");
+		// Theme styles emit separate SGR sequences. Keep emphasis and hyperlinks inside the selection.
+		const styled = text
+			.replace(/\x1b\[(?:38;(?:5;\d+|2;\d+;\d+;\d+)|39)m/g, fg)
+			.replace(/\x1b\[0m/g, "\x1b[0m" + bg + fg);
+		return bg + fg + styled + "\x1b[39m\x1b[49m";
+	}
+
+	statusText(text: string, legacy: string): string {
+		return this.#fgColors.statusLineText ? this.fg("statusLineText", text) : legacy;
 	}
 
 	bold(text: string): string {
@@ -1399,7 +1437,8 @@ export class Theme {
 	}
 
 	getFgAnsi(color: ThemeColor): string {
-		const ansi = this.#fgColors[color];
+		const fallback = color === "selectedText" || color === "statusLineText" ? this.#fgColors.text : undefined;
+		const ansi = this.#fgColors[color] ?? fallback;
 		if (!ansi) throw new Error(`Unknown theme color: ${color}`);
 		return ansi;
 	}
@@ -1836,9 +1875,9 @@ async function loadTheme(name: string, options: CreateThemeOptions = {}): Promis
 	return createTheme(themeJson, options);
 }
 
-export async function getThemeByName(name: string): Promise<Theme | undefined> {
+export async function getThemeByName(name: string, options?: CreateThemeOptions): Promise<Theme | undefined> {
 	try {
-		return await loadTheme(name);
+		return await loadTheme(name, options);
 	} catch {
 		return undefined;
 	}

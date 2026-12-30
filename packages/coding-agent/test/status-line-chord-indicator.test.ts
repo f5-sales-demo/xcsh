@@ -4,8 +4,7 @@ import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import type { ContextUsage } from "../src/extensibility/extensions/types";
 import { StatusLineComponent } from "../src/modes/components/status-line";
 import { getContextGradientColors } from "../src/modes/components/status-line/context-gradient";
-import { hexToBgAnsi, hexToFgAnsi } from "../src/modes/components/status-line/hex-ansi";
-import { getThemeByName, initTheme, setThemeInstance, theme } from "../src/modes/theme/theme";
+import { contrastingAnsiPair, getThemeByName, initTheme, setThemeInstance, theme } from "../src/modes/theme/theme";
 import type { AgentSession } from "../src/session/agent-session";
 
 beforeAll(async () => {
@@ -107,10 +106,10 @@ it("shows the family context pressure as a colored percentage at wide and narrow
 		percent: 91,
 	};
 	const component = new StatusLineComponent(makeSession({ ...route, limitingRoute: route, routes: [route] }));
-	const { bg, fg } = getContextGradientColors(route.percent);
+	const { bg, fg } = contrastingAnsiPair(getContextGradientColors(route.percent).bg, theme.getColorMode());
 	const compact = component.getTopBorder(26).content;
 	expect(Bun.stripANSI(compact)).toContain(" 91% ");
-	expect(compact).toContain(`${hexToBgAnsi(bg)}${hexToFgAnsi(fg)} 91% `);
+	expect(compact).toContain(`${bg}${fg} 91% `);
 	component.updateSettings({
 		preset: "custom",
 		leftSegments: ["context_pct"],

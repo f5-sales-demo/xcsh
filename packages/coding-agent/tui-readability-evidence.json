@@ -102,14 +102,14 @@
       "61455470"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "c8b62ebf",
-      "4dd0b1dc",
-      "0b0b6963",
-      "6fe7fab6",
-      "4635b70f",
-      "ccd70c1a",
-      "db511007",
-      "452ec579"
+      "4f882f88",
+      "659a2a1e",
+      "86df01a1",
+      "e355645d",
+      "4cf62a32",
+      "8e9e61a9",
+      "5caeb0ee",
+      "a8a7b27c"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -362,14 +362,14 @@
       "b4071fa8"
     ],
     "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts": [
-      "de65ee5d",
-      "8aa720e2",
-      "b27ef97d",
-      "d604fd27",
-      "6d4ed632",
-      "38ca545c",
-      "74c24583",
-      "a0c31b9d"
+      "67d796cc",
+      "4d7a41e9",
+      "d8d5e537",
+      "f5f8aac6",
+      "ce389035",
+      "547a7696",
+      "daa77bdd",
+      "dec9679d"
     ],
     "packages/coding-agent/src/modes/components/question-transcript.ts": [
       "60c5331e",
@@ -422,14 +422,14 @@
       "8af00280"
     ],
     "packages/coding-agent/src/modes/components/selector-frame.ts": [
-      "30db5a5c",
-      "a2f4757c",
-      "8d05c22d",
-      "480fe901",
-      "63b84c94",
-      "6f910056",
-      "214ed735",
-      "587961c0"
+      "afe3d2ac",
+      "000c1666",
+      "ba052b3f",
+      "04ac8171",
+      "0d9b9020",
+      "b7f13503",
+      "badedcfe",
+      "bef69213"
     ],
     "packages/coding-agent/src/modes/components/session-observer-overlay.ts": [
       "66275459",
@@ -492,24 +492,24 @@
       "494d8e41"
     ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
-      "cb5248d3",
-      "dad04f2b",
-      "80518705",
-      "beb2d9be",
-      "ed1a9f3d",
-      "cb2f5062",
-      "36fca680",
-      "87595167"
+      "b747755b",
+      "4301c883",
+      "9de2ae6c",
+      "4d7a3fc9",
+      "e6b5bbb9",
+      "14aeff39",
+      "716c4fef",
+      "290304f5"
     ],
     "packages/coding-agent/src/modes/components/support-panel.ts": [
-      "cc162d7a",
-      "842ebbe2",
-      "c876b278",
-      "351eab10",
-      "4fa31404",
-      "b222d5ec",
-      "7f95df54",
-      "6bd09487"
+      "672a6a7b",
+      "6c182ef0",
+      "cf1216f0",
+      "c464f306",
+      "e28a3074",
+      "6d823893",
+      "0b358da1",
+      "05deb5eb"
     ],
     "packages/coding-agent/src/modes/components/support-table.ts": [
       "0272b20d",
@@ -542,14 +542,14 @@
       "c4fd3c74"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
-      "3886c808",
-      "f991775a",
-      "ec95442b",
-      "07f87b02",
-      "b9bdccc7",
-      "a0d676c1",
-      "5e14b475",
-      "689f5a72"
+      "7206b86d",
+      "92c2973d",
+      "b0f65f33",
+      "9753cc6d",
+      "8c31f612",
+      "81ce9063",
+      "e7d2a204",
+      "c76aee4b"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
@@ -1731,67 +1731,67 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1270,
+      "line": 1268,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1298,
+      "line": 1296,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1348,
+      "line": 1346,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1401,
+      "line": 1399,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1403,
+      "line": 1401,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1439,
+      "line": 1437,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1465,
+      "line": 1463,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1471,
+      "line": 1469,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1489,
+      "line": 1487,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1514,
+      "line": 1512,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1520,
+      "line": 1518,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
@@ -1923,7 +1923,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 166,
+      "line": 164,
       "sink": "truncateToWidth",
       "entry": "shared-selector-frame"
     },
@@ -2163,25 +2163,25 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 505,
+      "line": 506,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 507,
-      "sink": "selectorCompactRow",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 513,
+      "line": 508,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
       "line": 514,
+      "sink": "selectorCompactRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 515,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
