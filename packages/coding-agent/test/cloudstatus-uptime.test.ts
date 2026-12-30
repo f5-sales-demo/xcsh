@@ -35,7 +35,7 @@ import {
 	unprojectLatitude,
 	worldBounds,
 } from "../src/map/regional-edge-geography";
-import { renderRegionalEdgeMap } from "../src/map/regional-edge-map";
+import { RegionalEdgeMapImage, renderRegionalEdgeMap } from "../src/map/regional-edge-map";
 import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
 import { ArtifactReader } from "../src/modes/components/artifact-reader";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
@@ -739,6 +739,72 @@ test("rasterizes fractional map dots and applies each border fade once", () => {
 	expect(colorAt(0, 1)).toEqual([34, 43, 62]);
 	expect(colorAt(3, 3)).toEqual([82, 97, 116]);
 	expect(colorAt(5, 4)).toEqual([4, 13, 32]);
+});
+
+test("renders Auto at measured resolution with evenly spaced dots across terminal cells", async () => {
+	await initTheme(false, "unicode");
+	const previousCells = getCellDimensions();
+	const previousProtocol = TERMINAL.imageProtocol;
+	const sites = [{ name: "test site", latitude: 23, longitude: 24 }];
+	const viewport = {
+		bounds: [22, 22.5, 26, 23.5] as const,
+		land: {
+			bounds: [20, 20, 28, 26] as const,
+			width: 32,
+			spans: Array.from({ length: 24 }, () => [0, 32]),
+		},
+	};
+	let showImages = true;
+	const image = new RegionalEdgeMapImage(
+		() => {},
+		() => showImages,
+	);
+	const render = (style: "auto" | "braille" | "quadrants" = "auto") =>
+		renderRegionalEdgeMap(sites, 40, style, image, viewport);
+	const braille = /[\u2801-\u28ff]/u;
+	try {
+		setCellDimensions({ widthPx: 16, heightPx: 33 });
+		setTerminalImageProtocol(null);
+		expect(Bun.stripANSI(render().join("\n"))).not.toMatch(braille);
+		expect(Bun.stripANSI(render("braille").join("\n"))).toMatch(braille);
+		setTerminalImageProtocol(ImageProtocol.Kitty);
+		showImages = false;
+		expect(Bun.stripANSI(render().join("\n"))).not.toMatch(braille);
+		showImages = true;
+		expect(Bun.stripANSI(render("quadrants").join("\n"))).not.toMatch(braille);
+		render();
+		const deadline = performance.now() + 2000;
+		let source: ReturnType<typeof inspectionImages>[number] | undefined;
+		do {
+			const lines = render();
+			const id = lines.at(-1)?.match(/\x1b\]777;xcsh-image-frame;(\d+);/u)?.[1];
+			if (id) source = inspectionImages().find(entry => entry.id === Number(id));
+			if (!source) await Bun.sleep(10);
+		} while (!source && performance.now() < deadline);
+		expect(source).toBeDefined();
+
+		const widthPx = 640;
+		const heightPx = 363;
+		expect(getImageDimensions(source!.data, source!.mimeType)).toEqual({ widthPx, heightPx });
+		const png = Buffer.from(source!.data, "base64");
+		const idat = png.indexOf("IDAT");
+		const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+		const redAt = (x: number, y: number) => pixels[y * (widthPx * 3 + 1) + x * 3 + 1]!;
+		const gap = redAt(0, 0);
+		// Sample multiple adjacent columns and rows, including across the 2×4 cell boundaries.
+		for (let col = 0; col < 8; col++) {
+			expect(redAt(col * 8 + 4, 4)).toBeGreaterThan(gap + 20);
+			expect(redAt(col * 8, 4)).toBe(gap);
+		}
+		for (let row = 0; row < 12; row++) {
+			expect(redAt(4, Math.floor((row + 0.5) * 8.25))).toBeGreaterThan(gap + 20);
+			expect(redAt(4, Math.floor(row * 8.25))).toBe(gap);
+		}
+	} finally {
+		image.dispose();
+		setCellDimensions(previousCells);
+		setTerminalImageProtocol(previousProtocol);
+	}
 });
 
 test("keeps country outlines during the Asia to India zoom and adds India's subdivisions", async () => {

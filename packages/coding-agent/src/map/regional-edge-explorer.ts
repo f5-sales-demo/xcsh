@@ -361,7 +361,7 @@ export class RegionalEdgeExplorer implements ArtifactPanel {
 		const [mapLabel = "", ...map] = renderRegionalEdgeMap(
 			this.#motion ? this.#sites : (this.#selected.sites ?? this.#sites),
 			width,
-			style === "auto" ? "braille" : style,
+			style,
 			this.#image,
 			{
 				bounds: this.#motion?.frame ?? this.#fit(this.#selected),
