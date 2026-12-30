@@ -106,6 +106,35 @@ export function prepareHealthCheckAnalysis(markdown: string, evidence: HealthChe
 	};
 }
 
+export function fallbackHealthCheckAnalysis(
+	markdown: string,
+	secrets: readonly string[],
+	evidence: HealthCheckAnalysisEvidence,
+): string {
+	const { text } = inventoryResourceDocument(secrets);
+	const probes = evidence.probeReports;
+	const summary =
+		probeResultText(probes) ??
+		(Object.keys(probes?.siteCounts ?? {}).length
+			? "Verified reporting-site probe outcomes are listed in the report."
+			: "Site-level probe outcomes are unavailable.");
+	const localStatus =
+		localStatusText(evidence.localStatusSites) ?? singleSiteStatusText(inventoryReportText(markdown));
+	const settings = Object.entries(evidence.probeSettings ?? {})
+		.slice(0, 3)
+		.map(([label, value]) => `${label}: ${value}`);
+	const facts = [
+		usedByText(evidence.dependencies),
+		evidence.dependencies?.partial ? "Dependency coverage is partial." : undefined,
+		localStatus,
+		...settings,
+	].flatMap(fact => {
+		const safe = text(fact);
+		return safe ? [`- ${safe}`] : [];
+	});
+	return joinInventorySections([text(summary) ?? "", facts.join("\n")]);
+}
+
 export function renderHealthCheckAnalysis(
 	output: string,
 	secrets: readonly string[],

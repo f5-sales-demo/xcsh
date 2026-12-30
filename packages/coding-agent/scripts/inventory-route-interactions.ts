@@ -133,6 +133,15 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 			},
 			certificate_chain: { certificate_url: privateFixture },
 			trusted_ca_list: { trusted_ca_url: privateFixture },
+			container_registry: {
+				registry: `https://user:${privateFixture}@registry.example.test/team?key=${privateFixture}`,
+				user_name: privateFixture,
+			},
+			global_log_receiver: {
+				http_receiver: { url: `https://logs.example.test/ingest?key=${privateFixture}` },
+				ns_current: {},
+				request_logs: {},
+			},
 			public_ip: { virtual_sites: [configuredReference] },
 			route: { routes: [{ route_direct_response: { response_code: 200 }, match: [{ http_method: "GET" }] }] },
 			virtual_site: { site_type: "CUSTOMER_EDGE", site_selector: { expressions: ["region=west"] } },
@@ -271,7 +280,10 @@ function expectedMarkers(item: Case): string[] {
 	if (reader.kind === "openapi-files") return ["Versions", "v1-30-01-01"];
 	if (reader.kind !== "collection") return [];
 	const name = reader.path.split("/").at(-1);
-	if (name === "healthchecks") return ["Probe", "HTTP"];
+	if (name === "healthchecks")
+		return process.env.XCSH_INVENTORY_UAT_INVALID_HEALTH_SUMMARY === "1"
+			? ["Probe", "HTTP", "Site-level probe outcomes are unavailable."]
+			: ["Probe", "HTTP"];
 	if (name === "origin_pools") return ["8443"];
 	if (name === "tcp_loadbalancers") return ["Listener", "8443", "Origin pools"];
 	if (name === "udp_loadbalancers") return ["Listener", "8443", "Round Robin", "4000 ms"];
@@ -283,6 +295,8 @@ function expectedMarkers(item: Case): string[] {
 		acme_issuer: ["Directory origin", "https://acme.example.test"],
 		certificate_chain: ["Public certificate information", "inventory.example.test"],
 		trusted_ca_list: ["Public certificate information", "inventory.example.test"],
+		container_registry: ["Registry host", "registry.example.test"],
+		global_log_receiver: ["Receiver type", "Current namespace", "Requests"],
 		public_ip: ["Virtual Sites", "reference-site"],
 		route: ["Ordered routes", "Direct response"],
 		virtual_site: ["Site selector", "region=west"],
