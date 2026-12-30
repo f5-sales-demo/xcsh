@@ -107,7 +107,6 @@ class ProfileState:
     original_pointer: bytes | None = None
     start: int = 0
     network_start: int = 0
-    entry_start: int = 0
 
 
 @dataclass
@@ -129,6 +128,7 @@ class RunEvidence:
     evaluations: list[tuple[list[Json], list[Json], Json]] = field(default_factory=list)
     selection_start: int = 0
     provider_start: int = 0
+    journal_start: int = 0
 
 
 class ScenarioRun:
@@ -508,7 +508,7 @@ class ScenarioRun:
         """Prompt one fresh installed acceptance scenario."""
         self.state.start = len(messages_in(self.state.profile))
         if self.expects_context_rejection:
-            self.state.entry_start = len(persisted_entries(self.state.profile))
+            self.evidence.journal_start = len(persisted_entries(self.state.profile))
         self.state.network_start = len(self.fixture.events.requests)
         self.evidence.provider_start = len(self.fixture.events.provider)
         prompt = WORKSPACE_PROMPT if self.fixture.workspace_active else PROMPT
@@ -620,7 +620,7 @@ class ScenarioRun:
                     and any(
                         is_context_clarification(entry)
                         for entry in persisted_entries(self.state.profile)[
-                            self.state.entry_start :
+                            self.evidence.journal_start :
                         ]
                     )
                 ),
@@ -907,10 +907,11 @@ class ScenarioRun:
         )
         if rejected_prompt is not None:
             validate_observations({}, self.evidence.receipt, self.evidence.observations)
+            journal = persisted_entries(self.state.profile)
             self.evidence.receipt.update(
                 validate_context_rejection(
                     rejected_prompt,
-                    persisted_entries(self.state.profile)[self.state.entry_start :],
+                    journal[self.evidence.journal_start :],
                     self.fixture.events.requests[self.state.network_start :],
                     self.fixture.events.provider[self.evidence.provider_start :],
                 )
