@@ -29,6 +29,8 @@ import {
 import { readHealthCheckSiteSummary } from "./health-check-inventory-status";
 import { readHealthCheckLocalStatus, readReportingSiteLocalStatus } from "./health-check-local-status";
 import { readHealthCheckUsage } from "./health-check-usage";
+import { HTTP_LOAD_BALANCER_ROUTE } from "./http-load-balancer-fields";
+import { readHttpLoadBalancerResource } from "./http-load-balancer-resource";
 import type { AnalyzeInventory } from "./inventory-analysis";
 import { renderInventoryDependencies } from "./inventory-dependency-presentation";
 import { readInventoryDependencyChain } from "./inventory-resource-dependencies";
@@ -41,6 +43,7 @@ import type { XCSHApiClient } from "./xcsh-api-client";
 
 export function hasInventoryResourceReader(path: string | undefined, route?: ConsoleInventoryRoute): boolean {
 	return (
+		(route?.reader?.kind === "http-load-balancers" && path === HTTP_LOAD_BALANCER_ROUTE) ||
 		path === ORIGIN_POOL_COLLECTION_PATH ||
 		path === HEALTH_CHECK_COLLECTION_PATH ||
 		path === OPENAPI_FILES_PATH ||
@@ -74,6 +77,8 @@ export async function readInventoryResourceDocument(
 		analyze?: AnalyzeInventory;
 	} = {},
 ): Promise<InventoryResourceDocument | undefined> {
+	if (route.reader?.kind === "http-load-balancers")
+		return readHttpLoadBalancerResource(client, name, scope, checkCurrent, signal, console, analyze);
 	if (
 		route.reader?.kind === "openapi-files" ||
 		(route.reader?.kind === "collection" && isWaapProfilePath(route.reader.path))

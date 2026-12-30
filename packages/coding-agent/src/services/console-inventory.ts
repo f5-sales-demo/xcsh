@@ -76,6 +76,11 @@ export function inventoryResourceType(route: ConsoleInventoryRoute | undefined):
 export const requiresCompleteDescription = (route: ConsoleInventoryRoute | undefined) =>
 	isOriginPoolRoute(route) || isHealthCheckRoute(route);
 
+export function inventoryCardRowName(card: InventoryCard, row: number) {
+	const column = card.query.columns.findIndex(id => id === "name" || id === "metadata.name");
+	return card.rowNames?.[row] ?? card.rows[row]?.[column]?.trim();
+}
+
 export function inventoryCardRowNamespace(card: InventoryCard, row: number, route?: ConsoleInventoryRoute) {
 	if (route?.scope.kind === "tenant") return null;
 	const column = card.query.columns.findIndex(id => id === "namespace" || id === "metadata.namespace");

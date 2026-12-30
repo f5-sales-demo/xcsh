@@ -524,6 +524,7 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 	return {
 		mode: mode ?? ("unknown" as const),
 		listenerResolved,
+		port,
 		effectivePolicy,
 		evidence,
 		gaps,
