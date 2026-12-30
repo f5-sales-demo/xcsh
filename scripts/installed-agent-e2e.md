@@ -123,11 +123,14 @@ certificate and uploads only ciphertext and sanitized receipts, including failed
 The maintainer retains the private decryption key outside the worktree. Download and
 decrypt those captures privately before replay and visual review; preserve their checksums.
 
-The installed suite gives terminal input startup and the `plugin status` fixture
-90 seconds each. The terminal must signal readiness before the runner sends
-a prompt. Receipts record startup timings and distinguish a startup deadline,
-an exited child, and a plugin command deadline. Partial plugin output stays
-in the private evidence.
+Each PTY launch, including relaunches, has a single 90-second startup deadline.
+The runner waits for both the terminal input handler and the case's first expected
+screen before sending input. In-session waits retain their existing budgets.
+On a failed PTY wait, the receipt and CI log record the launch phase, last completed
+checkpoint, failed checkpoint, elapsed time, timeout, and child exit code. Review the
+encrypted PTY capture when a live child reaches the timeout without the expected screen.
+The `plugin status` fixture still has its own 90-second timeout and keeps partial
+output in the private evidence.
 
 Final acceptance requires a newly incremented immutable release, green merged-main CI,
 every required release publication and verification job, complete Ubuntu deterministic

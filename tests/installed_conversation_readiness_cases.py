@@ -3,17 +3,17 @@
 import json
 import unittest
 from contextlib import suppress
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from scripts.installed_agent_acceptance.common import AcceptanceError
 from scripts.installed_agent_acceptance.conversation_cases import CASES
 from scripts.installed_agent_acceptance.conversation_fixture import ConversationFixture
 from scripts.installed_agent_acceptance.conversation_review import check_support_panel
-from scripts.installed_agent_acceptance.conversations import wait_for_input
 from scripts.installed_agent_acceptance.quota_assessment import (
     uses_prepared_compound_card,
     verify_prepared_compound_completion,
 )
+from scripts.installed_agent_acceptance.terminal import INPUT_READY, Terminal
 
 
 class ConversationReadinessTest(unittest.TestCase):
@@ -41,19 +41,19 @@ class ConversationReadinessTest(unittest.TestCase):
                 self.fail("The verifier accepted an invalid prepared quota completion")
 
     def test_context_transition_requires_a_fresh_input_handler_marker(self):
-        terminal = Mock()
-        terminal.raw = "old viewport\x1b[?2004h"
+        terminal = Terminal.__new__(Terminal)
+        terminal.raw = "old viewport" + INPUT_READY
         start = len(terminal.raw)
 
         def wait(predicate, label):
             assert label == "conversation-input"
             assert not predicate()
-            terminal.raw += "new viewport\x1b[?2004h"
+            terminal.raw += "new viewport" + INPUT_READY
             assert predicate()
 
-        terminal.wait.side_effect = wait
-        wait_for_input(terminal, start=start)
-        terminal.wait.assert_called_once()
+        with patch.object(terminal, "wait", side_effect=wait) as waiting:
+            terminal.wait_for_input("conversation-input", start=start)
+        waiting.assert_called_once()
 
     def test_support_sort_check_waits_for_the_archived_row(self):
         terminal = Mock()

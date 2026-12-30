@@ -22,6 +22,7 @@ from .common import (
     ERASE_WHOLE_LINE,
     PRINTABLE_CHARACTER,
     AcceptanceError,
+    Json,
     fail,
     write_json,
 )
@@ -32,18 +33,45 @@ if TYPE_CHECKING:
     from typing import BinaryIO, TextIO
 
 
+STARTUP_TIMEOUT_SECONDS = 90
+INPUT_READY = "\x1b[?2004h"
+EDITOR_BORDER = re.compile(r"^\+-(?: +\d+%|<)")
+
+
 class TerminalWaitError(AcceptanceError):
     """A terminal checkpoint whose process exited or exceeded its deadline."""
 
     def __init__(
-        self, label: str, timeout_seconds: float, elapsed_ms: int, exit_code: int | None
+        self,
+        label: str,
+        timeout_seconds: float,
+        elapsed_ms: int,
+        exit_code: int | None,
+        launch_phase: str,
+        last_checkpoint: str | None,
     ) -> None:
         """Preserve the wait timing and child status without terminal output."""
         self.label = label
         self.timeout_seconds = timeout_seconds
         self.elapsed_ms = elapsed_ms
         self.exit_code = exit_code
+        self.launch_phase = launch_phase
+        self.last_checkpoint = last_checkpoint
         super().__init__("PTY did not reach " + label)
+
+    def diagnostic(self) -> Json:
+        """Serialize only controller checkpoints, timing and child status."""
+        return {
+            "launchPhase": self.launch_phase,
+            "lastCompletedCheckpoint": self.last_checkpoint,
+            "stage": self.label,
+            "reason": "child-exited"
+            if self.exit_code is not None
+            else "deadline-exceeded",
+            "elapsedMs": self.elapsed_ms,
+            "timeoutSeconds": self.timeout_seconds,
+            "exitCode": self.exit_code,
+        }
 
 
 class Screen:
@@ -204,6 +232,7 @@ class Terminal:
         *,
         columns: int = 120,
         rows: int = 40,
+        launch_phase: str = "initial-launch",
     ) -> None:
         """Observe init for the acceptance fixture."""
         self.io = TerminalIO()
@@ -214,6 +243,9 @@ class Terminal:
             termios.TIOCSWINSZ,
             struct.pack("HHHH", self.screen.rows, self.screen.cols, 0, 0),
         )
+        self.launch_phase = launch_phase
+        self.last_checkpoint: str | None = None
+        self.launched_at = time.monotonic()
         self.process = self.io.files.enter_context(
             subprocess.Popen(  # noqa: S603 - validated absolute CLI path and exact argv, no shell
                 args,
@@ -300,23 +332,51 @@ class Terminal:
             if "\x1b[c" in text:
                 os.write(self.io.master, b"\x1b[?1;2c")
 
+    def wait_for_startup(
+        self, predicate: Callable[[], bool], label: str
+    ) -> tuple[int, int]:
+        """Wait for readiness and the expected screen on one launch clock."""
+        ready_ms = self._wait(lambda: INPUT_READY in self.raw, "input-handler")
+        screen_ms = self._wait(predicate, label)
+        return ready_ms, screen_ms
+
     def wait(
         self, predicate: Callable[[], bool], label: str, seconds: float = 25
     ) -> int:
         """Read until the checkpoint is observed and return its elapsed milliseconds."""
-        start = time.monotonic()
-        deadline = start + seconds
+        return self._wait(predicate, label, seconds=seconds)
+
+    def _wait(
+        self, predicate: Callable[[], bool], label: str, *, seconds: float | None = None
+    ) -> int:
+        start = self.launched_at if seconds is None else time.monotonic()
+        timeout = STARTUP_TIMEOUT_SECONDS if seconds is None else seconds
+        deadline = start + timeout
         while True:
             exit_code = self.process.poll()
             now = time.monotonic()
-            if exit_code is None and predicate():
+            if (
+                exit_code is None
+                and (seconds is not None or now <= deadline)
+                and predicate()
+            ):
+                self.last_checkpoint = label
                 return round((now - start) * 1000)
             if exit_code is not None or now >= deadline:
                 self.capture("failed-" + label)
                 raise TerminalWaitError(
-                    label, seconds, round((now - start) * 1000), exit_code
+                    label,
+                    timeout,
+                    round((now - start) * 1000),
+                    exit_code,
+                    self.launch_phase,
+                    self.last_checkpoint,
                 )
             self.pump(min(0.05, deadline - now))
+
+    def wait_for_input(self, label: str, *, start: int) -> None:
+        """Wait for a fresh input handler during an in-session transition."""
+        self.wait(lambda: INPUT_READY in self.raw[start:], label)
 
     def settle(self, seconds: float = 0.4) -> None:
         """Observe settle for the acceptance fixture."""
@@ -324,17 +384,27 @@ class Terminal:
         while time.monotonic() < deadline:
             self.pump()
 
-    def has_context_indicator(self) -> bool:
+    def has_editor(self) -> bool:
+        """Find the fixture's ASCII composer border in the current viewport."""
+        return any(EDITOR_BORDER.match(row) for row in self.screen.text().splitlines())
+
+    def has_context_indicator(self, namespace: str | None = None) -> bool:
         """Find the fixture tenant indicator in the ASCII editor border."""
+        indicator = "< 127:" if namespace is None else f"< 127:{namespace} "
         return any(
-            row.startswith("+-") and "< 127:" in row
+            row.startswith("+-") and indicator in row
             for row in self.screen.text().splitlines()
         )
 
-    def capture_selection(self, label: str, namespace: str, *notices: str) -> None:
+    def capture_selection(
+        self, label: str, namespace: str, *notices: str, startup: bool = False
+    ) -> None:
         """Verify the selected target in the ASCII prompt and record replay assertions."""
         indicator = f"< 127:{namespace} "
-        self.wait(lambda: indicator in self.screen.text(), label)
+        if startup:
+            self.wait_for_startup(lambda: self.has_context_indicator(namespace), label)
+        else:
+            self.wait(lambda: indicator in self.screen.text(), label)
         self.settle()
         viewport = self.screen.text()
         self.capture(label, required=(indicator,), forbidden=notices)

@@ -23,15 +23,14 @@ from .common import (
 from .fixtures import Fixture
 from .profiles import make_profile, messages_in, qualify_scripted_family
 from .provider import message_events
-from .terminal import Terminal
+from .terminal import EDITOR_BORDER, Terminal, TerminalWaitError
 
 if TYPE_CHECKING:
     import pathlib
 
     from .scenarios import RunOptions
 
-MODEL_ID = "Anthropic · LiteLLM"
-MODEL_LABEL = MODEL_ID
+MODEL_LABEL = "Anthropic · LiteLLM"
 PROFILE = "Optional F5 XC setup · /context"
 DOWN = "\x1b[B"
 WIDTHS = (36, 76, 120)
@@ -175,6 +174,8 @@ class StartupJourney:
             receipt.update(
                 result="fail", completedStages=list(self.captures), **self.observations
             )
+            if isinstance(error, TerminalWaitError):
+                receipt["diagnostic"] = error.diagnostic()
         finally:
             fixture.close()
         write_json(self.options.output / "receipts" / f"{self.name}.json", receipt)
@@ -358,9 +359,20 @@ class StartupJourney:
         """Match text across terminal line wraps."""
         return " ".join(self.terminal.screen.text().split())
 
-    def capture(self, label: str, *required: str, absent: tuple[str, ...] = ()) -> None:
+    def capture(
+        self,
+        label: str,
+        *required: str,
+        absent: tuple[str, ...] = (),
+        startup: bool = False,
+    ) -> None:
         """Retain a viewport only after checking its expected state."""
-        self.terminal.wait(lambda: all(part in self.text() for part in required), label)
+        wait = self.terminal.wait_for_startup if startup else self.terminal.wait
+        wait(lambda: all(part in self.text() for part in required), label)
+        self.record_capture(label, absent)
+
+    def record_capture(self, label: str, absent: tuple[str, ...] = ()) -> None:
+        """Record the matched viewport after checking forbidden content."""
         self.terminal.settle(0.15)
         view = self.terminal.screen.text()
         require(
@@ -380,16 +392,16 @@ class StartupJourney:
         )
         self.capture(label, "Command Center", absent=(IDLE_SETUP_HINT,))
 
-    def model_banner(self, label: str) -> list[str] | None:
+    def model_banner(self) -> list[str] | None:
         """Read the startup region from the model label under the logo to the editor."""
         lines = self.terminal.screen.text().splitlines()
         editor = max(
-            (i for i, line in enumerate(lines) if re.match(r"^\+-(?: +\d+%|<)", line)),
+            (i for i, line in enumerate(lines) if EDITOR_BORDER.match(line)),
             default=0,
         )
         for i in range(1, editor):
             if (
-                lines[i].strip() == label
+                lines[i].strip() == MODEL_LABEL
                 and re.fullmatch(r"\+-+\+", lines[i - 1])
                 and any("xcsh v" in line for line in lines[:i])
             ):
@@ -400,15 +412,29 @@ class StartupJourney:
         self,
         label: str,
         *required: str,
-        model: str = f"{MODEL_LABEL} high",
         absent: tuple[str, ...] = (),
+        startup: bool = False,
+        identity: str = "",
     ) -> None:
         """Capture a ready editor only after seeing the compact model banner."""
-        self.terminal.wait(
-            lambda: self.model_banner(model) is not None, label + "-banner"
-        )
-        self.capture(label, *required)
-        banner = self.model_banner(model)
+        if startup:
+
+            def expected_screen() -> bool:
+                text = self.text()
+                return (
+                    self.model_banner() is not None
+                    and all(part in text for part in required)
+                    and (not identity or identity in re.sub(r"\s+", "", text))
+                )
+
+            self.terminal.wait_for_startup(expected_screen, label)
+            self.record_capture(label)
+        else:
+            self.terminal.wait(
+                lambda: self.model_banner() is not None, label + "-banner"
+            )
+            self.capture(label, *required)
+        banner = self.model_banner()
         if banner is None:
             fail(f"model banner disappeared at {label}")
         region = " ".join(" ".join(banner).split())
@@ -429,7 +455,6 @@ class StartupJourney:
         first_run_config: Json | None,
     ) -> None:
         """Drive the command or journey relevant to this starting condition."""
-        self.terminal.wait(lambda: "\x1b[?2004h" in self.terminal.raw, "input-handler")
         if self.case in MODEL_SETUP_CASES:
             self.model_setup(fixture, profile)
             return
@@ -442,8 +467,15 @@ class StartupJourney:
             self.provider_recovery(fixture)
             return
         if self.case == "startup-quiet":
-            self.capture("quiet-picker", "Add Model Provider")
+            self.capture("quiet-picker", "Add Model Provider", startup=True)
             self.terminal.send("\x1b")
+            self.terminal.wait(
+                lambda: (
+                    self.terminal.has_editor()
+                    and "Add Model Provider" not in self.text()
+                ),
+                "quiet-picker-dismissed",
+            )
             self.terminal.send("/help")
             self.capture(
                 "quiet-editor",
@@ -452,32 +484,37 @@ class StartupJourney:
             )
             return
         if self.case == "startup-model-banner":
-            self.capture_ready("family", PROFILE, model=MODEL_ID)
+            self.capture_ready("family", PROFILE, startup=True)
             self.terminal.send("! printf '%04d\\n' {1..80}\r")
             self.capture("collapsed-transcript", "more lines")
             self.terminal.send("\x0f")
             self.capture("scrolled-transcript", "0080", absent=("xcsh v", MODEL_LABEL))
         elif self.case == "startup-resume-unbound":
-            self.capture_ready("before-resume", PROFILE)
+            self.capture_ready("before-resume", PROFILE, startup=True)
             self.terminal.send("/resume\r")
             self.capture(
                 "resume-picker", "Resume a previous session", "Fixture conversa"
             )
+            self.terminal.send("Fixture")
+            self.capture(
+                "resume-target", "Search: Fixture", "Fixture conversa", "1 / 1"
+            )
             self.terminal.send("\r")
-            self.capture_ready("resumed-unbound", "Fixture transcript", PROFILE)
+            self.capture("resumed-unbound", "Fixture transcript", "Command Center")
+            require(
+                not self.terminal.has_context_indicator(),
+                "resuming the unbound session selected a context",
+            )
         elif self.case == "startup-resume-missing":
             name = PROJECT_CONTEXT_ID if fixture.shared_profiles else "missing-profile"
-            diagnostic = f"Savedprofile“{name}”isunavailable."
-            self.terminal.wait(
-                lambda: diagnostic in re.sub(r"\s+", "", self.text()),
-                "missing-restore-identity",
-            )
             self.capture_ready(
                 "missing-restore",
                 "Saved profile",
                 "is unavailable.",
                 "Choose another profile.",
                 PROFILE,
+                startup=True,
+                identity=f"Savedprofile“{name}”isunavailable.",
             )
             require(
                 "Choose a profile" not in self.text(), "restore interrupted the editor"
@@ -487,6 +524,7 @@ class StartupJourney:
                 "applied-restore",
                 ":demo-app",
                 absent=(PROFILE,),
+                startup=True,
             )
             self.list_profiles(fixture)
             return
@@ -500,14 +538,19 @@ class StartupJourney:
                 "offline": "XC offline",
                 "usable": "example-env",
             }
-            self.capture_ready("environment", diagnostics[env_case], PROFILE)
+            self.capture_ready(
+                "environment", diagnostics[env_case], PROFILE, startup=True
+            )
         elif self.case == "startup-project" and fixture.shared_profiles:
-            self.capture_ready("project-files-ignored", PROFILE, absent=("API URL",))
+            self.capture_ready(
+                "project-files-ignored", PROFILE, absent=("API URL",), startup=True
+            )
         else:
             self.capture_ready(
                 "profiles",
                 PROFILE,
                 absent=("API URL", "/context activate <selector>", "Saved profiles"),
+                startup=True,
             )
             self.list_profiles(fixture)
             return
@@ -516,7 +559,7 @@ class StartupJourney:
 
     def model_setup(self, fixture: Fixture, profile: pathlib.Path) -> None:
         """Verify one fresh Enter and count loopback requests and persisted user turns."""
-        self.capture("model-picker", "Model providers", "LiteLLM")
+        self.capture("model-picker", "Model providers", "LiteLLM", startup=True)
         self.terminal.send("\x1b")
         self.capture_setup_dismissed("setup-cancelled", "Model providers")
         self.terminal.send("blocked-typing")
@@ -612,7 +655,13 @@ class StartupJourney:
         config: Json,
     ) -> None:
         """Open setup from an empty profile, then configure a saved provider and tenant."""
-        self.capture("connect", "Add Model Provider", "Claude Pro", absent=(PROFILE,))
+        self.capture(
+            "connect",
+            "Add Model Provider",
+            "Claude Pro",
+            absent=(PROFILE,),
+            startup=True,
+        )
         self.terminal.send("\x1b")
         self.capture_setup_dismissed("setup-cancelled", "Add Model Provider")
         self.terminal.send("/model\r")
@@ -625,16 +674,22 @@ class StartupJourney:
         connected = self.private / "connected"
         connected.mkdir()
         self._terminal = Terminal(
-            args, env, cwd, connected, columns=self.columns, rows=54
+            args,
+            env,
+            cwd,
+            connected,
+            columns=self.columns,
+            rows=54,
+            launch_phase="connected-relaunch",
         )
-        self.capture("connected", "Model providers", "LiteLLM")
+        self.capture("connected", "Model providers", "LiteLLM", startup=True)
         self.terminal.send("\r")
         self.capture("family-choice", "Model families", "Anthropic", "OpenAI")
         self.terminal.send("anthropic")
         self.capture("family-focused", "Search families: anthropic", "select family")
         self.terminal.send("\r")
         self.capture("family-saved", "Model family saved.", absent=("Model families",))
-        self.capture_ready("model-active", PROFILE, model=MODEL_ID)
+        self.capture_ready("model-active", PROFILE)
         self.terminal.send("/context create\r")
         self.capture("wizard-url", "Operating tenant API URL")
         self.terminal.send(fixture.urls["context-a"] + "\r")
@@ -661,18 +716,24 @@ class StartupJourney:
         restart = self.private / "restart"
         restart.mkdir()
         self._terminal = Terminal(
-            args, env, cwd, restart, columns=self.columns, rows=54
+            args,
+            env,
+            cwd,
+            restart,
+            columns=self.columns,
+            rows=54,
+            launch_phase="saved-profile-relaunch",
         )
         self.capture_ready(
             "restart",
             "127:default",
-            model=MODEL_ID,
             absent=(PROFILE,),
+            startup=True,
         )
 
     def provider_recovery(self, fixture: Fixture) -> None:
         """Refresh an empty or unreachable LiteLLM catalog from the family review."""
-        self.capture("configured", "Model providers", "LiteLLM")
+        self.capture("configured", "Model providers", "LiteLLM", startup=True)
         self.terminal.send("\r")
         self.capture("family-choice", "Model families")
         self.terminal.send("anthropic")
