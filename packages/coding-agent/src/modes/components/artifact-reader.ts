@@ -782,7 +782,7 @@ export class ArtifactReader implements Focusable {
 				return;
 			}
 			const blank = padding(inner - visibleWidth(badge + text));
-			const badgeSegment = badge ? theme.bg("selectedBg", badge) : "";
+			const badgeSegment = badge ? theme.selected(badge) : "";
 			layout.lines.push(`${gutter}${cardBg(inset)}${badgeSegment}${cardBg(styled + blank + inset)}${gutter}`);
 		};
 		if (content.header) {

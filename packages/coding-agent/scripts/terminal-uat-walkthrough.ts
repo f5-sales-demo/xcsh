@@ -34,6 +34,7 @@ const inventoriesFixture = process.argv.includes("--inventories-fixture");
 const sessionsFixture = process.argv.includes("--sessions-fixture");
 const resourcesFixture = process.argv.includes("--resources-fixture");
 const connectionsFixture = process.argv.includes("--connections-fixture");
+const visibilityFixture = process.argv.includes("--visibility-fixture");
 if (
 	[
 		forceFixture,
@@ -54,6 +55,7 @@ if (
 		sessionsFixture,
 		resourcesFixture,
 		connectionsFixture,
+		visibilityFixture,
 	].filter(Boolean).length > 1
 )
 	throw new Error("Choose one terminal fixture");
@@ -100,6 +102,7 @@ const variant = parseTerminalUatVariant(
 					"--sessions-fixture",
 					"--resources-fixture",
 					"--connections-fixture",
+					"--visibility-fixture",
 				].includes(arg),
 		),
 );
@@ -115,6 +118,21 @@ const profile = await createTerminalUatProfile(
 					? "read"
 					: "none",
 );
+if (visibilityFixture) {
+	const config = Bun.file(join(profile.agentDir, "config.yml"));
+	await Bun.write(config, `${await config.text()}statusLine:\n  preset: compact\n`);
+	const git = (...args: string[]) => {
+		const result = Bun.spawnSync(["git", ...args], { cwd: profile.cwd, env: profile.env });
+		if (result.exitCode !== 0) throw new Error(`Could not prepare synthetic Git status: ${result.stderr.toString()}`);
+	};
+	git("init", "-b", "sample");
+	const file = join(profile.cwd, "fixture.txt");
+	await Bun.write(file, "committed\n");
+	git("add", "fixture.txt");
+	git("-c", "user.name=Terminal fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "fixture");
+	await Bun.write(file, "changed\n");
+	if (variant.symbols === "ascii") git("add", "fixture.txt");
+}
 if (reportsFixture) {
 	const config = Bun.file(join(profile.agentDir, "config.yml"));
 	await Bun.write(
@@ -1255,7 +1273,7 @@ const capture = async (name: string, persistenceProof = false, stableMillisecond
 		output,
 		name,
 		terminalViewportAnsi(terminal),
-		{ columns: variant.columns, rows: variant.rows },
+		{ columns: terminal.cols, rows: terminal.rows },
 		variant.theme === "dark"
 			? { foreground: "#d8dee9", background: "#1f2430" }
 			: { foreground: "#2e3440", background: "#f7f7f5" },
@@ -1297,10 +1315,13 @@ const capture = async (name: string, persistenceProof = false, stableMillisecond
 																				? "disposable-force-read-v1"
 																				: memoryFixture
 																					? "disposable-memory-actions-v1"
-																					: "disposable-memory-fast-v1",
+																					: visibilityFixture
+																						? "disposable-tui-visibility-v1"
+																						: "disposable-memory-fast-v1",
 			theme: `xcsh-${variant.theme}`,
 			symbols: variant.symbols,
 			emulatorUnicodeVersion: terminal.unicode.activeVersion,
+			...(visibilityFixture ? { paletteMode: "truecolor" } : {}),
 			actions: [...actions],
 			revision: revision.stdout.toString().trim(),
 			fingerprint,
@@ -1332,7 +1353,11 @@ try {
 			"Launch the actual candidate under an isolated interactive job-control shell",
 		);
 	}
-	if (!usesProviderFixture) {
+	if (visibilityFixture) {
+		await wait(() => screen().includes("Add Model Provider"), "optional provider setup");
+		send("\x1b", "Dismiss optional provider setup without authentication");
+		await wait(() => !screen().includes("Add Model Provider"), "isolated editor");
+	} else if (!usesProviderFixture) {
 		await wait(
 			() => screen().includes("Connect a provider") && stream.includes("\x1b[?2004h"),
 			"provider onboarding",
@@ -1418,7 +1443,47 @@ try {
 																			: "force-editor",
 		);
 	}
-	if (connectionsFixture) {
+	if (visibilityFixture) {
+		const status = variant.symbols === "ascii" ? "sample +1" : "sample !1";
+		await wait(() => screen().includes(status), "model and Git status line");
+		await capture("model-and-git-status");
+
+		const focus = () =>
+			screen()
+				.split("\n")
+				.find(line => /[❯>]\s+\S/.test(line));
+		send("/model\r", "Open the model selector");
+		await wait(() => screen().includes("Model providers") && !!focus(), "initial model selector focus");
+		const initial = focus();
+		await capture("model-focus");
+		send("\x1b[B", "Move focus down in the model selector");
+		await wait(() => !!focus() && focus() !== initial, "next model selector choice");
+		const selected = focus()!.trim().replace(/[│|]$/, "").trim();
+		const small = variant.columns !== 60;
+		const size = small ? { columns: 60, rows: 20 } : { columns: 80, rows: 24 };
+		terminal.resize(size.columns, size.rows);
+		pty.resize(size.columns, size.rows);
+		await wait(
+			() =>
+				screen().includes("Model providers") && screen().includes(selected) && /Esc: (back|cancel)/.test(screen()),
+			"focused choice and cancel control after resize",
+		);
+		await capture("model-resized");
+		send("\x1b", "Dismiss the model selector");
+		await wait(() => !screen().includes("Model providers"), "editor focus returned");
+		terminal.resize(variant.columns, variant.rows);
+		pty.resize(variant.columns, variant.rows);
+
+		send("/fast on\r", "Open a cancellable confirmation from the editor");
+		await wait(() => screen().includes("Review fast mode") && /[❯>]\s+Cancel/.test(screen()), "Cancel-first review");
+		await capture("confirmation-cancel-focused");
+		send("\r", "Activate the focused Cancel choice");
+		await wait(() => !screen().includes("Review fast mode") && screen().includes(status), "cancelled confirmation");
+		if ([...new Bun.Glob("*.jsonl").scanSync({ cwd: join(profile.root, "sessions") })].length)
+			throw new Error("Cancelling the confirmation created a session");
+		await capture("editor-after-cancel");
+		persistence = { cancelCreatedSession: false, selectionRetainedAfterResize: true, git: status };
+	} else if (connectionsFixture) {
 		const primaryPath = join(connectionContextRoot, "contexts", "primary.json");
 		const secondaryPath = join(connectionContextRoot, "contexts", "secondary.json");
 		const globalActivePath = join(connectionContextRoot, "active_context");

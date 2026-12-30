@@ -803,7 +803,7 @@ export class ToolExecutionComponent extends Container {
 			}
 			const ticket = table.row(item, !!item.caseId && item.caseId === this.#selectedSupportCase);
 			const fitted = truncateToWidth(ticket.content, width);
-			lines.push(ticket.selected ? theme.bg("selectedBg", fitted) : fitted);
+			lines.push(ticket.selected ? theme.selected(fitted) : fitted);
 		}
 		return lines;
 	}

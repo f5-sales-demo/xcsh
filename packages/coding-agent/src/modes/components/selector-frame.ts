@@ -157,15 +157,15 @@ export function selectorFrame(
 		const content = `${" ".repeat(padding)}${fitted}${" ".repeat(
 			Math.max(0, contentWidth - visibleWidth(fitted)),
 		)}${" ".repeat(padding)}`;
-		return selected
-			? `${edge}${theme.bg("selectedBg", theme.fg("text", content))}${edge}`
-			: `${edge}${content}${edge}`;
+		return selected ? `${edge}${theme.selected(content, "text")}${edge}` : `${edge}${content}${edge}`;
 	};
 
 	const labeledBorder = (left: string, label: string, right: string) => {
 		const fitted = truncateToWidth(` ${label} `, columns - 3);
-		return border(
-			`${left}${box.horizontal}${fitted}${box.horizontal.repeat(columns - 3 - visibleWidth(fitted))}${right}`,
+		return (
+			border(left + box.horizontal) +
+			theme.bold(theme.fg("text", fitted)) +
+			border(box.horizontal.repeat(columns - 3 - visibleWidth(fitted)) + right)
 		);
 	};
 
@@ -284,7 +284,7 @@ export function selectorFrame(
 					? (side.overflowHint ?? side.lines[index])
 					: side.lines[index];
 			return line(
-				(result?.selected ? theme.bg("selectedBg", padded) : padded) +
+				(result?.selected ? theme.selected(padded) : padded) +
 					border(` ${box.vertical} `) +
 					truncateToWidth(sideText ?? "", sideWidth),
 			);
