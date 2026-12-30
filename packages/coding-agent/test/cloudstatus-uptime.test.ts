@@ -756,6 +756,26 @@ test("rasterizes fractional map dots and applies each border fade once", () => {
 	expect(colorAt(5, 4)).toEqual([4, 13, 32]);
 });
 
+test("rounds the marker fade even when the map dots are not square", () => {
+	const width = 32;
+	const ocean: [number, number, number] = [4, 13, 32];
+	const green: [number, number, number] = [150, 255, 108];
+	const raster = new RegionalEdgeMapRaster(width, width, ocean);
+	raster.markers([[16.5, 16.5]], 8, 12, green);
+	const png = raster.png();
+	const idat = png.indexOf("IDAT");
+	const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+	const colorAt = (dx: number, dy: number) => {
+		const start = (16 + dy) * (width * 3 + 1) + 1 + (16 + dx) * 3;
+		return [...pixels.subarray(start, start + 3)];
+	};
+	expect(colorAt(4, 4)).toEqual(green);
+	expect(colorAt(9, 0)).toEqual(colorAt(0, 9));
+	expect(colorAt(9, 0)[1]).toBeGreaterThan(ocean[1]);
+	expect(colorAt(9, 0)[1]).toBeLessThan(green[1]);
+	expect(colorAt(9, 9)).toEqual(ocean);
+});
+
 test("renders a continuous 3×3 PoP gradient at measured resolution with evenly spaced map dots", async () => {
 	await initTheme(false, "unicode");
 	const previousCells = getCellDimensions();

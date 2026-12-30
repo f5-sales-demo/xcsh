@@ -17,10 +17,10 @@ function unit(value: number): number {
 }
 
 const markerRadius = 1.5;
-const markerCoreRadius = 0.625;
+const markerCoreRadius = 0.82;
 
-function markerOpacity(offset: number): number {
-	const edge = unit((markerRadius - Math.abs(offset)) / (markerRadius - markerCoreRadius));
+function markerOpacity(distance: number): number {
+	const edge = unit((markerRadius - distance) / (markerRadius - markerCoreRadius));
 	return edge * edge * (3 - 2 * edge);
 }
 
@@ -75,18 +75,20 @@ export class RegionalEdgeMapRaster {
 		dotHeight: number,
 		color: BoundaryRgb,
 	): void {
-		const radiusX = markerRadius * dotWidth;
-		const radiusY = markerRadius * dotHeight;
+		// Measure both axes in pixels so rectangular terminal cells cannot stretch the marker.
+		const dotSize = Math.min(dotWidth, dotHeight);
+		const radius = markerRadius * dotSize;
 		const coverage = new Map<number, number>();
 		for (const [centerX, centerY] of centers) {
-			const left = Math.max(0, Math.floor(centerX - radiusX));
-			const right = Math.min(this.width, Math.ceil(centerX + radiusX));
-			const top = Math.max(0, Math.floor(centerY - radiusY));
-			const bottom = Math.min(this.height, Math.ceil(centerY + radiusY));
+			const left = Math.max(0, Math.floor(centerX - radius));
+			const right = Math.min(this.width, Math.ceil(centerX + radius));
+			const top = Math.max(0, Math.floor(centerY - radius));
+			const bottom = Math.min(this.height, Math.ceil(centerY + radius));
 			for (let y = top; y < bottom; y++) {
-				const vertical = markerOpacity((y + 0.5 - centerY) / dotHeight);
+				const dy = y + 0.5 - centerY;
 				for (let x = left; x < right; x++) {
-					const opacity = vertical * markerOpacity((x + 0.5 - centerX) / dotWidth);
+					const distance = Math.hypot(x + 0.5 - centerX, dy);
+					const opacity = markerOpacity(distance / dotSize);
 					const pixel = y * this.width + x;
 					// Overlapping markers use the strongest shade at each pixel.
 					if (opacity > (coverage.get(pixel) ?? 0)) coverage.set(pixel, opacity);
