@@ -256,7 +256,8 @@
         "calls": [
           "xcsh_docs"
         ],
-        "outcome": "resource \"xcsh_http_loadbalancer\""
+        "outcome": "resource \"xcsh_http_loadbalancer\"",
+        "outcomeWithoutTerraformCorpus": "Evidence gap: Embedded Terraform documentation is unavailable in this build"
       }
     ]
   }

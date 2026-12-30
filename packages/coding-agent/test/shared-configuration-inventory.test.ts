@@ -718,7 +718,7 @@ test.each([
 	[
 		"ACME Issuers",
 		{
-			server: `https://user:${secret}@acme.example.test/directory?account=${secret}#private`,
+			server: `https://user:${secret}@issuer.example.test/directory?account=${secret}#private`,
 			email: ["operator@example.test"],
 			external_account_binding: { key_id: secret, hmac_key_secret_ref: { name: secret } },
 			fallback_issuer_ref: [
@@ -727,7 +727,7 @@ test.each([
 			],
 		},
 		[
-			"https://acme.example.test",
+			"https://issuer.example.test",
 			"| Account contacts | 1 |",
 			"| External account binding | Configured |",
 			"shared/alternate-ca",
@@ -759,7 +759,7 @@ test.each([
 			console: context,
 			analyze: async analysis => {
 				const evidence = JSON.stringify(analysis.prepare());
-				expect(evidence).not.toContain("acme.example.test");
+				expect(evidence).not.toContain("issuer.example.test");
 				expect(evidence).not.toContain("Example Root CA");
 				expect(evidence).not.toContain("alternate-ca");
 				expect(evidence).not.toContain(secret);

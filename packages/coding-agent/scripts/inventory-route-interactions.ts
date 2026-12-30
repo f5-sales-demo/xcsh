@@ -92,6 +92,7 @@ function casesFromNavigation(): Case[] {
 
 const reportValue = "Verified inventory fixture";
 const privateFixture = "inventory-fixture-secret-marker";
+const certificateIssuerKind = "acme_issuer";
 const missing = "Resource details will appear here.";
 
 function listPath(item: Case) {
@@ -126,8 +127,8 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 		const configuredReference = { name: "reference-site", namespace: ns, tenant };
 		const settings: Record<string, object> = {
 			certificate: { manual: {} },
-			acme_issuer: {
-				server: `https://acct:${privateFixture}@acme.example.test/directory?key=${privateFixture}`,
+			[certificateIssuerKind]: {
+				server: `https://acct:${privateFixture}@issuer.example.test/directory?key=${privateFixture}`,
 				email: [`${privateFixture}@example.test`],
 				external_account_binding: { key_id: privateFixture },
 			},
@@ -292,7 +293,7 @@ function expectedMarkers(item: Case): string[] {
 	if (item.route.workspace !== "shared-configuration" || !reader.detail) return [];
 	const detailMarkers: Record<string, string[]> = {
 		certificate: ["Certificate type", "Manual"],
-		acme_issuer: ["Directory origin", "https://acme.example.test"],
+		[certificateIssuerKind]: ["Directory origin", "https://issuer.example.test"],
 		certificate_chain: ["Public certificate information", "inventory.example.test"],
 		trusted_ca_list: ["Public certificate information", "inventory.example.test"],
 		container_registry: ["Registry host", "registry.example.test"],
