@@ -140,6 +140,13 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 			app_type: { features: [{ type: "BUSINESS_LOGIC_MARKUP" }] },
 			secret_policy: { rule_list: { rules: [{ metadata: { name: "fixture-rule" }, spec: { action: "ALLOW" } }] } },
 			service_policy: { rule_list: { rules: [{ metadata: { name: "fixture-rule" }, spec: { action: "DENY" } }] } },
+			network_policy: {
+				endpoint: { any: {} },
+				rules: { ingress_rules: [{ action: "ALLOW", all_tcp_traffic: {} }], egress_rules: [] },
+			},
+			network_policy_rule: { action: "ALLOW", protocol: "TCP", ports: ["8080-8090"] },
+			secret_policy_rule: { action: "DENY", client_name: privateFixture },
+			service_policy_rule: { action: "ALLOW", http_method: { methods: ["PATCH"] }, log_rule_evaluation: true },
 			malicious_user_mitigation: {
 				mitigation_type: {
 					rules: [{ threat_level: { medium: {} }, mitigation_action: { captcha_challenge: {} } }],
@@ -283,6 +290,10 @@ function expectedMarkers(item: Case): string[] {
 		app_type: ["Configured features", "BUSINESS_LOGIC_MARKUP"],
 		secret_policy: ["Ordered rules", "ALLOW"],
 		service_policy: ["Ordered rules", "DENY"],
+		network_policy: ["Ordered ingress rules", "ALLOW"],
+		network_policy_rule: ["Configured ports", "8080-8090"],
+		secret_policy_rule: ["Client match", "Explicit client name"],
+		service_policy_rule: ["Configured HTTP methods", "PATCH"],
 		malicious_user_mitigation: ["Mitigation rules", "Medium"],
 	};
 	return detailMarkers[reader.detail.objectKind] ?? [reportValue];
