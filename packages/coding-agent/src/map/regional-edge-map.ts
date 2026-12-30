@@ -31,6 +31,7 @@ export type RegionalEdgeMapStyle = SettingValue<"tui.regionalEdgeMapStyle">;
 type MapStyle = "ascii" | Exclude<RegionalEdgeMapStyle, "auto">;
 
 interface MapViewport {
+	framed?: boolean;
 	bounds?: MapBounds;
 	keepCenter?: boolean;
 	maxRows?: number;
@@ -524,9 +525,10 @@ function brailleMapPng(
 	width: number,
 	height: number,
 	borders: readonly ProjectedBoundary[],
-	wet?: VisibleWater,
+	wet: VisibleWater | undefined,
+	inset: number,
 ): Buffer {
-	const dx = width / (coastline.columns * 2);
+	const dx = (width - inset * 2) / (coastline.columns * 2);
 	const dy = height / (rows * 4);
 	// Keep dot centers subpixel-accurate to avoid periodic row gaps.
 	const size = Math.max(1, Math.min(dx, dy) / 2);
@@ -534,7 +536,7 @@ function brailleMapPng(
 	const plot = (index: number, dot: number, color: Rgb) => {
 		const x = (index % coastline.columns) * 2 + (dot % 2);
 		const y = Math.floor(index / coastline.columns) * 4 + Math.floor(dot / 2);
-		raster.dot((x + 0.5) * dx - size / 2, (y + 0.5) * dy - size / 2, size, color);
+		raster.dot(inset + (x + 0.5) * dx - size / 2, (y + 0.5) * dy - size / 2, size, color);
 	};
 	for (const [index, cell] of coastline.braille.entries()) {
 		const mask = brailleMask(cell);
@@ -559,12 +561,17 @@ function brailleMapPng(
 	for (const layer of borders) {
 		// Dark channels need to clear a Braille dot to remain visible against land.
 		const stroke = layer.kind === "waterways" ? { ...layer, strokeWidth: Math.max(size, layer.strokeWidth) } : layer;
-		raster.stroke(stroke, dx, dy);
+		raster.stroke(stroke, dx, dy, inset);
 	}
 	for (const [index, marker] of markers) {
 		for (const [dot, bit] of brailleDots.entries()) {
 			if (marker & bit) plot(index, dot, popGreen);
 		}
+	}
+	if (inset > 0) {
+		const background = Bun.color(theme.getBgHex("toolPendingBg", "#171a21"), "[rgb]")!;
+		const border = Bun.color(theme.getFgHex("borderMuted"), "[rgb]")!;
+		raster.frameSides(inset, background, border);
 	}
 	return raster.png();
 }
@@ -602,13 +609,16 @@ export class RegionalEdgeMapImage {
 		markers: ReadonlyMap<number, number>,
 		borders: readonly ProjectedBoundary[],
 		wet?: VisibleWater,
+		framed = false,
 	): string[] | undefined {
 		if (!this.showImages()) {
 			this.dispose();
 			return undefined;
 		}
 		const cells = getCellDimensions();
-		const width = Math.round(coastline.columns * cells.widthPx);
+		const columns = coastline.columns + (framed ? 2 : 0);
+		const inset = framed ? Math.round(cells.widthPx) : 0;
+		const width = Math.round(columns * cells.widthPx);
 		const height = Math.round(rows * cells.heightPx);
 		const key = JSON.stringify([
 			width,
@@ -629,20 +639,20 @@ export class RegionalEdgeMapImage {
 			void Promise.resolve()
 				.then(async () => {
 					if (this.#entry !== entry) return;
-					const png = brailleMapPng(coastline, rows, markers, width, height, borders, wet);
+					const png = brailleMapPng(coastline, rows, markers, width, height, borders, wet, inset);
 					entry.image = new Image(
 						png.toBase64(),
 						"image/png",
 						{ fallbackColor: text => theme.fg("dim", text) },
 						{
 							filename: "Regional Edge map",
-							maxWidthCells: coastline.columns,
+							maxWidthCells: columns,
 							maxHeightCells: rows,
 							onReady: this.refresh,
 						},
 						{ widthPx: width, heightPx: height },
 					);
-					await entry.image.ready(coastline.columns + 2);
+					await entry.image.ready(columns + 2);
 					if (this.#entry !== entry) return;
 					entry.status = "ready";
 					this.refresh();
@@ -660,10 +670,10 @@ export class RegionalEdgeMapImage {
 		const entry = this.#entry;
 		if (!entry?.image || entry.status === "preparing") {
 			// Keep the placed frame while the next pose is rasterized and prepared.
-			return this.#displayed?.image.render(coastline.columns + 2);
+			return this.#displayed?.image.render(columns + 2);
 		}
 		const image = entry.image;
-		const lines = image.render(coastline.columns + 2);
+		const lines = image.render(columns + 2);
 		entry.status = "settled";
 		if (this.#displayed?.image !== image) this.#displayed?.image.dispose();
 		if (!lines.some(line => TERMINAL.isImageLine(line))) {
@@ -675,11 +685,11 @@ export class RegionalEdgeMapImage {
 	}
 }
 
-export function regionalEdgeMapSize(width: number, maxRows = Infinity) {
+export function regionalEdgeMapSize(width: number, maxRows = Infinity, framed = false) {
 	const cells = getCellDimensions();
 	const rowsPerColumn = cells.widthPx / (mapAspect * cells.heightPx);
-	const columns = width;
-	const rows = Math.max(1, Math.min(maxRows, Math.round(columns * rowsPerColumn)));
+	const columns = width - (framed ? 2 : 0);
+	const rows = Math.max(1, Math.min(maxRows, Math.round(width * rowsPerColumn)));
 	return { columns, rows, aspect: (columns * cells.widthPx) / (rows * cells.heightPx) };
 }
 
@@ -690,7 +700,7 @@ export function renderRegionalEdgeMap(
 	image?: RegionalEdgeMapImage,
 	viewport: MapViewport = {},
 ): string[] {
-	const { columns, rows, aspect } = regionalEdgeMapSize(width, viewport.maxRows);
+	const { columns, rows, aspect } = regionalEdgeMapSize(width, viewport.maxRows, viewport.framed);
 	if (columns < 20) {
 		image?.dispose();
 		return [];
@@ -747,7 +757,9 @@ export function renderRegionalEdgeMap(
 	const borders = [...coastline.outlets];
 	if (layers) borders.push(...projectBoundaries(layers, frame, columns * 2, rows * 4, viewport.moving));
 	const canRenderGraphics = !ascii && preference !== "quadrants" && TERMINAL.imageProtocol;
-	const graphics = canRenderGraphics ? image?.render(coastline, rows, markers, borders, wet) : undefined;
+	const graphics = canRenderGraphics
+		? image?.render(coastline, rows, markers, borders, wet, viewport.framed)
+		: undefined;
 	if (!canRenderGraphics) image?.dispose();
 	const textStyle = ascii ? "ascii" : preference === "braille" || image?.pending ? "braille" : "quadrants";
 	const bordersByCell = graphics ? undefined : boundaryCells(borders, columns, rows);

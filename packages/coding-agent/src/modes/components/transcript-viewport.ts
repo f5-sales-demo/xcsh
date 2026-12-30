@@ -213,7 +213,16 @@ export class TranscriptViewport extends DisposableContainer {
 
 	handleMapKey(data: string): boolean {
 		const explorer = this.#regionalEdges;
-		if (!explorer?.dropdownOpen || parseSgrMouse(data)) return false;
+		if (!explorer || parseSgrMouse(data)) return false;
+		if (!explorer.dropdownOpen) {
+			const focused = this.#keyboardLink;
+			if (focused !== MAP_DROPDOWN && focused !== CLOSE_MAP) return false;
+			if (!(["left", "right", "tab", "shift+tab"] as const).some(key => matchesKey(data, key))) return false;
+			const next = focused === MAP_DROPDOWN ? CLOSE_MAP : MAP_DROPDOWN;
+			if (![...this.#painted.values()].some(controls => controls.some(control => control.id === next))) return false;
+			this.#keyboardLink = next;
+			return true;
+		}
 		explorer.handleInput(data);
 		if (!explorer.dropdownOpen) {
 			this.#mapMenu = undefined;
@@ -265,13 +274,13 @@ export class TranscriptViewport extends DisposableContainer {
 				const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
 				const explorer = this.#regionalEdges;
 				if (explorer && component === explorer) {
-					const { toggleEnd, closeStart, closeEnd } = explorer.bar;
+					const { toggleStart, toggleEnd, closeStart, closeEnd } = explorer.bar;
 					const row = start + 1;
-					if (toggleEnd > 0)
+					if (toggleEnd > toggleStart)
 						rendered.actions.set(MAP_DROPDOWN, {
 							id: MAP_DROPDOWN,
 							row,
-							start: offset,
+							start: offset + toggleStart,
 							end: offset + toggleEnd,
 							keyboard: true,
 							separate: true,
@@ -847,7 +856,14 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	handleLinkKey(data: string): boolean {
-		if (!this.#keyboardLink || this.#regionalEdges?.dropdownOpen || parseSgrMouse(data)) return false;
+		if (
+			!this.#keyboardLink ||
+			this.#regionalEdges?.dropdownOpen ||
+			data === "\x1b[I" ||
+			data === "\x1b[O" ||
+			parseSgrMouse(data)
+		)
+			return false;
 		if (matchesKey(data, "tab") || matchesKey(data, "shift+tab"))
 			return this.focusLink(matchesKey(data, "shift+tab"));
 		const link = [...this.#painted.values()].flat().find(control => control.id === this.#keyboardLink);

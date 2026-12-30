@@ -852,11 +852,11 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 	Bun.env.COLORTERM = "truecolor";
 	try {
 		await initTheme(false, "unicode");
-		const world = explorer.render(76).slice(1);
+		const world = explorer.render(76).slice(1, -1);
 		expect(world.join("\n")).not.toContain(countryInk);
 
 		selectNext();
-		const asia = explorer.render(76).slice(1);
+		const asia = explorer.render(76).slice(1, -1);
 		expect(Bun.stripANSI(asia[0]!)).toContain("Asia ·");
 		expect(asia.join("\n")).toContain(countryInk);
 		expect(asia.join("\n")).not.toContain(subdivisionInk);
@@ -864,12 +864,12 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 		reducedMotion = false;
 		selectNext();
 		await Bun.sleep(190);
-		const inFlight = explorer.render(76).slice(1);
+		const inFlight = explorer.render(76).slice(1, -1);
 		expect(inFlight.join("\n")).toContain(countryInk);
 		expect(inFlight).toHaveLength(asia.length);
 
 		await Bun.sleep(300);
-		const india = explorer.render(76).slice(1);
+		const india = explorer.render(76).slice(1, -1);
 		expect(Bun.stripANSI(india[0]!)).toContain("India ·");
 		expect(india.join("\n")).toContain(countryInk);
 		expect(india.join("\n")).toContain(subdivisionInk);
@@ -916,7 +916,7 @@ test("renders the same 16:9 Kitty canvas from World through a metro and back", a
 	const expectCanvas = async (title: string) => {
 		const deadline = performance.now() + 2000;
 		do {
-			const [label, ...rows] = explorer.render(64).slice(1);
+			const [label, ...rows] = explorer.render(64).slice(1, -1);
 			expect(Bun.stripANSI(label!)).toContain(title);
 			const marker = rows.at(-1)?.match(/\x1b\]777;xcsh-image-frame;(\d+);\d+;(\d+);(\d+);(\d+)\x07/u);
 			const id = Number(marker?.[1]);
@@ -1070,21 +1070,21 @@ test("shows Lake Simcoe and distinguishes national and provincial borders in Can
 	Bun.env.COLORTERM = "truecolor";
 	try {
 		await initTheme(false, "unicode");
-		explorer.render(108).slice(1);
+		explorer.render(108).slice(1, -1);
 		explorer.openDropdown(20);
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\r");
-		const [label, ...map] = explorer.render(108).slice(1);
+		const [label, ...map] = explorer.render(108).slice(1, -1);
 		expect(Bun.stripANSI(label!)).toContain("Canada · ● 2 API sites");
 		const { widthPx, heightPx } = getCellDimensions();
-		const aspect = (108 * widthPx) / (map.length * heightPx);
+		const aspect = (106 * widthPx) / (map.length * heightPx);
 		const [west, south, east, north] = fitMercatorFrame(
 			countryCamera("Canada", Object.values(matched))!,
 			aspect,
 			false,
 		);
-		const column = Math.floor(((-79.33 - west) / (east - west)) * 108);
+		const column = 1 + Math.floor(((-79.33 - west) / (east - west)) * 106);
 		const row = Math.floor(
 			((projectLatitude(north) - projectLatitude(44.43)) / (projectLatitude(north) - projectLatitude(south))) *
 				map.length,
@@ -1145,14 +1145,15 @@ test("uses the detailed shoreline and territory boundary for the Hong Kong count
 		const width = 72;
 		const water = metroWater("HK", "Hong Kong")!;
 		const expected = renderRegionalEdgeMap([site], width, "braille", undefined, {
+			framed: true,
 			bounds: metroCamera(detail.bounds, [site]),
 			land,
 			boundaries: [{ layer: detail.layer!, opacity: 1 }],
 			water: { data: water, opacity: 1 },
 		}).slice(1);
-		const actual = explorer.render(width).slice(2);
+		const actual = explorer.render(width).slice(2, -1);
 		expect(actual).toHaveLength(expected.length);
-		expect(actual.every((row, i) => row === expected[i])).toBe(true);
+		expect(actual.every((row, i) => Bun.stripANSI(row).slice(1, -1) === Bun.stripANSI(expected[i]!))).toBe(true);
 	} finally {
 		explorer.unmount();
 	}
@@ -1311,7 +1312,7 @@ test("selecting either same-metro PoP puts its green marker at the center of the
 		requestRender() {},
 	});
 	const select = (code: string) => {
-		explorer.render(73).slice(1);
+		explorer.render(73).slice(1, -1);
 		explorer.openDropdown(20);
 		const rows = explorer.renderDropdown(56, 20);
 		const row = rows.findIndex(line => Bun.stripANSI(line).includes(code));
@@ -1320,7 +1321,7 @@ test("selecting either same-metro PoP puts its green marker at the center of the
 			const event = parseSgrMouse(`\x1b[<0;6;${row + 1}${suffix}`)!;
 			explorer.routeMouse(event, event.row);
 		}
-		const [label, ...map] = explorer.render(73).slice(1);
+		const [label, ...map] = explorer.render(73).slice(1, -1);
 		expect(Bun.stripANSI(label!)).toContain("Italy · Milan");
 		const middle = (map.length - 1) / 2;
 		expect(

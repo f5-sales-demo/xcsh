@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { inflateSync } from "node:zlib";
 import { getCellDimensions, parseSgrMouse, setCellDimensions, Text } from "@f5-sales-demo/pi-tui";
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import {
@@ -7,11 +8,12 @@ import {
 	setTerminalImageProtocol,
 	TERMINAL,
 } from "@f5-sales-demo/pi-tui/terminal-capabilities";
+import chalk from "chalk";
 import { Settings } from "../src/config/settings";
 import { collectRegionalEdgeMap, selectRegionalEdges } from "../src/map/regional-edge-data";
 import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
-import { initTheme } from "../src/modes/theme/theme";
+import { initTheme, theme } from "../src/modes/theme/theme";
 import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import type { RegionalEdge } from "../src/services/regional-edges";
 import type { StatusGroup } from "../src/services/statuspage/statuspage";
@@ -174,15 +176,30 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		}
 	};
 	const protocol = TERMINAL.imageProtocol;
+	const colorLevel = chalk.level;
 	const cells = getCellDimensions();
 	const braille = /[\u2801-\u28ff]/u;
 	setCellDimensions({ widthPx: 16, heightPx: 33 });
 	setTerminalImageProtocol(null);
+	chalk.level = 1;
 	try {
 		let rows = view();
-		expect(rows.find(line => line.includes("Regional Edges"))).toContain("Canada");
+		const header = rows.find(line => line.includes("Regional Edges"));
+		expect(header).toContain("Canada");
+		expect(header).toMatch(/^╭─ .*╮$/u);
+		expect(rows.some(line => /^╰─+╯$/u.test(line))).toBe(true);
 		expect(rows.join("\n")).not.toContain("Dallas");
+		expect(key("\x1b[O")).toBe(false);
+		expect(key("\x1b[C")).toBe(true);
+		expect(key("\x1b[D")).toBe(true);
+		expect(key("\t")).toBe(true);
+		expect(key("\x1b[Z")).toBe(true);
 		expect(key("\r")).toBe(true);
+		view();
+		expect(key("\x1b[C")).toBe(true);
+		expect(paint().find(line => line.includes("Montreal"))).toContain("\x1b[7m");
+		expect(key("\x1b[D")).toBe(true);
+		expect(paint().find(line => line.includes("Canada") && line.includes("│"))).toContain("\x1b[7m");
 		rows = view();
 		expect(rows.some(line => line.includes("Montreal"))).toBe(true);
 		expect(rows.some(line => line.includes("Dallas"))).toBe(true);
@@ -214,6 +231,10 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 			throw new Error("The map did not produce a Kitty image at the measured cell resolution.");
 		};
 		const firstImage = await graphics();
+		const png = Buffer.from(firstImage, "base64");
+		const idat = png.indexOf("IDAT");
+		const scanlines = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+		expect([...scanlines.subarray(25, 28)]).toEqual(Bun.color(theme.getFgHex("borderMuted"), "[rgb]")!);
 		expect(key("\x1b[<35;1;1M")).toBe(false);
 		expect(key("\r")).toBe(true);
 		const open = paint().join("\n");
@@ -241,27 +262,36 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		expect(rows.find(line => line.includes("Regional Edges"))).toContain("World");
 
 		const bar = rows.findIndex(line => line.includes("Regional Edges"));
-		click(bar, 2);
-		expect(view().some(line => line.includes("╯"))).toBe(true);
-		click(bar, 2);
-		expect(view().some(line => line.includes("╯"))).toBe(false);
-		click(bar, 2);
+		click(bar, 5);
+		expect(view().some(line => line.includes("Regional Edges ▴"))).toBe(true);
+		click(bar, 5);
+		expect(view().some(line => line.includes("Regional Edges ▴"))).toBe(false);
+		click(bar, 5);
 		view();
 		click(bar - 1, 0);
-		expect(view().some(line => line.includes("╯"))).toBe(false);
+		expect(view().some(line => line.includes("Regional Edges ▴"))).toBe(false);
 
-		click(bar, 2);
+		click(bar, 5);
 		// A terminal can send Page Down and Enter in the same input batch as the opener.
 		expect(key("\x1b[6~")).toBe(true);
 		expect(key("\r")).toBe(true);
 		expect(view().find(line => line.includes("Regional Edges"))).toContain("Metro");
-		click(bar, 2);
+		click(bar, 5);
 		view();
 		session = "two";
 		expect(view().some(line => line.includes("Regional Edges"))).toBe(false);
 		expect(stops).toBe(1);
+		viewport.openRegionalEdgeMap(explorer);
+		view();
+		expect(key("\t")).toBe(true);
+		expect(key("\x1b[D")).toBe(true);
+		expect(key("\x1b[C")).toBe(true);
+		expect(key("\r")).toBe(true);
+		expect(view().some(line => line.includes("Regional Edges"))).toBe(false);
+		expect(stops).toBe(2);
 	} finally {
 		viewport.clear();
+		chalk.level = colorLevel;
 		setCellDimensions(cells);
 		setTerminalImageProtocol(protocol);
 	}

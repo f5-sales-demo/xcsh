@@ -61,13 +61,13 @@ export class RegionalEdgeMapRaster {
 		}
 	}
 
-	stroke(layer: ProjectedBoundary, scaleX: number, scaleY: number): void {
+	stroke(layer: ProjectedBoundary, scaleX: number, scaleY: number, inset = 0): void {
 		this.#strokeCoverage ??= new Uint8Array(this.width * this.height);
 		const coverage = this.#strokeCoverage;
 		const touched: number[] = [];
 		const reach = layer.strokeWidth / 2 + 0.5;
 		for (const [x1, y1, x2, y2] of layer.segments) {
-			const left = x1 * scaleX;
+			const left = inset + x1 * scaleX;
 			const top = y1 * scaleY;
 			const dx = (x2 - x1) * scaleX;
 			const dy = (y2 - y1) * scaleY;
@@ -101,6 +101,17 @@ export class RegionalEdgeMapRaster {
 		for (const index of touched) {
 			this.#blend(index % this.width, Math.floor(index / this.width), layer.color, coverage[index]! * opacity);
 			coverage[index] = 0;
+		}
+	}
+
+	frameSides(inset: number, background: BoundaryRgb, border: BoundaryRgb): void {
+		const middle = Math.floor(inset / 2);
+		for (let y = 0; y < this.height; y++) {
+			for (let x = 0; x < inset; x++) {
+				const color = x === middle ? border : background;
+				this.#blend(x, y, color, 1);
+				this.#blend(this.width - x - 1, y, color, 1);
+			}
 		}
 	}
 

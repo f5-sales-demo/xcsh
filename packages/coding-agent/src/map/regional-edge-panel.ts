@@ -48,7 +48,7 @@ export function createRegionalEdgeExplorer(
 		);
 	};
 	const explorer = new RegionalEdgeExplorer({
-		maxRows: () => Math.max(1, ctx.ui.terminal.rows - 6),
+		maxRows: () => Math.max(1, ctx.ui.terminal.rows - 7),
 		data: () => {
 			if (!active && ctx.session === session && session.sessionId === sessionId) start();
 			return data;
