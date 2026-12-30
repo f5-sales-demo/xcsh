@@ -101,6 +101,7 @@ export interface IamReport {
 	/** Saved reports from before complete lists can still contain paging metadata. */
 	page?: { number: number; size: number; next: number | null };
 	lookup?: "found" | "not-found" | "ambiguous" | "unavailable";
+	publishedCatalog?: true;
 	warnings: string[];
 	requests: { source: string; requestId: string; status: number }[];
 }
@@ -182,6 +183,22 @@ function elementRef(value: unknown): Element | null {
 	const record = fields(value);
 	const name = ref(value);
 	return name ? { name, namespace: text(record?.namespace) } : null;
+}
+
+export function isPublishedIamCatalogItem(value: unknown): boolean {
+	const raw = fields(value);
+	const metadata = fields(raw?.metadata);
+	const system = fields(raw?.system_metadata);
+	const tenants = [raw?.tenant, metadata?.tenant, system?.tenant].filter(value => value != null && value !== "");
+	const namespaces = [raw?.namespace, metadata?.namespace, system?.namespace].filter(
+		value => value != null && value !== "",
+	);
+	return (
+		tenants.length > 0 &&
+		tenants.every(value => value === "ves-io") &&
+		namespaces.length > 0 &&
+		namespaces.every(value => value === "shared")
+	);
 }
 
 function canonicalName(listItem: Fields): string | null {
@@ -397,6 +414,7 @@ export async function readIamReport(
 	read: IamRead,
 	signal?: AbortSignal,
 	now = Date.now(),
+	{ exactName = false }: { exactName?: boolean } = {},
 ): Promise<IamReport> {
 	const report: IamReport = {
 		schemaVersion: 1,
@@ -423,10 +441,20 @@ export async function readIamReport(
 			`${source}: ${availabilityWarning(result.status, result.failure ?? (result.status === 200 ? "invalid-response" : undefined))}.`,
 		);
 	};
+	const catalog = new Set<string>();
 	const inventory = async (collection: IamCollection, inventoryOnly = false): Promise<Inventory> => {
 		const label = iamCollections[collection].label;
 		const value = await request(label, iamListPath(collection, inventoryOnly));
 		const result = parseIamInventory(collection, value, now);
+		if (exactName && collection === query.collection && (collection === "apiGroups" || collection === "roles")) {
+			const entries = value?.items;
+			if (Array.isArray(entries))
+				for (const entry of entries) {
+					const row = fields(entry);
+					const name = row && canonicalName(row);
+					if (name && isPublishedIamCatalogItem(row)) catalog.add(name);
+				}
+		}
 		if (value && result.completeness === "unavailable")
 			warn(`${label}: inventory did not contain an array of records.`);
 		if (result.completeness === "partial") warn(`${label}: some inventory records are missing or invalid.`);
@@ -466,7 +494,12 @@ export async function readIamReport(
 	const named = query.action === "show";
 	const name = named ? query.name!.trim() : undefined;
 	if (name !== undefined) report.name = name;
-	let rows = name === undefined ? result.rows : lookupRows(result.rows, name);
+	let rows =
+		name === undefined
+			? result.rows
+			: exactName
+				? result.rows.filter(row => row.name === name)
+				: lookupRows(result.rows, name);
 	if (named) {
 		report.lookup =
 			rows.length > 1
@@ -483,6 +516,29 @@ export async function readIamReport(
 	const filterFields = iamFilterFields(report.filters);
 	const detailKeys = collection === "roles" ? ["apiGroups"] : requiredFields[collection];
 	const attempted = new Set<IamRow>();
+	if (exactName && report.lookup === "found" && catalog.has(rows[0]!.name)) {
+		report.publishedCatalog = true;
+		attempted.add(rows[0]!);
+	}
+	if (exactName && report.lookup === "found" && collection !== "users" && !report.publishedCatalog) {
+		const row = rows[0]!;
+		const path = iamNamedPath(collection, row.name);
+		if (!path) {
+			report.lookup = "unavailable";
+			return report;
+		}
+		const detail = await request(`${label} detail`, path);
+		const object = fields(detail?.object) ?? detail;
+		if (!object || canonicalName(object) !== row.name) {
+			report.lookup = report.requests.at(-1)?.status === 404 ? "not-found" : "unavailable";
+			report.completeness = "partial";
+			if (object) warn(`${label} detail did not match its inventory record.`);
+			return report;
+		}
+		const enriched = normalize(collection, object, row.name, now);
+		for (const [key, value] of Object.entries(enriched)) if (value !== null) row[key] = value;
+		attempted.add(row);
+	}
 	const mergeDetail = async (row: IamRow, keys: readonly string[]) => {
 		if (attempted.has(row) || !missing(row, keys).length) return;
 		const path = iamNamedPath(collection, row.name);

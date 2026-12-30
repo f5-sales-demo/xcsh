@@ -52,6 +52,7 @@ import {
 	inventoryResourceType,
 	inventoryTitle,
 	isHealthCheckRoute,
+	isInventoryCollectionReport,
 	isOriginPoolRoute,
 	isSharedInventory,
 	newConsoleInventoryQuery,
@@ -98,6 +99,7 @@ import {
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
 import type { InventoryAnalysis } from "../services/inventory-analysis";
+import { readInventoryCollectionReport } from "../services/inventory-collection-report";
 import { hasInventoryResourceReader, readInventoryResourceDocument } from "../services/inventory-resource-read";
 import {
 	mayClassifyOriginPools,
@@ -5864,6 +5866,7 @@ export class AgentSession {
 		const context = this.contextService;
 		const client = context?.getActiveApiClient();
 		const status = context?.getStatus();
+		const collectionReport = isInventoryCollectionReport(route);
 		const boundScope = inventoryScope(status);
 		const columns = card?.query.columns ?? [];
 		const row = card?.rows[target.row];
@@ -5880,9 +5883,11 @@ export class AgentSession {
 			target.context !== boundScope ||
 			target.tenant !== card.tenant ||
 			target.name !== name ||
+			(collectionReport &&
+				(target.route !== route.id || target.rowKey !== (card.rowKeys?.[target.row] ?? undefined))) ||
 			target.namespace !== namespace ||
-			!namespace ||
-			!isInventoryObjectName(name)
+			!name ||
+			!(collectionReport ? route.scope.kind === "tenant" || !!namespace : namespace && isInventoryObjectName(name))
 		)
 			throw new InventoryReadError("This resource belongs to an unavailable inventory or context.");
 		const execution = captureNextContextExecution(this.settings);
@@ -5902,28 +5907,44 @@ export class AgentSession {
 		};
 		checkCurrent();
 		signal.throwIfAborted();
-		const verified = await client.readNamespace(namespace, signal);
+		const verified = namespace ? await client.readNamespace(namespace, signal) : undefined;
 		checkCurrent();
-		if (!verified) throw new InventoryReadError("XC could not verify the resource namespace.");
+		if (namespace && !verified) throw new InventoryReadError("XC could not verify the resource namespace.");
 		signal.throwIfAborted();
+		const subject = {
+			namespace: namespace ?? "",
+			tenant: card.tenant,
+			tenantId: execution.delegatedTenant?.tenantId ?? verified?.tenantId,
+			secrets,
+		};
+		const options = {
+			console: consoleContext(execution),
+			siteSummary: true,
+			analyze: (analysis: InventoryAnalysis, analysisSignal: AbortSignal) =>
+				this.#analyzeInventory(analysis, checkCurrent, analysisSignal),
+		};
+		if (collectionReport)
+			return readInventoryCollectionReport({
+				client,
+				route,
+				name,
+				rowKey: card.rowKeys?.[target.row],
+				subject,
+				settings: this.settings,
+				execution,
+				checkCurrent,
+				signal,
+				...options,
+			});
 		return readInventoryResourceDocument(
 			client,
 			route,
 			name,
-			{
-				namespace,
-				tenant: card.tenant,
-				tenantId: execution.delegatedTenant?.tenantId ?? verified.tenantId,
-				secrets,
-			},
+			subject,
 			new Map(columns.map((column, index) => [column, row?.[index] ?? null])),
 			checkCurrent,
 			signal,
-			{
-				console: consoleContext(execution),
-				siteSummary: true,
-				analyze: (analysis, analysisSignal) => this.#analyzeInventory(analysis, checkCurrent, analysisSignal),
-			},
+			options,
 		);
 	}
 

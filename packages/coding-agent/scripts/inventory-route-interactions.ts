@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import { sliceByColumn, visibleWidth } from "@f5-sales-demo/pi-tui";
 import type { ConsoleInventoryRoute, InventoryNavigationNode } from "../src/internal-urls/console-inventory-types";
 import type { ConsoleAccess } from "../src/internal-urls/console-link-types";
-import { consoleInventoryRoutes } from "../src/services/console-inventory";
+import { consoleInventoryRoutes, isInventoryCollectionReport } from "../src/services/console-inventory";
 import type { InventoryCard } from "../src/services/http-load-balancer-inventory";
-import { iamListPath } from "../src/services/xcsh-iam-paths";
+import { iamElementsPath, iamListPath } from "../src/services/xcsh-iam-paths";
 import type { FileEntry } from "../src/session/session-manager";
 import { inventoryNavigation } from "../src/slash-commands/inventory-navigation";
 import type { namespaceFixture } from "./context-namespace-uat-fixture";
@@ -119,6 +119,12 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 		const tenantRoute = mode === "managed_support" ? "alpha" : "operating";
 		const reportQuery = reader.kind === "reports-history" && received === path && method === "POST";
 		if (route !== tenantRoute || (method !== "GET" && !reportQuery)) return;
+		if (reader.kind === "namespaces" && received === `/api/web/namespaces/${item.subject}`)
+			return Response.json({
+				metadata: { name: item.subject, namespace: "system", disable: false, description: reportValue },
+				system_metadata: { tenant },
+				spec: {},
+			});
 		// Preserve the fixture's real namespace binding checks.
 		if (received === "/api/web/namespaces" || /^\/api\/web\/namespaces\/[a-z0-9-]+$/.test(received)) return;
 		const ns = item.namespace || "system";
@@ -180,6 +186,11 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 			healthy_threshold: 2,
 			unhealthy_threshold: 2,
 			report_generation_status: "SUCCESS",
+			report_delivery_status: "DELIVERED",
+			sent_time: "2030-01-01T00:00:00Z",
+			tenant_id: "fixture-allowed-id",
+			allowed_groups: [{ name: "fixture-group" }],
+			status: "ACTIVE",
 			infos: [
 				{ common_name: "inventory.example.test", expiry: "2030-01-01T00:00:00Z", subject_alternative_names: [] },
 			],
@@ -188,10 +199,12 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 			vcpus: 2,
 			algo: "FIRST_MATCH",
 			site_type: "EDGE",
-			elements: [{ name: "inventory-read" }],
+			elements: [{ name: "inventory-read", namespace: "system" }],
 			write_only_secret: privateFixture,
 			...settings[detailKind ?? ""],
 		};
+		const iamAccount = `private-inventory-account@example.test`;
+		const assignments = [{ namespace: "app-common", role: item.subject }];
 		const row = {
 			name: item.subject,
 			namespace: ns,
@@ -200,19 +213,72 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 			system_metadata: { tenant, uid: item.subject },
 			get_spec: spec,
 			spec,
+			display_name: "Fixture group",
+			description: reportValue,
+			sync_mode: "LOCAL",
+			usernames: [iamAccount],
+			api_groups: ["inventory-api"],
+			namespace_roles: assignments,
+			namespace_access: { namespace_role_map: { "app-common": { names: ["fixture-reader"] } } },
+			user_group_names: ["fixture-group"],
+			group_names: ["fixture-group"],
+			active: true,
+			type: "API_TOKEN",
+			user_email: iamAccount,
+			create_timestamp: "2022-01-01T00:00:00Z",
+			expiry_timestamp: "2090-01-01T00:00:00Z",
+			first_name: "Fixture",
+			last_name: "User",
+			email: iamAccount,
+			disabled: false,
+			domain_owner: false,
+			last_login_timestamp: "2026-01-01T00:00:00Z",
 		};
+		if (reader.kind === "iam" && reader.collection === "roles") {
+			if (received === iamListPath("users", false))
+				return Response.json({ items: [{ ...row, name: "fixture-user", metadata: undefined }] });
+			if (received === iamListPath("groups", false))
+				return Response.json({ user_groups: [{ ...row, name: "fixture-group", metadata: undefined }] });
+		}
+		if (reader.kind === "iam" && reader.collection === "apiGroups" && received === iamElementsPath.split("?")[0])
+			return Response.json({
+				items: [
+					{
+						name: "inventory-read",
+						namespace: "system",
+						tenant,
+						get_spec: { methods: ["GET"], path_regex: "/inventory/.*" },
+					},
+				],
+			});
 		if (received === path) {
 			if (reader.kind === "collection" && reader.arrayField)
 				return Response.json({
-					[reader.arrayField]: [{ key: item.subject, value: "fixture", namespace: ns, tenant }],
+					[reader.arrayField]: [
+						{ key: item.subject, value: "fixture", description: reportValue, namespace: ns, tenant },
+					],
 				});
 			if (reader.kind === "iam")
 				return Response.json({
 					[reader.collection === "groups" ? "user_groups" : "items"]: [row],
 				});
 			if (reader.kind === "reports-history") return Response.json({ reports_list: [row] });
-			if (reader.kind === "support") return Response.json({ items: [{ ...row, spec: { subject: reportValue } }] });
-			if (reader.kind === "quotas") return Response.json({ quota_usage: { [item.subject]: 1 } });
+			if (reader.kind === "support")
+				return Response.json({
+					items: [
+						{
+							...row,
+							get_spec: {
+								subject: "Private inventory support matter",
+								status: "STATUS_OPEN",
+								priority: "P2",
+								author_name: iamAccount,
+							},
+						},
+					],
+				});
+			if (reader.kind === "quotas")
+				return Response.json({ objects: { [item.subject]: { usage: { current: 1 }, limit: { maximum: 10 } } } });
 			if (reader.kind === "openapi-files") {
 				const root = mode === "managed_support" ? "https://alpha.console.ves.volterra.io" : url.origin;
 				return Response.json({
@@ -278,6 +344,22 @@ function expectedMarkers(item: Case): string[] {
 	const reader = item.route.reader;
 	if (reader.kind === "http-load-balancers") return ["Listener", "8080", "inventory.example.test"];
 	if (reader.kind === "openapi-files") return ["Versions", "v1-30-01-01"];
+	if (reader.kind === "iam")
+		return {
+			apiGroups: ["API group elements", "inventory-read"],
+			groups: ["Fixture group", "LOCAL", "Members"],
+			roles: ["inventory-api", "fixture-group", "app-common"],
+			serviceCredentials: ["fixture-group", "API_TOKEN", "Expiry date"],
+			tenantAccess: ["Allowed Groups", "fixture-allowed-id"],
+			users: ["Fixture User", "Last login"],
+		}[reader.collection];
+	if (reader.kind === "namespaces") return [reportValue, "Enabled"];
+	if (reader.kind === "quotas") return ["Usage", "Maximum", "10"];
+	if (reader.kind === "support") return ["Private inventory support matter", "Open"];
+	if (reader.kind === "reports-history") return ["SUCCESS", "DELIVERED", "Sent"];
+	if (reader.kind === "collection" && reader.arrayField) return ["Key", reportValue];
+	if (reader.kind === "collection" && reader.path.endsWith("/api_credentials"))
+		return ["API_TOKEN", "Expiry date", "2090-01-01"];
 	if (reader.kind !== "collection") return [];
 	const name = reader.path.split("/").at(-1);
 	if (name === "healthchecks")
@@ -462,13 +544,20 @@ export async function inventoryRouteInteractions(
 						if (receipt.outcome !== "placeholder" && receipt.expectedReportMarkers.length && app.resize) {
 							app.resize(60, dimensions.rows);
 							try {
+								const narrowReport = (view: string) =>
+									view
+										.split("\n")
+										.map(line => sliceByColumn(line, 0, 60, true))
+										.join("\n");
 								await app.wait(
 									"narrow resource report",
-									view => view.split("\n")[0]!.includes(item.subject) && !view.includes("Command Center"),
-									1000,
+									view =>
+										narrowReport(view).split("\n")[0]!.includes(item.subject) &&
+										!narrowReport(view).includes("Command Center"),
+									1100,
 								);
 								receipt.narrowView = true;
-								const report = app.screen().replace(/[\s│]+/g, " ");
+								const report = narrowReport(app.screen()).replace(/[\s│]+/g, " ");
 								receipt.matchedReportMarkers = receipt.expectedReportMarkers.filter(marker =>
 									report.includes(marker),
 								);
@@ -502,6 +591,20 @@ export async function inventoryRouteInteractions(
 		0,
 		`Inventory cases with missing list evidence or unexpected requests: ${failed.map(item => item.route).join(", ")}`,
 	);
+
+	const collectionRoutes = new Set(
+		planned.filter(item => isInventoryCollectionReport(item.route)).map(item => item.route.id),
+	);
+	const reportFailures = receipts.filter(
+		receipt =>
+			collectionRoutes.has(receipt.route) &&
+			receipt.outcome !== "coverage" &&
+			(receipt.outcome !== "document-with-summary" ||
+				receipt.summaryRequests !== 1 ||
+				(app.resize &&
+					(!receipt.narrowView || receipt.matchedReportMarkers.length !== receipt.expectedReportMarkers.length))),
+	);
+	assert.deepEqual(reportFailures, [], "Collection reports must show the expected evidence and one Summary");
 
 	console.log(
 		JSON.stringify(

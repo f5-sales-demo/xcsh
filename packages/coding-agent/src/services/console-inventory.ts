@@ -44,6 +44,24 @@ import {
 import { OPENAPI_FILES_PATH, waapInventoryColumns } from "./waap-inventory-fields";
 import { isNamespaceName } from "./xcsh-namespace";
 
+export const INVENTORY_CREDENTIALS_PATH = "/api/web/namespaces/{namespace}/api_credentials";
+
+export function isInventoryCollectionReport(route: ConsoleInventoryRoute | undefined): boolean {
+	const reader = route?.reader;
+	switch (reader?.kind) {
+		case "iam":
+		case "namespaces":
+		case "quotas":
+		case "support":
+		case "reports-history":
+			return true;
+		case "collection":
+			return !!reader.arrayField || reader.path === INVENTORY_CREDENTIALS_PATH;
+		default:
+			return false;
+	}
+}
+
 const byId = new Map((coverage as ConsoleInventoryRoute[]).map(route => [route.id, route]));
 const routes = [...byId.values()].sort(
 	(a, b) => a.breadcrumbs.join(" ").localeCompare(b.breadcrumbs.join(" ")) || a.id.localeCompare(b.id),
@@ -78,7 +96,7 @@ export const requiresCompleteDescription = (route: ConsoleInventoryRoute | undef
 
 export function inventoryCardRowName(card: InventoryCard, row: number) {
 	const column = card.query.columns.findIndex(id => id === "name" || id === "metadata.name");
-	return card.rowNames?.[row] ?? card.rows[row]?.[column]?.trim();
+	return card.rowNames ? (card.rowNames[row] ?? undefined) : card.rows[row]?.[column]?.trim();
 }
 
 export function inventoryCardRowNamespace(card: InventoryCard, row: number, route?: ConsoleInventoryRoute) {
@@ -347,6 +365,11 @@ const labels: Record<string, string> = {
 	subject: "Subject",
 	priority: "Priority",
 	type: "Type",
+	userEmail: "Created by",
+	expiryAt: "Expiry date",
+	active: "Active",
+	author: "Author",
+	topic: "Topic",
 	workspace: "Workspace",
 	createdAt: "Created",
 	modifiedAt: "Modification Timestamp",
@@ -377,6 +400,8 @@ export function consoleInventoryColumns(
 			return [...fields(["name"]), ...sharedInventoryColumns(route)];
 		case "collection": {
 			if (route.reader.arrayField) return [...sharedInventoryColumns(route), ...fields(["description"])];
+			if (route.reader.path === INVENTORY_CREDENTIALS_PATH)
+				return fields(["name", "namespace", "type", "userEmail", "createdAt", "expiryAt", "active"]);
 			const columns = fields([
 				"name",
 				"namespace",
@@ -419,6 +444,8 @@ export function consoleInventoryColumns(
 				"namespace",
 				"createdAt",
 				"updatedAt",
+				"author",
+				"topic",
 			]);
 		default:
 			return [];
@@ -519,7 +546,11 @@ export function checkInventoryResponse(status?: number): void {
 }
 
 const configuration = Symbol("inventory configuration");
-export type ConsoleRow = Record<string, unknown> & { [configuration]?: Record<string, unknown> };
+export const inventoryRowKey = Symbol("inventory row key");
+export type ConsoleRow = Record<string, unknown> & {
+	[configuration]?: Record<string, unknown>;
+	[inventoryRowKey]?: string;
+};
 
 export function projectConsoleRows(
 	input: readonly ConsoleRow[],
@@ -560,6 +591,9 @@ export function projectConsoleRows(
 			return true;
 		})
 		.sort((a, b) => String(a.name).localeCompare(String(b.name), "en"));
+	const route = query.routeId ? byId.get(query.routeId) : undefined;
+	const safeName = (row: ConsoleRow): string | null =>
+		typeof row.name === "string" && row.name.trim() && clean(row.name, "name") === row.name ? row.name : null;
 	return {
 		rows: matches.map(row =>
 			query.columns.map(id =>
@@ -567,9 +601,13 @@ export function projectConsoleRows(
 			),
 		),
 		...(withNamespaces && { rowNamespaces: matches.map(row => clean(row.namespace, "namespace") ?? "") }),
-		...(query.routeId &&
-			byId.get(query.routeId)?.reader?.kind === "collection" &&
-			byId.get(query.routeId)?.workspace === SHARED_CONFIGURATION &&
+		...(isInventoryCollectionReport(route) && { rowNames: matches.map(safeName) }),
+		...(matches.some(row => row[inventoryRowKey]) && {
+			rowKeys: matches.map(row => (safeName(row) ? (row[inventoryRowKey] ?? null) : null)),
+		}),
+		...(!isInventoryCollectionReport(route) &&
+			route?.reader?.kind === "collection" &&
+			route.workspace === SHARED_CONFIGURATION &&
 			matches.every(row => isInventoryObjectName(row.name) && clean(row.name, "name") === row.name) && {
 				rowNames: matches.map(row => String(row.name)),
 			}),
