@@ -6,11 +6,13 @@ import { sliceByColumn, visibleWidth } from "@f5-sales-demo/pi-tui";
 import type { ConsoleInventoryRoute, InventoryNavigationNode } from "../src/internal-urls/console-inventory-types";
 import type { ConsoleAccess } from "../src/internal-urls/console-link-types";
 import { consoleInventoryRoutes, isInventoryCollectionReport } from "../src/services/console-inventory";
+import { documentedInventoryReportContract } from "../src/services/documented-inventory-contract";
 import type { InventoryCard } from "../src/services/http-load-balancer-inventory";
 import { iamElementsPath, iamListPath } from "../src/services/xcsh-iam-paths";
 import type { FileEntry } from "../src/session/session-manager";
 import { inventoryNavigation } from "../src/slash-commands/inventory-navigation";
-import type { namespaceFixture } from "./context-namespace-uat-fixture";
+import { credentials, type namespaceFixture } from "./context-namespace-uat-fixture";
+import { documentedReportFixture } from "./documented-inventory-fixture";
 import { remainingSharedReportFixtures } from "./shared-report-fixtures";
 
 type Fixture = ReturnType<typeof namespaceFixture>;
@@ -306,7 +308,11 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 			}
 			return Response.json({ items: [row] });
 		}
-		if (received === `${path}/${item.subject}`) return Response.json(row);
+		if (received === `${path}/${item.subject}`) {
+			const report = documentedInventoryReportContract(item.route);
+			const documented = report && documentedReportFixture(report.fields, ns, tenant, credentials.delegated);
+			return Response.json(documented ? { ...row, ...documented.object } : row);
+		}
 		if (reader.kind === "quotas" && received === "/api/web/namespaces/system/quota/limits")
 			return Response.json({ quota_limits: { [item.subject]: 10 } });
 		// Scoped discovery companions are read-only and deliberately empty.
@@ -346,6 +352,11 @@ function clickSubject(app: Terminal, subject: string) {
 }
 
 function expectedMarkers(item: Case): string[] {
+	const documented = documentedInventoryReportContract(item.route);
+	if (documented) {
+		const { markers } = documentedReportFixture(documented.fields, item.namespace, "fixture", privateFixture);
+		return ["Resource configuration", markers[0]!.label, markers[0]!.marker];
+	}
 	const reader = item.route.reader;
 	if (reader.kind === "http-load-balancers") return ["Listener", "8080", "inventory.example.test"];
 	if (reader.kind === "openapi-files") return ["Versions", "v1-30-01-01"];
@@ -400,6 +411,20 @@ function expectedMarkers(item: Case): string[] {
 		malicious_user_mitigation: ["Mitigation rules", "Medium"],
 	};
 	return detailMarkers[reader.detail.objectKind] ?? [reportValue];
+}
+
+function visibleReportColumns(view: string): string[][] {
+	const columns: string[][] = [[], []];
+	for (const line of view.split("\n")) {
+		const cells = /│ ([^│]*) │ ([^│]*) │\s*$/.exec(line);
+		if (!cells) {
+			for (const column of columns) column.push("│");
+			continue;
+		}
+		columns[0]!.push(cells[1]!.trim());
+		columns[1]!.push(cells[2]!.trim());
+	}
+	return columns;
 }
 
 function observedSidebar(view: string): Outcome | undefined {
@@ -550,12 +575,12 @@ export async function inventoryRouteInteractions(
 						assert(!app.screen().includes(privateFixture), "Fixture secret appeared in the resource sidebar");
 						if (receipt.outcome !== "placeholder" && receipt.expectedReportMarkers.length && app.resize) {
 							app.resize(60, dimensions.rows);
+							const narrowReport = (view: string) =>
+								view
+									.split("\n")
+									.map(line => sliceByColumn(line, 0, 60, true))
+									.join("\n");
 							try {
-								const narrowReport = (view: string) =>
-									view
-										.split("\n")
-										.map(line => sliceByColumn(line, 0, 60, true))
-										.join("\n");
 								await app.wait(
 									"narrow resource report",
 									view =>
@@ -564,18 +589,31 @@ export async function inventoryRouteInteractions(
 									1100,
 								);
 								receipt.narrowView = true;
-								const report = narrowReport(app.screen()).replace(/[\s│]+/g, " ");
-								receipt.matchedReportMarkers = receipt.expectedReportMarkers.filter(marker =>
-									report.includes(marker),
-								);
-								receipt.outcome = observedSidebar(app.screen()) ?? receipt.outcome;
 							} catch {}
+							if (receipt.narrowView) {
+								const frame = narrowReport(app.screen());
+								const report = frame.replace(/[\s│]+/g, " ");
+								const columns = visibleReportColumns(frame);
+								const wrapped = columns.map(column => column.join("").replace(/\s+/g, ""));
+								receipt.matchedReportMarkers = receipt.expectedReportMarkers.filter(
+									marker =>
+										report.includes(marker) ||
+										wrapped.some(column => column.includes(marker.replace(/\s+/g, ""))),
+								);
+								assert(
+									!frame.includes(credentials.delegated) &&
+										columns.every(column => !column.join("").includes(credentials.delegated)),
+									"Fixture API credential appeared in the sidebar",
+								);
+								receipt.outcome = observedSidebar(frame) ?? receipt.outcome;
+							}
 							app.resize(dimensions.columns, dimensions.rows);
 						}
 						app.send("\x18w", "\x18c");
 						await app.wait("closed fixture tab", view => !view.split("\n")[0]!.includes(item.subject), 1800);
-					} catch {
-						if (receipt.rowActivated) throw new Error(`Could not close the owned sidebar for ${item.route.id}`);
+					} catch (cause) {
+						if (receipt.rowActivated)
+							throw new Error(`Sidebar interaction failed for ${item.route.id}`, { cause });
 					}
 				}
 			}
@@ -583,6 +621,21 @@ export async function inventoryRouteInteractions(
 				.slice(modelStart)
 				.filter(request => request.method === "POST").length;
 			receipt.fixtureFailures = fixture.failures.slice(failureStart);
+			if (supported && documentedInventoryReportContract(item.route)) {
+				const matched = receipt.matchedReportMarkers.length === receipt.expectedReportMarkers.length;
+				const named = fixture.requests
+					.slice(start)
+					.some(
+						request =>
+							request.method === "GET" &&
+							request.path === `${expectedPath}/${item.subject}` &&
+							request.route === (mode === "managed_support" ? "alpha" : "operating"),
+					);
+				if (!named || !matched || receipt.outcome !== "document-with-summary" || !receipt.summaryRequests)
+					receipt.fixtureFailures.push(
+						"Documented named report did not pass the scoped read, field, and Summary checks.",
+					);
+			}
 			if (receipts.length % 20 === 0 || receipts.length === planned.length * 2) {
 				await save();
 				console.log(`inventory interactions: ${receipts.length}/${planned.length * 2}`);

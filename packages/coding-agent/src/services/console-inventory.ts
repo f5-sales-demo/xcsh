@@ -3,6 +3,7 @@ import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-t
 import { type ConsoleAccess, normalizeConsoleTerm } from "../internal-urls/console-link-types";
 import { type ConsoleContext, consoleNamedInventoryPath, lookupConsole } from "../internal-urls/console-links";
 import { apiFields, hasContinuation, safeApiText } from "../tools/xcsh-api-presentation";
+import { documentedInventoryReportContract } from "./documented-inventory-contract";
 import {
 	HEALTH_CHECK_COLLECTION_PATH,
 	healthCheckColumns,
@@ -332,7 +333,7 @@ export function inventoryObjectPath(id: string, namespace: string, mode: Console
 	if (route?.reader?.kind !== "collection" || !route.reader.modes.includes(mode) || !isInventoryObjectName(name))
 		return;
 	const collection = inventoryCollectionPath(id, namespace, mode);
-	return route.reader.detail && route.scope.kind === "fixed"
+	return (route.reader.detail && route.scope.kind === "fixed") || documentedInventoryReportContract(route)
 		? `${collection}/${name}`
 		: consoleNamedInventoryPath(id, collection, name);
 }
