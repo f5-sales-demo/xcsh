@@ -1,4 +1,6 @@
-import { adminBoundaries } from "./regional-edge-admin-boundary-data.generated";
+import { readFileSync } from "node:fs";
+// Natural Earth v5.1.2 admin-0 and admin-1 boundary lines. Public domain.
+import adminBoundariesPath from "./regional-edge-admin-boundary-data.json.gz" with { type: "file" };
 import { canadaWaterData } from "./regional-edge-canada-water";
 import { type MapBounds, projectLatitude } from "./regional-edge-geography";
 import { lakeOutflowData } from "./regional-edge-lake-outflows.generated";
@@ -66,8 +68,9 @@ let lakeOutflows: BoundaryLayer | undefined;
 let canada: { land: MetroLand; water: MetroWater } | undefined;
 const water = new Map<string, MetroWater>();
 
-function unpack<T>(encoded: string): T {
-	return JSON.parse(Buffer.from(Bun.gunzipSync(Buffer.from(encoded, "base64"))).toString("utf8")) as T;
+function unpack<T>(encoded: string | Uint8Array<ArrayBuffer>): T {
+	const compressed = typeof encoded === "string" ? Buffer.from(encoded, "base64") : encoded;
+	return JSON.parse(Buffer.from(Bun.gunzipSync(compressed)).toString("utf8")) as T;
 }
 
 export function majorLakeRasters(): readonly MetroLand[] {
@@ -81,7 +84,7 @@ export function lakeOutflowLayer(): BoundaryLayer {
 }
 
 export function administrativeLayer(country?: string): BoundaryLayer | undefined {
-	admin ??= unpack<AdminData>(adminBoundaries);
+	admin ??= unpack<AdminData>(readFileSync(adminBoundariesPath));
 	const paths = country ? admin.subdivisions[country] : admin.countries;
 	const kind = country ? "subdivisions" : "countries";
 	return paths?.length ? { id: country ?? kind, kind, paths } : undefined;
