@@ -2359,6 +2359,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.#extensionUiController.showHookCustom(factory, options);
 	}
 
+	openConsoleWalkthroughGallery(href: string): void {
+		this.#artifactReader.open(href, undefined, false);
+	}
+
 	openArtifactConversation(label: string, content: ArtifactConversation, onClose: () => void) {
 		return this.#artifactReader.openConversation(label, content, onClose);
 	}

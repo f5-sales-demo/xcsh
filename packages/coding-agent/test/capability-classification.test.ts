@@ -718,3 +718,22 @@ describe("catalog-backed Console paraphrases", () => {
 		if (!question.includes(", not")) expect(options).toEqual([]);
 	});
 });
+
+test("routes a create load balancer how-to to guidance without classifying a mutation", () => {
+	const prompt = "How can I create a load balancer?";
+	const console = { id: "native:xcsh_console", nativeTool: "xcsh_console", intent: "Console guidance", anchors: [] };
+	const request = analyzeCapabilityRequest(prompt);
+	const retrieval = retrieve(request, [console, chromeConsole]);
+	expect(retrieval.candidates).toEqual([console]);
+	expect(prepareCapabilityNativeCall({ clause: request.clauses[0]!, candidate: console, alternatives: [] })).toEqual({
+		name: "xcsh_console",
+		arguments: { action: "walkthrough", query: "http-load-balancer" },
+	});
+	for (const question of [
+		"Create a load balancer",
+		"How can I create a TCP load balancer?",
+		"How can I create a load balancer in AWS?",
+		'Someone said "How can I create a load balancer?"',
+	])
+		expect(analyzeCapabilityRequest(question).clauses.some(clause => clause.consoleWalkthrough)).toBeFalse();
+});

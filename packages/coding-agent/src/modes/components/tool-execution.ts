@@ -142,7 +142,7 @@ export function createTranscriptToolCard(
 		args,
 		{
 			readScreenshots:
-				name === "puppeteer" || name === "chrome_console"
+				name === "puppeteer" || name === "chrome_console" || name === "xcsh_console"
 					? () => ctx.sessionManager.browserScreenshotsForCall(id)
 					: undefined,
 			showImages: settings.get("terminal.showImages"),

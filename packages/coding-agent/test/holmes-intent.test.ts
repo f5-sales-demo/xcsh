@@ -2777,3 +2777,33 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([false, true])(
 	},
 	35_000,
 );
+
+test.each(["?", "? Do not take screenshots."])(
+	"returns a load balancer walkthrough explanation with suffix %s",
+	async suffix => {
+		const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_console"]);
+		const { session } = fixture;
+		try {
+			session.agent.streamFn = model => fixtureStream(fixtureReply(model, [{ type: "text", text: "" }]));
+			await session.prompt("How can I create a load balancer" + suffix);
+			const tool = session.messages.findLast(item => item.role === "toolResult");
+			expect(tool).toMatchObject({ toolName: "xcsh_console", isError: false });
+			const answer = session.messages.at(-1);
+			expect(answer?.role).toBe("assistant");
+			if (answer?.role !== "assistant") throw new Error("Expected walkthrough explanation");
+			const prose = answer.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+			for (const phrase of [
+				"Web App & API Protection",
+				"Hover over **Load Balancers**",
+				"Add HTTP Load Balancer",
+				"xcsh://console/http-load-balancer/create",
+			]) {
+				expect(prose).toContain(phrase);
+			}
+			expect(prose).not.toContain("screenshot://");
+			expect(prose.includes("A registered Chrome Console plugin is needed")).toBe(suffix === "?");
+		} finally {
+			await fixture.close();
+		}
+	},
+);

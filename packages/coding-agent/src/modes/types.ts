@@ -317,6 +317,7 @@ export interface InteractiveModeContext {
 		) => (Component & { dispose?(): void }) | Promise<Component & { dispose?(): void }>,
 		options?: { overlay?: boolean; fullscreen?: boolean; showInlineSidePane?: () => boolean },
 	): Promise<T>;
+	openConsoleWalkthroughGallery?(href: string): void;
 	openArtifactConversation(
 		label: string,
 		content: ArtifactConversation,

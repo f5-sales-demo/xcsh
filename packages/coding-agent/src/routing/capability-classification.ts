@@ -4,6 +4,7 @@ import {
 	consoleNavigationCandidates,
 	consoleNavigationQuestion,
 } from "../internal-urls/console-navigation";
+import { consoleWalkthroughQuestion } from "../services/chrome-console/load-balancer-walkthrough";
 import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
 import { chromeConsoleFollowup, chromeConsoleIntent } from "./chrome-console-intent";
 import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "./cloudstatus-intent";
@@ -87,6 +88,7 @@ export interface CapabilityClause {
 	documentation?: "question" | "follow-up";
 	consoleNavigation?: ConsoleNavigation;
 	consoleNavigationCandidates?: readonly ConsoleNavigationCandidate[];
+	consoleWalkthrough?: ReturnType<typeof consoleWalkthroughQuestion>;
 	chromeConsoleFollowup?: "audit-logs";
 }
 
@@ -192,14 +194,15 @@ export function analyzeCapabilityRequest(
 		}));
 		const positive = text.replace(localConstraint, " ").trim();
 		const consoleNavigation = consoleNavigationQuestion(positive, conversation?.consoleNavigation);
+		const consoleWalkthrough = consoleWalkthroughQuestion(positive);
 		const chromeFollowup = chromeConsoleFollowup(positive, conversation?.previousChromeView);
 		const chromeOperation = !!chromeFollowup || isChromeConsoleOperation(positive);
 		const navigationCandidates =
-			!consoleNavigation && !chromeOperation
+			!consoleNavigation && !consoleWalkthrough && !chromeOperation
 				? consoleNavigationCandidates(positive, positive.replace(capabilityQuotes, " "))
 				: [];
 		const documentation =
-			!consoleNavigation && !chromeOperation
+			!consoleNavigation && !consoleWalkthrough && !chromeOperation
 				? isDocsQuestion(positive)
 					? "question"
 					: docsContext && isDocsFollowup(positive)
@@ -211,6 +214,7 @@ export function analyzeCapabilityRequest(
 			!documentation &&
 			!consoleNavigation &&
 			!chromeFollowup &&
+			!consoleWalkthrough &&
 			!navigationCandidates.length
 		)
 			continue;
@@ -225,6 +229,7 @@ export function analyzeCapabilityRequest(
 			scope: capabilityInstallScope(positive),
 			...(documentation && { documentation }),
 			...(consoleNavigation && { consoleNavigation }),
+			...(consoleWalkthrough && { consoleWalkthrough }),
 			...(navigationCandidates.length && { consoleNavigationCandidates: navigationCandidates }),
 			...(chromeFollowup && { chromeConsoleFollowup: chromeFollowup }),
 		});
@@ -340,7 +345,7 @@ function isChromeConsoleTool(candidate: CapabilityCandidate): boolean {
 	return candidate.capability?.kind === "tool" && candidate.capability.name === "chrome_console";
 }
 
-function isInstalledChromeConsole(candidate: CapabilityCandidate): boolean {
+export function isInstalledChromeConsole(candidate: CapabilityCandidate): boolean {
 	const plugin = candidate.plugin;
 	return (
 		isChromeConsoleTool(candidate) &&
@@ -390,7 +395,7 @@ export function retrieveCapabilities(
 						return [];
 					// An explicit Console operation requires the owning plugin's live registration.
 					if (consoleIntent) return isInstalledChromeConsole(candidate) ? [{ candidate, score: 1 }] : [];
-					if (clause.consoleNavigation)
+					if (clause.consoleNavigation || clause.consoleWalkthrough)
 						return candidate.nativeTool === "xcsh_console" ? [{ candidate, score: 1 }] : [];
 					if (isChromeConsoleTool(candidate)) return [];
 					if (clause.consoleNavigationCandidates?.length && candidate.nativeTool === "xcsh_console")
@@ -522,7 +527,7 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 				if (grounded) break;
 				continue;
 			}
-			if (tool === "xcsh_console" && (clause.consoleNavigation || navigation)) {
+			if (tool === "xcsh_console" && (clause.consoleNavigation || clause.consoleWalkthrough || navigation)) {
 				grounded = evidence === clause.text;
 				if (grounded) break;
 				continue;
@@ -585,6 +590,8 @@ export function prepareCapabilityNativeCall(
 	const { candidate, clause } = selection;
 	const text = clause.positive.replace(/^(?:please\s+)?also\s+/i, "");
 	if (clause.constraints.some(constraint => /\b(?:tools?|tool calls?)\b/i.test(constraint.text))) return;
+	if (candidate.nativeTool === "xcsh_console" && clause.consoleWalkthrough)
+		return { name: "xcsh_console", arguments: { action: "walkthrough", query: clause.consoleWalkthrough } };
 	const navigation = selection.navigation ?? clause.consoleNavigation;
 	if (candidate.nativeTool === "xcsh_console" && navigation)
 		return { name: "xcsh_console", arguments: { action: "navigate", ...navigation } };

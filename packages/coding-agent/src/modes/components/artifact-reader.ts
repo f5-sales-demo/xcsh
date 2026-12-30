@@ -311,7 +311,7 @@ export class ArtifactReader implements Focusable {
 		this.#headerPress = this.#headerHover = undefined;
 	}
 
-	open(href: string, from?: DocumentTarget): boolean {
+	open(href: string, from?: DocumentTarget, focus = true): boolean {
 		const scope = this.#sync();
 		if (from?.kind === "preview") {
 			const action = from.options.actions?.get(href);
@@ -344,7 +344,7 @@ export class ArtifactReader implements Focusable {
 			);
 			if (tab.target.kind === "panel" && tab.target.panel instanceof ScreenshotGallery)
 				tab.target.panel.select(order);
-			this.#activate(tab, true);
+			this.#activate(tab, focus);
 			return true;
 		}
 		const destination = resolveReaderDestination(href, from?.kind === "file" ? path.dirname(from.path) : scope.cwd);

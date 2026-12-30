@@ -193,6 +193,11 @@ export class EventController {
 				this.ctx.ui.requestRender();
 				break;
 
+			case "console_walkthrough_capture":
+				if (event.href) this.ctx.openConsoleWalkthroughGallery?.(event.href);
+				this.ctx.ui.requestRender();
+				break;
+
 			case "message_start":
 				if (event.message.role === "hookMessage" || event.message.role === "custom") {
 					const signature = `${event.message.role}:${event.message.customType}:${event.message.timestamp}`;

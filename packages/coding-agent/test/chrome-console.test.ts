@@ -4,8 +4,18 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { locateChrome } from "../src/browser/chrome-locate";
-import { settledViewport } from "../src/services/browser-screenshots";
+import {
+	type BrowserScreenshotRecord,
+	BrowserScreenshotRun,
+	browserScreenshotHref,
+	readBrowserScreenshot,
+	settledViewport,
+} from "../src/services/browser-screenshots";
 import { chromeConsoleRequirements, launchConsoleBrowser } from "../src/services/chrome-console/browser";
+import {
+	formatLoadBalancerWalkthrough,
+	runLoadBalancerWalkthrough,
+} from "../src/services/chrome-console/load-balancer-walkthrough";
 import { type ConsoleProxy, startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { AUDIT_LOGS, HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
 import { readChromeConsoleEvidence } from "../src/services/chrome-console/session";
@@ -486,4 +496,99 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	15_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"walks the WAAP menus and captures the filled load balancer preview without forwarding a write",
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), "xcsh-lb-preview-"));
+		const controller = new AbortController();
+		const records: BrowserScreenshotRecord[] = [];
+		const run = new BrowserScreenshotRun(root, controller.signal, record => records.push(record));
+		const workspace = "/web/workspaces/web-app-and-api-protection";
+		const list = workspace + "/namespaces/default/manage/load_balancers/http_loadbalancers";
+		const api = "/api/config/namespaces/default/http_loadbalancers";
+		const requests: string[] = [];
+		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
+		try {
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix: "",
+				token,
+				signal: controller.signal,
+				readOnly: true,
+				bootstrapReads: true,
+				fetch: (async (url, input) => {
+					const path = new URL(String(url)).pathname;
+					requests.push(String(input?.method) + " " + path);
+					const body =
+						path === HOME
+							? '<a href="' + workspace + '">Web App &amp; API Protection</a>'
+							: path === workspace
+								? '<button aria-expanded="false" onclick="this.setAttribute(\x27aria-expanded\x27,\x27true\x27);manage.hidden=false">Manage</button>' +
+									'<div id="manage" hidden><button onmouseenter="loadBalancers.hidden=false">Load Balancers</button></div>' +
+									'<div id="loadBalancers" hidden><a href="' +
+									list +
+									'">HTTP Load Balancers</a></div>'
+								: path === list
+									? '<h1>HTTP Load Balancers</h1><button onclick="editor.hidden=false">Add HTTP Load Balancer</button>' +
+										'<div id="editor" hidden><label>Name <input></label><input placeholder="Domains">' +
+										'<button type="submit">Save</button></div>'
+									: undefined;
+					return body === undefined
+						? Response.json({})
+						: new Response(body, { headers: { "content-type": "text/html" } });
+				}) as typeof fetch,
+			});
+			browser = await launchConsoleBrowser({ proxy: active, signal: controller.signal, headless: true });
+			const page = browser.page;
+			await page.goto(active.origin + HOME);
+			const stoppedAt = await runLoadBalancerWalkthrough(
+				page,
+				list,
+				label => run.capture("walkthrough", () => settledViewport(page, run.signal), { label }),
+				run.signal,
+				() => run.signal.throwIfAborted(),
+			);
+			expect(stoppedAt).toBeUndefined();
+			expect(
+				await page
+					.locator("label input")
+					.map(element => (element as { value: string }).value)
+					.wait(),
+			).toBe("example-load-balancer");
+			expect(
+				await page
+					.locator("input[placeholder=Domains]")
+					.map(element => (element as { value: string }).value)
+					.wait(),
+			).toBe("app.example");
+			expect((await local(active, api, { method: "POST", headers: { origin: active.origin } })).status).toBe(405);
+			expect(requests.filter(request => !request.startsWith("GET "))).toEqual([]);
+			expect(records.map(record => record.label)).toEqual([
+				"WAAP Workspace",
+				"Manage Menu",
+				"Load Balancers Menu",
+				"HTTP Load Balancers",
+				"New Load Balancer",
+				"Required Fields",
+			]);
+			const explanation = formatLoadBalancerWalkthrough(records);
+			for (const record of records) {
+				if (!record.path) throw new Error("Expected a saved walkthrough capture");
+				const png = await readBrowserScreenshot(root, { ...record, path: record.path });
+				expect(png.subarray(1, 4).toString()).toBe("PNG");
+				expect(explanation).toContain("[" + record.label + "](" + browserScreenshotHref(record) + ")");
+			}
+		} finally {
+			controller.abort();
+			try {
+				await browser?.close();
+			} finally {
+				await run.close();
+				await rm(root, { recursive: true, force: true });
+			}
+		}
+	},
+	25_000,
 );

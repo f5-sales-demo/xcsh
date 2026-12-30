@@ -102,14 +102,14 @@
       "3160fd9c"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "5bd9f250",
-      "76675fbd",
-      "a5261a45",
-      "24530aab",
-      "b78c3e2f",
-      "57853e85",
-      "7f08ef3a",
-      "4d40c9a9"
+      "4b887833",
+      "4d2120ea",
+      "d6be8a31",
+      "be1c7f4a",
+      "ca064a32",
+      "413fa953",
+      "e657de11",
+      "690517ff"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -552,14 +552,14 @@
       "c4fd3c74"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
-      "850a9d72",
-      "ea86a49f",
-      "cc1d9731",
-      "356d9f68",
-      "cb718883",
-      "b97b9f08",
-      "5cd913e0",
-      "a7b6b790"
+      "f783c2e4",
+      "41f5edc7",
+      "ae1e9fe0",
+      "0f709914",
+      "99664215",
+      "cd793049",
+      "1cdd5e25",
+      "03b4c569"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",

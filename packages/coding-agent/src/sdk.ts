@@ -1243,6 +1243,7 @@ async function createAgentSessionInternal(
 			getSessionFile: () => sessionManager.getSessionFile() ?? null,
 			getSessionManager: () => sessionManager,
 			getActiveHumanQuestion: () => session.getActiveHumanQuestion(),
+			previewLoadBalancer: (callId, signal) => session.previewLoadBalancer(callId, signal),
 			showInventory: (query, execution, signal, toolCallId) =>
 				session.showInventoryFromTool(query, execution, signal, toolCallId),
 			getActiveHumanInput: () => session.getActiveHumanInput(),

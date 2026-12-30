@@ -11,6 +11,7 @@ import {
 } from "../context-execution";
 import { XCSH_API_TOKEN } from "../xcsh-env";
 import { type ConsoleBrowser, type ConsoleDisplay, launchConsoleBrowser } from "./browser";
+import { runLoadBalancerWalkthrough } from "./load-balancer-walkthrough";
 import { type ConsoleProxy, startConsoleProxy } from "./proxy";
 import { AUDIT_LOGS, consolePageLink, HOME } from "./routes";
 
@@ -152,10 +153,45 @@ export class ChromeConsoleSession {
 		}
 	}
 
+	async previewLoadBalancer(callId: string, signal: AbortSignal, onCapture?: () => void): Promise<string | undefined> {
+		const screenshots = this.screenshots;
+		if (!screenshots || this.#session || this.#busy)
+			throw new Error("The walkthrough requires its own Console capture session.");
+		const context = consoleContext(captureXcshToolExecution(this.settings));
+		const link = lookupConsole(context, {
+			action: "link",
+			query: "http_loadbalancer",
+			workspace: "web-app-and-api-protection",
+		}).links[0];
+		if (!link) throw new Error("No verified HTTP Load Balancers page is available in the active scope.");
+
+		this.#busy = true;
+		try {
+			await this.#open({ action: "open", view: "home" }, signal, undefined, true);
+			const current = this.#session!;
+			const page = current.browser!.page;
+			const active = AbortSignal.any([signal, current.controller.signal, current.contextSignal]);
+			return await runLoadBalancerWalkthrough(
+				page,
+				new URL(link.url).pathname,
+				async label => {
+					await screenshots.capture(callId, () => settledViewport(page, active), { signal: active, label });
+					onCapture?.();
+				},
+				active,
+				() => this.#assertCurrent(current, active),
+			);
+		} finally {
+			this.#busy = false;
+			await this.close();
+		}
+	}
+
 	async #open(
 		action: Extract<ChromeConsoleAction, { action: "open" }>,
 		signal?: AbortSignal,
 		callId?: string,
+		preview = false,
 	): Promise<ChromeConsoleResult> {
 		const execution = captureXcshToolExecution(this.settings);
 		const context = consoleContext(execution);
@@ -215,6 +251,7 @@ export class ChromeConsoleSession {
 					prefix,
 					token,
 					signal: controller.signal,
+					...(preview && { readOnly: true, bootstrapReads: true }),
 				});
 				current.browser = await launchConsoleBrowser({
 					signal: controller.signal,

@@ -45,10 +45,12 @@ import {
 	BROWSER_SCREENSHOT_ENTRY,
 	BrowserScreenshotRun,
 	browserScreenshotAnswerContext,
+	browserScreenshotHref,
 	currentBrowserScreenshotRun,
 	requestsNavigationScreenshots,
 	withBrowserScreenshotRequests,
 } from "../services/browser-screenshots";
+import { ChromeConsoleSession } from "../services/chrome-console/session";
 import {
 	ConsoleInventoryError,
 	consoleInventoryColumns,
@@ -328,6 +330,7 @@ import {
 	type CapabilityRequest,
 	type CapabilitySelection,
 	isChromeConsoleOperation,
+	isInstalledChromeConsole,
 	isRestrictedCapabilityRequest,
 	prepareCapabilityNativeCall,
 	prepareSchemaDocumentationCall,
@@ -545,6 +548,7 @@ export class ModelFamilyRequiredError extends Error {}
 
 export type AgentSessionEvent =
 	| { type: "model_family_changed" }
+	| { type: "console_walkthrough_capture"; href?: string }
 	| AgentEvent
 	| { type: "plan_available"; plan: ConversationPlan }
 	| { type: "plan_resolved"; planId: string; freshContext?: boolean }
@@ -604,6 +608,14 @@ export type AgentSessionEvent =
 export type AgentSessionEventListener = (event: AgentSessionEvent) => unknown;
 
 // Discovery queries can contain quota keys and search limits.
+function wantsLoadBalancerPreview(question: string): boolean {
+	const textOnly =
+		/\b(?:text only|just (?:give|tell) me the steps|no screenshots?|without (?:a |any )?screenshots?|(?:do not|don['’]t|never|skip) (?:include|capture|take|show|attach|save|provide) (?:a |any |the )?screenshots?|(?:do not|don['’]t|never) (?:open|use|launch) (?:the )?(?:chrome|browser|console))\b/i;
+	return (
+		!textOnly.test(question) && analyzeCapabilityRequest(question).clauses.some(clause => clause.consoleWalkthrough)
+	);
+}
+
 function isExplicitDeferredToolDiscovery(question: string): boolean {
 	return /^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
 		question,
@@ -4881,7 +4893,7 @@ export class AgentSession {
 			!assistantEvidence &&
 			!options?.synthetic &&
 			(options?.attribution ?? "user") === "user" &&
-			requestsNavigationScreenshots(humanText);
+			(requestsNavigationScreenshots(humanText) || wantsLoadBalancerPreview(humanText));
 		const generation = this.#promptGeneration;
 		const queueAfterLocalRead = this.#localReadTurn !== undefined && !!options?.streamingBehavior;
 		const identityRequest =
@@ -6037,6 +6049,53 @@ export class AgentSession {
 
 	async showInventory(query: InventoryQuery, input?: string, cardId?: string): Promise<void> {
 		await this.#showLocalReadTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
+	}
+
+	async previewLoadBalancer(callId: string, signal?: AbortSignal): Promise<string> {
+		const question = this.getActiveHumanQuestion();
+		const run = currentBrowserScreenshotRun();
+		if (!question || !run || !wantsLoadBalancerPreview(question)) return "";
+		const generation = this.#promptGeneration;
+		const execution = captureXcshToolExecution(this.settings);
+		const available = new Set([...this.getActiveToolNames(), ...this.getDiscoverableTools().map(tool => tool.name)]);
+		if (available.has("chrome_console")) {
+			const plugins = await loadPluginClassifications(
+				this.sessionManager.getCwd(),
+				root => this.#pluginCapabilityReferences(root, available),
+				signal,
+			).catch(() => undefined);
+			signal?.throwIfAborted();
+			if (!this.#isPromptCurrent(generation) || !isUnchangedConsoleExecution(this.settings, execution))
+				throw new Error("The active Console context changed.");
+			if (plugins?.candidates.some(isInstalledChromeConsole)) {
+				try {
+					const stoppedAt = await run.execute(signal, active => {
+						const preview = new ChromeConsoleSession(this.settings, run);
+						run.own(() => preview.close());
+						let opened = false;
+						return preview.previewLoadBalancer(callId, active, () => {
+							const first = this.sessionManager.browserScreenshotsForCall(callId).find(record => record.path);
+							if (!first) return;
+							this.#emit({
+								type: "console_walkthrough_capture",
+								href: opened ? undefined : browserScreenshotHref(first),
+							});
+							opened = true;
+						});
+					});
+					return stoppedAt
+						? "The live preview stopped at **" +
+								stoppedAt +
+								"**. The steps above include the catalog instructions."
+						: "The live preview ended with example values in the form. Nothing was submitted.";
+				} catch {
+					run.signal.throwIfAborted();
+					signal?.throwIfAborted();
+					return "Chrome could not open the live preview in the active Console context.";
+				}
+			}
+		}
+		return "A registered Chrome Console plugin is needed for the live preview.";
 	}
 
 	async showInventoryFromTool(
@@ -7453,7 +7512,10 @@ export class AgentSession {
 			const consoleOrBrowserNavigation =
 				navigationScreenshots ||
 				explicitChromeOperation ||
-				documentationClauses.some(clause => clause.consoleNavigation || clause.consoleNavigationCandidates?.length);
+				documentationClauses.some(
+					clause =>
+						clause.consoleNavigation || clause.consoleNavigationCandidates?.length || clause.consoleWalkthrough,
+				);
 			const consoleCall =
 				humanQuestion &&
 				!consoleOrBrowserNavigation &&
@@ -8340,6 +8402,15 @@ export class AgentSession {
 								);
 						}
 					: undefined;
+			const walkthroughAnswer: AgentPromptOptions["preparedToolAnswer"] =
+				routedCalls?.length === 1 &&
+				routedCalls[0]?.arguments.action === "walkthrough" &&
+				!capabilityRoute?.continueWithTools
+					? result =>
+							result.toolCallId === calls[0]?.id && !result.isError
+								? result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
+								: undefined
+					: undefined;
 			const preparedCallsOnChat =
 				!!consoleCall ||
 				!!schemaDocumentation ||
@@ -8359,7 +8430,7 @@ export class AgentSession {
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
 							continueAfterPreparedCalls: !!routedCalls?.length && capabilityRoute?.continueWithTools,
-							preparedToolAnswer: consoleReceipt ?? catalogWithDocs,
+							preparedToolAnswer: consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer,
 							signal: options?.signal,
 							toolChoice: options?.toolChoice,
 							serverTools: options?.serverTools,
@@ -8958,7 +9029,7 @@ export class AgentSession {
 		if (!isCurrent()) return;
 		const navigationOperations: CapabilitySelection[] = retrieval.clauses.flatMap(({ clause, candidates }) => {
 			const candidate = candidates[0];
-			return clause.consoleNavigation && candidate?.nativeTool === "xcsh_console"
+			return (clause.consoleNavigation || clause.consoleWalkthrough) && candidate?.nativeTool === "xcsh_console"
 				? [{ clause, candidate, alternatives: [] }]
 				: [];
 		});
@@ -8982,6 +9053,7 @@ export class AgentSession {
 						text: clause.text,
 						priorConsoleView: clause.chromeConsoleFollowup,
 						consoleNavigation: clause.consoleNavigation,
+						consoleWalkthrough: clause.consoleWalkthrough,
 						consoleDestinations: clause.consoleNavigationCandidates,
 						constraints: clause.constraints.map(constraint => constraint.text.trim()),
 						priorDocumentation: clause.documentation === "follow-up" || undefined,
@@ -9630,7 +9702,8 @@ export class AgentSession {
 			await this.#prepareUserInput(message, humanText);
 			if (learn) {
 				this.#profileLearningInputs.set(message, signal);
-				if (requestsNavigationScreenshots(humanText)) this.#navigationScreenshotInputs.add(message);
+				if (requestsNavigationScreenshots(humanText) || wantsLoadBalancerPreview(humanText))
+					this.#navigationScreenshotInputs.add(message);
 			}
 			(delivery === "steer" ? this.#steeringMessages : this.#followUpMessages).push(displayText);
 			this.agent[delivery](message);
