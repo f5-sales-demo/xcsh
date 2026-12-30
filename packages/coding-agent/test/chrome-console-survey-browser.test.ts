@@ -304,6 +304,83 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"dismisses only a Console notification toast covering the native pager",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/pagination";
+		let overlayTag = "vsui-toast-notification";
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			readOnly: true,
+			fetch: (async url => {
+				if (new URL(String(url)).pathname !== path) return new Response(null, { status: 404 });
+				return new Response(
+					`<style>
+						footer { position: fixed; bottom: 0; left: 0; }
+						#overlay { display: block; position: fixed; bottom: 0; left: 0; width: 100vw; height: 100px; z-index: 2; background: white; }
+					</style>
+					<main><h1>Pagination</h1><table><tbody><tr><td id="row">Page 1</td></tr></tbody></table>
+					<footer><span class="pager-caption" id="caption">1–1 / 2</span>
+					<volterra-table-pager><div class="pager-buttons">
+					<button id="nextPage" class="pager-btn"><i class="vsi-angle-right_s"></i></button>
+					</div></volterra-table-pager></footer></main>
+					<${overlayTag} id="overlay"><button class="close-notification" id="closeOverlay" type="button">
+					<i class="close-notification-icon vsi-close_xs" aria-hidden="true">×</i>
+					</button></${overlayTag}>
+					<script>
+						closeOverlay.onclick = () => overlay.remove();
+						nextPage.onclick = () => {
+							row.textContent = "Page 2";
+							caption.textContent = "2–2 / 2";
+							nextPage.disabled = true;
+						};
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = () =>
+					visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 5_000, action: 4_000 },
+					});
+				const recovered = await visit();
+				expect(recovered.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(recovered.structure.at(-1)?.pageRange).toEqual({ first: 2, last: 2, total: 2 });
+
+				overlayTag = "div";
+				await browser.page.goto("about:blank");
+				const blocked = await visit();
+				expect(blocked.coverage.interactions).toBe("pending");
+				expect(blocked.readiness).toContainEqual(
+					expect.objectContaining({ blockedControl: "occluded", settled: false }),
+				);
+				expect(blocked.structure.at(-1)?.pageRange).toEqual({ first: 1, last: 1, total: 2 });
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"verifies a read-only drawer with visible identity and the exact documented object read",
 	async () => {
 		const controller = new AbortController();
