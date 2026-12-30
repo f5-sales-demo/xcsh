@@ -1,0 +1,447 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import type { ConsoleInventoryRoute, InventoryNavigationNode } from "../src/internal-urls/console-inventory-types";
+import type { ConsoleAccess } from "../src/internal-urls/console-link-types";
+import { consoleInventoryRoutes } from "../src/services/console-inventory";
+import type { InventoryCard } from "../src/services/http-load-balancer-inventory";
+import { iamListPath } from "../src/services/xcsh-iam-paths";
+import type { FileEntry } from "../src/session/session-manager";
+import { inventoryNavigation } from "../src/slash-commands/inventory-navigation";
+import type { namespaceFixture } from "./context-namespace-uat-fixture";
+
+type Fixture = ReturnType<typeof namespaceFixture>;
+type Handler = NonNullable<Fixture["options"]["inventoryInteraction"]>;
+type Terminal = {
+	screen(): string;
+	resize?: (columns: number, rows: number) => void;
+	send(...keys: string[]): void;
+	wait(label: string, match: (view: string) => boolean, timeout?: number): Promise<unknown>;
+};
+type InventoryRoute = ConsoleInventoryRoute & { reader: NonNullable<ConsoleInventoryRoute["reader"]> };
+type Case = { route: InventoryRoute; command: string; namespace: string; subject: string };
+type Outcome =
+	| "document-with-summary"
+	| "document"
+	| "summary-unavailable"
+	| "placeholder"
+	| "unavailable"
+	| "no-row-link"
+	| "empty"
+	| "coverage"
+	| "list-failed"
+	| "interaction-inconclusive";
+type Receipt = {
+	route: string;
+	command: string;
+	mode: ConsoleAccess;
+	namespace: string;
+	list: "verified" | "coverage" | "failed";
+	rowActivated: boolean;
+	expectedReportMarkers: string[];
+	matchedReportMarkers: string[];
+	summaryRequests: number;
+	fixtureFailures: string[];
+	narrowView: boolean;
+	outcome: Outcome;
+};
+
+function casesFromNavigation(): Case[] {
+	const byId = new Map(
+		consoleInventoryRoutes()
+			.filter((route): route is InventoryRoute => !!route.reader)
+			.map(route => [route.id, route]),
+	);
+	const cases: Case[] = [];
+	const seen = new Set<string>();
+	const traverse = (nodes: readonly InventoryNavigationNode[], prefix: readonly string[]) => {
+		for (const node of nodes) {
+			const segments = [...prefix, node.segment];
+			const route = node.routeId && byId.get(node.routeId);
+			if (route) {
+				assert(!seen.has(route.id), "Duplicate implemented route");
+				seen.add(route.id);
+				const namespace =
+					route.scope.kind === "namespace"
+						? "app-common"
+						: route.scope.kind === "fixed"
+							? route.scope.namespace
+							: "";
+				const command = [
+					"/inventory",
+					...segments,
+					...(route.scope.kind === "namespace" ? ["--namespace", namespace] : []),
+				].join(" ");
+				const subject =
+					route.reader.kind === "namespaces"
+						? "app-common"
+						: route.reader.kind === "quotas"
+							? "fixture-quota"
+							: `uat-${route.id.slice(-9)}`;
+				cases.push({ route, command, namespace, subject });
+			}
+			if (node.children) traverse(node.children, segments);
+		}
+	};
+	traverse(inventoryNavigation, []);
+	assert.equal(cases.length, byId.size, "A supported reader is absent from inventory navigation");
+	return cases;
+}
+
+const reportValue = "Verified inventory fixture";
+const privateFixture = "inventory-fixture-secret-marker";
+const missing = "Resource details will appear here.";
+
+function listPath(item: Case) {
+	const reader = item.route.reader;
+	switch (reader.kind) {
+		case "iam":
+			return iamListPath(reader.collection, false).split("?")[0]!;
+		case "namespaces":
+			return "/api/web/namespaces";
+		case "http-load-balancers":
+			return `/api/config/namespaces/${item.namespace}/http_loadbalancers`;
+		case "quotas":
+			return "/api/web/namespaces/system/quota/usage";
+		case "support":
+			return "/api/web/namespaces/system/customer_supports";
+		default:
+			return reader.path.replace("{namespace}", item.namespace);
+	}
+}
+
+function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
+	const reader = item.route.reader;
+	const path = listPath(item);
+	return ({ url, path: received, method, route, tenant, hasNamespace }) => {
+		const tenantRoute = mode === "managed_support" ? "alpha" : "operating";
+		const reportQuery = reader.kind === "reports-history" && received === path && method === "POST";
+		if (route !== tenantRoute || (method !== "GET" && !reportQuery)) return;
+		// Preserve the fixture's real namespace binding checks.
+		if (received === "/api/web/namespaces" || /^\/api\/web\/namespaces\/[a-z0-9-]+$/.test(received)) return;
+		const ns = item.namespace || "system";
+		const spec = {
+			domains: ["inventory.example.test"],
+			blocking: {},
+			any_server: {},
+			routes: [],
+			rules: [{}],
+			http: { port: 8080 },
+			listen_port: 8443,
+			idle_timeout: 4000,
+			hash_policy_choice_round_robin: {},
+			origin_pools_weights: [],
+			port: 8443,
+			http_health_check: { path: "/ready" },
+			timeout: 3,
+			interval: 5,
+			healthy_threshold: 2,
+			unhealthy_threshold: 2,
+			report_generation_status: "SUCCESS",
+			infos: [
+				{ common_name: "inventory.example.test", expiry: "2030-01-01T00:00:00Z", subject_alternative_names: [] },
+			],
+			ip: "192.0.2.9",
+			memory: 1024,
+			vcpus: 2,
+			algo: "FIRST_MATCH",
+			site_type: "EDGE",
+			elements: [{ name: "inventory-read" }],
+			write_only_secret: privateFixture,
+		};
+		const row = {
+			name: item.subject,
+			namespace: ns,
+			tenant,
+			metadata: { name: item.subject, namespace: ns, description: reportValue },
+			system_metadata: { tenant, uid: item.subject },
+			get_spec: spec,
+			spec,
+		};
+		if (received === path) {
+			if (reader.kind === "collection" && reader.arrayField)
+				return Response.json({
+					[reader.arrayField]: [{ key: item.subject, value: "fixture", namespace: ns, tenant }],
+				});
+			if (reader.kind === "iam")
+				return Response.json({
+					[reader.collection === "groups" ? "user_groups" : "items"]: [row],
+				});
+			if (reader.kind === "reports-history") return Response.json({ reports_list: [row] });
+			if (reader.kind === "support") return Response.json({ items: [{ ...row, spec: { subject: reportValue } }] });
+			if (reader.kind === "quotas") return Response.json({ quota_usage: { [item.subject]: 1 } });
+			if (reader.kind === "openapi-files") {
+				const root = mode === "managed_support" ? "https://alpha.console.ves.volterra.io" : url.origin;
+				return Response.json({
+					items: [
+						{
+							name: `${ns}/${item.subject}`,
+							tenant,
+							versions: [
+								{
+									version: "v1-30-01-01",
+									url: `${root}${path}/${item.subject}/v1-30-01-01`,
+									latest_version: true,
+									creation_timestamp: "2030-01-01T00:00:00Z",
+									description: reportValue,
+								},
+							],
+						},
+					],
+				});
+			}
+			return Response.json({ items: [row] });
+		}
+		if (received === `${path}/${item.subject}`) return Response.json(row);
+		if (reader.kind === "quotas" && received === "/api/web/namespaces/system/quota/limits")
+			return Response.json({ quota_limits: { [item.subject]: 10 } });
+		// Scoped discovery companions are read-only and deliberately empty.
+		const companion =
+			/^\/api\/(?:config|data)\/namespaces\/([^/]+)\/(?:endpoints|clusters|origin_pools|http_loadbalancers|tcp_loadbalancers|routes|virtual_hosts|api_definitions|service_policys)(?:\?.*)?$/.exec(
+				received,
+			);
+		if (companion && hasNamespace(companion[1]!)) return Response.json({ items: [] });
+	};
+}
+
+function lastInventory(entries: readonly FileEntry[], previous: ReadonlySet<string>, routeId: string) {
+	const entry = entries.findLast(
+		e => e.type === "custom_message" && e.customType === "xcsh-inventory" && !previous.has(e.id),
+	);
+	if (entry?.type !== "custom_message") return;
+	const card = entry.details as InventoryCard | undefined;
+	if (card?.query.routeId === routeId) return { card, id: entry.id };
+}
+
+async function waitForInventory(read: () => Promise<FileEntry[]>, previous: ReadonlySet<string>, routeId: string) {
+	const limit = performance.now() + 5_000;
+	do {
+		const result = lastInventory(await read(), previous, routeId);
+		if (result) return result;
+		await Bun.sleep(25);
+	} while (performance.now() < limit);
+}
+
+function clickSubject(app: Terminal, subject: string) {
+	const lines = app.screen().split("\n");
+	const row = lines.findIndex(line => line.includes(subject));
+	if (row < 0) return false;
+	const column = visibleWidth(lines[row]!.slice(0, lines[row]!.indexOf(subject))) + 1;
+	app.send(`\x1b[<0;${column};${row + 1}M`, `\x1b[<0;${column};${row + 1}m`);
+	return true;
+}
+
+function expectedMarkers(item: Case): string[] {
+	const reader = item.route.reader;
+	if (reader.kind === "http-load-balancers") return ["Listener", "8080", "inventory.example.test"];
+	if (reader.kind === "openapi-files") return ["Versions", "v1-30-01-01"];
+	if (reader.kind !== "collection") return [];
+	const name = reader.path.split("/").at(-1);
+	if (name === "healthchecks") return ["Probe", "HTTP"];
+	if (name === "origin_pools") return ["8443"];
+	if (name === "tcp_loadbalancers") return ["Listener", "8443", "Origin pools"];
+	if (name === "udp_loadbalancers") return ["Listener", "8443", "Round Robin", "4000 ms"];
+	if (name === "app_firewalls") return ["Enforcement mode", "Blocking"];
+	if (name === "rate_limiter_policys") return ["Rules", "Reverse usage coverage"];
+	return item.route.workspace === "shared-configuration" && reader.detail ? [reportValue] : [];
+}
+
+function observedSidebar(view: string): Outcome | undefined {
+	if (view.includes(missing)) return "placeholder";
+	if (/could not read the resource|could not find this resource|could not find this [A-Z]+ load balancer/i.test(view))
+		return "unavailable";
+	if (view.includes("Summary is unavailable")) return "summary-unavailable";
+	if (/Generating summary/.test(view)) return;
+	if (/\bSummary\b/.test(view)) return "document-with-summary";
+	if (view.includes(reportValue) || /Origin pools|Enforcement mode|### Versions|Local Status/i.test(view))
+		return "document";
+}
+
+export async function inventoryRouteInteractions(
+	fixture: Fixture,
+	app: Terminal,
+	read: () => Promise<FileEntry[]>,
+	output: string,
+	source: string,
+	executable?: string,
+	dimensions: { columns: number; rows: number } = { columns: 120, rows: 34 },
+) {
+	const all = casesFromNavigation();
+	const limit = process.env.XCSH_INVENTORY_UAT_LIMIT;
+	assert(limit === undefined || /^[1-9][0-9]*$/.test(limit), "Invalid fixture route limit");
+	const ids = process.env.XCSH_INVENTORY_UAT_ROUTES?.split(",");
+	const subset = ids ? all.filter(item => ids.includes(item.route.id)) : all;
+	if (ids) assert.equal(subset.length, new Set(ids).size, "Unknown fixture route ID");
+	const planned = limit === undefined ? subset : subset.slice(0, Number(limit));
+	const receipts: Receipt[] = [];
+	const binary = executable ? realpathSync(executable) : undefined;
+	const hash =
+		binary && existsSync(binary)
+			? createHash("sha256")
+					.update(await Bun.file(binary).bytes())
+					.digest("hex")
+			: undefined;
+	const save = () =>
+		writeFile(
+			output,
+			`${JSON.stringify(
+				{
+					source,
+					binarySha256: hash,
+					testMode: "loopback-pty",
+					plannedRoutes: planned.length,
+					liveAcceptance: false,
+					receipts,
+				},
+				null,
+				2,
+			)}\n`,
+			{ mode: 0o600 },
+		);
+	const known = async () =>
+		new Set(
+			(await read()).flatMap(e => (e.type === "custom_message" && e.customType === "xcsh-inventory" ? [e.id] : [])),
+		);
+	for (const mode of ["direct", "managed_support"] as const) {
+		if (mode === "managed_support") {
+			fixture.options.inventoryInteraction = undefined;
+			app.send("/tenant alpha@alpha-id", "\r");
+			await app.wait("managed scope", view => view.includes(":alpha:"), 12000);
+		}
+		for (const item of planned) {
+			const previous = await known();
+			const start = fixture.requests.length;
+			const failureStart = fixture.failures.length;
+			const modelStart = fixture.modelRequests.length;
+			const supported = item.route.reader.modes.includes(mode);
+			fixture.options.inventoryInteraction = serviceFixture(item, mode);
+			const receipt: Receipt = {
+				route: item.route.id,
+				command: item.command,
+				mode,
+				namespace: item.namespace,
+				list: "failed",
+				rowActivated: false,
+				expectedReportMarkers: expectedMarkers(item),
+				matchedReportMarkers: [],
+				summaryRequests: 0,
+				fixtureFailures: [],
+				narrowView: false,
+				outcome: "list-failed",
+			};
+			receipts.push(receipt);
+			app.send(item.command, "\r");
+			const emitted = await waitForInventory(read, previous, item.route.id);
+			const requests = fixture.requests.slice(start);
+			const expectedPath = listPath(item);
+			const writes = requests.filter(
+				r =>
+					r.method !== "GET" &&
+					!(item.route.reader.kind === "reports-history" && r.path === expectedPath && r.method === "POST"),
+			);
+			assert.equal(writes.length, 0, "Unexpected write in inventory route suite");
+			if (!emitted) {
+				receipt.fixtureFailures = fixture.failures.slice(failureStart);
+				await save();
+				continue;
+			}
+			const { card } = emitted;
+			if (!supported && card.state === "coverage" && requests.every(request => request.path !== expectedPath)) {
+				receipt.list = "coverage";
+				receipt.outcome = "coverage";
+			} else if (
+				supported &&
+				!card.state &&
+				card.query.namespace === item.namespace &&
+				requests.some(
+					r => r.path === expectedPath && r.route === (mode === "managed_support" ? "alpha" : "operating"),
+				)
+			) {
+				receipt.list = "verified";
+				receipt.outcome = card.rows.length ? "no-row-link" : "empty";
+				let visible = false;
+				if (card.rows.some(row => row.some(value => value === item.subject))) {
+					try {
+						await app.wait("fixture row painted", view => view.includes(item.subject), 1600);
+						visible = true;
+					} catch {}
+				}
+				const [first] = app.screen().split("\n");
+				if (visible && clickSubject(app, item.subject)) {
+					try {
+						await app.wait(
+							"matching sidebar tab",
+							view => view.split("\n")[0] !== first && view.split("\n")[0]!.includes(item.subject),
+							1500,
+						);
+						receipt.rowActivated = true;
+						try {
+							await app.wait(
+								"settled sidebar",
+								view =>
+									!!observedSidebar(
+										view
+											.split("\n")
+											.map(line => line.split("│").at(-1))
+											.join("\n"),
+									) ||
+									view.includes(missing) ||
+									view.includes("Summary is unavailable"),
+								1800,
+							);
+						} catch {}
+						receipt.outcome = observedSidebar(app.screen()) ?? "interaction-inconclusive";
+						assert(!app.screen().includes(privateFixture), "Fixture secret appeared in the resource sidebar");
+						if (receipt.outcome !== "placeholder" && receipt.expectedReportMarkers.length && app.resize) {
+							app.resize(60, dimensions.rows);
+							try {
+								await app.wait(
+									"narrow resource report",
+									view => view.split("\n")[0]!.includes(item.subject) && !view.includes("Command Center"),
+									1000,
+								);
+								receipt.narrowView = true;
+								const report = app.screen().replace(/[\s│]+/g, " ");
+								receipt.matchedReportMarkers = receipt.expectedReportMarkers.filter(marker =>
+									report.includes(marker),
+								);
+								receipt.outcome = observedSidebar(app.screen()) ?? receipt.outcome;
+							} catch {}
+							app.resize(dimensions.columns, dimensions.rows);
+						}
+						app.send("\x18w", "\x18c");
+						await app.wait("closed fixture tab", view => !view.split("\n")[0]!.includes(item.subject), 1800);
+					} catch {
+						if (receipt.rowActivated) throw new Error(`Could not close the owned sidebar for ${item.route.id}`);
+					}
+				}
+			}
+			receipt.summaryRequests = fixture.modelRequests
+				.slice(modelStart)
+				.filter(request => request.method === "POST").length;
+			receipt.fixtureFailures = fixture.failures.slice(failureStart);
+			if (receipts.length % 20 === 0 || receipts.length === planned.length * 2) {
+				await save();
+				console.log(`inventory interactions: ${receipts.length}/${planned.length * 2}`);
+			}
+		}
+	}
+	fixture.options.inventoryInteraction = undefined;
+	await save();
+	assert.equal(receipts.length, planned.length * 2);
+	const failed = receipts.filter(receipt => receipt.list === "failed" || receipt.fixtureFailures.length);
+	assert.equal(
+		failed.length,
+		0,
+		`Inventory cases with missing list evidence or unexpected requests: ${failed.map(item => item.route).join(", ")}`,
+	);
+
+	console.log(
+		JSON.stringify(
+			Object.groupBy(receipts, row => row.outcome),
+			(_key, value) => (Array.isArray(value) ? value.length : value),
+		),
+	);
+}
