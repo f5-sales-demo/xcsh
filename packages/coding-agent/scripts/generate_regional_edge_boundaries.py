@@ -83,6 +83,9 @@ MAINLAND = {
     "id:jakarta": (106.55, -6.5, 107.04, -6.01),
 }
 
+# City-territory boundaries can include water. Use independent, denser coastal sampling.
+DETAILED_COASTS = {"hk:hong kong", "sg:singapore"}
+
 LABELS = {
     "gb:london": "Greater London",
     "hk:hong kong": "Hong Kong SAR",
@@ -259,11 +262,15 @@ def admin_geometry(source: Path) -> dict[str, Any]:
 
 
 def land_raster(  # pylint: disable=too-many-locals
-    city: BaseGeometry, land: list[BaseGeometry], index: STRtree
+    city: BaseGeometry,
+    land: list[BaseGeometry],
+    index: STRtree,
+    *,
+    detailed_coast: bool = False,
 ) -> dict[str, Any] | None:
     """Sample the land and coastline around the metro bounds."""
     west, south, east, north = city.bounds
-    width, height = 256, 160
+    width, height = (1024, 640) if detailed_coast else (256, 160)
     pad_x = max(1.5, (north - south) * 2)
     pad_y = max(0.8, (east - west) * 0.7)
     box_bounds = [west - pad_x, south - pad_y, east + pad_x, north + pad_y]
@@ -273,7 +280,7 @@ def land_raster(  # pylint: disable=too-many-locals
             land[i].intersection(frame)
             for i in index.query(frame, predicate="intersects")
         ]
-        + ([city] if city.area else [])
+        + ([city] if city.area and not detailed_coast else [])
     )
     if local.covers(frame):
         return None
@@ -288,6 +295,20 @@ def land_raster(  # pylint: disable=too-many-locals
         "width": width,
         "spans": [np.flatnonzero(row).tolist() for row in edges],
     }
+
+
+def natural_earth_land(source: Path) -> list[BaseGeometry]:
+    """Load the pinned Natural Earth land polygons."""
+    geometries = [
+        shape(feature["geometry"])
+        for feature in read_json(source / "land.geojson")["features"]
+        if feature["geometry"]
+    ]
+    return [
+        polygon
+        for geometry in geometries
+        for polygon in (geometry.geoms if hasattr(geometry, "geoms") else [geometry])
+    ]
 
 
 def metro_geometry(source: Path) -> dict[str, Any]:
@@ -307,16 +328,7 @@ def metro_geometry(source: Path) -> dict[str, Any]:
         "RGN24CD='E12000007'",
         "RGN24CD,RGN24NM",
     )
-    geometries = [
-        shape(feature["geometry"])
-        for feature in read_json(source / "land.geojson")["features"]
-        if feature["geometry"]
-    ]
-    land = [
-        polygon
-        for geometry in geometries
-        for polygon in (geometry.geoms if hasattr(geometry, "geoms") else [geometry])
-    ]
+    land = natural_earth_land(source)
     index = STRtree(land)
     result = {}
     for key, geometry in sorted(data.items()):
@@ -333,7 +345,9 @@ def metro_geometry(source: Path) -> dict[str, Any]:
         }
         if key in LABELS:
             entry["label"] = LABELS[key]
-        raster = land_raster(city, land, index)
+        detailed_coast = key in DETAILED_COASTS
+        footprint = box(*entry["bounds"]) if detailed_coast else city
+        raster = land_raster(footprint, land, index, detailed_coast=detailed_coast)
         if raster:
             entry["land"] = raster
         result[key] = entry

@@ -1118,6 +1118,7 @@ test("uses the detailed shoreline and territory boundary for the Hong Kong count
 	const site = { name: "hk2-hkg", latitude: 22.319, longitude: 114.17 };
 	const detail = metroBoundary("HK", "Hong Kong")!;
 	const land = detail.land!;
+	expect(land.width).toBe(1024);
 	const isLand = (longitude: number, latitude: number) => {
 		const [west, south, east, north] = land.bounds;
 		const x = Math.floor((land.width * (longitude - west)) / (east - west));
