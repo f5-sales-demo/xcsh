@@ -87,7 +87,7 @@ test("renders the parent sections in order and preserves their independent expan
 	expect(rows(4)).toEqual([expanded("Security"), collapsed("Network"), collapsed("System")]);
 });
 
-test("highlights keyboard focus without adding a glyph and shows remapped controls", async () => {
+test("honors remapped controls without decorating the focused row", async () => {
 	await initTheme(false, "ascii");
 	const original = getKeybindings();
 	setKeybindings(
@@ -103,15 +103,13 @@ test("highlights keyboard focus without adding a glyph and shows remapped contro
 		const frame = () => center.render(36, 20);
 		const selected = frame().find(line => Bun.stripANSI(line).trim() === "+ Statistics");
 		expect(selected).toBeDefined();
-		expect(selected).toStartWith(theme.getBgAnsi("selectedBg") + theme.getFgAnsi("selectedText"));
-		expect(selected).toContain(theme.underline("Statistics"));
+		expect(frame().join("\n")).not.toContain(theme.getBgAnsi("selectedBg"));
+		expect(selected).not.toContain("\x1b[4m");
 		expect(Bun.stripANSI(frame().join("\n"))).toContain("Alt+X Close");
 		expect(Bun.stripANSI(frame().join("\n"))).toContain("Ctrl+Y Toggle");
 		center.handleInput("\x0e");
 		center.handleInput("\x19");
-		expect(
-			frame().some(line => Bun.stripANSI(line).trim() === "- DNS" && line.startsWith(theme.getBgAnsi("selectedBg"))),
-		).toBeTrue();
+		expect(frame().some(line => Bun.stripANSI(line).trim() === "- DNS")).toBeTrue();
 		expect(center.dividerGlyph).toBe("|");
 	} finally {
 		setKeybindings(original);
@@ -137,10 +135,6 @@ test("discloses System entries, keeps their labels readable, and returns focus t
 		"Service Credentials",
 	];
 	const frame = (width = 36, height = 20) => center.render(width, height).map(line => Bun.stripANSI(line).trimEnd());
-	const focused = (label: string, width = 36, height = 20) =>
-		center
-			.render(width, height)
-			.some(line => line.startsWith(theme.getBgAnsi("selectedBg")) && Bun.stripANSI(line).trimEnd().endsWith(label));
 	center.open();
 	expect(frame().some(line => items.some(item => line.includes(item)))).toBeFalse();
 	for (let i = 0; i < 7; i++) center.handleInput("\x1b[B");
@@ -154,7 +148,7 @@ test("discloses System entries, keeps their labels readable, and returns focus t
 
 	center.handleInput("\x1b[B");
 	center.handleInput("\r");
-	expect(focused("File Management")).toBeTrue();
+	expect(frame(36, 3).some(line => line.trim() === "File Management")).toBeTrue();
 
 	center.width(24);
 	const continuation = frame(24).findIndex(line => line.trim() === "Management");
@@ -164,10 +158,10 @@ test("discloses System entries, keeps their labels readable, and returns focus t
 	center.routeMouse({ ...press, release: true, leftClick: false }, continuation, 9);
 
 	const narrow = frame(24, 6);
-	expect(focused("Certificate", 24, 6)).toBeTrue();
+	expect(narrow.some(line => line.trim() === "Certificate")).toBeTrue();
 	expect(narrow.some(line => line.trim() === "Management")).toBeTrue();
 	center.handleInput("\x1b[D");
-	expect(focused("System")).toBeTrue();
+	expect(frame(36, 3).some(line => line.endsWith("System"))).toBeTrue();
 	center.handleInput(" ");
 	expect(frame().some(line => items.some(item => line.includes(item)))).toBeFalse();
 });

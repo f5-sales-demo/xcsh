@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "bf0c9f5af982c671116da867f3d569ba721e8556",
-  "fingerprint": "f6971e9ae35ce97ed32410146ac7d29d7eb1ceb72c24fe81d4d5faa144928926",
+  "revision": "34ea09db937f543b0b75529fc98c40b04c1fa986",
+  "fingerprint": "779898604d5169988b9a7c140fea4218e2f7166123b8785dbea98b7f02adc15b",
   "counts": {
     "total": 287,
     "components": 134,
@@ -4493,7 +4493,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "469d14a9ea125ad9a6792d3af2c6f6521bc2b73b9fb5d4cfbc596cd96d179d0d",
+      "sha256": "e0f60e03c94bd3dbc4c19dac6d103b662478017b0456350e1eeb16c1037d8fea",
       "exports": [
         "CommandCenter"
       ],
@@ -10550,7 +10550,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "b5f8589bc9ba90aef8c33b0104f20cdcd469bc28c7c5de2f5b39f47894151958",
+      "sha256": "20bb785a16d91d45cbd5693e4f70c7dedc18341157a54b748869088fc90a7573",
       "exports": [
         "SpinnerType",
         "SymbolKey",
@@ -19496,7 +19496,6 @@
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
-        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/commands/office.test.ts",
         "packages/coding-agent/test/commit-agentic-attribution.test.ts",
         "packages/coding-agent/test/compaction-hooks.test.ts",
