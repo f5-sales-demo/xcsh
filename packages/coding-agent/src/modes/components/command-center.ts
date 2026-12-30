@@ -140,14 +140,13 @@ export class CommandCenter {
 
 	#renderRow({ item, parent }: MenuRow, width: number): string[] {
 		const focused = this.focused && item === this.#selected;
-		const focusMarker = theme.getSymbolPreset() === "ascii" ? "*" : "●";
-		const cursor = focused ? focusMarker : padding(visibleWidth(focusMarker));
 		const arrow = this.#expanded.has(item) ? theme.nav.collapse : theme.nav.expand;
-		const prefix = parent ? ` ${cursor}     ` : ` ${cursor} ${arrow} `;
+		const prefix = parent ? "     " : ` ${arrow} `;
 		const indentation = visibleWidth(prefix);
 		const labels = width >= MIN_WIDTH ? wrapTextWithAnsi(item.label, Math.max(1, width - indentation)) : [item.label];
 		return labels.map((label, index) => {
-			const line = truncateToWidth((index === 0 ? prefix : padding(indentation)) + label, width);
+			const text = focused ? theme.underline(label) : label;
+			const line = truncateToWidth((index === 0 ? prefix : padding(indentation)) + text, width);
 			if (!focused) return theme.fg("text", line);
 			return theme.bg("selectedBg", theme.fg("selectedText", line + padding(width - visibleWidth(line))));
 		});

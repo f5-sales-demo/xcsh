@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f3e83749f5c38091c436ac076c447561d5a57226",
-  "fingerprint": "4e55534a876c0ccfb31d27720b7e0c178da56b9137a675ea42b9f24d91a938c1",
+  "revision": "bf0c9f5af982c671116da867f3d569ba721e8556",
+  "fingerprint": "f6971e9ae35ce97ed32410146ac7d29d7eb1ceb72c24fe81d4d5faa144928926",
   "counts": {
     "total": 287,
     "components": 134,
@@ -4493,7 +4493,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "7d3c6a0847705b5c760acd0bec41545ef8a2b5c154fed919efde4c59293e1016",
+      "sha256": "469d14a9ea125ad9a6792d3af2c6f6521bc2b73b9fb5d4cfbc596cd96d179d0d",
       "exports": [
         "CommandCenter"
       ],
@@ -5573,7 +5573,6 @@
       "testCandidates": [
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/browser/ax.test.ts",
-        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/hashline.test.ts",
