@@ -379,6 +379,129 @@ test("the fullscreen map receives mouse input and returns to the conversation on
 	}
 });
 
+test("keeps a Kitty map placed through mouse selection and the final zoom frame", async () => {
+	await initTheme(false, "unicode");
+	const protocol = TERMINAL.imageProtocol;
+	const cells = getCellDimensions();
+	const writes: string[] = [];
+	const terminal = new (class extends VirtualTerminal {
+		override write(data: string): void {
+			writes.push(data);
+			super.write(data);
+		}
+	})(100, 32);
+	const ui = new TUI(terminal);
+	const data = selectRegionalEdges(groups, matches, { query: "Canada" });
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "auto",
+		maxRows: () => 27,
+		reducedMotion: () => false,
+		showImages: () => true,
+		requestRender: () => ui.requestRender(),
+	});
+	const panel = new RegionalEdgePanel(
+		explorer,
+		() => terminal.rows,
+		() => overlay.hide(),
+	);
+	const marker = /\x1b\]777;xcsh-image-frame;(\d+);\d+;(\d+);(\d+);(\d+)\x07/u;
+	const graphic = () => writes.findLast(write => marker.test(write))?.match(marker) ?? undefined;
+	const waitFor = async <T>(read: () => T | undefined | false): Promise<T> => {
+		const deadline = Date.now() + 2500;
+		do {
+			const found = read();
+			if (found) return found;
+			await Bun.sleep(5);
+		} while (Date.now() < deadline);
+		throw new Error("Timed out waiting for a fullscreen map frame");
+	};
+	const click = (row: number) => {
+		expect(row).toBeGreaterThanOrEqual(0);
+		terminal.sendInput(`\x1b[<0;6;${row + 1}M`);
+		terminal.sendInput(`\x1b[<0;6;${row + 1}m`);
+	};
+	const pause = () => ({ entered: false, release: Promise.withResolvers<void>() });
+	let pending: ReturnType<typeof pause> | undefined;
+	const pauses = [pause(), pause(), pause()];
+	const encode = RegionalEdgeMapRaster.prototype.png;
+	const encoder = spyOn(RegionalEdgeMapRaster.prototype, "png").mockImplementation(async function (
+		this: RegionalEdgeMapRaster,
+		cutout,
+	) {
+		const holding = pending;
+		pending = undefined;
+		if (holding) {
+			holding.entered = true;
+			await holding.release.promise;
+		}
+		return encode.call(this, cutout);
+	});
+	setCellDimensions({ widthPx: 16, heightPx: 33 });
+	setTerminalImageProtocol(ImageProtocol.Kitty);
+	ui.start();
+	const overlay = ui.showOverlay(panel, { fullscreen: true });
+	let now = performance.now();
+	const clock = spyOn(performance, "now").mockImplementation(() => now);
+	try {
+		const initial = await waitFor(graphic);
+		const opening = writes.length;
+		pending = pauses[0]!;
+		click(0);
+		await waitFor(() => pauses[0]!.entered);
+		const whileOpening = writes.slice(opening).join("");
+		pauses[0]!.release.resolve();
+		await waitFor(() => graphic()?.[1] !== initial[1] && graphic());
+		const viewport = await terminal.flushAndGetViewport();
+		const montreal = viewport.findIndex(line => line.includes("Montreal"));
+		pending = pauses[1]!;
+		click(montreal);
+		await waitFor(() => pauses[1]!.entered);
+		const whileStarting = await waitFor(graphic);
+		now += 200;
+		pauses[1]!.release.resolve();
+		const moving = await waitFor(() => graphic()?.[1] !== whileStarting[1] && graphic());
+
+		pending = pauses[2]!;
+		now += 250;
+		await waitFor(() => pauses[2]!.entered);
+		const settling = graphic()!;
+		pauses[2]!.release.resolve();
+		const final = await waitFor(() => graphic()?.[1] !== settling[1] && graphic());
+		expect(moving.slice(2)).toEqual(["27", "1600", "891"]);
+		expect(final.slice(2)).toEqual(["27", "1600", "891"]);
+
+		const placed = new Set<string>();
+		for (const write of writes) {
+			const replacement = write.match(marker);
+			if (replacement) placed.add(replacement[1]!);
+			for (const retirement of write.matchAll(/\x1b_Ga=d,d=I,i=(\d+),q=2;/gu)) {
+				if (!placed.has(retirement[1]!)) continue;
+				expect(replacement).toBeDefined();
+				expect(retirement.index!).toBeGreaterThan(replacement!.index!);
+				expect(retirement.index!).toBeLessThan(write.indexOf("\x1b[?2026l"));
+				placed.delete(retirement[1]!);
+			}
+		}
+		expect([...placed]).toEqual([final[1]!]);
+		expect(whileOpening).toContain("Regional Edges ▴");
+		expect(whileOpening).not.toContain("\x1b_Ga=T");
+
+		const closing = writes.length;
+		overlay.hide();
+		const restored = await waitFor(() => writes.slice(closing).find(write => write.includes("\x1b[?1049l")));
+		expect(restored).toContain(`\x1b[?1049l\x1b_Ga=d,d=I,i=${final[1]},q=2;`);
+	} finally {
+		clock.mockRestore();
+		for (const paused of pauses) paused.release.resolve();
+		encoder.mockRestore();
+		overlay.hide();
+		ui.stop();
+		setTerminalImageProtocol(protocol);
+		setCellDimensions(cells);
+	}
+});
+
 test("keeps controls responsive and renders only the latest native canvas behind a slow encoder", async () => {
 	await initTheme(false, "unicode");
 	const protocol = TERMINAL.imageProtocol;
