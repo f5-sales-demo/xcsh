@@ -182,7 +182,6 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		let rows = view();
 		expect(rows.find(line => line.includes("Regional Edges"))).toContain("Canada");
 		expect(rows.join("\n")).not.toContain("Dallas");
-		expect(viewport.focusLink()).toBe(true);
 		expect(key("\r")).toBe(true);
 		rows = view();
 		expect(rows.some(line => line.includes("Montreal"))).toBe(true);
@@ -215,6 +214,7 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 			throw new Error("The map did not produce a Kitty image at the measured cell resolution.");
 		};
 		const firstImage = await graphics();
+		expect(key("\x1b[<35;1;1M")).toBe(false);
 		expect(key("\r")).toBe(true);
 		const open = paint().join("\n");
 		expect(open).not.toContain("xcsh-image-frame");
@@ -230,6 +230,7 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		);
 		expect(key("\x1b")).toBe(true);
 		expect(view().find(line => line.includes("Regional Edges"))).toContain("Dallas");
+		expect(paint().some(line => line.includes("xcsh-image-frame"))).toBe(true);
 		expect(await graphics()).toBe(firstImage);
 
 		expect(key("\r")).toBe(true);

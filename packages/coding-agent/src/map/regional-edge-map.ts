@@ -222,6 +222,13 @@ function buildCoastline(columns: number, rows: number, bounds: MapBounds, land: 
 	const [west, bottom, east, top] = land.bounds;
 	const longitudePerPixel = (east - west) / sums.width;
 	const latitudePerPixel = (top - bottom) / sums.height;
+	const extendsPastLand = bounds[0] < west || bounds[1] < bottom || bounds[2] > east || bounds[3] > top;
+	const atlas = land !== worldLand && extendsPastLand ? landIntegral(worldLand) : undefined;
+	const [atlasWest, atlasSouth, atlasEast, atlasNorth] = worldLand.bounds;
+	const scaleX = atlas ? (longitudePerPixel * atlas.width) / (atlasEast - atlasWest) : 0;
+	const scaleY = atlas ? (latitudePerPixel * atlas.height) / (atlasNorth - atlasSouth) : 0;
+	const offsetX = ((west - atlasWest) / longitudePerPixel) * scaleX;
+	const offsetY = ((atlasNorth - top) / latitudePerPixel) * scaleY;
 	const originX = (bounds[0] - west) / longitudePerPixel;
 	const endX = (bounds[2] - west) / longitudePerPixel;
 	const dx = (endX - originX) / (columns * 2);
@@ -255,7 +262,23 @@ function buildCoastline(columns: number, rows: number, bounds: MapBounds, land: 
 			const samples = brailleDots.map((_, index) => {
 				const x = originX + (col * 2 + (index % 2)) * dx;
 				const { y, dy, scale, radiusY } = rowSamples[row * 4 + Math.floor(index / 2)]!;
-				const area = rasterArea(sums, x, y, dx, dy);
+				let area = rasterArea(sums, x, y, dx, dy);
+				if (atlas && (x < 0 || y < 0 || x + dx > sums.width || y + dy > sums.height)) {
+					// Subtract the atlas coverage inside the detailed footprint before adding its surroundings.
+					const left = Math.max(0, x);
+					const upper = Math.max(0, y);
+					const insideWidth = Math.min(sums.width, x + dx) - left;
+					const insideHeight = Math.min(sums.height, y + dy) - upper;
+					const all = rasterArea(atlas, offsetX + x * scaleX, offsetY + y * scaleY, dx * scaleX, dy * scaleY);
+					const overlap = rasterArea(
+						atlas,
+						offsetX + left * scaleX,
+						offsetY + upper * scaleY,
+						insideWidth * scaleX,
+						insideHeight * scaleY,
+					);
+					area += (all - overlap) / (scaleX * scaleY);
+				}
 				const lake = lakeDots[(row * columns + col) * brailleDots.length + index]!;
 				// Cap land by the lake mask. The original atlas may already contain some of this water.
 				const coverage = Math.min(shadeSteps - lake, Math.max(0, Math.round(area * scale)));
@@ -655,8 +678,8 @@ export class RegionalEdgeMapImage {
 export function regionalEdgeMapSize(width: number, maxRows = Infinity) {
 	const cells = getCellDimensions();
 	const rowsPerColumn = cells.widthPx / (mapAspect * cells.heightPx);
-	const columns = Math.min(width, 108, Math.floor(maxRows / rowsPerColumn));
-	const rows = Math.max(1, Math.round(columns * rowsPerColumn));
+	const columns = width;
+	const rows = Math.max(1, Math.min(maxRows, Math.round(columns * rowsPerColumn)));
 	return { columns, rows, aspect: (columns * cells.widthPx) / (rows * cells.heightPx) };
 }
 
@@ -691,10 +714,9 @@ export function renderRegionalEdgeMap(
 	}
 
 	const ascii = theme.getSymbolPreset() === "ascii";
-	const textStyle = ascii ? "ascii" : preference === "braille" ? "braille" : "quadrants";
 	const local = viewport.land;
 	const land =
-		local && west >= local.bounds[0] && bottom >= local.bounds[1] && east <= local.bounds[2] && top <= local.bounds[3]
+		local && west < local.bounds[2] && bottom < local.bounds[3] && east > local.bounds[0] && top > local.bounds[1]
 			? local
 			: worldLand;
 	const coastline = buildCoastline(columns, rows, frame, land);
@@ -727,6 +749,7 @@ export function renderRegionalEdgeMap(
 	const canRenderGraphics = !ascii && preference !== "quadrants" && TERMINAL.imageProtocol;
 	const graphics = canRenderGraphics ? image?.render(coastline, rows, markers, borders, wet) : undefined;
 	if (!canRenderGraphics) image?.dispose();
+	const textStyle = ascii ? "ascii" : preference === "braille" || image?.pending ? "braille" : "quadrants";
 	const bordersByCell = graphics ? undefined : boundaryCells(borders, columns, rows);
 	const map =
 		graphics ??

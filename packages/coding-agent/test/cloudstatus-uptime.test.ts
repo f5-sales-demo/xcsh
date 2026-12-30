@@ -694,7 +694,7 @@ test("projects boundary paths at their Mercator row and interpolates zoom in pro
 	);
 });
 
-test("fits the 16:9 Mercator map in measured terminal cells and when height is limited", async () => {
+test("fills the transcript width and uses the available height in measured terminal cells", async () => {
 	await initTheme(false, "unicode");
 	const previous = getCellDimensions();
 	const sites = [{ name: "inland", longitude: -100, latitude: 43 }];
@@ -705,11 +705,12 @@ test("fits the 16:9 Mercator map in measured terminal cells and when height is l
 		] as const) {
 			setCellDimensions({ widthPx, heightPx });
 			for (const maxRows of [undefined, 12]) {
-				const [, ...map] = renderRegionalEdgeMap(sites, 76, "braille", undefined, { maxRows });
+				const [, ...map] = renderRegionalEdgeMap(sites, 164, "braille", undefined, { maxRows });
 				const columns = visibleWidth(map[0]!);
-				expect(columns).toBeLessThanOrEqual(76);
-				expect(map.length).toBeLessThanOrEqual(maxRows ?? Infinity);
-				expect(Math.abs(map.length * heightPx - (columns * widthPx * 9) / 16)).toBeLessThanOrEqual(heightPx / 2);
+				expect(columns).toBe(164);
+				expect(map.length).toBe(
+					Math.min(maxRows ?? Infinity, Math.round((columns * widthPx * 9) / (16 * heightPx))),
+				);
 			}
 		}
 	} finally {
@@ -1095,6 +1096,64 @@ test("shows Lake Simcoe and distinguishes national and provincial borders in Can
 		explorer.unmount();
 		if (previous === undefined) delete Bun.env.COLORTERM;
 		else Bun.env.COLORTERM = previous;
+	}
+});
+
+test("keeps a detailed shoreline when a wider map extends beyond its raster", async () => {
+	await initTheme(false, "unicode");
+	const site = { name: "fixture", latitude: 0, longitude: 0 };
+	const [label, ...map] = renderRegionalEdgeMap([site], 120, "braille", undefined, {
+		bounds: [-1, -0.5, 1, 0.5],
+		maxRows: 12,
+		land: { bounds: [-0.2, -0.2, 0.2, 0.2], width: 64, spans: Array.from({ length: 32 }, () => [0, 64]) },
+	});
+	expect(Bun.stripANSI(label!)).toContain("● 1 API site");
+	const middle = Bun.stripANSI(map[Math.floor(map.length / 2)]!);
+	expect(middle.slice(0, 12)).toBe(" ".repeat(12));
+	expect(middle.slice(52, 66)).toMatch(/[\u2801-\u28ff]/u);
+});
+
+test("uses the detailed shoreline and territory boundary for the Hong Kong country view", async () => {
+	await initTheme(false, "unicode");
+	const site = { name: "hk2-hkg", latitude: 22.319, longitude: 114.17 };
+	const detail = metroBoundary("HK", "Hong Kong")!;
+	const land = detail.land!;
+	const isLand = (longitude: number, latitude: number) => {
+		const [west, south, east, north] = land.bounds;
+		const x = Math.floor((land.width * (longitude - west)) / (east - west));
+		const y = Math.floor((land.spans.length * (north - latitude)) / (north - south));
+		return land.spans[y]!.filter(edge => edge <= x).length % 2 === 1;
+	};
+	expect(isLand(114.18, 22.26)).toBe(true);
+	expect(isLand(114.16, 22.295)).toBe(false);
+	expect(isLand(114.235, 22.17)).toBe(false);
+
+	const region: StatusGroup = {
+		...groups[2]!,
+		members: [{ id: "hk", name: "Hong Kong, Asia", status: "operational", description: "" }],
+	};
+	const data = selectRegionalEdges([region], { hk: site }, { query: "Hong Kong" });
+	expect(data.focus).toContain(":Hong Kong");
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "braille",
+		reducedMotion: () => true,
+		requestRender() {},
+	});
+	try {
+		const width = 72;
+		const water = metroWater("HK", "Hong Kong")!;
+		const expected = renderRegionalEdgeMap([site], width, "braille", undefined, {
+			bounds: metroCamera(detail.bounds, [site]),
+			land,
+			boundaries: [{ layer: detail.layer!, opacity: 1 }],
+			water: { data: water, opacity: 1 },
+		}).slice(1);
+		const actual = explorer.render(width).slice(2);
+		expect(actual).toHaveLength(expected.length);
+		expect(actual.every((row, i) => row === expected[i])).toBe(true);
+	} finally {
+		explorer.unmount();
 	}
 });
 

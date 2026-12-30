@@ -188,6 +188,7 @@ export class TranscriptViewport extends DisposableContainer {
 		this.#regionalEdges = explorer;
 		this.addChild(explorer);
 		this.follow();
+		this.#keyboardLink = MAP_DROPDOWN;
 		this.options.requestRender();
 	}
 
@@ -846,7 +847,7 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	handleLinkKey(data: string): boolean {
-		if (!this.#keyboardLink || this.#regionalEdges?.dropdownOpen) return false;
+		if (!this.#keyboardLink || this.#regionalEdges?.dropdownOpen || parseSgrMouse(data)) return false;
 		if (matchesKey(data, "tab") || matchesKey(data, "shift+tab"))
 			return this.focusLink(matchesKey(data, "shift+tab"));
 		const link = [...this.#painted.values()].flat().find(control => control.id === this.#keyboardLink);

@@ -110,20 +110,25 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 			const boundaries = subdivisions ? [subdivisions, ...countryBorders] : countryBorders;
 			const detail = matched && code === "CA" ? canadaWater() : undefined;
 			const cities = Map.groupBy(locations, location => location.metro);
+			// City-territories share the detailed shoreline and outline with their metro view.
+			const territory = matched && code && cities.has(country) ? metroBoundary(code, country) : undefined;
 			entries.push({
 				id: `country:${region.id}:${country}`,
 				title: country,
 				depth: 1,
-				bounds: countryCamera(country, countrySites),
-				boundaries:
-					code === "CA"
+				bounds: territory?.bounds
+					? metroCamera(territory.bounds, countrySites)
+					: countryCamera(country, countrySites),
+				boundaries: territory?.layer
+					? [territory.layer]
+					: code === "CA"
 						? boundaries.map(layer => ({
 								...layer,
 								color: layer.kind === "countries" ? canadaInternationalBorder : canadaProvincialBorder,
 							}))
 						: boundaries,
-				land: detail?.land,
-				water: detail && (() => detail.water),
+				land: territory?.land ?? detail?.land,
+				water: territory && code ? () => metroWater(code, country) : detail && (() => detail.water),
 				sites: countrySites,
 				mapLabel: country,
 			});
@@ -192,10 +197,7 @@ export class RegionalEdgeExplorer implements Component {
 	readonly #image: RegionalEdgeMapImage;
 
 	constructor(private readonly options: ExplorerOptions) {
-		this.#image = new RegionalEdgeMapImage(
-			options.requestRender,
-			() => !this.#open && options.showImages?.() === true,
-		);
+		this.#image = new RegionalEdgeMapImage(options.requestRender, () => options.showImages?.() === true);
 	}
 
 	get bar() {
@@ -211,7 +213,6 @@ export class RegionalEdgeExplorer implements Component {
 		this.#alignFocus = true;
 		this.#listHeight = Math.min(this.#entries.length, height > 1 ? height - 1 : height);
 		this.#focus = this.#selected.id === "matches" ? this.#world.id : this.#selected.id;
-		this.#image.dispose();
 	}
 
 	dismissDropdown(): boolean {

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "e22d02fdb9b4daf2bbdeed39e65203b98843da72",
-  "fingerprint": "3047fe46016e0a21d7a4cf6b18e3583996d951e823b80e2311db128d1149ff31",
+  "revision": "42d4ac6c7f28e19a047cbfda06b4a9021a6f3ae2",
+  "fingerprint": "2bcc2289f80a5f72b76fa57e05175a1d5bfbe13c8f55db45f49fc594d296305e",
   "counts": {
     "total": 287,
     "components": 134,
@@ -3726,7 +3726,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "b8b0131f8b19141caed1a344cbd24a6ecd06ac238714efe66a1f517b4c7766e5",
+      "sha256": "3e232ffe90488a4a381af5247112e8dddecbd765e4c844da9e5d631bf7092726",
       "exports": [
         "RegionalEdgeExplorer"
       ],
@@ -3747,7 +3747,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c6bb4cf41a8f38ea0b1244f62d3654dfc4a304a63c18209c9625c2bab2c0dac9",
+      "sha256": "ae9476565bae6b610878b4fdbbe5b42468f5c33454f14d6654db03323979dd08",
       "exports": [
         "RegionalEdgeMapImage",
         "RegionalEdgeMapStyle",
@@ -8852,7 +8852,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "dbe8f4ac8634d499e6da6e06dea58f27325c4f8c9bacc8811162408b7d9c03d0",
+      "sha256": "faeebae78e82dcf8a7523666406186df6d5d04addc1492ca110414677b982e7b",
       "exports": [
         "TranscriptViewport"
       ],
