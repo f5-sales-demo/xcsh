@@ -20,13 +20,13 @@ import { projectConsoleInventory } from "./project-console-inventory";
 import { projectConsoleInventoryNavigation } from "./project-console-inventory-navigation";
 import { sanitizePublicIpv4Examples, sanitizeTenantHosts } from "./sanitize-generated-content";
 
-const revision = "a6a2f832ee1a4ad5b0b6b7b6c75aa6df333a0b87";
-const release = "catalog-v1.2.0";
+const revision = "f345e3522b724d6ffca6bec526a4ff7869237e11";
+const release = "catalog-v1.3.0";
 const digests = {
-	"manifest.json": "cc609243bf6b2b6e9505ddd106349997e6c91811dc9ae4f58aa2fe283a0fbd4a",
-	"catalog.json": "ea1744d741510ec6588867439735b09d8da1cca116d21c02c3a1b17e48daa8e1",
-	"catalog.schema.json": "4ee6bdc784c5da7faac204805fbfda62a05c35ed63e1b9d37542cda1aeb49845",
-	"workspaces.md": "ee8913176f326624cdefffff66416433a8904bdcccefb2c222c225a2e2db714d",
+	"manifest.json": "f5b0474d0349851d1d488304ecbf1e94b55b9d3f18bada102021c6e13b0d13f7",
+	"catalog.json": "1212eed0b9d56bccbc48696337f08deab22f881c90d92db2616a509382cebc3e",
+	"catalog.schema.json": "9912e1c78253525d72d4d096cffa153aa8203ae671826eca13822a83c1188bd7",
+	"workspaces.md": "8a1eeaebe652ecfa2462cc615e4c5c2b3e2b7a8ef237006694ef52f5c346be9a",
 };
 const modes = ["direct", "managed_support"] as const;
 const directory = process.env.XCSH_CONSOLE_RELEASE_DIR;
