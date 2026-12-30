@@ -101,11 +101,10 @@ test.skipIf(process.platform === "win32")(
 				await waitFor(() => divider() === 36);
 				await Bun.sleep(180);
 				expect(terminal.buffer.active.type as string).toBe("alternate");
-				const marker = (section: string) =>
-					lines()
-						.find(line => line.includes(section))
-						?.trimStart()
-						.split(" ")[0];
+				const marker = (section: string) => {
+					const line = lines().find(value => value.includes(section));
+					return line?.slice(0, line.indexOf(section)).trim().split(/\s+/u).at(-1);
+				};
 				const collapsed = marker("Statistics");
 				expect(collapsed).toBeDefined();
 				send("\r");

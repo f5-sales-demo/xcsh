@@ -83,6 +83,7 @@ import {
 import { InventoryCardComponent } from "./components/inventory-card";
 import { PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
+import { matchesSelectorKey } from "./components/selector-frame";
 
 import {
 	modelPromptBlock,
@@ -588,8 +589,9 @@ export class InteractiveMode implements InteractiveModeContext {
 				return { consume: true };
 			}
 			if (fromCenter) {
-				if (!repeat && (key === "right" || key === "escape")) {
-					changeFocus(() => (key === "escape" ? center.close() : this.ui.focusOverlayOr(this.editor)));
+				const close = matchesSelectorKey(data, "cancel");
+				if (!repeat && (key === "right" || close)) {
+					changeFocus(() => (close ? center.close() : this.ui.focusOverlayOr(this.editor)));
 					this.ui.requestRender();
 					return { consume: true };
 				}

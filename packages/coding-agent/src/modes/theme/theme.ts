@@ -850,6 +850,7 @@ const ThemeJsonSchema = Type.Object({
 			thinkingText: ColorValueSchema,
 			// Backgrounds & Content Text (11 colors)
 			selectedBg: ColorValueSchema,
+			selectedText: Type.Optional(ColorValueSchema),
 			userMessageBg: ColorValueSchema,
 			userMessageText: ColorValueSchema,
 			customMessageBg: ColorValueSchema,
@@ -967,6 +968,7 @@ export type ThemeColor =
 	| "gutterError"
 	| "gutterWarning"
 	| "text"
+	| "selectedText"
 	| "thinkingText"
 	| "userMessageText"
 	| "customMessageText"
@@ -1055,6 +1057,7 @@ const THEME_COLOR_RECORD = {
 	gutterError: true,
 	gutterWarning: true,
 	text: true,
+	selectedText: true,
 	thinkingText: true,
 	userMessageText: true,
 	customMessageText: true,
@@ -1344,6 +1347,8 @@ export class Theme {
 		// gutterError remains optional — neither shipped theme carries it
 		this.#fgColors.gutterError ??= this.#fgColors.error;
 		this.#fgColors.mdLinkHover ??= this.#fgColors.mdLink;
+		this.#fgColors.selectedText ??= this.#fgColors.text;
+		this.#fgHex.selectedText ??= this.#fgHex.text;
 		this.#bgColors = {} as Record<ThemeBg, string>;
 		this.#bgHex = {};
 		for (const [key, value] of Object.entries(bgColors) as [ThemeBg, string | number][]) {

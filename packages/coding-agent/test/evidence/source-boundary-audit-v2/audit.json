@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "2ff04f3ffb7544340fd366c8aa6f7a56732c3ae6",
-  "fingerprint": "c9ecaa602c09ce2491707bd32b7904547546fb1cea8363d31db309a33be647d0",
+  "revision": "f8f0ddc38976d81ce2238579435bf0caf26bc44c",
+  "fingerprint": "3cef2e27fb7c176a7f21a6803dddbed2d1cb025f09b3954bb6082b1ca78989ea",
   "counts": {
     "total": 287,
     "components": 134,
@@ -864,6 +864,7 @@
         "settings-mutation"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
@@ -2726,6 +2727,7 @@
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-source.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/commit-agentic-attribution.test.ts",
         "packages/coding-agent/test/commit-model-selection-role-thinking.test.ts",
         "packages/coding-agent/test/compaction-boundary.test.ts",
@@ -4489,7 +4491,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "b1ee60bcf90c40b179b154fdaf19869627a96e9beea42e64fbdacba0902539c9",
+      "sha256": "6f6181be547e09121e7822894feb88199b335f718db6842420970b7abd75b5d1",
       "exports": [
         "CommandCenter"
       ],
@@ -5568,6 +5570,7 @@
       "testCandidates": [
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/browser/ax.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/hashline.test.ts",
@@ -9742,7 +9745,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c6701bba67bce36c693fd49dfdd23986566017ec218239981b201433d22f7079",
+      "sha256": "48505df6f091c7963f80335ad99be28855123b6928cce8e6d7cedce21359f339",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10540,7 +10543,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "20bb785a16d91d45cbd5693e4f70c7dedc18341157a54b748869088fc90a7573",
+      "sha256": "b5f8589bc9ba90aef8c33b0104f20cdcd469bc28c7c5de2f5b39f47894151958",
       "exports": [
         "SpinnerType",
         "SymbolKey",
@@ -14083,6 +14086,7 @@
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-cli.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -19484,6 +19488,7 @@
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/commands/office.test.ts",
         "packages/coding-agent/test/commit-agentic-attribution.test.ts",
         "packages/coding-agent/test/compaction-hooks.test.ts",
@@ -20791,6 +20796,7 @@
         "settings-mutation"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
@@ -21499,7 +21505,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "4748eca20b0f98f74c12f3aba75087f3cbdf82f0d60276f42ffa83cab0157b02",
+      "sha256": "09f9538fdf1fc744b193279c152795b716dc59c1e78829a017b24db435e27517",
       "exports": [
         "CURSOR_MARKER",
         "Component",
@@ -21542,6 +21548,7 @@
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",

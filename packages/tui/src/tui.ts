@@ -339,6 +339,8 @@ export interface InlineSidePane extends MouseRoutable {
 }
 
 export interface InlineLeftSidePane extends InlineSidePane {
+	/** One terminal cell for the dock divider. */
+	readonly dividerGlyph?: string;
 	readonly gutterWidth: number;
 	readonly minPrimaryWidth: number;
 }
@@ -1893,6 +1895,8 @@ export class TUI extends Container {
 			}
 		}
 		const cursor = this.#extractCursorPosition(lines, height);
+		const divider = this.#leftSidePane?.pane.dividerGlyph ?? "│";
+		const leftDivider = visibleWidth(divider) === 1 ? divider : "│";
 		const frame = Array.from({ length: height }, (_, row) => {
 			const line = lines[row + dropped] ?? "";
 			let painted = "";
@@ -1902,7 +1906,7 @@ export class TUI extends Container {
 					text +
 					SEGMENT_RESET +
 					padding(left.width - visibleWidth(text)) +
-					"│" +
+					leftDivider +
 					padding(primary.col - left.width - 1);
 			}
 			painted += line;

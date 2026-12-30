@@ -1,4 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
+import { getKeybindings, setKeybindings } from "@f5-sales-demo/pi-tui";
+import { KeybindingsManager } from "../src/config/keybindings";
 import { CommandCenter } from "../src/modes/components/command-center";
 import { initTheme, theme } from "../src/modes/theme/theme";
 
@@ -56,8 +58,8 @@ test("renders the parent sections in order and preserves their independent expan
 	const rows = (height = 20) =>
 		center
 			.render(36, height)
-			.slice(2)
-			.map(line => Bun.stripANSI(line).trim());
+			.map(line => Bun.stripANSI(line).trim())
+			.filter(line => titles.some(title => line.endsWith(title)));
 	const collapsed = (title: string) => `${theme.nav.expand} ${title}`;
 	const expanded = (title: string) => `${theme.nav.collapse} ${title}`;
 
@@ -74,5 +76,34 @@ test("renders the parent sections in order and preserves their independent expan
 	expect(rows().slice(0, 2)).toEqual([collapsed("Statistics"), expanded("Sites")]);
 
 	for (let i = 0; i < 5; i++) center.handleInput("\x1b[B");
-	expect(rows(4)).toEqual([collapsed("Network"), collapsed("System")]);
+	expect(rows(4)).toEqual([collapsed("Shared"), collapsed("Network"), collapsed("System")]);
+});
+
+test("shows a separate focus marker and reflects remapped controls in the footer", async () => {
+	await initTheme(false, "ascii");
+	const original = getKeybindings();
+	setKeybindings(
+		KeybindingsManager.inMemory({
+			"tui.select.down": "ctrl+n",
+			"tui.select.confirm": "ctrl+y",
+			"tui.select.cancel": "alt+x",
+		}),
+	);
+	try {
+		const center = new CommandCenter({ focus() {}, requestRender() {} });
+		center.focused = true;
+		const frame = () => center.render(36, 20);
+		const selected = frame().find(line => Bun.stripANSI(line).includes("> + Statistics"));
+		expect(selected).toBeDefined();
+		expect(selected).toStartWith(theme.getBgAnsi("selectedBg") + theme.getFgAnsi("selectedText"));
+		expect(Bun.stripANSI(frame().join("\n"))).toContain("Alt+X Close");
+		expect(Bun.stripANSI(frame().join("\n"))).toContain("Ctrl+Y Toggle");
+		center.handleInput("\x0e");
+		center.handleInput("\x19");
+		expect(frame().some(line => Bun.stripANSI(line).includes("> - Sites"))).toBeTrue();
+		expect(center.dividerGlyph).toBe("|");
+	} finally {
+		setKeybindings(original);
+		await initTheme(false, "unicode");
+	}
 });

@@ -1,19 +1,21 @@
 import {
+	getKeybindings,
 	isKeyRepeat,
 	padding,
 	parseKey,
 	type SgrMouseEvent,
 	truncateToWidth,
 	visibleWidth,
+	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { theme } from "../theme/theme";
+import { matchesSelectorKey, selectorKeys } from "./selector-frame";
 
 const DEFAULT_WIDTH = 36;
 const MIN_WIDTH = 24;
 const MOTION_MS = 180;
 const TITLE = "Command Center";
 const SECTIONS = ["Statistics", "Sites", "Load Balancers", "Shared", "Network", "System"] as const;
-const FIRST_SECTION_ROW = 2;
 
 export class CommandCenter {
 	focused = false;
@@ -31,6 +33,7 @@ export class CommandCenter {
 	#expanded = new Set<number>();
 	#selected = 0;
 	#firstSection = 0;
+	#sectionStartRow = 2;
 	#visibleSections = 0;
 
 	constructor(private readonly options: { focus: (focused: boolean) => void; requestRender: () => void }) {}
@@ -89,13 +92,42 @@ export class CommandCenter {
 		);
 	}
 
+	/** The dock compositor draws the resizable edge of this panel. */
+	get dividerGlyph(): string {
+		return theme.boxRound.vertical;
+	}
+
+	#footer(width: number, height: number): string[] {
+		if (!this.focused || width < MIN_WIDTH || height < 3) return [];
+		const up = selectorKeys("up");
+		const down = selectorKeys("down");
+		const toggle = selectorKeys("confirm");
+		const cancel = selectorKeys("cancel");
+		const rightCloses = getKeybindings().getKeys("tui.select.cancel").includes("right");
+		const movement = [up, down].filter(Boolean).join("/");
+		const controls = [
+			movement && movement !== "Up/Down" && `${movement} Move`,
+			toggle && toggle !== "Enter" && `${toggle} Toggle`,
+			!rightCloses && "Right Chat",
+			cancel && `${cancel} Close`,
+		].filter(Boolean);
+		if (!controls.length) return [];
+		return wrapTextWithAnsi(controls.join("  "), width - 2)
+			.slice(0, height - 2)
+			.map(line => ` ${theme.fg("text", line)}`);
+	}
+
 	render(width: number, height = Infinity): string[] {
 		if (width < this.#columns) this.#paintedWidth = width;
 		this.#closeCol = width >= visibleWidth(TITLE) + 4 ? width - 2 : -1;
-		const title = theme.fg(this.focused ? "accent" : "text", truncateToWidth(` ${TITLE}`, width));
+		const title = theme.bold(theme.fg("text", truncateToWidth(` ${TITLE}`, width)));
+		const close = theme.getSymbolPreset() === "ascii" ? "x" : "×";
 		const header =
-			this.#closeCol < 0 ? title : title + padding(this.#closeCol - visibleWidth(title)) + theme.fg("muted", "×");
-		this.#visibleSections = Math.max(0, Math.min(SECTIONS.length, height - FIRST_SECTION_ROW));
+			this.#closeCol < 0 ? title : title + padding(this.#closeCol - visibleWidth(title)) + theme.fg("text", close);
+		const footer = this.#footer(width, height);
+		const bodyHeight = height - 1 - footer.length;
+		this.#sectionStartRow = bodyHeight > SECTIONS.length ? 2 : 1;
+		this.#visibleSections = Math.max(0, Math.min(SECTIONS.length, height - this.#sectionStartRow - footer.length));
 		if (this.#visibleSections > 0) {
 			this.#firstSection = Math.min(
 				this.#selected,
@@ -107,26 +139,25 @@ export class CommandCenter {
 			(label, row) => {
 				const index = row + this.#firstSection;
 				const arrow = this.#expanded.has(index) ? theme.nav.collapse : theme.nav.expand;
-				const line = truncateToWidth(` ${arrow} ${label}`, width);
-				if (!this.focused || index !== this.#selected) return theme.fg("text", line);
-				return theme.bg("selectedBg", theme.fg("accent", line + padding(width - visibleWidth(line))));
+				const focused = this.focused && index === this.#selected;
+				const cursor = focused ? theme.nav.cursor : padding(visibleWidth(theme.nav.cursor));
+				const line = truncateToWidth(` ${cursor} ${arrow} ${label}`, width);
+				if (!focused) return theme.fg("text", line);
+				return theme.bg("selectedBg", theme.fg("selectedText", line + padding(width - visibleWidth(line))));
 			},
 		);
-		return [header, "", ...sections].slice(0, height);
+		const body = [header, ...(this.#sectionStartRow === 2 ? [""] : []), ...sections];
+		if (footer.length && Number.isFinite(height)) {
+			body.push(...Array<string>(height - body.length - footer.length).fill(""));
+		}
+		return [...body, ...footer].slice(0, height);
 	}
 
 	handleInput(data: string): void {
-		switch (parseKey(data)) {
-			case "up":
-				this.#selected = Math.max(0, this.#selected - 1);
-				break;
-			case "down":
-				this.#selected = Math.min(SECTIONS.length - 1, this.#selected + 1);
-				break;
-			case "enter":
-			case "space":
-				if (!isKeyRepeat(data)) this.#toggleSection(this.#selected);
-				break;
+		if (matchesSelectorKey(data, "up")) this.#selected = Math.max(0, this.#selected - 1);
+		else if (matchesSelectorKey(data, "down")) this.#selected = Math.min(SECTIONS.length - 1, this.#selected + 1);
+		else if (!isKeyRepeat(data) && (matchesSelectorKey(data, "confirm") || parseKey(data) === "space")) {
+			this.#toggleSection(this.#selected);
 		}
 	}
 
@@ -156,7 +187,7 @@ export class CommandCenter {
 			return;
 		}
 		const close = this.#closeCol >= 0 && row === 0 && col === this.#closeCol;
-		const sectionRow = row - FIRST_SECTION_ROW;
+		const sectionRow = row - this.#sectionStartRow;
 		const section =
 			col >= 0 &&
 			col < (this.#paintedWidth || this.#columns) &&

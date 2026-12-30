@@ -183,6 +183,10 @@
 					"$ref": "#/$defs/colorValue",
 					"description": "Selected background (list highlight)"
 				},
+				"selectedText": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Text on the selected background (defaults to text)"
+				},
 				"userMessageBg": {
 					"$ref": "#/$defs/colorValue",
 					"description": "User message background"
