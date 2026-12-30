@@ -1104,6 +1104,45 @@ test("fits Canada around Toronto and Montréal when their coordinates are availa
 	expect(fullEast - fullWest).toBeGreaterThan(60);
 });
 
+test.each([
+	{
+		border: "California–Nevada",
+		points: [
+			[-120, 41.25],
+			[-120, 39.5],
+			[-117.76, 37.42],
+			[-116.18, 36.21],
+		] as const,
+	},
+	{
+		border: "Colorado–Kansas",
+		points: [
+			[-102.04, 37.56],
+			[-102.04, 38.12],
+			[-102.05, 38.69],
+			[-102.05, 39.81],
+		] as const,
+	},
+	{
+		border: "Iowa–Illinois",
+		points: [
+			[-91.41, 40.55],
+			[-90.95, 41.03],
+			[-90.34, 41.66],
+			[-90.17, 42.1],
+		] as const,
+	},
+])("projects the $border state border", ({ points }) => {
+	const layer = administrativeLayer("US")!;
+	// Sample Natural Earth v5.1.2 along each line, allowing for simplification and rounding.
+	const tolerance = 0.07;
+	for (const [lon, lat] of points) {
+		const bounds = [lon - tolerance, lat - tolerance, lon + tolerance, lat + tolerance] as const;
+		const [boundary] = projectBoundaries([{ layer, opacity: 1 }], bounds, 160, 90);
+		expect(boundary?.segments.length ?? 0).toBeGreaterThan(0);
+	}
+});
+
 test("uses continent, country, and metro zoom levels with the corresponding borders", async () => {
 	const previous = Bun.env.COLORTERM;
 	Bun.env.COLORTERM = "truecolor";
