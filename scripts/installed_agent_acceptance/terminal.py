@@ -337,38 +337,36 @@ class Terminal:
         self, predicate: Callable[[], bool], label: str
     ) -> tuple[int, int]:
         """Wait for readiness and the expected screen on one launch clock."""
-        ready_ms = self._wait(
-            lambda: INPUT_READY in self.raw,
-            "input-handler",
-            self.launched_at,
-            self.startup_deadline,
-        )
-        screen_ms = self._wait(
-            predicate, label, self.launched_at, self.startup_deadline
-        )
+        ready_ms = self._wait(lambda: INPUT_READY in self.raw, "input-handler")
+        screen_ms = self._wait(predicate, label)
         return ready_ms, screen_ms
 
     def wait(
         self, predicate: Callable[[], bool], label: str, seconds: float = 25
     ) -> int:
         """Read until the checkpoint is observed and return its elapsed milliseconds."""
-        start = time.monotonic()
-        return self._wait(predicate, label, start, start + seconds)
+        return self._wait(predicate, label, seconds=seconds)
 
     def _wait(
-        self, predicate: Callable[[], bool], label: str, start: float, deadline: float
+        self, predicate: Callable[[], bool], label: str, *, seconds: float | None = None
     ) -> int:
+        start = self.launched_at if seconds is None else time.monotonic()
+        deadline = self.startup_deadline if seconds is None else start + seconds
         while True:
             exit_code = self.process.poll()
             now = time.monotonic()
-            if exit_code is None and predicate():
+            if (
+                exit_code is None
+                and (seconds is not None or now <= deadline)
+                and predicate()
+            ):
                 self.last_checkpoint = label
                 return round((now - start) * 1000)
             if exit_code is not None or now >= deadline:
                 self.capture("failed-" + label)
                 raise TerminalWaitError(
                     label,
-                    round(deadline - start, 6),
+                    STARTUP_TIMEOUT_SECONDS if seconds is None else seconds,
                     round((now - start) * 1000),
                     exit_code,
                     self.launch_phase,

@@ -30,8 +30,7 @@ if TYPE_CHECKING:
 
     from .scenarios import RunOptions
 
-MODEL_ID = "Anthropic · LiteLLM"
-MODEL_LABEL = MODEL_ID
+MODEL_LABEL = "Anthropic · LiteLLM"
 PROFILE = "Optional F5 XC setup · /context"
 DOWN = "\x1b[B"
 WIDTHS = (36, 76, 120)
@@ -393,7 +392,7 @@ class StartupJourney:
         )
         self.capture(label, "Command Center", absent=(IDLE_SETUP_HINT,))
 
-    def model_banner(self, label: str) -> list[str] | None:
+    def model_banner(self) -> list[str] | None:
         """Read the startup region from the model label under the logo to the editor."""
         lines = self.terminal.screen.text().splitlines()
         editor = max(
@@ -402,7 +401,7 @@ class StartupJourney:
         )
         for i in range(1, editor):
             if (
-                lines[i].strip() == label
+                lines[i].strip() == MODEL_LABEL
                 and re.fullmatch(r"\+-+\+", lines[i - 1])
                 and any("xcsh v" in line for line in lines[:i])
             ):
@@ -413,7 +412,6 @@ class StartupJourney:
         self,
         label: str,
         *required: str,
-        model: str = f"{MODEL_LABEL} high",
         absent: tuple[str, ...] = (),
         startup: bool = False,
         identity: str = "",
@@ -424,7 +422,7 @@ class StartupJourney:
             def expected_screen() -> bool:
                 text = self.text()
                 return (
-                    self.model_banner(model) is not None
+                    self.model_banner() is not None
                     and all(part in text for part in required)
                     and (not identity or identity in re.sub(r"\s+", "", text))
                 )
@@ -433,10 +431,10 @@ class StartupJourney:
             self.record_capture(label)
         else:
             self.terminal.wait(
-                lambda: self.model_banner(model) is not None, label + "-banner"
+                lambda: self.model_banner() is not None, label + "-banner"
             )
             self.capture(label, *required)
-        banner = self.model_banner(model)
+        banner = self.model_banner()
         if banner is None:
             fail(f"model banner disappeared at {label}")
         region = " ".join(" ".join(banner).split())
@@ -486,7 +484,7 @@ class StartupJourney:
             )
             return
         if self.case == "startup-model-banner":
-            self.capture_ready("family", PROFILE, model=MODEL_ID, startup=True)
+            self.capture_ready("family", PROFILE, startup=True)
             self.terminal.send("! printf '%04d\\n' {1..80}\r")
             self.capture("collapsed-transcript", "more lines")
             self.terminal.send("\x0f")
@@ -683,7 +681,7 @@ class StartupJourney:
         self.capture("family-focused", "Search families: anthropic", "select family")
         self.terminal.send("\r")
         self.capture("family-saved", "Model family saved.", absent=("Model families",))
-        self.capture_ready("model-active", PROFILE, model=MODEL_ID)
+        self.capture_ready("model-active", PROFILE)
         self.terminal.send("/context create\r")
         self.capture("wizard-url", "Operating tenant API URL")
         self.terminal.send(fixture.urls["context-a"] + "\r")
@@ -721,7 +719,6 @@ class StartupJourney:
         self.capture_ready(
             "restart",
             "127:default",
-            model=MODEL_ID,
             absent=(PROFILE,),
             startup=True,
         )

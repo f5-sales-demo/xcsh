@@ -41,6 +41,25 @@ class TerminalScreenTest(unittest.TestCase):
         screen.feed(" editor")
         assert screen.text().strip() == "Model high\n+- 0% > editor"
 
+    def test_startup_observes_the_compact_family_banner_on_resume(self):
+        journey = StartupJourney.__new__(StartupJourney)
+        terminal = Mock()
+        terminal.screen = Screen(rows=8, cols=36)
+        terminal.screen.feed(
+            "xcsh v34.0.1\r\n+--------------------+\r\n"
+            "Anthropic · LiteLLM\r\nFixture transcript\r\n+-< 127:demo-app >------+"
+        )
+        journey._terminal = terminal
+
+        def wait(predicate, label):
+            assert label == "applied-restore"
+            assert predicate()
+
+        terminal.wait_for_startup.side_effect = wait
+        with patch.object(journey, "record_capture") as capture:
+            journey.capture_ready("applied-restore", ":demo-app", startup=True)
+        capture.assert_called_once_with("applied-restore")
+
     def test_context_indicator_is_read_from_the_editor_border(self):
         terminal = Terminal.__new__(Terminal)
         terminal.screen = Mock()
@@ -190,6 +209,28 @@ class TerminalWaitTest(unittest.TestCase):
             )
         assert 28_000 <= ready_ms <= 28_050
         assert 31_000 <= screen_ms <= 31_050
+
+    def test_startup_rejects_a_screen_first_observed_after_the_deadline(self):
+        terminal = self.terminal()
+        terminal.raw = INPUT_READY
+        clock = [89.98]
+
+        def delayed_pump(timeout):
+            assert 0 < timeout < 0.05
+            clock[0] = 90.01
+
+        with (
+            patch(
+                "scripts.installed_agent_acceptance.terminal.time.monotonic",
+                lambda: clock[0],
+            ),
+            patch.object(terminal, "pump", delayed_pump),
+            patch.object(terminal, "capture"),
+            self.assertRaises(TerminalWaitError) as failure,  # noqa: PT027 - keep the stdlib test runner
+        ):
+            terminal.wait_for_startup(lambda: clock[0] > 90, "picker")
+        assert failure.exception.label == "picker"
+        assert failure.exception.last_checkpoint == "input-handler"
 
     def test_failed_startup_cases_stay_red_and_report_only_safe_fields(self):
         cases = (
