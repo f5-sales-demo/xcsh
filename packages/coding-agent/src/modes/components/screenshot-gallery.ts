@@ -3,6 +3,7 @@ import {
 	getImageDimensions,
 	Image,
 	matchesKey,
+	padding,
 	type SgrMouseEvent,
 	truncateToWidth,
 	wrapTextWithAnsi,
@@ -11,7 +12,7 @@ import { TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { type BrowserScreenshotRecord, readBrowserScreenshot } from "../../services/browser-screenshots";
 import { theme } from "../theme/theme";
 import type { ArtifactPanel } from "./artifact-reader";
-import { centerViewerImage, centerViewerText, ImageInspector } from "./image-inspector";
+import { ImageInspector } from "./image-inspector";
 
 export type SavedScreenshot = Extract<BrowserScreenshotRecord, { path: string }>;
 const MAX_SCREENSHOT_PIXELS = 16_000_000;
@@ -67,14 +68,13 @@ export class ScreenshotThumbnail {
 		}
 	}
 
-	render(width: number, centered = false): { lines: string[]; area?: { left: number; cols: number } } {
+	render(width: number): { lines: string[]; area?: { left: number; cols: number } } {
 		if (!this.#started) {
 			this.#started = true;
 			void this.#load();
 		}
 		const image = this.#image;
 		if (!image) return { lines: [] };
-		if (centered) return centerViewerImage(image, width);
 		const lines = image.render(width);
 		return {
 			lines,
@@ -215,12 +215,13 @@ export class ScreenshotGallery implements ArtifactPanel {
 			return [truncateToWidth("Screenshot unavailable.", width)];
 		}
 		const graphics = showScreenshotThumbnails(this.showImages()) && height >= 3;
-		const fallbackPath = wrapTextWithAnsi(theme.fg("dim", selected.path), width).map(line =>
-			centerViewerText(line, width),
-		);
+		const labelInset = width > 1 ? " " : "";
+		const previewInset = padding(Math.min(4, Math.max(0, width - 1)));
+		const previewWidth = Math.max(1, width - previewInset.length);
+		const fallbackPath = wrapTextWithAnsi(theme.fg("dim", selected.path), previewWidth);
 		const pathRows = !graphics && height > 1 ? Math.min(fallbackPath.length, height - 1) : 0;
-		const imageRows = graphics ? Math.min(7, height - 1) : 0;
-		const tileRows = imageRows + 1;
+		const imageRows = graphics ? Math.min(7, height - 2) : 0;
+		const tileRows = imageRows + 1 + Number(graphics);
 		const capacity = Math.max(1, Math.floor((height - pathRows) / tileRows));
 		this.#start = Math.max(0, Math.min(this.#start, records.length - capacity, index));
 		if (index >= this.#start + capacity) this.#start = index - capacity + 1;
@@ -241,32 +242,33 @@ export class ScreenshotGallery implements ArtifactPanel {
 			}
 			check.render(width);
 			if (check.failed && height - visible.length > pathRows)
-				lines.push(centerViewerText(theme.fg("warning", "Screenshot unavailable."), width));
+				lines.push(previewInset + theme.fg("warning", truncateToWidth("Screenshot unavailable.", previewWidth)));
 		}
 		for (const record of visible) {
 			const active = record.order === this.#order;
-			const label = `${active ? "› " : "  "}Screenshot ${record.order}`;
+			const label = truncateToWidth(`${active ? "› " : "  "}Screenshot ${record.order}`, width - labelInset.length);
 			const start = lines.length;
-			lines.push(centerViewerText(active ? theme.selected(label) : theme.fg("text", label), width));
+			lines.push(labelInset + (active ? theme.selected(label) : theme.fg("text", label)));
 			if (graphics) {
 				let thumbnail = this.#thumbnails.get(record);
 				if (!thumbnail) {
 					thumbnail = new ScreenshotThumbnail(this.cwd, record, imageRows, THUMBNAIL_COLUMNS, this.requestRender);
 					this.#thumbnails.set(record, thumbnail);
 				}
-				const preview = thumbnail.render(width, true);
+				const preview = thumbnail.render(previewWidth);
 				const body = thumbnail.failed
 					? [
-							centerViewerText(theme.fg("warning", "Screenshot unavailable."), width),
+							theme.fg("warning", truncateToWidth("Screenshot unavailable.", previewWidth)),
 							...(active ? fallbackPath : []),
 						]
 					: preview.lines.length
 						? preview.lines
-						: [centerViewerText(theme.fg("dim", "Loading…"), width)];
-				for (let row = 0; row < imageRows; row++) lines.push(body[row] ?? "");
+						: [theme.fg("dim", truncateToWidth("Loading…", previewWidth))];
+				for (let row = 0; row < imageRows; row++) lines.push(body[row] ? previewInset + body[row] : "");
 			}
 			this.#tiles.push({ record, start, end: lines.length });
+			if (graphics) lines.push("");
 		}
-		return [...lines, ...fallbackPath.slice(0, pathRows)];
+		return [...lines, ...fallbackPath.slice(0, pathRows).map(line => previewInset + line)];
 	}
 }

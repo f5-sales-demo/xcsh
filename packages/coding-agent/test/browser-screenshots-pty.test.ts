@@ -188,16 +188,18 @@ test.skipIf(process.platform === "win32").each([
 				const galleryStart = visibleWidth(actionRow.slice(0, actionRow.lastIndexOf("│") + 1));
 				expect(terminal.cols - galleryStart).toBe(30);
 				const actionStart = visibleWidth(actionRow.slice(0, actionRow.indexOf("› Screenshot 2")));
-				expect(
-					Math.abs(
-						actionStart - (galleryStart + (terminal.cols - galleryStart - visibleWidth("› Screenshot 2")) / 2),
-					),
-				).toBeLessThan(2);
-				const thumbnailRaster = graphics ? (await waitForGalleryRasters(beforeThumb))[0] : undefined;
+				expect(actionStart - galleryStart).toBe(1);
+				const galleryRasters = graphics ? await waitForGalleryRasters(beforeThumb) : [];
+				const thumbnailRaster = galleryRasters[0];
 				const beforePopup = rasters.length;
 				if (graphics) {
 					const action = thumbnail.findIndex(line => line.includes("› Screenshot 2"));
-					mouseAt(action + 2, actionStart + 1);
+					const previous = thumbnail.findIndex(line => line.split("│").at(-1)?.trim() === "Screenshot 1");
+					expect(action - previous).toBe(9);
+					expect(thumbnail[action - 1]!.split("│").at(-1)!.trim()).toBe("");
+					const placement = galleryRasters.find(frame => frame.row === action + 2);
+					expect(placement?.col).toBe(galleryStart + 5);
+					mouseAt(placement!.row, placement!.col + 1);
 				} else click(thumbnail, "› Screenshot 2");
 				const viewer = await until("Image viewer");
 				const title = viewer.find(line => line.includes("Image viewer"))!;
