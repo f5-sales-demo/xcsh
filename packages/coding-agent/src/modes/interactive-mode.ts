@@ -32,7 +32,6 @@ import {
 	loadSlashCommands,
 } from "../extensibility/slash-commands";
 import type { RegionalEdgeMapRequest } from "../map/regional-edge-data";
-import { RegionalEdgeExplorer } from "../map/regional-edge-explorer";
 import { createRegionalEdgePanel } from "../map/regional-edge-panel";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
@@ -157,7 +156,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	chatContainer: TranscriptViewport;
 	#artifactReader: ArtifactReader;
 	#commandCenter: CommandCenter;
-	#regionalEdgeCanvas?: Component;
 	#clearTenantOverview?: () => void;
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
@@ -298,7 +296,7 @@ export class InteractiveMode implements InteractiveModeContext {
 					openMap: this.session.getPreparedTool(MAP_TOOL_NAME)
 						? componentIds => {
 								this.#artifactReader.closePanel(card.id);
-								this.openRegionalEdgeMap({ componentIds });
+								void this.openRegionalEdgeMap({ componentIds });
 							}
 						: undefined,
 					toggle: () =>
@@ -1599,27 +1597,19 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
-	openRegionalEdgeMap(request: RegionalEdgeMapRequest): void {
+	async openRegionalEdgeMap(request: RegionalEdgeMapRequest): Promise<void> {
 		if (!this.session.getPreparedTool(MAP_TOOL_NAME)) {
 			this.showError("Map is unavailable in this session.");
 			return;
 		}
-		const id = "regional-edge-map";
-		this.#artifactReader.closePanel(id);
-		if (this.#regionalEdgeCanvas) this.chatContainer.removeChild(this.#regionalEdgeCanvas);
-		this.#regionalEdgeCanvas = {
-			render: width => {
-				const explorer = this.#artifactReader.activePanel(id);
-				return explorer instanceof RegionalEdgeExplorer
-					? ["", ...explorer.renderMap(width, Math.max(1, this.ui.terminal.rows - 6))]
-					: [];
-			},
-			invalidate() {},
-			unmount: () => this.#artifactReader.closePanel(id),
-		};
-		this.chatContainer.addChild(this.#regionalEdgeCanvas);
-		this.chatContainer.follow();
-		this.#artifactReader.togglePanel(id, "Regional Edge Map", () => createRegionalEdgePanel(this, request));
+		try {
+			await this.showHookCustom<void>((_ui, _theme, _keys, done) => createRegionalEdgePanel(this, request, done), {
+				overlay: true,
+				fullscreen: true,
+			});
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : "Could not open the Regional Edge map.");
+		}
 	}
 
 	stop(): void {

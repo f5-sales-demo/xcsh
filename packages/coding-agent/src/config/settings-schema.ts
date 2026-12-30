@@ -518,7 +518,7 @@ export const SETTINGS_SCHEMA = {
 		ui: {
 			tab: "appearance",
 			label: "Regional Edge Map Style",
-			description: "Use Braille dots or shaded quadrant blocks. Auto uses Braille on Ghostty.",
+			description: "Auto draws Braille as an image when available and uses shaded blocks otherwise.",
 			submenu: true,
 		},
 	},

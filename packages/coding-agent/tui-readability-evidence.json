@@ -72,14 +72,14 @@
       "2bbda348"
     ],
     "packages/coding-agent/src/map/regional-edge-explorer.ts": [
-      "3234a995",
-      "0fa30bb2",
-      "fc61153b",
-      "892052f0",
-      "cfdf37e3",
-      "ef8954cd",
-      "eec97785",
-      "384823a7"
+      "e835c980",
+      "211135cb",
+      "ebd80d54",
+      "bd6b194f",
+      "56cb93cb",
+      "d1a7d6e0",
+      "86cef66b",
+      "9a97da12"
     ],
     "packages/coding-agent/src/modes/components/agent-dashboard.ts": [
       "8f6b8437",
@@ -562,24 +562,24 @@
       "67c9fc23"
     ],
     "packages/coding-agent/src/modes/components/transcript-tooltip.ts": [
-      "a06def79",
-      "2a9248af",
-      "b6a61df0",
-      "b1411eaf",
-      "b3f88120",
-      "10eac94f",
-      "3c6b6fad",
-      "72e0d9b2"
+      "6f4d8ee2",
+      "070d5e2f",
+      "96a67572",
+      "204da825",
+      "4b938066",
+      "e8c59672",
+      "70e1337a",
+      "027a1a93"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "b043efef",
-      "3589c65e",
-      "6c98850a",
-      "71eb6a9c",
-      "15925f28",
-      "4f89160d",
-      "a9f83fa4",
-      "3056cf9f"
+      "0785ea77",
+      "75a1400b",
+      "1d072e7b",
+      "ed43ebc9",
+      "c09aa7f4",
+      "00d5d676",
+      "deaf837f",
+      "65482b64"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -852,14 +852,14 @@
       "a2b886de"
     ],
     "packages/tui/src/components/image.ts": [
-      "7664430a",
-      "c0e51abb",
-      "3ff930e1",
-      "1080603a",
-      "18cd9f6c",
-      "18aac622",
-      "48495385",
-      "7628bd75"
+      "2a5b9d8c",
+      "6752b6f3",
+      "90a51403",
+      "212bba34",
+      "86e61873",
+      "dfbec8ae",
+      "78bb7b8f",
+      "55db3ccf"
     ],
     "packages/tui/src/components/markdown.ts": [
       "93392c99",
@@ -1071,25 +1071,49 @@
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 357,
+      "line": 422,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 379,
+      "line": 424,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 388,
+      "line": 439,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 408,
+      "line": 440,
+      "sink": "truncateToWidth",
+      "entry": "coding-agent-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
+      "line": 470,
+      "sink": "truncateToWidth",
+      "entry": "coding-agent-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
+      "line": 476,
+      "sink": "truncateToWidth",
+      "entry": "coding-agent-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
+      "line": 489,
+      "sink": "truncateToWidth",
+      "entry": "coding-agent-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
+      "line": 564,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
@@ -2355,7 +2379,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-tooltip.ts",
-      "line": 109,
+      "line": 113,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -3123,13 +3147,13 @@
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 215,
+      "line": 217,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 252,
+      "line": 254,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

@@ -1,8 +1,22 @@
 import { expect, test } from "bun:test";
+import { inflateSync } from "node:zlib";
+import { getCellDimensions, parseSgrMouse, setCellDimensions, Text, TUI } from "@f5-sales-demo/pi-tui";
+import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
+import {
+	getImageDimensions,
+	ImageProtocol,
+	setTerminalImageProtocol,
+	TERMINAL,
+} from "@f5-sales-demo/pi-tui/terminal-capabilities";
+import chalk from "chalk";
+import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { Settings } from "../src/config/settings";
 import { collectRegionalEdgeMap, selectRegionalEdges } from "../src/map/regional-edge-data";
+import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
+import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
+import { initTheme, setThemeInstance, theme } from "../src/modes/theme/theme";
 import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
-import type { RegionalEdge } from "../src/services/regional-edges";
+import { joinRegionalEdges, parseRegionalEdges, type RegionalEdge } from "../src/services/regional-edges";
 import type { StatusGroup } from "../src/services/statuspage/statuspage";
 import { createTools, type ToolSession } from "../src/tools";
 
@@ -10,12 +24,17 @@ const member = (id: string, name: string) => ({ id, name, status: "operational",
 function region(id: string, name: string, members: StatusGroup["members"]): StatusGroup {
 	return { ...member(id, `${name} PoPs`), regional: true, members };
 }
-const north = region("na", "North America", [member("mon", "Montreal, Canada"), member("tor", "Toronto, Canada")]);
+const north = region("na", "North America", [
+	member("mon", "Montreal, Canada"),
+	member("tor", "Toronto, Canada"),
+	member("dal", "Dallas, TX, United States"),
+]);
 const south = region("sa", "South America", [member("sp", "São Paulo (sp1), Brazil")]);
 const groups = [north, south];
 const matches = {
 	mon: { name: "mtl7-mon", latitude: 45.5, longitude: -73.6 },
 	tor: { name: "tr2-tor", latitude: 43.7, longitude: -79.4 },
+	dal: { name: "dal3-dal", latitude: 32.8, longitude: -96.8 },
 	sp: { name: "sp1", latitude: -23.5, longitude: -46.6 },
 };
 
@@ -25,19 +44,41 @@ test("focuses continents, countries, accented metros, and site codes", () => {
 	expect(selectRegionalEdges(groups, matches, { query: "Montréal" }).focus).toBe("pop:mon");
 	expect(selectRegionalEdges(groups, matches, { query: "mtl7-mon" }).focus).toBe("pop:mon");
 	const publicScope = selectRegionalEdges(groups, undefined, { query: "mtl7-mon" });
-	expect(publicScope.groups[0]?.members).toEqual([north.members[0]!]);
+	expect(publicScope.groups).toEqual(groups);
+	expect(publicScope.queryMatches).toEqual(["mon"]);
+	expect(publicScope.focus).toBe("pop:mon");
+	expect(selectRegionalEdges(groups, undefined, { query: "Canada" }).focus).toBe("country:na:Canada");
 	expect(publicScope.matched).toBeUndefined();
-	expect(selectRegionalEdges(groups, matches, { query: "Nowhere" }).groups).toEqual([]);
+	const unmatched = selectRegionalEdges(groups, matches, { query: "Nowhere" });
+	expect(unmatched.groups).toEqual(groups);
+	expect(unmatched.queryMatches).toEqual([]);
+	expect(unmatched.message).toContain("No Regional Edges match");
 });
 
 test("combines multiple matches and filters a saved component selection against fresh data", () => {
 	expect(selectRegionalEdges(groups, matches, { query: "America" }).groups).toEqual(groups);
-	expect(
-		selectRegionalEdges(groups, matches, { query: "Montréal and São Paulo" }).groups.map(group => group.id),
-	).toEqual(["na", "sa"]);
+	const combined = selectRegionalEdges(groups, matches, { query: "Montréal and Dallas" });
+	expect(combined.groups).toEqual(groups);
+	expect(combined.queryMatches).toEqual(["mon", "dal"]);
+	expect(combined.focus).toBeUndefined();
+	expect(selectRegionalEdges(groups, matches, { query: "Montréal or Toronto" }).focus).toBeUndefined();
 	const filtered = selectRegionalEdges(groups, matches, { componentIds: ["mon", "removed"] });
 	expect(filtered.groups.flatMap(group => group.members.map(site => site.id))).toEqual(["mon"]);
 	expect(selectRegionalEdges(groups, matches, { componentIds: [] }).groups).toEqual([]);
+});
+
+test("uses the inventory API coordinate pair for the published PoP", () => {
+	const sites = parseRegionalEdges({
+		items: [
+			{
+				metadata: { name: "mtl7-mon" },
+				labels: { "ves.io/siteType": "ves-io-re" },
+				get_spec: { coordinates: { latitude: 45.512341, longitude: -73.579876 } },
+			},
+		],
+	});
+	const site = joinRegionalEdges(groups, sites).matched.mon;
+	expect(site).toMatchObject({ name: "mtl7-mon", latitude: 45.512341, longitude: -73.579876 });
 });
 
 test("publishes public data first and discards enriched results after a context change", async () => {
@@ -101,3 +142,374 @@ test("Cloudstatus and Map can be enabled independently of each other and render_
 		expect(tools.map(tool => tool.name)).toEqual([name]);
 	}
 });
+
+test("frames the fullscreen Regional Edges dropdown with keyboard and mouse controls", async () => {
+	await initTheme(false, "unicode");
+	const extended = [
+		...groups,
+		region(
+			"as",
+			"Asia",
+			Array.from({ length: 22 }, (_, i) => member(`city${i}`, `Metro ${i}, Japan`)),
+		),
+	];
+	let data = selectRegionalEdges(extended, undefined, { query: "Canada" });
+	let stops = 0;
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "auto",
+		reducedMotion: () => true,
+		showImages: () => true,
+		requestRender() {},
+		suspend: () => stops++,
+	});
+	let availableRows = 25;
+	let panel: RegionalEdgePanel | undefined;
+	const close = () => {
+		panel?.dispose();
+		panel = undefined;
+	};
+	const openPanel = () => {
+		panel = new RegionalEdgePanel(explorer, () => availableRows, close);
+	};
+	openPanel();
+	const paint = (width = 70, height = 25) => {
+		availableRows = height;
+		return panel?.render(width) ?? [];
+	};
+	const view = (width?: number, height?: number) => paint(width, height).map(line => Bun.stripANSI(line));
+	const key = (data: string) => panel!.handleInput(data);
+	const click = (row: number, col: number, button = 0, suffixes = ["M", "m"]) => {
+		expect(row).toBeGreaterThanOrEqual(0);
+		for (const suffix of suffixes) {
+			const report = `\x1b[<${button};${col + 1};${row + 1}${suffix}`;
+			const event = parseSgrMouse(report)!;
+			panel!.routeMouse(event, event.row, event.col);
+		}
+	};
+	const protocol = TERMINAL.imageProtocol;
+	const colorLevel = chalk.level;
+	const cells = getCellDimensions();
+	const braille = /[\u2801-\u28ff]/u;
+	setCellDimensions({ widthPx: 16, heightPx: 33 });
+	setTerminalImageProtocol(null);
+	chalk.level = 1;
+	try {
+		let rows = view();
+		const header = rows.find(line => line.includes("Regional Edges"));
+		expect(header).toContain("Canada");
+		expect(header).toMatch(/^╭─ .*╮$/u);
+		expect(rows.some(line => line.startsWith("╰") && line.includes("Esc Close"))).toBe(true);
+		expect(rows.join("\n")).not.toContain("Dallas");
+		key("\x1b[O");
+		key("\x1b[C");
+		key("\x1b[D");
+		key("\t");
+		key("\x1b[Z");
+		key("\r");
+		view();
+		key("\x1b[C");
+		expect(view().find(line => line.includes("Montreal"))).toContain(theme.nav.cursor);
+		key("\x1b[D");
+		expect(view().find(line => line.includes("Canada [current]"))).toContain(theme.nav.cursor);
+		rows = view();
+		expect(rows.some(line => line.includes("Montreal"))).toBe(true);
+		expect(rows.some(line => line.includes("Dallas"))).toBe(true);
+
+		data = selectRegionalEdges(extended, matches, { query: "Canada" });
+		rows = view(38, 14);
+		expect(rows.some(line => line.includes("Canada"))).toBe(true);
+		expect(rows.some(line => line.includes("Dallas"))).toBe(true);
+		click(
+			rows.findIndex(line => line.includes("Dallas")),
+			6,
+		);
+		expect(view().find(line => line.includes("Regional Edges"))).toContain("Dallas");
+
+		expect(view().join("\n")).not.toMatch(braille);
+		setTerminalImageProtocol(ImageProtocol.Kitty);
+		const graphics = async (selectorOpen = false) => {
+			for (let i = 0; i < 100; i++) {
+				const frame = paint().join("\n");
+				const marker = frame.match(/\x1b\]777;xcsh-image-frame;(\d+);/u);
+				if (selectorOpen && !frame.includes("dal3-dal")) {
+					await Bun.sleep(10);
+					continue;
+				}
+				const image = marker && inspectionImages().find(image => image.id === Number(marker[1]));
+				if (image) {
+					expect(getImageDimensions(image.data, image.mimeType)).toEqual({ widthPx: 1120, heightPx: 627 });
+					return image.data;
+				}
+				await Bun.sleep(10);
+			}
+			throw new Error("The map did not produce a Kitty image at the measured cell resolution.");
+		};
+		const firstImage = await graphics();
+		const pixels = (data: string) => {
+			const png = Buffer.from(data, "base64");
+			const idat = png.indexOf("IDAT");
+			return {
+				channels: png[25] === 6 ? 4 : 3,
+				raster: inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4))),
+			};
+		};
+		const closed = pixels(firstImage);
+		expect([...closed.raster.subarray(25, 28)]).toEqual(Bun.color(theme.getFgHex("borderMuted"), "[rgb]")!);
+		key("\r");
+		expect(paint().some(line => line.includes("xcsh-image-frame"))).toBe(true);
+		const withSelector = pixels(await graphics(true));
+		expect(withSelector.channels).toBe(4);
+		expect(withSelector.raster[1 + 3 * 16 * 4 + 3]).toBe(0);
+		expect(withSelector.raster[4]).toBe(255);
+		const y = 580;
+		const x = 860;
+		const before = y * (1120 * closed.channels + 1) + 1 + x * closed.channels;
+		const after = y * (1120 * 4 + 1) + 1 + x * 4;
+		expect(withSelector.raster.subarray(after, after + 3)).toEqual(closed.raster.subarray(before, before + 3));
+		expect(withSelector.raster[after + 3]).toBe(255);
+		key("\x1b[5~");
+		expect(view().some(line => line.includes("Metro"))).toBe(true);
+		click(
+			view().findIndex(line => line.includes("Metro")),
+			4,
+			64,
+			["M"],
+		);
+		key("\x1b");
+		expect(view().find(line => line.includes("Regional Edges"))).toContain("Dallas");
+		expect(paint().some(line => line.includes("xcsh-image-frame"))).toBe(true);
+		expect(await graphics()).toBe(firstImage);
+
+		key("\r");
+		key("\x1b[H");
+		view();
+		key("\r");
+		rows = view();
+		expect(rows.find(line => line.includes("Regional Edges"))).toContain("World");
+
+		const bar = rows.findIndex(line => line.includes("Regional Edges"));
+		click(bar, 5);
+		expect(view().some(line => line.includes("Regional Edges ▴"))).toBe(true);
+		click(bar, 5);
+		expect(view().some(line => line.includes("Regional Edges ▴"))).toBe(false);
+		click(bar, 5);
+		view();
+		click(bar + 1, 55);
+		expect(view().some(line => line.includes("Regional Edges ▴"))).toBe(false);
+
+		click(bar, 5);
+		// A terminal can send Page Down and Enter in the same input batch as the opener.
+		key("\x1b[6~");
+		key("\r");
+		expect(view().find(line => line.includes("Regional Edges"))).toContain("Metro");
+		click(bar, 5);
+		view();
+		close();
+		expect(view().some(line => line.includes("Regional Edges"))).toBe(false);
+		expect(stops).toBe(1);
+		openPanel();
+		view();
+		key("\t");
+		key("\x1b[D");
+		key("\x1b[C");
+		key("\r");
+		expect(view().some(line => line.includes("Regional Edges"))).toBe(false);
+		expect(stops).toBe(2);
+	} finally {
+		close();
+		chalk.level = colorLevel;
+		setCellDimensions(cells);
+		setTerminalImageProtocol(protocol);
+	}
+});
+
+test("the fullscreen map receives mouse input and returns to the conversation on Escape", async () => {
+	await initTheme(false, "unicode");
+	const writes: string[] = [];
+	const terminal = new (class extends VirtualTerminal {
+		override write(data: string): void {
+			writes.push(data);
+			super.write(data);
+		}
+	})(70, 24);
+	const ui = new TUI(terminal);
+	ui.addChild(new Text("Conversation draft", 0, 0));
+	const data = selectRegionalEdges(groups, matches, { query: "Canada" });
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "braille",
+		reducedMotion: () => true,
+		showImages: () => true,
+		requestRender: () => ui.requestRender(),
+	});
+	const panel = new RegionalEdgePanel(
+		explorer,
+		() => terminal.rows,
+		() => overlay.hide(),
+	);
+	const protocol = TERMINAL.imageProtocol;
+	setTerminalImageProtocol(ImageProtocol.Kitty);
+	ui.start();
+	const overlay = ui.showOverlay(panel, { fullscreen: true });
+	const screen = async () => {
+		await Bun.sleep(20);
+		return (await terminal.flushAndGetViewport()).join("\n");
+	};
+	try {
+		expect(await screen()).toContain("Regional Edges ▾");
+		expect(await screen()).not.toContain("Conversation draft");
+		for (let i = 0; i < 50 && !writes.some(data => data.includes("\x1b_Ga=T")); i++) await Bun.sleep(10);
+		const graphicFrame = writes.find(data => data.includes("\x1b_Ga=T"));
+		expect(graphicFrame?.match(/\x1b\[\d+;1H/g)).toHaveLength(terminal.rows);
+		terminal.sendInput("\x1b[<0;6;1M");
+		terminal.sendInput("\x1b[<0;6;1m");
+		expect(await screen()).toContain("Regional Edges ▴");
+		expect(await screen()).toContain("Dallas");
+		terminal.sendInput("\x1b");
+		expect(await screen()).toContain("Regional Edges ▾");
+		terminal.sendInput("\x1b");
+		expect(await screen()).toContain("Conversation draft");
+	} finally {
+		overlay.hide();
+		panel.dispose();
+		ui.stop();
+		setTerminalImageProtocol(protocol);
+	}
+});
+
+function xtermColor(value: number, isRgb: boolean): number[] {
+	if (isRgb) return [value >> 16, (value >> 8) & 255, value & 255];
+	expect(value).toBeGreaterThanOrEqual(16);
+	if (value >= 232) return Array<number>(3).fill(8 + (value - 232) * 10);
+	const steps = [0, 95, 135, 175, 215, 255];
+	const index = value - 16;
+	return [steps[Math.floor(index / 36)]!, steps[Math.floor(index / 6) % 6]!, steps[index % 6]!];
+}
+
+function wcagLuminance(channels: number[]): number {
+	const [r, g, b] = channels.map(value => {
+		const srgb = value / 255;
+		return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+	});
+	return r! * 0.2126 + g! * 0.7152 + b! * 0.0722;
+}
+
+test("keeps Regional Edge controls and the selector readable across terminal themes and widths", async () => {
+	const previousTheme = theme;
+	const previousColor = Bun.env.COLORTERM;
+	const previousTerm = Bun.env.TERM;
+	const extra = region(
+		"asia",
+		"Asia",
+		Array.from({ length: 24 }, (_, i) => member(`fixture-${i}`, `Fixture ${i}, Japan`)),
+	);
+	const data = selectRegionalEdges([extra, ...groups], matches, { query: "Canada" });
+	try {
+		for (const palette of ["truecolor", "256color"] as const) {
+			Bun.env.TERM = "linux";
+			Bun.env.COLORTERM = palette === "truecolor" ? "truecolor" : "";
+			for (const themeSlot of ["dark", "light"] as const) {
+				for (const symbols of ["unicode", "ascii"] as const) {
+					await initTheme(false, symbols, false, undefined, undefined, themeSlot);
+					expect(theme.getColorMode()).toBe(palette);
+					const cursor = theme.nav.cursor;
+					for (const [width, height] of [
+						[60, 20],
+						[80, 24],
+						[100, 32],
+						[140, 40],
+					] as const) {
+						const terminal = new VirtualTerminal(width, height);
+						let closed = false;
+						const explorer = new RegionalEdgeExplorer({
+							data: () => data,
+							mapStyle: () => "braille",
+							reducedMotion: () => true,
+							maxRows: () => terminal.rows - 3,
+							requestRender() {},
+						});
+						const panel = new RegionalEdgePanel(
+							explorer,
+							() => terminal.rows,
+							() => {
+								closed = true;
+							},
+						);
+						const draw = async () => {
+							terminal.write(`\x1b[H\x1b[2J${panel.render(terminal.columns).join("\x1b[0m\r\n")}`);
+							return terminal.flushAndGetViewport();
+						};
+						const contrast = (rows: string[], label: string, minimum = 4.5, row?: number, column?: number) => {
+							const y = row ?? rows.findIndex(line => line.includes(label));
+							const col = column ?? rows[y]?.indexOf(label) ?? -1;
+							expect(col, label).toBeGreaterThanOrEqual(0);
+							for (let i = 0; i < label.length; i++) {
+								if (label[i] === " ") continue;
+								const cell = terminal.getCell(y, col + i)!;
+								expect(cell.isFgDefault(), label).toBe(false);
+								expect(cell.isBgDefault(), label).toBe(false);
+								const fg = wcagLuminance(xtermColor(cell.getFgColor(), cell.isFgRGB()));
+								const bg = wcagLuminance(xtermColor(cell.getBgColor(), cell.isBgRGB()));
+								expect(
+									(Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05),
+									`${palette} ${themeSlot} ${symbols} ${width}×${height} ${label}`,
+								).toBeGreaterThanOrEqual(minimum);
+							}
+						};
+						try {
+							let rows = await draw();
+							contrast(rows, "Regional Edges");
+							contrast(rows, "Canada", 4.5, 0);
+							contrast(rows, "Close", 4.5, 0);
+							contrast(rows, cursor, 3, 0);
+							contrast(rows, "Enter Open");
+
+							panel.handleInput("\t");
+							rows = await draw();
+							expect(rows[0]).toContain(`${cursor} Close`);
+							contrast(rows, "Enter Close");
+							panel.handleInput("\x1b[Z");
+							panel.handleInput("\r");
+							rows = await draw();
+							const current = rows.findIndex(line => line.includes("Canada [current]"));
+							contrast(rows, "[current]");
+							contrast(rows, cursor, 3, current);
+							contrast(rows, symbols === "ascii" ? "[+]" : "[✓]");
+							contrast(rows, "Esc Back");
+							contrast(rows, "PgUp/Dn");
+							const menu = explorer.dropdown!;
+							const scrollRow = menu.top + menu.lines.length - 2;
+							const scrollCol = menu.left + menu.width - 1;
+							const scrollCue = symbols === "ascii" ? "v" : "↓";
+							expect(rows[scrollRow]?.[scrollCol]).toBe(scrollCue);
+							contrast(rows, scrollCue, 3, scrollRow, scrollCol);
+
+							panel.handleInput("\x1b[C");
+							terminal.resize(width === 60 ? 80 : 60, height === 20 ? 24 : 20);
+							rows = await draw();
+							const montreal = rows.findIndex(line => line.includes("Montreal"));
+							contrast(rows, "Montreal", 4.5, montreal);
+							contrast(rows, cursor, 3, montreal);
+							expect(rows.some(line => line.includes("Canada [current]"))).toBe(true);
+							panel.handleInput("\x1b");
+							rows = await draw();
+							expect(rows[0]).toContain(`${cursor} Regional Edges`);
+							panel.handleInput("\t");
+							panel.handleInput("\r");
+							expect(closed).toBe(true);
+						} finally {
+							panel.dispose();
+						}
+					}
+				}
+			}
+		}
+	} finally {
+		if (previousColor === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previousColor;
+		if (previousTerm === undefined) delete Bun.env.TERM;
+		else Bun.env.TERM = previousTerm;
+		setThemeInstance(previousTheme);
+	}
+}, 15000);

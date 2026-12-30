@@ -30,7 +30,15 @@ import { terrainHeight, terrainRuns, terrainWidth } from "./regional-edge-map-te
 export type RegionalEdgeMapStyle = SettingValue<"tui.regionalEdgeMapStyle">;
 type MapStyle = "ascii" | Exclude<RegionalEdgeMapStyle, "auto">;
 
+export interface MapImageCutout {
+	left: number;
+	width: number;
+	rows: number;
+}
+
 interface MapViewport {
+	framed?: boolean;
+	cutout?: MapImageCutout;
 	bounds?: MapBounds;
 	keepCenter?: boolean;
 	maxRows?: number;
@@ -40,8 +48,14 @@ interface MapViewport {
 	water?: WaterFrame;
 }
 
-const { north, south, width: landWidth, spans } = regionalEdgeLand;
-const worldLand: MetroLand = { bounds: atlasBounds, width: landWidth, spans };
+const { north, south, width: landWidth } = regionalEdgeLand;
+const worldLand: MetroLand = {
+	bounds: atlasBounds,
+	width: landWidth,
+	get spans() {
+		return regionalEdgeLand.spans;
+	},
+};
 const shadeSteps = 16;
 const brailleDots = [1, 8, 2, 16, 4, 32, 64, 128] as const;
 const blocks = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█";
@@ -49,6 +63,7 @@ const asciiLand = " .:+#";
 type Rgb = [number, number, number];
 const ocean256: Rgb = [0, 0, 95];
 const popGreen: Rgb = [150, 255, 108];
+const markerOpacity = [1, 0.65, 0.38] as const;
 const terrainColors: Rgb[] = [
 	ocean,
 	[93, 101, 99], // Vegetation
@@ -222,6 +237,13 @@ function buildCoastline(columns: number, rows: number, bounds: MapBounds, land: 
 	const [west, bottom, east, top] = land.bounds;
 	const longitudePerPixel = (east - west) / sums.width;
 	const latitudePerPixel = (top - bottom) / sums.height;
+	const extendsPastLand = bounds[0] < west || bounds[1] < bottom || bounds[2] > east || bounds[3] > top;
+	const atlas = land !== worldLand && extendsPastLand ? landIntegral(worldLand) : undefined;
+	const [atlasWest, atlasSouth, atlasEast, atlasNorth] = worldLand.bounds;
+	const scaleX = atlas ? (longitudePerPixel * atlas.width) / (atlasEast - atlasWest) : 0;
+	const scaleY = atlas ? (latitudePerPixel * atlas.height) / (atlasNorth - atlasSouth) : 0;
+	const offsetX = ((west - atlasWest) / longitudePerPixel) * scaleX;
+	const offsetY = ((atlasNorth - top) / latitudePerPixel) * scaleY;
 	const originX = (bounds[0] - west) / longitudePerPixel;
 	const endX = (bounds[2] - west) / longitudePerPixel;
 	const dx = (endX - originX) / (columns * 2);
@@ -255,7 +277,23 @@ function buildCoastline(columns: number, rows: number, bounds: MapBounds, land: 
 			const samples = brailleDots.map((_, index) => {
 				const x = originX + (col * 2 + (index % 2)) * dx;
 				const { y, dy, scale, radiusY } = rowSamples[row * 4 + Math.floor(index / 2)]!;
-				const area = rasterArea(sums, x, y, dx, dy);
+				let area = rasterArea(sums, x, y, dx, dy);
+				if (atlas && (x < 0 || y < 0 || x + dx > sums.width || y + dy > sums.height)) {
+					// Subtract the atlas coverage inside the detailed footprint before adding its surroundings.
+					const left = Math.max(0, x);
+					const upper = Math.max(0, y);
+					const insideWidth = Math.min(sums.width, x + dx) - left;
+					const insideHeight = Math.min(sums.height, y + dy) - upper;
+					const all = rasterArea(atlas, offsetX + x * scaleX, offsetY + y * scaleY, dx * scaleX, dy * scaleY);
+					const overlap = rasterArea(
+						atlas,
+						offsetX + left * scaleX,
+						offsetY + upper * scaleY,
+						insideWidth * scaleX,
+						insideHeight * scaleY,
+					);
+					area += (all - overlap) / (scaleX * scaleY);
+				}
 				const lake = lakeDots[(row * columns + col) * brailleDots.length + index]!;
 				// Cap land by the lake mask. The original atlas may already contain some of this water.
 				const coverage = Math.min(shadeSteps - lake, Math.max(0, Math.round(area * scale)));
@@ -386,6 +424,23 @@ function nearestLandDot(
 	return nearest;
 }
 
+function placeMarker(markers: Map<number, number[]>, columns: number, rows: number, x: number, y: number): void {
+	for (let row = Math.max(0, y - 1); row <= Math.min(rows * 4 - 1, y + 1); row++) {
+		for (let col = Math.max(0, x - 1); col <= Math.min(columns * 2 - 1, x + 1); col++) {
+			const index = Math.floor(row / 4) * columns + Math.floor(col / 2);
+			const dot = (row % 4) * 2 + (col % 2);
+			const opacity = markerOpacity[Math.abs(col - x) + Math.abs(row - y)]!;
+			let cell = markers.get(index);
+			if (!cell) {
+				cell = Array<number>(brailleDots.length).fill(0);
+				markers.set(index, cell);
+			}
+			// Keep the brightest contribution so overlapping halos cannot wash out either center.
+			cell[dot] = Math.max(cell[dot]!, opacity);
+		}
+	}
+}
+
 function blend(from: Rgb, to: Rgb, amount: number): Rgb {
 	return [
 		Math.round(from[0] + (to[0] - from[0]) * amount),
@@ -431,7 +486,7 @@ function paintRow(
 	coastline: Coastline,
 	row: number,
 	style: MapStyle,
-	markers: ReadonlyMap<number, number>,
+	markers: ReadonlyMap<number, readonly number[]>,
 	borders: ReadonlyMap<number, BoundaryCell>,
 	truecolor: boolean,
 	wet?: VisibleWater,
@@ -449,7 +504,6 @@ function paintRow(
 		});
 		cells = coastline.quadrants;
 	}
-	const green = Bun.color(popGreen, format)!;
 	let line = "";
 	let foreground = "";
 	let background = "";
@@ -476,17 +530,22 @@ function paintRow(
 				: border || wetMask
 					? water
 					: blend(water, land, inkShade / shadeSteps);
-		const ink = marker ? green : Bun.color(tone, format)!;
-		const paper = Bun.color(blend(water, land, (style === "ascii" ? 0 : paperShade) / shadeSteps), format)!.replace(
-			"\x1b[38;",
-			"\x1b[48;",
-		);
+		const paperColor = blend(water, land, (style === "ascii" ? 0 : paperShade) / shadeSteps);
+		// A terminal character shares one foreground across all of its dots.
+		const opacity = marker ? Math.max(...marker) : 0;
+		const ink = Bun.color(marker ? blend(paperColor, popGreen, opacity) : tone, format)!;
+		const paper = Bun.color(paperColor, format)!.replace("\x1b[38;", "\x1b[48;");
 		if (background !== paper) line += paper;
 		if (foreground !== ink) line += ink;
 		background = paper;
 		foreground = ink;
-		if (marker) line += style === "ascii" ? "o" : style === "braille" ? String.fromCodePoint(0x2800 + marker) : "●";
-		else if (border)
+		if (marker) {
+			if (style === "braille") {
+				const mask = brailleDots.reduce((bits, bit, dot) => (marker[dot] ? bits | bit : bits), 0);
+				line += String.fromCodePoint(0x2800 + mask);
+			} else if (opacity === 1) line += style === "ascii" ? "o" : "●";
+			else line += style === "ascii" ? "." : "·";
+		} else if (border)
 			line += style === "ascii" ? "+" : style === "braille" ? String.fromCodePoint(0x2800 + border.mask) : "·";
 		else if (wetMask) line += waterGlyph(style, wetMask);
 		else line += style === "ascii" ? asciiLand[Math.round(coverage / 4)]! : cell.glyph;
@@ -497,13 +556,15 @@ function paintRow(
 function brailleMapPng(
 	coastline: Coastline,
 	rows: number,
-	markers: ReadonlyMap<number, number>,
+	markers: ReadonlyMap<number, readonly number[]>,
 	width: number,
 	height: number,
 	borders: readonly ProjectedBoundary[],
-	wet?: VisibleWater,
+	wet: VisibleWater | undefined,
+	inset: number,
+	cutout: Parameters<RegionalEdgeMapRaster["png"]>[0],
 ): Buffer {
-	const dx = width / (coastline.columns * 2);
+	const dx = (width - inset * 2) / (coastline.columns * 2);
 	const dy = height / (rows * 4);
 	// Keep dot centers subpixel-accurate to avoid periodic row gaps.
 	const size = Math.max(1, Math.min(dx, dy) / 2);
@@ -511,18 +572,16 @@ function brailleMapPng(
 	const plot = (index: number, dot: number, color: Rgb) => {
 		const x = (index % coastline.columns) * 2 + (dot % 2);
 		const y = Math.floor(index / coastline.columns) * 4 + Math.floor(dot / 2);
-		raster.dot((x + 0.5) * dx - size / 2, (y + 0.5) * dy - size / 2, size, color);
+		raster.dot(inset + (x + 0.5) * dx - size / 2, (y + 0.5) * dy - size / 2, size, color);
 	};
-	for (const [index, cell] of coastline.braille.entries()) {
-		const mask = brailleMask(cell);
-		if (!mask && !wet) continue;
-		for (const [dot, bit] of brailleDots.entries()) {
+	// Carry fractional coastline coverage into the PNG, including dots below the text threshold.
+	for (const index of coastline.braille.keys()) {
+		for (let dot = 0; dot < brailleDots.length; dot++) {
 			const indexDot = index * brailleDots.length + dot;
 			const waterCoverage = wet?.dots[indexDot] ?? 0;
-			const isLand = (mask & bit) !== 0;
-			if (!isLand && waterCoverage < 2) continue;
 			const { color, coverage } = coastline.dots[indexDot]!;
-			const background = isLand ? blend(ocean, color, coverage / shadeSteps) : ocean;
+			if (!coverage && waterCoverage < 2) continue;
+			const background = blend(ocean, color, coverage / shadeSteps);
 			const lake = coastline.lakeDots[indexDot]!;
 			// Metro detail can add water to a dot already cut by the broader lake mask.
 			const extraWater = wet ? Math.max(0, waterCoverage * wet.frame.opacity - lake) : 0;
@@ -536,14 +595,24 @@ function brailleMapPng(
 	for (const layer of borders) {
 		// Dark channels need to clear a Braille dot to remain visible against land.
 		const stroke = layer.kind === "waterways" ? { ...layer, strokeWidth: Math.max(size, layer.strokeWidth) } : layer;
-		raster.stroke(stroke, dx, dy);
+		raster.stroke(stroke, dx, dy, inset);
 	}
+	const centers: [number, number][] = [];
 	for (const [index, marker] of markers) {
-		for (const [dot, bit] of brailleDots.entries()) {
-			if (marker & bit) plot(index, dot, popGreen);
+		for (const [dot, opacity] of marker.entries()) {
+			if (opacity !== 1) continue;
+			const x = (index % coastline.columns) * 2 + (dot % 2);
+			const y = Math.floor(index / coastline.columns) * 4 + Math.floor(dot / 2);
+			centers.push([inset + (x + 0.5) * dx, (y + 0.5) * dy]);
 		}
 	}
-	return raster.png();
+	raster.markers(centers, dx, dy, popGreen);
+	if (inset > 0) {
+		const background = Bun.color(theme.getBgHex("toolPendingBg", "#171a21"), "[rgb]")!;
+		const border = Bun.color(theme.getFgHex("borderMuted"), "[rgb]")!;
+		raster.frameSides(inset, background, border);
+	}
+	return raster.png(cutout);
 }
 
 interface MapImageFrame {
@@ -556,7 +625,7 @@ interface MapImageFrame {
 /** Reuse the standard terminal image lifecycle for the composited Braille map. */
 export class RegionalEdgeMapImage {
 	#entry?: MapImageFrame;
-	#displayed?: { width: number; height: number; image: Image };
+	#displayed?: { width: number; height: number; image: Image; cutoutKey?: string };
 
 	constructor(
 		private readonly refresh: () => void,
@@ -573,20 +642,37 @@ export class RegionalEdgeMapImage {
 		this.#entry = this.#displayed = undefined;
 	}
 
+	heldFrame(columns: number, rows: number, cutoutKey?: string): string[] | undefined {
+		const cells = getCellDimensions();
+		const displayed = this.#displayed;
+		if (
+			displayed?.width === Math.round(columns * cells.widthPx) &&
+			displayed.height === Math.round(rows * cells.heightPx) &&
+			displayed.cutoutKey === cutoutKey
+		) {
+			return displayed.image.render(columns + 2);
+		}
+	}
+
 	render(
 		coastline: Coastline,
 		rows: number,
-		markers: ReadonlyMap<number, number>,
+		markers: ReadonlyMap<number, readonly number[]>,
 		borders: readonly ProjectedBoundary[],
 		wet?: VisibleWater,
+		framed = false,
+		cutout?: MapImageCutout,
 	): string[] | undefined {
 		if (!this.showImages()) {
 			this.dispose();
 			return undefined;
 		}
 		const cells = getCellDimensions();
-		const width = Math.round(coastline.columns * cells.widthPx);
+		const columns = coastline.columns + (framed ? 2 : 0);
+		const inset = framed ? Math.round(cells.widthPx) : 0;
+		const width = Math.round(columns * cells.widthPx);
 		const height = Math.round(rows * cells.heightPx);
+		const cutoutKey = cutout && JSON.stringify(cutout);
 		const key = JSON.stringify([
 			width,
 			height,
@@ -597,6 +683,7 @@ export class RegionalEdgeMapImage {
 			[...markers],
 			borders.map(({ id, opacity, color }) => [id, opacity, color]),
 			wet && [wet.frame.data.id, wet.frame.opacity],
+			cutoutKey,
 		]);
 		if (this.#displayed && (this.#displayed.width !== width || this.#displayed.height !== height)) this.dispose();
 		if (this.#entry?.theme !== theme || this.#entry.key !== key) {
@@ -606,20 +693,26 @@ export class RegionalEdgeMapImage {
 			void Promise.resolve()
 				.then(async () => {
 					if (this.#entry !== entry) return;
-					const png = brailleMapPng(coastline, rows, markers, width, height, borders, wet);
+					const pixels = cutout && {
+						left: Math.round(cutout.left * cells.widthPx),
+						right: Math.round((cutout.left + cutout.width) * cells.widthPx),
+						bottom: Math.round(cutout.rows * cells.heightPx),
+					};
+					const png = brailleMapPng(coastline, rows, markers, width, height, borders, wet, inset, pixels);
 					entry.image = new Image(
 						png.toBase64(),
 						"image/png",
 						{ fallbackColor: text => theme.fg("dim", text) },
 						{
 							filename: "Regional Edge map",
-							maxWidthCells: coastline.columns,
+							maxWidthCells: columns,
 							maxHeightCells: rows,
+							previewMaxPixels: width * height,
 							onReady: this.refresh,
 						},
 						{ widthPx: width, heightPx: height },
 					);
-					await entry.image.ready(coastline.columns + 2);
+					await entry.image.ready(columns + 2);
 					if (this.#entry !== entry) return;
 					entry.status = "ready";
 					this.refresh();
@@ -637,26 +730,26 @@ export class RegionalEdgeMapImage {
 		const entry = this.#entry;
 		if (!entry?.image || entry.status === "preparing") {
 			// Keep the placed frame while the next pose is rasterized and prepared.
-			return this.#displayed?.image.render(coastline.columns + 2);
+			return this.heldFrame(columns, rows, cutoutKey);
 		}
 		const image = entry.image;
-		const lines = image.render(coastline.columns + 2);
+		const lines = image.render(columns + 2);
 		entry.status = "settled";
 		if (this.#displayed?.image !== image) this.#displayed?.image.dispose();
 		if (!lines.some(line => TERMINAL.isImageLine(line))) {
 			this.#displayed = undefined;
 			return undefined;
 		}
-		this.#displayed = { width, height, image };
+		this.#displayed = { width, height, image, cutoutKey };
 		return lines;
 	}
 }
 
-export function regionalEdgeMapSize(width: number, maxRows = Infinity) {
+export function regionalEdgeMapSize(width: number, maxRows = Infinity, framed = false) {
 	const cells = getCellDimensions();
 	const rowsPerColumn = cells.widthPx / (mapAspect * cells.heightPx);
-	const columns = Math.min(width, 108, Math.floor(maxRows / rowsPerColumn));
-	const rows = Math.max(1, Math.round(columns * rowsPerColumn));
+	const columns = width - (framed ? 2 : 0);
+	const rows = Math.max(1, Math.min(maxRows, Math.round(width * rowsPerColumn)));
 	return { columns, rows, aspect: (columns * cells.widthPx) / (rows * cells.heightPx) };
 }
 
@@ -667,7 +760,7 @@ export function renderRegionalEdgeMap(
 	image?: RegionalEdgeMapImage,
 	viewport: MapViewport = {},
 ): string[] {
-	const { columns, rows, aspect } = regionalEdgeMapSize(width, viewport.maxRows);
+	const { columns, rows, aspect } = regionalEdgeMapSize(width, viewport.maxRows, viewport.framed);
 	if (columns < 20) {
 		image?.dispose();
 		return [];
@@ -691,16 +784,9 @@ export function renderRegionalEdgeMap(
 	}
 
 	const ascii = theme.getSymbolPreset() === "ascii";
-	const style = ascii
-		? "ascii"
-		: preference === "auto"
-			? TERMINAL.id === "ghostty"
-				? "braille"
-				: "quadrants"
-			: preference;
 	const local = viewport.land;
 	const land =
-		local && west >= local.bounds[0] && bottom >= local.bounds[1] && east <= local.bounds[2] && top <= local.bounds[3]
+		local && west < local.bounds[2] && bottom < local.bounds[3] && east > local.bounds[0] && top > local.bounds[1]
 			? local
 			: worldLand;
 	const coastline = buildCoastline(columns, rows, frame, land);
@@ -711,16 +797,14 @@ export function renderRegionalEdgeMap(
 	// At country scale, allow a coastal point to resolve within one source-map pixel.
 	const pixel = (land.bounds[2] - land.bounds[0]) / land.width;
 	const snapRadius = Math.max(2, Math.min(10, Math.ceil((pixel * columns * 2) / span)));
-	const markers = new Map<number, number>();
+	const markers = new Map<number, number[]>();
 	let placed = 0;
 	for (const site of plottable) {
 		const x = Math.min(columns * 2 - 1, Math.floor(((site.longitude! - frame[0]) / span) * columns * 2));
 		const y = Math.min(rows * 4 - 1, Math.floor((projectedTop - projectLatitude(site.latitude!)) * dotRowsPerUnit));
 		const point = nearestLandDot(coastline, x, y, snapRadius, wet?.dots);
 		if (!point) continue;
-		const [col, row] = point;
-		const cell = Math.floor(row / 4) * columns + Math.floor(col / 2);
-		markers.set(cell, (markers.get(cell) ?? 0) | brailleDots[(row % 4) * 2 + (col % 2)]!);
+		placeMarker(markers, columns, rows, ...point);
 		placed++;
 	}
 	const truecolor = theme.getColorMode() === "truecolor";
@@ -730,14 +814,17 @@ export function renderRegionalEdgeMap(
 		: viewport.boundaries;
 	const borders = [...coastline.outlets];
 	if (layers) borders.push(...projectBoundaries(layers, frame, columns * 2, rows * 4, viewport.moving));
-	const graphics =
-		style === "braille" && TERMINAL.imageProtocol ? image?.render(coastline, rows, markers, borders, wet) : undefined;
-	if (style !== "braille" || !TERMINAL.imageProtocol) image?.dispose();
+	const canRenderGraphics = !ascii && preference !== "quadrants" && TERMINAL.imageProtocol;
+	const graphics = canRenderGraphics
+		? image?.render(coastline, rows, markers, borders, wet, viewport.framed, viewport.cutout)
+		: undefined;
+	if (!canRenderGraphics) image?.dispose();
+	const textStyle = ascii ? "ascii" : preference === "braille" || image?.pending ? "braille" : "quadrants";
 	const bordersByCell = graphics ? undefined : boundaryCells(borders, columns, rows);
 	const map =
 		graphics ??
 		Array.from({ length: rows }, (_, row) =>
-			paintRow(coastline, row, style, markers, bordersByCell!, truecolor, wet),
+			paintRow(coastline, row, textStyle, markers, bordersByCell!, truecolor, wet),
 		);
 	if (map.length < rows) map.push(...Array<string>(rows - map.length).fill(""));
 	const dot = theme.fg("success", ascii ? "o" : "●");

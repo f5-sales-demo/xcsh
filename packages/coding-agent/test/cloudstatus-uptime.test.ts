@@ -35,8 +35,10 @@ import {
 	unprojectLatitude,
 	worldBounds,
 } from "../src/map/regional-edge-geography";
-import { renderRegionalEdgeMap } from "../src/map/regional-edge-map";
+import { RegionalEdgeMapImage, regionalEdgeMapSize, renderRegionalEdgeMap } from "../src/map/regional-edge-map";
+import { regionalEdgeLand } from "../src/map/regional-edge-map-land";
 import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
+import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
 import { ArtifactReader } from "../src/modes/components/artifact-reader";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
 import { CloudstatusPopList } from "../src/modes/components/cloudstatus-pop-list";
@@ -431,6 +433,11 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 	const saved: CloudstatusReport = JSON.parse(JSON.stringify(view));
 	const card = new CloudstatusCardComponent("cloud", saved, requestRender);
 	let handoff: readonly string[] | undefined;
+	let mapPanel: RegionalEdgePanel | undefined;
+	const closeMap = () => {
+		mapPanel?.dispose();
+		mapPanel = undefined;
+	};
 	const viewport = new TranscriptViewport(
 		() => "test",
 		() => "F4",
@@ -448,16 +455,15 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 							componentIds: ids,
 						},
 					);
-					reader.togglePanel(
-						"map",
-						"Regional Edge Map",
-						() =>
-							new RegionalEdgeExplorer({
-								data: () => fresh,
-								mapStyle: () => "braille",
-								reducedMotion: () => reducedMotion,
-								requestRender,
-							}),
+					mapPanel = new RegionalEdgePanel(
+						new RegionalEdgeExplorer({
+							data: () => fresh,
+							mapStyle: () => "braille",
+							reducedMotion: () => reducedMotion,
+							requestRender,
+						}),
+						() => 42,
+						closeMap,
 					);
 				},
 				toggle: () =>
@@ -467,21 +473,33 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		},
 	);
 	viewport.addChild(card);
-	viewport.addChild({
-		render: width => {
-			const panel = reader.activePanel("map");
-			return panel instanceof RegionalEdgeExplorer ? panel.renderMap(width) : [];
-		},
-		invalidate() {},
-	});
-
 	const sidebar = () => reader.render(reader.width(120), 30).map(line => Bun.stripANSI(line));
-	const transcript = () => viewport.render(120 - reader.width(120) - 1).map(line => Bun.stripANSI(line));
-	const map = () => {
-		const lines = transcript();
-		const start = lines.findIndex(line => line.includes("API site"));
-		return start < 0 ? [] : lines.slice(start);
+	const transcript = () => {
+		const width = 120 - (reader.available() ? reader.width(120) + 1 : 0);
+		const source = viewport.render(width);
+		const projected = viewport.project(source, 42, width);
+		return viewport.paint(projected, 0, width, 46).map(line => Bun.stripANSI(line));
 	};
+	const click = (row: number, col: number) => {
+		expect(row).toBeGreaterThanOrEqual(0);
+		for (const suffix of ["M", "m"]) {
+			const event = parseSgrMouse(`\x1b[<0;${col + 1};${row + 1}${suffix}`)!;
+			mapPanel!.routeMouse(event, event.row, event.col);
+		}
+	};
+	const dropdown = () => {
+		click(
+			map().findIndex(line => line.includes("Regional Edges ▾")),
+			5,
+		);
+		return map();
+	};
+	const selectNext = (key: string) => {
+		dropdown();
+		mapPanel!.handleInput(key);
+		mapPanel!.handleInput("\r");
+	};
+	const map = () => mapPanel?.render(120).map(line => Bun.stripANSI(line)) ?? [];
 	try {
 		viewport.render(120);
 		expect(map()).toEqual([]);
@@ -497,15 +515,14 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		card.rowDisclosures.find(control => control.id === "cloud:pops:map")!.activate!();
 		expect(handoff).toEqual(["tokyo", "phoenix"]);
 		expect(reader.panelVisible("cloud")).toBe(false);
-		expect(reader.panelVisible("map")).toBe(true);
+		expect(reader.available()).toBe(false);
 		const original = map();
-		const initialList = sidebar();
 		expect(original[0]).toContain("World · ● 2 API sites");
+		const initialList = dropdown();
 		expect(initialList.some(line => line.includes("Tokyo, ty8-tky"))).toBe(true);
-		expect(initialList.some(line => line.includes("API site") || /[\u2800-\u28ff]/u.test(line))).toBe(false);
-
-		reader.handleInput("\x1b[B");
-		reader.handleInput("\r");
+		expect(initialList.some(line => line.includes("Dallas"))).toBe(false);
+		mapPanel!.handleInput("\x1b[B");
+		mapPanel!.handleInput("\r");
 		expect(map()[0]).toContain("Asia");
 		expect(map().slice(1)).toEqual(original.slice(1));
 		await Bun.sleep(180);
@@ -517,26 +534,22 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		expect(intermediate).toHaveLength(original.length);
 		expect(region).toHaveLength(original.length);
 		expect(region.slice(1)).not.toEqual(intermediate.slice(1));
-		expect(sidebar()).toEqual(initialList);
 
-		reader.handleInput("\x1b[A");
-		reader.handleInput("\r");
+		selectNext("\x1b[A");
 		await Bun.sleep(480);
 		expect(map()).toEqual(original);
 
 		reducedMotion = true;
-		const click = (title: string) => {
-			const row = sidebar().findIndex(line => line.trimStart().startsWith(title));
-			for (const suffix of ["M", "m"]) {
-				const event = parseSgrMouse(`\x1b[<0;6;${row + 1}${suffix}`)!;
-				reader.routeMouse(event, event.row, event.col);
-			}
-		};
-		click("Japan");
+		const select = (title: string) =>
+			click(
+				dropdown().findIndex(line => line.includes(title)),
+				6,
+			);
+		select("Japan");
 		const country = map();
 		expect(country[0]).toContain("Japan · ● 1 API site");
 		expect(country.slice(1)).not.toEqual(region.slice(1));
-		click("Tokyo, ty8-tky");
+		select("Tokyo, ty8-tky");
 		const metro = map();
 		expect(metro[0]).toContain("Japan · Tokyo (mainland) · ● 1 API site");
 		expect(country).toHaveLength(original.length);
@@ -544,13 +557,13 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		expect(metro.slice(1)).not.toEqual(country.slice(1));
 
 		reducedMotion = false;
-		reader.handleInput("\x1b[A");
-		reader.handleInput("\r");
-		reader.closePanel("map");
+		selectNext("\x1b[A");
+		const rows = map();
+		const bar = rows.findIndex(line => line.includes("Regional Edges"));
+		click(bar, rows[bar]!.indexOf("Close"));
 		const afterClose = renders;
 		await Bun.sleep(100);
 		expect(renders).toBe(afterClose);
-		expect(reader.panelVisible("map")).toBe(false);
 		expect(map()).toEqual([]);
 
 		card.report = { ...saved, enrichment: undefined };
@@ -566,6 +579,7 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		viewport.render(120);
 		expect(card.rowDisclosures.some(row => row.id === "cloud:pops:map")).toBe(false);
 	} finally {
+		closeMap();
 		viewport.clear();
 		reader.reset();
 	}
@@ -686,7 +700,7 @@ test("projects boundary paths at their Mercator row and interpolates zoom in pro
 	);
 });
 
-test("fits the 16:9 Mercator map in measured terminal cells and when height is limited", async () => {
+test("fills the transcript width and uses the available height in measured terminal cells", async () => {
 	await initTheme(false, "unicode");
 	const previous = getCellDimensions();
 	const sites = [{ name: "inland", longitude: -100, latitude: 43 }];
@@ -697,11 +711,12 @@ test("fits the 16:9 Mercator map in measured terminal cells and when height is l
 		] as const) {
 			setCellDimensions({ widthPx, heightPx });
 			for (const maxRows of [undefined, 12]) {
-				const [, ...map] = renderRegionalEdgeMap(sites, 76, "braille", undefined, { maxRows });
+				const [, ...map] = renderRegionalEdgeMap(sites, 164, "braille", undefined, { maxRows });
 				const columns = visibleWidth(map[0]!);
-				expect(columns).toBeLessThanOrEqual(76);
-				expect(map.length).toBeLessThanOrEqual(maxRows ?? Infinity);
-				expect(Math.abs(map.length * heightPx - (columns * widthPx * 9) / 16)).toBeLessThanOrEqual(heightPx / 2);
+				expect(columns).toBe(164);
+				expect(map.length).toBe(
+					Math.min(maxRows ?? Infinity, Math.round((columns * widthPx * 9) / (16 * heightPx))),
+				);
 			}
 		}
 	} finally {
@@ -741,6 +756,139 @@ test("rasterizes fractional map dots and applies each border fade once", () => {
 	expect(colorAt(5, 4)).toEqual([4, 13, 32]);
 });
 
+test("rounds the marker fade even when the map dots are not square", () => {
+	const width = 32;
+	const ocean: [number, number, number] = [4, 13, 32];
+	const green: [number, number, number] = [150, 255, 108];
+	const raster = new RegionalEdgeMapRaster(width, width, ocean);
+	raster.markers([[16.5, 16.5]], 8, 12, green);
+	const png = raster.png();
+	const idat = png.indexOf("IDAT");
+	const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+	const colorAt = (dx: number, dy: number) => {
+		const start = (16 + dy) * (width * 3 + 1) + 1 + (16 + dx) * 3;
+		return [...pixels.subarray(start, start + 3)];
+	};
+	expect(colorAt(4, 4)).toEqual(green);
+	expect(colorAt(9, 0)).toEqual(colorAt(0, 9));
+	expect(colorAt(9, 0)[1]).toBeGreaterThan(ocean[1]);
+	expect(colorAt(9, 0)[1]).toBeLessThan(green[1]);
+	expect(colorAt(9, 9)).toEqual(ocean);
+});
+
+test("renders a continuous 3×3 PoP gradient at measured resolution with evenly spaced map dots", async () => {
+	await initTheme(false, "unicode");
+	const previousCells = getCellDimensions();
+	const previousProtocol = TERMINAL.imageProtocol;
+	const sites = [{ name: "test site", latitude: 23, longitude: 24 }];
+	const viewport = {
+		bounds: [22, 22.5, 26, 23.5] as const,
+		land: {
+			bounds: [20, 20, 28, 26] as const,
+			width: 32,
+			spans: Array.from({ length: 24 }, () => [0, 32]),
+		},
+	};
+	let showImages = true;
+	const image = new RegionalEdgeMapImage(
+		() => {},
+		() => showImages,
+	);
+	const render = (style: "auto" | "braille" | "quadrants" = "auto") =>
+		renderRegionalEdgeMap(sites, 40, style, image, viewport);
+	const braille = /[\u2801-\u28ff]/u;
+	try {
+		setCellDimensions({ widthPx: 16, heightPx: 33 });
+		setTerminalImageProtocol(null);
+		expect(Bun.stripANSI(render().join("\n"))).not.toMatch(braille);
+		expect(Bun.stripANSI(render("braille").join("\n"))).toMatch(braille);
+		setTerminalImageProtocol(ImageProtocol.Kitty);
+		showImages = false;
+		expect(Bun.stripANSI(render().join("\n"))).not.toMatch(braille);
+		showImages = true;
+		expect(Bun.stripANSI(render("quadrants").join("\n"))).not.toMatch(braille);
+		render();
+		const deadline = performance.now() + 2000;
+		let source: ReturnType<typeof inspectionImages>[number] | undefined;
+		do {
+			const lines = render();
+			const id = lines.at(-1)?.match(/\x1b\]777;xcsh-image-frame;(\d+);/u)?.[1];
+			if (id) source = inspectionImages().find(entry => entry.id === Number(id));
+			if (!source) await Bun.sleep(10);
+		} while (!source && performance.now() < deadline);
+		expect(source).toBeDefined();
+
+		const widthPx = 640;
+		const heightPx = 363;
+		expect(getImageDimensions(source!.data, source!.mimeType)).toEqual({ widthPx, heightPx });
+		const png = Buffer.from(source!.data, "base64");
+		const idat = png.indexOf("IDAT");
+		const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+		const redAt = (x: number, y: number) => pixels[y * (widthPx * 3 + 1) + x * 3 + 1]!;
+		const { columns, rows, aspect } = regionalEdgeMapSize(40);
+		const [west, bottom, east, top] = fitMercatorFrame(viewport.bounds, aspect, false);
+		const { longitude, latitude } = sites[0]!;
+		const dotX = Math.floor(((longitude - west) / (east - west)) * columns * 2);
+		const dotY = Math.floor(
+			((projectLatitude(top) - projectLatitude(latitude)) / (projectLatitude(top) - projectLatitude(bottom))) *
+				rows *
+				4,
+		);
+		const [, ...textMap] = renderRegionalEdgeMap(sites, 40, "braille", undefined, viewport);
+		const expectedMasks = new Map<number, number>();
+		const dots = [1, 8, 2, 16, 4, 32, 64, 128];
+		for (let row = dotY - 1; row <= dotY + 1; row++) {
+			for (let col = dotX - 1; col <= dotX + 1; col++) {
+				const cell = Math.floor(row / 4) * columns + Math.floor(col / 2);
+				const bit = dots[(row % 4) * 2 + (col % 2)]!;
+				expectedMasks.set(cell, (expectedMasks.get(cell) ?? 0) | bit);
+			}
+		}
+		for (const [cell, mask] of expectedMasks) {
+			const row = Bun.stripANSI(textMap[Math.floor(cell / columns)]!);
+			expect(row[cell % columns]).toBe(String.fromCodePoint(0x2800 + mask));
+		}
+
+		const colorAtDot = (col: number, row: number) => {
+			const x = Math.floor((col + 0.5) * (widthPx / (columns * 2)));
+			const y = Math.floor((row + 0.5) * (heightPx / (rows * 4)));
+			const start = y * (widthPx * 3 + 1) + x * 3 + 1;
+			return [...pixels.subarray(start, start + 3)];
+		};
+		for (const dy of [-0.5, 0, 0.5]) {
+			for (const dx of [-0.5, 0, 0.5]) {
+				expect(colorAtDot(dotX + dx, dotY + dy)).toEqual([150, 255, 108]);
+			}
+		}
+		const greenAtDot = (col: number, row: number) => colorAtDot(col, row)[1]!;
+		for (const dy of [-1, 1]) {
+			for (const dx of [-1, 1]) {
+				const corner = greenAtDot(dotX + dx, dotY + dy);
+				expect(corner).toBeGreaterThan(greenAtDot(dotX + dx * 2, dotY + dy * 2));
+				for (const side of [greenAtDot(dotX + dx, dotY), greenAtDot(dotX, dotY + dy)]) {
+					expect(side).toBeGreaterThan(corner);
+					expect(side).toBeLessThan(255);
+				}
+			}
+		}
+
+		const gap = redAt(0, 0);
+		// Sample multiple adjacent columns and rows, including across the 2×4 cell boundaries.
+		for (let col = 0; col < 8; col++) {
+			expect(redAt(col * 8 + 4, 4)).toBeGreaterThan(gap + 20);
+			expect(redAt(col * 8, 4)).toBe(gap);
+		}
+		for (let row = 0; row < 12; row++) {
+			expect(redAt(4, Math.floor((row + 0.5) * 8.25))).toBeGreaterThan(gap + 20);
+			expect(redAt(4, Math.floor(row * 8.25))).toBe(gap);
+		}
+	} finally {
+		image.dispose();
+		setCellDimensions(previousCells);
+		setTerminalImageProtocol(previousProtocol);
+	}
+});
+
 test("keeps country outlines during the Asia to India zoom and adds India's subdivisions", async () => {
 	const previous = Bun.env.COLORTERM;
 	const view: CloudstatusReport = {
@@ -768,6 +916,7 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 		requestRender() {},
 	});
 	const selectNext = () => {
+		explorer.openDropdown(20);
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\r");
 	};
@@ -776,104 +925,113 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 	Bun.env.COLORTERM = "truecolor";
 	try {
 		await initTheme(false, "unicode");
-		const world = explorer.renderMap(76);
+		const world = explorer.render(76).slice(1, -1);
 		expect(world.join("\n")).not.toContain(countryInk);
 
 		selectNext();
-		const asia = explorer.renderMap(76);
-		expect(Bun.stripANSI(asia[0]!)).toStartWith("Asia ·");
+		const asia = explorer.render(76).slice(1, -1);
+		expect(Bun.stripANSI(asia[0]!)).toContain("Asia ·");
 		expect(asia.join("\n")).toContain(countryInk);
 		expect(asia.join("\n")).not.toContain(subdivisionInk);
 
 		reducedMotion = false;
 		selectNext();
 		await Bun.sleep(190);
-		const inFlight = explorer.renderMap(76);
+		const inFlight = explorer.render(76).slice(1, -1);
 		expect(inFlight.join("\n")).toContain(countryInk);
 		expect(inFlight).toHaveLength(asia.length);
 
 		await Bun.sleep(300);
-		const india = explorer.renderMap(76);
-		expect(Bun.stripANSI(india[0]!)).toStartWith("India ·");
+		const india = explorer.render(76).slice(1, -1);
+		expect(Bun.stripANSI(india[0]!)).toContain("India ·");
 		expect(india.join("\n")).toContain(countryInk);
 		expect(india.join("\n")).toContain(subdivisionInk);
 		expect(india).toHaveLength(asia.length);
 	} finally {
-		explorer.suspend();
+		explorer.unmount();
 		if (previous === undefined) delete Bun.env.COLORTERM;
 		else Bun.env.COLORTERM = previous;
 	}
 });
 
-test("renders the same 16:9 Kitty canvas from World through a metro and back", async () => {
-	await initTheme(false, "unicode");
-	const previousCells = getCellDimensions();
-	const previousProtocol = TERMINAL.imageProtocol;
-	const view: CloudstatusReport = {
-		...report,
-		briefing: {
-			...report.briefing!,
-			groups: [
-				{
-					...groups[2]!,
-					members: [{ id: "osaka", name: "Osaka, Japan", status: "operational", description: "" }],
-				},
-			],
-		},
-		enrichment: {
-			matched: { osaka: { name: "os1-osa", latitude: 34.69, longitude: 135.5 } },
-			unmatched: [],
-		},
-	};
-	const data = { groups: view.briefing!.groups.filter(group => group.regional), matched: view.enrichment?.matched };
-	const explorer = new RegionalEdgeExplorer({
-		data: () => data,
-		mapStyle: () => "braille",
-		reducedMotion: () => true,
-		showImages: () => true,
-		requestRender() {},
-	});
-	setCellDimensions({ widthPx: 9, heightPx: 18 });
-	setTerminalImageProtocol(ImageProtocol.Kitty);
-	let lastImage = 0;
+test.each([
+	{ columns: 64, cell: { widthPx: 9, heightPx: 18 }, rows: 18 },
+	{ columns: 128, cell: { widthPx: 32, heightPx: 32 }, rows: 72 },
+])(
+	"renders the measured Kitty canvas at $columns columns from World through a metro and back",
+	async ({ columns, cell, rows: height }) => {
+		await initTheme(false, "unicode");
+		const previousCells = getCellDimensions();
+		const previousProtocol = TERMINAL.imageProtocol;
+		const view: CloudstatusReport = {
+			...report,
+			briefing: {
+				...report.briefing!,
+				groups: [
+					{
+						...groups[2]!,
+						members: [{ id: "osaka", name: "Osaka, Japan", status: "operational", description: "" }],
+					},
+				],
+			},
+			enrichment: {
+				matched: { osaka: { name: "os1-osa", latitude: 34.69, longitude: 135.5 } },
+				unmatched: [],
+			},
+		};
+		const data = { groups: view.briefing!.groups.filter(group => group.regional), matched: view.enrichment?.matched };
+		const explorer = new RegionalEdgeExplorer({
+			data: () => data,
+			mapStyle: () => "braille",
+			reducedMotion: () => true,
+			showImages: () => true,
+			requestRender() {},
+		});
+		setCellDimensions(cell);
+		setTerminalImageProtocol(ImageProtocol.Kitty);
+		const dimensions = { widthPx: columns * cell.widthPx, heightPx: height * cell.heightPx };
+		let lastImage = 0;
 
-	const expectCanvas = async (title: string) => {
-		const deadline = performance.now() + 2000;
-		do {
-			const [label, ...rows] = explorer.renderMap(64);
-			expect(Bun.stripANSI(label!)).toStartWith(title);
-			const marker = rows.at(-1)?.match(/\x1b\]777;xcsh-image-frame;(\d+);\d+;(\d+);(\d+);(\d+)\x07/u);
-			const id = Number(marker?.[1]);
-			if (marker && id !== lastImage) {
-				expect(marker.slice(2).map(Number)).toEqual([18, 576, 324]);
-				expect(rows).toHaveLength(18);
-				const source = inspectionImages().find(image => image.id === id);
-				expect(source).toBeDefined();
-				expect(getImageDimensions(source!.data, source!.mimeType)).toEqual({ widthPx: 576, heightPx: 324 });
-				lastImage = id;
-				return;
+		const expectCanvas = async (title: string) => {
+			const deadline = performance.now() + 2000;
+			do {
+				const [label, ...rows] = explorer.render(columns).slice(1, -1);
+				expect(Bun.stripANSI(label!)).toContain(title);
+				const marker = rows.at(-1)?.match(/\x1b\]777;xcsh-image-frame;(\d+);\d+;(\d+);(\d+);(\d+)\x07/u);
+				const id = Number(marker?.[1]);
+				if (marker && id !== lastImage) {
+					expect(marker.slice(2).map(Number)).toEqual([height, dimensions.widthPx, dimensions.heightPx]);
+					expect(rows).toHaveLength(height);
+					const source = inspectionImages().find(image => image.id === id);
+					expect(source).toBeDefined();
+					expect(getImageDimensions(source!.data, source!.mimeType)).toEqual(dimensions);
+					lastImage = id;
+					return;
+				}
+				await Bun.sleep(10);
+			} while (performance.now() < deadline);
+			throw new Error(`No fresh Kitty image for ${title}`);
+		};
+
+		try {
+			await expectCanvas("World ·");
+			for (const title of ["Asia ·", "Japan · ●", "Japan · Osaka"]) {
+				explorer.openDropdown(20);
+				explorer.handleInput("\x1b[B");
+				explorer.handleInput("\r");
+				await expectCanvas(title);
 			}
-			await Bun.sleep(10);
-		} while (performance.now() < deadline);
-		throw new Error(`No fresh Kitty image for ${title}`);
-	};
-
-	try {
-		await expectCanvas("World ·");
-		for (const title of ["Asia ·", "Japan · ●", "Japan · Osaka"]) {
-			explorer.handleInput("\x1b[B");
+			explorer.openDropdown(20);
+			for (let i = 0; i < 3; i++) explorer.handleInput("\x1b[A");
 			explorer.handleInput("\r");
-			await expectCanvas(title);
+			await expectCanvas("World ·");
+		} finally {
+			explorer.unmount();
+			setTerminalImageProtocol(previousProtocol);
+			setCellDimensions(previousCells);
 		}
-		for (let i = 0; i < 3; i++) explorer.handleInput("\x1b[A");
-		explorer.handleInput("\r");
-		await expectCanvas("World ·");
-	} finally {
-		explorer.suspend();
-		setTerminalImageProtocol(previousProtocol);
-		setCellDimensions(previousCells);
-	}
-});
+	},
+);
 
 test("keeps a zoomed map stage the same height and only plots sites in the camera", async () => {
 	await initTheme(false, "unicode");
@@ -992,20 +1150,21 @@ test("shows Lake Simcoe and distinguishes national and provincial borders in Can
 	Bun.env.COLORTERM = "truecolor";
 	try {
 		await initTheme(false, "unicode");
-		explorer.renderMap(108);
+		explorer.render(108).slice(1, -1);
+		explorer.openDropdown(20);
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\r");
-		const [label, ...map] = explorer.renderMap(108);
+		const [label, ...map] = explorer.render(108).slice(1, -1);
 		expect(Bun.stripANSI(label!)).toContain("Canada · ● 2 API sites");
 		const { widthPx, heightPx } = getCellDimensions();
-		const aspect = (108 * widthPx) / (map.length * heightPx);
+		const aspect = (106 * widthPx) / (map.length * heightPx);
 		const [west, south, east, north] = fitMercatorFrame(
 			countryCamera("Canada", Object.values(matched))!,
 			aspect,
 			false,
 		);
-		const column = Math.floor(((-79.33 - west) / (east - west)) * 108);
+		const column = 1 + Math.floor(((-79.33 - west) / (east - west)) * 106);
 		const row = Math.floor(
 			((projectLatitude(north) - projectLatitude(44.43)) / (projectLatitude(north) - projectLatitude(south))) *
 				map.length,
@@ -1014,9 +1173,109 @@ test("shows Lake Simcoe and distinguishes national and provincial borders in Can
 		expect(map.some(line => line.includes("\x1b[38;2;227;187;121m"))).toBe(true);
 		expect(map.some(line => line.includes("\x1b[38;2;145;191;229m"))).toBe(true);
 	} finally {
-		explorer.suspend();
+		explorer.unmount();
 		if (previous === undefined) delete Bun.env.COLORTERM;
 		else Bun.env.COLORTERM = previous;
+	}
+});
+
+test("resolves Japanese islands and nearby straits in the country-scale land atlas", async () => {
+	const { width, south, north, spans } = regionalEdgeLand;
+	const onLand = (longitude: number, latitude: number) => {
+		const column = Math.floor(((longitude + 180) * width) / 360);
+		const row = Math.floor(((north - latitude) * spans.length) / (north - south));
+		return spans[row]!.filter(edge => edge <= column).length % 2 === 1;
+	};
+	expect(onLand(138.38, 38.02)).toBe(true); // Sado
+	expect(onLand(133.29, 36.2)).toBe(true); // Dōgo
+	expect(onLand(129.55, 34.32)).toBe(false); // Tsushima Strait
+	expect(onLand(139.78, 35.48)).toBe(false); // Tokyo Bay
+
+	await initTheme(false, "unicode");
+	const sites = [
+		{ name: "Tokyo", latitude: 35.66, longitude: 139.72 },
+		{ name: "Osaka", latitude: 34.69, longitude: 135.5 },
+	];
+	const camera = countryCamera("Japan", sites)!;
+	const size = regionalEdgeMapSize(163, 49, true);
+	const [west, southEdge, east, northEdge] = fitMercatorFrame(camera, size.aspect, false);
+	const [label, ...map] = renderRegionalEdgeMap(sites, 163, "braille", undefined, {
+		bounds: camera,
+		maxRows: 49,
+		framed: true,
+	});
+	expect(Bun.stripANSI(label!)).toContain("2 API sites");
+	const x = Math.floor(((138.38 - west) / (east - west)) * size.columns * 2);
+	const northY = projectLatitude(northEdge);
+	const southY = projectLatitude(southEdge);
+	const y = Math.floor(((northY - projectLatitude(38.02)) / (northY - southY)) * size.rows * 4);
+	const glyph = Bun.stripANSI(map[Math.floor(y / 4)]!)[Math.floor(x / 2)]!;
+	const dots = [1, 8, 2, 16, 4, 32, 64, 128];
+	expect((glyph.codePointAt(0)! - 0x2800) & dots[(y % 4) * 2 + (x % 2)]!).toBeGreaterThan(0);
+});
+
+test("bundles detailed coastlines for Mumbai and Osaka metro views", () => {
+	expect(metroBoundary("IN", "Mumbai")?.land?.width).toBe(1024);
+	expect(metroBoundary("JP", "Osaka")?.land?.width).toBe(1024);
+});
+
+test("keeps a detailed shoreline when a wider map extends beyond its raster", async () => {
+	await initTheme(false, "unicode");
+	const site = { name: "fixture", latitude: 0, longitude: 0 };
+	const [label, ...map] = renderRegionalEdgeMap([site], 120, "braille", undefined, {
+		bounds: [-1, -0.5, 1, 0.5],
+		maxRows: 12,
+		land: { bounds: [-0.2, -0.2, 0.2, 0.2], width: 64, spans: Array.from({ length: 32 }, () => [0, 64]) },
+	});
+	expect(Bun.stripANSI(label!)).toContain("● 1 API site");
+	const middle = Bun.stripANSI(map[Math.floor(map.length / 2)]!);
+	expect(middle.slice(0, 12)).toBe(" ".repeat(12));
+	expect(middle.slice(52, 66)).toMatch(/[\u2801-\u28ff]/u);
+});
+
+test("uses the detailed shoreline and territory boundary for the Hong Kong country view", async () => {
+	await initTheme(false, "unicode");
+	const site = { name: "hk2-hkg", latitude: 22.319, longitude: 114.17 };
+	const detail = metroBoundary("HK", "Hong Kong")!;
+	const land = detail.land!;
+	expect(land.width).toBe(1024);
+	const isLand = (longitude: number, latitude: number) => {
+		const [west, south, east, north] = land.bounds;
+		const x = Math.floor((land.width * (longitude - west)) / (east - west));
+		const y = Math.floor((land.spans.length * (north - latitude)) / (north - south));
+		return land.spans[y]!.filter(edge => edge <= x).length % 2 === 1;
+	};
+	expect(isLand(114.18, 22.26)).toBe(true);
+	expect(isLand(114.16, 22.295)).toBe(false);
+	expect(isLand(114.235, 22.17)).toBe(false);
+
+	const region: StatusGroup = {
+		...groups[2]!,
+		members: [{ id: "hk", name: "Hong Kong, Asia", status: "operational", description: "" }],
+	};
+	const data = selectRegionalEdges([region], { hk: site }, { query: "Hong Kong" });
+	expect(data.focus).toContain(":Hong Kong");
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "braille",
+		reducedMotion: () => true,
+		requestRender() {},
+	});
+	try {
+		const width = 72;
+		const water = metroWater("HK", "Hong Kong")!;
+		const expected = renderRegionalEdgeMap([site], width, "braille", undefined, {
+			framed: true,
+			bounds: metroCamera(detail.bounds, [site]),
+			land,
+			boundaries: [{ layer: detail.layer!, opacity: 1 }],
+			water: { data: water, opacity: 1 },
+		}).slice(1);
+		const actual = explorer.render(width).slice(2, -1);
+		expect(actual).toHaveLength(expected.length);
+		expect(actual.every((row, i) => Bun.stripANSI(row).slice(1, -1) === Bun.stripANSI(expected[i]!))).toBe(true);
+	} finally {
+		explorer.unmount();
 	}
 });
 
@@ -1036,6 +1295,45 @@ test("fits Canada around Toronto and Montréal when their coordinates are availa
 
 	const [fullWest, , fullEast] = countryCamera("CA", [])!;
 	expect(fullEast - fullWest).toBeGreaterThan(60);
+});
+
+test.each([
+	{
+		border: "California–Nevada",
+		points: [
+			[-120, 41.25],
+			[-120, 39.5],
+			[-117.76, 37.42],
+			[-116.18, 36.21],
+		] as const,
+	},
+	{
+		border: "Colorado–Kansas",
+		points: [
+			[-102.04, 37.56],
+			[-102.04, 38.12],
+			[-102.05, 38.69],
+			[-102.05, 39.81],
+		] as const,
+	},
+	{
+		border: "Iowa–Illinois",
+		points: [
+			[-91.41, 40.55],
+			[-90.95, 41.03],
+			[-90.34, 41.66],
+			[-90.17, 42.1],
+		] as const,
+	},
+])("projects the $border state border", ({ points }) => {
+	const layer = administrativeLayer("US")!;
+	// Sample Natural Earth v5.1.2 along each line, allowing for simplification and rounding.
+	const tolerance = 0.07;
+	for (const [lon, lat] of points) {
+		const bounds = [lon - tolerance, lat - tolerance, lon + tolerance, lat + tolerance] as const;
+		const [boundary] = projectBoundaries([{ layer, opacity: 1 }], bounds, 160, 90);
+		expect(boundary?.segments.length ?? 0).toBeGreaterThan(0);
+	}
 });
 
 test("uses continent, country, and metro zoom levels with the corresponding borders", async () => {
@@ -1134,14 +1432,16 @@ test("selecting either same-metro PoP puts its green marker at the center of the
 		requestRender() {},
 	});
 	const select = (code: string) => {
-		const rows = explorer.render(56, 20);
+		explorer.render(73).slice(1, -1);
+		explorer.openDropdown(20);
+		const rows = explorer.renderDropdown(56, 20);
 		const row = rows.findIndex(line => Bun.stripANSI(line).includes(code));
 		expect(row).toBeGreaterThanOrEqual(0);
 		for (const suffix of ["M", "m"]) {
 			const event = parseSgrMouse(`\x1b[<0;6;${row + 1}${suffix}`)!;
-			explorer.routeMouse(event, event.row, event.col);
+			explorer.routeMouse(event, event.row);
 		}
-		const [label, ...map] = explorer.renderMap(73);
+		const [label, ...map] = explorer.render(73).slice(1, -1);
 		expect(Bun.stripANSI(label!)).toContain("Italy · Milan");
 		const middle = (map.length - 1) / 2;
 		expect(
@@ -1152,7 +1452,7 @@ test("selecting either same-metro PoP puts its green marker at the center of the
 	try {
 		expect(select("Milan, mil1")).not.toEqual(select("Milan, mil2"));
 	} finally {
-		explorer.suspend();
+		explorer.unmount();
 		if (previous === undefined) delete Bun.env.COLORTERM;
 		else Bun.env.COLORTERM = previous;
 	}
@@ -1258,7 +1558,7 @@ test("fills the country zoom canvas with surrounding geography at both sides", a
 	expect(northernRows.some(row => /[\u2801-\u28ff]/u.test(row.slice(-6)))).toBe(true);
 });
 
-test("gives two land sites in one terminal cell separate green Braille dots", async () => {
+test("keeps both projected land-site centers when Braille markers overlap in a cell", async () => {
 	await initTheme(false, "unicode");
 	const [legend, ...land] = renderRegionalEdgeMap(
 		[
@@ -1275,7 +1575,9 @@ test("gives two land sites in one terminal cell separate green Braille dots", as
 	const row = Math.floor(westDotRow / 4);
 	expect(Math.floor(eastDotRow / 4)).toBe(row);
 	const bits = [1, 8, 2, 16, 4, 32, 64, 128];
-	const glyph = String.fromCodePoint(0x2800 + (bits[(westDotRow % 4) * 2]! | bits[(eastDotRow % 4) * 2 + 1]!));
+	const centerBits = bits[(westDotRow % 4) * 2 + (westDotCol % 2)]! | bits[(eastDotRow % 4) * 2 + (eastDotCol % 2)]!;
+	const glyph = Bun.stripANSI(land[row]!)[Math.floor(westDotCol / 2)]!;
+	expect((glyph.charCodeAt(0) - 0x2800) & centerBits).toBe(centerBits);
 	expect(land[row]).toContain(popMarkerInk() + glyph);
 	expect(land.join("\n")).toMatch(/[⠁-⣿]/u);
 	expect(land.every(line => visibleWidth(line) <= 108)).toBe(true);
@@ -1294,9 +1596,10 @@ test("keeps inland metro PoPs on the Braille dots projected from their coordinat
 	for (const site of sites) {
 		const [x, y] = worldMapDot(site.longitude, site.latitude, 108, map.length);
 		const row = map[Math.floor(y / 4)]!;
-		const marker = String.fromCharCode(0x2800 + dots[(y % 4) * 2 + (x % 2)]!);
-		expect(Bun.stripANSI(row)[Math.floor(x / 2)]).toBe(marker);
-		expect(row).toContain(popMarkerInk() + marker);
+		const glyph = Bun.stripANSI(row)[Math.floor(x / 2)]!;
+		const centerBit = dots[(y % 4) * 2 + (x % 2)]!;
+		expect((glyph.charCodeAt(0) - 0x2800) & centerBit).toBe(centerBit);
+		expect(row).toContain(popMarkerInk() + glyph);
 	}
 });
 

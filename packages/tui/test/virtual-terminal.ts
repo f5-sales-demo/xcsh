@@ -182,12 +182,13 @@ export class VirtualTerminal implements Terminal {
 		return lines;
 	}
 
-	isInverse(row: number, col: number): boolean {
+	getCell(row: number, col: number) {
 		const buffer = this.xterm.buffer.active;
-		return !!buffer
-			.getLine(buffer.viewportY + row)
-			?.getCell(col)
-			?.isInverse();
+		return buffer.getLine(buffer.viewportY + row)?.getCell(col);
+	}
+
+	isInverse(row: number, col: number): boolean {
+		return !!this.getCell(row, col)?.isInverse();
 	}
 
 	/**

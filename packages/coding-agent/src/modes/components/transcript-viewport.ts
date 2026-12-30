@@ -35,7 +35,7 @@ import {
 } from "./transcript-selection";
 import {
 	type PaintedTooltip,
-	paintTranscriptTooltip,
+	paintTranscriptOverlay,
 	placeTranscriptTooltip,
 	type RelatedStatusNotice,
 	type TranscriptTooltip,
@@ -636,7 +636,7 @@ export class TranscriptViewport extends DisposableContainer {
 		this.#tooltipPanel = undefined;
 		const popup = this.#placeTooltip(width, Math.min(this.#height, lines.length), visible);
 		if (popup) {
-			const overlay = paintTranscriptTooltip(painted, popup, width);
+			const overlay = paintTranscriptOverlay(painted, popup, width);
 			if (overlay !== painted) {
 				this.#tooltipPanel = popup;
 				painted = overlay;

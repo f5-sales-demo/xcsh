@@ -7,12 +7,16 @@ sidebar:
 
 Run `/map` to open the Regional Edge explorer at World. It works before model
 setup. Run `/map regional-edges Canada` to focus Canada, or replace the query with
-a continent, metro, or site code. Multiple matches appear together. The
-viewport is in the transcript and the scrollable PoP list is in the sidebar.
+a continent, country, metro, or site code. Multiple matches appear together.
+Open **Regional Edges** above the map to browse World and the published PoPs
+by continent and country. Slash queries set the starting view and keep the
+worldwide list available. Maps opened from Cloudstatus show the PoPs supplied
+by that result.
 
-Public sessions show published PoP names by continent. With an authenticated
-F5 context, the explorer adds country and metro grouping, site codes, and green
-markers for API coordinates. Choose a region to see country borders. Choose a
+Public sessions can browse published PoP names while coordinates are unavailable.
+With an authenticated F5 context, the explorer adds API site codes and green
+markers using the latitude and longitude returned by the site inventory API.
+Near a coarse coastline, the renderer can move a marker to the nearest land dot. Choose a region to see country borders. Choose a
 country to add its first administrative subdivisions, or a metro to see its
 available city limits and mapped rivers, lakes, canals, and reservoirs. Choose **World** to reset. Green
 markers use the active context's Regional Edge coordinates. Selecting a PoP
@@ -21,8 +25,10 @@ metro view uses the water snapshot that covers the fitted canvas. Canada’s
 country view adds larger lakes and main river channels around Toronto and
 Montréal.
 
-The boundary and water data are bundled for offline rendering. Major lakes
-and their mapped outflow rivers appear at every zoom level. National and
+The land, boundary, and water data are bundled for offline rendering. The
+worldwide land mask samples Natural Earth’s 1:10m coastline. Metro views use
+denser samples around their own footprints. Major lakes and
+their mapped outflow rivers appear at every zoom level. National and
 subdivision lines, major lake outlines, and river centerlines use [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/).
 Municipal boundaries and detailed regional and metro water use [Overture Maps](https://docs.overturemaps.org/attribution/).
 Supplemental outlet channels and detailed metro water include data from ©
@@ -33,9 +39,18 @@ Greater London is from the Office for National Statistics under the
 [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 Contains OS data © Crown copyright and database right.
 
-Use the mouse or the arrow keys and Enter to select a location. Escape closes
-the sidebar. **Regional Edge Map Style** under **Appearance** switches between
-Braille and shaded quadrants. Reduced motion skips the zoom animation.
+The explorer opens in a full-screen panel that adapts to the terminal.
+After opening `/map`, press Enter to open **Regional Edges**. Use Left, Right,
+or Tab to move between **Regional Edges** and the close control. In the list,
+Left moves to the parent and Right moves to the first child. Use the mouse wheel,
+Up, Down, Tab, or Page Up and Page Down to browse.
+Click a location or press Enter to select it. Press Escape or click outside
+to dismiss the dropdown and keep the current map view. Press Escape again or
+use **×** to return to the conversation. **Regional Edge Map Style** under **Appearance** switches between
+Braille and shaded quadrants. Auto draws Braille as an image when the terminal
+supports graphics and inline images are enabled. On Kitty-capable terminals,
+each zoom uses the measured canvas pixels, including behind the open dropdown. Auto uses shaded
+quadrants when graphics are unavailable. Reduced motion skips the zoom animation.
 
 For a static PNG, ask for a Regional Edge map or call `xcsh_map` with
 `operation: "regional_edges"` and an optional `query`. The result includes the

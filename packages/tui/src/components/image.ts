@@ -25,6 +25,7 @@ export interface ImageOptions {
 	onReady?: () => void;
 	disabled?: boolean | (() => boolean);
 	previewMaxEdge?: number;
+	previewMaxPixels?: number;
 	trimTransparentColumns?: boolean;
 	inspectionKey?: string;
 	resolveSource?: (image: InspectionImage) => Promise<InspectionImage>;
@@ -142,6 +143,7 @@ export class Image implements Component {
 					? undefined
 					: Math.max(1, Math.floor(this.options.maxHeightCells * cells.heightPx)),
 			maxEdge: this.options.previewMaxEdge,
+			maxPixels: this.options.previewMaxPixels,
 			trimTransparentColumns: this.options.trimTransparentColumns,
 		};
 	}
@@ -188,7 +190,7 @@ export class Image implements Component {
 			images.set(this.#id, new WeakRef(this));
 		}
 		const bounds = this.#previewBounds(width);
-		const rasterKey = `${bounds.maxWidthPx}:${bounds.maxHeightPx ?? "auto"}:${bounds.maxEdge ?? "auto"}`;
+		const rasterKey = `${bounds.maxWidthPx}:${bounds.maxHeightPx ?? "auto"}:${bounds.maxEdge ?? "auto"}:${bounds.maxPixels ?? "auto"}`;
 		if (this.#lastRasterBounds !== undefined && this.#lastRasterBounds !== rasterKey) this.#release();
 		this.#lastRasterBounds = rasterKey;
 		this.#lastWidth = width;

@@ -142,7 +142,7 @@ export interface InteractiveModeContext {
 	shutdown(exit?: { submittedDraft?: import("./components/image-draft").ImageDraftSnapshot }): Promise<void>;
 	checkShutdownRequested(): Promise<void>;
 
-	openRegionalEdgeMap(request: RegionalEdgeMapRequest): void;
+	openRegionalEdgeMap(request: RegionalEdgeMapRequest): Promise<void>;
 
 	// Extension UI integration
 	setToolUIContext(uiContext: ExtensionUIContext, hasUI: boolean): void;

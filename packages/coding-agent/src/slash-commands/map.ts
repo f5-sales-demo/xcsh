@@ -14,7 +14,7 @@ export async function handleMap(args: string, ctx: InteractiveModeContext): Prom
 			ctx.showError("Invalid Regional Edge query.");
 			return;
 		}
-		ctx.openRegionalEdgeMap({ query: value || undefined });
+		await ctx.openRegionalEdgeMap({ query: value || undefined });
 		return;
 	}
 	if (operation !== "plot" || !value) {

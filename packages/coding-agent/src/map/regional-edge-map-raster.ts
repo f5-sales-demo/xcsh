@@ -16,6 +16,14 @@ function unit(value: number): number {
 	return Math.max(0, Math.min(1, value));
 }
 
+const markerRadius = 1.5;
+const markerCoreRadius = 0.82;
+
+function markerOpacity(distance: number): number {
+	const edge = unit((markerRadius - distance) / (markerRadius - markerCoreRadius));
+	return edge * edge * (3 - 2 * edge);
+}
+
 /** Draw the map directly into opaque PNG scanlines. */
 export class RegionalEdgeMapRaster {
 	readonly #stride: number;
@@ -61,13 +69,44 @@ export class RegionalEdgeMapRaster {
 		}
 	}
 
-	stroke(layer: ProjectedBoundary, scaleX: number, scaleY: number): void {
+	markers(
+		centers: readonly (readonly [number, number])[],
+		dotWidth: number,
+		dotHeight: number,
+		color: BoundaryRgb,
+	): void {
+		// Measure both axes in pixels so rectangular terminal cells cannot stretch the marker.
+		const dotSize = Math.min(dotWidth, dotHeight);
+		const radius = markerRadius * dotSize;
+		const coverage = new Map<number, number>();
+		for (const [centerX, centerY] of centers) {
+			const left = Math.max(0, Math.floor(centerX - radius));
+			const right = Math.min(this.width, Math.ceil(centerX + radius));
+			const top = Math.max(0, Math.floor(centerY - radius));
+			const bottom = Math.min(this.height, Math.ceil(centerY + radius));
+			for (let y = top; y < bottom; y++) {
+				const dy = y + 0.5 - centerY;
+				for (let x = left; x < right; x++) {
+					const distance = Math.hypot(x + 0.5 - centerX, dy);
+					const opacity = markerOpacity(distance / dotSize);
+					const pixel = y * this.width + x;
+					// Overlapping markers use the strongest shade at each pixel.
+					if (opacity > (coverage.get(pixel) ?? 0)) coverage.set(pixel, opacity);
+				}
+			}
+		}
+		for (const [pixel, opacity] of coverage) {
+			this.#blend(pixel % this.width, Math.floor(pixel / this.width), color, opacity);
+		}
+	}
+
+	stroke(layer: ProjectedBoundary, scaleX: number, scaleY: number, inset = 0): void {
 		this.#strokeCoverage ??= new Uint8Array(this.width * this.height);
 		const coverage = this.#strokeCoverage;
 		const touched: number[] = [];
 		const reach = layer.strokeWidth / 2 + 0.5;
 		for (const [x1, y1, x2, y2] of layer.segments) {
-			const left = x1 * scaleX;
+			const left = inset + x1 * scaleX;
 			const top = y1 * scaleY;
 			const dx = (x2 - x1) * scaleX;
 			const dy = (y2 - y1) * scaleY;
@@ -104,17 +143,44 @@ export class RegionalEdgeMapRaster {
 		}
 	}
 
-	png(): Buffer {
+	frameSides(inset: number, background: BoundaryRgb, border: BoundaryRgb): void {
+		const middle = Math.floor(inset / 2);
+		for (let y = 0; y < this.height; y++) {
+			for (let x = 0; x < inset; x++) {
+				const color = x === middle ? border : background;
+				this.#blend(x, y, color, 1);
+				this.#blend(this.width - x - 1, y, color, 1);
+			}
+		}
+	}
+
+	png(cutout?: { left: number; right: number; bottom: number }): Buffer {
 		const header = Buffer.alloc(13);
 		header.writeUInt32BE(this.width, 0);
 		header.writeUInt32BE(this.height, 4);
 		header[8] = 8;
-		header[9] = 2; // RGB
+		header[9] = cutout ? 6 : 2; // RGBA or RGB
+		const pixels = cutout ? this.#withCutout(cutout.left, cutout.right, cutout.bottom) : this.#pixels;
 		return Buffer.concat([
 			pngSignature,
 			pngChunk("IHDR", header),
-			pngChunk("IDAT", deflateSync(this.#pixels, { level: 1 })),
+			pngChunk("IDAT", deflateSync(pixels, { level: 1 })),
 			pngChunk("IEND"),
 		]);
+	}
+	#withCutout(left: number, right: number, bottom: number): Buffer {
+		const stride = this.width * 4 + 1;
+		const output = Buffer.alloc(this.height * stride);
+		for (let y = 0; y < this.height; y++) {
+			let rgb = y * this.#stride + 1;
+			let rgba = y * stride + 1;
+			for (let x = 0; x < this.width; x++) {
+				output[rgba++] = this.#pixels[rgb++]!;
+				output[rgba++] = this.#pixels[rgb++]!;
+				output[rgba++] = this.#pixels[rgb++]!;
+				output[rgba++] = y < bottom && x >= left && x < right ? 0 : 255;
+			}
+		}
+		return output;
 	}
 }

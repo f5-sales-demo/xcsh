@@ -422,7 +422,7 @@ const OPTION_PROVIDERS: Partial<Record<SettingPath, OptionProvider>> = {
 		{ value: "ascii", label: "ASCII", description: "Maximum compatibility" },
 	],
 	"tui.regionalEdgeMapStyle": [
-		{ value: "auto", label: "Auto", description: "Braille on Ghostty and shaded quadrants elsewhere" },
+		{ value: "auto", label: "Auto", description: "Braille graphics with a shaded-quadrant fallback" },
 		{ value: "braille", label: "Braille", description: "Dotted coastlines and site markers at subcell positions" },
 		{
 			value: "quadrants",
