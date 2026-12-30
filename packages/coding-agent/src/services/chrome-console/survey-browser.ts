@@ -66,8 +66,12 @@ const controlSelector =
 	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
 const controlLimit = 40;
 const pageLimit = 12;
-type ControlPoint = { x: number; y: number; control: Control };
-type BlockedControl = { blocked: "missing" | "ambiguous" | "changed-action" | "occluded" };
+type HitPoint = { x: number; y: number };
+type ControlPoint = HitPoint & { control: Control };
+type BlockedControl = {
+	blocked: "missing" | "ambiguous" | "changed-action" | "occluded";
+	dismissToast?: HitPoint;
+};
 type ObservedControl = Omit<Control, "href" | "action" | "open" | "panelVisible" | "panel" | "notificationToggle"> & {
 	destination?: string;
 };
@@ -264,8 +268,9 @@ function inspectDocument(
 		if (control.action !== click.action) return { blocked: "changed-action" };
 		const element = candidates[controls.indexOf(control)]!.element;
 		element.scrollIntoView({ block: "nearest", inline: "nearest" });
-		const point = () => {
-			const rect = element.getBoundingClientRect();
+		let blockingToast: BrowserElement | undefined;
+		const point = (candidate: BrowserElement): HitPoint | undefined => {
+			const rect = candidate.getBoundingClientRect();
 			const left = Math.max(0, rect.left);
 			const right = Math.min(innerWidth, rect.left + rect.width);
 			const top = Math.max(0, rect.top);
@@ -275,19 +280,32 @@ function inspectDocument(
 				for (const horizontal of [0.5, 0.25, 0.75]) {
 					const x = left + (right - left) * horizontal;
 					const y = top + (bottom - top) * vertical;
-					if (element.contains(document.elementFromPoint(x, y))) return { x, y, control };
+					const hit = document.elementFromPoint(x, y);
+					if (candidate.contains(hit)) return { x, y };
+					if (candidate === element && control.action === "page") {
+						blockingToast ??= hit?.closest("vsui-toast-notification") ?? undefined;
+					}
 				}
 			}
 			return undefined;
 		};
-		const visiblePoint = point();
-		if (visiblePoint) return visiblePoint;
+		const visiblePoint = point(element);
+		if (visiblePoint) return { ...visiblePoint, control };
 		if (control.action !== "hover") {
 			element.scrollIntoView({ block: "center", inline: "nearest" });
-			const centeredPoint = point();
-			if (centeredPoint) return centeredPoint;
+			blockingToast = undefined;
+			const centeredPoint = point(element);
+			if (centeredPoint) return { ...centeredPoint, control };
 		}
-		return { blocked: "occluded" };
+		// Only the close button on the toast covering this pager is eligible.
+		const closeButtons = Array.from(blockingToast?.querySelectorAll("button.close-notification") ?? []).filter(
+			button =>
+				!button.matches(':disabled,[aria-disabled="true"],[type="submit"]') &&
+				(button.getAttribute("type") === "button" || !button.closest("form")) &&
+				button.querySelector(".close-notification-icon.vsi-close_xs"),
+		);
+		const dismissToast = closeButtons.length === 1 ? point(closeButtons[0]!) : undefined;
+		return { blocked: "occluded", dismissToast };
 	}
 	const controls = candidates.map(({ control }) => control);
 	const mainElement = document.querySelector("main,[role=main]");
@@ -864,12 +882,20 @@ export async function visitSurveyPage(target: Target) {
 		const locateUntil = started + Math.min(actionBudget / 2, 5_000);
 		let point: ControlPoint | undefined;
 		let blockedControl: BlockedControl["blocked"] | undefined;
+		let dismissedToast = false;
 		do {
 			signal.throwIfAborted();
 			if (landing() !== from || rateLimit()) break;
 			try {
 				const activated = await inspect(cdp, target, choice);
-				if ("blocked" in activated) blockedControl = activated.blocked;
+				if ("blocked" in activated) {
+					blockedControl = activated.blocked;
+					if (activated.dismissToast && !dismissedToast && landing() === from && !rateLimit()) {
+						signal.throwIfAborted();
+						dismissedToast = true;
+						await page.mouse.click(activated.dismissToast.x, activated.dismissToast.y);
+					}
+				}
 				if ("x" in activated) {
 					point = activated;
 					break;
