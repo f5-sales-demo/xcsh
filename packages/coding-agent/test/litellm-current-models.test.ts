@@ -7,7 +7,7 @@ import { streamOpenAIResponses } from "@f5-sales-demo/pi-ai/providers/openai-res
 import type { Context, Model } from "@f5-sales-demo/pi-ai/types";
 import { Type } from "@sinclair/typebox";
 import { YAML } from "bun";
-import { CURRENT_CONFIG_VERSION, generateModelsYml } from "../src/config/auto-config";
+import { generateModelsYml } from "../src/config/auto-config";
 import { liteLLMGateway } from "../src/config/litellm-audit";
 import { ModelRegistry } from "../src/config/model-registry";
 import { resolveModelRoleValue, restoreModelFromSession } from "../src/config/model-resolver";
@@ -148,7 +148,7 @@ describe("current internal LiteLLM model contract", () => {
 		}
 	});
 
-	it("refreshes a warm v13 catalog and preserves explicit provider edits", async () => {
+	it("ignores an obsolete profile and its warm cache without rewriting YAML", async () => {
 		const legacy = YAML.parse(
 			generateModelsYml("https://proxy.example.com", {
 				apiBasePath: "/api/v1",
@@ -192,31 +192,40 @@ describe("current internal LiteLLM model contract", () => {
 			path.join(tempDir, "models.db"),
 		);
 
+		const original = fs.readFileSync(modelsPath, "utf-8");
 		const registry = new ModelRegistry(authStorage, modelsPath);
 		expect(registry.find("litellm", "gpt-6.1-sol")).toBeUndefined();
 		expect(registry.find("litellm", "gpt-6.2-sol")).toBeUndefined();
-		const upgraded = fs.readFileSync(modelsPath, "utf-8");
-		expect(upgraded).toContain("# kept comment");
-		expect(YAML.parse(upgraded)).toMatchObject({
-			configVersion: CURRENT_CONFIG_VERSION,
-			providers: {
-				litellm: { apiKey: "synthetic-test-key", discovery: { modelFamily: "gpt" } },
-				anthropic: { modelAllowlist: ["claude-opus-5-5"], headers: { "X-Gateway-Policy": "custom" } },
-			},
-		});
-		expect(YAML.parse(upgraded)).not.toHaveProperty("providers.litellm.models");
-
-		seedReceipts(["gpt-6.2-sol", "claude-haiku-5-5", "claude-opus-5-5"]);
-		const fetch = mockCatalog(["gpt-6.2-sol", "claude-haiku-5-5", "claude-opus-5-5"]);
+		const fetch = mockCatalog(["gpt-6.2-sol", "claude-opus-5-5"]);
 		try {
 			await registry.refreshProviders(["litellm", "anthropic"], "online-if-uncached");
+			expect(fetch).not.toHaveBeenCalled();
 		} finally {
 			fetch.mockRestore();
 		}
-		expect(registry.find("litellm", "gpt-6.2-sol")).toBeDefined();
+		expect(fs.readFileSync(modelsPath, "utf-8")).toBe(original);
 		expect(registry.find("litellm", "gpt-6.1-sol")).toBeUndefined();
-		expect(registry.find("anthropic", "claude-opus-5-5")).toBeDefined();
-		expect(registry.find("anthropic", "claude-haiku-5-5")).toBeUndefined();
+		expect(registry.find("litellm", "gpt-6.2-sol")).toBeUndefined();
+	});
+
+	it("uses environment credentials and both gateway transports without creating models.yml", async () => {
+		fs.rmSync(modelsPath, { force: true });
+		Bun.env.LITELLM_BASE_URL = "https://proxy.example.com";
+		Bun.env.LITELLM_API_KEY = "synthetic-test-key";
+		seedLiteLLMQualifications(tempDir, liteLLMGateway("https://proxy.example.com/v1", "synthetic-test-key"), [
+			"gpt-6.2-sol",
+			"claude-opus-5-5",
+		]);
+		const fetch = mockCatalog(["gpt-6.2-sol", "claude-opus-5-5"]);
+		try {
+			const registry = new ModelRegistry(authStorage, modelsPath);
+			await registry.refreshProviders(["litellm"], "online");
+			expect(registry.find("litellm", "gpt-6.2-sol")?.api).toBe("openai-responses");
+			expect(registry.find("litellm", "claude-opus-5-5")?.api).toBe("anthropic-messages");
+		} finally {
+			fetch.mockRestore();
+		}
+		expect(fs.existsSync(modelsPath)).toBe(false);
 	});
 
 	it("requires live membership and excludes unavailable or revoked models", async () => {

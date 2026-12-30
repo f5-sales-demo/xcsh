@@ -49,7 +49,6 @@
 		"ci:test:smoke": "bun packages/coding-agent/src/cli.ts --version && bun packages/coding-agent/src/cli.ts --help && bun packages/coding-agent/src/cli.ts stats --help && bun packages/coding-agent/src/cli.ts validate --help",
 		"ci:test:install-methods": "bash scripts/install-tests/run-ci.sh",
 		"uat:openai-subscription": "bun packages/coding-agent/scripts/openai-subscription-uat.ts",
-		"uat:anthropic-subscription": "bun packages/coding-agent/scripts/anthropic-subscription-uat.ts",
 		"uat:fable": "bun packages/coding-agent/scripts/fable-uat.ts",
 		"uat:eager-todo-providers": "bun packages/coding-agent/scripts/eager-todo-provider-uat.ts",
 		"uat:platform-safety-providers": "bun packages/coding-agent/scripts/platform-safety-provider-uat.ts",

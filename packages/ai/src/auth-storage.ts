@@ -9,6 +9,7 @@
  */
 import { Database, type Statement } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
+import { chmodSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { $envExact, getAgentDbPath, logger } from "@f5-sales-demo/pi-utils";
@@ -250,9 +251,6 @@ function raceRefreshWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Pr
 		promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
 	});
 }
-
-/** Exact marker written by #3210 when valid ChatGPT credentials were regression-disabled. */
-export const OPENAI_CODEX_REGRESSION_DISABLED_CAUSE = "unsupported OpenAI Codex OAuth; remove manually with logout";
 
 type UsageCacheEntry<T> = {
 	value: T;
@@ -2715,7 +2713,6 @@ export class AuthCredentialStore {
 		this.#releaseCredentialRefreshLeaseStmt = this.#db.prepare(
 			"DELETE FROM auth_credential_refresh_leases WHERE credential_id = ? AND owner = ?",
 		);
-		this.reactivateRegressionDisabledOpenAICodexCredentials();
 	}
 
 	static async open(dbPath: string = getAgentDbPath()): Promise<AuthCredentialStore> {
@@ -2730,220 +2727,89 @@ export class AuthCredentialStore {
 
 		const db = new Database(dbPath);
 		try {
-			await fs.chmod(dbPath, 0o600);
-		} catch {
-			// Ignore chmod failures (e.g., Windows)
+			return new AuthCredentialStore(db);
+		} catch (error) {
+			db.close();
+			throw error;
 		}
+	}
 
-		return new AuthCredentialStore(db);
+	#needsAuthSchema(): boolean {
+		const tables = this.#db
+			.prepare(
+				"SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('auth_schema_version', 'auth_credentials', 'auth_credential_refresh_leases', 'cache')",
+			)
+			.values()
+			.map(([name]) => name);
+		if (!tables.length) return true;
+
+		const row = tables.includes("auth_schema_version")
+			? (this.#db.prepare("SELECT version FROM auth_schema_version WHERE id = 1").get() as {
+					version: number;
+				} | null)
+			: null;
+		if (row?.version !== AUTH_SCHEMA_VERSION) {
+			throw new Error(
+				`Unsupported credential database schema (${row?.version ?? "unversioned"}). Expected schema ${AUTH_SCHEMA_VERSION}. ` +
+					"Start xcsh with PI_CODING_AGENT_DIR set to a fresh profile directory, then reconnect providers through /model or xcsh models.",
+			);
+		}
+		return false;
 	}
 
 	#initializeSchema(): void {
-		this.#db.run(`
-			PRAGMA journal_mode=WAL;
-			PRAGMA synchronous=NORMAL;
-			PRAGMA busy_timeout=5000;
-			CREATE TABLE IF NOT EXISTS auth_schema_version (
-				id INTEGER PRIMARY KEY CHECK (id = 1),
-				version INTEGER NOT NULL
-			);
-			CREATE TABLE IF NOT EXISTS cache (
-				key TEXT PRIMARY KEY,
-				value TEXT NOT NULL,
-				expires_at INTEGER NOT NULL
-			);
-			CREATE INDEX IF NOT EXISTS idx_cache_expires ON cache(expires_at);
-			CREATE TABLE IF NOT EXISTS auth_credential_refresh_leases (
-				credential_id INTEGER PRIMARY KEY,
-				owner TEXT NOT NULL,
-				expires_at_ms INTEGER NOT NULL,
-				updated_at INTEGER NOT NULL
-			);
-			CREATE INDEX IF NOT EXISTS idx_auth_credential_refresh_leases_expires
-				ON auth_credential_refresh_leases(expires_at_ms);
-		`);
-
-		if (!this.#authCredentialsTableExists()) {
-			this.#createAuthCredentialsTable();
-			this.#writeAuthSchemaVersion(AUTH_SCHEMA_VERSION);
-			return;
+		this.#db.run("PRAGMA busy_timeout=5000");
+		const needsSchema = this.#needsAuthSchema();
+		if (this.#db.filename !== ":memory:") {
+			try {
+				// SQLite uses the database permissions when creating its WAL and shared memory.
+				chmodSync(this.#db.filename, 0o600);
+			} catch {
+				// Best effort on filesystems without POSIX modes.
+			}
 		}
-
-		const schemaVersion = this.#readAuthSchemaVersion() ?? this.#inferAuthSchemaVersion();
-		const shouldWriteSchemaVersion = schemaVersion <= AUTH_SCHEMA_VERSION;
-		if (schemaVersion > AUTH_SCHEMA_VERSION) {
-			logger.warn("AuthCredentialStore schema version mismatch", {
-				current: schemaVersion,
-				expected: AUTH_SCHEMA_VERSION,
-			});
-		} else if (schemaVersion < AUTH_SCHEMA_VERSION) {
-			this.#migrateAuthSchema(schemaVersion);
+		if (needsSchema) {
+			// Serialize first-open initialization across processes and publish the version with its tables.
+			this.#db
+				.transaction(() => {
+					if (!this.#needsAuthSchema()) return;
+					this.#db.run(`
+					CREATE TABLE auth_schema_version (
+						id INTEGER PRIMARY KEY CHECK (id = 1),
+						version INTEGER NOT NULL
+					);
+					CREATE TABLE cache (
+						key TEXT PRIMARY KEY,
+						value TEXT NOT NULL,
+						expires_at INTEGER NOT NULL
+					);
+					CREATE INDEX idx_cache_expires ON cache(expires_at);
+					CREATE TABLE auth_credential_refresh_leases (
+						credential_id INTEGER PRIMARY KEY,
+						owner TEXT NOT NULL,
+						expires_at_ms INTEGER NOT NULL,
+						updated_at INTEGER NOT NULL
+					);
+					CREATE INDEX idx_auth_credential_refresh_leases_expires
+						ON auth_credential_refresh_leases(expires_at_ms);
+					CREATE TABLE auth_credentials (
+						id INTEGER PRIMARY KEY AUTOINCREMENT,
+						provider TEXT NOT NULL,
+						credential_type TEXT NOT NULL,
+						data TEXT NOT NULL,
+						disabled_cause TEXT DEFAULT NULL,
+						identity_key TEXT DEFAULT NULL,
+						created_at INTEGER NOT NULL DEFAULT (${SQLITE_NOW_EPOCH}),
+						updated_at INTEGER NOT NULL DEFAULT (${SQLITE_NOW_EPOCH})
+					);
+					CREATE INDEX idx_auth_provider ON auth_credentials(provider);
+					CREATE INDEX idx_auth_provider_identity ON auth_credentials(provider, identity_key) WHERE identity_key IS NOT NULL;
+				`);
+					this.#db.prepare("INSERT INTO auth_schema_version(id, version) VALUES (1, ?)").run(AUTH_SCHEMA_VERSION);
+				})
+				.immediate();
 		}
-
-		this.#createAuthCredentialIndexes();
-		this.#backfillCredentialIdentityKeys();
-		if (shouldWriteSchemaVersion) {
-			this.#writeAuthSchemaVersion(AUTH_SCHEMA_VERSION);
-		}
-	}
-
-	#authCredentialsTableExists(): boolean {
-		const row = this.#db
-			.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'auth_credentials'")
-			.get() as { present?: number } | undefined;
-		return row?.present === 1;
-	}
-
-	#readAuthSchemaVersion(): number | null {
-		const row = this.#db.prepare("SELECT version FROM auth_schema_version WHERE id = 1").get() as
-			| { version?: number }
-			| undefined;
-		return typeof row?.version === "number" ? row.version : null;
-	}
-
-	#writeAuthSchemaVersion(version: number): void {
-		this.#db.prepare("INSERT OR REPLACE INTO auth_schema_version(id, version) VALUES (1, ?)").run(version);
-	}
-
-	#inferAuthSchemaVersion(): number {
-		const cols = this.#db.prepare("PRAGMA table_info(auth_credentials)").all() as Array<{ name?: string }>;
-		const hasDisabledCause = cols.some(column => column.name === "disabled_cause");
-		const hasIdentityKey = cols.some(column => column.name === "identity_key");
-		const hasAccountId = cols.some(column => column.name === "account_id");
-		const hasEmail = cols.some(column => column.name === "email");
-		if (hasIdentityKey) return 3;
-		if (hasAccountId || hasEmail) return 2;
-		if (hasDisabledCause) return 1;
-		return 0;
-	}
-
-	#createAuthCredentialsTable(): void {
-		this.#db.run(`
-			CREATE TABLE IF NOT EXISTS auth_credentials (
-				id INTEGER PRIMARY KEY AUTOINCREMENT,
-				provider TEXT NOT NULL,
-				credential_type TEXT NOT NULL,
-				data TEXT NOT NULL,
-				disabled_cause TEXT DEFAULT NULL,
-				identity_key TEXT DEFAULT NULL,
-				created_at INTEGER NOT NULL DEFAULT (${SQLITE_NOW_EPOCH}),
-				updated_at INTEGER NOT NULL DEFAULT (${SQLITE_NOW_EPOCH})
-			);
-		`);
-		this.#createAuthCredentialIndexes();
-	}
-
-	#createAuthCredentialIndexes(): void {
-		this.#db.run(`
-			CREATE INDEX IF NOT EXISTS idx_auth_provider ON auth_credentials(provider);
-			CREATE INDEX IF NOT EXISTS idx_auth_provider_identity ON auth_credentials(provider, identity_key) WHERE identity_key IS NOT NULL;
-		`);
-	}
-
-	#migrateAuthSchema(fromVersion: number): void {
-		if (fromVersion < 1) {
-			this.#migrateAuthSchemaV0ToV1();
-		}
-		if (fromVersion < 3) {
-			this.#migrateAuthSchemaV1OrV2ToV3();
-		}
-		if (fromVersion < 4) {
-			this.#migrateAuthSchemaV3ToV4();
-		}
-		// Version 5 is additive; the refresh-lease table is created before migration.
-	}
-
-	#migrateAuthSchemaV0ToV1(): void {
-		const migrate = this.#db.transaction(() => {
-			const v0Cols = this.#db.prepare("PRAGMA table_info(auth_credentials)").all() as Array<{ name?: string }>;
-			const hasDisabled = v0Cols.some(col => col.name === "disabled");
-
-			this.#db.run("ALTER TABLE auth_credentials RENAME TO auth_credentials_v0");
-			this.#db.run(`
-				CREATE TABLE auth_credentials (
-					id INTEGER PRIMARY KEY AUTOINCREMENT,
-					provider TEXT NOT NULL,
-					credential_type TEXT NOT NULL,
-					data TEXT NOT NULL,
-					disabled_cause TEXT DEFAULT NULL,
-					created_at INTEGER NOT NULL DEFAULT (${SQLITE_NOW_EPOCH}),
-					updated_at INTEGER NOT NULL DEFAULT (${SQLITE_NOW_EPOCH})
-				);
-			`);
-			this.#db.run(`
-				INSERT INTO auth_credentials (id, provider, credential_type, data, disabled_cause, created_at, updated_at)
-				SELECT
-					id,
-					provider,
-					credential_type,
-					data,
-					${hasDisabled ? "CASE WHEN disabled = 1 THEN 'disabled' ELSE NULL END" : "NULL"},
-					created_at,
-					updated_at
-				FROM auth_credentials_v0
-			`);
-			this.#db.run("DROP TABLE auth_credentials_v0");
-		});
-		migrate();
-	}
-
-	#migrateAuthSchemaV1OrV2ToV3(): void {
-		const migrate = this.#db.transaction(() => {
-			this.#db.run("ALTER TABLE auth_credentials RENAME TO auth_credentials_legacy");
-			this.#createAuthCredentialsTable();
-			this.#db.run(`
-				INSERT INTO auth_credentials (id, provider, credential_type, data, disabled_cause, identity_key, created_at, updated_at)
-				SELECT
-					id,
-					provider,
-					credential_type,
-					data,
-					disabled_cause,
-					NULL,
-					created_at,
-					updated_at
-				FROM auth_credentials_legacy
-			`);
-			this.#db.run("DROP TABLE auth_credentials_legacy");
-		});
-		migrate();
-	}
-
-	#migrateAuthSchemaV3ToV4(): void {
-		const migrate = this.#db.transaction(() => {
-			this.#db.run("ALTER TABLE auth_credentials RENAME TO auth_credentials_v3");
-			this.#createAuthCredentialsTable();
-			this.#db.run(`
-				INSERT INTO auth_credentials (id, provider, credential_type, data, disabled_cause, identity_key, created_at, updated_at)
-				SELECT
-					id,
-					provider,
-					credential_type,
-					data,
-					disabled_cause,
-					identity_key,
-					created_at,
-					updated_at
-				FROM auth_credentials_v3
-			`);
-			this.#db.run("DROP TABLE auth_credentials_v3");
-		});
-		migrate();
-	}
-
-	#backfillCredentialIdentityKeys(): void {
-		const rows = this.#db
-			.prepare(
-				"SELECT id, provider, credential_type, data, disabled_cause, identity_key FROM auth_credentials WHERE identity_key IS NULL ORDER BY id ASC",
-			)
-			.all() as AuthRow[];
-		if (rows.length === 0) return;
-
-		const updateIdentity = this.#db.prepare("UPDATE auth_credentials SET identity_key = ? WHERE id = ?");
-		for (const row of rows) {
-			const identityKey = resolveRowCredentialIdentityKey(row.provider, row);
-			updateIdentity.run(identityKey, row.id);
-		}
+		this.#db.run("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
 	}
 
 	// ─── AuthCredentialStore interface ──────────────────────────────────────
@@ -2972,60 +2838,6 @@ export class AuthCredentialStore {
 			results.push(toStoredAuthCredential(row, credential));
 		}
 		return results;
-	}
-
-	/**
-	 * Reactivate credentials disabled solely by #3210. Rows disabled for any other reason are untouched.
-	 * When the same stored identity is already active, the regression-disabled duplicate is removed.
-	 */
-	reactivateRegressionDisabledOpenAICodexCredentials(): { reactivated: number; deduplicated: number } {
-		const provider = "openai-codex";
-		const migrate = this.#db.transaction(() => {
-			const activeRows = this.#listActiveByProviderStmt.all(provider) as AuthRow[];
-			const activeIdentities = new Set(
-				activeRows.flatMap(row => {
-					const identity = resolveRowCredentialIdentityKey(provider, row);
-					return identity ? [identity] : [];
-				}),
-			);
-			const disabledRows = this.#db
-				.prepare(
-					"SELECT id, provider, credential_type, data, disabled_cause, identity_key FROM auth_credentials WHERE provider = ? AND disabled_cause = ? ORDER BY id ASC",
-				)
-				.all(provider, OPENAI_CODEX_REGRESSION_DISABLED_CAUSE) as AuthRow[];
-			const reactivate = this.#db.prepare(
-				"UPDATE auth_credentials SET disabled_cause = NULL, updated_at = strftime('%s','now') WHERE id = ? AND disabled_cause = ?",
-			);
-
-			let reactivated = 0;
-			let deduplicated = 0;
-			for (const row of disabledRows) {
-				const identity = resolveRowCredentialIdentityKey(provider, row);
-				if (identity && activeIdentities.has(identity)) {
-					this.#hardDeleteStmt.run(row.id);
-					deduplicated += 1;
-					continue;
-				}
-				const credential = deserializeCredential(row);
-				if (credential?.type === "oauth") {
-					// #3210 may have kept access-token expiry metadata beyond the token's server-side
-					// validity. Force the first post-migration use through the normal refresh path.
-					const serialized = serializeCredential(provider, { ...credential, expires: 0 });
-					if (serialized) {
-						this.#updateStmt.run(serialized.credentialType, serialized.data, serialized.identityKey, row.id);
-					}
-				}
-				const result = reactivate.run(row.id, OPENAI_CODEX_REGRESSION_DISABLED_CAUSE);
-				if (result.changes > 0) {
-					reactivated += 1;
-					if (identity) activeIdentities.add(identity);
-				}
-			}
-
-			return { reactivated, deduplicated };
-		});
-
-		return migrate();
 	}
 
 	replaceAuthCredentialsForProvider(provider: string, credentials: AuthCredential[]): StoredAuthCredential[] {

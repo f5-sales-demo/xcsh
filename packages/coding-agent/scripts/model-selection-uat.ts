@@ -153,10 +153,13 @@ async function command(text: string) {
 }
 async function openPicker() {
 	await command("/model");
-	return wait(
-		"family choices",
-		text => text.includes("Model families") && text.includes("Search families:") && text.includes("Open /login"),
+	const panel = await wait(
+		"model provider actions",
+		text => text.includes("Model providers") && text.includes("Apply model family"),
 	);
+	if (values.live) return panel;
+	await keys("Enter");
+	return wait("family choices", text => text.includes("Model families") && text.includes("Search families:"));
 }
 
 let outcome = "failed";

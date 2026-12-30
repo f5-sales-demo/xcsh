@@ -6,7 +6,7 @@ import { getBundledModel, type Model, type OAuthLoginCallbacks } from "@f5-sales
 import { Container } from "@f5-sales-demo/pi-tui";
 import { getAgentDir, setAgentDir } from "@f5-sales-demo/pi-utils";
 import { parse } from "yaml";
-import { generateModelsYml } from "../../../src/config/auto-config";
+import { generateModelsYml, updateLiteLLMConnection } from "../../../src/config/auto-config";
 import type { ProviderAccessState } from "../../../src/config/model-registry";
 import { Settings } from "../../../src/config/settings";
 import { SelectorController } from "../../../src/modes/controllers/selector-controller";
@@ -420,10 +420,10 @@ it("returns to provider selection on Escape while a ChatGPT request is still pen
 it("removes a config-only managed LiteLLM gateway and preserves unrelated routes", async () => {
 	const h = harness();
 	const models = join(agentDir, "models.yml");
-	await writeFile(
+	await writeFile(models, "providers:\n  unrelated:\n    apiKey: UNRELATED_API_KEY\n");
+	await updateLiteLLMConnection(
 		models,
-		generateModelsYml("https://gateway.example.test", { apiKeyLiteral: "fixture-gateway-key" }) +
-			"  unrelated:\n    apiKey: UNRELATED_API_KEY\n",
+		generateModelsYml("https://gateway.example.test", { apiKeyLiteral: "fixture-gateway-key" }),
 	);
 	await h.controller.handleModelCommand("remove litellm --confirm");
 	expect(h.logout).not.toHaveBeenCalled();

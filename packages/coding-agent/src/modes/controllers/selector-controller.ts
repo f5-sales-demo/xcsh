@@ -764,10 +764,12 @@ export class SelectorController {
 		const back = () => this.#showModelProviders(navigation);
 		let summary = "";
 		try {
-			summary = this.#providerOperations()
-				.list()
-				.connections.map(connection => `${connection.label}: ${connection.status.replaceAll("-", " ")}`)
+			const { connections } = this.#providerOperations().list();
+			summary = connections
+				.map(connection => `${connection.label}: ${connection.status.replaceAll("-", " ")}`)
 				.join(" · ");
+			const guidance = connections.find(connection => connection.guidance)?.guidance;
+			if (guidance) summary += `\n${guidance}`;
 		} catch (error) {
 			this.ctx.showWarning(error instanceof Error ? error.message : String(error));
 		}

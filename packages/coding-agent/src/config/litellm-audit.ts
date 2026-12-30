@@ -65,7 +65,7 @@ export function liteLLMGateway(
 	endpoints?: { catalog?: string; messages?: string },
 ): Gateway {
 	primary = primary.replace(/\/+$/, "");
-	const root = primary.replace(/\/(?:api\/|openai\/)?v1$/, "");
+	const root = primary.replace(/\/(?:api\/v1|openai\/v1|v1|api)$/, "");
 	return {
 		primary,
 		apiKey,

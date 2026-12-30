@@ -2,26 +2,20 @@
 import * as readline from "node:readline";
 import { Writable } from "node:stream";
 import { AuthCredentialStore } from "./auth-storage";
-import { ANTHROPIC_SUBSCRIPTION_RETIRED } from "./utils";
-import { getOAuthProviders } from "./utils/oauth";
-import { loginAbliteration } from "./utils/oauth/abliteration";
-import { loginCursor } from "./utils/oauth/cursor";
-import { loginGitHubCopilot } from "./utils/oauth/github-copilot";
-import { loginAntigravity } from "./utils/oauth/google-antigravity";
-import { loginGeminiCli } from "./utils/oauth/google-gemini-cli";
 import { loginKagi } from "./utils/oauth/kagi";
-import { loginKilo } from "./utils/oauth/kilo";
-import { loginKimi } from "./utils/oauth/kimi";
-import { loginMiniMaxCode, loginMiniMaxCodeCn } from "./utils/oauth/minimax-code";
-import { loginNanoGPT } from "./utils/oauth/nanogpt";
-import { loginOpenAICodex } from "./utils/oauth/openai-codex";
 import { loginParallel } from "./utils/oauth/parallel";
 import { loginTavily } from "./utils/oauth/tavily";
-import { canonicalizeOAuthProviderId, type OAuthCredentials, type OAuthProvider } from "./utils/oauth/types";
-import { loginZai } from "./utils/oauth/zai";
-import { loginZenMux } from "./utils/oauth/zenmux";
 
-const PROVIDERS = getOAuthProviders();
+const providers = {
+	kagi: "Kagi",
+	tavily: "Tavily",
+	parallel: "Parallel",
+} as const;
+type IntegrationProvider = keyof typeof providers;
+
+function isIntegrationProvider(id: string): id is IntegrationProvider {
+	return Object.hasOwn(providers, id);
+}
 
 function prompt(rl: readline.Interface, question: string): Promise<string> {
 	const { promise, resolve, reject } = Promise.withResolvers<string>();
@@ -32,6 +26,7 @@ function prompt(rl: readline.Interface, question: string): Promise<string> {
 
 	const cleanup = () => {
 		rl.off("SIGINT", onSigint);
+		rl.off("close", cancel);
 		if (supportsRawMode) {
 			input.off("keypress", onKeypress);
 			input.setRawMode?.(wasRaw);
@@ -67,454 +62,120 @@ function prompt(rl: readline.Interface, question: string): Promise<string> {
 	}
 
 	rl.once("SIGINT", onSigint);
+	rl.once("close", cancel);
 	rl.question(question, answer => {
 		finish(() => resolve(answer));
 	});
 	return promise;
 }
 
-async function login(provider: OAuthProvider): Promise<void> {
-	let muted = false;
-	const output =
-		provider === "abliteration"
-			? new Writable({
-					write(chunk, _encoding, done) {
-						if (!muted) process.stdout.write(chunk);
-						done();
-					},
-				})
-			: process.stdout;
-	const rl = readline.createInterface({ input: process.stdin, output, terminal: process.stdout.isTTY });
-
-	const promptFn = (msg: string) => prompt(rl, `${msg} `);
-	const secretPrompt = async (message: string) => {
-		process.stdout.write(`${message}: `);
-		muted = true;
-		try {
-			return await prompt(rl, "");
-		} finally {
-			muted = false;
-			process.stdout.write("\n");
-		}
-	};
-	const storage = await AuthCredentialStore.open();
-
+async function selectProvider(ids: IntegrationProvider[]): Promise<IntegrationProvider> {
+	const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 	try {
-		let credentials: OAuthCredentials;
-
-		switch (provider) {
-			case "github-copilot":
-				credentials = await loginGitHubCopilot({
-					onAuth(url, instructions) {
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-					async onPrompt(p) {
-						return await promptFn(`${p.message}${p.placeholder ? ` (${p.placeholder})` : ""}:`);
-					},
-				});
-				break;
-
-			case "google-gemini-cli":
-				credentials = await loginGeminiCli({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-				});
-				break;
-
-			case "google-antigravity":
-				credentials = await loginAntigravity({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-				});
-				break;
-			case "openai-codex":
-				credentials = await loginOpenAICodex({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-					async onPrompt(p) {
-						return await promptFn(`${p.message}${p.placeholder ? ` (${p.placeholder})` : ""}:`);
-					},
-				});
-				break;
-			case "kimi-code":
-				credentials = await loginKimi({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-				});
-				break;
-			case "kilo":
-				credentials = await loginKilo({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-				});
-				break;
-			case "kagi": {
-				const apiKey = await loginKagi({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-					onPrompt(p) {
-						return promptFn(`${p.message}${p.placeholder ? ` (${p.placeholder})` : ""}:`);
-					},
-				});
-				storage.saveApiKey(provider, apiKey);
-				console.log(`\nAPI key saved to ~/.xcsh/agent/agent.db`);
-				return;
-			}
-			case "tavily": {
-				const apiKey = await loginTavily({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-					onPrompt(p) {
-						return promptFn(`${p.message}${p.placeholder ? ` (${p.placeholder})` : ""}:`);
-					},
-				});
-				storage.saveApiKey(provider, apiKey);
-				console.log(`\nAPI key saved to ~/.xcsh/agent/agent.db`);
-				return;
-			}
-			case "parallel": {
-				const apiKey = await loginParallel({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-					onPrompt(p) {
-						return promptFn(`${p.message}${p.placeholder ? ` (${p.placeholder})` : ""}:`);
-					},
-				});
-				storage.saveApiKey(provider, apiKey);
-				console.log(`\nAPI key saved to ~/.xcsh/agent/agent.db`);
-				return;
-			}
-
-			case "cursor":
-				credentials = await loginCursor(
-					url => {
-						console.log(`\nOpen this URL in your browser:\n${url}\n`);
-					},
-					() => {
-						console.log("Waiting for browser authentication...");
-					},
-				);
-				break;
-
-			case "zai": {
-				const apiKey = await loginZai({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-					onPrompt(p) {
-						return promptFn(`${p.message}${p.placeholder ? ` (${p.placeholder})` : ""}:`);
-					},
-				});
-				storage.saveApiKey(provider, apiKey);
-				console.log(`\nAPI key saved to ~/.xcsh/agent/agent.db`);
-				return;
-			}
-
-			case "nanogpt": {
-				const apiKey = await loginNanoGPT({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-					onPrompt(p) {
-						return promptFn(`${p.message}${p.placeholder ? ` (${p.placeholder})` : ""}:`);
-					},
-				});
-				storage.saveApiKey(provider, apiKey);
-				console.log(`\nAPI key saved to ~/.xcsh/agent/agent.db`);
-				return;
-			}
-
-			case "abliteration": {
-				const apiKey = await loginAbliteration({
-					onAuth: info => console.log(`Open this URL in your browser:\n${info.url}`),
-					onPrompt: request => secretPrompt(request.message),
-				});
-				storage.saveApiKey(provider, apiKey);
-				console.log("API key saved to ~/.xcsh/agent/agent.db");
-				return;
-			}
-
-			case "zenmux": {
-				const apiKey = await loginZenMux({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-					onPrompt(p) {
-						return promptFn(`${p.message}${p.placeholder ? ` (${p.placeholder})` : ""}:`);
-					},
-				});
-				storage.saveApiKey(provider, apiKey);
-				console.log(`\nAPI key saved to ~/.xcsh/agent/agent.db`);
-				return;
-			}
-			case "minimax-code": {
-				const apiKey = await loginMiniMaxCode({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-					onPrompt(p) {
-						return promptFn(`${p.message}${p.placeholder ? ` (${p.placeholder})` : ""}:`);
-					},
-				});
-				storage.saveApiKey(provider, apiKey);
-				console.log(`\nAPI key saved to ~/.xcsh/agent/agent.db`);
-				return;
-			}
-
-			case "minimax-code-cn": {
-				const apiKey = await loginMiniMaxCodeCn({
-					onAuth(info) {
-						const { url, instructions } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}`);
-						if (instructions) console.log(instructions);
-						console.log();
-					},
-					onPrompt(p) {
-						return promptFn(`${p.message}${p.placeholder ? ` (${p.placeholder})` : ""}:`);
-					},
-				});
-				storage.saveApiKey(provider, apiKey);
-				console.log(`\nAPI key saved to ~/.xcsh/agent/agent.db`);
-				return;
-			}
-
-			default:
-				throw new Error(`Unknown provider: ${provider}`);
+		for (const [index, id] of ids.entries()) {
+			console.log(`  ${index + 1}. ${providers[id]}`);
 		}
-
-		storage.saveOAuth(canonicalizeOAuthProviderId(provider), credentials);
-
-		console.log(`\nCredentials saved to ~/.xcsh/agent/agent.db`);
+		const choice = await prompt(rl, `Enter number (1-${ids.length}): `);
+		const selected = ids[Number(choice) - 1];
+		if (!selected) throw new Error("Invalid selection");
+		return selected;
 	} finally {
-		storage.close();
+		rl.close();
+	}
+}
+
+async function login(provider: IntegrationProvider): Promise<void> {
+	let muted = false;
+	const output = new Writable({
+		write(chunk, _encoding, done) {
+			if (!muted) process.stdout.write(chunk);
+			done();
+		},
+	});
+	const rl = readline.createInterface({ input: process.stdin, output, terminal: process.stdout.isTTY });
+	try {
+		const authorize = {
+			onAuth({ url, instructions }: { url: string; instructions?: string }) {
+				console.log(`\nOpen this URL in your browser:\n${url}`);
+				if (instructions) console.log(instructions);
+			},
+			async onPrompt(request: { message: string; placeholder?: string }) {
+				const question = `${request.message}${request.placeholder ? ` (${request.placeholder})` : ""}: `;
+				process.stdout.write(question);
+				muted = true;
+				try {
+					return await prompt(rl, "");
+				} finally {
+					muted = false;
+					process.stdout.write("\n");
+				}
+			},
+		};
+		const apiKey = await { kagi: loginKagi, tavily: loginTavily, parallel: loginParallel }[provider](authorize);
+		const storage = await AuthCredentialStore.open();
+		try {
+			storage.saveApiKey(provider, apiKey);
+			console.log(`API key saved for ${providers[provider]}.`);
+		} finally {
+			storage.close();
+		}
+	} finally {
 		rl.close();
 	}
 }
 
 async function main(): Promise<void> {
-	const args = process.argv.slice(2);
-	const command = args[0];
-
+	const [command, target] = process.argv.slice(2);
+	const ids = Object.keys(providers).filter(isIntegrationProvider);
 	if (!command || command === "help" || command === "--help" || command === "-h") {
-		console.log(`Usage: bunx @f5-sales-demo/pi-ai <command> [provider]
+		console.log(`Usage: bunx @f5-sales-demo/pi-ai <command> [integration]
 
 Commands:
-  login [provider]  Login to a provider
-  logout [provider] Logout from a provider
-  status            Show logged-in providers
-  list              List available providers
+  login [integration]   Connect a search integration
+  logout [integration]  Remove a saved search integration credential
+  status                Show saved search integrations
+  list                  List available search integrations
 
-Providers:
-  github-copilot    GitHub Copilot
-  google-gemini-cli Google Gemini CLI
-  google-antigravity Antigravity (Gemini 3, Claude, GPT-OSS)
-  openai-codex      ChatGPT Plus/Pro (Codex subscription)
-  openai            OpenAI Responses API (usage-based; set OPENAI_API_KEY)
-  kimi-code         Kimi Code
-  kilo              Kilo Gateway
-  kagi              Kagi
-  tavily            Tavily
-  zai               Z.AI (GLM Coding Plan)
-  nanogpt           NanoGPT
-  minimax-code      MiniMax Coding Plan (International)
-  minimax-code-cn   MiniMax Coding Plan (China)
-  cursor            Cursor (Claude, GPT, etc.)
-  abliteration     Abliteration project API
-  zenmux            ZenMux
-
-Examples:
-  bunx @f5-sales-demo/pi-ai login              # interactive provider selection
-  bunx @f5-sales-demo/pi-ai login anthropic    # login to specific provider
-  bunx @f5-sales-demo/pi-ai logout anthropic   # logout from specific provider
-  bunx @f5-sales-demo/pi-ai status             # show logged-in providers
-  bunx @f5-sales-demo/pi-ai list               # list providers
-`);
+Integrations: ${ids.join(", ")}
+Manage model providers with /model or xcsh models.`);
 		return;
 	}
-
-	if (command === "status") {
-		const storage = await AuthCredentialStore.open();
-		try {
-			const providers = storage.listProviders();
-			if (providers.length === 0) {
-				console.log("No credentials stored.");
-				console.log(`Use 'bunx @f5-sales-demo/pi-ai login' to authenticate.`);
-			} else {
-				console.log("Logged-in providers:\n");
-				for (const provider of providers) {
-					const oauth = storage.getOAuth(provider);
-					if (oauth) {
-						const expires = new Date(oauth.expires);
-						const expired = Date.now() >= oauth.expires;
-						const status = expired ? "(expired)" : `(expires ${expires.toLocaleString()})`;
-						console.log(`  ${provider.padEnd(20)} ${status}`);
-						continue;
-					}
-					const apiKey = storage.getApiKey(provider);
-					if (apiKey) {
-						console.log(`  ${provider.padEnd(20)} (api key)`);
-					}
-				}
-			}
-		} finally {
-			storage.close();
-		}
-		return;
-	}
-
 	if (command === "list") {
-		console.log("Available providers:\n");
-		for (const p of PROVIDERS) {
-			console.log(`  ${p.id.padEnd(20)} ${p.name}`);
-		}
+		for (const id of ids) console.log(`  ${id.padEnd(20)} ${providers[id]}`);
 		return;
 	}
-
-	if (command === "logout") {
-		let provider = args[1] as OAuthProvider | undefined;
-		const storage = await AuthCredentialStore.open();
-
-		try {
-			if (!provider) {
-				const providers = storage.listProviders();
-				if (providers.length === 0) {
-					console.log("No credentials stored.");
-					return;
-				}
-
-				const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-				console.log("Select a provider to logout:\n");
-				for (let i = 0; i < providers.length; i++) {
-					console.log(`  ${i + 1}. ${providers[i]}`);
-				}
-				console.log();
-
-				const choice = await prompt(rl, `Enter number (1-${providers.length}): `);
-				rl.close();
-
-				const index = parseInt(choice, 10) - 1;
-				if (index < 0 || index >= providers.length) {
-					console.error("Invalid selection");
-					process.exit(1);
-				}
-				provider = providers[index] as OAuthProvider;
-			}
-			if (!provider) {
-				console.error("No provider selected");
-				process.exit(1);
-			}
-
-			const oauth = storage.getOAuth(provider);
-			const apiKey = storage.getApiKey(provider);
-			if (!oauth && !apiKey) {
-				console.error(`Not logged in to ${provider}`);
-				process.exit(1);
-			}
-
-			storage.deleteProvider(provider);
-			console.log(`Logged out from ${provider}`);
-		} finally {
-			storage.close();
-		}
-		return;
+	if (command !== "login" && command !== "logout" && command !== "status") {
+		throw new Error(`Unknown command: ${command}`);
 	}
-
+	if (target !== undefined && !isIntegrationProvider(target)) {
+		throw new Error("Unknown search integration. Manage model providers with /model or xcsh models.");
+	}
 	if (command === "login") {
-		let provider = args[1] as OAuthProvider | undefined;
+		await login(target ?? (await selectProvider(ids)));
+		return;
+	}
 
-		if (!provider) {
-			const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-			console.log("Select a provider:\n");
-			for (let i = 0; i < PROVIDERS.length; i++) {
-				console.log(`  ${i + 1}. ${PROVIDERS[i].name}`);
-			}
-			console.log();
-
-			const choice = await prompt(rl, `Enter number (1-${PROVIDERS.length}): `);
-			rl.close();
-
-			const index = parseInt(choice, 10) - 1;
-			if (index < 0 || index >= PROVIDERS.length) {
-				console.error("Invalid selection");
-				process.exit(1);
-			}
-			provider = PROVIDERS[index].id as OAuthProvider;
-		}
-		if (!provider) {
-			console.error("No provider selected");
-			process.exit(1);
-		}
-		if (provider === "openai") {
-			console.log("OpenAI Responses API uses usage-based Platform API access.");
-			console.log("Set OPENAI_API_KEY, then select an OpenAI model.");
-			console.log("For ChatGPT subscription access, use: login openai-codex");
+	const storage = await AuthCredentialStore.open();
+	try {
+		const saved = storage.listProviders().filter(isIntegrationProvider);
+		if (!saved.length && target === undefined) {
+			console.log("No search integration credentials stored.");
 			return;
 		}
-
-		if (provider === "anthropic") throw new Error(ANTHROPIC_SUBSCRIPTION_RETIRED);
-		if (!PROVIDERS.some(p => p.id === provider)) {
-			console.error(`Unknown provider: ${provider}`);
-			console.error(`Use 'bunx @f5-sales-demo/pi-ai list' to see available providers`);
-			process.exit(1);
+		if (command === "status") {
+			for (const id of saved) console.log(`  ${id.padEnd(20)} (api key)`);
+			return;
 		}
-
-		console.log(`Logging in to ${provider}…`);
-		await login(provider);
-		return;
+		const provider = target ?? (await selectProvider(saved));
+		if (!saved.includes(provider)) throw new Error(`No saved credential for ${provider}`);
+		storage.deleteProvider(provider);
+		console.log(`Removed saved credential for ${providers[provider]}.`);
+	} finally {
+		storage.close();
 	}
-
-	console.error(`Unknown command: ${command}`);
-	console.error(`Use 'bunx @f5-sales-demo/pi-ai --help' for usage`);
-	process.exit(1);
 }
 
-main().catch(err => {
-	console.error("Error:", err.message);
-	process.exit(1);
+main().catch(error => {
+	console.error(error instanceof Error ? error.message : String(error));
+	process.exitCode = 1;
 });

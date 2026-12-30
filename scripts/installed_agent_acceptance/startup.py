@@ -665,6 +665,8 @@ class StartupJourney:
         self.terminal.send("\x1b")
         self.capture_setup_dismissed("setup-cancelled", "Add Model Provider")
         self.terminal.send("/model\r")
+        self.capture("model-actions", "Model providers", "Apply model family")
+        self.terminal.send(DOWN + "\r")
         self.capture("setup-reopened", "Add Model Provider")
 
         args, env, cwd = launch
