@@ -267,7 +267,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 	it("dispatches the Map slash command before model setup", async () => {
 		familyState(undefined, "No qualified model family is connected.", "/model");
 		const opened = Promise.withResolvers<unknown>();
-		vi.spyOn(mode, "openRegionalEdgeMap").mockImplementation(request => opened.resolve(request));
+		vi.spyOn(mode, "openRegionalEdgeMap").mockImplementation(async request => opened.resolve(request));
 		await mode.init();
 		mode.getUserInput();
 		await Bun.sleep(0);

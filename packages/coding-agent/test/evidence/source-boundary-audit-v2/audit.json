@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9909539a74b20dc5761b35f10e8bc01c109bf9a5",
-  "fingerprint": "299c268d2a2f96561d527f8cbd3e98c407860306cf6d8c617de83d4404a991b2",
+  "revision": "6d01914e70892014e81a86371463ef5273b8367f",
+  "fingerprint": "38c8311bd664c494bfd8b7e5afd6e21179543a7b315d891be75ac5ce237ba111",
   "counts": {
-    "total": 287,
+    "total": 288,
     "components": 134,
-    "integrations": 153
+    "integrations": 154
   },
   "audits": [
     {
@@ -3763,6 +3763,27 @@
         "packages/coding-agent/test/cloudstatus-uptime.test.ts"
       ],
       "classification": "packages/coding-agent/src/map/regional-edge-map.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/map/regional-edge-panel.ts",
+      "kind": "integration",
+      "ownership": "runtime-lifecycle",
+      "domain": "core",
+      "sha256": "d1d925314297c58845128c43fe332ef5ecc57c59e7fb45dac904c6a0f4dcfd42",
+      "exports": [
+        "RegionalEdgePanel",
+        "createRegionalEdgePanel"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/map/regional-edge-panel.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/media/markdown-resolver.ts",
@@ -8858,7 +8879,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "228801a70f2d8907926445682f139b120020bc6f925542e7081145a4bf77d6db",
+      "sha256": "0785ea7775a1400b1d072e7bed43ebc9c09aa7f400d5d676deaf837f65482b64",
       "exports": [
         "TranscriptViewport"
       ],
@@ -8878,8 +8899,7 @@
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/transcript-image-scroll.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
-        "packages/coding-agent/test/waap-inventory.test.ts",
-        "packages/coding-agent/test/xcsh-map.test.ts"
+        "packages/coding-agent/test/waap-inventory.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/transcript-viewport.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -9752,7 +9772,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "e25384504ecf14cceb408b3bf2ebd9f0344333149a5ad4474434802fa455a401",
+      "sha256": "1f06098013a004fcef10668c4d69f02d69c3fefb61f055f85a6fc7428a96797e",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10833,7 +10853,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "67d7bf847c62187b8c4a75eab6e3889e05e623133014eccc5376171a19c0bbe5",
+      "sha256": "65f1630d0a9f396f7558323d3caedefbb20dba43d473a9c5362c6edcd9e469dc",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -12304,7 +12324,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "67af2d5fea7758f5d15c856146444a5e77bd5e8e8e600306eca50135be7447ac",
+      "sha256": "ac63327a554c1b907d1bfe76e1d99352069fcaa152bfbc6645301eb8db915f0d",
       "exports": [
         "handleMap"
       ],
@@ -21531,7 +21551,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "7cade675dece007d363f1122585d536e8b1faa40ae0554c1b32ce78b5702e133",
+      "sha256": "c0a74e48fe501828b84c003decd95fdd3ae6ca36c5927e390ad3e98cfdf75fa0",
       "exports": [
         "CURSOR_MARKER",
         "Component",

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { inflateSync } from "node:zlib";
-import { getCellDimensions, parseSgrMouse, setCellDimensions, Text } from "@f5-sales-demo/pi-tui";
+import { getCellDimensions, parseSgrMouse, setCellDimensions, Text, TUI } from "@f5-sales-demo/pi-tui";
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import {
 	getImageDimensions,
@@ -9,13 +9,14 @@ import {
 	TERMINAL,
 } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import chalk from "chalk";
+import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { Settings } from "../src/config/settings";
 import { collectRegionalEdgeMap, selectRegionalEdges } from "../src/map/regional-edge-data";
 import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
-import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
+import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
-import type { RegionalEdge } from "../src/services/regional-edges";
+import { joinRegionalEdges, parseRegionalEdges, type RegionalEdge } from "../src/services/regional-edges";
 import type { StatusGroup } from "../src/services/statuspage/statuspage";
 import { createTools, type ToolSession } from "../src/tools";
 
@@ -64,6 +65,20 @@ test("combines multiple matches and filters a saved component selection against 
 	const filtered = selectRegionalEdges(groups, matches, { componentIds: ["mon", "removed"] });
 	expect(filtered.groups.flatMap(group => group.members.map(site => site.id))).toEqual(["mon"]);
 	expect(selectRegionalEdges(groups, matches, { componentIds: [] }).groups).toEqual([]);
+});
+
+test("uses the inventory API coordinate pair for the published PoP", () => {
+	const sites = parseRegionalEdges({
+		items: [
+			{
+				metadata: { name: "mtl7-mon" },
+				labels: { "ves.io/siteType": "ves-io-re" },
+				get_spec: { coordinates: { latitude: 45.512341, longitude: -73.579876 } },
+			},
+		],
+	});
+	const site = joinRegionalEdges(groups, sites).matched.mon;
+	expect(site).toMatchObject({ name: "mtl7-mon", latitude: 45.512341, longitude: -73.579876 });
 });
 
 test("publishes public data first and discards enriched results after a context change", async () => {
@@ -128,18 +143,8 @@ test("Cloudstatus and Map can be enabled independently of each other and render_
 	}
 });
 
-test("projects the Regional Edges dropdown with transcript keyboard and mouse controls", async () => {
+test("frames the fullscreen Regional Edges dropdown with keyboard and mouse controls", async () => {
 	await initTheme(false, "unicode");
-	let session = "one";
-	const viewport = new TranscriptViewport(
-		() => session,
-		() => "F4",
-		{
-			copyOnRelease: true,
-			copy: async () => ({ ok: true, delivery: "copied" }),
-			requestRender() {},
-		},
-	);
 	const extended = [
 		...groups,
 		region(
@@ -158,21 +163,28 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		requestRender() {},
 		suspend: () => stops++,
 	});
-	viewport.addChild(new Text("Earlier transcript", 0, 0));
-	viewport.openRegionalEdgeMap(explorer);
+	let availableRows = 25;
+	let panel: RegionalEdgePanel | undefined;
+	const close = () => {
+		panel?.dispose();
+		panel = undefined;
+	};
+	const openPanel = () => {
+		panel = new RegionalEdgePanel(explorer, () => availableRows, close);
+	};
+	openPanel();
 	const paint = (width = 70, height = 25) => {
-		const source = viewport.render(width);
-		return viewport.paint(viewport.project(source, height, width), 0, width, height);
+		availableRows = height;
+		return panel?.render(width) ?? [];
 	};
 	const view = (width?: number, height?: number) => paint(width, height).map(line => Bun.stripANSI(line));
-	const key = (data: string) => viewport.handleMapKey(data) || viewport.handleLinkKey(data);
+	const key = (data: string) => panel!.handleInput(data);
 	const click = (row: number, col: number, button = 0, suffixes = ["M", "m"]) => {
 		expect(row).toBeGreaterThanOrEqual(0);
 		for (const suffix of suffixes) {
 			const report = `\x1b[<${button};${col + 1};${row + 1}${suffix}`;
-			expect(viewport.handleMapKey(report)).toBe(false);
 			const event = parseSgrMouse(report)!;
-			viewport.routeMouse(event, event.row, event.col);
+			panel!.routeMouse(event, event.row, event.col);
 		}
 	};
 	const protocol = TERMINAL.imageProtocol;
@@ -189,16 +201,16 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		expect(header).toMatch(/^╭─ .*╮$/u);
 		expect(rows.some(line => /^╰─+╯$/u.test(line))).toBe(true);
 		expect(rows.join("\n")).not.toContain("Dallas");
-		expect(key("\x1b[O")).toBe(false);
-		expect(key("\x1b[C")).toBe(true);
-		expect(key("\x1b[D")).toBe(true);
-		expect(key("\t")).toBe(true);
-		expect(key("\x1b[Z")).toBe(true);
-		expect(key("\r")).toBe(true);
+		key("\x1b[O");
+		key("\x1b[C");
+		key("\x1b[D");
+		key("\t");
+		key("\x1b[Z");
+		key("\r");
 		view();
-		expect(key("\x1b[C")).toBe(true);
+		key("\x1b[C");
 		expect(paint().find(line => line.includes("Montreal"))).toContain("\x1b[7m");
-		expect(key("\x1b[D")).toBe(true);
+		key("\x1b[D");
 		expect(paint().find(line => line.includes("Canada") && line.includes("│"))).toContain("\x1b[7m");
 		rows = view();
 		expect(rows.some(line => line.includes("Montreal"))).toBe(true);
@@ -235,13 +247,12 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		const idat = png.indexOf("IDAT");
 		const scanlines = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
 		expect([...scanlines.subarray(25, 28)]).toEqual(Bun.color(theme.getFgHex("borderMuted"), "[rgb]")!);
-		expect(key("\x1b[<35;1;1M")).toBe(false);
-		expect(key("\r")).toBe(true);
+		key("\r");
 		const open = paint().join("\n");
 		expect(open).not.toContain("xcsh-image-frame");
 		expect(Bun.stripANSI(open)).toMatch(braille);
 		expect(Bun.stripANSI(open)).not.toMatch(/[\u2580-\u259f]/u);
-		expect(key("\x1b[5~")).toBe(true);
+		key("\x1b[5~");
 		expect(view().some(line => line.includes("Metro"))).toBe(true);
 		click(
 			view().findIndex(line => line.includes("Metro")),
@@ -249,15 +260,15 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 			64,
 			["M"],
 		);
-		expect(key("\x1b")).toBe(true);
+		key("\x1b");
 		expect(view().find(line => line.includes("Regional Edges"))).toContain("Dallas");
 		expect(paint().some(line => line.includes("xcsh-image-frame"))).toBe(true);
 		expect(await graphics()).toBe(firstImage);
 
-		expect(key("\r")).toBe(true);
-		expect(key("\x1b[H")).toBe(true);
+		key("\r");
+		key("\x1b[H");
 		view();
-		expect(key("\r")).toBe(true);
+		key("\r");
 		rows = view();
 		expect(rows.find(line => line.includes("Regional Edges"))).toContain("World");
 
@@ -268,31 +279,72 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 		expect(view().some(line => line.includes("Regional Edges ▴"))).toBe(false);
 		click(bar, 5);
 		view();
-		click(bar - 1, 0);
+		click(bar + 1, 55);
 		expect(view().some(line => line.includes("Regional Edges ▴"))).toBe(false);
 
 		click(bar, 5);
 		// A terminal can send Page Down and Enter in the same input batch as the opener.
-		expect(key("\x1b[6~")).toBe(true);
-		expect(key("\r")).toBe(true);
+		key("\x1b[6~");
+		key("\r");
 		expect(view().find(line => line.includes("Regional Edges"))).toContain("Metro");
 		click(bar, 5);
 		view();
-		session = "two";
+		close();
 		expect(view().some(line => line.includes("Regional Edges"))).toBe(false);
 		expect(stops).toBe(1);
-		viewport.openRegionalEdgeMap(explorer);
+		openPanel();
 		view();
-		expect(key("\t")).toBe(true);
-		expect(key("\x1b[D")).toBe(true);
-		expect(key("\x1b[C")).toBe(true);
-		expect(key("\r")).toBe(true);
+		key("\t");
+		key("\x1b[D");
+		key("\x1b[C");
+		key("\r");
 		expect(view().some(line => line.includes("Regional Edges"))).toBe(false);
 		expect(stops).toBe(2);
 	} finally {
-		viewport.clear();
+		close();
 		chalk.level = colorLevel;
 		setCellDimensions(cells);
 		setTerminalImageProtocol(protocol);
+	}
+});
+
+test("the fullscreen map receives mouse input and returns to the conversation on Escape", async () => {
+	await initTheme(false, "unicode");
+	const terminal = new VirtualTerminal(70, 24);
+	const ui = new TUI(terminal);
+	ui.addChild(new Text("Conversation draft", 0, 0));
+	const data = selectRegionalEdges(groups, undefined, { query: "Canada" });
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "braille",
+		reducedMotion: () => true,
+		requestRender: () => ui.requestRender(),
+	});
+	const panel = new RegionalEdgePanel(
+		explorer,
+		() => terminal.rows,
+		() => overlay.hide(),
+	);
+	ui.start();
+	const overlay = ui.showOverlay(panel, { fullscreen: true });
+	const screen = async () => {
+		await Bun.sleep(20);
+		return (await terminal.flushAndGetViewport()).join("\n");
+	};
+	try {
+		expect(await screen()).toContain("Regional Edges ▾");
+		expect(await screen()).not.toContain("Conversation draft");
+		terminal.sendInput("\x1b[<0;6;1M");
+		terminal.sendInput("\x1b[<0;6;1m");
+		expect(await screen()).toContain("Regional Edges ▴");
+		expect(await screen()).toContain("Dallas");
+		terminal.sendInput("\x1b");
+		expect(await screen()).toContain("Regional Edges ▾");
+		terminal.sendInput("\x1b");
+		expect(await screen()).toContain("Conversation draft");
+	} finally {
+		overlay.hide();
+		panel.dispose();
+		ui.stop();
 	}
 });

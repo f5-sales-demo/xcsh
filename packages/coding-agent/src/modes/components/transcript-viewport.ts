@@ -2,7 +2,6 @@ import {
 	type Component,
 	Container,
 	Input,
-	parseSgrMouse,
 	type SgrMouseEvent,
 	truncateToWidth,
 	visibleWidth,
@@ -10,7 +9,6 @@ import {
 import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
-import type { RegionalEdgeExplorer } from "../../map/regional-edge-explorer";
 import type { SupportTicketSelection } from "../../services/xcsh-support";
 import { consoleLinkForeground, theme } from "../theme/theme";
 import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
@@ -98,9 +96,6 @@ function layout(lines: string[] = []): Layout {
 
 const RETURN = "return";
 const PROMPT = "prompt";
-const MAP_DROPDOWN = "regional-edge-dropdown";
-const MAP_DROPDOWN_ROWS = 16;
-const CLOSE_MAP = "close-regional-edge-map";
 const LINK = "link:";
 const OSC8_WEB_LINK =
 	/(?<open>\x1b\]8;[^;]*;(?<href>https?:\/\/[^\p{Cc}]+)(?:\x07|\x1b\\))(?<label>.*?)(?<close>\x1b\]8;;(?:\x07|\x1b\\))/gu;
@@ -130,8 +125,6 @@ export class TranscriptViewport extends DisposableContainer {
 	#tooltipPanel?: PaintedTooltip & { id: string };
 	#linkPointer = false;
 	#keyboardLink?: string;
-	#regionalEdges?: RegionalEdgeExplorer;
-	#mapMenu?: { top: number; left: number; width: number; lines: string[] };
 	#selection: TranscriptSelection;
 	#tail?: { component?: Component; text?: string; length: number };
 	#newActivity = false;
@@ -165,7 +158,6 @@ export class TranscriptViewport extends DisposableContainer {
 		const id = this.sessionId();
 		if (this.#session === id) return;
 		this.#session = id;
-		this.closeRegionalEdgeMap();
 		this.#expanded = this.#sessionExpansions.get(id) ?? new Set<string>();
 		this.cancelInteraction();
 		this.#focused = this.#anchor = this.#position = undefined;
@@ -177,58 +169,8 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	override clear(): void {
-		this.closeRegionalEdgeMap();
 		super.clear();
 		this.cancelInteraction();
-	}
-
-	openRegionalEdgeMap(explorer: RegionalEdgeExplorer): void {
-		this.#syncSession();
-		this.closeRegionalEdgeMap();
-		this.#regionalEdges = explorer;
-		this.addChild(explorer);
-		this.follow();
-		this.#keyboardLink = MAP_DROPDOWN;
-		this.options.requestRender();
-	}
-
-	closeRegionalEdgeMap(): void {
-		const explorer = this.#regionalEdges;
-		if (!explorer) return;
-		this.#regionalEdges = this.#mapMenu = undefined;
-		if (this.#keyboardLink === MAP_DROPDOWN || this.#keyboardLink === CLOSE_MAP) this.#keyboardLink = undefined;
-		this.removeChild(explorer);
-		this.options.requestRender();
-	}
-
-	#mapDropdownHeight(row: number): number {
-		return Math.min(MAP_DROPDOWN_ROWS, this.#height - row - 1);
-	}
-
-	#dismissMapMenu(returnFocus = false): void {
-		this.#mapMenu = undefined;
-		if (!this.#regionalEdges?.dismissDropdown()) return;
-		this.#keyboardLink = returnFocus ? MAP_DROPDOWN : undefined;
-	}
-
-	handleMapKey(data: string): boolean {
-		const explorer = this.#regionalEdges;
-		if (!explorer || parseSgrMouse(data)) return false;
-		if (!explorer.dropdownOpen) {
-			const focused = this.#keyboardLink;
-			if (focused !== MAP_DROPDOWN && focused !== CLOSE_MAP) return false;
-			if (!(["left", "right", "tab", "shift+tab"] as const).some(key => matchesKey(data, key))) return false;
-			const next = focused === MAP_DROPDOWN ? CLOSE_MAP : MAP_DROPDOWN;
-			if (![...this.#painted.values()].some(controls => controls.some(control => control.id === next))) return false;
-			this.#keyboardLink = next;
-			return true;
-		}
-		explorer.handleInput(data);
-		if (!explorer.dropdownOpen) {
-			this.#mapMenu = undefined;
-			this.#keyboardLink = MAP_DROPDOWN;
-		}
-		return true;
 	}
 
 	#card(component: Component): ToolExecutionComponent | undefined {
@@ -272,38 +214,6 @@ export class TranscriptViewport extends DisposableContainer {
 				const span = { component, start, end: rendered.lines.length };
 				rendered.spans.push(span);
 				const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
-				const explorer = this.#regionalEdges;
-				if (explorer && component === explorer) {
-					const { toggleStart, toggleEnd, closeStart, closeEnd } = explorer.bar;
-					const row = start + 1;
-					if (toggleEnd > toggleStart)
-						rendered.actions.set(MAP_DROPDOWN, {
-							id: MAP_DROPDOWN,
-							row,
-							start: offset + toggleStart,
-							end: offset + toggleEnd,
-							keyboard: true,
-							separate: true,
-							component,
-							action: () => {
-								const height = this.#mapDropdownHeight(row - this.#sourceTop);
-								if (height < 1) return;
-								this.cancelInteraction();
-								this.#keyboardLink = MAP_DROPDOWN;
-								explorer.openDropdown(height);
-							},
-						});
-					rendered.actions.set(CLOSE_MAP, {
-						id: CLOSE_MAP,
-						row,
-						start: offset + closeStart,
-						end: offset + closeEnd,
-						keyboard: true,
-						separate: true,
-						component,
-						action: () => this.closeRegionalEdgeMap(),
-					});
-				}
 				for (const disclosure of rowCard?.rowDisclosures ?? []) {
 					const row = start + disclosure.row;
 					rendered.headers.set(disclosure.id, {
@@ -578,24 +488,7 @@ export class TranscriptViewport extends DisposableContainer {
 			}
 		}
 		if (visible !== lines && this.#position !== undefined) while (visible.length < this.#height) visible.push("");
-		this.#mapMenu = undefined;
-		const explorer = this.#regionalEdges;
-		if (explorer?.dropdownOpen) {
-			const anchor = source.actions.get(MAP_DROPDOWN);
-			const row = anchor === undefined ? -1 : anchor.row - top;
-			const height = this.#mapDropdownHeight(row);
-			const left = anchor?.start ?? 0;
-			const menuWidth = Math.min(46, width - left);
-			if (row < 0 || row >= visible.length || height < 1 || menuWidth < 6) {
-				this.#dismissMapMenu();
-			} else {
-				const lines = explorer.renderDropdown(menuWidth, height);
-				const end = row + 1 + lines.length;
-				if (end > visible.length) visible = visible.concat(Array<string>(end - visible.length).fill(""));
-				this.#mapMenu = { top: row + 1, left, width: menuWidth, lines };
-			}
-		}
-		if (!this.#mapMenu && !bar && visible.length < this.#height) {
+		if (!bar && visible.length < this.#height) {
 			const popup = this.#placeTooltip(width, this.#height, visible.length);
 			const end = popup ? Math.max(popup.top + popup.lines.length, (popup.pointer?.row ?? -1) + 1) : 0;
 			if (end > visible.length) visible = visible.concat(Array<string>(end - visible.length).fill(""));
@@ -741,13 +634,8 @@ export class TranscriptViewport extends DisposableContainer {
 			}
 		}
 		this.#tooltipPanel = undefined;
-		const menu = this.#mapMenu;
-		const popup = menu ? undefined : this.#placeTooltip(width, Math.min(this.#height, lines.length), visible);
-		if (menu) {
-			const overlay = paintTranscriptOverlay(painted, menu, width);
-			if (overlay === painted) this.#dismissMapMenu();
-			else painted = overlay;
-		} else if (popup) {
+		const popup = this.#placeTooltip(width, Math.min(this.#height, lines.length), visible);
+		if (popup) {
 			const overlay = paintTranscriptOverlay(painted, popup, width);
 			if (overlay !== painted) {
 				this.#tooltipPanel = popup;
@@ -856,14 +744,7 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	handleLinkKey(data: string): boolean {
-		if (
-			!this.#keyboardLink ||
-			this.#regionalEdges?.dropdownOpen ||
-			data === "\x1b[I" ||
-			data === "\x1b[O" ||
-			parseSgrMouse(data)
-		)
-			return false;
+		if (!this.#keyboardLink) return false;
 		if (matchesKey(data, "tab") || matchesKey(data, "shift+tab"))
 			return this.focusLink(matchesKey(data, "shift+tab"));
 		const link = [...this.#painted.values()].flat().find(control => control.id === this.#keyboardLink);
@@ -884,11 +765,9 @@ export class TranscriptViewport extends DisposableContainer {
 	leaveMouse(): void {
 		this.#hover = this.#hoverPoint = undefined;
 		this.#linkPointer = false;
-		this.#regionalEdges?.leaveDropdown();
 	}
 
 	cancelInteraction(): void {
-		this.#dismissMapMenu();
 		if (this.#browser) this.#position = this.#browser.before;
 		else if (this.#copy) this.#position = this.#copy.before;
 		else if (this.#find?.editing) this.#position = this.#find.before;
@@ -904,7 +783,6 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	override unmount(): void {
-		this.closeRegionalEdgeMap();
 		this.cancelInteraction();
 		super.unmount();
 	}
@@ -1059,28 +937,6 @@ export class TranscriptViewport extends DisposableContainer {
 
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
 		this.#syncSession();
-		const menu = this.#mapMenu;
-		const explorer = this.#regionalEdges;
-		if (menu && explorer?.dropdownOpen) {
-			if (
-				row >= menu.top &&
-				row < menu.top + menu.lines.length &&
-				col >= menu.left &&
-				col < menu.left + menu.width
-			) {
-				explorer.routeMouse(event, row - menu.top);
-				if (!explorer.dropdownOpen) {
-					this.#mapMenu = undefined;
-					this.#keyboardLink = MAP_DROPDOWN;
-				}
-				return;
-			}
-			explorer.leaveDropdown();
-			if (event.leftClick || event.wheel !== null) {
-				this.#dismissMapMenu(this.#hit(row, col)?.id === MAP_DROPDOWN);
-				if (event.leftClick && this.#hit(row, col)?.id !== CLOSE_MAP) return;
-			} else return;
-		}
 		if (event.wheel !== null) {
 			this.leaveMouse();
 			this.#scroll(event.wheel * 3);

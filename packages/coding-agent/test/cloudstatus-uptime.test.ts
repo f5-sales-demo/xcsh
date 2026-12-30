@@ -37,6 +37,7 @@ import {
 } from "../src/map/regional-edge-geography";
 import { RegionalEdgeMapImage, renderRegionalEdgeMap } from "../src/map/regional-edge-map";
 import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
+import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
 import { ArtifactReader } from "../src/modes/components/artifact-reader";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
 import { CloudstatusPopList } from "../src/modes/components/cloudstatus-pop-list";
@@ -431,6 +432,11 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 	const saved: CloudstatusReport = JSON.parse(JSON.stringify(view));
 	const card = new CloudstatusCardComponent("cloud", saved, requestRender);
 	let handoff: readonly string[] | undefined;
+	let mapPanel: RegionalEdgePanel | undefined;
+	const closeMap = () => {
+		mapPanel?.dispose();
+		mapPanel = undefined;
+	};
 	const viewport = new TranscriptViewport(
 		() => "test",
 		() => "F4",
@@ -448,13 +454,15 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 							componentIds: ids,
 						},
 					);
-					viewport.openRegionalEdgeMap(
+					mapPanel = new RegionalEdgePanel(
 						new RegionalEdgeExplorer({
 							data: () => fresh,
 							mapStyle: () => "braille",
 							reducedMotion: () => reducedMotion,
 							requestRender,
 						}),
+						() => 42,
+						closeMap,
 					);
 				},
 				toggle: () =>
@@ -475,26 +483,22 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		expect(row).toBeGreaterThanOrEqual(0);
 		for (const suffix of ["M", "m"]) {
 			const event = parseSgrMouse(`\x1b[<0;${col + 1};${row + 1}${suffix}`)!;
-			viewport.routeMouse(event, event.row, event.col);
+			mapPanel!.routeMouse(event, event.row, event.col);
 		}
 	};
 	const dropdown = () => {
 		click(
-			transcript().findIndex(line => line.includes("Regional Edges ▾")),
+			map().findIndex(line => line.includes("Regional Edges ▾")),
 			5,
 		);
-		return transcript();
+		return map();
 	};
 	const selectNext = (key: string) => {
 		dropdown();
-		viewport.handleMapKey(key);
-		viewport.handleMapKey("\r");
+		mapPanel!.handleInput(key);
+		mapPanel!.handleInput("\r");
 	};
-	const map = () => {
-		const lines = transcript();
-		const start = lines.findIndex(line => line.includes("API site"));
-		return start < 0 ? [] : lines.slice(start);
-	};
+	const map = () => mapPanel?.render(120).map(line => Bun.stripANSI(line)) ?? [];
 	try {
 		viewport.render(120);
 		expect(map()).toEqual([]);
@@ -516,8 +520,8 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		const initialList = dropdown();
 		expect(initialList.some(line => line.includes("Tokyo, ty8-tky"))).toBe(true);
 		expect(initialList.some(line => line.includes("Dallas"))).toBe(false);
-		viewport.handleMapKey("\x1b[B");
-		viewport.handleMapKey("\r");
+		mapPanel!.handleInput("\x1b[B");
+		mapPanel!.handleInput("\r");
 		expect(map()[0]).toContain("Asia");
 		expect(map().slice(1)).toEqual(original.slice(1));
 		await Bun.sleep(180);
@@ -553,7 +557,7 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 
 		reducedMotion = false;
 		selectNext("\x1b[A");
-		const rows = transcript();
+		const rows = map();
 		const bar = rows.findIndex(line => line.includes("Regional Edges"));
 		click(bar, rows[bar]!.indexOf("×"));
 		const afterClose = renders;
@@ -574,6 +578,7 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		viewport.render(120);
 		expect(card.rowDisclosures.some(row => row.id === "cloud:pops:map")).toBe(false);
 	} finally {
+		closeMap();
 		viewport.clear();
 		reader.reset();
 	}
