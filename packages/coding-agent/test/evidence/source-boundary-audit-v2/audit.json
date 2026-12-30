@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "617440a1d3df51f39eeef08c23e0d7858e0abc60",
-  "fingerprint": "2d8c8a5198838877bf3a8a75797727db69baf936c15efc140497ed051c4e4f79",
+  "revision": "15e5f650b0a0b7e2d954bfdd5ed7e5c72ac5c91d",
+  "fingerprint": "36b90f5692a338fb568587edf1346a86766a84f652eb9e1b0dce70c4265aeeba",
   "counts": {
     "total": 289,
     "components": 135,
@@ -5629,6 +5629,7 @@
       "testCandidates": [
         "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
+        "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/browser/ax.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
@@ -7626,7 +7627,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "08234fdfc6181291057362cb64a0ae199f996bcf170f642853c5fe7058d3271d",
+      "sha256": "3e408a98bdae547be4b4de90fcef93598c7bdea5ebd9397bce15359375245675",
       "exports": [
         "SavedScreenshot",
         "ScreenshotGallery",

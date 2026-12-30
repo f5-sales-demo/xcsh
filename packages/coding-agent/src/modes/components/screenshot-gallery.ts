@@ -100,7 +100,6 @@ export interface ScreenshotOverlay {
 
 export class ScreenshotGallery implements ArtifactPanel {
 	readonly preferredWidth = THUMBNAIL_COLUMNS + 2;
-	readonly footer = "↑/↓ · Enter view · Esc";
 	#order: number;
 	#start = 0;
 	#tileRows = 0;
@@ -119,6 +118,11 @@ export class ScreenshotGallery implements ArtifactPanel {
 		private readonly caption: (record: SavedScreenshot) => string = browserScreenshotLabel,
 	) {
 		this.#order = order;
+	}
+
+	get footer(): string {
+		const selected = this.records().find(record => record.order === this.#order);
+		return selected ? `Enter · ${this.caption(selected)}` : "Esc close";
 	}
 
 	select(order: number): void {
@@ -221,7 +225,7 @@ export class ScreenshotGallery implements ArtifactPanel {
 		}
 		const graphics = showScreenshotThumbnails(this.showImages()) && height >= 3;
 		const labelInset = width > 1 ? " " : "";
-		const previewInset = padding(Math.min(4, Math.max(0, width - 1)));
+		const previewInset = padding(Math.min(2, Math.max(0, width - 1)));
 		const previewWidth = Math.max(1, width - previewInset.length);
 		const fallbackPath = wrapTextWithAnsi(theme.fg("dim", selected.path), previewWidth);
 		const pathRows = !graphics && height > 1 ? Math.min(fallbackPath.length, height - 1) : 0;
@@ -250,10 +254,9 @@ export class ScreenshotGallery implements ArtifactPanel {
 				lines.push(previewInset + theme.fg("warning", truncateToWidth("Screenshot unavailable.", previewWidth)));
 		}
 		for (const record of visible) {
-			const active = record.order === this.#order;
-			const label = truncateToWidth(`${active ? "› " : "  "}${this.caption(record)}`, width - labelInset.length);
+			const label = truncateToWidth(this.caption(record), width - labelInset.length);
 			const start = lines.length;
-			lines.push(labelInset + (active ? theme.selected(label) : theme.fg("text", label)));
+			lines.push(labelInset + theme.fg("text", label));
 			if (graphics) {
 				let thumbnail = this.#thumbnails.get(record);
 				if (!thumbnail) {
@@ -264,7 +267,7 @@ export class ScreenshotGallery implements ArtifactPanel {
 				const body = thumbnail.failed
 					? [
 							theme.fg("warning", truncateToWidth("Screenshot unavailable.", previewWidth)),
-							...(active ? fallbackPath : []),
+							...(record === selected ? fallbackPath : []),
 						]
 					: preview.lines.length
 						? preview.lines

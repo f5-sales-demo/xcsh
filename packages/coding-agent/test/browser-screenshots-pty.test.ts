@@ -182,29 +182,34 @@ test.skipIf(process.platform === "win32").each([
 					beforeThumb = rasters.length;
 					mouseAt(target.row, target.col + 1);
 				} else click(await until("The second page shows Audit Logs"), "audit screenshot");
-				await until("› Weekly Audit Logs");
+				await until("Enter · Weekly Audit Logs");
 				if (!graphics) await until("002.png");
 				await until("Open full size", false);
-				const thumbnail = await until("› Weekly Audit Logs");
-				const actionRow = thumbnail.find(line => line.includes("› Weekly Audit Logs"))!;
+				const thumbnail = await until("Enter · Weekly Audit Logs");
+				const actionRow = thumbnail.find(line => line.split("│").at(-1)?.trim() === "Weekly Audit Logs")!;
 				const galleryStart = visibleWidth(actionRow.slice(0, actionRow.lastIndexOf("│") + 1));
 				expect(terminal.cols - galleryStart).toBe(30);
-				const actionStart = visibleWidth(actionRow.slice(0, actionRow.indexOf("› Weekly Audit Logs")));
+				const actionStart = visibleWidth(actionRow.slice(0, actionRow.indexOf("Weekly Audit Logs")));
 				expect(actionStart - galleryStart).toBe(1);
+				const labelRow = thumbnail.indexOf(actionRow);
+				const labelCell = terminal.buffer.active
+					.getLine(terminal.buffer.active.viewportY + labelRow)
+					?.getCell(actionStart);
+				expect(labelCell?.isBgDefault()).toBeTrue();
 				const galleryRasters = graphics ? await waitForGalleryRasters(beforeThumb) : [];
 				const thumbnailRaster = galleryRasters[0];
 				const beforePopup = rasters.length;
 				if (graphics) {
-					const action = thumbnail.findIndex(line => line.includes("› Weekly Audit Logs"));
+					const action = thumbnail.findIndex(line => line.split("│").at(-1)?.trim() === "Weekly Audit Logs");
 					const previous = thumbnail.findIndex(
 						line => line.split("│").at(-1)?.trim() === "Navigation Fixture One",
 					);
 					expect(action - previous).toBe(9);
 					expect(thumbnail[action - 1]!.split("│").at(-1)!.trim()).toBe("");
 					const placement = galleryRasters.find(frame => frame.row === action + 2);
-					expect(placement?.col).toBe(galleryStart + 5);
+					expect(placement?.col).toBe(galleryStart + 3);
 					mouseAt(placement!.row, placement!.col + 1);
-				} else click(thumbnail, "› Weekly Audit Logs");
+				} else mouseAt(labelRow + 1, actionStart + 1);
 				const viewer = await until("Image viewer");
 				const title = viewer.find(line => line.includes("Image viewer"))!;
 				expect(Math.abs(2 * title.length - title.trimStart().length - terminal.cols)).toBeLessThan(2);
@@ -221,21 +226,21 @@ test.skipIf(process.platform === "win32").each([
 				send("\t\r");
 				await until("Weekly Audit Logs · 2 of 3");
 				click(await until("Close"), "Close");
-				await until("› Weekly Audit Logs");
+				await until("Enter · Weekly Audit Logs");
 				await until("Image viewer", false);
 				send("\x1b[A");
-				await until("› Navigation Fixture One");
+				await until("Enter · Navigation Fixture One");
 				if (!graphics) await until("001.png");
 				send("\x1b[B");
-				await until("› Weekly Audit Logs");
+				await until("Enter · Weekly Audit Logs");
 				send("\x1b[27;1u");
 				await until("Screenshots", false);
 				terminal.resize(84, 32);
 				pty.resize(84, 32);
 				await until("Navigation Fixture One");
 				send("\x1b[108;4u\r");
-				const narrowGallery = await until("› Navigation Fixture One");
-				const narrowRow = narrowGallery.find(line => line.includes("› Navigation Fixture One"))!;
+				const narrowGallery = await until("Enter · Navigation Fixture One");
+				const narrowRow = narrowGallery.find(line => line.split("│").at(-1)?.trim() === "Navigation Fixture One")!;
 				expect(terminal.cols - visibleWidth(narrowRow.slice(0, narrowRow.lastIndexOf("│") + 1))).toBe(30);
 				send("\r");
 				const narrow = await until("Navigation Fixture One · 1 of 3");
@@ -244,11 +249,11 @@ test.skipIf(process.platform === "win32").each([
 				send("\x1b[C");
 				await until("Weekly Audit Logs · 2 of 3");
 				send("\x1b[27;1u");
-				await until("› Weekly Audit Logs");
+				await until("Enter · Weekly Audit Logs");
 				send("\r");
 				await until("Weekly Audit Logs · 2 of 3");
 				mouseAt(3, 84);
-				await until("› Weekly Audit Logs");
+				await until("Enter · Weekly Audit Logs");
 				send("\x1b[B");
 				await until("Screenshot unavailable.");
 				await until("003.png");
