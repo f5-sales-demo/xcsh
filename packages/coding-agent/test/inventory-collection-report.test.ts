@@ -84,6 +84,30 @@ test("uses exact names for scoped IAM detail and keeps private member and assign
 	expect(await doc?.analyze?.(signal)).toContain("Users: 1.");
 });
 
+test("role detail uses the public object namespace and validates the system tenant", async () => {
+	const collection = iamCollections.roles;
+	const route = consoleInventoryRoute(collection.route)!;
+	const name = "tenant-role";
+	const { client } = transport(path => {
+		if (path === collection.path)
+			return Response.json({
+				items: [{ name, namespace: "system", tenant: subject.tenantId, api_groups: ["role-api"] }],
+			});
+		if (path === iamNamedPath("roles", name))
+			return Response.json({
+				object: {
+					metadata: { name, namespace: "system" },
+					system_metadata: { tenant: subject.tenantId, namespace: "internal-routing" },
+					spec: { gc_spec: {} },
+				},
+			});
+		return Response.json({ items: [], user_groups: [] });
+	});
+	const doc = await readInventoryCollectionReport({ ...common, client, route, name });
+	expect(doc?.markdown).toContain("role-api");
+	expect(doc?.markdown).toContain("Direct users");
+});
+
 test.each([
 	["wrong tenant", { ...group, tenant: "different-tenant" }, 200, "outside the verified scope"],
 	["wrong namespace", { ...group, namespace: "shared" }, 200, "outside the verified scope"],

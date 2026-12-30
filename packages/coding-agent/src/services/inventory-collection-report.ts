@@ -171,9 +171,7 @@ function checkedIamScope(body: unknown, subject: InventorySubject, exact: boolea
 			(inventoryTenantMatches(subject, row?.tenant, row?.tenant_id, metadata?.tenant, system?.tenant) ||
 				(builtIn && isPublishedIamCatalogItem(row))) &&
 			(!exact ||
-				[row?.namespace, metadata?.namespace, system?.namespace].every(
-					namespace => namespace == null || namespace === "system",
-				)) &&
+				[row?.namespace, metadata?.namespace].every(namespace => namespace == null || namespace === "system")) &&
 			(row?.name == null || metadata?.name == null || row.name === metadata.name)
 		);
 	};
