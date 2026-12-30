@@ -17,6 +17,7 @@ import contextRegression from "../bench/capability-routing/context-regression.js
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { createProjectMarketplaceManager } from "../src/extensibility/plugins/marketplace/project-manager";
+import { EMBEDDED_TERRAFORM_DOCUMENTATION } from "../src/internal-urls/terraform-documentation-assets.generated";
 import type { ArtifactConversation } from "../src/modes/components/artifact-reader";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
@@ -2477,9 +2478,10 @@ test("ordered context regression observes tool dispatch, scope, and visible resu
 			transport.length = 0;
 			await session.prompt(step.prompt);
 			expect(calls, step.prompt).toEqual(step.calls);
-			expect(JSON.stringify(session.messages.at(-1)), step.prompt).toContain(
-				JSON.stringify(step.outcome).slice(1, -1),
-			);
+			const outcome = EMBEDDED_TERRAFORM_DOCUMENTATION
+				? step.outcome
+				: (step.outcomeWithoutTerraformCorpus ?? step.outcome);
+			expect(JSON.stringify(session.messages.at(-1)), step.prompt).toContain(JSON.stringify(outcome).slice(1, -1));
 			if (step.scope) {
 				expect(session.contextService!.getStatus().activeContextScope).toBe(step.scope);
 				expect(transport).toEqual([
