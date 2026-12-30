@@ -699,8 +699,10 @@ export class TUI extends Container {
 				this.requestRender();
 			},
 			sequence => {
-				const id = /\bi=(\d+)/u.exec(sequence)?.[1];
-				if (id) this.#paintedImageIds.delete(Number(id));
+				const id = Number(/\bi=(\d+)/u.exec(sequence)?.[1]);
+				// The fullscreen compositor retires placed images after painting their replacement.
+				if (this.#fullscreenActive && this.#paintedImageIds.has(id)) return;
+				this.#paintedImageIds.delete(id);
 				this.terminal.write(sequence);
 			},
 		);
@@ -1953,23 +1955,26 @@ export class TUI extends Container {
 		imageIds?: Set<number>,
 	): void {
 		const frame = Array.from({ length: height }, (_, row) => rendered[row] ?? "");
-		if (
-			frame.length === this.#fullscreenLines.length &&
-			width === this.#fullscreenWidth &&
-			height === this.#fullscreenHeight &&
-			frame.every((line, row) => line === this.#fullscreenLines[row])
-		) {
-			return;
-		}
+		const sameSize = width === this.#fullscreenWidth && height === this.#fullscreenHeight;
+		if (sameSize && frame.every((line, row) => line === this.#fullscreenLines[row])) return;
+		const keepPlacement =
+			sameSize &&
+			absoluteRows &&
+			TERMINAL.imageProtocol === ImageProtocol.Kitty &&
+			frame.some((line, row) => line === this.#fullscreenLines[row] && TERMINAL.isImageLine(line));
 		let buffer = "\x1b[?2026h\x1b[H";
 		for (let row = 0; row < height; row++) {
+			const line = frame[row]!;
+			if (keepPlacement && line === this.#fullscreenLines[row]) continue;
 			if (absoluteRows) buffer += `\x1b[${row + 1};1H`;
 			else if (row > 0) buffer += "\r\n";
-			buffer += `\x1b[2K${frame[row]}${SEGMENT_RESET}`;
+			buffer += `\x1b[2K${line}${SEGMENT_RESET}`;
 		}
+		// A multipart Kitty upload takes effect after its last chunk. Keep the old placement until then.
+		buffer += this.#retireImageFrames(frame, height, imageIds);
 		buffer += "\x1b[?2026l";
 		this.terminal.hideCursor();
-		this.terminal.write(this.#retireImageFrames(frame, height, imageIds) + buffer);
+		this.terminal.write(buffer);
 		this.#fullscreenLines = frame;
 		this.#fullscreenWidth = width;
 		this.#fullscreenHeight = height;
@@ -1996,7 +2001,8 @@ export class TUI extends Container {
 	#leaveFullscreen(): void {
 		if (!this.#fullscreenActive) return;
 		this.terminal.setLinkPointer?.(false);
-		this.terminal.write(`${this.#mouseTrackingActive ? MOUSE_TRACKING_OFF : ""}\x1b[?1049l`);
+		const retired = this.#retireImageFrames([], 0);
+		this.terminal.write(`${this.#mouseTrackingActive ? MOUSE_TRACKING_OFF : ""}\x1b[?1049l${retired}`);
 		setAlternateScreenActive(false);
 		this.#fullscreenActive = false;
 		this.#sideFrame = undefined;
