@@ -96,7 +96,10 @@ test.skipIf(process.platform === "win32").each([
 						toolName: name,
 						isError: false,
 						content: [{ type: "text", text: "Opened fixture" }],
-						details: index === 1 ? { title: "Audit Logs overview", timeRange: "Last 7 days" } : undefined,
+						details:
+							index === 1
+								? { view: "audit-logs", title: "Audit Logs overview", timeRange: "Last 7 days" }
+								: undefined,
 						timestamp: Date.now(),
 					},
 				});
@@ -139,13 +142,20 @@ test.skipIf(process.platform === "win32").each([
 				await until("Add Model Provider", true, 30_000);
 				send("\x1b[27;1u\x1b[27;1u");
 				await until("Add Model Provider", false);
-				await until("Audit Logs overview · Last 7 days");
+				await until("Chrome Console · Audit Logs");
+				await until("Last 7 days · Audit Logs overview");
 				await until("Screenshot 2");
 				const beforeThumb = rasters.length;
 				click(await until("The second page shows Audit Logs"), "audit screenshot");
 				await until("› Screenshot 2");
 				await until("002.png");
 				const thumbnail = await until("Open full size");
+				const actionRow = thumbnail.find(line => line.includes("Open full size"))!;
+				const galleryStart = visibleWidth(actionRow.slice(0, actionRow.lastIndexOf("│") + 1));
+				const actionStart = visibleWidth(actionRow.slice(0, actionRow.indexOf("Open full size")));
+				expect(
+					Math.abs(actionStart - (galleryStart + (terminal.cols - galleryStart - "Open full size".length) / 2)),
+				).toBeLessThan(2);
 				const thumbnailRaster = graphics ? await waitForRaster(beforeThumb) : undefined;
 				const beforePopup = rasters.length;
 				if (graphics) {
@@ -153,13 +163,15 @@ test.skipIf(process.platform === "win32").each([
 					const start = visibleWidth(thumbnail[action]!.split("Open full size")[0]!);
 					mouseAt(action + 2, start + 1);
 				} else click(thumbnail, "Open full size");
-				await until("Image viewer");
+				const viewer = await until("Image viewer");
+				const title = viewer.find(line => line.includes("Image viewer"))!;
+				expect(Math.abs(2 * title.length - title.trimStart().length - terminal.cols)).toBeLessThan(2);
 				if (thumbnailRaster) {
 					const popup = await waitForRaster(beforePopup, thumbnailRaster.width);
 					expect(popup.rows).toBeGreaterThan(thumbnailRaster.rows);
 				}
 				await until("Screenshot 2 · 2 of 3");
-				await until("Audit Logs overview · Last 7 days", false);
+				await until("Last 7 days · Audit Logs overview", false);
 				expect(terminal.buffer.active.type).toBe("alternate");
 				expect(terminal.modes.mouseTrackingMode).toBe("any");
 				click(await until("Previous"), "Previous");
@@ -182,7 +194,9 @@ test.skipIf(process.platform === "win32").each([
 				send("\x1b[108;4u\r");
 				await until("› Screenshot 1");
 				send("\r");
-				await until("Screenshot 1 · 1 of 3");
+				const narrow = await until("Screenshot 1 · 1 of 3");
+				const narrowTitle = narrow.find(line => line.includes("Image viewer"))!;
+				expect(Math.abs(2 * narrowTitle.length - narrowTitle.trimStart().length - terminal.cols)).toBeLessThan(2);
 				send("\x1b[C");
 				await until("Screenshot 2 · 2 of 3");
 				send("\x1b[27;1u");

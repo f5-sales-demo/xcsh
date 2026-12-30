@@ -829,6 +829,23 @@ export class ToolExecutionComponent extends Container {
 		}
 	}
 
+	#browserCaptureSummary(result: ToolCardResult, view?: PluginView) {
+		const text = (value: unknown) =>
+			typeof value === "string" ? safeToolText(value).replace(/\s+/g, " ").trim() : "";
+		const details = result.details;
+		if (this.#toolName === "chrome_console") {
+			const page =
+				details?.view === "home" ? "Home" : details?.view === "audit-logs" ? "Audit Logs" : text(view?.summary);
+			return {
+				title: ["Chrome Console", page].filter(Boolean).join(" · "),
+				evidence: [text(details?.timeRange), text(details?.title)].filter(Boolean).join(" · "),
+			};
+		}
+		const title = details?.action === "goto" ? text(details.result) : "";
+		const url = text(details?.url);
+		return { title: ["Browser", title].filter(Boolean).join(" · "), evidence: url };
+	}
+
 	#renderDisclosure(width: number): string[] {
 		this.disclosureControl = undefined;
 		this.disclosureDetailsStart = undefined;
@@ -897,11 +914,15 @@ export class ToolExecutionComponent extends Container {
 						? "error"
 						: "success";
 		const suffix = ` · ${status}`;
-		const summaryText = (view?.summary ?? label).replace(/\s+/g, " ").trim() || label;
+		const complete = !pending && !this.#incomplete ? result : undefined;
+		const captures = this.#readScreenshots?.() ?? [];
+		const browser =
+			captures.length && complete && !complete.isError ? this.#browserCaptureSummary(complete, view) : undefined;
+		const summaryText = (browser?.title ?? view?.summary ?? label).replace(/\s+/g, " ").trim() || label;
+		const summaryLabel = truncateToWidth(summaryText, Math.max(1, width - visibleWidth(suffix)));
 		const summary =
 			(!this.#incomplete && (api?.summary(width, theme) || context)) ||
-			truncateToWidth(summaryText, Math.max(1, width - visibleWidth(suffix))) + theme.fg(tone, suffix);
-		const complete = !pending && !this.#incomplete ? result : undefined;
+			(browser ? theme.fg("toolTitle", theme.bold(summaryLabel)) : summaryLabel) + theme.fg(tone, suffix);
 		const quota = complete && quotaReportFromToolResult({ ...complete, toolName: this.#toolName });
 		if (this.#toolName === "xcsh_quotas" && complete && !complete.isError && !quota) {
 			const clarification = safeToolText(this.#getTextOutput()).trim();
@@ -929,33 +950,25 @@ export class ToolExecutionComponent extends Container {
 		if (!pending && !this.#incomplete && api) lines.push(...api.preview(width));
 		const namedLink = this.#consoleLinks?.named;
 		if (namedLink && !this.#incomplete) lines.push(...this.#renderConsoleLink(namedLink, width, false));
-		const captures = this.#readScreenshots?.() ?? [];
-		if (captures.length && complete && !complete.isError) {
-			const details = complete.details;
-			const page =
-				this.#toolName === "chrome_console"
-					? [details?.title, details?.timeRange]
-					: [details?.action === "goto" ? details.result : undefined];
-			const evidence = page.filter(value => typeof value === "string" && value.trim()).join(" · ");
-			if (evidence) {
-				const text = safeToolText(evidence).replace(/\s+/g, " ").trim();
-				lines.push(theme.fg("dim", truncateToWidth(text, width)));
-			}
-		}
+		if (browser?.evidence) lines.push(detailIndent + theme.fg("text", truncateToWidth(browser.evidence, innerWidth)));
 		for (const capture of captures) {
 			const label = `Screenshot ${capture.order}`;
 			if (capture.path === undefined) {
 				const reason = capture.error === "settle" ? "requested page did not render" : "could not save";
-				lines.push(...wrapTextWithAnsi(theme.fg("warning", `${label} unavailable · ${reason}`), width));
+				lines.push(
+					...wrapTextWithAnsi(theme.fg("warning", `${label} unavailable · ${reason}`), innerWidth).map(
+						line => detailIndent + line,
+					),
+				);
 			} else {
-				const text = truncateToWidth(label, width);
+				const text = truncateToWidth(innerWidth >= visibleWidth(label) + 2 ? `[${label}]` : label, innerWidth);
 				this.screenshotLinks.push({
 					href: browserScreenshotHref(capture),
 					row: lines.length,
-					start: 0,
-					end: visibleWidth(text),
+					start: detailIndent.length,
+					end: detailIndent.length + visibleWidth(text),
 				});
-				lines.push(theme.fg("accent", theme.underline(text)));
+				lines.push(detailIndent + theme.fg("accent", theme.underline(text)));
 			}
 		}
 		this.#appendDisclosureControl(lines, width);

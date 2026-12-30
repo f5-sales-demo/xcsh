@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d74e69eca1fccd37450e06034c135967eaea006b",
-  "fingerprint": "3e91718ea5564dcb79d1c4f5199d46ef99a094db144831e05a5b752bc3bfb190",
+  "revision": "842ed1d34e02b9d7174d174b4456a3a36b1de039",
+  "fingerprint": "3f9bdd667e8c1f04e4a09cfa0d5855e1bc41d656824b3791fa643bb4a5038397",
   "counts": {
     "total": 289,
     "components": 135,
@@ -5855,10 +5855,12 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "3e6564631ad8900994c272fe2fa553c60bc6729f736797dca076ac23ee673a3c",
+      "sha256": "d20c91363b05e252df6616c9fab60eb9ddad3605e7e22478c4644d4f4e26c3b0",
       "exports": [
         "ImageInspector",
-        "InspectableImage"
+        "InspectableImage",
+        "centerViewerImage",
+        "centerViewerText"
       ],
       "interactionSignals": [
         "render",
@@ -7622,7 +7624,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "906cb18ab91874ff35cf4601c06f834c1d9a06fcb0eab24e233015df44ca4833",
+      "sha256": "2c0fcc6a79f4e75f789b739818f9264561066de21b13c3c5939704a703b3e252",
       "exports": [
         "ScreenshotGallery",
         "ScreenshotOverlay"
@@ -8836,7 +8838,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "706794295f4cdedafe1e03374cd3a4a76d84a9412751bf7cae1a3c80a14574a9",
+      "sha256": "857c6da038bce0885dcb7d42053ba55c601c0e417dbd0460e8c242afd3b8b016",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",

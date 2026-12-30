@@ -27,6 +27,23 @@ interface InspectorOptions {
 type ViewerAction = "previous" | "next" | "close";
 type ViewerHit = ViewerAction | "backdrop";
 
+export function centerViewerText(text: string, width: number): string {
+	const line = truncateToWidth(text, width);
+	return padding(Math.floor((width - visibleWidth(line)) / 2)) + line;
+}
+
+export function centerViewerImage(image: Image, width: number, renderWidth = width) {
+	const rows = image.render(renderWidth);
+	const cols = image.renderedColumns;
+	const left = Math.max(0, Math.floor((width - cols) / 2));
+	const graphic = rows.some(line => TERMINAL.isImageLine(line));
+	const lines = rows.map(line => {
+		if (TERMINAL.isImageLine(line)) return (left ? `\x1b[${left}C` : "") + line;
+		return line ? centerViewerText(line, width) : "";
+	});
+	return { lines, area: graphic ? { left, cols } : undefined };
+}
+
 export class ImageInspector implements Component {
 	#index = 0;
 	#view = false;
@@ -239,7 +256,11 @@ export class ImageInspector implements Component {
 		const fit = (text: string) => truncateToWidth(text, width);
 		const source = this.images[this.#index];
 		const count = `${this.#index + 1} of ${this.images.length}`;
-		rows[0] = fit(theme.fg("accent", `Image viewer · ${source?.label ?? "Image"} · ${count}`));
+		const title =
+			width < 36
+				? `${source?.label ?? "Image"} · ${count}`
+				: `Image viewer · ${source?.label ?? "Image"} · ${count}`;
+		rows[0] = centerViewerText(theme.fg("accent", theme.bold(title)), width);
 		this.#viewerControls = [];
 		this.#viewerImageArea = undefined;
 		if (height < 2) return rows;
@@ -250,7 +271,8 @@ export class ImageInspector implements Component {
 			{ action: "close", label: compact ? "[×]" : "[× Close]", enabled: true },
 		];
 		const visible = width < 11 ? controls.slice(-1) : controls;
-		const total = visible.reduce((len, control) => len + visibleWidth(control.label), visible.length - 1);
+		const gap = compact ? 1 : 2;
+		const total = visible.reduce((len, control) => len + visibleWidth(control.label), (visible.length - 1) * gap);
 		let col = Math.max(0, Math.floor((width - total) / 2));
 		rows[1] = padding(col);
 		for (const { action, label, enabled } of visible) {
@@ -258,31 +280,27 @@ export class ImageInspector implements Component {
 			const end = col + visibleWidth(text);
 			if (enabled) this.#viewerControls.push({ action, start: col, end });
 			const emphasized = this.#viewerFocus === action || this.#viewerHover === action;
-			rows[1] += (enabled && emphasized ? theme.selected(text) : theme.fg(enabled ? "accent" : "dim", text)) + " ";
-			col = end + 1;
+			rows[1] +=
+				(enabled && emphasized ? theme.selected(text) : theme.fg(enabled ? "accent" : "dim", text)) + padding(gap);
+			col = end + gap;
 		}
 		rows[1] = fit(rows[1]);
 		if (this.#viewerFocus && !this.#viewerControls.some(control => control.action === this.#viewerFocus))
 			this.#viewerFocus = undefined;
 		if (height < 5) return rows;
-		rows[height - 2] = fit(theme.fg("dim", source?.path ?? ""));
-		rows[height - 1] = fit(theme.fg("dim", "←/→ browse · Tab controls · Esc close"));
-		const imageLines = this.#image?.render(width).slice(0, height - 4) ?? [
-			fit(this.#loading ? "Loading image…" : (this.#message ?? "Image unavailable")),
+		const path = source?.path ?? "";
+		const caption = visibleWidth(path) > width ? (path.split("/").at(-1) ?? path) : path;
+		rows[height - 2] = centerViewerText(theme.fg("dim", caption), width);
+		const help = width < 40 ? "←/→ · Tab · Esc close" : "←/→ browse · Tab controls · Esc close";
+		rows[height - 1] = centerViewerText(theme.fg("dim", help), width);
+		const preview = this.#image && centerViewerImage(this.#image, width, Math.max(1, width - 4));
+		const imageLines = preview?.lines.slice(0, height - 4) ?? [
+			centerViewerText(this.#loading ? "Loading image…" : (this.#message ?? "Image unavailable"), width),
 		];
 		const top = 2 + Math.floor((height - 4 - imageLines.length) / 2);
-		const cols = this.#image?.renderedColumns ?? 0;
-		const left = Math.max(0, Math.floor((width - cols) / 2));
-		if (imageLines.some(line => TERMINAL.isImageLine(line)))
-			this.#viewerImageArea = { row: top, col: left, rows: imageLines.length, cols };
-		for (const [index, line] of imageLines.entries()) {
-			const offset = TERMINAL.isImageLine(line)
-				? left > 0
-					? `\x1b[${left}C`
-					: ""
-				: padding(Math.max(0, Math.floor((width - visibleWidth(line)) / 2)));
-			rows[top + index] = offset + line;
-		}
+		if (preview?.area)
+			this.#viewerImageArea = { row: top, col: preview.area.left, rows: imageLines.length, cols: preview.area.cols };
+		for (const [index, line] of imageLines.entries()) rows[top + index] = line;
 		return rows;
 	}
 
