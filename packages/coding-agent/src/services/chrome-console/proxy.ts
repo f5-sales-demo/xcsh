@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { consolePageLink, consoleRequest, SESSION_COOKIE, surveyConsoleRequest } from "./routes";
-import { isSurveyJson, surveyResponseLimit } from "./survey-response";
+import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
 
 const MAX_BODY = 1024 * 1024;
 const ttlSeconds = 60 * 60;
@@ -21,8 +21,9 @@ interface ProxyOptions {
 export type ConsoleReadResponse = {
 	status: number;
 	contentType: string;
-	gap?: "truncated" | "stream-failed";
+	gap?: "truncated" | "stream-failed" | "parse-failed";
 	body?: Buffer;
+	jsonReferences?: string[];
 	location?: string;
 };
 
@@ -183,28 +184,35 @@ async function forward(
 		const contentType = type.split(";", 1)[0]!.trim().toLowerCase();
 		if (!upstream.body) res.end();
 		else if (capture && upstream.ok && (contentType === "text/html" || isSurveyJson(contentType))) {
-			// Tap the decoded bytes already on their way to Chrome. Never refetch a
-			// response or buffer more than the extraction limit.
+			// Inspect the same decoded bytes Chrome receives. JSON needs only the
+			// validated reference strings, while HTML keeps its bounded body capture.
+			const json = isSurveyJson(contentType) ? inspectSurveyJson(url) : undefined;
 			const chunks: Buffer[] = [];
 			let size = 0;
 			const tap = new TransformStream<Uint8Array, Uint8Array>({
-				transform(chunk, controller) {
-					size += chunk.byteLength;
-					if (size <= surveyResponseLimit) chunks.push(Buffer.from(chunk));
-					else chunks.length = 0;
+				async transform(chunk, controller) {
+					if (json) await json.write(chunk);
+					else {
+						size += chunk.byteLength;
+						if (size <= surveyResponseLimit) chunks.push(Buffer.from(chunk));
+						else chunks.length = 0;
+					}
 					controller.enqueue(chunk);
 				},
 			});
 			try {
 				await pipeline(upstream.body.pipeThrough(tap), res, { signal });
-				capture(
-					size <= surveyResponseLimit
-						? { status: upstream.status, contentType, body: Buffer.concat(chunks) }
-						: { status: upstream.status, contentType, gap: "truncated" },
-				);
+				const evidence = json
+					? await json.finish()
+					: size <= surveyResponseLimit
+						? { body: Buffer.concat(chunks) }
+						: { gap: "truncated" as const };
+				capture({ status: upstream.status, contentType, ...evidence });
 			} catch (error) {
 				capture({ status: upstream.status, contentType, gap: "stream-failed" });
 				throw error;
+			} finally {
+				json?.close();
 			}
 		} else await pipeline(upstream.body, res, { signal });
 	} finally {
