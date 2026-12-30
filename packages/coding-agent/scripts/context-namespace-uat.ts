@@ -34,6 +34,7 @@ import {
 	startupTranscriptToolPath,
 	virtualSitePath,
 } from "./context-namespace-uat-fixture";
+import { inventoryRouteInteractions } from "./inventory-route-interactions";
 import { createTerminalUatProfile, parseTerminalUatVariant } from "./terminal-uat-profile";
 
 const args = process.argv.slice(2);
@@ -42,6 +43,7 @@ const narrow = args.includes("--narrow");
 const searchOnly = args.includes("--search-only");
 const consoleSearch = args.includes("--console-search");
 const inventoryNavigation = args.includes("--inventory-navigation");
+const inventoryInteractions = args.includes("--inventory-interactions");
 const startupTranscript = args.includes("--startup-transcript");
 const consoleRouting = args.includes("--console-routing");
 const tenantOverviewOnly = args.includes("--tenant-overview");
@@ -54,6 +56,7 @@ const [output, ...positional] = args.filter(
 			"--search-only",
 			"--console-search",
 			"--inventory-navigation",
+			"--inventory-interactions",
 			"--startup-transcript",
 			"--console-routing",
 			"--tenant-overview",
@@ -62,15 +65,16 @@ const [output, ...positional] = args.filter(
 );
 const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
 const variantArgs = positional;
-const executableStartupTimeout = executable ? 45_000 : undefined;
+const executableStartupTimeout = executable || inventoryInteractions ? 45_000 : undefined;
 if (
 	!output ||
 	(herdrMode && process.env.HERDR_ENV !== "1") ||
 	(narrow && !herdrMode) ||
+	(inventoryInteractions && herdrMode) ||
 	(captureOverview && (herdrMode || !tenantOverviewOnly))
 )
 	throw new Error(
-		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --console-routing | --inventory-navigation | --startup-transcript | --tenant-overview] [--capture-overview] [--size SIZE --theme THEME --symbols SYMBOLS]",
+		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --console-routing | --inventory-navigation | --inventory-interactions | --startup-transcript | --tenant-overview] [--capture-overview] [--size SIZE --theme THEME --symbols SYMBOLS]",
 	);
 const variant = {
 	...parseTerminalUatVariant(variantArgs),
@@ -146,12 +150,15 @@ function terminalSession(profile: Profile, flags: string[], resume?: string[], u
 	let outputTail = "";
 	let editorGeneration = 0;
 	const done = pty
-		.start({ command, cwd: profile.cwd, cols: columns, rows, timeoutMs: 180_000 }, (_error, chunk) => {
-			const received = outputTail + chunk;
-			editorGeneration += received.split(bracketedPaste).length - 1;
-			outputTail = received.slice(1 - bracketedPaste.length);
-			updates = updates.then(() => new Promise<void>(resolve => terminal.write(chunk, resolve)));
-		})
+		.start(
+			{ command, cwd: profile.cwd, cols: columns, rows, timeoutMs: inventoryInteractions ? 600_000 : 180_000 },
+			(_error, chunk) => {
+				const received = outputTail + chunk;
+				editorGeneration += received.split(bracketedPaste).length - 1;
+				outputTail = received.slice(1 - bracketedPaste.length);
+				updates = updates.then(() => new Promise<void>(resolve => terminal.write(chunk, resolve)));
+			},
+		)
 		.finally(() => {
 			ended = true;
 		});
@@ -878,7 +885,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 				if (answer?.type !== "custom_message") continue;
 				const output = answer.content || JSON.stringify(answer.details);
 				assert.equal(typeof output, "string", name);
-				assert(String(output).replace(/\s+/g, " ").includes(rendered), name + " journal result");
+				assert(String(output).replace(/\s+/g, " ").includes(rendered), `${name} journal result`);
 				assert.equal(journal.header.contextBinding?.profileId, profileIds.delegated, name);
 				assert.deepEqual(
 					journal.header.contextBinding?.tenant,
@@ -888,7 +895,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 				assert.equal(journal.state?.namespace, managed ? "app-common" : "default", name);
 				return true;
 			}
-		}, name + " committed result");
+		}, `${name} committed result`);
 		await app.wait(name, view => view.replace(/\s+/g, " ").includes(rendered) && (!preceding || !queued(view)));
 		const calls = fixture.requests.slice(network);
 		const reads = calls.filter(call => call.method === "GET");
@@ -908,7 +915,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 				name,
 			);
 		receipts.push({ name, reads: reads.length, writes: writes.length, modelRequests });
-		console.log("PASS " + name);
+		console.log(`PASS ${name}`);
 	}
 	try {
 		await app.ready();
@@ -917,7 +924,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 		await turn("Console field", "Show Console fields for spec.domains", "array<string>", []);
 		await turn("Console ambiguity", "List origin pools", "Choose a Console destination", []);
 		await turn("Operating list", "List HTTP load balancers in namespace default", "operating-fixture-web", [
-			["operating", NAMESPACE_PATH + "/default"],
+			["operating", `${NAMESPACE_PATH}/default`],
 			["operating", "/api/config/namespaces/default/http_loadbalancers"],
 			["operating", "/api/config/namespaces/default/http_loadbalancers/operating-fixture-web"],
 		]);
@@ -936,7 +943,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 		fixture.options.invalidConsoleClassification = false;
 		managed = true;
 		await turn("Managed list", "List HTTP load balancers in namespace app-common", "alpha-fixture-web", [
-			["alpha", NAMESPACE_PATH + "/app-common"],
+			["alpha", `${NAMESPACE_PATH}/app-common`],
 			["alpha", "/api/config/namespaces/app-common/http_loadbalancers"],
 			["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-fixture-web"],
 		]);
@@ -946,7 +953,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 			"Which HTTP load balancers are visible here?",
 			"alpha-utility-web",
 			[
-				["alpha", NAMESPACE_PATH + "/app-common"],
+				["alpha", `${NAMESPACE_PATH}/app-common`],
 				["alpha", "/api/config/namespaces/app-common/http_loadbalancers"],
 				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-utility-web"],
 			],
@@ -971,7 +978,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 			"Inspect HTTP load balancer alpha-detail-web in namespace app-common",
 			"alpha-detail-web",
 			[
-				["alpha", NAMESPACE_PATH + "/app-common"],
+				["alpha", `${NAMESPACE_PATH}/app-common`],
 				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-detail-web"],
 			],
 		);
@@ -981,7 +988,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 			"Inspect HTTP load balancer alpha-detail-web in namespace app-common",
 			"access was denied",
 			[
-				["alpha", NAMESPACE_PATH + "/app-common"],
+				["alpha", `${NAMESPACE_PATH}/app-common`],
 				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-detail-web"],
 			],
 		);
@@ -2399,7 +2406,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("Domains: fixture-reader.example.com");
 				assert(view().includes("/inventory get"));
 				assert.equal(routeRequests(after, "bravo", referencedLoadBalancerPath).length, 1);
-				assert.equal(routeRequests(after, "bravo", NAMESPACE_PATH + "/shared").length, 1);
+				assert.equal(routeRequests(after, "bravo", `${NAMESPACE_PATH}/shared`).length, 1);
 				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, postsBeforeLink);
 				app.send("\x18w");
 
@@ -2561,7 +2568,36 @@ try {
 				assert.deepEqual(failures, [], "Every picker must render the caret after each edit");
 			} else if (consoleSearch) await runConsoleSearch(fixture, profile);
 			else if (inventoryNavigation) await runInventoryNavigation(fixture, profile);
-			else if (consoleRouting) await runConsoleRouting(fixture, profile);
+			else if (inventoryInteractions) {
+				fixture.options.familyCatalog = true;
+				await configureLiteLLM(fixture, profile);
+				const app = terminalSession(profile, [
+					"--context",
+					profileIds.delegated,
+					"--model-family",
+					"litellm/openai",
+				]);
+				try {
+					try {
+						await app.ready();
+						await app.wait(":default");
+					} catch (cause) {
+						const frame = app.screen().trim();
+						throw new Error(`Inventory fixture did not start: ${frame.slice(-800)}`, { cause });
+					}
+					await inventoryRouteInteractions(
+						fixture,
+						app,
+						async () => (await journals(profile.root)).flatMap(journal => journal.entries),
+						join(output, "inventory-route-receipt.json"),
+						checkoutRevision,
+						executable,
+						{ columns, rows },
+					);
+				} finally {
+					await app.close();
+				}
+			} else if (consoleRouting) await runConsoleRouting(fixture, profile);
 			else if (startupTranscript) await runStartupTranscript(fixture, profile);
 			else await runScenarios(fixture, profile, contexts);
 			assert.equal(await readFile(file, "utf8"), saved, "Session actions left the saved base profile intact");
