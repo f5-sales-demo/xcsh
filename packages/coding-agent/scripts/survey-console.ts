@@ -32,7 +32,7 @@ import { XCSH_API_TOKEN } from "../src/services/xcsh-env";
 const usage =
 	"bun packages/coding-agent/scripts/survey-console.ts --profile SELECTOR --tenant SLUG " +
 	"--mode direct|managed_support --catalog PATH --state-dir PRIVATE_DIRECTORY " +
-	"[--responses | --bootstrap-reads] [--fixtures PATH] [--max-routes COUNT | --route TEMPLATE]";
+	"[--responses | --bootstrap-reads] [--fixtures PATH] [--max-routes COUNT | --route TEMPLATE [--rescan]]";
 
 class SurveyError extends Error {}
 
@@ -90,6 +90,7 @@ async function run() {
 			"bootstrap-reads": { type: "boolean" },
 			"max-routes": { type: "string" },
 			route: { type: "string" },
+			rescan: { type: "boolean" },
 		},
 	});
 	if (values.help) {
@@ -107,6 +108,7 @@ async function run() {
 		!input ||
 		!stateDir ||
 		(values.route && limit) ||
+		(values.rescan && (!values.route || values.responses)) ||
 		(values.responses && values["bootstrap-reads"]) ||
 		max < 1 ||
 		(max !== Infinity && !Number.isSafeInteger(max))
@@ -184,9 +186,14 @@ async function run() {
 			if (Object.values(survey.state.results).some(result => result.retryAt && result.retryAt > Date.now()))
 				throw new SurveyError("The saved rate-limit retry window has not ended.");
 			const selectedJob: SurveyVisit | undefined = values.route
-				? survey.state.jobs.find(job => job.template === values.route)
+				? values.rescan
+					? survey.pendingDiscovery(values.route)
+					: survey.state.jobs.find(job => job.template === values.route)
 				: undefined;
-			if (values.route && !selectedJob) throw new SurveyError("The route is not in this survey queue.");
+			if (values.route && !selectedJob)
+				throw new SurveyError(
+					values.rescan ? "The route has no pending discovery visit." : "The route is not in this survey queue.",
+				);
 			if (!selectedJob && !survey.next()) {
 				console.log(
 					JSON.stringify({

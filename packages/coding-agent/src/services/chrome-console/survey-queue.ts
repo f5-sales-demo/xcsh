@@ -354,9 +354,17 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 			if (state.scan) state.scan.added += added;
 			return added;
 		};
+		const pendingDiscovery = (template: string): SurveyVisit | undefined => {
+			const job = queued.get(template);
+			const scan = state.scan;
+			if (job && scan && (scan.templates.includes(template) || scan.unfinished?.includes(template)))
+				return { ...job, scan: true };
+			return undefined;
+		};
 		return {
 			state,
 			next,
+			pendingDiscovery,
 			trace: (entry: object) => appendFile(join(dir, "trace.jsonl"), `${JSON.stringify(entry)}\n`, { mode: 0o600 }),
 			async saveProgress(job: SurveyVisit, progress: SurveyProgress, discovered: SurveyJob[]) {
 				(job.scan ? state.scanProgress : state.progress)[job.template] = structuredClone(progress);
@@ -364,7 +372,7 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 				await save();
 			},
 			async record(template: string, result: SurveyResult, discovered: SurveyJob[] = [], scan?: true) {
-				if (scan && !state.scan?.templates.includes(template)) throw new Error("Unexpected discovery pass route.");
+				if (scan && !pendingDiscovery(template)) throw new Error("Unexpected discovery pass route.");
 				const added = addDiscovered(discovered);
 				const previous = state.results[template];
 				const rateLimited = result.outcome === "rate-limited" || result.replay === "rate-limited";
@@ -384,6 +392,8 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 					if (result.retryAt) previous!.retryAt = result.retryAt;
 					if (!rateLimited) {
 						discovery.templates = discovery.templates.filter(route => route !== template);
+						if (discovery.unfinished)
+							discovery.unfinished = discovery.unfinished.filter(route => route !== template);
 						if (incomplete) {
 							discovery.unfinished ??= [];
 							discovery.unfinished.push(template);

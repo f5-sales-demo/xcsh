@@ -20,6 +20,7 @@ type Control = {
 	href?: string;
 	selector?: string;
 	action?: "select" | "expand" | "hover" | "page";
+	notificationToggle?: true;
 	panel?: string;
 	open: boolean;
 	panelVisible: boolean;
@@ -37,6 +38,8 @@ type Structure = {
 	filterRestored: boolean;
 	homeWorkspaceSection?: string[];
 	tableState: number;
+	pageRange?: { first: number; last: number; total: number };
+	notificationsOpen: boolean;
 	loading: boolean;
 };
 type RequestStatus = { method: string; resource: string; status?: number; retryAfter?: string; refusedPath?: string };
@@ -60,12 +63,14 @@ type Target = {
 const noAction =
 	/^(?:add|create|edit|new|delete|remove|clone|duplicate|import|apply|submit|save|reset|log out|sign out|update|deploy|enable|disable|rotate|revoke|approve|publish)\b/i;
 const controlSelector =
-	"datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
+	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
 const controlLimit = 40;
 const pageLimit = 12;
 type ControlPoint = { x: number; y: number; control: Control };
 type BlockedControl = { blocked: "missing" | "ambiguous" | "changed-action" | "occluded" };
-type ObservedControl = Omit<Control, "href" | "action" | "open" | "panelVisible" | "panel"> & { destination?: string };
+type ObservedControl = Omit<Control, "href" | "action" | "open" | "panelVisible" | "panel" | "notificationToggle"> & {
+	destination?: string;
+};
 type Branch = { control: Control; key: string }[];
 export type SurveyProgress = {
 	pending: Branch[];
@@ -160,13 +165,32 @@ function inspectDocument(
 		return undefined;
 	};
 	const dialog = Array.from(document.querySelectorAll('[role="dialog"],dialog[open]')).filter(visible).at(-1);
+	const notificationsOpen = Array.from(document.querySelectorAll('vsui-side-modeless[role="dialog"]')).some(
+		layer => visible(layer) && Boolean(layer.querySelector("ui-collapsible-notification-component")),
+	);
+	const pageRanges = Array.from(document.querySelectorAll("volterra-table-pager")).filter(visible);
+	const caption =
+		pageRanges.length === 1
+			? pageRanges[0]?.closest("datatable-footer,footer")?.querySelector(".pager-caption")
+			: undefined;
+	const numbers = (caption?.textContent?.match(/\d+(?:[,.]\d{3})*/g) ?? []).map(value =>
+		Number(value.replace(/[,.]/g, "")),
+	);
+	const [first, last, total] = numbers;
+	const pageRange =
+		numbers.length === 3 && first && last && total && first <= last && last <= total
+			? { first, last, total }
+			: undefined;
 	const candidates = Array.from(document.querySelectorAll(selector)).flatMap(element => {
 		if (subject && dialog && !dialog.contains(element)) return [];
 		if (!visible(element) || element.matches(':disabled,[aria-disabled="true"],[type="submit"]')) return [];
-		const pager = element.closest("datatable-pager,vsui-pagination");
+		const pager = element.closest("datatable-pager,vsui-pagination,volterra-table-pager");
 		if (pager && element.closest('.disabled,[aria-disabled="true"]')) return [];
 		if (element.closest('[hidden],[inert],[aria-hidden="true"]')) return [];
-		const text = label(element);
+		const consoleNext =
+			element.matches("volterra-table-pager .pager-buttons > button.pager-btn") &&
+			Boolean(element.querySelector("i.vsi-angle-right_s"));
+		const text = consoleNext ? "Next page" : label(element);
 		if (!text) return [];
 		const role = element.getAttribute("role") || element.tagName.toLowerCase();
 		const nav = element.closest('nav,aside,[role="navigation"],[role="menu"],[role="tree"]');
@@ -218,6 +242,9 @@ function inspectDocument(
 			href,
 			selector: stableSelector(element),
 			action,
+			...(action === "expand" && element.closest("vs-stellar-alerts-dropdown")
+				? { notificationToggle: true as const }
+				: {}),
 			panel,
 			open,
 			panelVisible,
@@ -355,6 +382,8 @@ function inspectDocument(
 		),
 		homeWorkspaceSection,
 		tableState,
+		pageRange,
+		notificationsOpen,
 		loading:
 			document.readyState === "loading" ||
 			mainElement?.getAttribute("aria-busy") === "true" ||
@@ -491,8 +520,13 @@ function terminalView(current: Structure): "unavailable" | "access-denied" | und
 
 function actionSignal(choice: Control, before: Structure, after: Structure): boolean {
 	const control = locateControl(after.controls, choice, controlIdentity);
-	if (choice.action === "page") return after.tableState !== before.tableState;
+	if (choice.action === "page")
+		return (
+			after.tableState !== before.tableState &&
+			(!before.pageRange || Boolean(after.pageRange && after.pageRange.first > before.pageRange.first))
+		);
 	if (choice.action === "select") return Boolean(control?.selected && (!choice.panel || control.panelVisible));
+	if (choice.notificationToggle) return !before.notificationsOpen && after.notificationsOpen;
 	// A flyout's expanded attribute can flip before a portal renders its contents.
 	const newChildren = after.controls.some(candidate => {
 		const inGroup =
@@ -675,7 +709,15 @@ export async function visitSurveyPage(target: Target) {
 		for (const candidate of candidates) {
 			const prior = before && locateControl(before.controls, candidate, controlIdentity);
 			if (prior && prior.selected === candidate.selected) continue;
-			const { href, action: _action, open: _open, panelVisible: _visible, panel: _panel, ...control } = candidate;
+			const {
+				href,
+				action: _action,
+				open: _open,
+				panelVisible: _visible,
+				panel: _panel,
+				notificationToggle: _notifications,
+				...control
+			} = candidate;
 			if (noAction.test(control.label)) continue;
 			const found = href && routePath(href, target);
 			const destination = found ? catalog.normalize(found) : undefined;
@@ -881,11 +923,14 @@ export async function visitSurveyPage(target: Target) {
 		for (const control of current.controls) {
 			if (!control.action || noAction.test(control.label) || (control.href && !routePath(control.href, target)))
 				continue;
-			if (
-				control.action !== "page" &&
-				before?.controls.some(prior => prior.action === control.action && sameControl(prior, control))
-			)
-				continue;
+			const prior = before && locateControl(before.controls, control, controlIdentity);
+			const previousAction = trail.at(-1)?.control.action;
+			// Reuse a pager after a verified page change and revisit tabs that became
+			// actionable when another tab was selected. Existing ambient controls
+			// stay in their own branches when a dialog or table changes.
+			const continuesPaging = control.action === "page" && previousAction === "page";
+			const switchesTab = control.action === "select" && previousAction === "select" && prior?.selected;
+			if (prior && !continuesPaging && !switchesTab) continue;
 			const key = JSON.stringify([
 				controlKey(control),
 				control.action === "page" ? current.tableState : undefined,
@@ -917,6 +962,7 @@ export async function visitSurveyPage(target: Target) {
 		let trail: Branch = [];
 		let steps = 0;
 		let pages = 0;
+		let needsRestore = false;
 		const deferred: Branch[] = [];
 		enqueue(current, trail);
 		await saveProgress();
@@ -924,10 +970,14 @@ export async function visitSurveyPage(target: Target) {
 			const branch = progress.pending[0]!;
 			const step = branch.at(-1)!;
 			const parents = branch.slice(0, -1);
-			if (step.control.action === "page" && pages >= pageLimit) break;
+			if (pages >= pageLimit && branch.some(item => item.control.action === "page")) {
+				deferred.push(progress.pending.shift()!);
+				continue;
+			}
 			let next: Structure | undefined;
 			let before = current;
 			if (
+				!needsRestore &&
 				landing() === path &&
 				locateControl(current.controls, step.control, controlIdentity)?.action === step.control.action &&
 				parents.length === trail.length &&
@@ -952,6 +1002,7 @@ export async function visitSurveyPage(target: Target) {
 			if (step.control.action === "page") pages++;
 			progress.pending.shift();
 			if (next && !rateLimit()) {
+				needsRestore = false;
 				done.add(step.key);
 				progress.done.push(step.key);
 				current = next;
@@ -962,7 +1013,8 @@ export async function visitSurveyPage(target: Target) {
 				else enqueue(next, branch, before);
 			} else {
 				deferred.push(branch);
-				trail = [];
+				// A click can change the UI even when its readiness signal never appears.
+				needsRestore = true;
 			}
 			// Include deferred branches in the durable checkpoint before more interaction.
 			progress.pending.push(...deferred);
@@ -970,6 +1022,7 @@ export async function visitSurveyPage(target: Target) {
 			progress.pending.length -= deferred.length;
 		}
 		progress.pending.push(...deferred);
+		await saveProgress();
 		return finish(result, progress.pending.length ? "pending" : "complete");
 	} catch {
 		signal.throwIfAborted();

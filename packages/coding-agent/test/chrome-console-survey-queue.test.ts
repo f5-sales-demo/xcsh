@@ -284,3 +284,31 @@ test("a limited discovery visit preserves its turn and resumes partial interacti
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("an explicit rescan can close a deferred discovery without consuming a retry", async () => {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
+	const identity = { mode: "direct" as const, target: "fixture", baseline: "fixture", fixtureRevision: "fixture" };
+	const fixture = new SurveyCatalog({
+		routes: [list].map(template => ({ template, labels: [], kinds: [] })),
+		controls: [],
+	});
+	try {
+		const survey = await openSurvey(root, identity, fixture);
+		try {
+			await survey.record(home, { outcome: "page-rendered" });
+			await survey.record(list, { outcome: "inconclusive" });
+			expect(survey.next(new Set([list]))).toEqual({ template: home, scan: true });
+			await survey.record(home, { outcome: "inconclusive" }, [], true);
+			expect(survey.pendingDiscovery(home)).toEqual({ template: home, scan: true });
+			await survey.record(home, { outcome: "page-rendered" }, [], true);
+			expect(survey.pendingDiscovery(home)).toBeUndefined();
+			expect(survey.state.scan?.unfinished).toEqual([]);
+			expect(survey.next()).toEqual({ template: list });
+			expect(survey.state.results[home]?.rescan).toBe("page-rendered");
+		} finally {
+			await survey.close();
+		}
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
