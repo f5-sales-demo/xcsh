@@ -2500,7 +2500,10 @@ test("ordered context regression observes tool dispatch, scope, and visible resu
 	}
 });
 
-test("recognizes the complete HTTP inventory follow-up in the verified active namespace", () => {
+test.each([
+	"And what about the HTTP load balancers in example-old?",
+	"Now how about load balancers in namespace example-old?",
+])("recognizes a complete inventory follow-up in the verified active namespace: %s", question => {
 	const manager = SessionManager.inMemory(process.cwd());
 	const origin = "https://synthetic.console.ves.volterra.io";
 	const binding = createTenantSessionBinding(manager.getCwd(), "fixture", origin, { kind: "operating" });
@@ -2511,7 +2514,6 @@ test("recognizes the complete HTTP inventory follow-up in the verified active na
 	manager.appendContextChange("fixture", "synthetic", "example-old", origin, { owner: binding });
 	const branch = manager.getBranch();
 	const index = branch.findIndex(entry => entry.id === result);
-	const question = "And what about the HTTP load balancers in example-old?";
 	expect(canReadFreshHttpInventory(question, "example-old", binding, branch, index)).toBe(true);
 	const other = createTenantSessionBinding(manager.getCwd(), "other-fixture", origin, { kind: "operating" });
 	expect(canReadFreshHttpInventory(question, "example-old", other, branch, index)).toBe(false);

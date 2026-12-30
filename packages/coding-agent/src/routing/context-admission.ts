@@ -66,6 +66,7 @@ const instructions = /^(?:please\s+)?(?:explain|define|how (?:can|do|does|should
 const illustrative = /\b(?:examples?|samples?|hypothetical)\b/i;
 
 function clauseNeedsContext(text: string, branch: readonly SessionEntry[]): boolean {
+	if (explicitHttpInventoryFollowupNamespace(text)) return true;
 	const explicitTool = toolRequest.exec(text)?.[1]?.toLowerCase();
 	const plain = unquotedCapabilityText(text).trim();
 	if (explicitTool === "tls_audit") {

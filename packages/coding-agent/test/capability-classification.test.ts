@@ -15,7 +15,7 @@ import {
 	retrieveCapabilities as retrieve,
 	validateCapabilitySelection,
 } from "../src/routing/capability-classification";
-import { contextRequiredClauses } from "../src/routing/context-admission";
+import { contextRequiredClauses, referencesPreviousResult } from "../src/routing/context-admission";
 import {
 	baseClassifications,
 	nativeClassifications,
@@ -508,6 +508,22 @@ describe("Chrome Console routing", () => {
 			retrieve(analyzeCapabilityRequest("Open XC Console Home"), [namesake], rankChromeTools).candidates,
 		).toEqual([]);
 	});
+});
+
+test.each([
+	"And what about the HTTP load balancers in example-old?",
+	"Now how about load balancers in namespace example-old?",
+])("requires an authenticated context for a named inventory follow-up: %s", prompt => {
+	expect(contextRequiredClauses(prompt)).toEqual([1]);
+	expect(referencesPreviousResult(prompt)).toBe(true);
+});
+
+test.each([
+	"Show those again.",
+	"And what about those in example-old?",
+	"And what about the HTTP load balancers in example-old with the same owner?",
+])("keeps dependent follow-ups tied to the previous result: %s", prompt => {
+	expect(referencesPreviousResult(prompt)).toBe(true);
 });
 
 test.each(contextRegression.clauses)("$id marks only positive tenant clauses", ({ prompt, tenantClauses }) => {

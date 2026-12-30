@@ -230,12 +230,15 @@ export function localHttpInventoryAction(
 	return grounded && validateInventoryAction(grounded, question, namespace, prior);
 }
 
-const explicitHttpInventoryFollowup =
-	/^\s*(?:(?:and|now)\s+)?(?:what|how) about\s+(?:the\s+)?http[ -]+load[ -]+balancers\s+in\s+(?:namespace\s+)?(["'\x60]?)([a-z][a-z0-9-]{0,62})\1[.!?]*\s*$/i;
+const inventoryFollowupPrefix = /^\s*(?:(?:and|now)\s+)?(?:what|how) about\s+/i;
+const shortInventoryNamespace = /\s+in\s+(?=["'\x60]?[a-z][a-z0-9-]{0,62}["'\x60]?[.!?]*\s*$)/i;
 
 export function explicitHttpInventoryFollowupNamespace(question: string): string | undefined {
-	const namespace = explicitHttpInventoryFollowup.exec(question)?.[2]?.toLowerCase();
-	if (namespace && !/^(?:namespace|tenant|current|active|here)$/.test(namespace)) return namespace;
+	const list = question.trim().replace(inventoryFollowupPrefix, "list ");
+	if (list === question.trim()) return;
+	const namespace = plainList.exec(list.replace(shortInventoryNamespace, " in namespace "))?.[1]?.toLowerCase();
+	if (namespace && isNamespaceName(namespace) && !/^(?:namespace|tenant|current|active|here)$/.test(namespace))
+		return namespace;
 }
 
 export function inventoryPriorForClassification(question: string, prior?: InventoryQuery): InventoryQuery | undefined {
