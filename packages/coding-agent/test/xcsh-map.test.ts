@@ -310,14 +310,21 @@ test("frames the fullscreen Regional Edges dropdown with keyboard and mouse cont
 
 test("the fullscreen map receives mouse input and returns to the conversation on Escape", async () => {
 	await initTheme(false, "unicode");
-	const terminal = new VirtualTerminal(70, 24);
+	const writes: string[] = [];
+	const terminal = new (class extends VirtualTerminal {
+		override write(data: string): void {
+			writes.push(data);
+			super.write(data);
+		}
+	})(70, 24);
 	const ui = new TUI(terminal);
 	ui.addChild(new Text("Conversation draft", 0, 0));
-	const data = selectRegionalEdges(groups, undefined, { query: "Canada" });
+	const data = selectRegionalEdges(groups, matches, { query: "Canada" });
 	const explorer = new RegionalEdgeExplorer({
 		data: () => data,
 		mapStyle: () => "braille",
 		reducedMotion: () => true,
+		showImages: () => true,
 		requestRender: () => ui.requestRender(),
 	});
 	const panel = new RegionalEdgePanel(
@@ -325,6 +332,8 @@ test("the fullscreen map receives mouse input and returns to the conversation on
 		() => terminal.rows,
 		() => overlay.hide(),
 	);
+	const protocol = TERMINAL.imageProtocol;
+	setTerminalImageProtocol(ImageProtocol.Kitty);
 	ui.start();
 	const overlay = ui.showOverlay(panel, { fullscreen: true });
 	const screen = async () => {
@@ -334,6 +343,9 @@ test("the fullscreen map receives mouse input and returns to the conversation on
 	try {
 		expect(await screen()).toContain("Regional Edges ▾");
 		expect(await screen()).not.toContain("Conversation draft");
+		for (let i = 0; i < 50 && !writes.some(data => data.includes("\x1b_Ga=T")); i++) await Bun.sleep(10);
+		const graphicFrame = writes.find(data => data.includes("\x1b_Ga=T"));
+		expect(graphicFrame?.match(/\x1b\[\d+;1H/g)).toHaveLength(terminal.rows);
 		terminal.sendInput("\x1b[<0;6;1M");
 		terminal.sendInput("\x1b[<0;6;1m");
 		expect(await screen()).toContain("Regional Edges ▴");
@@ -346,5 +358,6 @@ test("the fullscreen map receives mouse input and returns to the conversation on
 		overlay.hide();
 		panel.dispose();
 		ui.stop();
+		setTerminalImageProtocol(protocol);
 	}
 });

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "6d01914e70892014e81a86371463ef5273b8367f",
-  "fingerprint": "38c8311bd664c494bfd8b7e5afd6e21179543a7b315d891be75ac5ce237ba111",
+  "revision": "5306e496ec4ff16ad2625acae5ee01d76bbe600c",
+  "fingerprint": "aba8e980a10be1335236e13f1e151bf3958fd03e5fac3b51bc5ebd60149d0eb7",
   "counts": {
     "total": 288,
     "components": 134,
@@ -16604,6 +16604,7 @@
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-iam-turn.test.ts",
         "packages/coding-agent/test/xcsh-integration.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
@@ -21551,7 +21552,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c0a74e48fe501828b84c003decd95fdd3ae6ca36c5927e390ad3e98cfdf75fa0",
+      "sha256": "f3dacfb15ce62c8859c7373372eb1c02fcc6d59927d0798b8ad3413ad19e7034",
       "exports": [
         "CURSOR_MARKER",
         "Component",

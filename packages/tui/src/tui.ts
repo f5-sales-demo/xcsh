@@ -1932,9 +1932,17 @@ export class TUI extends Container {
 			.slice(0, height)
 			.map(line => {
 				const withoutCursor = line.replaceAll(CURSOR_MARKER, "");
-				return visibleWidth(withoutCursor) > width ? sliceByColumn(withoutCursor, 0, width, true) : withoutCursor;
+				return !TERMINAL.isImageLine(withoutCursor) && visibleWidth(withoutCursor) > width
+					? sliceByColumn(withoutCursor, 0, width, true)
+					: withoutCursor;
 			});
-		this.#writeFullscreenFrame(rendered, width, height);
+		// Inline graphics can move the terminal cursor while painting their physical rows.
+		this.#writeFullscreenFrame(
+			rendered,
+			width,
+			height,
+			rendered.some(line => TERMINAL.isImageLine(line)),
+		);
 	}
 
 	#writeFullscreenFrame(
