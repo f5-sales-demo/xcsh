@@ -532,6 +532,21 @@
       ]
     },
     {
+      "id": "container-model-family-7044",
+      "receipt": ".github/docs-quality/evidence/container-model-family-7044.txt",
+      "receiptSha256": "3d71c54e963b3ad5057bcf92bb787a590160f82717529e15533597638fdd38c9",
+      "sourceDigest": "5d8982f30ceae75e6bc2cc338ff49ace7611386cc2f827310f15c2e75a27c056",
+      "xcshVersion": "34.1.0",
+      "command": "bash scripts/test-uat-podman-arm64.sh; /usr/bin/python3 -m unittest discover -s tests -p test_container_*.py",
+      "exitStatus": 0,
+      "verificationLevel": "executed-offline",
+      "cleanupResult": "Unit and shell fixture directories removed on exit",
+      "sections": [
+        "docs/en/integrations-deployment/containers.mdx#How do I authenticate and select a model?",
+        "docs/en/integrations-deployment/containers.mdx#How do I test a container installation?"
+      ]
+    },
+    {
       "id": "herdr-acceptance-v1",
       "sourceDigest": "fc7bd11c64e7434958f826d5ad1c532c3fd460d3b63da7ea7143366b1fe546aa",
       "xcshVersion": "23.10.8",

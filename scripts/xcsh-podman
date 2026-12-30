@@ -270,11 +270,32 @@ def run_options(args: argparse.Namespace) -> list[str]:
     return [*argv, image]
 
 
+def with_model_family(arguments: list[str]) -> list[str]:
+    """Apply the host family default only to bare and flag-led xcsh launches."""
+    if arguments and not arguments[0].startswith("-"):
+        return arguments
+    for value in arguments:
+        if value == "--":
+            break
+        if value in {"--help", "-h", "--version", "-v"} or value.split("=", 1)[0] in {
+            "--list-models",
+            "--model-family",
+        }:
+            return arguments
+    family = os.environ.get("XCSH_MODEL_FAMILY")
+    if family:
+        return ["--model-family", family, *arguments]
+    if os.environ.get("XCSH_MODEL"):
+        msg = "Replace XCSH_MODEL with XCSH_MODEL_FAMILY or pass --model-family FAMILY."
+        raise ValueError(msg)
+    return arguments
+
+
 def main() -> None:
     """Dispatch setup, authentication, acceptance, or unchanged xcsh arguments."""
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog="Launcher options precede COMMAND. xcsh options follow run and are forwarded unchanged.",
+        epilog="Launcher options precede COMMAND. Use XCSH_MODEL_FAMILY for a host launch default.",
     )
     parser.add_argument("--image")
     parser.add_argument(
@@ -299,7 +320,8 @@ def main() -> None:
     parser.add_argument("--stdin", action="store_true")
     parser.add_argument("command", choices=["setup", "run", "auth", "test"])
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
-    args = parser.parse_args()
+    arguments = sys.argv[1:]
+    args = parser.parse_args(arguments)
     executable = shutil.which("podman")
     if executable is None:
         msg = "Podman is not installed"
@@ -311,7 +333,12 @@ def main() -> None:
         setup(args)
         return
     remaining = args.arguments
-    if remaining[:1] == ["--"]:
+    if args.command == "run":
+        # argparse absorbs a separator immediately after the launcher command.
+        if arguments[-len(remaining) - 1] == "--":
+            remaining = ["--", *remaining]
+        remaining = with_model_family(remaining)
+    elif remaining[:1] == ["--"]:
         remaining = remaining[1:]
     if args.command == "auth":
         if len(remaining) < LOGIN_ARGUMENTS or remaining[0] != "login":
@@ -320,10 +347,6 @@ def main() -> None:
         remaining = ["container-auth", *remaining[1:]]
     elif args.command == "test":
         sys.exit(0 if acceptance(run_options(args), args.workspace, remaining) else 1)
-    elif os.environ.get("XCSH_MODEL") and not any(
-        value == "--model" or value.startswith("--model=") for value in remaining
-    ):
-        remaining = ["--model", os.environ["XCSH_MODEL"], *remaining]
     argv = run_options(args) + remaining
     os.execvp(executable, argv)  # noqa: S606 - exec preserves terminal signals; fixed Podman executable.
 
