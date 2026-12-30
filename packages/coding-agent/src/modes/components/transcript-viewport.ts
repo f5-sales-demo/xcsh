@@ -2,6 +2,7 @@ import {
 	type Component,
 	Container,
 	Input,
+	parseSgrMouse,
 	type SgrMouseEvent,
 	truncateToWidth,
 	visibleWidth,
@@ -211,7 +212,7 @@ export class TranscriptViewport extends DisposableContainer {
 
 	handleMapKey(data: string): boolean {
 		const explorer = this.#regionalEdges;
-		if (!explorer?.dropdownOpen) return false;
+		if (!explorer?.dropdownOpen || parseSgrMouse(data)) return false;
 		explorer.handleInput(data);
 		if (!explorer.dropdownOpen) {
 			this.#mapMenu = undefined;
@@ -845,7 +846,7 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	handleLinkKey(data: string): boolean {
-		if (!this.#keyboardLink) return false;
+		if (!this.#keyboardLink || this.#regionalEdges?.dropdownOpen) return false;
 		if (matchesKey(data, "tab") || matchesKey(data, "shift+tab"))
 			return this.focusLink(matchesKey(data, "shift+tab"));
 		const link = [...this.#painted.values()].flat().find(control => control.id === this.#keyboardLink);

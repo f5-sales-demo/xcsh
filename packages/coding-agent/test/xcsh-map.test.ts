@@ -167,7 +167,9 @@ test("projects the Regional Edges dropdown with transcript keyboard and mouse co
 	const click = (row: number, col: number, button = 0, suffixes = ["M", "m"]) => {
 		expect(row).toBeGreaterThanOrEqual(0);
 		for (const suffix of suffixes) {
-			const event = parseSgrMouse(`\x1b[<${button};${col + 1};${row + 1}${suffix}`)!;
+			const report = `\x1b[<${button};${col + 1};${row + 1}${suffix}`;
+			expect(viewport.handleMapKey(report)).toBe(false);
+			const event = parseSgrMouse(report)!;
 			viewport.routeMouse(event, event.row, event.col);
 		}
 	};
