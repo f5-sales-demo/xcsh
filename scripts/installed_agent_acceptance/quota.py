@@ -19,6 +19,7 @@ from .common import (
     AcceptanceError,
     Json,
     fail,
+    print_case_result,
     text_content,
     write_json,
 )
@@ -53,7 +54,7 @@ from .quota_report_ui import (
     verify_reopened_export,
     verify_report_card,
 )
-from .terminal import Terminal
+from .terminal import Terminal, TerminalWaitError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -831,6 +832,7 @@ def conversation(
     receipts: list[Json] = []
     start = len(fixture.events.requests)
     failure = None
+    diagnostic = None
     with tempfile.TemporaryDirectory(
         prefix="conversation-", dir=fixture.private
     ) as directory:
@@ -855,7 +857,7 @@ def conversation(
         rows = 56 if case["id"] in REPORT_CASES else 40
         terminal = Terminal(args, env, cwd, private, rows=rows)
         try:
-            terminal.wait(lambda: "\x1b[?2004h" in terminal.raw, "quota-input-handler")
+            terminal.wait_for_startup(terminal.has_editor, "quota-editor")
             terminal.settle()
             if case["id"] == REPORT_CASE:
                 verify_quota_discovery(terminal)
@@ -866,6 +868,8 @@ def conversation(
             if saved != {p.name: p.read_bytes() for p in contexts.glob("*.json")}:
                 fail("saved synthetic profile bytes changed")
         except (AcceptanceError, OSError, ValueError, KeyError) as error:
+            if isinstance(error, TerminalWaitError):
+                diagnostic = error.diagnostic()
             failure = (
                 str(error)
                 if isinstance(error, AcceptanceError)
@@ -889,6 +893,7 @@ def conversation(
         "expectedTurns": len(case["turns"]),
         "tenantWrites": writes,
         **({"failedAt": len(receipts) + 1, "failure": failure} if failure else {}),
+        **({"diagnostic": diagnostic} if diagnostic else {}),
     }
 
 
@@ -933,7 +938,7 @@ def run_quota_matrix(
                 if case["id"] in chosen:
                     result = conversation(options, fixture, case, live_model)
                     results.append(result)
-                    print(f"{case['id']}: {result['result']}", flush=True)
+                    print_case_result(case["id"], result)
                     write_json(
                         options.output / "receipts" / (case["id"] + ".json"), result
                     )

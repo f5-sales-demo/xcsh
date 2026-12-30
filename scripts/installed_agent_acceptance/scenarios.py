@@ -45,7 +45,6 @@ from .validation import validate_evidence
 if TYPE_CHECKING:
     import pathlib
 
-TERMINAL_STARTUP_TIMEOUT_SECONDS = 90
 PLUGIN_STATUS_TIMEOUT_SECONDS = 90
 
 PLUGIN_FIXTURE = """import fs from 'node:fs';
@@ -182,19 +181,8 @@ class ScenarioRun:
             self.evidence.receipt.update(
                 result="fail", failure="acceptance evidence incomplete or disagreed"
             )
-            if isinstance(error, TerminalWaitError) and error.label in (
-                "input-handler",
-                "startup-context",
-            ):
-                self.evidence.receipt["diagnostic"] = {
-                    "stage": error.label,
-                    "reason": "child-exited"
-                    if error.exit_code is not None
-                    else "deadline-exceeded",
-                    "exitCode": error.exit_code,
-                    "elapsedMs": error.elapsed_ms,
-                    "timeoutSeconds": error.timeout_seconds,
-                }
+            if isinstance(error, TerminalWaitError):
+                self.evidence.receipt["diagnostic"] = error.diagnostic()
         finally:
             self.cleanup()
         return self.evidence.receipt
@@ -237,18 +225,21 @@ class ScenarioRun:
         self.terminal = Terminal(
             self.state.args, self.state.env, self.state.cwd, self.private
         )
-        input_ready_ms = self.active_terminal.wait(
-            lambda: "\x1b[?2004h" in self.active_terminal.raw,
-            "input-handler",
-            seconds=TERMINAL_STARTUP_TIMEOUT_SECONDS,
+        terminal = self.active_terminal
+        input_ready_ms, screen_ms = terminal.wait_for_startup(
+            lambda: (
+                terminal.has_editor()
+                and (
+                    not self.state.original_pointer
+                    or terminal.has_context_indicator("default")
+                )
+            ),
+            "startup-context" if self.state.original_pointer else "startup-editor",
         )
-        startup_timings = {"inputHandlerMs": input_ready_ms}
-        self.evidence.observations["startupTimings"] = startup_timings
+        startup_timings = {"inputHandlerMs": input_ready_ms, "firstScreenMs": screen_ms}
         if self.state.original_pointer:
-            startup_timings["startupContextMs"] = self.active_terminal.wait(
-                lambda: "127:default" in self.active_terminal.screen.text(),
-                "startup-context",
-            )
+            startup_timings["startupContextMs"] = screen_ms - input_ready_ms
+        self.evidence.observations["startupTimings"] = startup_timings
         self.active_terminal.settle(1.5)
         startup_text = (
             ("127:default",)
@@ -827,12 +818,10 @@ class ScenarioRun:
             self.state.env,
             self.state.cwd,
             restart,
-        )
-        self.active_terminal.wait(
-            lambda: "\x1b[?2004h" in self.active_terminal.raw, "workspace-restart-input"
+            launch_phase="workspace-resume",
         )
         self.active_terminal.capture_selection(
-            "workspace-namespace-restored", "example-old"
+            "workspace-namespace-restored", "example-old", startup=True
         )
         self.active_terminal.send(self.prompt() + "\r")
         self.active_terminal.wait(

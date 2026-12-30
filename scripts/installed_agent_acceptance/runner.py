@@ -9,7 +9,14 @@ import platform
 import shutil
 import subprocess
 
-from .common import NEGATIVE_SCENARIOS, SCENARIOS, digest, fail, write_json
+from .common import (
+    NEGATIVE_SCENARIOS,
+    SCENARIOS,
+    digest,
+    fail,
+    print_case_result,
+    write_json,
+)
 from .conversation_cases import CASES
 from .conversations import AVAILABLE_CASES, STOCK_CASES, run_conversations
 from .credentials import check_live_token, load_enabled_credential
@@ -289,9 +296,7 @@ def main() -> int:
         for repetition in range(1, 3 if args.backend == "live" else 2):
             receipt = ScenarioRun(options, scenario, repetition).execute()
             receipts.append(receipt)
-            print(
-                scenario + " " + str(repetition) + ": " + receipt["result"], flush=True
-            )
+            print_case_result(f"{scenario} {repetition}", receipt)
             if receipt["result"] != "pass":
                 break
     passed = bool(receipts) and all(r["result"] == "pass" for r in receipts)
@@ -328,8 +333,11 @@ def run_startup_matrix(
     for case in dict.fromkeys(cases):
         for width in dict.fromkeys(columns):
             receipt = StartupJourney(options, case, width).execute()
-            results.append({k: receipt[k] for k in ("scenario", "columns", "result")})
-            print(f"{case} {width}: {receipt['result']}", flush=True)
+            summary = {k: receipt[k] for k in ("scenario", "columns", "result")}
+            if "diagnostic" in receipt:
+                summary["diagnostic"] = receipt["diagnostic"]
+            results.append(summary)
+            print_case_result(f"{case} {width}", receipt)
     passed = all(item["result"] == "pass" for item in results)
     write_json(
         options.output / "receipts/summary.json",

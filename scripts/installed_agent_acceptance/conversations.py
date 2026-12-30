@@ -20,6 +20,7 @@ from .common import (
     AcceptanceError,
     Json,
     fail,
+    print_case_result,
     require,
     text_content,
     write_json,
@@ -60,7 +61,7 @@ from .profiles import (
     session_files,
 )
 from .quota import configure_litellm, current_messages
-from .terminal import Terminal
+from .terminal import INPUT_READY, Terminal, TerminalWaitError
 from .xc_api_cases import (
     CASE_NAMES,
     CRUD_CASES,
@@ -285,7 +286,7 @@ class ConversationRun:
             terminal = Terminal(
                 args, env, cwd, self.private, rows=rows, columns=columns
             )
-            wait_for_input(terminal)
+            terminal.wait_for_startup(terminal.has_editor, "conversation-editor")
             self.select_workspace(terminal)
             for index, turn in enumerate(self.case.turns, 1):
                 self.check = "session-control"
@@ -304,10 +305,16 @@ class ConversationRun:
                     restart = self.private / "restart"
                     restart.mkdir()
                     terminal = Terminal(
-                        [*args, f"--resume={resumed[0]}"], env, cwd, restart, rows=60
+                        [*args, f"--resume={resumed[0]}"],
+                        env,
+                        cwd,
+                        restart,
+                        rows=60,
+                        launch_phase="conversation-resume",
                     )
-                    wait_for_input(terminal)
-                    terminal.capture_selection("resumed-namespace", "example-old")
+                    terminal.capture_selection(
+                        "resumed-namespace", "example-old", startup=True
+                    )
                 elif turn.control:
                     self.control(terminal, turn.control)
                 named_probe, approved = self.run_turn(
@@ -388,6 +395,8 @@ class ConversationRun:
                 f"{type(error).__name__}: {error.__cause__ or error}\n"
             )
             receipt.update(failureStage=self.check, failureType=type(error).__name__)
+            if isinstance(error, TerminalWaitError):
+                receipt["diagnostic"] = error.diagnostic()
             if self.provider_diagnostic is not None:
                 receipt["providerDiagnostic"] = self.provider_diagnostic
         finally:
@@ -923,7 +932,7 @@ def check_payload(expected: object, actual: object) -> None:
 
 def wait_for_input(terminal: Terminal, start: int = 0) -> None:
     """Wait for the PTY input handler before entering a request."""
-    terminal.wait(lambda: "\x1b[?2004h" in terminal.raw[start:], "conversation-input")
+    terminal.wait(lambda: INPUT_READY in terminal.raw[start:], "conversation-input")
 
 
 def run_conversations(
@@ -983,7 +992,7 @@ def run_cases(
             if "failureStage" in receipt
             else ""
         )
-        print(f"{name}: {receipt['result']}{failure}", flush=True)
+        print_case_result(name, receipt, suffix=failure)
         write_json(options.output / "receipts" / f"conversation-{name}.json", receipt)
     passed = all(receipt["result"] == "pass" for receipt in receipts)
     write_json(
