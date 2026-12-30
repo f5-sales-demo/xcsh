@@ -471,6 +471,13 @@ class StartupJourney:
         if self.case == "startup-quiet":
             self.capture("quiet-picker", "Add Model Provider", startup=True)
             self.terminal.send("\x1b")
+            self.terminal.wait(
+                lambda: (
+                    self.terminal.has_editor()
+                    and "Add Model Provider" not in self.text()
+                ),
+                "quiet-picker-dismissed",
+            )
             self.terminal.send("/help")
             self.capture(
                 "quiet-editor",

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from contextlib import closing, redirect_stdout
 from io import StringIO
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import (
@@ -22,6 +22,7 @@ from scripts.installed_agent_acceptance.scenarios import (
     RunOptions,
     ScenarioRun,
 )
+from scripts.installed_agent_acceptance.startup import StartupJourney
 from scripts.installed_agent_acceptance.terminal import (
     INPUT_READY,
     Screen,
@@ -280,6 +281,27 @@ class TerminalWaitTest(unittest.TestCase):
                 assert len(logged) == 1
                 assert logged[0].startswith(prefix)
                 assert json.loads(logged[0][len(prefix) :]) == diagnostic
+
+    def test_quiet_startup_waits_for_escape_before_typing(self):
+        journey = StartupJourney.__new__(StartupJourney)
+        journey.case = "startup-quiet"
+        terminal = Mock()
+        journey._terminal = terminal
+        picker = "Add Model Provider"
+        terminal.screen.text.return_value = picker
+        terminal.has_editor.return_value = True
+
+        def wait(predicate, label):
+            assert label == "quiet-picker-dismissed"
+            terminal.send.assert_called_once_with("\x1b")
+            assert not predicate()
+            terminal.screen.text.return_value = ""
+            assert predicate()
+
+        terminal.wait.side_effect = wait
+        with patch.object(journey, "capture"):
+            journey.exercise(Mock(), Mock(), "", ([], {}, Mock()), None)
+        assert terminal.send.call_args_list == [call("\x1b"), call("/help")]
 
     def test_relaunch_gets_a_fresh_budget_and_checkpoint_state(self):
         clock = [0.0]
