@@ -236,6 +236,74 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"resumes a native pager with different rows after reload",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/pagination";
+		let revision = 0;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			readOnly: true,
+			fetch: (async url => {
+				if (new URL(String(url)).pathname !== path) return new Response(null, { status: 404 });
+				return new Response(
+					`<main><h1>Pagination</h1><table><tbody><tr><td id="row">Revision ${++revision}, page 1</td></tr></tbody></table>
+					<footer><span class="pager-caption" id="caption">1–1 / 14</span>
+					<volterra-table-pager><div class="pager-buttons">
+					<button id="nextPage" class="pager-btn" aria-label="Next"><i class="vsi-angle-right_s"></i></button>
+					</div></volterra-table-pager></footer></main>
+					<script>
+						let page = 1;
+						nextPage.onclick = () => {
+							page += 1;
+							row.textContent = "Revision ${revision}, page " + page;
+							caption.textContent = page + "–" + page + " / 14";
+							nextPage.disabled = page === 14;
+						};
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = (progress?: SurveyProgress) =>
+					visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						progress,
+						timeout: { navigation: 5_000, action: 4_000 },
+					});
+				const first = await visit();
+				expect(first.coverage).toEqual({ interactions: "pending", responses: "complete" });
+				expect(first.structure.at(-1)?.pageRange).toEqual({ first: 13, last: 13, total: 14 });
+				await browser.page.goto("about:blank");
+				const resumed = await visit(first.progress);
+				expect(resumed.structure.at(-1)?.pageRange).toEqual({ first: 14, last: 14, total: 14 });
+				expect(resumed.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(resumed.progress.pending).toEqual([]);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	45_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"verifies a read-only drawer with visible identity and the exact documented object read",
 	async () => {
 		const controller = new AbortController();

@@ -4771,6 +4771,7 @@
         "packages/coding-agent/test/browser/user-agent-override.test.ts",
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/certificate-repair.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/compaction-hooks.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config/resolve-config-value.test.ts",
