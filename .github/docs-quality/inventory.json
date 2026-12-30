@@ -2582,7 +2582,8 @@
         "source-authority",
         "candidate-cli",
         "legacy-enrichment",
-        "container-instructions-20261017"
+        "container-instructions-20261017",
+        "container-model-family-7044"
       ],
       "headings": [
         {
@@ -2645,7 +2646,8 @@
             "source-authority",
             "candidate-cli",
             "legacy-enrichment",
-            "container-instructions-20261017"
+            "container-instructions-20261017",
+            "container-model-family-7044"
           ],
           "legacyConceptIds": []
         },
@@ -2732,7 +2734,8 @@
             "source-authority",
             "candidate-cli",
             "legacy-enrichment",
-            "container-instructions-20261017"
+            "container-instructions-20261017",
+            "container-model-family-7044"
           ],
           "legacyConceptIds": [
             "lc-61a76dd3595fe570",

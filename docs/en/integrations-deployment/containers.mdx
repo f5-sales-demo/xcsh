@@ -192,8 +192,8 @@ not automatically qualify a newer `latest` image.
 
 ## How do I authenticate and select a model?
 
-For a new state directory, start interactively and enter `/model`. Select the provider,
-complete its sign-in flow, and choose a model offered to your account. The login and
+For a new state directory, start interactively and enter `/model`. Connect the provider,
+complete its sign-in flow, then review and apply an available model family. The login and
 selection persist in container state. Browser sign-in happens on your host; follow
 the displayed device or authorization flow. See [model authentication](/xcsh/en/getting-started/model-authentication/)
 for supported providers and their API-key or subscription options.
@@ -211,23 +211,28 @@ python3 "$XCSH_LAUNCHER" --env-file "$PRIVATE_ENV_FILE" \
   --workspace "$XCSH_WORKSPACE" run --no-tools -p "Reply with only: container ready"
 ```
 
-Choose a provider-qualified model from the displayed list. Launcher model precedence is:
+For a bare or flag-led Podman launch, xcsh selects a model family in this order.
 
-1. An explicit `run --model PROVIDER/MODEL` wins.
-2. Otherwise the host's `XCSH_MODEL` becomes a forwarded `--model` argument.
-3. Otherwise xcsh resolves the model from its saved configuration and normal defaults.
+1. Use an explicit `run --model-family FAMILY` or `run --model-family=FAMILY`.
+2. Otherwise, use the host shell's `XCSH_MODEL_FAMILY` when it is set.
+3. Otherwise, use the selection saved through `/model`.
 
-An `XCSH_MODEL` assignment inside an environment file does not select a launcher model;
-the launcher reads it from its own host environment. Docker has no launcher model
-selection: put `--model` after the image or use the saved selection.
+Migrate host `XCSH_MODEL` to `XCSH_MODEL_FAMILY`. An environment file supplies provider
+credentials to the container. Set the launcher default in the host shell.
 
 ```bash
 python3 "$XCSH_LAUNCHER" --workspace "$XCSH_WORKSPACE" \
-  --env-file "$PRIVATE_ENV_FILE" run --model "$XCSH_MODEL" \
+  --env-file "$PRIVATE_ENV_FILE" run --model-family litellm/openai \
   --no-tools -p "Reply with only: container ready"
+
+XCSH_MODEL_FAMILY=litellm/openai python3 "$XCSH_LAUNCHER" \
+  --workspace "$XCSH_WORKSPACE" --env-file "$PRIVATE_ENV_FILE" \
+  run -p "Reply with only: container ready"
+
+dxcsh "$XCSH_IMAGE" --model-family litellm/openai -p "Reply with only: container ready"
 ```
 
-For a headless job, use `-p`, supply model authentication, and keep the same state.
+For a headless job, supply provider authentication and reuse the configured state.
 Use `--stdin` before `run` only when xcsh must consume piped input; terminal attachment
 is otherwise automatic for interactive use. Tool-backed prompts can modify the mounted
 workspace, so start with a dedicated fixture directory.
@@ -461,29 +466,43 @@ python3 "$XCSH_LAUNCHER" --workspace "$XCSH_WORKSPACE" run container-test
 dxcsh "$XCSH_IMAGE" container-test
 ```
 
-For synthesized model/tool acceptance, use an empty dedicated fixture workspace,
-private report path, and a configured model. The runner writes and resets fixture
-files. `test` requires an expected version and freezes the inspected image ID.
-For a `latest` development run, use `--candidate`; that result is a development
-check, not immutable published qualification:
+For synthesized model and tool acceptance, use an empty dedicated fixture workspace,
+a private report path outside it, and state configured through `/model`. The runner
+removes its fixture files at exit. It requires the expected xcsh version and freezes
+the inspected image ID. Use `--candidate` for a local development image.
 
 ```bash
 python3 "$XCSH_LAUNCHER" --workspace "$EMPTY_TEST_WORKSPACE" \
   --state xcsh-test-state --env-file "$PRIVATE_ENV_FILE" \
   test --candidate --expected-version "$XCSH_VERSION" \
-  --model "$XCSH_MODEL" --report "$PRIVATE_REPORT"
+  --model-family litellm/openai --model-family litellm/anthropic --report "$PRIVATE_REPORT"
 ```
 
-Set `XCSH_VERSION` from the observed `--version` output and `XCSH_MODEL` to an available
-provider-qualified model. The runner requires at least three cycles per selected
-model and actual successful tool results for file search, JSON aggregation, edits,
-persistent Python cells, and browser navigation. Add `--live` only for authorized
-service-access checks with their credentials. Missing credentials or scoped access
-are unfinished gates. Without live checks, `passed` and `fullSuitePassed` stay false and the runner exits nonzero, even if all
-local samples pass. Inspect the individual sample outcomes. Explicit
-`--defer-service SERVICE` options also leave full-suite coverage incomplete.
-`scripts/uat-podman-arm64.sh` is a narrower model-route smoke test and does not replace
-this matrix. Docker's runtime check above is separate from the Podman acceptance runner.
+Set `XCSH_VERSION` from the observed `--version` output. Repeat `--model-family`
+to specify the matrix, or omit it to run both LiteLLM families shown above.
+The runner requires at least three cycles per family, matching startup and reply
+providers, and successful tool results for file search, JSON aggregation, edits,
+persistent Python cells, and browser navigation. The report records each requested
+family and the observed provider, model, and API.
+
+Add `--live` only for authorized service-access checks with their credentials.
+Missing credentials or scoped access leave gates unfinished. With local checks
+alone, inspect `localPassed` and the individual samples. The runner exits nonzero
+and sets `passed` and `fullSuitePassed` to false. Explicit `--defer-service SERVICE`
+options leave full-suite coverage incomplete.
+
+For a native ARM64 route smoke test on macOS, pass the published digest and an
+existing dedicated, rootless Podman volume configured through `/model`. Export
+`LITELLM_BASE_URL` and `LITELLM_API_KEY` on the host.
+
+```bash
+bash scripts/uat-podman-arm64.sh --image "$XCSH_IMAGE" --expected-version "$XCSH_VERSION" \
+  --state xcsh-test-state --model-family "OpenAI=litellm/openai" \
+  --model-family "Anthropic=litellm/anthropic" --report "$PRIVATE_REPORT"
+```
+
+The smoke test verifies a completed reply for each selected family. Use the
+Python matrix above for tool and service acceptance.
 
 The `docker-compose.dev.yml` development service builds the same Debian runtime,
 runs `--help` as UID/GID 1000, and mounts the checkout read-only. It requires

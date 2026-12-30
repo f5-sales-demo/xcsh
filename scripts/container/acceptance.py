@@ -7,14 +7,23 @@ import os
 import platform
 import re
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 
 MINIMUM_RUNS = 3
 PERSISTENT_CELLS = 2
 
-MODELS = ("litellm/gpt-6.1-sol:medium", "anthropic/claude-sonnet-5")
+LITELLM_ROUTES = {
+    "litellm/openai": ({"litellm"}, "openai-responses"),
+    "litellm/anthropic": ({"litellm", "anthropic"}, "anthropic-messages"),
+}
+DEFAULT_FAMILIES = tuple(LITELLM_ROUTES)
+FIXTURES = {
+    "fixture.txt": "needle\nhaystack\nneedle\n",
+    "amounts.json": '[{"amount":19},{"amount":23}]',
+    "status.txt": "pending\n",
+}
+ARTIFACT = "acceptance-result.json"
 ACCEPTANCE_SYSTEM_PROMPT = (
     "This is a tool-execution acceptance test. Execute every requested operation "
     "using fresh tool calls in this invocation, even when previous results are "
@@ -100,7 +109,7 @@ def live_evidence(calls: dict, results: list[dict], service: str) -> bool:
     selected = []
     for result in results:
         call = calls[result["toolCallId"]]
-        name = call.get("toolName", "").lower()
+        name = call["toolName"].lower()
         arguments = json.dumps(call.get("args", {})).lower()
         native = name not in {"read", "grep", "search_tool_bm25"} and any(
             alias in name for alias in aliases[service]
@@ -141,70 +150,91 @@ def live_evidence(calls: dict, results: list[dict], service: str) -> bool:
     )
 
 
+def observed_route(
+    startup: dict, reply: dict, family: str
+) -> tuple[dict | None, str | None]:
+    """Check the session header and final assistant reply against the selected family."""
+    route = {field: reply.get(field) for field in ("provider", "model", "api")}
+    if not all(
+        isinstance(value, str) and value.strip()
+        for value in (*route.values(), startup.get("provider"), startup.get("model"))
+    ):
+        return None, "invalid_events"
+    if startup["provider"] != route["provider"]:
+        return route, "provider_mismatch"
+    if family in LITELLM_ROUTES:
+        providers, api = LITELLM_ROUTES[family]
+        if route["provider"] not in providers:
+            return route, "provider_mismatch"
+        if route["api"] != api:
+            return route, "api_mismatch"
+    if reply.get("stopReason") != "stop":
+        return route, "incomplete_reply"
+    return route, None
+
+
 def evaluate(
     events: list[dict],
-    selector: str,
+    family: str,
     marker: str,
     *,
     local: bool = False,
     service: str | None = None,
 ) -> dict:
-    """Require matched successful tool results and the selected provider API."""
+    """Require a completed reply and a successful result for each tool call."""
     if not all(isinstance(event, dict) for event in events):
         return {"passed": False, "category": "invalid_events"}
-    provider, separator, model = selector.partition("/")
-    if not separator or not provider or not model:
-        return {"passed": False, "category": "invalid_selector"}
-    model = model.split(":", 1)[0]
+    startup = next((event for event in events if event.get("type") == "session"), {})
+    final: dict = next(
+        (
+            event["message"]
+            for event in reversed(events)
+            if event.get("type") == "message_end"
+            and isinstance(event.get("message"), dict)
+            and event["message"].get("role") == "assistant"
+        ),
+        {},
+    )
+    route, failure = observed_route(startup, final, family)
+    if failure:
+        return {"passed": False, "resolved": route, "category": failure}
+    content = final.get("content")
+    if not isinstance(content, list) or not all(
+        isinstance(item, dict)
+        and (item.get("type") != "text" or isinstance(item.get("text"), str))
+        for item in content
+    ):
+        return {"passed": False, "resolved": route, "category": "invalid_events"}
+    text = "".join(
+        item["text"] for item in content if item.get("type") == "text"
+    ).strip()
+    starts = [event for event in events if event.get("type") == "tool_execution_start"]
+    ends = [event for event in events if event.get("type") == "tool_execution_end"]
     calls = {
         event["toolCallId"]: event
-        for event in events
-        if event.get("type") == "tool_execution_start"
-        and isinstance(event.get("toolCallId"), str)
+        for event in starts
+        if isinstance(event.get("toolCallId"), str)
+        and isinstance(event.get("toolName"), str)
     }
-    results = [
-        event
-        for event in events
-        if event.get("type") == "tool_execution_end"
-        and event.get("toolCallId") in calls
-    ]
-    successful = [event for event in results if not event.get("isError")]
-    assistants = [
-        event["message"]
-        for event in events
-        if event.get("type") == "message_end"
-        and isinstance(event.get("message"), dict)
-        and event["message"].get("role") == "assistant"
-    ]
-    final = assistants[-1] if assistants else {}
-    content = final.get("content", [])
-    if not isinstance(content, list) or not all(
-        isinstance(item, dict) for item in content
-    ):
-        return {"passed": False, "category": "invalid_events"}
-    text = "".join(
-        item.get("text", "") for item in content if item.get("type") == "text"
-    ).strip()
-    route = {
-        "provider": final.get("provider"),
-        "model": final.get("model"),
-        "api": final.get("api"),
+    successful = {
+        event["toolCallId"]: event
+        for event in ends
+        if isinstance(event.get("toolCallId"), str)
+        and event["toolCallId"] in calls
+        and calls[event["toolCallId"]]["toolName"] == event.get("toolName")
+        and event.get("isError") is False
     }
-    expected_api = "openai-responses" if provider == "litellm" else "anthropic-messages"
     final_marker = text == marker
     if local or service in LIVE:
         # A correct interpretation may include a summary before its final marker.
         final_marker = bool(text) and text.splitlines()[-1].strip() == marker
     passed = (
-        route["api"] == expected_api
-        and bool(successful)
-        and len(successful) == len(results) == len(calls)
-        and route["provider"] == provider
-        and route["model"] == model
+        bool(successful)
+        and len(successful) == len(ends) == len(calls) == len(starts)
         and final_marker
     )
     if local:
-        names = [event.get("toolName") for event in successful]
+        names = [event["toolName"] for event in successful.values()]
         passed = (
             passed
             and "bash" in names
@@ -213,7 +243,7 @@ def evaluate(
             and any(name in names for name in ("browser", "puppeteer"))
         )
     if service and service != "local":
-        passed = passed and live_evidence(calls, successful, service)
+        passed = passed and live_evidence(calls, list(successful.values()), service)
     return {
         "passed": passed,
         "resolved": route,
@@ -225,10 +255,10 @@ def evaluate(
 
 def parse_options(arguments: list[str]) -> argparse.Namespace:
     """Validate the selected acceptance scope and minimum repetition count."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--expected-version", required=True)
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--model", action="append")
+    parser.add_argument("--model-family", action="append", metavar="FAMILY")
     parser.add_argument("--report", required=True)
     parser.add_argument("--live", action="store_true")
     parser.add_argument(
@@ -253,12 +283,19 @@ def parse_options(arguments: list[str]) -> argparse.Namespace:
         msg = "Live acceptance requires at least one service"
         raise ValueError(msg)
     if opts.runs < MINIMUM_RUNS:
-        msg = "Full acceptance requires at least three consecutive runs per model"
+        msg = (
+            "Full acceptance requires at least three consecutive runs per model family"
+        )
         raise ValueError(msg)
-    for selector in opts.model or MODELS:
-        provider, separator, model = selector.partition("/")
-        if not separator or not provider or not model:
-            msg = "Acceptance --model requires PROVIDER/MODEL"
+    if opts.timeout < 1:
+        msg = "--timeout must be positive"
+        raise ValueError(msg)
+    opts.model_family = opts.model_family or DEFAULT_FAMILIES
+    for family in opts.model_family:
+        if not re.fullmatch(r"[a-z0-9-]+/[a-z0-9-]+", family):
+            msg = (
+                "--model-family requires a registered family ID such as litellm/openai"
+            )
             raise ValueError(msg)
     return opts
 
@@ -292,24 +329,19 @@ def inspect_image(argv: list[str], opts: argparse.Namespace) -> dict:
 
 def reset_fixtures(root: Path) -> None:
     """Reset only the dedicated acceptance workspace between complete runs."""
-    for name, value in {
-        "fixture.txt": "needle\nhaystack\nneedle\n",
-        "amounts.json": '[{"amount":19},{"amount":23}]\n',
-        "status.txt": "pending\n",
-    }.items():
+    for name, value in FIXTURES.items():
         (root / name).write_text(value)
-    (root / "acceptance-result.json").unlink(missing_ok=True)
+    (root / ARTIFACT).unlink(missing_ok=True)
 
 
 def run_sample(
     argv: list[str],
     root: Path,
-    private: Path,
     opts: argparse.Namespace,
     request: tuple[str, int, str, str, str],
 ) -> dict:
     """Run one fresh invocation and verify its tool results and artifacts."""
-    selector, repeat, service, prompt, marker = request
+    family, repeat, service, prompt, marker = request
     started = time.monotonic()
     command = [
         *argv,
@@ -322,8 +354,8 @@ def run_sample(
         "--require-tool-call",
         "--append-system-prompt",
         ACCEPTANCE_SYSTEM_PROMPT,
-        "--model",
-        selector,
+        "--model-family",
+        family,
         prompt,
     ]
     try:
@@ -331,25 +363,22 @@ def run_sample(
             command,
             capture_output=True,
             check=False,
-            text=True,
             timeout=opts.timeout,
         )
-        name = f"{selector.split('/')[0]}-{repeat}-{service}"
-        (private / (name + ".events")).write_text(result.stdout)
-        (private / (name + ".stderr")).write_text(result.stderr)
         events = [
             json.loads(line) for line in result.stdout.splitlines() if line.strip()
         ]
         sample = evaluate(
             events,
-            selector,
+            family,
             marker,
             local=service == "local",
             service=service,
         )
-        sample["passed"] = sample["passed"] and result.returncode == 0
+        if result.returncode != 0:
+            sample.update(passed=False, category="process_failure")
         if service == "local":
-            artifact = root / "acceptance-result.json"
+            artifact = root / ARTIFACT
             correct = (
                 artifact.exists()
                 and json.loads(artifact.read_text())
@@ -362,19 +391,25 @@ def run_sample(
                 }
                 and (root / "status.txt").read_text().strip() == "complete"
             )
-            sample["passed"] = sample["passed"] and correct
+            if sample["passed"] and not correct:
+                sample.update(passed=False, category="artifact_failure")
             if artifact.exists():
                 sample["artifactSha256"] = hashlib.sha256(
                     artifact.read_bytes()
                 ).hexdigest()
-    except (subprocess.TimeoutExpired, json.JSONDecodeError):
+    except subprocess.TimeoutExpired:
+        sample = {"passed": False, "category": "timeout"}
+    except (json.JSONDecodeError, UnicodeDecodeError):
         sample = {
             "passed": False,
-            "category": "timeout_or_invalid_events",
+            "category": "invalid_events"
+            if result.returncode == 0
+            else "process_failure",
         }
+    sample.setdefault("resolved", None)
     sample.update(
         service=service,
-        selector=selector,
+        family=family,
         run=repeat,
         seconds=round(time.monotonic() - started, 3),
     )
@@ -386,16 +421,15 @@ def acceptance(argv: list[str], workspace: str, arguments: list[str]) -> bool:
     opts = parse_options(arguments)
     deferred = sorted(set(opts.defer_service))
     identity = inspect_image(argv, opts)
-    argv = [*argv[:-1], identity["Id"]]
+    argv = [*argv[:-1], "--timeout", str(opts.timeout), identity["Id"]]
     os.umask(0o077)
     root = Path(workspace)
     if any(root.iterdir()):
         msg = "Acceptance requires an empty dedicated workspace; select --workspace DIR"
         raise ValueError(msg)
     samples: list[dict] = []
-    private = Path(tempfile.mkdtemp(prefix="xcsh-container-acceptance-"))
     report = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "passed": False,
         "fullSuitePassed": False,
         "deferredServices": deferred,
@@ -416,8 +450,6 @@ def acceptance(argv: list[str], workspace: str, arguments: list[str]) -> bool:
             text=True,
             timeout=opts.timeout,
         )
-        (private / "runtime.stdout").write_text(runtime.stdout)
-        (private / "runtime.stderr").write_text(runtime.stderr)
         report["runtimePassed"] = (
             runtime.returncode == 0
             and ("xcsh/" + opts.expected_version) in runtime.stdout.splitlines()
@@ -425,7 +457,7 @@ def acceptance(argv: list[str], workspace: str, arguments: list[str]) -> bool:
         report["startupSeconds"] = round(time.monotonic() - started, 3)
         if not report["runtimePassed"]:
             return False
-        for selector in opts.model or MODELS:
+        for family in opts.model_family:
             for repeat in range(1, opts.runs + 1):
                 # Refuse to overwrite the user's files; fixtures must be a selected dedicated workspace.
                 reset_fixtures(root)
@@ -440,14 +472,13 @@ def acceptance(argv: list[str], workspace: str, arguments: list[str]) -> bool:
                     sample = run_sample(
                         argv,
                         root,
-                        private,
                         opts,
-                        (selector, repeat, service, prompt, marker),
+                        (family, repeat, service, prompt, marker),
                     )
                     samples.append(sample)
                     print(
                         service,
-                        selector,
+                        family,
                         repeat,
                         "PASS" if sample["passed"] else "UNFINISHED",
                         flush=True,
@@ -461,5 +492,10 @@ def acceptance(argv: list[str], workspace: str, arguments: list[str]) -> bool:
             sample["passed"] for sample in samples if sample["service"] == "local"
         )
         return report["passed"]
+    except subprocess.TimeoutExpired:
+        report.update(runtimePassed=False, runtimeFailure="timeout")
+        return False
     finally:
+        for name in (*FIXTURES, ARTIFACT):
+            (root / name).unlink(missing_ok=True)
         Path(opts.report).write_text(json.dumps(report, indent=2) + "\n")

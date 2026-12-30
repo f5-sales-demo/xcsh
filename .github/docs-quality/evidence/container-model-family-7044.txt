@@ -1,0 +1,28 @@
+Candidate staged patch SHA-256: 5d8982f30ceae75e6bc2cc338ff49ace7611386cc2f827310f15c2e75a27c056
+Base commit: 12e6e4d89af5644d8ad9fc512946fca68a88a759
+Ubuntu rootless container CLI version: xcsh/34.1.0
+Command: bash scripts/test-uat-podman-arm64.sh
+Verify both families are forwarded on every warmup and measured invocation.
+Inspecting immutable OCI index...
+Pulling native linux/arm64 image...
+sha256:arm64child
+[warmup 1] OpenAI (litellm/openai)
+  PASS
+[warmup 1] Anthropic (litellm/anthropic)
+  PASS
+[measured 1] OpenAI (litellm/openai)
+  PASS
+[measured 1] Anthropic (litellm/anthropic)
+  PASS
+[measured 2] OpenAI (litellm/openai)
+  PASS
+[measured 2] Anthropic (litellm/anthropic)
+  PASS
+PASS: Native ARM64 Podman and LiteLLM matrix UAT completed.
+Verify required state, family syntax, rootless execution, version, and image identity.
+Verify failed, unavailable, malformed, and incomplete invocations.
+PASS: ARM64 Podman UAT harness contract tests completed.
+Command: PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest discover -s tests -p test_container_*.py
+Ran 39 tests
+OK
+The unit and shell fixtures were removed on exit.
