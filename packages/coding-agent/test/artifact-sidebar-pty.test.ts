@@ -71,7 +71,7 @@ test.skipIf(process.platform === "win32")(
 				expect(lines()[0]).not.toContain("Command Center");
 				send("\x1b[27;1u\x1b[27;1u");
 				await until("Add Model Provider", false);
-				const center = "Statistics";
+				const center = "Sites";
 				const left = "\x1b[D";
 				const right = "\x1b[C";
 				const chord = (key: string) => send(`\x18${key}`);
@@ -105,18 +105,18 @@ test.skipIf(process.platform === "win32")(
 					const line = lines().find(value => value.includes(section));
 					return line?.slice(0, line.indexOf(section)).trim().split(/\s+/u).at(-1);
 				};
-				const collapsed = marker("Statistics");
+				const collapsed = marker("Sites");
 				expect(collapsed).toBeDefined();
 				send("\r");
-				await waitFor(() => marker("Statistics") !== collapsed);
-				const expandedMarker = marker("Statistics");
+				await waitFor(() => marker("Sites") !== collapsed);
+				const expandedMarker = marker("Sites");
 				expect(expandedMarker).toBeDefined();
-				click(lines(), "Sites");
-				await waitFor(() => marker("Sites") === expandedMarker);
-				expect(marker("Statistics")).toBe(expandedMarker);
-				click(lines(), "Statistics");
-				await waitFor(() => marker("Statistics") === collapsed);
+				click(lines(), "Load Balancers");
+				await waitFor(() => marker("Load Balancers") === expandedMarker);
 				expect(marker("Sites")).toBe(expandedMarker);
+				click(lines(), "Sites");
+				await waitFor(() => marker("Sites") === collapsed);
+				expect(marker("Load Balancers")).toBe(expandedMarker);
 
 				mouse(0, 36);
 				mouse(32, 40);

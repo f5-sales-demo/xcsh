@@ -54,12 +54,12 @@ test("reverses slide motion from the displayed divider and preserves the chosen 
 test("renders the parent sections in order and preserves their independent expansion state", async () => {
 	await initTheme(false, "unicode");
 	const center = new CommandCenter({ focus() {}, requestRender() {} });
-	const titles = ["Statistics", "Sites", "Load Balancers", "Shared", "Network", "DNS", "Security", "System"];
+	const titles = ["Sites", "Load Balancers", "Shared", "Network", "DNS", "Security", "System"];
 	const rows = (height = 20) =>
 		center
 			.render(36, height)
 			.map(line => Bun.stripANSI(line).trim())
-			.filter(line => titles.some(title => line.endsWith(title)));
+			.filter(line => line.startsWith(theme.nav.expand) || line.startsWith(theme.nav.collapse));
 	const collapsed = (title: string) => `${theme.nav.expand} ${title}`;
 	const expanded = (title: string) => `${theme.nav.collapse} ${title}`;
 
@@ -68,12 +68,12 @@ test("renders the parent sections in order and preserves their independent expan
 	center.handleInput("\r");
 	center.handleInput("\x1b[B");
 	center.handleInput(" ");
-	expect(rows().slice(0, 2)).toEqual([expanded("Statistics"), expanded("Sites")]);
+	expect(rows().slice(0, 2)).toEqual([expanded("Sites"), expanded("Load Balancers")]);
 	center.handleInput("\x1b[A");
 	center.handleInput("\r");
 	center.close();
 	center.open();
-	expect(rows().slice(0, 2)).toEqual([collapsed("Statistics"), expanded("Sites")]);
+	expect(rows().slice(0, 2)).toEqual([collapsed("Sites"), expanded("Load Balancers")]);
 
 	for (let i = 0; i < titles.length - 2; i++) center.handleInput("\x1b[B");
 	center.handleInput("\r");
@@ -101,14 +101,14 @@ test("shows a separate focus marker and reflects remapped controls in the footer
 		const center = new CommandCenter({ focus() {}, requestRender() {} });
 		center.focused = true;
 		const frame = () => center.render(36, 20);
-		const selected = frame().find(line => Bun.stripANSI(line).includes("> + Statistics"));
+		const selected = frame().find(line => Bun.stripANSI(line).includes("> + Sites"));
 		expect(selected).toBeDefined();
 		expect(selected).toStartWith(theme.getBgAnsi("selectedBg") + theme.getFgAnsi("selectedText"));
 		expect(Bun.stripANSI(frame().join("\n"))).toContain("Alt+X Close");
 		expect(Bun.stripANSI(frame().join("\n"))).toContain("Ctrl+Y Toggle");
 		center.handleInput("\x0e");
 		center.handleInput("\x19");
-		expect(frame().some(line => Bun.stripANSI(line).includes("> - Sites"))).toBeTrue();
+		expect(frame().some(line => Bun.stripANSI(line).includes("> - Load Balancers"))).toBeTrue();
 		expect(center.dividerGlyph).toBe("|");
 	} finally {
 		setKeybindings(original);
