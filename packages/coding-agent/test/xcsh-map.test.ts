@@ -14,7 +14,7 @@ import { Settings } from "../src/config/settings";
 import { collectRegionalEdgeMap, selectRegionalEdges } from "../src/map/regional-edge-data";
 import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
 import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
-import { initTheme, theme } from "../src/modes/theme/theme";
+import { initTheme, setThemeInstance, theme } from "../src/modes/theme/theme";
 import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import { joinRegionalEdges, parseRegionalEdges, type RegionalEdge } from "../src/services/regional-edges";
 import type { StatusGroup } from "../src/services/statuspage/statuspage";
@@ -199,7 +199,7 @@ test("frames the fullscreen Regional Edges dropdown with keyboard and mouse cont
 		const header = rows.find(line => line.includes("Regional Edges"));
 		expect(header).toContain("Canada");
 		expect(header).toMatch(/^╭─ .*╮$/u);
-		expect(rows.some(line => /^╰─+╯$/u.test(line))).toBe(true);
+		expect(rows.some(line => line.startsWith("╰") && line.includes("Esc Close"))).toBe(true);
 		expect(rows.join("\n")).not.toContain("Dallas");
 		key("\x1b[O");
 		key("\x1b[C");
@@ -209,9 +209,9 @@ test("frames the fullscreen Regional Edges dropdown with keyboard and mouse cont
 		key("\r");
 		view();
 		key("\x1b[C");
-		expect(paint().find(line => line.includes("Montreal"))).toContain("\x1b[7m");
+		expect(view().find(line => line.includes("Montreal"))).toContain(theme.nav.cursor);
 		key("\x1b[D");
-		expect(paint().find(line => line.includes("Canada") && line.includes("│"))).toContain("\x1b[7m");
+		expect(view().find(line => line.includes("Canada [current]"))).toContain(theme.nav.cursor);
 		rows = view();
 		expect(rows.some(line => line.includes("Montreal"))).toBe(true);
 		expect(rows.some(line => line.includes("Dallas"))).toBe(true);
@@ -377,3 +377,139 @@ test("the fullscreen map receives mouse input and returns to the conversation on
 		setTerminalImageProtocol(protocol);
 	}
 });
+
+function xtermColor(value: number, isRgb: boolean): number[] {
+	if (isRgb) return [value >> 16, (value >> 8) & 255, value & 255];
+	expect(value).toBeGreaterThanOrEqual(16);
+	if (value >= 232) return Array<number>(3).fill(8 + (value - 232) * 10);
+	const steps = [0, 95, 135, 175, 215, 255];
+	const index = value - 16;
+	return [steps[Math.floor(index / 36)]!, steps[Math.floor(index / 6) % 6]!, steps[index % 6]!];
+}
+
+function wcagLuminance(channels: number[]): number {
+	const [r, g, b] = channels.map(value => {
+		const srgb = value / 255;
+		return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+	});
+	return r! * 0.2126 + g! * 0.7152 + b! * 0.0722;
+}
+
+test("keeps Regional Edge controls and the selector readable across terminal themes and widths", async () => {
+	const previousTheme = theme;
+	const previousColor = Bun.env.COLORTERM;
+	const previousTerm = Bun.env.TERM;
+	const extra = region(
+		"asia",
+		"Asia",
+		Array.from({ length: 24 }, (_, i) => member(`fixture-${i}`, `Fixture ${i}, Japan`)),
+	);
+	const data = selectRegionalEdges([extra, ...groups], matches, { query: "Canada" });
+	try {
+		for (const palette of ["truecolor", "256color"] as const) {
+			Bun.env.TERM = "linux";
+			Bun.env.COLORTERM = palette === "truecolor" ? "truecolor" : "";
+			for (const themeSlot of ["dark", "light"] as const) {
+				for (const symbols of ["unicode", "ascii"] as const) {
+					await initTheme(false, symbols, false, undefined, undefined, themeSlot);
+					expect(theme.getColorMode()).toBe(palette);
+					const cursor = theme.nav.cursor;
+					for (const [width, height] of [
+						[60, 20],
+						[80, 24],
+						[100, 32],
+						[140, 40],
+					] as const) {
+						const terminal = new VirtualTerminal(width, height);
+						let closed = false;
+						const explorer = new RegionalEdgeExplorer({
+							data: () => data,
+							mapStyle: () => "braille",
+							reducedMotion: () => true,
+							maxRows: () => terminal.rows - 3,
+							requestRender() {},
+						});
+						const panel = new RegionalEdgePanel(
+							explorer,
+							() => terminal.rows,
+							() => {
+								closed = true;
+							},
+						);
+						const draw = async () => {
+							terminal.write(`\x1b[H\x1b[2J${panel.render(terminal.columns).join("\x1b[0m\r\n")}`);
+							return terminal.flushAndGetViewport();
+						};
+						const contrast = (rows: string[], label: string, minimum = 4.5, row?: number, column?: number) => {
+							const y = row ?? rows.findIndex(line => line.includes(label));
+							const col = column ?? rows[y]?.indexOf(label) ?? -1;
+							expect(col, label).toBeGreaterThanOrEqual(0);
+							for (let i = 0; i < label.length; i++) {
+								if (label[i] === " ") continue;
+								const cell = terminal.getCell(y, col + i)!;
+								expect(cell.isFgDefault(), label).toBe(false);
+								expect(cell.isBgDefault(), label).toBe(false);
+								const fg = wcagLuminance(xtermColor(cell.getFgColor(), cell.isFgRGB()));
+								const bg = wcagLuminance(xtermColor(cell.getBgColor(), cell.isBgRGB()));
+								expect(
+									(Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05),
+									`${palette} ${themeSlot} ${symbols} ${width}×${height} ${label}`,
+								).toBeGreaterThanOrEqual(minimum);
+							}
+						};
+						try {
+							let rows = await draw();
+							contrast(rows, "Regional Edges");
+							contrast(rows, "Canada", 4.5, 0);
+							contrast(rows, "Close", 4.5, 0);
+							contrast(rows, cursor, 3, 0);
+							contrast(rows, "Enter Open");
+
+							panel.handleInput("\t");
+							rows = await draw();
+							expect(rows[0]).toContain(`${cursor} Close`);
+							contrast(rows, "Enter Close");
+							panel.handleInput("\x1b[Z");
+							panel.handleInput("\r");
+							rows = await draw();
+							const current = rows.findIndex(line => line.includes("Canada [current]"));
+							contrast(rows, "[current]");
+							contrast(rows, cursor, 3, current);
+							contrast(rows, symbols === "ascii" ? "[+]" : "[✓]");
+							contrast(rows, "Esc Back");
+							contrast(rows, "PgUp/Dn");
+							const menu = explorer.dropdown!;
+							const scrollRow = menu.top + menu.lines.length - 2;
+							const scrollCol = menu.left + menu.width - 1;
+							const scrollCue = symbols === "ascii" ? "v" : "↓";
+							expect(rows[scrollRow]?.[scrollCol]).toBe(scrollCue);
+							contrast(rows, scrollCue, 3, scrollRow, scrollCol);
+
+							panel.handleInput("\x1b[C");
+							terminal.resize(width === 60 ? 80 : 60, height === 20 ? 24 : 20);
+							rows = await draw();
+							const montreal = rows.findIndex(line => line.includes("Montreal"));
+							contrast(rows, "Montreal", 4.5, montreal);
+							contrast(rows, cursor, 3, montreal);
+							expect(rows.some(line => line.includes("Canada [current]"))).toBe(true);
+							panel.handleInput("\x1b");
+							rows = await draw();
+							expect(rows[0]).toContain(`${cursor} Regional Edges`);
+							panel.handleInput("\t");
+							panel.handleInput("\r");
+							expect(closed).toBe(true);
+						} finally {
+							panel.dispose();
+						}
+					}
+				}
+			}
+		}
+	} finally {
+		if (previousColor === undefined) delete Bun.env.COLORTERM;
+		else Bun.env.COLORTERM = previousColor;
+		if (previousTerm === undefined) delete Bun.env.TERM;
+		else Bun.env.TERM = previousTerm;
+		setThemeInstance(previousTheme);
+	}
+}, 15000);

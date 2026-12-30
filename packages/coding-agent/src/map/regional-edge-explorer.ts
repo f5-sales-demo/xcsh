@@ -1,6 +1,6 @@
 import { type Component, matchesKey, type SgrMouseEvent, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { ImageProtocol, TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
-import { statusColor, statusGlyph } from "../modes/components/service-status-symbols";
+import { statusGlyph } from "../modes/components/service-status-symbols";
 import { safeToolText } from "../modes/components/tool-evidence";
 import { theme } from "../modes/theme/theme";
 import { type RegionalEdge, regionalEdgeLocation } from "../services/regional-edges";
@@ -51,7 +51,6 @@ interface Entry {
 	title: string;
 	depth: number;
 	status?: string;
-	muted?: boolean;
 	bounds?: MapBounds;
 	keepCenter?: boolean;
 	anchorNorth?: boolean;
@@ -152,7 +151,6 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 						: member.name,
 					depth: 2,
 					status: member.status,
-					muted: networkOnly,
 					bounds: metroCamera(limits?.bounds, metroSites, site),
 					keepCenter: site?.latitude !== undefined && site.longitude !== undefined,
 					sites: metroSites,
@@ -381,7 +379,7 @@ export class RegionalEdgeExplorer implements Component {
 		this.#pressed = this.#hover = undefined;
 	}
 
-	render(width: number, dropdownHeight?: number): string[] {
+	render(width: number, dropdownHeight?: number, closeFocused = false): string[] {
 		this.#syncData();
 		const framed = width >= 8;
 		const maxRows = this.options.maxRows?.();
@@ -413,15 +411,22 @@ export class RegionalEdgeExplorer implements Component {
 		const { count, rows } = this.#renderCanvas(width, maxRows, framed, style, cutout);
 		const box = theme.boxRound;
 		const border = (text: string) => theme.fg("borderMuted", text);
+		const foreground = (text: string) => theme.fg("contentAccent", text);
 		const panel = (text: string) => theme.bg("toolPendingBg", text);
 		const inside = width - (framed ? 5 : 0);
 		const title = this.#selected.mapLabel ?? this.#world.title;
 		const ascii = theme.getSymbolPreset() === "ascii";
-		const close = ascii ? "x" : "×";
 		const arrow = this.#open ? (ascii ? "^" : "▴") : ascii ? "v" : "▾";
-		const toggle = truncateToWidth(`Regional Edges ${arrow}`, Math.max(0, inside - 3));
+		const cursor = `${theme.nav.cursor} `;
+		const marker = (focused: boolean) => (focused && !this.#open ? cursor : " ".repeat(visibleWidth(cursor)));
+		const close = truncateToWidth(`${marker(closeFocused)}${width >= 38 ? "Close" : ascii ? "x" : "×"}`, inside);
+		const closeWidth = visibleWidth(close);
+		const toggle = truncateToWidth(
+			`${marker(!closeFocused)}Regional Edges ${arrow}`,
+			Math.max(0, inside - closeWidth - 1),
+		);
 		const toggleWidth = visibleWidth(toggle);
-		const room = Math.max(0, inside - toggleWidth - 5);
+		const room = Math.max(0, inside - toggleWidth - closeWidth - 4);
 		const full = [title, count, count && this.#selected.limitUnavailable && "City limits unavailable"]
 			.filter(Boolean)
 			.join(" · ");
@@ -433,22 +438,42 @@ export class RegionalEdgeExplorer implements Component {
 				? full
 				: [truncateToWidth(shortTitle, titleRoom), shortCount].filter(Boolean).join(" · ");
 		const compact = truncateToWidth(safeToolText(summary), room);
-		const context = compact ? `  ${theme.fg("muted", compact)}` : "";
-		const gap = Math.min(2, Math.max(0, inside - toggleWidth - visibleWidth(context) - 1));
+		const context = compact ? `  ${foreground(compact)}` : "";
+		const gap = Math.min(2, Math.max(0, inside - toggleWidth - visibleWidth(context) - closeWidth));
 		const closeStart = toggleStart + toggleWidth + visibleWidth(context) + gap;
-		this.#bar = { toggleStart, toggleEnd: toggleStart + toggleWidth, closeStart, closeEnd: closeStart + 1 };
-		const controls =
-			theme.fg("mdLink", theme.underline(toggle)) + context + " ".repeat(gap) + theme.fg("muted", close);
-		if (!framed) return ["", controls, ...rows];
-		const cap = box.horizontal.repeat(Math.max(0, width - closeStart - 3));
-		const heading = panel(border(`${box.topLeft}${box.horizontal} `) + controls + border(` ${cap}${box.topRight}`));
+		this.#bar = { toggleStart, toggleEnd: toggleStart + toggleWidth, closeStart, closeEnd: closeStart + closeWidth };
+		const controls = foreground(theme.bold(toggle)) + context + " ".repeat(gap) + foreground(close);
+		if (!framed) return ["", panel(controls), ...rows];
+		const rule = (start: string, content: string, end: string) => {
+			const cap = box.horizontal.repeat(Math.max(0, width - visibleWidth(content) - 5));
+			return panel(border(`${start}${box.horizontal} `) + content + border(` ${cap}${end}`));
+		};
+		const heading = rule(box.topLeft, controls, box.topRight);
 		const imageEnd = rows.findLastIndex(row => TERMINAL.isImageLine(row));
 		const rail = panel(border(box.vertical));
 		const body = rows.map((row, index) =>
 			index <= imageEnd ? row : rail + row + panel(" ".repeat(Math.max(0, width - visibleWidth(row) - 2))) + rail,
 		);
-		const bottom = panel(border(box.bottomLeft + box.horizontal.repeat(width - 2) + box.bottomRight));
+		const hints = this.#keyHints(inside, ascii, closeFocused);
+		const bottom = rule(box.bottomLeft, foreground(hints), box.bottomRight);
 		return ["", heading, ...body, bottom];
+	}
+
+	#keyHints(width: number, ascii: boolean, closeFocused: boolean): string {
+		const horizontal = ascii ? "Left/Right" : "←/→";
+		const move = ascii ? "Up/Down" : "↑/↓";
+		const enter = this.#open ? "Select" : closeFocused ? "Close" : "Open";
+		const esc = this.#open ? "Back" : "Close";
+		const essential = `Enter ${enter}  Esc ${esc}`;
+		if (!this.#open) {
+			const hints = `${horizontal}/Tab Focus  ${essential}`;
+			return visibleWidth(hints) <= width ? hints : truncateToWidth(essential, width);
+		}
+		const overflow = this.#entries.length > this.#listHeight;
+		const paging = overflow ? "PgUp/Dn Page  " : "";
+		const full = `${move}/Tab Move  ${horizontal} Level  ${paging}Home/End Jump  ${essential}`;
+		const compact = `${ascii ? "Up/Dn" : move} Tab ${ascii ? "L/R" : horizontal} ${overflow ? "PgUp/Dn " : ""}Home/End  ${essential}`;
+		return [full, compact, essential].find(hint => visibleWidth(hint) <= width) ?? truncateToWidth(essential, width);
 	}
 
 	#renderCanvas(
@@ -460,6 +485,8 @@ export class RegionalEdgeExplorer implements Component {
 	): { count?: string; rows: string[] } {
 		const size = regionalEdgeMapSize(width, maxRows, framed);
 		const { columns, aspect } = size;
+		const messageLine = (message: string) =>
+			theme.bg("toolPendingBg", theme.fg("contentAccent", truncateToWidth(safeToolText(message), columns)));
 		if (!this.#hasCoordinates || !this.#selected.bounds || columns < 20) {
 			this.#disposeImages();
 			const message =
@@ -469,7 +496,7 @@ export class RegionalEdgeExplorer implements Component {
 					: columns < 20
 						? "Widen the terminal to view the map."
 						: "Regional Edge coordinates unavailable.");
-			return { rows: [theme.fg("muted", truncateToWidth(safeToolText(message), columns))] };
+			return { rows: [messageLine(message)] };
 		}
 		this.#aspect = aspect;
 		const useBrailleText =
@@ -503,9 +530,7 @@ export class RegionalEdgeExplorer implements Component {
 		}
 		return {
 			count: Bun.stripANSI(mapLabel).replace(/^Regional Edge map · /, ""),
-			rows: this.#data?.message
-				? [...canvas, theme.fg("muted", truncateToWidth(safeToolText(this.#data.message), columns))]
-				: canvas,
+			rows: this.#data?.message ? [...canvas, messageLine(this.#data.message)] : canvas,
 		};
 	}
 
@@ -527,16 +552,17 @@ export class RegionalEdgeExplorer implements Component {
 		else this.#offset = Math.max(0, Math.min(this.#offset, this.#entries.length - this.#listHeight));
 
 		const rail = box.vertical;
+		const cursor = `${theme.nav.cursor} `;
+		const cursorWidth = visibleWidth(cursor);
 		const lines = this.#entries.slice(this.#offset, this.#offset + this.#listHeight).map((entry, index) => {
-			const prefix = " ".repeat(Math.min(entry.depth * 2, Math.max(0, width - 6)));
-			const badge =
-				entry.status && width >= 14 ? theme.fg(statusColor(entry.status), statusGlyph(entry.status)) : "";
-			const room = width - 4 - prefix.length - (badge ? visibleWidth(badge) + 1 : 0);
-			const label = truncateToWidth(safeToolText(entry.title), Math.max(0, room));
+			const marker = entry.id === this.#focus ? cursor : " ".repeat(cursorWidth);
 			const selected = entry.id === this.#selected.id;
-			const color = selected ? "chromeAccent" : entry.muted ? "muted" : "text";
-			const text = theme.fg(color, selected ? theme.bold(label) : label);
-			const active = entry.id === this.#focus || entry.id === this.#hover?.id;
+			const current = selected && width >= 24 ? " [current]" : selected && width >= 12 ? " *" : "";
+			const badge = entry.status && width >= 16 ? ` ${statusGlyph(entry.status)}` : "";
+			const available = Math.max(0, width - 4 - cursorWidth - visibleWidth(current + badge));
+			const prefix = " ".repeat(Math.min(entry.depth * 2, Math.max(0, available - 1)));
+			const label = truncateToWidth(safeToolText(entry.title), available - prefix.length);
+			const text = selected ? theme.bold(label) : entry.id === this.#hover?.id ? theme.underline(label) : label;
 			const right =
 				index === 0 && this.#offset > 0
 					? ascii
@@ -547,8 +573,10 @@ export class RegionalEdgeExplorer implements Component {
 							? "v"
 							: "↓"
 						: rail;
-			const row = prefix + text + " ".repeat(Math.max(0, room - visibleWidth(text))) + (badge ? ` ${badge}` : "");
-			return panel(`${border(rail)} ${active ? theme.inverse(row) : row} ${border(right)}`);
+			const padding = " ".repeat(Math.max(0, available - prefix.length - visibleWidth(label)));
+			const row = marker + prefix + text + current + padding + badge;
+			const edge = right === rail ? border(right) : theme.fg("contentAccent", right);
+			return panel(`${border(rail)} ${theme.fg("contentAccent", row)} ${edge}`);
 		});
 		const rule = box.horizontal.repeat(width - 2);
 		if (this.#menuTop) lines.unshift(panel(border(box.topLeft + rule + box.topRight)));

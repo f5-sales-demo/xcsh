@@ -1,5 +1,4 @@
 import { type Component, matchesKey, type SgrMouseEvent } from "@f5-sales-demo/pi-tui";
-import { highlightTranscript } from "../modes/components/transcript-selection";
 import { paintTranscriptOverlay } from "../modes/components/transcript-tooltip";
 import type { InteractiveModeContext } from "../modes/types";
 import { captureNextContextExecution, consoleContextChangeSignal } from "../services/context-execution";
@@ -38,12 +37,7 @@ export class RegionalEdgePanel implements Component {
 	render(width: number): string[] {
 		if (this.#width !== width) this.invalidate();
 		this.#width = width;
-		const lines = this.explorer.render(width, this.#menuHeight()).slice(1);
-		const { toggleStart, toggleEnd, closeStart, closeEnd } = this.explorer.bar;
-		if (lines[0]) {
-			const [start, end] = this.#closeFocused ? [closeStart, closeEnd] : [toggleStart, toggleEnd];
-			lines[0] = highlightTranscript(lines[0], start, end, width);
-		}
+		const lines = this.explorer.render(width, this.#menuHeight(), this.#closeFocused).slice(1);
 		this.#menu = this.explorer.dropdown;
 		if (!this.#menu) return lines;
 		while (lines.length <= this.#menu.lines.length) lines.push("");

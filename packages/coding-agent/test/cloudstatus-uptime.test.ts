@@ -560,7 +560,7 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		selectNext("\x1b[A");
 		const rows = map();
 		const bar = rows.findIndex(line => line.includes("Regional Edges"));
-		click(bar, rows[bar]!.indexOf("×"));
+		click(bar, rows[bar]!.indexOf("Close"));
 		const afterClose = renders;
 		await Bun.sleep(100);
 		expect(renders).toBe(afterClose);

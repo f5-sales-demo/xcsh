@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "6d57b9498a945be41b20b622d11e95903774db20",
-  "fingerprint": "a028e3547f593beeaf89aa375c1851767f0e88150338328bbb2a0b30a5566b5f",
+  "revision": "daa0b5bcb357baad780f4219c28244d1a51d361f",
+  "fingerprint": "623eb6c890ea9dd0deff268dcfd0146094023e57734cd56237884e1dfafc5bf7",
   "counts": {
     "total": 288,
     "components": 134,
@@ -3727,7 +3727,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "9560b8429beccc51110f70940bcdff574292279780918e682297dc7c08a36b48",
+      "sha256": "e835c980211135cbebd80d54bd6b194f56cb93cbd1a7d6e086cef66b9a97da12",
       "exports": [
         "RegionalEdgeExplorer"
       ],
@@ -3770,7 +3770,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "240c3f4b11a8ced77fe0104558514cf481707784b171fa71f82b3272ab220a36",
+      "sha256": "a72b5e8cbc0fdc9d6a1d0f046da25a82b97cea736027cce03be96f8b08377218",
       "exports": [
         "RegionalEdgePanel",
         "createRegionalEdgePanel"
@@ -21208,6 +21208,7 @@
         "packages/coding-agent/test/tools/lsp-regressions.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/tui/test/code-presentation.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/keys.test.ts",
