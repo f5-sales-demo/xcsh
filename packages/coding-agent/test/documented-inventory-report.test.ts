@@ -1,0 +1,226 @@
+import { expect, test } from "bun:test";
+import { documentedReportFixture } from "../scripts/documented-inventory-fixture";
+import { API_SPEC_DATA } from "../src/internal-urls/api-spec-index.generated";
+import { resolveSchemaRef } from "../src/internal-urls/api-spec-resolve";
+import type { OpenAPISpec } from "../src/internal-urls/api-spec-types";
+import { consoleInventoryLink, consoleInventoryRoute, inventoryObjectPath } from "../src/services/console-inventory";
+import {
+	type DocumentedInventoryField,
+	documentedInventoryFields,
+	documentedInventoryReportContract,
+	documentedInventoryRoutes,
+} from "../src/services/documented-inventory-contract";
+import { inventoryResourceDocument } from "../src/services/inventory-resource-document";
+import { hasInventoryResourceReader, readInventoryResourceDocument } from "../src/services/inventory-resource-read";
+import { XCSHApiClient } from "../src/services/xcsh-api-client";
+import { apiFields } from "../src/tools/xcsh-api-presentation";
+
+const entries = Object.entries(documentedInventoryRoutes);
+const origin = "https://example-corp.console.ves.volterra.io";
+const subject = "qualified-object";
+const secret = "fixture-private-token";
+const modes = ["direct", "managed_support"] as const;
+
+function safeSchema(schema: Record<string, unknown>) {
+	return (
+		!schema.writeOnly &&
+		!schema["x-f5xc-sensitive"] &&
+		!schema["x-f5xc-pii"] &&
+		!["binary", "byte", "password"].includes(String(schema.format))
+	);
+}
+
+function declaredField(schema: Record<string, unknown>, field: DocumentedInventoryField, api: OpenAPISpec) {
+	let current: Record<string, unknown> | undefined = schema;
+	for (const node of field.path.split(".")) {
+		const raw = apiFields(apiFields(current?.properties)?.[node]);
+		if (!raw || !safeSchema(raw)) return;
+		current = resolveSchemaRef(raw, api);
+		if (!safeSchema(current)) return;
+	}
+	return current;
+}
+
+const refShape = (schema: Record<string, unknown>) => apiFields(apiFields(schema.properties)?.name)?.type === "string";
+
+function matchesFormat(schema: Record<string, unknown>, field: DocumentedInventoryField, api: OpenAPISpec) {
+	switch (field.format) {
+		case "number":
+			return schema.type === "number" || schema.type === "integer";
+		case "boolean":
+			return schema.type === "boolean";
+		case "enum":
+			return (
+				schema.type === "string" &&
+				Array.isArray(schema.enum) &&
+				field.values.length > 0 &&
+				field.values.every(value => (schema.enum as unknown[]).includes(value))
+			);
+		case "count":
+			return schema.type === "array";
+		case "map-count":
+			return (
+				schema.type === "object" &&
+				(schema.additionalProperties === true ||
+					!!apiFields(schema.additionalProperties) ||
+					apiFields(schema["x-f5xc-constraints"])?.constraintType === "map")
+			);
+		case "presence":
+			return schema.type === "object" || !!schema.properties;
+		case "reference":
+			return refShape(schema);
+		case "references": {
+			const items = apiFields(schema.items);
+			return schema.type === "array" && !!items && refShape(resolveSchemaRef(items, api));
+		}
+		default:
+			return schema.type === "string";
+	}
+}
+
+test("binds all reviewed report routes to the public named GET and verifies their field shapes", () => {
+	expect(entries).toHaveLength(169);
+	const apis = Object.values(API_SPEC_DATA) as OpenAPISpec[];
+	for (const [id, entry] of entries) {
+		const route = consoleInventoryRoute(id);
+		const contract = documentedInventoryReportContract(route);
+		expect(contract, id).toBeDefined();
+		if (!contract) continue;
+		const api = apis.find(spec => spec.paths[entry.path]?.get?.operationId === entry.operation);
+		expect(api, id).toBeDefined();
+		if (!api) continue;
+		const get = api.paths[entry.path]!.get!;
+		expect(
+			get.parameters?.filter(
+				parameter =>
+					parameter.required &&
+					parameter.in !== "header" &&
+					!["namespace", "name"].includes(String(parameter.name)),
+			) ?? [],
+			id,
+		).toEqual([]);
+		const endpoint = apiFields(apiFields(get.responses?.["200"])?.content);
+		const raw = apiFields(apiFields(endpoint?.["application/json"])?.schema);
+		expect(raw, id).toBeDefined();
+		if (!raw) continue;
+		const schema = resolveSchemaRef(raw, api);
+		expect(contract.fields.length, id).toBeGreaterThan(0);
+		expect(new Set(contract.fields.map(field => field.label)).size, id).toBe(contract.fields.length);
+		for (const field of contract.fields) {
+			const label = `${entry.operation} ${field.path} ${field.format}`;
+			expect(field.label, label).toMatch(/^[^|\n]{1,100}$/);
+			expect(field.path, label).toMatch(/^(?:spec|status)(?:\.[a-zA-Z][a-zA-Z0-9_]*)*$/);
+			expect(field.path, label).not.toMatch(
+				/(?:^|\.)(?:password|passwd|api_key|access_token|private_key|clear_secret_info)(?:\.|$)/,
+			);
+			const declared = declaredField(schema, field, api);
+			expect(!!declared && matchesFormat(declared, field, api), label).toBe(true);
+		}
+	}
+	expect(new Set(Object.values(documentedInventoryRoutes).map(entry => entry.operation)).size).toBe(
+		Object.keys(documentedInventoryFields).length,
+	);
+});
+
+test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] as const)))(
+	"renders documented route %s from its scoped named object",
+	async (id, entry, mode) => {
+		const route = consoleInventoryRoute(id)!;
+		const reader = route.reader!;
+		const contract = documentedInventoryReportContract(route)!;
+		const namespace = route.scope.kind === "fixed" ? route.scope.namespace : "test-app";
+		const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id", secrets: [secret] };
+		const fixture = documentedReportFixture(contract.fields, namespace, scope.tenant, secret);
+		const path = entry.path.replace("{namespace}", namespace).replace("{name}", subject);
+		const requests: string[] = [];
+		const client = new XCSHApiClient({
+			apiUrl: mode === "managed_support" ? `${origin}/managed_tenant/${scope.tenant}` : origin,
+			apiToken: secret,
+			...(mode === "managed_support" && {
+				delegatedTenant: { routeName: scope.tenant, tenantId: scope.tenantId },
+			}),
+			fetch: async (input, init) => {
+				expect(init?.method).toBe("GET");
+				requests.push(new URL(String(input)).pathname);
+				return Response.json({
+					metadata: { name: subject, namespace },
+					tenant: scope.tenant,
+					...fixture.object,
+				});
+			},
+		});
+		const signal = new AbortController().signal;
+		if (!reader.modes.includes(mode)) {
+			expect(inventoryObjectPath(id, namespace, mode, subject)).toBeUndefined();
+			expect(requests).toEqual([]);
+			return;
+		}
+		expect(hasInventoryResourceReader(reader.kind === "collection" ? reader.path : undefined, route)).toBe(true);
+		expect(inventoryObjectPath(id, namespace, mode, subject)).toBe(path);
+		const console = {
+			base: mode === "managed_support" ? `${origin}/managed_tenant/${scope.tenant}` : origin,
+			mode,
+			namespace,
+		};
+		const document = await readInventoryResourceDocument(client, route, subject, scope, new Map(), () => {}, signal, {
+			console,
+			analyze: async analysis => {
+				expect(JSON.stringify(analysis.prepare())).not.toContain(secret);
+				expect(JSON.stringify(analysis.prepare())).not.toContain("verified-reference");
+				return analysis.fallback?.();
+			},
+		});
+		expect(requests).toEqual([mode === "managed_support" ? `/managed_tenant/${scope.tenant}${path}` : path]);
+		expect(document?.markdown).toContain("Resource configuration");
+		const { text } = inventoryResourceDocument([]);
+		for (const { label, marker } of fixture.markers)
+			expect(document?.markdown, label).toContain(`| ${label} | ${text(marker)}`);
+		expect(document?.markdown).not.toContain(secret);
+		expect(document?.markdown).not.toContain("foreign-reference");
+		if (!route.detailRoute) {
+			const destination = consoleInventoryLink(console, route, namespace)?.url;
+			expect([...(document?.consoleLinks ?? [])]).toEqual(destination ? [destination] : []);
+		}
+		expect(await document?.analyze?.(signal)).toBeTruthy();
+	},
+);
+
+test("rejects unverified identities, malformed reads, wrong fixed scopes, and cancellation", async () => {
+	const id = entries.find(([routeId]) => consoleInventoryRoute(routeId)?.scope.kind === "fixed")![0];
+	const route = consoleInventoryRoute(id)!;
+	expect(route.scope.kind).toBe("fixed");
+	if (route.scope.kind !== "fixed") return;
+	const namespace = route.scope.namespace;
+	const scope = { namespace, tenant: "example-corp", secrets: [secret] };
+	let calls = 0;
+	const read = (payload: unknown, status = 200, signal = new AbortController().signal) =>
+		readInventoryResourceDocument(
+			new XCSHApiClient({
+				apiUrl: origin,
+				apiToken: secret,
+				fetch: async () => {
+					calls++;
+					return Response.json(payload, { status });
+				},
+			}),
+			route,
+			subject,
+			scope,
+			new Map(),
+			() => {},
+			signal,
+		);
+	expect(() => inventoryObjectPath(id, "incorrect-scope", "direct", subject)).toThrow();
+	expect(inventoryObjectPath(id, namespace, "direct", "../different")).toBeUndefined();
+	await expect(read({}, 200, AbortSignal.abort())).rejects.toThrow();
+	expect(calls).toBe(0);
+	for (const body of [
+		{ metadata: { name: "different-object", namespace }, spec: {} },
+		{ metadata: { name: subject, namespace: "wrong-scope" }, spec: {} },
+		{ metadata: { name: subject, namespace }, tenant: "wrong-tenant", spec: {} },
+		{ metadata: { name: subject, namespace } },
+	])
+		await expect(read(body)).rejects.toThrow("mismatched named inventory object");
+	await expect(read({}, 403)).rejects.toThrow("denied");
+	expect((await read({}, 404))?.markdown).toContain("could not find this resource");
+});

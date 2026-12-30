@@ -14,6 +14,8 @@ import {
 	projectConsoleRows,
 } from "./console-inventory";
 import { checkedSharedInventoryObject } from "./console-inventory-read";
+import { documentedInventoryReportContract } from "./documented-inventory-contract";
+import { readDocumentedInventoryReport } from "./documented-inventory-report";
 import {
 	fallbackHealthCheckAnalysis,
 	type HealthCheckAnalysisEvidence,
@@ -60,6 +62,9 @@ export function hasInventoryResourceReader(path: string | undefined, route?: Con
 		path === UDP_LOAD_BALANCER_COLLECTION_PATH ||
 		path === OPENAPI_FILES_PATH ||
 		isWaapProfilePath(path) ||
+		(route?.reader?.kind === "collection" &&
+			route.reader.path === path &&
+			!!documentedInventoryReportContract(route)) ||
 		(isSharedInventory(route) &&
 			route?.reader?.kind === "collection" &&
 			route.reader.path === path &&
@@ -123,7 +128,18 @@ export async function readInventoryResourceDocument(
 			analyze,
 		);
 	if (path !== HEALTH_CHECK_COLLECTION_PATH) {
-		if (!isSharedInventory(route) || !route.reader.detail) return;
+		if (!isSharedInventory(route) || !route.reader.detail)
+			return readDocumentedInventoryReport(
+				client,
+				route,
+				name,
+				scope,
+				title,
+				checkCurrent,
+				signal,
+				console,
+				analyze,
+			);
 		const { text, link, consoleLinks } = inventoryResourceDocument(scope.secrets ?? [], console);
 		checkCurrent();
 		signal.throwIfAborted();
