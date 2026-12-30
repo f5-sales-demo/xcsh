@@ -42,6 +42,7 @@ import {
 
 const frameInterval = 16;
 const zoomDuration = 400;
+const maxZoomAdvance = 4 * frameInterval;
 const canadaInternationalBorder: BoundaryRgb = [227, 187, 121];
 const canadaProvincialBorder: BoundaryRgb = [145, 191, 229];
 const order = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
@@ -185,7 +186,7 @@ export class RegionalEdgeExplorer implements Component {
 		from: MapBounds;
 		to: MapBounds;
 		frame: MapBounds;
-		started: number;
+		lastTick: number;
 		elapsed: number;
 		boundaries: BoundaryFrame[];
 		water?: WaterFrame;
@@ -261,19 +262,22 @@ export class RegionalEdgeExplorer implements Component {
 	#schedule(): void {
 		const motion = this.#motion;
 		if (this.#timer !== undefined || !motion || this.#renderingImage?.pending) return;
-		const next = Math.min(motion.elapsed + frameInterval, zoomDuration);
+		const delay = Math.min(frameInterval, zoomDuration - motion.elapsed);
 		this.#timer = setTimeout(
 			() => {
 				this.#timer = undefined;
 				// The image-ready redraw schedules the next pose once the previous pose is placed.
 				if (this.#renderingImage?.pending) return;
-				motion.elapsed = performance.now() - motion.started;
+				const now = performance.now();
+				// A pending raster can outlast the timeline. Resume with a bounded camera step.
+				motion.elapsed += Math.min(now - motion.lastTick, maxZoomAdvance);
+				motion.lastTick = now;
 				if (this.options.reducedMotion() || motion.elapsed >= zoomDuration) this.#settle();
 				else motion.frame = interpolateCamera(motion.from, motion.to, motion.elapsed, zoomDuration);
 				this.options.requestRender();
 				this.#schedule();
 			},
-			Math.max(0, motion.started + next - performance.now()),
+			Math.max(0, motion.lastTick + delay - performance.now()),
 		);
 	}
 
@@ -295,7 +299,7 @@ export class RegionalEdgeExplorer implements Component {
 		if (!this.#hasCoordinates || this.options.reducedMotion() || from.every((value, i) => value === to[i])) {
 			this.#settle();
 		} else {
-			this.#motion = { from, to, frame: from, started: performance.now(), elapsed: 0, boundaries, water };
+			this.#motion = { from, to, frame: from, lastTick: performance.now(), elapsed: 0, boundaries, water };
 			this.#schedule();
 		}
 		this.options.requestRender();

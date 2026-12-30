@@ -392,11 +392,12 @@ test("keeps a Kitty map placed through mouse selection and the final zoom frame"
 	})(100, 32);
 	const ui = new TUI(terminal);
 	const data = selectRegionalEdges(groups, matches, { query: "Canada" });
+	let reducedMotion = false;
 	const explorer = new RegionalEdgeExplorer({
 		data: () => data,
 		mapStyle: () => "auto",
 		maxRows: () => 27,
-		reducedMotion: () => false,
+		reducedMotion: () => reducedMotion,
 		showImages: () => true,
 		requestRender: () => ui.requestRender(),
 	});
@@ -463,7 +464,8 @@ test("keeps a Kitty map placed through mouse selection and the final zoom frame"
 		const moving = await waitFor(() => graphic()?.[1] !== whileStarting[1] && graphic());
 
 		pending = pauses[2]!;
-		now += 250;
+		reducedMotion = true;
+		ui.requestRender();
 		await waitFor(() => pauses[2]!.entered);
 		const settling = graphic()!;
 		pauses[2]!.release.resolve();
@@ -580,7 +582,7 @@ test("keeps controls responsive and renders only the latest native canvas behind
 	}
 });
 
-test("settles an animated zoom on the same native raster as direct selection", async () => {
+test("still renders intermediate native frames when the first render outlasts the zoom", async () => {
 	await initTheme(false, "unicode");
 	const protocol = TERMINAL.imageProtocol;
 	const cells = getCellDimensions();
@@ -602,11 +604,11 @@ test("settles an animated zoom on the same native raster as direct selection", a
 		const marker = rows.find(line => TERMINAL.isImageLine(line))?.match(/\x1b\]777;xcsh-image-frame;(\d+);/u);
 		return marker && inspectionImages().find(image => image.id === Number(marker[1]));
 	};
-	const nextFrame = async (matchesFrame: (data: string) => boolean = () => true) => {
+	const nextFrame = async () => {
 		const deadline = Date.now() + 2000;
 		while (Date.now() < deadline) {
 			const image = paint();
-			if (image && matchesFrame(image.data)) {
+			if (image) {
 				expect(getImageDimensions(image.data, image.mimeType)).toEqual({ widthPx: 1600, heightPx: 891 });
 				return image.data;
 			}
@@ -621,16 +623,44 @@ test("settles an animated zoom on the same native raster as direct selection", a
 		const initial = await nextFrame();
 		let now = performance.now();
 		const clock = spyOn(performance, "now").mockImplementation(() => now);
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const encode = RegionalEdgeMapRaster.prototype.png;
+		const encoder = spyOn(RegionalEdgeMapRaster.prototype, "png").mockImplementationOnce(async function (
+			this: RegionalEdgeMapRaster,
+			cutout,
+		) {
+			started.resolve();
+			await release.promise;
+			return encode.call(this, cutout);
+		});
 		try {
 			explorer.openDropdown(16);
 			explorer.handleInput("\x1b[C");
 			explorer.handleInput("\r");
 			paint();
-			now += 200;
-			await nextFrame(image => image !== initial && image !== direct);
-			now += 250;
-			await nextFrame(image => image === direct);
+			now += 16;
+			await started.promise;
+			now += 600;
+			release.resolve();
+
+			const intermediate = new Set<string>();
+			const deadline = Date.now() + 2000;
+			let image = paint();
+			while (image?.data !== direct && Date.now() < deadline) {
+				if (image && image.data !== initial) {
+					expect(getImageDimensions(image.data, image.mimeType)).toEqual({ widthPx: 1600, heightPx: 891 });
+					intermediate.add(image.data);
+				}
+				now += 16;
+				await Bun.sleep(10);
+				image = paint();
+			}
+			expect(image?.data === direct).toBe(true);
+			expect(intermediate.size).toBeGreaterThanOrEqual(3);
 		} finally {
+			release.resolve();
+			encoder.mockRestore();
 			clock.mockRestore();
 		}
 	} finally {
