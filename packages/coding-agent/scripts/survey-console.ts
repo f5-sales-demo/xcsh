@@ -32,7 +32,7 @@ import { XCSH_API_TOKEN } from "../src/services/xcsh-env";
 const usage =
 	"bun packages/coding-agent/scripts/survey-console.ts --profile SELECTOR --tenant SLUG " +
 	"--mode direct|managed_support --catalog PATH --state-dir PRIVATE_DIRECTORY " +
-	"[--responses | --bootstrap-reads] [--fixtures PATH] [--max-routes COUNT | --route TEMPLATE [--rescan]]";
+	"[--responses | --bootstrap-reads] [--fixtures PATH] [--max-routes COUNT | --route TEMPLATE [--rescan [--restart-controls]]]";
 
 class SurveyError extends Error {}
 
@@ -91,6 +91,7 @@ async function run() {
 			"max-routes": { type: "string" },
 			route: { type: "string" },
 			rescan: { type: "boolean" },
+			"restart-controls": { type: "boolean" },
 		},
 	});
 	if (values.help) {
@@ -109,6 +110,7 @@ async function run() {
 		!stateDir ||
 		(values.route && limit) ||
 		(values.rescan && (!values.route || values.responses)) ||
+		(values["restart-controls"] && !values.rescan) ||
 		(values.responses && values["bootstrap-reads"]) ||
 		max < 1 ||
 		(max !== Infinity && !Number.isSafeInteger(max))
@@ -285,9 +287,10 @@ async function run() {
 							const progressByRoute = job.scan ? survey.state.scanProgress : survey.state.progress;
 							const savedResult = survey.state.results[job.template];
 							const retryFullCoverage =
-								!job.scan &&
-								savedResult?.coverage?.responses === "gap" &&
-								savedResult.coverage.interactions === "complete";
+								values["restart-controls"] ||
+								(!job.scan &&
+									savedResult?.coverage?.responses === "gap" &&
+									savedResult.coverage.interactions === "complete");
 							return surveyAttempts(async attempt => {
 								assertCurrent();
 								await browser.page.goto("about:blank", { waitUntil: "domcontentloaded", signal });
