@@ -925,6 +925,16 @@ export async function visitSurveyPage(target: Target) {
 		for (const control of current.controls) {
 			if (!control.action || noAction.test(control.label) || (control.href && !routePath(control.href, target)))
 				continue;
+			// Reloaded rows can change the first-page fingerprint. Keep the saved
+			// traversal of this same top-level pager ahead of a fresh first page.
+			if (
+				!before &&
+				control.action === "page" &&
+				progress.pending.some(
+					branch => branch[0]?.control.action === "page" && sameControl(branch[0].control, control),
+				)
+			)
+				continue;
 			const prior = before && locateControl(before.controls, control, controlIdentity);
 			const previousAction = trail.at(-1)?.control.action;
 			// Reuse a pager after a verified page change and revisit tabs that became
