@@ -1412,18 +1412,18 @@ it.each([60, 120])("expands and collapses inline Origin Pool JSON at %i columns"
 		viewport.paint(viewport.project(viewport.render(width), height), 0, width, height);
 	const render = (height = 40) => renderFrame(height).map(Bun.stripANSI);
 	const click = (lines: string[], marker: string) => {
-		const row = lines.findIndex(line => line.includes(marker + " a-overridden"));
+		const row = lines.findIndex(line => line.includes(`${marker} a-overridden`));
 		expect(row).toBeGreaterThan(-1);
 		const col = lines[row]!.indexOf(marker);
 		for (const suffix of ["M", "m"]) {
-			const event = parseSgrMouse("\x1b[<0;" + (col + 1) + ";" + (row + 1) + suffix)!;
+			const event = parseSgrMouse(`\x1b[<0;${col + 1};${row + 1}${suffix}`)!;
 			viewport.routeMouse(event, row, col);
 		}
 	};
 	const collapsed = render();
-	const row = collapsed.findIndex(line => line.includes(theme.nav.expand + " a-overridden"));
+	const row = collapsed.findIndex(line => line.includes(`${theme.nav.expand} a-overridden`));
 	const col = collapsed[row]!.indexOf(theme.nav.expand);
-	const move = parseSgrMouse("\x1b[<35;" + (col + 1) + ";" + (row + 1) + "M")!;
+	const move = parseSgrMouse(`\x1b[<35;${col + 1};${row + 1}M`)!;
 	viewport.routeMouse(move, row, col);
 	const hovered = renderFrame()[row]!;
 	const arrow = hovered.indexOf(theme.nav.expand);
@@ -1740,11 +1740,7 @@ it("opens painted resource names without activating the row disclosure or interc
 	const width = 26;
 	const render = () => viewport.paint(viewport.project(viewport.render(width), 40), 0, width, 40);
 	const mouse = (button: number, row: number, col: number, release = false) =>
-		viewport.routeMouse(
-			parseSgrMouse("\x1b[<" + button + ";" + (col + 1) + ";" + (row + 1) + (release ? "m" : "M"))!,
-			row,
-			col,
-		);
+		viewport.routeMouse(parseSgrMouse(`\x1b[<${button};${col + 1};${row + 1}${release ? "m" : "M"}`)!, row, col);
 	const frame = render();
 	const first = component.resourceLinks[0]!;
 	const fragment = component.resourceLinks[1]!;
@@ -1836,7 +1832,7 @@ it("keeps a wrapped Name link's foreground out of adjacent cells before and duri
 			?.at(-1);
 	};
 	expect(foregroundBeforeNeighbor(frame[row]!)).toBe("\x1b[39m");
-	const mouse = parseSgrMouse("\x1b[<35;" + (start + 1) + ";" + (row + 1) + "M")!;
+	const mouse = parseSgrMouse(`\x1b[<35;${start + 1};${row + 1}M`)!;
 	viewport.routeMouse(mouse, row, start);
 	const hovered = render();
 	expect(foregroundBeforeNeighbor(hovered[row]!)).toBe("\x1b[39m");
@@ -1895,4 +1891,53 @@ it("admits plain HTTP inventory before model authorization", () => {
 	expect(consoleInventoryIntent("List origin pools in namespace a and namespace b")).toMatchObject({
 		kind: "clarify",
 	});
+});
+
+it.each([false, true])("projects verified API Groups Elements counts with delegated=%s", async delegated => {
+	const settings = Settings.isolated();
+	const execution = captureNextContextExecution(settings);
+	const origin = "https://fixture.console.ves.volterra.io";
+	const base = origin + (delegated ? "/managed_tenant/fixture" : "");
+	const tenantId = "fixture-tenant-id";
+	const route = consoleInventoryRoute(iamCollections.apiGroups.route)!;
+	const client = new XCSHApiClient({
+		apiUrl: base,
+		apiToken: "fixture-token",
+		...(delegated && { delegatedTenant: { tenantId, routeName: "fixture" } }),
+		fetch: async (input, init) => {
+			expect(String(input)).toBe(`${base}/api/web/namespaces/system/api_groups?report_fields=elements`);
+			expect(init?.method).toBe("GET");
+			return Response.json({
+				items: [
+					{
+						name: "observed",
+						tenant: tenantId,
+						spec: { elements: [{ name: "health-read" }, { name: "config-read" }] },
+					},
+					{ name: "empty", tenant: tenantId, spec: { elements: [] } },
+					{ name: "unreported", tenant: tenantId, spec: {} },
+				],
+			});
+		},
+	});
+	const query = newConsoleInventoryQuery(route);
+	expect(query.columns).toEqual(["name", "elements", "status"]);
+	const result = await readConsoleInventoryRoute(route, query, client, { tenantId }, settings, execution, signal);
+	expect(result.rows).toEqual([
+		["empty", "0", null],
+		["observed", "2", null],
+		["unreported", null, null],
+	]);
+	await initTheme();
+	const card = new InventoryCardComponent({
+		...result,
+		query,
+		version: 1,
+		id: "api-groups-elements",
+		scope: "fixture-context",
+		title: "API Groups",
+		breadcrumbs: route.breadcrumbs,
+		tenant: "fixture",
+	});
+	expect(card.render(120).join("\n")).toContain("Elements");
 });
