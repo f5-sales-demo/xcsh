@@ -63,6 +63,7 @@ const asciiLand = " .:+#";
 type Rgb = [number, number, number];
 const ocean256: Rgb = [0, 0, 95];
 const popGreen: Rgb = [150, 255, 108];
+const markerOpacity = [1, 0.65, 0.38] as const;
 const terrainColors: Rgb[] = [
 	ocean,
 	[93, 101, 99], // Vegetation
@@ -423,6 +424,23 @@ function nearestLandDot(
 	return nearest;
 }
 
+function placeMarker(markers: Map<number, number[]>, columns: number, rows: number, x: number, y: number): void {
+	for (let row = Math.max(0, y - 1); row <= Math.min(rows * 4 - 1, y + 1); row++) {
+		for (let col = Math.max(0, x - 1); col <= Math.min(columns * 2 - 1, x + 1); col++) {
+			const index = Math.floor(row / 4) * columns + Math.floor(col / 2);
+			const dot = (row % 4) * 2 + (col % 2);
+			const opacity = markerOpacity[Math.abs(col - x) + Math.abs(row - y)]!;
+			let cell = markers.get(index);
+			if (!cell) {
+				cell = Array<number>(brailleDots.length).fill(0);
+				markers.set(index, cell);
+			}
+			// Keep the brightest contribution so overlapping halos cannot wash out either center.
+			cell[dot] = Math.max(cell[dot]!, opacity);
+		}
+	}
+}
+
 function blend(from: Rgb, to: Rgb, amount: number): Rgb {
 	return [
 		Math.round(from[0] + (to[0] - from[0]) * amount),
@@ -468,7 +486,7 @@ function paintRow(
 	coastline: Coastline,
 	row: number,
 	style: MapStyle,
-	markers: ReadonlyMap<number, number>,
+	markers: ReadonlyMap<number, readonly number[]>,
 	borders: ReadonlyMap<number, BoundaryCell>,
 	truecolor: boolean,
 	wet?: VisibleWater,
@@ -486,7 +504,6 @@ function paintRow(
 		});
 		cells = coastline.quadrants;
 	}
-	const green = Bun.color(popGreen, format)!;
 	let line = "";
 	let foreground = "";
 	let background = "";
@@ -513,17 +530,22 @@ function paintRow(
 				: border || wetMask
 					? water
 					: blend(water, land, inkShade / shadeSteps);
-		const ink = marker ? green : Bun.color(tone, format)!;
-		const paper = Bun.color(blend(water, land, (style === "ascii" ? 0 : paperShade) / shadeSteps), format)!.replace(
-			"\x1b[38;",
-			"\x1b[48;",
-		);
+		const paperColor = blend(water, land, (style === "ascii" ? 0 : paperShade) / shadeSteps);
+		// A terminal character shares one foreground across all of its dots.
+		const opacity = marker ? Math.max(...marker) : 0;
+		const ink = Bun.color(marker ? blend(paperColor, popGreen, opacity) : tone, format)!;
+		const paper = Bun.color(paperColor, format)!.replace("\x1b[38;", "\x1b[48;");
 		if (background !== paper) line += paper;
 		if (foreground !== ink) line += ink;
 		background = paper;
 		foreground = ink;
-		if (marker) line += style === "ascii" ? "o" : style === "braille" ? String.fromCodePoint(0x2800 + marker) : "●";
-		else if (border)
+		if (marker) {
+			if (style === "braille") {
+				const mask = brailleDots.reduce((bits, bit, dot) => (marker[dot] ? bits | bit : bits), 0);
+				line += String.fromCodePoint(0x2800 + mask);
+			} else if (opacity === 1) line += style === "ascii" ? "o" : "●";
+			else line += style === "ascii" ? "." : "·";
+		} else if (border)
 			line += style === "ascii" ? "+" : style === "braille" ? String.fromCodePoint(0x2800 + border.mask) : "·";
 		else if (wetMask) line += waterGlyph(style, wetMask);
 		else line += style === "ascii" ? asciiLand[Math.round(coverage / 4)]! : cell.glyph;
@@ -534,7 +556,7 @@ function paintRow(
 function brailleMapPng(
 	coastline: Coastline,
 	rows: number,
-	markers: ReadonlyMap<number, number>,
+	markers: ReadonlyMap<number, readonly number[]>,
 	width: number,
 	height: number,
 	borders: readonly ProjectedBoundary[],
@@ -547,10 +569,10 @@ function brailleMapPng(
 	// Keep dot centers subpixel-accurate to avoid periodic row gaps.
 	const size = Math.max(1, Math.min(dx, dy) / 2);
 	const raster = new RegionalEdgeMapRaster(width, height, ocean);
-	const plot = (index: number, dot: number, color: Rgb) => {
+	const plot = (index: number, dot: number, color: Rgb, opacity = 1) => {
 		const x = (index % coastline.columns) * 2 + (dot % 2);
 		const y = Math.floor(index / coastline.columns) * 4 + Math.floor(dot / 2);
-		raster.dot(inset + (x + 0.5) * dx - size / 2, (y + 0.5) * dy - size / 2, size, color);
+		raster.dot(inset + (x + 0.5) * dx - size / 2, (y + 0.5) * dy - size / 2, size, color, opacity);
 	};
 	// Carry fractional coastline coverage into the PNG, including dots below the text threshold.
 	for (const index of coastline.braille.keys()) {
@@ -576,8 +598,8 @@ function brailleMapPng(
 		raster.stroke(stroke, dx, dy, inset);
 	}
 	for (const [index, marker] of markers) {
-		for (const [dot, bit] of brailleDots.entries()) {
-			if (marker & bit) plot(index, dot, popGreen);
+		for (const [dot, opacity] of marker.entries()) {
+			if (opacity) plot(index, dot, popGreen, opacity);
 		}
 	}
 	if (inset > 0) {
@@ -630,7 +652,7 @@ export class RegionalEdgeMapImage {
 	render(
 		coastline: Coastline,
 		rows: number,
-		markers: ReadonlyMap<number, number>,
+		markers: ReadonlyMap<number, readonly number[]>,
 		borders: readonly ProjectedBoundary[],
 		wet?: VisibleWater,
 		framed = false,
@@ -770,16 +792,14 @@ export function renderRegionalEdgeMap(
 	// At country scale, allow a coastal point to resolve within one source-map pixel.
 	const pixel = (land.bounds[2] - land.bounds[0]) / land.width;
 	const snapRadius = Math.max(2, Math.min(10, Math.ceil((pixel * columns * 2) / span)));
-	const markers = new Map<number, number>();
+	const markers = new Map<number, number[]>();
 	let placed = 0;
 	for (const site of plottable) {
 		const x = Math.min(columns * 2 - 1, Math.floor(((site.longitude! - frame[0]) / span) * columns * 2));
 		const y = Math.min(rows * 4 - 1, Math.floor((projectedTop - projectLatitude(site.latitude!)) * dotRowsPerUnit));
 		const point = nearestLandDot(coastline, x, y, snapRadius, wet?.dots);
 		if (!point) continue;
-		const [col, row] = point;
-		const cell = Math.floor(row / 4) * columns + Math.floor(col / 2);
-		markers.set(cell, (markers.get(cell) ?? 0) | brailleDots[(row % 4) * 2 + (col % 2)]!);
+		placeMarker(markers, columns, rows, ...point);
 		placed++;
 	}
 	const truecolor = theme.getColorMode() === "truecolor";

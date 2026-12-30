@@ -47,7 +47,7 @@ export class RegionalEdgeMapRaster {
 		pixels[index + 2] = Math.round(pixels[index + 2]! * (1 - opacity) + blue * opacity);
 	}
 
-	dot(left: number, top: number, size: number, color: BoundaryRgb): void {
+	dot(left: number, top: number, size: number, color: BoundaryRgb, opacity = 1): void {
 		const right = left + size;
 		const bottom = top + size;
 		const endX = Math.min(this.width, Math.ceil(right));
@@ -56,7 +56,7 @@ export class RegionalEdgeMapRaster {
 			const vertical = Math.min(y + 1, bottom) - Math.max(y, top);
 			for (let x = Math.max(0, Math.floor(left)); x < endX; x++) {
 				const horizontal = Math.min(x + 1, right) - Math.max(x, left);
-				this.#blend(x, y, color, horizontal * vertical);
+				this.#blend(x, y, color, horizontal * vertical * opacity);
 			}
 		}
 	}

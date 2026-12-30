@@ -756,7 +756,7 @@ test("rasterizes fractional map dots and applies each border fade once", () => {
 	expect(colorAt(5, 4)).toEqual([4, 13, 32]);
 });
 
-test("renders Auto at measured resolution with evenly spaced dots across terminal cells", async () => {
+test("renders a 3×3 PoP gradient at measured resolution with evenly spaced map dots", async () => {
 	await initTheme(false, "unicode");
 	const previousCells = getCellDimensions();
 	const previousProtocol = TERMINAL.imageProtocol;
@@ -805,6 +805,47 @@ test("renders Auto at measured resolution with evenly spaced dots across termina
 		const idat = png.indexOf("IDAT");
 		const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
 		const redAt = (x: number, y: number) => pixels[y * (widthPx * 3 + 1) + x * 3 + 1]!;
+		const { columns, rows, aspect } = regionalEdgeMapSize(40);
+		const [west, bottom, east, top] = fitMercatorFrame(viewport.bounds, aspect, false);
+		const { longitude, latitude } = sites[0]!;
+		const dotX = Math.floor(((longitude - west) / (east - west)) * columns * 2);
+		const dotY = Math.floor(
+			((projectLatitude(top) - projectLatitude(latitude)) / (projectLatitude(top) - projectLatitude(bottom))) *
+				rows *
+				4,
+		);
+		const [, ...textMap] = renderRegionalEdgeMap(sites, 40, "braille", undefined, viewport);
+		const expectedMasks = new Map<number, number>();
+		const dots = [1, 8, 2, 16, 4, 32, 64, 128];
+		for (let row = dotY - 1; row <= dotY + 1; row++) {
+			for (let col = dotX - 1; col <= dotX + 1; col++) {
+				const cell = Math.floor(row / 4) * columns + Math.floor(col / 2);
+				const bit = dots[(row % 4) * 2 + (col % 2)]!;
+				expectedMasks.set(cell, (expectedMasks.get(cell) ?? 0) | bit);
+			}
+		}
+		for (const [cell, mask] of expectedMasks) {
+			const row = Bun.stripANSI(textMap[Math.floor(cell / columns)]!);
+			expect(row[cell % columns]).toBe(String.fromCodePoint(0x2800 + mask));
+		}
+
+		const greenAtDot = (col: number, row: number) => {
+			const x = Math.floor((col + 0.5) * (widthPx / (columns * 2)));
+			const y = Math.floor((row + 0.5) * (heightPx / (rows * 4)));
+			return pixels[y * (widthPx * 3 + 1) + x * 3 + 2]!;
+		};
+		expect(greenAtDot(dotX, dotY)).toBe(255);
+		for (const dy of [-1, 1]) {
+			for (const dx of [-1, 1]) {
+				const corner = greenAtDot(dotX + dx, dotY + dy);
+				expect(corner).toBeGreaterThan(greenAtDot(dotX + dx * 2, dotY + dy * 2));
+				for (const side of [greenAtDot(dotX + dx, dotY), greenAtDot(dotX, dotY + dy)]) {
+					expect(side).toBeGreaterThan(corner);
+					expect(side).toBeLessThan(255);
+				}
+			}
+		}
+
 		const gap = redAt(0, 0);
 		// Sample multiple adjacent columns and rows, including across the 2×4 cell boundaries.
 		for (let col = 0; col < 8; col++) {
@@ -1491,7 +1532,7 @@ test("fills the country zoom canvas with surrounding geography at both sides", a
 	expect(northernRows.some(row => /[\u2801-\u28ff]/u.test(row.slice(-6)))).toBe(true);
 });
 
-test("gives two land sites in one terminal cell separate green Braille dots", async () => {
+test("keeps both projected land-site centers when Braille markers overlap in a cell", async () => {
 	await initTheme(false, "unicode");
 	const [legend, ...land] = renderRegionalEdgeMap(
 		[
@@ -1508,7 +1549,9 @@ test("gives two land sites in one terminal cell separate green Braille dots", as
 	const row = Math.floor(westDotRow / 4);
 	expect(Math.floor(eastDotRow / 4)).toBe(row);
 	const bits = [1, 8, 2, 16, 4, 32, 64, 128];
-	const glyph = String.fromCodePoint(0x2800 + (bits[(westDotRow % 4) * 2]! | bits[(eastDotRow % 4) * 2 + 1]!));
+	const centerBits = bits[(westDotRow % 4) * 2 + (westDotCol % 2)]! | bits[(eastDotRow % 4) * 2 + (eastDotCol % 2)]!;
+	const glyph = Bun.stripANSI(land[row]!)[Math.floor(westDotCol / 2)]!;
+	expect((glyph.charCodeAt(0) - 0x2800) & centerBits).toBe(centerBits);
 	expect(land[row]).toContain(popMarkerInk() + glyph);
 	expect(land.join("\n")).toMatch(/[⠁-⣿]/u);
 	expect(land.every(line => visibleWidth(line) <= 108)).toBe(true);
@@ -1527,9 +1570,10 @@ test("keeps inland metro PoPs on the Braille dots projected from their coordinat
 	for (const site of sites) {
 		const [x, y] = worldMapDot(site.longitude, site.latitude, 108, map.length);
 		const row = map[Math.floor(y / 4)]!;
-		const marker = String.fromCharCode(0x2800 + dots[(y % 4) * 2 + (x % 2)]!);
-		expect(Bun.stripANSI(row)[Math.floor(x / 2)]).toBe(marker);
-		expect(row).toContain(popMarkerInk() + marker);
+		const glyph = Bun.stripANSI(row)[Math.floor(x / 2)]!;
+		const centerBit = dots[(y % 4) * 2 + (x % 2)]!;
+		expect((glyph.charCodeAt(0) - 0x2800) & centerBit).toBe(centerBit);
+		expect(row).toContain(popMarkerInk() + glyph);
 	}
 });
 
