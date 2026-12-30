@@ -3,6 +3,8 @@ import { getKeybindings, setKeybindings } from "@f5-sales-demo/pi-tui";
 import { KeybindingsManager } from "../src/config/keybindings";
 import { CommandCenter } from "../src/modes/components/command-center";
 import { initTheme, theme } from "../src/modes/theme/theme";
+import { consoleInventoryLink } from "../src/services/console-inventory";
+import { parseInventoryPath } from "../src/slash-commands/inventory-navigation";
 
 test("reverses slide motion from the displayed divider and preserves the chosen width", async () => {
 	await initTheme(false, "unicode");
@@ -202,4 +204,39 @@ test("discloses DNS and GSLB independently and keeps Zones alongside GSLB", asyn
 	expect(dnsRows()).toEqual([]);
 	center.handleInput("\r");
 	expect(dnsRows().map(line => line.trim())).toEqual([expandedGslb, ...gslbItems, "Zones"]);
+});
+
+test("activates Wide IPs on a completed click using the canonical DNS inventory route", async () => {
+	await initTheme(false, "unicode");
+	const inventory: string[] = [];
+	const center = new CommandCenter({
+		focus: focused => {
+			center.focused = focused;
+		},
+		requestRender() {},
+		openInventory: args => {
+			inventory.push(args);
+		},
+	});
+	center.open();
+	center.handleInput("\x1b[B");
+	center.handleInput("\r");
+	center.handleInput("\x1b[B");
+	center.handleInput("\r");
+	const width = center.width(36);
+	const row = center.render(width, 20).findIndex(line => line.includes("Wide IPs"));
+	expect(row).toBeGreaterThanOrEqual(0);
+	const press = { button: 0, row, col: 9, release: false, wheel: null, motion: false, leftClick: true };
+	center.routeMouse(press, row, 9);
+	center.routeMouse({ ...press, row: row + 1, release: true, leftClick: false }, row + 1, 9);
+	expect(inventory).toEqual([]);
+	center.routeMouse(press, row, 9);
+	center.routeMouse({ ...press, release: true, leftClick: false }, row, 9);
+	expect(inventory).toHaveLength(1);
+	const route = parseInventoryPath(inventory[0]!)?.route;
+	expect(route?.scope).toEqual({ kind: "fixed", namespace: "system" });
+	const base = "https://f5-sales-demo.console.ves.volterra.io";
+	expect(consoleInventoryLink({ base, mode: "direct" }, route!, "system")?.url).toBe(
+		`${base}/web/workspaces/dns-management/manage/dns_lb_management/dns_load_balancer`,
+	);
 });

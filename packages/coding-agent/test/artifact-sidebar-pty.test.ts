@@ -227,6 +227,14 @@ test.skipIf(process.platform === "win32")(
 				send("\x1b");
 				await until("No matches", false);
 				expect((await until("DRAFT-PRESERVE")).join("\n")).toContain("DRAFT-PRESERVE");
+				chord("a");
+				await waitFor(() => divider() === 28);
+				click(await until("GSLB"), "GSLB");
+				click(await until("Wide IPs"), "Wide IPs");
+				const inventory = await until("DNS Load Balancers");
+				expect(inventory.some(line => line.indexOf("DNS Load Balancers") > divider())).toBeTrue();
+				await until("Select an XC context with /context");
+				await until("DRAFT-PRESERVE");
 				const journal = await Bun.file(fixture.session).text();
 				expect(journal).not.toContain(FULL_OUTPUT_MARKER);
 				expect(journal).not.toContain(DOCUMENT_MARKER);

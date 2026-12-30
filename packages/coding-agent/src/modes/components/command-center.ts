@@ -18,6 +18,7 @@ const TITLE = "Command Center";
 interface CommandCenterItem {
 	readonly label: string;
 	readonly children?: readonly CommandCenterItem[];
+	readonly inventoryArgs?: string;
 }
 
 interface MenuRow {
@@ -33,7 +34,12 @@ const SECTIONS: readonly CommandCenterItem[] = [
 		children: [
 			{
 				label: "GSLB",
-				children: [{ label: "Wide IPs" }, { label: "Pools" }, { label: "Monitors" }, { label: "Topology" }],
+				children: [
+					{ label: "Wide IPs", inventoryArgs: "dns-management dns-load-balancer-management dns-load-balancers" },
+					{ label: "Pools" },
+					{ label: "Monitors" },
+					{ label: "Topology" },
+				],
 			},
 			{ label: "Zones" },
 		],
@@ -80,7 +86,13 @@ export class CommandCenter {
 	#bodyStartRow = 2;
 	#visibleItems: CommandCenterItem[] = [];
 
-	constructor(private readonly options: { focus: (focused: boolean) => void; requestRender: () => void }) {}
+	constructor(
+		private readonly options: {
+			focus: (focused: boolean) => void;
+			requestRender: () => void;
+			openInventory?: (args: string) => void;
+		},
+	) {}
 
 	open(): void {
 		this.#setOpen(true);
@@ -168,14 +180,15 @@ export class CommandCenter {
 		if (!this.focused || width < MIN_WIDTH || height < 3) return [];
 		const up = selectorKeys("up");
 		const down = selectorKeys("down");
-		const toggle = isExpandable(this.#selected) ? selectorKeys("confirm") : "";
+		const action = this.#selected.inventoryArgs ? "Open" : isExpandable(this.#selected) ? "Toggle" : undefined;
+		const confirm = action && selectorKeys("confirm");
 		const cancel = selectorKeys("cancel");
 		const rightCloses = getKeybindings().getKeys("tui.select.cancel").includes("right");
 		const movement = [up, down].filter(Boolean).join("/");
 		const leftMoves = movement.split("/").includes("Left");
 		const controls = [
 			movement && movement !== "Up/Down" && `${movement} Move`,
-			toggle && toggle !== "Enter" && `${toggle} Toggle`,
+			confirm && confirm !== "Enter" && `${confirm} ${action}`,
 			hasParent && !leftMoves && "Left Parent",
 			!rightCloses && "Right Chat",
 			cancel && `${cancel} Close`,
@@ -232,7 +245,8 @@ export class CommandCenter {
 
 	#activate(item: CommandCenterItem): void {
 		this.#selected = item;
-		if (isExpandable(item) && !this.#expanded.delete(item)) this.#expanded.add(item);
+		if (item.inventoryArgs) this.options.openInventory?.(item.inventoryArgs);
+		else if (isExpandable(item) && !this.#expanded.delete(item)) this.#expanded.add(item);
 	}
 
 	invalidate(): void {}

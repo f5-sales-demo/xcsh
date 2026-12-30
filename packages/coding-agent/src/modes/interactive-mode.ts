@@ -37,7 +37,7 @@ import { createRegionalEdgePanel } from "../map/regional-edge-panel";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
 import { MAP_TOOL_NAME } from "../routing/regional-edge-intent";
-import { namedInventoryQuery } from "../services/console-inventory";
+import { inventoryQueryForOptions, namedInventoryQuery } from "../services/console-inventory";
 import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
 import { StatuspageClient } from "../services/statuspage/statuspage";
@@ -52,6 +52,7 @@ import { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
 import type { PlanAction } from "../shared-interactions/conversation-plan";
 import { reviewInteractivePluginInstall } from "../slash-commands/builtin-registry";
+import { parseInventoryPath } from "../slash-commands/inventory-navigation";
 import { openSupportTranscriptTicket } from "../slash-commands/support";
 import { profileMark } from "../startup-profile";
 import { STTController, type SttState } from "../stt";
@@ -158,6 +159,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	chatContainer: TranscriptViewport;
 	#artifactReader: ArtifactReader;
 	#commandCenter: CommandCenter;
+	#commandCenterInventoryPending = false;
 	#regionalEdgeCanvas?: Component;
 	#clearTenantOverview?: () => void;
 	pendingMessagesContainer: Container;
@@ -375,6 +377,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#commandCenter = new CommandCenter({
 			focus: focused => this.ui.focusOverlayOr(focused ? this.#commandCenter : this.editor),
 			requestRender: () => this.ui.requestRender(),
+			openInventory: args => void this.#showCommandCenterInventory(args),
 		});
 		this.ui.setInlineSidePane(this.#commandCenter, this.editor, "left");
 
@@ -1464,6 +1467,25 @@ export class InteractiveMode implements InteractiveModeContext {
 			if (mode === "plan") await this.#enterPlanMode({ preserveModel: true });
 			else await this.#exitPlanMode();
 		});
+	}
+
+	async #showCommandCenterInventory(args: string): Promise<void> {
+		if (this.#commandCenterInventoryPending || this.session.isDisposing) return;
+		if (this.session.isStreaming) return this.showWarning("Wait for the current turn to finish.");
+		const selection = parseInventoryPath(args);
+		if (!selection?.route) return this.showError("The Command Center inventory route is unavailable.");
+		const sessionId = this.sessionManager.getSessionId();
+		this.#commandCenterInventoryPending = true;
+		try {
+			this.ui.focusOverlayOr(this.editor);
+			this.chatContainer.follow();
+			await this.session.showInventory(inventoryQueryForOptions(selection.route, selection));
+		} catch {
+			if (!this.session.isDisposing && this.sessionManager.getSessionId() === sessionId)
+				this.showError("Unable to open the inventory.");
+		} finally {
+			this.#commandCenterInventoryPending = false;
+		}
 	}
 
 	showTenantOverview(selectedSite?: VirtualSiteReference, loaded?: TenantOverview): void {
