@@ -13,6 +13,7 @@ import {
 } from "./console-inventory";
 import { checkedSharedInventoryObject } from "./console-inventory-read";
 import {
+	fallbackHealthCheckAnalysis,
 	type HealthCheckAnalysisEvidence,
 	prepareHealthCheckAnalysis,
 	renderHealthCheckAnalysis,
@@ -265,7 +266,7 @@ export async function readInventoryResourceDocument(
 		markdown,
 		consoleLinks,
 		...(analyze && {
-			analyze: (signal: AbortSignal) => {
+			analyze: async (signal: AbortSignal) => {
 				const evidence: HealthCheckAnalysisEvidence = {
 					dependencies: usedBy?.evidence,
 					probeReports: siteReport.summary?.probeReports,
@@ -275,14 +276,21 @@ export async function readInventoryResourceDocument(
 					>,
 					localStatusSites: siteReport.local.coverage,
 				};
-				return analyze(
+				const fallback = () => fallbackHealthCheckAnalysis(markdown, scope.secrets ?? [], evidence);
+				checkCurrent();
+				signal.throwIfAborted();
+				const summary = await analyze(
 					{
 						resourceLabel: "Health Check",
 						prepare: () => prepareHealthCheckAnalysis(markdown, evidence),
 						render: output => renderHealthCheckAnalysis(output, scope.secrets ?? [], evidence),
+						fallback,
 					},
 					signal,
-				);
+				).catch(() => undefined);
+				checkCurrent();
+				signal.throwIfAborted();
+				return summary ?? fallback();
 			},
 		}),
 	};

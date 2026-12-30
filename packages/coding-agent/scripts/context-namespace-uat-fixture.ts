@@ -176,15 +176,22 @@ export function namespaceFixture(cert: string, key: string) {
 					if (options.inventoryInteraction) {
 						if (JSON.stringify(messages).includes("inventory-fixture-secret-marker"))
 							failures.push("Inventory fixture secret reached a model request");
-						const content =
-							typeof prompt === "string" && prompt.includes("XC Health Check sidebar")
-								? JSON.stringify({
-										summary: "No probe outcomes were reported for this fixture.",
-										configuration: "The configured probe is HTTP.",
-									})
-								: typeof prompt === "string" && prompt.includes("XC Origin Pool sidebar")
-									? '{"relationships":"","configuration":"Backend port 8443."}'
-									: '{"order":["listener"]}';
+						const healthCheck = typeof prompt === "string" && prompt.includes("XC Health Check sidebar");
+						if (healthCheck && process.env.XCSH_INVENTORY_UAT_INVALID_HEALTH_SUMMARY === "1")
+							return modelResponse(
+								model,
+								{ role: "assistant", content: "Malformed fixture summary." },
+								"stop",
+								responses,
+							);
+						const content = healthCheck
+							? JSON.stringify({
+									summary: "No probe outcomes were reported for this fixture.",
+									configuration: "The configured probe is HTTP.",
+								})
+							: typeof prompt === "string" && prompt.includes("XC Origin Pool sidebar")
+								? '{"relationships":"","configuration":"Backend port 8443."}'
+								: '{"order":["listener"]}';
 						return modelResponse(model, { role: "assistant", content }, "stop", responses);
 					}
 					if (options.consoleRouting) {
