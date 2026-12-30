@@ -3,18 +3,90 @@ import {
 	getImageDimensions,
 	Image,
 	matchesKey,
-	padding,
 	type SgrMouseEvent,
 	truncateToWidth,
-	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
+import { TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { type BrowserScreenshotRecord, readBrowserScreenshot } from "../../services/browser-screenshots";
 import { theme } from "../theme/theme";
 import type { ArtifactPanel } from "./artifact-reader";
 import { centerViewerImage, centerViewerText, ImageInspector } from "./image-inspector";
 
-type SavedScreenshot = Extract<BrowserScreenshotRecord, { path: string }>;
+export type SavedScreenshot = Extract<BrowserScreenshotRecord, { path: string }>;
+const MAX_SCREENSHOT_PIXELS = 16_000_000;
+
+export function showScreenshotThumbnails(showImages: boolean): boolean {
+	return showImages && !!TERMINAL.imageProtocol;
+}
+
+/** Keep original pixels on disk and retain only the small display raster in the thumbnail. */
+export class ScreenshotThumbnail {
+	#image?: Image;
+	#started = false;
+	#disposed = false;
+	failed = false;
+
+	constructor(
+		private readonly cwd: string,
+		private readonly record: SavedScreenshot,
+		private readonly rows: number,
+		private readonly cols: number,
+		private readonly changed: () => void,
+	) {}
+
+	async #load(): Promise<void> {
+		try {
+			const bytes = await readBrowserScreenshot(this.cwd, this.record);
+			if (this.#disposed || !this.rows) return;
+			const png = new Bun.Image(bytes, { maxPixels: MAX_SCREENSHOT_PIXELS, autoOrient: false });
+			const { width, height } = await png.metadata();
+			if (this.#disposed) return;
+			const scale = Math.min(1, 384 / Math.max(width, height));
+			const thumbnail = await png
+				.resize(Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale)))
+				.png()
+				.bytes();
+			if (this.#disposed) return;
+			this.#image = new Image(
+				thumbnail.toBase64(),
+				"image/png",
+				{ fallbackColor: text => theme.fg("dim", text) },
+				{
+					filename: "Screenshot",
+					maxHeightCells: this.rows,
+					maxWidthCells: this.cols,
+					onReady: this.changed,
+				},
+			);
+		} catch {
+			this.failed = true;
+		} finally {
+			if (!this.#disposed) this.changed();
+		}
+	}
+
+	render(width: number, centered = false): { lines: string[]; area?: { left: number; cols: number } } {
+		if (!this.#started) {
+			this.#started = true;
+			void this.#load();
+		}
+		const image = this.#image;
+		if (!image) return { lines: [] };
+		if (centered) return centerViewerImage(image, width);
+		const lines = image.render(width);
+		return {
+			lines,
+			area: lines.some(line => TERMINAL.isImageLine(line)) ? { left: 0, cols: image.renderedColumns } : undefined,
+		};
+	}
+
+	dispose(): void {
+		this.#disposed = true;
+		this.#image?.dispose();
+		this.#image = undefined;
+	}
+}
 
 export interface ScreenshotOverlay {
 	rows(): number;
@@ -24,17 +96,11 @@ export interface ScreenshotOverlay {
 export class ScreenshotGallery implements ArtifactPanel {
 	readonly footer = "↑/↓ select · Enter enlarge · Esc close";
 	#order: number;
-	#load?: { record: SavedScreenshot; data?: string; error?: boolean };
-	#image?: Image;
-	#imageRows = 0;
-	#rows: SavedScreenshot[] = [];
-	#pressed?: SavedScreenshot | "thumbnail";
-	#thumbnail?: {
-		actionRow: number;
-		actionLeft: number;
-		actionRight: number;
-		image?: { start: number; end: number; left: number; right: number };
-	};
+	#start = 0;
+	#tileRows = 0;
+	#thumbnails = new Map<SavedScreenshot, ScreenshotThumbnail>();
+	#tiles: { record: SavedScreenshot; start: number; end: number }[] = [];
+	#pressed?: SavedScreenshot;
 	#closeViewer?: () => void;
 
 	constructor(
@@ -49,7 +115,6 @@ export class ScreenshotGallery implements ArtifactPanel {
 	}
 
 	select(order: number): void {
-		this.suspend();
 		this.#order = order;
 		this.requestRender();
 	}
@@ -57,21 +122,15 @@ export class ScreenshotGallery implements ArtifactPanel {
 	get hasMouseCapture(): boolean {
 		return this.#pressed !== undefined;
 	}
-
 	leaveMouse(): void {}
 
 	suspend(): void {
 		const close = this.#closeViewer;
 		this.#closeViewer = undefined;
 		close?.();
-		this.#clearThumbnail();
-	}
-
-	#clearThumbnail(): void {
-		this.#load = undefined;
-		this.#thumbnail = undefined;
-		this.#image?.dispose();
-		this.#image = undefined;
+		for (const thumbnail of this.#thumbnails.values()) thumbnail.dispose();
+		this.#thumbnails.clear();
+		this.#tiles = [];
 		this.#pressed = undefined;
 	}
 
@@ -80,18 +139,12 @@ export class ScreenshotGallery implements ArtifactPanel {
 			this.#openViewer();
 			return;
 		}
-		if (
-			!matchesKey(data, "up") &&
-			!matchesKey(data, "down") &&
-			!matchesKey(data, "left") &&
-			!matchesKey(data, "right")
-		)
-			return;
+		const back = matchesKey(data, "up") || matchesKey(data, "left");
+		if (!back && !matchesKey(data, "down") && !matchesKey(data, "right")) return;
 		const records = this.records();
 		const index = records.findIndex(record => record.order === this.#order);
-		const delta = matchesKey(data, "up") || matchesKey(data, "left") ? -1 : 1;
-		const selected = records[index + delta];
-		if (selected) this.select(selected.order);
+		const next = records[index + (back ? -1 : 1)];
+		if (next) this.select(next.order);
 	}
 
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
@@ -99,25 +152,15 @@ export class ScreenshotGallery implements ArtifactPanel {
 			this.handleInput(event.wheel < 0 ? "\x1b[A" : "\x1b[B");
 			return;
 		}
-		const thumbnail = this.#thumbnail;
-		const onThumbnail =
-			thumbnail &&
-			col >= 0 &&
-			((row === thumbnail.actionRow && col >= thumbnail.actionLeft && col < thumbnail.actionRight) ||
-				(thumbnail.image &&
-					row >= thumbnail.image.start &&
-					row < thumbnail.image.end &&
-					col >= thumbnail.image.left &&
-					col < thumbnail.image.right));
-		const item = onThumbnail ? "thumbnail" : this.#rows[row];
-		if (event.motion && this.#pressed !== item) this.#pressed = undefined;
-		if (event.leftClick) this.#pressed = item;
+		const tile = col >= 0 ? this.#tiles.find(tile => row >= tile.start && row < tile.end)?.record : undefined;
+		if (event.motion && this.#pressed !== tile) this.#pressed = undefined;
+		if (event.leftClick) this.#pressed = tile;
 		if (event.release) {
 			const pressed = this.#pressed;
 			this.#pressed = undefined;
-			if (event.button !== 0 || !pressed || item !== pressed) return;
-			if (item === "thumbnail") this.#openViewer();
-			else this.select(item.order);
+			if (event.button !== 0 || !tile || tile !== pressed) return;
+			this.select(tile.order);
+			this.#openViewer();
 		}
 	}
 
@@ -143,50 +186,24 @@ export class ScreenshotGallery implements ArtifactPanel {
 			},
 			lightbox: {
 				initialIndex,
-				selected: index => {
-					this.#order = captures[index]!.order;
-					this.#clearThumbnail();
-				},
+				selected: index => this.select(captures[index]!.order),
 				showImages: this.showImages,
 			},
 			resolve: async source => {
 				const record = captures.find(capture => String(capture.order) === source.id);
 				if (!record || !this.records().includes(record)) throw new Error("Screenshot unavailable.");
-				const data = await this.#readPixels(record);
+				const data = (await readBrowserScreenshot(this.cwd, record)).toString("base64");
+				const dimensions = getImageDimensions(data, "image/png");
+				if (!dimensions || dimensions.widthPx * dimensions.heightPx > MAX_SCREENSHOT_PIXELS)
+					throw new Error("Unsupported screenshot dimensions.");
 				return { ...source, data };
 			},
 		});
-		this.#image?.dispose();
-		this.#image = undefined;
 		this.#closeViewer = overlay.show(inspector);
 	}
 
-	async #readPixels(record: SavedScreenshot): Promise<string> {
-		const data = (await readBrowserScreenshot(this.cwd, record)).toString("base64");
-		const dimensions = getImageDimensions(data, "image/png");
-		if (!dimensions || dimensions.widthPx * dimensions.heightPx > 16_000_000)
-			throw new Error("Unsupported screenshot dimensions.");
-		return data;
-	}
-
-	#read(record: SavedScreenshot): void {
-		const loading: { record: SavedScreenshot; data?: string; error?: boolean } = { record };
-		this.#load = loading;
-		void this.#readPixels(record)
-			.then(data => {
-				loading.data = data;
-			})
-			.catch(() => {
-				loading.error = true;
-			})
-			.finally(() => {
-				if (this.#load === loading) this.requestRender();
-			});
-	}
-
 	render(width: number, height: number): string[] {
-		this.#rows = [];
-		this.#thumbnail = undefined;
+		this.#tiles = [];
 		if (height < 1) return [];
 		const records = this.records();
 		const index = records.findIndex(record => record.order === this.#order);
@@ -195,67 +212,59 @@ export class ScreenshotGallery implements ArtifactPanel {
 			this.suspend();
 			return [truncateToWidth("Screenshot unavailable.", width)];
 		}
-		if (this.#load?.record.digest !== selected.digest || this.#load?.record.order !== selected.order) {
-			this.#clearThumbnail();
-			this.#read(selected);
+		const graphics = showScreenshotThumbnails(this.showImages()) && height >= 3;
+		const fallbackPath = wrapTextWithAnsi(theme.fg("dim", selected.path), width).map(line =>
+			centerViewerText(line, width),
+		);
+		const pathRows = !graphics && height > 1 ? Math.min(fallbackPath.length, height - 1) : 0;
+		const imageRows = graphics ? Math.min(7, height - 1) : 0;
+		const tileRows = imageRows + 1;
+		const capacity = Math.max(1, Math.floor((height - pathRows) / tileRows));
+		this.#start = Math.max(0, Math.min(this.#start, records.length - capacity, index));
+		if (index >= this.#start + capacity) this.#start = index - capacity + 1;
+		const visible = records.slice(this.#start, this.#start + capacity);
+		for (const [record, thumbnail] of this.#thumbnails) {
+			if (this.#tileRows !== imageRows || (graphics ? !visible.includes(record) : record !== selected)) {
+				thumbnail.dispose();
+				this.#thumbnails.delete(record);
+			}
 		}
-		const maxRows = Math.min(5, Math.max(1, Math.floor(height / 4)));
-		const start = Math.max(0, Math.min(index - Math.floor(maxRows / 2), records.length - maxRows));
-		this.#rows = records.slice(start, start + maxRows);
-		const listWidth = Math.max(...this.#rows.map(record => visibleWidth(`› Screenshot ${record.order}`)));
-		const listLeft = Math.max(0, Math.floor((width - listWidth) / 2));
-		const lines = this.#rows.map(record => {
-			const active = record.order === selected.order;
+		this.#tileRows = imageRows;
+		const lines: string[] = [];
+		if (!graphics) {
+			let check = this.#thumbnails.get(selected);
+			if (!check) {
+				check = new ScreenshotThumbnail(this.cwd, selected, 0, 0, this.requestRender);
+				this.#thumbnails.set(selected, check);
+			}
+			check.render(width);
+			if (check.failed && height - visible.length > pathRows)
+				lines.push(centerViewerText(theme.fg("warning", "Screenshot unavailable."), width));
+		}
+		for (const record of visible) {
+			const active = record.order === this.#order;
 			const label = `${active ? "› " : "  "}Screenshot ${record.order}`;
-			const text = truncateToWidth(label, Math.max(1, width - listLeft));
-			return padding(listLeft) + (active ? theme.selected(text) : theme.fg("text", text));
-		});
-		if (height <= lines.length) return lines;
-		if (height - lines.length >= 6) lines.push("");
-		const action = truncateToWidth("Open full size", width);
-		if (this.overlay && height - lines.length > 1) {
-			const actionWidth = visibleWidth(action);
-			const left = Math.floor((width - actionWidth) / 2);
-			this.#thumbnail = { actionRow: lines.length, actionLeft: left, actionRight: left + actionWidth };
-			lines.push(centerViewerText(theme.fg("accent", theme.underline(action)), width));
-		}
-		const path = wrapTextWithAnsi(theme.fg("dim", selected.path), width)
-			.slice(0, Math.max(1, height - lines.length - 1))
-			.map(line => centerViewerText(line, width));
-		const rows = Math.max(0, Math.min(12, height - lines.length - path.length));
-		const current = this.#load!;
-		if (rows && current.error) lines.push(centerViewerText(theme.fg("warning", "Screenshot unavailable."), width));
-		else if (rows && !current.data) lines.push(centerViewerText(theme.fg("dim", "Loading…"), width));
-		else if (rows && current.data && this.showImages()) {
-			if (!this.#image || this.#imageRows !== rows) {
-				this.#image?.dispose();
-				this.#imageRows = rows;
-				this.#image = new Image(
-					current.data,
-					"image/png",
-					{ fallbackColor: text => theme.fg("dim", text) },
-					{
-						filename: `Screenshot ${selected.order}`,
-						maxHeightCells: rows,
-						maxWidthCells: 42,
-						onReady: this.requestRender,
-					},
-				);
+			const start = lines.length;
+			lines.push(centerViewerText(active ? theme.selected(label) : theme.fg("text", label), width));
+			if (graphics) {
+				let thumbnail = this.#thumbnails.get(record);
+				if (!thumbnail) {
+					thumbnail = new ScreenshotThumbnail(this.cwd, record, imageRows, 32, this.requestRender);
+					this.#thumbnails.set(record, thumbnail);
+				}
+				const preview = thumbnail.render(width, true);
+				const body = thumbnail.failed
+					? [
+							centerViewerText(theme.fg("warning", "Screenshot unavailable."), width),
+							...(active ? fallbackPath : []),
+						]
+					: preview.lines.length
+						? preview.lines
+						: [centerViewerText(theme.fg("dim", "Loading…"), width)];
+				for (let row = 0; row < imageRows; row++) lines.push(body[row] ?? "");
 			}
-			const preview = centerViewerImage(this.#image, width, Math.max(1, width - 2));
-			const visible = preview.lines.slice(0, rows);
-			if (this.#thumbnail && preview.area) {
-				const { left, cols } = preview.area;
-				this.#thumbnail.image = {
-					start: lines.length,
-					end: lines.length + visible.length,
-					left,
-					right: left + cols,
-				};
-			}
-			lines.push(...visible);
+			this.#tiles.push({ record, start, end: lines.length });
 		}
-		if (height - lines.length > path.length) lines.push("");
-		return [...lines, ...path].slice(0, height);
+		return [...lines, ...fallbackPath.slice(0, pathRows)];
 	}
 }

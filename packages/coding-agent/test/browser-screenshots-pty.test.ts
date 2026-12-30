@@ -25,10 +25,17 @@ test.skipIf(process.platform === "win32").each([
 	async (_protocol, graphics) => {
 		const root = await realpath(await mkdtemp(join(tmpdir(), "xcsh-screenshot-pty-")));
 		const terminal = new xterm.Terminal({ cols: 152, rows: 32, allowProposedApi: true });
-		const rasters: { rows: number; width: number }[] = [];
+		const rasters: { id: number; rows: number; width: number; row: number; col: number }[] = [];
 		terminal.parser.registerOscHandler(777, data => {
-			const frame = /^xcsh-image-frame;\d+;\d+;(\d+);(\d+);\d+$/.exec(data);
-			if (frame && Number(frame[1]) > 1) rasters.push({ rows: Number(frame[1]), width: Number(frame[2]) });
+			const frame = /^xcsh-image-frame;(\d+);\d+;(\d+);(\d+);\d+$/.exec(data);
+			if (frame && Number(frame[2]) > 1)
+				rasters.push({
+					id: Number(frame[1]),
+					rows: Number(frame[2]),
+					width: Number(frame[3]),
+					row: terminal.buffer.active.cursorY + 1,
+					col: terminal.buffer.active.cursorX + 1,
+				});
 			return false;
 		});
 		const waitForRaster = async (start: number, minWidth = 0) => {
@@ -38,6 +45,19 @@ test.skipIf(process.platform === "win32").each([
 				await Bun.sleep(20);
 			}
 			throw new Error("No rendered raster larger than " + minWidth + " pixels");
+		};
+		const waitForGalleryRasters = async (start: number) => {
+			for (let attempt = 0; attempt < 300; attempt++) {
+				const gallery = new Map(
+					rasters
+						.slice(start)
+						.filter(frame => frame.rows > 4)
+						.map(frame => [frame.id, frame]),
+				);
+				if (gallery.size >= 2) return [...gallery.values()];
+				await Bun.sleep(20);
+			}
+			throw new Error("Expected both sidebar thumbnails to render");
 		};
 		const lines = () => {
 			const buffer = terminal.buffer.active;
@@ -144,25 +164,40 @@ test.skipIf(process.platform === "win32").each([
 				await until("Add Model Provider", false);
 				await until("Chrome Console · Audit Logs");
 				await until("Last 7 days · Audit Logs overview");
-				await until("Screenshot 2");
-				const beforeThumb = rasters.length;
-				click(await until("The second page shows Audit Logs"), "audit screenshot");
+				await until("[Screenshot 2]");
+				let beforeThumb = rasters.length;
+				if (graphics) {
+					let target: (typeof rasters)[number] | undefined;
+					for (let attempt = 0; attempt < 300 && !target; attempt++) {
+						const card = lines().findIndex(line => line.includes("[Screenshot 2]"));
+						target = rasters.findLast(frame => frame.row === card + 2 && frame.rows <= 4);
+						if (!target) await Bun.sleep(20);
+					}
+					if (!target)
+						throw new Error(
+							`Second transcript raster missing, rows ${rasters.map(frame => frame.row).join(",")}`,
+						);
+					beforeThumb = rasters.length;
+					mouseAt(target.row, target.col + 1);
+				} else click(await until("The second page shows Audit Logs"), "audit screenshot");
 				await until("› Screenshot 2");
-				await until("002.png");
-				const thumbnail = await until("Open full size");
-				const actionRow = thumbnail.find(line => line.includes("Open full size"))!;
+				if (!graphics) await until("002.png");
+				await until("Open full size", false);
+				const thumbnail = await until("› Screenshot 2");
+				const actionRow = thumbnail.find(line => line.includes("› Screenshot 2"))!;
 				const galleryStart = visibleWidth(actionRow.slice(0, actionRow.lastIndexOf("│") + 1));
-				const actionStart = visibleWidth(actionRow.slice(0, actionRow.indexOf("Open full size")));
+				const actionStart = visibleWidth(actionRow.slice(0, actionRow.indexOf("› Screenshot 2")));
 				expect(
-					Math.abs(actionStart - (galleryStart + (terminal.cols - galleryStart - "Open full size".length) / 2)),
+					Math.abs(
+						actionStart - (galleryStart + (terminal.cols - galleryStart - visibleWidth("› Screenshot 2")) / 2),
+					),
 				).toBeLessThan(2);
-				const thumbnailRaster = graphics ? await waitForRaster(beforeThumb) : undefined;
+				const thumbnailRaster = graphics ? (await waitForGalleryRasters(beforeThumb))[0] : undefined;
 				const beforePopup = rasters.length;
 				if (graphics) {
-					const action = thumbnail.findIndex(line => line.includes("Open full size"));
-					const start = visibleWidth(thumbnail[action]!.split("Open full size")[0]!);
-					mouseAt(action + 2, start + 1);
-				} else click(thumbnail, "Open full size");
+					const action = thumbnail.findIndex(line => line.includes("› Screenshot 2"));
+					mouseAt(action + 2, actionStart + 1);
+				} else click(thumbnail, "› Screenshot 2");
 				const viewer = await until("Image viewer");
 				const title = viewer.find(line => line.includes("Image viewer"))!;
 				expect(Math.abs(2 * title.length - title.trimStart().length - terminal.cols)).toBeLessThan(2);
@@ -183,8 +218,8 @@ test.skipIf(process.platform === "win32").each([
 				await until("Image viewer", false);
 				send("\x1b[A");
 				await until("› Screenshot 1");
-				await until("001.png");
-				click(await until("001.png"), "Screenshot 2", true);
+				if (!graphics) await until("001.png");
+				send("\x1b[B");
 				await until("› Screenshot 2");
 				send("\x1b[27;1u");
 				await until("Screenshots", false);

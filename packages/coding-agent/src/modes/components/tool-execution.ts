@@ -65,6 +65,7 @@ import { renderDiff } from "./diff";
 import { createToolGutter } from "./gutter-block";
 import { editorKey } from "./keybinding-hints";
 import { dataSections, fallbackResultView, guardedComponent, PluginViewComponent } from "./plugin-view";
+import { type SavedScreenshot, ScreenshotThumbnail, showScreenshotThumbnails } from "./screenshot-gallery";
 import { type SupportListSortField, supportCaseComparators, supportTicketTable } from "./support-table";
 import { safeToolText, safeToolValue, safeToolView } from "./tool-evidence";
 
@@ -100,6 +101,14 @@ type ToolCardResult = {
 };
 
 type DisclosureControl = { row: number; start: number; end: number };
+
+export interface TranscriptScreenshot {
+	row: number;
+	rows: number;
+	col: number;
+	href: string;
+	render(): ReturnType<ScreenshotThumbnail["render"]>;
+}
 
 type SupportTableAction = DisclosureControl &
 	({ kind: "sort"; field: SupportListSortField } | { kind: "ticket"; selection: SupportTicketSelection });
@@ -163,6 +172,8 @@ export class ToolExecutionComponent extends Container {
 	disclosureDetailsStart?: number;
 	artifactLink?: MarkdownLinkSpan & { row: number };
 	screenshotLinks: (MarkdownLinkSpan & { row: number })[] = [];
+	screenshotThumbnails: TranscriptScreenshot[] = [];
+	#thumbnails = new Map<SavedScreenshot, ScreenshotThumbnail>();
 	#readScreenshots?: () => readonly BrowserScreenshotRecord[];
 	supportTableActions: SupportTableAction[] = [];
 	#supportSort?: SupportListSortField;
@@ -451,6 +462,8 @@ export class ToolExecutionComponent extends Container {
 
 	override unmount(): void {
 		this.cloudstatusCard?.unmount();
+		for (const preview of this.#thumbnails.values()) preview.dispose();
+		this.#thumbnails.clear();
 		super.unmount();
 	}
 
@@ -770,6 +783,7 @@ export class ToolExecutionComponent extends Container {
 		this.disclosureDetailsStart = undefined;
 		this.artifactLink = undefined;
 		this.screenshotLinks = [];
+		this.screenshotThumbnails = [];
 		if (width < 1) return [];
 		if (inline) {
 			if (!this.#result || this.#isPartial) {
@@ -851,6 +865,7 @@ export class ToolExecutionComponent extends Container {
 		this.disclosureDetailsStart = undefined;
 		this.artifactLink = undefined;
 		this.screenshotLinks = [];
+		this.screenshotThumbnails = [];
 		if (width < 1) return [];
 		const detailIndent = this.#toolName === "xcsh_quotas" || width < 3 ? "" : "  ";
 		const innerWidth = width - detailIndent.length;
@@ -916,6 +931,7 @@ export class ToolExecutionComponent extends Container {
 		const suffix = ` · ${status}`;
 		const complete = !pending && !this.#incomplete ? result : undefined;
 		const captures = this.#readScreenshots?.() ?? [];
+		const thumbnails = showScreenshotThumbnails(this.#showImages);
 		const browser =
 			captures.length && complete && !complete.isError ? this.#browserCaptureSummary(complete, view) : undefined;
 		const summaryText = (browser?.title ?? view?.summary ?? label).replace(/\s+/g, " ").trim() || label;
@@ -969,6 +985,26 @@ export class ToolExecutionComponent extends Container {
 					end: detailIndent.length + visibleWidth(text),
 				});
 				lines.push(detailIndent + theme.fg("accent", theme.underline(text)));
+				if (thumbnails) {
+					const rows = 4;
+					this.screenshotThumbnails.push({
+						row: lines.length,
+						rows,
+						col: detailIndent.length,
+						href: browserScreenshotHref(capture),
+						render: () => {
+							let thumbnail = this.#thumbnails.get(capture);
+							if (!thumbnail) {
+								thumbnail = new ScreenshotThumbnail(this.#cwd, capture, rows, 24, () =>
+									this.#ui.requestRender(),
+								);
+								this.#thumbnails.set(capture, thumbnail);
+							}
+							return thumbnail.render(innerWidth);
+						},
+					});
+					lines.push(...Array<string>(rows).fill(""));
+				}
 			}
 		}
 		this.#appendDisclosureControl(lines, width);

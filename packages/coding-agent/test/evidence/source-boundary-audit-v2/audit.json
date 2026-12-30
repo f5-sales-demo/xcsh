@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "842ed1d34e02b9d7174d174b4456a3a36b1de039",
-  "fingerprint": "3f9bdd667e8c1f04e4a09cfa0d5855e1bc41d656824b3791fa643bb4a5038397",
+  "revision": "92c72c011ef97a4acb49d13c6c879c33831ff205",
+  "fingerprint": "57527710d7385e6c7bed0c0e7fbb96e0f6808b0cd6582c8390e8871323429884",
   "counts": {
     "total": 289,
     "components": 135,
@@ -3440,6 +3440,7 @@
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser-screenshots-pty.test.ts",
+        "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/browser/ax.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -7624,17 +7625,22 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "2c0fcc6a79f4e75f789b739818f9264561066de21b13c3c5939704a703b3e252",
+      "sha256": "bdc5529a223cfcb853b656c27f39f436c90401693e7c0546bca604c31ad78e48",
       "exports": [
+        "SavedScreenshot",
         "ScreenshotGallery",
-        "ScreenshotOverlay"
+        "ScreenshotOverlay",
+        "ScreenshotThumbnail",
+        "showScreenshotThumbnails"
       ],
       "interactionSignals": [
         "render",
         "keyboard-input"
       ],
       "persistenceSignals": [],
-      "testCandidates": [],
+      "testCandidates": [
+        "packages/coding-agent/test/browser-screenshots.test.ts"
+      ],
       "classification": "packages/coding-agent/src/modes/components/screenshot-gallery.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
@@ -8838,11 +8844,12 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "857c6da038bce0885dcb7d42053ba55c601c0e417dbd0460e8c242afd3b8b016",
+      "sha256": "55394c2189402cdce806c268a9483270ed32e7c7f813e90dd60a7f8e9ec1d224",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
         "ToolExecutionOptions",
+        "TranscriptScreenshot",
         "createTranscriptToolCard"
       ],
       "interactionSignals": [
@@ -8949,7 +8956,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "eaad4497d114f455c12a66c2720907ce951eaf28c2a705655a9d52cf6b89acbf",
+      "sha256": "9043fb5e867f0217123a9010b2b45beb251fbbc386ff3bcd53afa4976b5ea826",
       "exports": [
         "TranscriptViewport"
       ],
@@ -10712,6 +10719,7 @@
         "packages/coding-agent/test/bash-result-preview.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
+        "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/btw-panel-pending.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
@@ -13246,6 +13254,7 @@
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser-screenshots-pty.test.ts",
+        "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/browser/ax.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -17314,6 +17323,7 @@
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser-screenshots-pty.test.ts",
+        "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/browser/ax.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -17648,6 +17658,7 @@
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser-screenshots-pty.test.ts",
+        "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/browser/ax.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -18579,6 +18590,7 @@
         "packages/coding-agent/test/blindfold-tool.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
+        "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/browser/bridge-cert.test.ts",
         "packages/coding-agent/test/browser/chat-handler.server-tools.test.ts",
         "packages/coding-agent/test/browser/chat-handler.tool-turn.test.ts",

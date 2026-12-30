@@ -24,7 +24,7 @@ import {
 } from "./inventory-card";
 import { TenantOverviewComponent } from "./tenant-overview";
 import { safeToolText } from "./tool-evidence";
-import { ToolExecutionComponent } from "./tool-execution";
+import { ToolExecutionComponent, type TranscriptScreenshot } from "./tool-execution";
 import {
 	findTranscriptRanges,
 	highlightTranscript,
@@ -66,6 +66,7 @@ type Control = Pick<Header, "start" | "end"> & {
 	resource?: InventoryResourceTarget;
 	hoverStyle?: "inline";
 	keyboard?: boolean;
+	thumbnail?: boolean;
 	component?: Component;
 };
 type Layout = {
@@ -77,6 +78,7 @@ type Layout = {
 	spans: Span[];
 	targets: CopyTarget[];
 	supportControls: { row: number; control: Control }[];
+	thumbnails: TranscriptScreenshot[];
 	prompts: Span[];
 	streaming?: AssistantMessageComponent;
 };
@@ -91,6 +93,7 @@ function layout(lines: string[] = []): Layout {
 		spans: [],
 		targets: [],
 		supportControls: [],
+		thumbnails: [],
 		prompts: [],
 	};
 }
@@ -317,6 +320,8 @@ export class TranscriptViewport extends DisposableContainer {
 						});
 					}
 				}
+				for (const shot of card?.screenshotThumbnails ?? [])
+					rendered.thumbnails.push({ ...shot, row: start + shot.row, col: offset + shot.col });
 				const links = card?.artifactLink ? [card.artifactLink, ...card.screenshotLinks] : card?.screenshotLinks;
 				for (const link of links ?? []) {
 					if (link.row >= rows.length) continue;
@@ -460,7 +465,8 @@ export class TranscriptViewport extends DisposableContainer {
 		top = Math.max(0, Math.min(top, Math.max(0, lines.length - 1)));
 		this.#sourceTop = top;
 		if (this.#position !== undefined || anchorHeader || jump !== undefined) this.#position = this.#positionAt(top);
-		let visible = projectImageFrames(lines, top, this.#height);
+		const paintedThumbnails = this.#renderThumbnails(source.thumbnails, lines, top, width);
+		let visible = projectImageFrames(paintedThumbnails, top, this.#height);
 		for (const [id, header] of source.headers) {
 			if (!header.keyboardOnly && header.row >= top && header.row < top + visible.length) {
 				const row = header.row - top;
@@ -498,6 +504,35 @@ export class TranscriptViewport extends DisposableContainer {
 		// The TUI only applies the projection when it differs from the source array.
 		if (bar) return visible.concat(this.#bar(visible.length, width, showReturn, target, earlierPrompt));
 		return visible;
+	}
+
+	#renderThumbnails(thumbnails: TranscriptScreenshot[], lines: string[], top: number, width: number): string[] {
+		const bottom = top + this.#height;
+		const open = this.options.openLink;
+		let painted = lines;
+		for (const shot of thumbnails) {
+			if (shot.row >= bottom || shot.row + shot.rows <= top) continue;
+			const preview = shot.render();
+			const box = preview.area;
+			if (!box) continue;
+			if (painted === lines) painted = lines.slice();
+			for (const [offset, line] of preview.lines.slice(0, shot.rows).entries()) {
+				const row = shot.row + offset;
+				// Kitty can advance the cursor when it places a graphic. The next transcript row
+				// still starts from this line's original position.
+				if (line) painted[row] = "\x1b7" + " ".repeat(shot.col) + line + "\x1b8";
+				if (!open || row < top || row >= bottom || this.#copy || this.#find?.editing) continue;
+				this.#addControl(row - top, {
+					id: `thumbnail:${shot.row}:${shot.href}`,
+					start: shot.col + box.left,
+					end: Math.min(width, shot.col + box.left + box.cols),
+					separate: true,
+					thumbnail: true,
+					action: () => open(shot.href),
+				});
+			}
+		}
+		return painted;
 	}
 
 	#placeTooltip(width: number, height: number, visible: number) {
@@ -608,7 +643,7 @@ export class TranscriptViewport extends DisposableContainer {
 						(!control.resource && this.#hoverPoint?.row === row))
 				);
 			});
-		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
+		if (hovered && !hovered.control.thumbnail && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
 			const { row, control } = hovered;
 			painted = painted.slice();
 			painted[row] = highlightTranscript(painted[row]!, control.start, control.end, width);
@@ -619,7 +654,7 @@ export class TranscriptViewport extends DisposableContainer {
 		if (point && point.row < visible && !this.#selection.hasMouseCapture && !this.#copy && !this.#find?.editing) {
 			const line = lines[point.row];
 			const resource = this.#hit(point.row, point.col);
-			this.#linkPointer = !!resource?.resource;
+			this.#linkPointer = !!(resource?.resource || resource?.thumbnail);
 			// Selection and find highlights have precedence over link hover.
 			if (line && painted[point.row] === line) {
 				const hoveredLink = resource?.resource

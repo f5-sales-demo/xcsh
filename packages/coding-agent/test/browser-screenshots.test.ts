@@ -14,6 +14,40 @@ import {
 	withBrowserScreenshotRequests,
 } from "../src/services/browser-screenshots";
 
+test("an open gallery adds new saved captures and keeps its selection", async () => {
+	const { ScreenshotGallery } = await import("../src/modes/components/screenshot-gallery");
+	const { initTheme } = await import("../src/modes/theme/theme");
+	await initTheme();
+	const root = await mkdtemp(join(tmpdir(), "xcsh-gallery-progress-"));
+	const records: BrowserScreenshotRecord[] = [];
+	const run = new BrowserScreenshotRun(root, new AbortController().signal, record => records.push(record));
+	const gallery = new ScreenshotGallery(
+		1,
+		root,
+		() => records.filter(record => record.path !== undefined),
+		() => false,
+		() => {},
+	);
+	try {
+		await run.capture("first", async () => new Uint8Array([1]));
+		expect(Bun.stripANSI(gallery.render(50, 20).join("\n"))).toContain("› Screenshot 1");
+		await run.capture("pending", async () => {
+			throw new Error("save failed");
+		});
+		await run.capture("next", async () => new Uint8Array([3]));
+		const extended = Bun.stripANSI(gallery.render(50, 20).join("\n"));
+		expect(extended).toContain("› Screenshot 1");
+		expect(extended).toContain("Screenshot 3");
+		expect(extended).not.toContain("Screenshot 2");
+		gallery.handleInput("\x1b[B");
+		expect(Bun.stripANSI(gallery.render(50, 20).join("\n"))).toContain("› Screenshot 3");
+	} finally {
+		gallery.suspend();
+		await run.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 test("only explicit navigation screenshot requests opt in", () => {
 	for (const request of [
 		"Open XC Console Home, then Audit Logs for the past week. Take a screenshot after each navigation.",
