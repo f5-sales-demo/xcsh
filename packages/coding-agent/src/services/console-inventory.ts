@@ -315,7 +315,7 @@ export function inventoryObjectPath(id: string, namespace: string, mode: Console
 		return;
 	const collection = inventoryCollectionPath(id, namespace, mode);
 	return route.reader.detail && route.scope.kind === "fixed"
-		? collection + "/" + name
+		? `${collection}/${name}`
 		: consoleNamedInventoryPath(id, collection, name);
 }
 
@@ -342,6 +342,7 @@ const labels: Record<string, string> = {
 	burst: "Burst",
 	unit: "Unit",
 	status: "Status",
+	elements: "Elements",
 	caseId: "Case ID",
 	subject: "Subject",
 	priority: "Priority",
@@ -403,7 +404,7 @@ export function consoleInventoryColumns(
 		case "namespaces":
 			return fields(["name"]);
 		case "iam":
-			return fields(["name", "status"]);
+			return fields(route.reader.collection === "apiGroups" ? ["name", "elements", "status"] : ["name", "status"]);
 		case "quotas":
 			return fields(["name", "category", "usage", "maximum", "rate", "burst", "unit"]);
 		case "support":
@@ -458,7 +459,7 @@ export function namedInventoryQuery(
 	mode: ConsoleAccess,
 ): InventoryQuery | undefined {
 	if (!isNamespaceName(namespace) || !isInventoryObjectName(name)) return;
-	const path = "/api/config/namespaces/{namespace}/" + kind + "s";
+	const path = `/api/config/namespaces/{namespace}/${kind}s`;
 	const matching = routes.filter(candidate => {
 		const { reader } = candidate;
 		if (!reader?.modes.includes(mode) || !resolveInventoryScope(candidate, namespace).namespace) return false;
