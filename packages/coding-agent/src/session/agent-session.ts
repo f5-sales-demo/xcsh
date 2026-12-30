@@ -46,6 +46,7 @@ import {
 	consoleInventoryLink,
 	consoleInventoryRoute,
 	inventoryBreadcrumbs,
+	inventoryCardRowName,
 	inventoryCardRowNamespace,
 	inventoryObjectPath,
 	inventoryResourceType,
@@ -5866,7 +5867,7 @@ export class AgentSession {
 		const boundScope = inventoryScope(status);
 		const columns = card?.query.columns ?? [];
 		const row = card?.rows[target.row];
-		const name = card?.rowNames?.[target.row] ?? row?.[columns.indexOf("name")];
+		const name = card && inventoryCardRowName(card, target.row);
 		const namespace = card && inventoryCardRowNamespace(card, target.row, route);
 		if (
 			!client ||
