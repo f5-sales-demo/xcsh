@@ -448,6 +448,7 @@ import { ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
 import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
+import { prepareConsoleInventoryRead } from "../tools/xcsh-console";
 import {
 	kPrepareLatestSupportReply,
 	kPrepareSupportList,
@@ -1156,6 +1157,7 @@ export class AgentSession {
 	#activeTlsEvidenceMode: TlsEvidenceMode | undefined;
 	#assistantRequest?: AbortController;
 	#inventoryRequest?: AbortController;
+	#inventoryToolRead?: { key: string; result: Promise<string> };
 	#localReadTurn?: symbol;
 	#assistantAdmission?: AIAssistantQuestion;
 	#modelChangeRevision = 0;
@@ -5973,15 +5975,31 @@ export class AgentSession {
 		await this.#showLocalReadTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
 	}
 
-	async showInventoryFromTool(query: InventoryQuery, execution: ContextExecutionSnapshot, signal?: AbortSignal) {
+	async showInventoryFromTool(
+		query: InventoryQuery,
+		execution: ContextExecutionSnapshot,
+		signal?: AbortSignal,
+		toolCallId?: string,
+	) {
 		const current = () => !signal?.aborted && isUnchangedConsoleExecution(this.settings, execution);
 		if (!current()) return "The XC inventory context changed.";
-		const result = await this.#readInventoryTurn({ kind: "list", query }, signal);
-		if (!result || !current()) return "The XC inventory read was cancelled.";
-		await this.#publishLocalTurn(undefined, result.message);
-		return inventoryReadFailed(result.message)
-			? "The inventory could not be read. See the inventory card."
-			: "See the inventory card for the result.";
+		const user = this.sessionManager
+			.getBranch()
+			.findLast(entry => entry.type === "message" && entry.message.role === "user");
+		const key =
+			user && JSON.stringify([this.sessionId, user.id, this.contextService?.getStatus().contextRevision, query]);
+		if (key && this.#inventoryToolRead?.key === key) return this.#inventoryToolRead.result;
+		const read = async () => {
+			const result = await this.#readInventoryTurn({ kind: "list", query }, signal, undefined, toolCallId);
+			if (!result || !current()) return "The XC inventory read was cancelled.";
+			await this.#publishLocalTurn(undefined, result.message);
+			return inventoryReadFailed(result.message)
+				? "The inventory could not be read. See the inventory card."
+				: "See the inventory card for the result.";
+		};
+		const result = read();
+		if (key) this.#inventoryToolRead = { key, result };
+		return result;
 	}
 
 	async showInventoryObject(query: InventoryQuery, name: string, input: string, signal?: AbortSignal): Promise<void> {
@@ -6263,6 +6281,7 @@ export class AgentSession {
 		action: Exclude<InventoryAction, { kind: "other" | "clarify" }>,
 		externalSignal?: AbortSignal,
 		cardId?: string,
+		toolCallId?: string,
 	): Promise<
 		{ message: CustomMessage; analysis?: import("@f5-sales-demo/pi-agent-core").PreparedAnalysis } | undefined
 	> {
@@ -6341,13 +6360,36 @@ export class AgentSession {
 			return state("missing-scope", "Select an XC context with /context before reading the inventory.");
 
 		const generation = this.#promptGeneration;
-		const leaf = this.sessionManager.getLeafId();
+		const owner = this.sessionManager;
+		const sessionId = this.sessionId;
+		const leaf = owner.getLeafId();
+		const onReadBranch = () => {
+			if (this.sessionManager !== owner || this.sessionId !== sessionId) return false;
+			if (owner.getLeafId() === leaf) return true;
+			if (!toolCallId || !leaf) return false;
+			const branch = owner.getBranch();
+			const start = branch.findIndex(entry => entry.id === leaf);
+			// Some providers start the read before the assistant's tool call is
+			// persisted. That append belongs to this read on the same branch.
+			return (
+				start !== -1 &&
+				branch
+					.slice(start + 1)
+					.every(
+						entry =>
+							(entry.type === "custom" && entry.customType === "remote-history") ||
+							(entry.type === "message" &&
+								entry.message.role === "assistant" &&
+								entry.message.content.some(part => part.type === "toolCall" && part.id === toolCallId)),
+					)
+			);
+		};
 		const controller = new AbortController();
 		const checkCurrent = () => {
 			const current = context.getStatus();
 			if (
 				!this.#isPromptCurrent(generation) ||
-				this.sessionManager.getLeafId() !== leaf ||
+				!onReadBranch() ||
 				current.contextRevision !== status.contextRevision ||
 				inventoryScope(current) !== scope
 			)
@@ -6587,12 +6629,7 @@ export class AgentSession {
 		} finally {
 			context.offContextChange(changed);
 			if (this.#inventoryRequest === controller) this.#inventoryRequest = undefined;
-			if (
-				receipts.length &&
-				!signal.aborted &&
-				this.#isPromptCurrent(generation) &&
-				this.sessionManager.getLeafId() === leaf
-			) {
+			if (receipts.length && !signal.aborted && this.#isPromptCurrent(generation) && onReadBranch()) {
 				this.sessionManager.appendCustomEntry("xcsh_inventory_reads", { receipts });
 			}
 		}
@@ -7341,6 +7378,15 @@ export class AgentSession {
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			const consoleCall =
+				humanQuestion &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				!this.#planModeState?.enabled &&
+				this.getActiveToolNames().includes("xcsh_console") &&
+				!this.#extensionToolNames.has("xcsh_console")
+					? prepareConsoleInventoryRead(humanQuestion)
+					: undefined;
 			const documentationClauses = humanQuestion
 				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
 				: [];
@@ -7360,6 +7406,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!consoleCall &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
@@ -7374,6 +7421,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!consoleCall &&
 				(!documentationRequested || options?.tenantOverviewQuestion) &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
@@ -7397,6 +7445,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!consoleCall &&
 				!documentationRequested &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
@@ -7484,6 +7533,7 @@ export class AgentSession {
 			const explicitXcApi = humanQuestion && requestsExplicitXcApi(humanQuestion);
 			const nativeQuestion =
 				humanQuestion &&
+				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
 				!tlsReviewRequested &&
@@ -7516,6 +7566,7 @@ export class AgentSession {
 					: undefined;
 			const portReview = nativeQuestion && portReviewTool?.[kPrepareOriginPoolPortReview]?.(nativeQuestion);
 			const nativeCall =
+				consoleCall ??
 				schemaDocumentation ??
 				(portReview
 					? { name: "xcsh_api", arguments: portReview }
@@ -7535,6 +7586,7 @@ export class AgentSession {
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
+				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
 				!explicitXcApi &&
@@ -7831,13 +7883,14 @@ export class AgentSession {
 				const controller = new AbortController();
 				this.#terraformPreflightControllers.add(controller);
 				try {
-					terraformPreflight = documentationOnly
-						? null
-						: await this.#terraformPreflight(expandedText, {
-								previousTerraform:
-									this.#terraformPreflightContext && this.#terraformPreflightSessionId === this.sessionId,
-								signal: controller.signal,
-							});
+					terraformPreflight =
+						documentationOnly || consoleCall
+							? null
+							: await this.#terraformPreflight(expandedText, {
+									previousTerraform:
+										this.#terraformPreflightContext && this.#terraformPreflightSessionId === this.sessionId,
+									signal: controller.signal,
+								});
 				} finally {
 					this.#terraformPreflightControllers.delete(controller);
 				}
@@ -8136,7 +8189,23 @@ export class AgentSession {
 									return clarificationText;
 								}
 							: undefined;
+			const explain = consoleCall?.explanation;
+			const consoleReceipt: AgentPromptOptions["preparedToolAnswer"] = consoleCall
+				? result => {
+						if (result.toolCallId !== calls[0]?.id) return;
+						if (explain) {
+							return {
+								systemPrompt: "You explain F5 Distributed Cloud concepts.",
+								instructions: "Answer the user directly and concisely.",
+								localTranscriptFor: result.toolName,
+								projectContext: () => [{ role: "user", content: explain, timestamp: message.timestamp }],
+							};
+						}
+						return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+					}
+				: undefined;
 			const preparedCallsOnChat =
+				!!consoleCall ||
 				!!schemaDocumentation ||
 				!!routedCalls?.length ||
 				nativeCall?.name === "tls_audit" ||
@@ -8153,6 +8222,7 @@ export class AgentSession {
 							preparedResponse,
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
+							preparedToolAnswer: consoleReceipt,
 							signal: options?.signal,
 							toolChoice: options?.toolChoice,
 							serverTools: options?.serverTools,

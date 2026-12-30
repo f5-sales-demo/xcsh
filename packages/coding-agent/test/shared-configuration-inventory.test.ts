@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { Agent } from "@f5-sales-demo/pi-agent-core";
+import { Agent, type AgentTool } from "@f5-sales-demo/pi-agent-core";
+import { type AssistantMessage, getBundledModel } from "@f5-sales-demo/pi-ai";
+import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import { Type } from "@sinclair/typebox";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import type { ConsoleRoute } from "../src/internal-urls/console-link-types";
@@ -10,6 +13,7 @@ import {
 	consoleInventoryRoutes,
 	inventoryObjectPath,
 	newConsoleInventoryQuery,
+	resolveInventoryScope,
 } from "../src/services/console-inventory";
 import { consoleInventoryIntent } from "../src/services/console-inventory-intent";
 import { readConsoleInventoryRoute } from "../src/services/console-inventory-read";
@@ -21,6 +25,7 @@ import type { ContextService } from "../src/services/xcsh-context";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { findAdjacentInventoryCards, inventoryCard } from "../src/session/http-load-balancer-inventory";
+import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";
 import { XcshConsoleTool } from "../src/tools/xcsh-console";
@@ -264,12 +269,13 @@ test("grounds follow-ups in a specific adjacent card and refuses ambiguous drill
 
 test("the typed Console tool dispatches the grounded query once and returns a receipt without rows", async () => {
 	const route = routeFor("Certificates");
-	const calls: string[] = [];
+	const calls: InventoryCard["query"][] = [];
+	let question = "Use xcsh_console to list certificates in Shared Configuration";
 	const tool = new XcshConsoleTool({
 		settings,
-		getActiveHumanQuestion: () => "Use xcsh_console to list certificates in Shared Configuration",
+		getActiveHumanQuestion: () => question,
 		showInventory: async (query: InventoryCard["query"]) => {
-			calls.push(query.routeId!);
+			calls.push(query);
 			return "See the inventory card for the result.";
 		},
 	} as unknown as ToolSession);
@@ -277,12 +283,129 @@ test("the typed Console tool dispatches the grounded query once and returns a re
 	expect(result.details.message).toContain("inventory card");
 	expect(result.details.links).toEqual([]);
 	await tool.execute("two", { action: "inventory", query: routeFor("Known Keys").id }, signal);
+	question = "Use xcsh_console to list certificates in Shared Configuration in namespace shared";
 	await tool.execute("three", { action: "inventory", query: route.id, namespace: "other" }, signal);
-	expect(calls).toEqual([route.id]);
+	expect(calls.map(query => query.routeId)).toEqual([route.id]);
+	question = "Use xcsh_console to list certificates in Shared Configuration";
+
+	const strictProviderArgs = {
+		action: "inventory" as const,
+		query: route.id,
+		name: "",
+		nameContains: "",
+		columns: ["name", "namespace", "status"],
+		workspace: "",
+		namespace: "",
+		objectNamespace: "",
+		collection: "forms" as const,
+	};
+	await tool.execute("strict", strictProviderArgs, signal);
+	expect(calls[1]).toEqual(calls[0]);
+	await tool.execute("default-scope-hint", { ...strictProviderArgs, namespace: "default" }, signal);
+	expect(calls[2]).toEqual(calls[0]);
+	question = "Explain what a certificate is, then list certificates in Shared Configuration.";
+	await tool.execute("mixed", strictProviderArgs, signal);
+	expect(calls[3]).toEqual(calls[0]);
+
+	question = 'Explain this quotation "Read the docs, then list certificates in Shared Configuration."';
+	await tool.execute("quoted", strictProviderArgs, signal);
+	expect(calls).toHaveLength(4);
 });
 
-test.each(["denied", "context change"] as const)(
-	"publishes completed compound cards before a later %s",
+test.each([
+	"Use xcsh_console inventory to list route-99d9accf98afe2366855",
+	"Explain in one sentence what a Shared Configuration certificate is, then list certificates in Shared Configuration.",
+])("prepares one Console call and a tool-free response for %s", async question => {
+	const explain = question.startsWith("Explain");
+	let modelCalls = 0;
+	const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
+	const auth = await AuthStorage.create(":memory:");
+	auth.setRuntimeApiKey(model.provider, "test-key");
+	const journal = SessionManager.inMemory();
+	const settings = Settings.isolated({ "compaction.enabled": false });
+	const reads: { routeId: string | undefined; namespace: string | undefined }[] = [];
+	let session: AgentSession | undefined;
+	const consoleTool = new XcshConsoleTool({
+		settings,
+		getActiveHumanQuestion: () => session?.getActiveHumanQuestion(),
+		async showInventory(query: InventoryCard["query"]) {
+			const route = routeFor("Certificates");
+			reads.push({ routeId: query.routeId, namespace: resolveInventoryScope(route, query.namespace).namespace });
+			return "See the inventory card for the result.";
+		},
+	} as unknown as ToolSession);
+	const quota: AgentTool = {
+		name: "xcsh_quotas",
+		label: "Quota",
+		description: "Read tenant quotas.",
+		parameters: Type.Object({}),
+		async execute() {
+			throw new Error("This prompt did not request quotas");
+		},
+	};
+	const tools = [consoleTool as unknown as AgentTool, quota];
+	const agent = new Agent({
+		initialState: { model, tools },
+		getApiKey: () => "test-key",
+		getToolChoice: () => session?.nextToolChoice(),
+		getPreparedToolCall: () => session?.toolChoiceQueue.peekPreparedToolCall(),
+		getPreparedTool: name => session?.getPreparedTool(name),
+		convertToLlm,
+		streamFn: (_model, context) => {
+			modelCalls++;
+			expect(context.tools).toBeUndefined();
+			expect(context.systemPrompt).toBe(
+				"You explain F5 Distributed Cloud concepts.\n\nAnswer the user directly and concisely.",
+			);
+			expect(context.messages.map(message => message.role)).toEqual(["user"]);
+			expect(context.messages[0]?.content).toBe(question.split(", then ")[0]);
+			const response: AssistantMessage = {
+				role: "assistant",
+				content: [{ type: "text", text: "A Shared Configuration certificate is a reusable TLS certificate." }],
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+				stopReason: "stop",
+				timestamp: Date.now(),
+			};
+			const stream = new AssistantMessageEventStream();
+			queueMicrotask(() => stream.push({ type: "done", reason: "stop", message: response }));
+			return stream;
+		},
+	});
+	session = new AgentSession({
+		agent,
+		sessionManager: journal,
+		settings,
+		modelRegistry: new ModelRegistry(auth),
+		toolRegistry: new Map<string, AgentTool>(tools.map(tool => [tool.name, tool])),
+	});
+	try {
+		await session.prompt(question);
+		expect(reads).toEqual([{ routeId: routeFor("Certificates").id, namespace }]);
+		const result = session.messages.findLast(message => message.role === "toolResult");
+		expect(result?.toolName).toBe(consoleTool.name);
+		expect(JSON.stringify(result?.content)).toContain("inventory card");
+		expect(modelCalls).toBe(explain ? 1 : 0);
+		expect(JSON.stringify(session.messages.at(-1))).toContain(
+			explain ? "reusable TLS certificate" : "inventory card",
+		);
+	} finally {
+		await session.dispose();
+		auth.close();
+	}
+});
+
+test.each(["denied", "context change", "matching tool checkpoint", "unrelated tool checkpoint"] as const)(
+	"keeps inventory reads scoped through %s",
 	async ending => {
 		const auth = await AuthStorage.create(":memory:");
 		const local = Settings.isolated({
@@ -351,6 +474,71 @@ test.each(["denied", "context change"] as const)(
 			contextService: context as unknown as ContextService,
 		});
 		try {
+			if (ending === "matching tool checkpoint" || ending === "unrelated tool checkpoint") {
+				const route = routeFor("Known Labels");
+				journal.appendMessage({ role: "user", content: "List known labels", timestamp: Date.now() });
+				const run = session.showInventoryFromTool(
+					newConsoleInventoryQuery(route),
+					captureNextContextExecution(local),
+					undefined,
+					"inventory-call",
+				);
+				try {
+					await Promise.race([
+						secondRequest.promise,
+						run.then(() => {
+							throw new Error("No inventory request");
+						}),
+					]);
+					journal.appendMessage({
+						role: "assistant",
+						api: "openai-responses",
+						provider: "openai-codex",
+						model: "fixture",
+						timestamp: Date.now(),
+						stopReason: "toolUse",
+						usage: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 0,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+						content: [
+							{
+								type: "toolCall",
+								id: ending === "matching tool checkpoint" ? "inventory-call" : "another-call",
+								name: "xcsh_console",
+								arguments: { action: "inventory", query: route.id },
+							},
+						],
+					});
+					secondResponse.resolve(Response.json({ label: [{ key: "example", value: "enabled" }] }));
+					const response = await run;
+					const card = session.getInventoryCard();
+					if (ending === "matching tool checkpoint") {
+						expect(response).toBe("See the inventory card for the result.");
+						expect(card?.query).toMatchObject({ namespace, routeId: route.id });
+						const repeated = await session.showInventoryFromTool(
+							newConsoleInventoryQuery(route),
+							captureNextContextExecution(local),
+							undefined,
+							"duplicate-call",
+						);
+						expect(repeated).toBe(response);
+						expect(requests).toEqual([route.id]);
+						expect(session.getInventoryCard()?.id).toBe(card?.id);
+					} else {
+						expect(response).toBe("The XC inventory read was cancelled.");
+						expect(card).toBeUndefined();
+					}
+				} finally {
+					secondResponse.resolve(Response.json({ label: [] }));
+					await run.catch(() => {});
+				}
+				return;
+			}
 			await session.prompt("Show certificates in Shared Configuration in namespace other");
 			expect(requests).toHaveLength(0);
 			const run = session.prompt("List certificates and known labels in Shared Configuration");

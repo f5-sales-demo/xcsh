@@ -25,6 +25,8 @@ export type StreamFn = (
 /** Analyze host-selected evidence in a single tools-disabled response phase. */
 export interface PreparedAnalysis {
 	instructions: string;
+	/** Replace the session system prompt for this isolated request. */
+	systemPrompt?: string;
 	/** Mark the response for local transcript handling and use an isolated provider request. */
 	localTranscriptFor?: string;
 	projectContext?: (messages: AgentMessage[], model: Model) => AgentMessage[];
