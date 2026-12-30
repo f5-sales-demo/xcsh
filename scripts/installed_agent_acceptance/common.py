@@ -117,8 +117,13 @@ def digest(path: pathlib.Path) -> str:
     return h.hexdigest()
 
 
-def print_case_result(label: str, receipt: Json, *, suffix: str = "") -> None:
+def print_case_result(label: str, receipt: Json) -> None:
     """Log the public case result and the same safe diagnostic as its receipt."""
+    suffix = (
+        f" ({receipt['failureStage']}, {receipt['failureType']})"
+        if "failureStage" in receipt
+        else ""
+    )
     diagnostic = receipt.get("diagnostic")
     if receipt["result"] == "fail" and diagnostic:
         suffix += " " + json.dumps(diagnostic, sort_keys=True)

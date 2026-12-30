@@ -49,14 +49,16 @@ class TerminalScreenTest(unittest.TestCase):
             "xcsh v34.0.1\r\n+--------------------+\r\n"
             "Anthropic · LiteLLM\r\nFixture transcript\r\n+-< 127:demo-app >------+"
         )
-        journey._terminal = terminal
 
         def wait(predicate, label):
             assert label == "applied-restore"
             assert predicate()
 
         terminal.wait_for_startup.side_effect = wait
-        with patch.object(journey, "record_capture") as capture:
+        with (
+            patch.object(journey, "_terminal", terminal, create=True),
+            patch.object(journey, "record_capture") as capture,
+        ):
             journey.capture_ready("applied-restore", ":demo-app", startup=True)
         capture.assert_called_once_with("applied-restore")
 
@@ -85,7 +87,6 @@ class TerminalWaitTest(unittest.TestCase):
         terminal.launch_phase = "initial-launch"
         terminal.last_checkpoint = None
         terminal.launched_at = 0.0
-        terminal.startup_deadline = 90.0
         return terminal
 
     def test_readiness_in_the_final_read_is_accepted(self):
@@ -234,21 +235,23 @@ class TerminalWaitTest(unittest.TestCase):
 
     def test_failed_startup_cases_stay_red_and_report_only_safe_fields(self):
         cases = (
-            (7, None, None, "input-handler", None, 0, "child-exited"),
-            (None, None, None, "input-handler", None, 90_000, "deadline-exceeded"),
+            (
+                7,
+                None,
+                None,
+                {"stage": "input-handler", "reason": "child-exited", "elapsedMs": 0},
+            ),
+            (None, None, None, {"stage": "input-handler"}),
             (
                 None,
                 80,
                 85,
-                "quiet-picker",
-                "input-handler",
-                90_000,
-                "deadline-exceeded",
+                {"stage": "quiet-picker", "lastCompletedCheckpoint": "input-handler"},
             ),
         )
-        for exit_code, ready, frame, stage, last_checkpoint, elapsed, reason in cases:
+        for exit_code, ready, frame, expected in cases:
             with (
-                self.subTest(stage=stage, reason=reason),
+                self.subTest(exit_code=exit_code, expected=expected),
                 tempfile.TemporaryDirectory() as directory,
             ):
                 root = pathlib.Path(directory)
@@ -295,16 +298,16 @@ class TerminalWaitTest(unittest.TestCase):
                     redirect_stdout(output),
                 ):
                     assert run_startup_matrix(options, ["startup-quiet"], [36]) == 1
-                capture.assert_called_once_with(f"failed-{stage}")
+                capture.assert_called_once_with(f"failed-{expected['stage']}")
                 send.assert_not_called()
                 diagnostic = {
                     "launchPhase": "initial-launch",
-                    "lastCompletedCheckpoint": last_checkpoint,
-                    "stage": stage,
-                    "reason": reason,
-                    "elapsedMs": elapsed,
+                    "lastCompletedCheckpoint": None,
+                    "reason": "deadline-exceeded",
+                    "elapsedMs": 90_000,
                     "timeoutSeconds": 90,
                     "exitCode": exit_code,
+                    **expected,
                 }
                 receipt = json.loads(
                     (root / "receipts/startup-quiet-36.json").read_text()
@@ -327,7 +330,6 @@ class TerminalWaitTest(unittest.TestCase):
         journey = StartupJourney.__new__(StartupJourney)
         journey.case = "startup-quiet"
         terminal = Mock()
-        journey._terminal = terminal
         picker = "Add Model Provider"
         terminal.screen.text.return_value = picker
         terminal.has_editor.return_value = True
@@ -340,7 +342,10 @@ class TerminalWaitTest(unittest.TestCase):
             assert predicate()
 
         terminal.wait.side_effect = wait
-        with patch.object(journey, "capture"):
+        with (
+            patch.object(journey, "_terminal", terminal, create=True),
+            patch.object(journey, "capture"),
+        ):
             journey.exercise(Mock(), Mock(), "", ([], {}, Mock()), None)
         assert terminal.send.call_args_list == [call("\x1b"), call("/help")]
 
@@ -376,9 +381,12 @@ class TerminalWaitTest(unittest.TestCase):
                                 frame_at=start + 88,
                             ),
                         ):
+
+                            def picker_visible(terminal: Terminal = terminal) -> bool:
+                                return "Add Model Provider" in terminal.screen.text()
+
                             _, screen_ms = terminal.wait_for_startup(
-                                lambda: "Add Model Provider" in terminal.screen.text(),
-                                "picker",
+                                picker_visible, "picker"
                             )
                         assert 88_000 <= screen_ms <= 88_050
 

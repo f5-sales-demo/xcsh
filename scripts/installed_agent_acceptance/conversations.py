@@ -61,7 +61,7 @@ from .profiles import (
     session_files,
 )
 from .quota import configure_litellm, current_messages
-from .terminal import INPUT_READY, Terminal, TerminalWaitError
+from .terminal import Terminal, TerminalWaitError
 from .xc_api_cases import (
     CASE_NAMES,
     CRUD_CASES,
@@ -492,7 +492,7 @@ class ConversationRun:
                 ),
                 "target-context-validation",
             )
-            wait_for_input(terminal, start=input_start)
+            terminal.wait_for_input("conversation-input", start=input_start)
             terminal.capture_selection("switched", "default")
             require(
                 namespace_command(
@@ -930,11 +930,6 @@ def check_payload(expected: object, actual: object) -> None:
         require(expected == actual, "request field differs")
 
 
-def wait_for_input(terminal: Terminal, start: int = 0) -> None:
-    """Wait for the PTY input handler before entering a request."""
-    terminal.wait(lambda: INPUT_READY in terminal.raw[start:], "conversation-input")
-
-
 def run_conversations(
     options: RunOptions, selected: list[str] | None, model: str | None
 ) -> int:
@@ -987,12 +982,7 @@ def run_cases(
     for name in selected or STOCK_CASES:
         receipt = ConversationRun(options, name, model, audit_source).execute()
         receipts.append(receipt)
-        failure = (
-            f" ({receipt['failureStage']}, {receipt['failureType']})"
-            if "failureStage" in receipt
-            else ""
-        )
-        print_case_result(name, receipt, suffix=failure)
+        print_case_result(name, receipt)
         write_json(options.output / "receipts" / f"conversation-{name}.json", receipt)
     passed = all(receipt["result"] == "pass" for receipt in receipts)
     write_json(

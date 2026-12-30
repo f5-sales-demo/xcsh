@@ -495,8 +495,16 @@ class StartupJourney:
             self.capture(
                 "resume-picker", "Resume a previous session", "Fixture conversa"
             )
+            self.terminal.send("Fixture")
+            self.capture(
+                "resume-target", "Search: Fixture", "Fixture conversa", "1 / 1"
+            )
             self.terminal.send("\r")
-            self.capture_ready("resumed-unbound", "Fixture transcript", PROFILE)
+            self.capture("resumed-unbound", "Fixture transcript", "Command Center")
+            require(
+                not self.terminal.has_context_indicator(),
+                "resuming the unbound session selected a context",
+            )
         elif self.case == "startup-resume-missing":
             name = PROJECT_CONTEXT_ID if fixture.shared_profiles else "missing-profile"
             self.capture_ready(

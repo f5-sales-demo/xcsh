@@ -831,8 +831,7 @@ def conversation(
     """Run one dialogue in its own profile and dispose of private observations."""
     receipts: list[Json] = []
     start = len(fixture.events.requests)
-    failure = None
-    diagnostic = None
+    failure: Json = {}
     with tempfile.TemporaryDirectory(
         prefix="conversation-", dir=fixture.private
     ) as directory:
@@ -868,13 +867,14 @@ def conversation(
             if saved != {p.name: p.read_bytes() for p in contexts.glob("*.json")}:
                 fail("saved synthetic profile bytes changed")
         except (AcceptanceError, OSError, ValueError, KeyError) as error:
-            if isinstance(error, TerminalWaitError):
-                diagnostic = error.diagnostic()
-            failure = (
-                str(error)
+            failure = {
+                "failedAt": len(receipts) + 1,
+                "failure": str(error)
                 if isinstance(error, AcceptanceError)
-                else type(error).__name__
-            )
+                else type(error).__name__,
+            }
+            if isinstance(error, TerminalWaitError):
+                failure["diagnostic"] = error.diagnostic()
         finally:
             terminal.close()
     writes = sum(
@@ -892,8 +892,7 @@ def conversation(
         "turns": receipts,
         "expectedTurns": len(case["turns"]),
         "tenantWrites": writes,
-        **({"failedAt": len(receipts) + 1, "failure": failure} if failure else {}),
-        **({"diagnostic": diagnostic} if diagnostic else {}),
+        **failure,
     }
 
 

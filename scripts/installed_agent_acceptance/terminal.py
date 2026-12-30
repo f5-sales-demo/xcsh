@@ -246,7 +246,6 @@ class Terminal:
         self.launch_phase = launch_phase
         self.last_checkpoint: str | None = None
         self.launched_at = time.monotonic()
-        self.startup_deadline = self.launched_at + STARTUP_TIMEOUT_SECONDS
         self.process = self.io.files.enter_context(
             subprocess.Popen(  # noqa: S603 - validated absolute CLI path and exact argv, no shell
                 args,
@@ -351,7 +350,8 @@ class Terminal:
         self, predicate: Callable[[], bool], label: str, *, seconds: float | None = None
     ) -> int:
         start = self.launched_at if seconds is None else time.monotonic()
-        deadline = self.startup_deadline if seconds is None else start + seconds
+        timeout = STARTUP_TIMEOUT_SECONDS if seconds is None else seconds
+        deadline = start + timeout
         while True:
             exit_code = self.process.poll()
             now = time.monotonic()
@@ -366,13 +366,17 @@ class Terminal:
                 self.capture("failed-" + label)
                 raise TerminalWaitError(
                     label,
-                    STARTUP_TIMEOUT_SECONDS if seconds is None else seconds,
+                    timeout,
                     round((now - start) * 1000),
                     exit_code,
                     self.launch_phase,
                     self.last_checkpoint,
                 )
             self.pump(min(0.05, deadline - now))
+
+    def wait_for_input(self, label: str, *, start: int) -> None:
+        """Wait for a fresh input handler during an in-session transition."""
+        self.wait(lambda: INPUT_READY in self.raw[start:], label)
 
     def settle(self, seconds: float = 0.4) -> None:
         """Observe settle for the acceptance fixture."""
