@@ -1,4 +1,6 @@
 import { type IncomingHttpHeaders, request } from "node:http";
+import { finished } from "node:stream/promises";
+import parser, { type Token } from "stream-json/parser.js";
 import type { ConsoleProxy } from "./proxy";
 import { consolePageLink, SESSION_COOKIE, surveyConsoleRequest } from "./routes";
 import { digest, retryAfterMs, type SurveyCatalog, type SurveyResult } from "./survey-queue";
@@ -11,6 +13,9 @@ type ReferenceScope = {
 	catalog: SurveyCatalog;
 };
 export const surveyResponseLimit = 6 * 1024 * 1024;
+const referencePrefixes = ["http://", "https://", "/web/", "/managed_tenant/"];
+const maxReferenceBytes = 16 * 1024;
+const maxReferences = 4096;
 const fileExtension = /\.(?:css|html|ico|jpe?g|m?js|json|map|pdf|png|svg|webp|woff2?)$/i;
 
 function readDocument(proxy: ConsoleProxy, path: string, signal: AbortSignal): Promise<Document | undefined> {
@@ -56,15 +61,76 @@ export function isSurveyJson(contentType: string): boolean {
 	return /^application\/(?:[\w.-]+\+)?json$/.test(contentType);
 }
 
+export function inspectSurveyJson(source: URL) {
+	const tokens = parser.asStream({
+		packValues: false,
+		streamKeys: false,
+		streamStrings: true,
+		streamNumbers: true,
+	});
+	const complete = finished(tokens, { cleanup: true }).then(
+		() => true,
+		() => false,
+	);
+	const references = new Set<string>();
+	let seen = false;
+	let limited = false;
+	let value: string | undefined;
+	let bytes = 0;
+	tokens.on("data", (token: Token) => {
+		seen = true;
+		if (token.name === "startString") value = "";
+		if (token.name === "stringChunk" && value !== undefined) {
+			const candidate = value + token.value;
+			value = candidate;
+			if (!referencePrefixes.some(prefix => candidate.startsWith(prefix) || prefix.startsWith(candidate))) {
+				value = undefined;
+			} else if (Buffer.byteLength(value) > maxReferenceBytes) {
+				limited = true;
+				value = undefined;
+			}
+		}
+		if (token.name === "endString" && value) {
+			const candidate = value;
+			const url =
+				referencePrefixes.some(prefix => candidate.startsWith(prefix)) && URL.canParse(candidate, source.href)
+					? new URL(candidate, source)
+					: undefined;
+			if (url?.origin === source.origin && !url.username && !url.password && !references.has(value)) {
+				bytes += Buffer.byteLength(value);
+				if (bytes > surveyResponseLimit || references.size >= maxReferences) limited = true;
+				else references.add(value);
+			}
+			value = undefined;
+		}
+	});
+	return {
+		write(chunk: Uint8Array): Promise<void> {
+			if (tokens.destroyed) return Promise.resolve();
+			return new Promise(resolve => tokens.write(chunk, () => resolve()));
+		},
+		async finish() {
+			if (!tokens.destroyed) tokens.end();
+			if (!(await complete) || !seen) return { gap: "parse-failed" as const };
+			if (limited) return { gap: "truncated" as const };
+			return { jsonReferences: [...references] };
+		},
+		close() {
+			tokens.destroy();
+		},
+	};
+}
+
 export async function collectConsoleResponseReferences(
 	contents: string,
 	contentType: string,
 	{ source, prefix, catalog }: ReferenceScope,
 	location?: string,
+	jsonReferences?: readonly string[],
 ) {
 	const found = new Map<string, Reference>();
 	const jobs = new Map<string, { template: string; path: string }>();
-	const references = new Set<string>();
+	const references = new Set(jsonReferences);
 	let base = source;
 	if (location) references.add(location);
 	if (contentType === "text/html" && contents) {
@@ -90,7 +156,7 @@ export async function collectConsoleResponseReferences(
 		while (pending.length) {
 			const value = pending.pop();
 			if (typeof value === "string") {
-				if (/^(?:https?:\/\/|\/web\/|\/managed_tenant\/)/.test(value)) references.add(value);
+				if (referencePrefixes.some(prefix => value.startsWith(prefix))) references.add(value);
 			} else if (value && typeof value === "object") {
 				for (const child of Object.values(value)) pending.push(child);
 			}

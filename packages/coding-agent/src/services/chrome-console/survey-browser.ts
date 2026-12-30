@@ -54,6 +54,7 @@ type Target = {
 	subject?: Subject;
 	signal: AbortSignal;
 	discover?: boolean;
+	maxPages?: number;
 	progress?: SurveyProgress;
 	onProgress?: (progress: SurveyProgress, discovered: SurveyJob[]) => Promise<void>;
 	// A shorter budget can be supplied by the Chrome fixtures.
@@ -65,7 +66,9 @@ const noAction =
 const controlSelector =
 	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
 const controlLimit = 40;
+const requestLogLimit = 2000;
 const pageLimit = 12;
+export const maxSurveyPages = 128;
 type HitPoint = { x: number; y: number };
 type ControlPoint = HitPoint & { control: Control };
 type BlockedControl = {
@@ -240,6 +243,14 @@ function inspectDocument(
 			const namedBy = labelledBy ? document.getElementById(labelledBy) : undefined;
 			const name = parent.getAttribute("aria-label") || (namedBy ? label(namedBy) : "");
 			if (name) hierarchy.unshift(name.trim().slice(0, 180));
+		}
+		const widget = role === "tab" ? element.closest("udd-widget") : null;
+		if (widget) {
+			const headings = Array.from(widget.querySelectorAll(".widget-header-layout h3"))
+				.filter(heading => heading.closest("udd-widget") === widget && visible(heading))
+				.map(label)
+				.filter(Boolean);
+			if (headings.length === 1) hierarchy.push(headings[0]!);
 		}
 		const control: Control = {
 			role,
@@ -577,7 +588,10 @@ export async function visitSurveyPage(target: Target) {
 	const captures = new Set<Promise<void>>();
 	let activity = performance.now();
 	let exactObjectRead = false;
+	const requestSummary = new Map<string, RequestStatus & { count: number }>();
 	let requestsTruncated = false;
+	let requestSummaryTruncated = false;
+	let firstRateLimit: RequestStatus | undefined;
 	let collecting = true;
 	let action = "navigation";
 	const responseGaps = new Set(progress.responseGaps);
@@ -590,8 +604,14 @@ export async function visitSurveyPage(target: Target) {
 		return url.origin === proxy.origin ? url.pathname : undefined;
 	};
 	const record = (entry: RequestStatus) => {
-		if (requests.length < 2000) requests.push(entry);
+		if (entry.status === 429) firstRateLimit ??= entry;
+		if (requests.length < requestLogLimit) requests.push(entry);
 		else requestsTruncated = true;
+		const key = JSON.stringify(entry);
+		const previous = requestSummary.get(key);
+		if (previous) previous.count++;
+		else if (requestSummary.size < requestLogLimit) requestSummary.set(key, { ...entry, count: 1 });
+		else requestSummaryTruncated = true;
 	};
 	const track = (request: HTTPRequest) => {
 		const path = privatePath(request);
@@ -667,6 +687,7 @@ export async function visitSurveyPage(target: Target) {
 						reply.contentType,
 						{ source, prefix, catalog },
 						reply.location,
+						reply.jsonReferences,
 					);
 					if (!collecting) return;
 					for (const job of evidence.discovered) add(job);
@@ -683,7 +704,7 @@ export async function visitSurveyPage(target: Target) {
 	});
 	const landing = () => routePath(page.url(), target);
 	const landingTemplate = (route: string) => (route === path ? template : catalog.normalize(route));
-	const rateLimit = () => requests.find(request => request.status === 429);
+	const rateLimit = () => firstRateLimit;
 	const finish = (result: SurveyResult, interactions: "complete" | "pending" | "unavailable" = "unavailable") => {
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
@@ -695,7 +716,7 @@ export async function visitSurveyPage(target: Target) {
 				responses:
 					!proxy.observeResponses ||
 					responseGaps.size ||
-					requestsTruncated ||
+					requestSummaryTruncated ||
 					captures.size ||
 					pending.size ||
 					readiness.some(step => !step.settled)
@@ -708,6 +729,7 @@ export async function visitSurveyPage(target: Target) {
 			structure,
 			requests,
 			requestsTruncated,
+			...(requestsTruncated ? { requestSummary: [...requestSummary.values()], requestSummaryTruncated } : {}),
 			exactObjectRead,
 			responses,
 			readiness,
@@ -1000,15 +1022,17 @@ export async function visitSurveyPage(target: Target) {
 		let trail: Branch = [];
 		let steps = 0;
 		let pages = 0;
+		const pagingBudget = target.maxPages ?? pageLimit;
+		const controlBudget = controlLimit + Math.max(0, pagingBudget - pageLimit);
 		let needsRestore = false;
 		const deferred: Branch[] = [];
 		enqueue(current, trail);
 		await saveProgress();
-		while (progress.pending.length && steps < controlLimit && !rateLimit()) {
+		while (progress.pending.length && steps < controlBudget && !rateLimit()) {
 			const branch = progress.pending[0]!;
 			const step = branch.at(-1)!;
 			const parents = branch.slice(0, -1);
-			if (pages >= pageLimit && branch.some(item => item.control.action === "page")) {
+			if (pages >= pagingBudget && branch.some(item => item.control.action === "page")) {
 				deferred.push(progress.pending.shift()!);
 				continue;
 			}
