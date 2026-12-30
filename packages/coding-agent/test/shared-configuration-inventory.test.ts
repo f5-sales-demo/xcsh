@@ -3,6 +3,7 @@ import { Agent, type AgentTool } from "@f5-sales-demo/pi-agent-core";
 import { type AssistantMessage, getBundledModel } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { Type } from "@sinclair/typebox";
+import { remainingSharedReportFixtures } from "../scripts/shared-report-fixtures";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import type { ConsoleRoute } from "../src/internal-urls/console-link-types";
@@ -815,3 +816,88 @@ test.each([
 	expect(await document?.analyze?.(signal)).toContain("named object");
 	expect(document?.consoleLinks?.size).toBe(1);
 });
+
+const transportValue = "fixture-private-transport-value";
+const reportFixtures = remainingSharedReportFixtures(namespace, tenant, transportValue);
+const firstFacts: Readonly<Record<string, string>> = {
+	advertise_policy: "Protocol · TCP",
+	alert_policy: "Receivers · 1",
+	alert_receiver: "Delivery channel · Slack",
+	api_definition: "Schema coverage · Strict",
+	cdn_cache_rule: "Cache action · Eligible",
+	report_config: "Report type · WAAP",
+	ticket_tracking_system: "Ticket system · Jira",
+	forward_proxy_policy: "Policy action · Ordered rules",
+	authorization_server: "Last JWKS fetch status · STATUS_SUCCEEDED",
+	bgp_asn_set: "ASN entries · 2",
+	ip_prefix_set: "IPv4 prefix entries · 1",
+	rate_limiter: "Configured limits · 1",
+	user_identification: "Identification rules · 2",
+	waf_exclusion_policy: "Exclusion rules · 1",
+};
+
+test.each(Object.entries(reportFixtures))(
+	"loads the %s named report, Console link and Summary",
+	async (kind, fixture) => {
+		const route = routes.find(
+			route => route.reader?.kind === "collection" && route.reader.detail?.objectKind === kind,
+		);
+		if (!route || route.reader?.kind !== "collection")
+			throw new Error(`Missing Shared Configuration route for ${kind}`);
+
+		const catalog = require("../src/internal-urls/console-links.generated.json") as ConsoleRoute[];
+		const drawer = catalog.find(entry => entry[0] === route.detailRoute);
+		const page = drawer?.[6][0] ? drawer : catalog.find(entry => entry[0] === route.id);
+		expect(page).toBeDefined();
+		const expectedUrl = origin + page![1].replace("{name}", item.name);
+		const requestPath = `${route.reader.path.replace("{namespace}", namespace)}/${item.name}`;
+		const client = new XCSHApiClient({
+			apiUrl: origin,
+			apiToken: secret,
+			fetch: async (input, init) => {
+				expect(new URL(String(input)).pathname).toBe(requestPath);
+				expect(init?.method).toBe("GET");
+				return Response.json({ ...item, spec: fixture.spec });
+			},
+		});
+
+		let summaryInput: string | undefined;
+		const document = await readInventoryResourceDocument(
+			client,
+			route,
+			item.name,
+			subject,
+			new Map(),
+			() => {},
+			signal,
+			{
+				console: context,
+				analyze: async analysis => {
+					summaryInput = JSON.stringify(analysis.prepare());
+					return analysis.render('{"order":["setting1"]}');
+				},
+			},
+		);
+		for (const marker of fixture.markers) expect(document?.markdown.replaceAll("\\", "")).toContain(marker);
+		expect(document?.markdown).toContain(`(<${expectedUrl}>)`);
+		expect(document?.consoleLinks).toEqual(new Set([expectedUrl]));
+		const summary = await document?.analyze?.(signal);
+		expect(summary?.replaceAll("\\", "")).toContain(firstFacts[kind]!);
+		expect(summaryInput).toBeDefined();
+		for (const excluded of [secret, transportValue]) {
+			expect(document?.markdown).not.toContain(excluded);
+			expect(summary).not.toContain(excluded);
+		}
+		for (const excluded of [
+			secret,
+			transportValue,
+			"fixture-target",
+			"fixture-api",
+			"fixture-rule",
+			"tickets.example.test",
+			"auth.example.test",
+			item.name,
+		])
+			expect(summaryInput).not.toContain(excluded);
+	},
+);
