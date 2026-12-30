@@ -30,8 +30,15 @@ import { terrainHeight, terrainRuns, terrainWidth } from "./regional-edge-map-te
 export type RegionalEdgeMapStyle = SettingValue<"tui.regionalEdgeMapStyle">;
 type MapStyle = "ascii" | Exclude<RegionalEdgeMapStyle, "auto">;
 
+export interface MapImageCutout {
+	left: number;
+	width: number;
+	rows: number;
+}
+
 interface MapViewport {
 	framed?: boolean;
+	cutout?: MapImageCutout;
 	bounds?: MapBounds;
 	keepCenter?: boolean;
 	maxRows?: number;
@@ -527,6 +534,7 @@ function brailleMapPng(
 	borders: readonly ProjectedBoundary[],
 	wet: VisibleWater | undefined,
 	inset: number,
+	cutout: Parameters<RegionalEdgeMapRaster["png"]>[0],
 ): Buffer {
 	const dx = (width - inset * 2) / (coastline.columns * 2);
 	const dy = height / (rows * 4);
@@ -573,7 +581,7 @@ function brailleMapPng(
 		const border = Bun.color(theme.getFgHex("borderMuted"), "[rgb]")!;
 		raster.frameSides(inset, background, border);
 	}
-	return raster.png();
+	return raster.png(cutout);
 }
 
 interface MapImageFrame {
@@ -586,7 +594,7 @@ interface MapImageFrame {
 /** Reuse the standard terminal image lifecycle for the composited Braille map. */
 export class RegionalEdgeMapImage {
 	#entry?: MapImageFrame;
-	#displayed?: { width: number; height: number; image: Image };
+	#displayed?: { width: number; height: number; image: Image; cutoutKey?: string };
 
 	constructor(
 		private readonly refresh: () => void,
@@ -603,6 +611,18 @@ export class RegionalEdgeMapImage {
 		this.#entry = this.#displayed = undefined;
 	}
 
+	heldFrame(columns: number, rows: number, cutoutKey?: string): string[] | undefined {
+		const cells = getCellDimensions();
+		const displayed = this.#displayed;
+		if (
+			displayed?.width === Math.round(columns * cells.widthPx) &&
+			displayed.height === Math.round(rows * cells.heightPx) &&
+			displayed.cutoutKey === cutoutKey
+		) {
+			return displayed.image.render(columns + 2);
+		}
+	}
+
 	render(
 		coastline: Coastline,
 		rows: number,
@@ -610,6 +630,7 @@ export class RegionalEdgeMapImage {
 		borders: readonly ProjectedBoundary[],
 		wet?: VisibleWater,
 		framed = false,
+		cutout?: MapImageCutout,
 	): string[] | undefined {
 		if (!this.showImages()) {
 			this.dispose();
@@ -620,6 +641,7 @@ export class RegionalEdgeMapImage {
 		const inset = framed ? Math.round(cells.widthPx) : 0;
 		const width = Math.round(columns * cells.widthPx);
 		const height = Math.round(rows * cells.heightPx);
+		const cutoutKey = cutout && JSON.stringify(cutout);
 		const key = JSON.stringify([
 			width,
 			height,
@@ -630,6 +652,7 @@ export class RegionalEdgeMapImage {
 			[...markers],
 			borders.map(({ id, opacity, color }) => [id, opacity, color]),
 			wet && [wet.frame.data.id, wet.frame.opacity],
+			cutoutKey,
 		]);
 		if (this.#displayed && (this.#displayed.width !== width || this.#displayed.height !== height)) this.dispose();
 		if (this.#entry?.theme !== theme || this.#entry.key !== key) {
@@ -639,7 +662,12 @@ export class RegionalEdgeMapImage {
 			void Promise.resolve()
 				.then(async () => {
 					if (this.#entry !== entry) return;
-					const png = brailleMapPng(coastline, rows, markers, width, height, borders, wet, inset);
+					const pixels = cutout && {
+						left: Math.round(cutout.left * cells.widthPx),
+						right: Math.round((cutout.left + cutout.width) * cells.widthPx),
+						bottom: Math.round(cutout.rows * cells.heightPx),
+					};
+					const png = brailleMapPng(coastline, rows, markers, width, height, borders, wet, inset, pixels);
 					entry.image = new Image(
 						png.toBase64(),
 						"image/png",
@@ -670,7 +698,7 @@ export class RegionalEdgeMapImage {
 		const entry = this.#entry;
 		if (!entry?.image || entry.status === "preparing") {
 			// Keep the placed frame while the next pose is rasterized and prepared.
-			return this.#displayed?.image.render(columns + 2);
+			return this.heldFrame(columns, rows, cutoutKey);
 		}
 		const image = entry.image;
 		const lines = image.render(columns + 2);
@@ -680,7 +708,7 @@ export class RegionalEdgeMapImage {
 			this.#displayed = undefined;
 			return undefined;
 		}
-		this.#displayed = { width, height, image };
+		this.#displayed = { width, height, image, cutoutKey };
 		return lines;
 	}
 }
@@ -758,7 +786,7 @@ export function renderRegionalEdgeMap(
 	if (layers) borders.push(...projectBoundaries(layers, frame, columns * 2, rows * 4, viewport.moving));
 	const canRenderGraphics = !ascii && preference !== "quadrants" && TERMINAL.imageProtocol;
 	const graphics = canRenderGraphics
-		? image?.render(coastline, rows, markers, borders, wet, viewport.framed)
+		? image?.render(coastline, rows, markers, borders, wet, viewport.framed, viewport.cutout)
 		: undefined;
 	if (!canRenderGraphics) image?.dispose();
 	const textStyle = ascii ? "ascii" : preference === "braille" || image?.pending ? "braille" : "quadrants";

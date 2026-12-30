@@ -38,23 +38,15 @@ export class RegionalEdgePanel implements Component {
 	render(width: number): string[] {
 		if (this.#width !== width) this.invalidate();
 		this.#width = width;
-		const lines = this.explorer.render(width).slice(1);
+		const lines = this.explorer.render(width, this.#menuHeight()).slice(1);
 		const { toggleStart, toggleEnd, closeStart, closeEnd } = this.explorer.bar;
 		if (lines[0]) {
 			const [start, end] = this.#closeFocused ? [closeStart, closeEnd] : [toggleStart, toggleEnd];
 			lines[0] = highlightTranscript(lines[0], start, end, width);
 		}
-		this.#menu = undefined;
-		if (!this.explorer.dropdownOpen) return lines;
-		const menuWidth = Math.min(46, width - toggleStart);
-		const height = this.#menuHeight();
-		if (menuWidth < 6 || height < 1) {
-			this.explorer.dismissDropdown();
-			return lines;
-		}
-		const menu = this.explorer.renderDropdown(menuWidth, height);
-		while (lines.length <= menu.length) lines.push("");
-		this.#menu = { top: 1, left: toggleStart, width: menuWidth, lines: menu };
+		this.#menu = this.explorer.dropdown;
+		if (!this.#menu) return lines;
+		while (lines.length <= this.#menu.lines.length) lines.push("");
 		return paintTranscriptOverlay(lines, this.#menu, width);
 	}
 

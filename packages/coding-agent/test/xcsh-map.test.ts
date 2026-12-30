@@ -228,11 +228,14 @@ test("frames the fullscreen Regional Edges dropdown with keyboard and mouse cont
 
 		expect(view().join("\n")).not.toMatch(braille);
 		setTerminalImageProtocol(ImageProtocol.Kitty);
-		const graphics = async () => {
+		const graphics = async (selectorOpen = false) => {
 			for (let i = 0; i < 100; i++) {
-				const marker = paint()
-					.join("\n")
-					.match(/\x1b\]777;xcsh-image-frame;(\d+);/u);
+				const frame = paint().join("\n");
+				const marker = frame.match(/\x1b\]777;xcsh-image-frame;(\d+);/u);
+				if (selectorOpen && !frame.includes("dal3-dal")) {
+					await Bun.sleep(10);
+					continue;
+				}
 				const image = marker && inspectionImages().find(image => image.id === Number(marker[1]));
 				if (image) {
 					expect(getImageDimensions(image.data, image.mimeType)).toEqual({ widthPx: 1120, heightPx: 627 });
@@ -243,15 +246,28 @@ test("frames the fullscreen Regional Edges dropdown with keyboard and mouse cont
 			throw new Error("The map did not produce a Kitty image at the measured cell resolution.");
 		};
 		const firstImage = await graphics();
-		const png = Buffer.from(firstImage, "base64");
-		const idat = png.indexOf("IDAT");
-		const scanlines = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
-		expect([...scanlines.subarray(25, 28)]).toEqual(Bun.color(theme.getFgHex("borderMuted"), "[rgb]")!);
+		const pixels = (data: string) => {
+			const png = Buffer.from(data, "base64");
+			const idat = png.indexOf("IDAT");
+			return {
+				channels: png[25] === 6 ? 4 : 3,
+				raster: inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4))),
+			};
+		};
+		const closed = pixels(firstImage);
+		expect([...closed.raster.subarray(25, 28)]).toEqual(Bun.color(theme.getFgHex("borderMuted"), "[rgb]")!);
 		key("\r");
-		const open = paint().join("\n");
-		expect(open).not.toContain("xcsh-image-frame");
-		expect(Bun.stripANSI(open)).toMatch(braille);
-		expect(Bun.stripANSI(open)).not.toMatch(/[\u2580-\u259f]/u);
+		expect(paint().some(line => line.includes("xcsh-image-frame"))).toBe(true);
+		const withSelector = pixels(await graphics(true));
+		expect(withSelector.channels).toBe(4);
+		expect(withSelector.raster[1 + 3 * 16 * 4 + 3]).toBe(0);
+		expect(withSelector.raster[4]).toBe(255);
+		const y = 580;
+		const x = 860;
+		const before = y * (1120 * closed.channels + 1) + 1 + x * closed.channels;
+		const after = y * (1120 * 4 + 1) + 1 + x * 4;
+		expect(withSelector.raster.subarray(after, after + 3)).toEqual(closed.raster.subarray(before, before + 3));
+		expect(withSelector.raster[after + 3]).toBe(255);
 		key("\x1b[5~");
 		expect(view().some(line => line.includes("Metro"))).toBe(true);
 		click(

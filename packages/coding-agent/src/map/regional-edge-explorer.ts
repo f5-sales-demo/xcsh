@@ -1,5 +1,5 @@
 import { type Component, matchesKey, type SgrMouseEvent, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
-import { TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
+import { ImageProtocol, TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { statusColor, statusGlyph } from "../modes/components/service-status-symbols";
 import { safeToolText } from "../modes/components/tool-evidence";
 import { theme } from "../modes/theme/theme";
@@ -33,6 +33,7 @@ import {
 	zoomProgress,
 } from "./regional-edge-geography";
 import {
+	type MapImageCutout,
 	RegionalEdgeMapImage,
 	type RegionalEdgeMapStyle,
 	regionalEdgeMapSize,
@@ -195,10 +196,19 @@ export class RegionalEdgeExplorer implements Component {
 	#pressed?: Entry;
 	#hover?: Entry;
 	#hasCoordinates = false;
+	#dropdown?: { top: number; left: number; width: number; lines: string[] };
+	#renderingImage?: RegionalEdgeMapImage;
 	readonly #image: RegionalEdgeMapImage;
+	readonly #menuImage: RegionalEdgeMapImage;
 
 	constructor(private readonly options: ExplorerOptions) {
-		this.#image = new RegionalEdgeMapImage(options.requestRender, () => options.showImages?.() === true);
+		const showImages = () => options.showImages?.() === true;
+		this.#image = new RegionalEdgeMapImage(options.requestRender, showImages);
+		this.#menuImage = new RegionalEdgeMapImage(options.requestRender, showImages);
+	}
+
+	get dropdown() {
+		return this.#dropdown;
 	}
 
 	get bar() {
@@ -236,7 +246,13 @@ export class RegionalEdgeExplorer implements Component {
 		this.#userSelection = undefined;
 		this.#data = undefined;
 		this.#settle();
+		this.#disposeImages();
+	}
+
+	#disposeImages(): void {
 		this.#image.dispose();
+		this.#menuImage.dispose();
+		this.#renderingImage = undefined;
 	}
 
 	#settle(): void {
@@ -252,7 +268,7 @@ export class RegionalEdgeExplorer implements Component {
 			if (!motion) return;
 			if (this.options.reducedMotion()) {
 				this.#settle();
-			} else if (this.#image.pending) {
+			} else if (this.#renderingImage?.pending) {
 				// Let the next pose and its border opacity reach the canvas together.
 				this.#schedule();
 				return;
@@ -361,18 +377,43 @@ export class RegionalEdgeExplorer implements Component {
 			this.#alignFocus = true;
 		}
 		this.#settle();
-		this.#image.dispose();
+		this.#disposeImages();
 		this.#pressed = this.#hover = undefined;
 	}
 
-	render(width: number): string[] {
+	render(width: number, dropdownHeight?: number): string[] {
 		this.#syncData();
 		const framed = width >= 8;
-		const { count, rows } = this.#renderCanvas(width, this.options.maxRows?.(), framed);
+		const maxRows = this.options.maxRows?.();
+		const size = regionalEdgeMapSize(width, maxRows, framed);
+		const toggleStart = framed ? 3 : 0;
+		const style = this.options.mapStyle();
+		let cutout: MapImageCutout | undefined;
+		this.#dropdown = undefined;
+		if (this.#open && dropdownHeight !== undefined) {
+			const supportsCutout =
+				this.#hasCoordinates &&
+				this.#selected.bounds &&
+				size.columns >= 20 &&
+				size.rows > 1 &&
+				TERMINAL.imageProtocol === ImageProtocol.Kitty &&
+				theme.getSymbolPreset() !== "ascii" &&
+				style !== "quadrants" &&
+				this.options.showImages?.();
+			const menuWidth = Math.min(46, width - toggleStart);
+			// The image placement command lives on the final canvas row.
+			const height = supportsCutout ? Math.min(dropdownHeight, size.rows - 1) : dropdownHeight;
+			if (menuWidth < 6 || height < 1) this.dismissDropdown();
+			else {
+				const lines = this.renderDropdown(menuWidth, height);
+				this.#dropdown = { top: 1, left: toggleStart, width: menuWidth, lines };
+				if (supportsCutout) cutout = { left: toggleStart, width: menuWidth, rows: lines.length };
+			}
+		}
+		const { count, rows } = this.#renderCanvas(width, maxRows, framed, style, cutout);
 		const box = theme.boxRound;
 		const border = (text: string) => theme.fg("borderMuted", text);
 		const panel = (text: string) => theme.bg("toolPendingBg", text);
-		const toggleStart = framed ? 3 : 0;
 		const inside = width - (framed ? 5 : 0);
 		const title = this.#selected.mapLabel ?? this.#world.title;
 		const ascii = theme.getSymbolPreset() === "ascii";
@@ -410,10 +451,17 @@ export class RegionalEdgeExplorer implements Component {
 		return ["", heading, ...body, bottom];
 	}
 
-	#renderCanvas(width: number, maxRows: number | undefined, framed: boolean): { count?: string; rows: string[] } {
-		const { columns, aspect } = regionalEdgeMapSize(width, maxRows, framed);
+	#renderCanvas(
+		width: number,
+		maxRows: number | undefined,
+		framed: boolean,
+		style: RegionalEdgeMapStyle,
+		cutout?: MapImageCutout,
+	): { count?: string; rows: string[] } {
+		const size = regionalEdgeMapSize(width, maxRows, framed);
+		const { columns, aspect } = size;
 		if (!this.#hasCoordinates || !this.#selected.bounds || columns < 20) {
-			this.#image.dispose();
+			this.#disposeImages();
 			const message =
 				this.#data?.message ??
 				(this.#entries.length === 1
@@ -424,14 +472,16 @@ export class RegionalEdgeExplorer implements Component {
 			return { rows: [theme.fg("muted", truncateToWidth(safeToolText(message), columns))] };
 		}
 		this.#aspect = aspect;
-		const style = this.options.mapStyle();
-		const useBrailleText = this.#open && style === "auto" && TERMINAL.imageProtocol && this.options.showImages?.();
+		const useBrailleText =
+			this.#dropdown && !cutout && style === "auto" && TERMINAL.imageProtocol && this.options.showImages?.();
+		this.#renderingImage = cutout ? this.#menuImage : this.#dropdown ? undefined : this.#image;
 		const [mapLabel = "", ...map] = renderRegionalEdgeMap(
 			this.#motion ? this.#sites : (this.#selected.sites ?? this.#sites),
 			width,
 			useBrailleText ? "braille" : style,
-			this.#open ? undefined : this.#image,
+			this.#renderingImage,
 			{
+				cutout,
 				bounds: this.#motion?.frame ?? this.#fit(this.#selected),
 				keepCenter: true,
 				maxRows,
@@ -442,11 +492,20 @@ export class RegionalEdgeExplorer implements Component {
 				water: this.#waterFrame(),
 			},
 		);
+		let canvas = map;
+		if (cutout && this.#menuImage.pending && !map.some(line => TERMINAL.isImageLine(line))) {
+			const held = this.#image.heldFrame(width, size.rows);
+			if (held) {
+				// Keep the last full image until the version with a cutout is ready to accept the menu.
+				canvas = held;
+				this.#dropdown = undefined;
+			}
+		}
 		return {
 			count: Bun.stripANSI(mapLabel).replace(/^Regional Edge map · /, ""),
 			rows: this.#data?.message
-				? [...map, theme.fg("muted", truncateToWidth(safeToolText(this.#data.message), columns))]
-				: map,
+				? [...canvas, theme.fg("muted", truncateToWidth(safeToolText(this.#data.message), columns))]
+				: canvas,
 		};
 	}
 

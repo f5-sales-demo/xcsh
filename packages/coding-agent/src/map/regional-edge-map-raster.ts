@@ -115,17 +115,33 @@ export class RegionalEdgeMapRaster {
 		}
 	}
 
-	png(): Buffer {
+	png(cutout?: { left: number; right: number; bottom: number }): Buffer {
 		const header = Buffer.alloc(13);
 		header.writeUInt32BE(this.width, 0);
 		header.writeUInt32BE(this.height, 4);
 		header[8] = 8;
-		header[9] = 2; // RGB
+		header[9] = cutout ? 6 : 2; // RGBA or RGB
+		const pixels = cutout ? this.#withCutout(cutout.left, cutout.right, cutout.bottom) : this.#pixels;
 		return Buffer.concat([
 			pngSignature,
 			pngChunk("IHDR", header),
-			pngChunk("IDAT", deflateSync(this.#pixels, { level: 1 })),
+			pngChunk("IDAT", deflateSync(pixels, { level: 1 })),
 			pngChunk("IEND"),
 		]);
+	}
+	#withCutout(left: number, right: number, bottom: number): Buffer {
+		const stride = this.width * 4 + 1;
+		const output = Buffer.alloc(this.height * stride);
+		for (let y = 0; y < this.height; y++) {
+			let rgb = y * this.#stride + 1;
+			let rgba = y * stride + 1;
+			for (let x = 0; x < this.width; x++) {
+				output[rgba++] = this.#pixels[rgb++]!;
+				output[rgba++] = this.#pixels[rgb++]!;
+				output[rgba++] = this.#pixels[rgb++]!;
+				output[rgba++] = y < bottom && x >= left && x < right ? 0 : 255;
+			}
+		}
+		return output;
 	}
 }

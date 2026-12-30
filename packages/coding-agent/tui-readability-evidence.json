@@ -72,14 +72,14 @@
       "2bbda348"
     ],
     "packages/coding-agent/src/map/regional-edge-explorer.ts": [
-      "3c6ed470",
-      "9f5a7019",
-      "931e6b61",
-      "6ee5f042",
-      "b49e1a56",
-      "bc71db37",
-      "955ae81b",
-      "c3f10664"
+      "9560b842",
+      "9beccc51",
+      "110f7094",
+      "0bcdff57",
+      "42922797",
+      "80918e68",
+      "2297dc7c",
+      "08a36b48"
     ],
     "packages/coding-agent/src/modes/components/agent-dashboard.ts": [
       "8f6b8437",
@@ -1071,37 +1071,37 @@
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 381,
+      "line": 422,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 393,
+      "line": 434,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 394,
+      "line": 435,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 424,
+      "line": 472,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 448,
+      "line": 507,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 476,
+      "line": 535,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
