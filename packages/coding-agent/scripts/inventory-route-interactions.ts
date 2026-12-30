@@ -122,6 +122,23 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 		// Preserve the fixture's real namespace binding checks.
 		if (received === "/api/web/namespaces" || /^\/api\/web\/namespaces\/[a-z0-9-]+$/.test(received)) return;
 		const ns = item.namespace || "system";
+		const detailKind = reader.kind === "collection" ? reader.detail?.objectKind : undefined;
+		const configuredReference = { name: "reference-site", namespace: ns, tenant };
+		const settings: Record<string, object> = {
+			certificate: { manual: {} },
+			public_ip: { virtual_sites: [configuredReference] },
+			route: { routes: [{ route_direct_response: { response_code: 200 }, match: [{ http_method: "GET" }] }] },
+			virtual_site: { site_type: "CUSTOMER_EDGE", site_selector: { expressions: ["region=west"] } },
+			workload_flavor: { memory: "1024", ephemeral_storage: "2048" },
+			app_type: { features: [{ type: "BUSINESS_LOGIC_MARKUP" }] },
+			secret_policy: { rule_list: { rules: [{ metadata: { name: "fixture-rule" }, spec: { action: "ALLOW" } }] } },
+			service_policy: { rule_list: { rules: [{ metadata: { name: "fixture-rule" }, spec: { action: "DENY" } }] } },
+			malicious_user_mitigation: {
+				mitigation_type: {
+					rules: [{ threat_level: { medium: {} }, mitigation_action: { captcha_challenge: {} } }],
+				},
+			},
+		};
 		const spec = {
 			domains: ["inventory.example.test"],
 			blocking: {},
@@ -150,6 +167,7 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 			site_type: "EDGE",
 			elements: [{ name: "inventory-read" }],
 			write_only_secret: privateFixture,
+			...settings[detailKind ?? ""],
 		};
 		const row = {
 			name: item.subject,
@@ -245,7 +263,19 @@ function expectedMarkers(item: Case): string[] {
 	if (name === "udp_loadbalancers") return ["Listener", "8443", "Round Robin", "4000 ms"];
 	if (name === "app_firewalls") return ["Enforcement mode", "Blocking"];
 	if (name === "rate_limiter_policys") return ["Rules", "Reverse usage coverage"];
-	return item.route.workspace === "shared-configuration" && reader.detail ? [reportValue] : [];
+	if (item.route.workspace !== "shared-configuration" || !reader.detail) return [];
+	const detailMarkers: Record<string, string[]> = {
+		certificate: ["Certificate type", "Manual"],
+		public_ip: ["Virtual Sites", "reference-site"],
+		route: ["Ordered routes", "Direct response"],
+		virtual_site: ["Site selector", "region=west"],
+		workload_flavor: ["Ephemeral Storage", "2048"],
+		app_type: ["Configured features", "BUSINESS_LOGIC_MARKUP"],
+		secret_policy: ["Ordered rules", "ALLOW"],
+		service_policy: ["Ordered rules", "DENY"],
+		malicious_user_mitigation: ["Mitigation rules", "Medium"],
+	};
+	return detailMarkers[reader.detail.objectKind] ?? [reportValue];
 }
 
 function observedSidebar(view: string): Outcome | undefined {
