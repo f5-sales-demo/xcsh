@@ -74,6 +74,9 @@ test("renders the parent sections in order and preserves their independent expan
 	center.close();
 	center.open();
 	expect(rows().slice(0, 2)).toEqual([collapsed("Statistics"), expanded("DNS")]);
+	center.handleInput("\x1b[B");
+	center.handleInput("\r");
+	center.handleInput("\x1b[A");
 
 	for (let i = 0; i < titles.length - 2; i++) center.handleInput("\x1b[B");
 	center.handleInput("\r");
@@ -164,4 +167,39 @@ test("discloses System entries, keeps their labels readable, and returns focus t
 	expect(frame(36, 3).some(line => line.endsWith("System"))).toBeTrue();
 	center.handleInput(" ");
 	expect(frame().some(line => items.some(item => line.includes(item)))).toBeFalse();
+});
+
+test("discloses DNS and GSLB independently and keeps Zones alongside GSLB", async () => {
+	await initTheme(false, "unicode");
+	const center = new CommandCenter({ focus() {}, requestRender() {} });
+	const collapsedGslb = `${theme.nav.expand} GSLB`;
+	const expandedGslb = `${theme.nav.collapse} GSLB`;
+	const gslbItems = ["Wide IPs", "Pools", "Monitors", "Topology"];
+	const dnsRows = () => {
+		const frame = center.render(36, 24).map(line => Bun.stripANSI(line));
+		const dns = frame.findIndex(line => line.endsWith(" DNS"));
+		const sites = frame.findIndex(line => line.endsWith(" Sites"));
+		return frame.slice(dns + 1, sites);
+	};
+	center.open();
+	expect(dnsRows()).toEqual([]);
+	center.handleInput("\x1b[B");
+	center.handleInput("\r");
+	expect(dnsRows().map(line => line.trim())).toEqual([collapsedGslb, "Zones"]);
+	center.handleInput("\x1b[B");
+	center.handleInput(" ");
+	const shown = dnsRows();
+	expect(shown.map(line => line.trim())).toEqual([expandedGslb, ...gslbItems, "Zones"]);
+	expect(shown[1]!.indexOf("Wide IPs")).toBeGreaterThan(shown[0]!.indexOf("GSLB"));
+
+	center.handleInput("\x1b[B");
+	center.handleInput("\x1b[D");
+	center.handleInput("\r");
+	expect(dnsRows().map(line => line.trim())).toEqual([collapsedGslb, "Zones"]);
+	center.handleInput("\r");
+	center.handleInput("\x1b[D");
+	center.handleInput("\r");
+	expect(dnsRows()).toEqual([]);
+	center.handleInput("\r");
+	expect(dnsRows().map(line => line.trim())).toEqual([expandedGslb, ...gslbItems, "Zones"]);
 });

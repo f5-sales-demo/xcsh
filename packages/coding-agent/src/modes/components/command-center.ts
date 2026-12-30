@@ -22,12 +22,22 @@ interface CommandCenterItem {
 
 interface MenuRow {
 	item: CommandCenterItem;
-	parent?: CommandCenterItem;
+	parent: CommandCenterItem | undefined;
+	depth: number;
 }
 
 const SECTIONS: readonly CommandCenterItem[] = [
 	{ label: "Statistics" },
-	{ label: "DNS" },
+	{
+		label: "DNS",
+		children: [
+			{
+				label: "GSLB",
+				children: [{ label: "Wide IPs" }, { label: "Pools" }, { label: "Monitors" }, { label: "Topology" }],
+			},
+			{ label: "Zones" },
+		],
+	},
 	{ label: "Sites" },
 	{ label: "Load Balancers" },
 	{ label: "Shared Objects" },
@@ -46,6 +56,10 @@ const SECTIONS: readonly CommandCenterItem[] = [
 		],
 	},
 ];
+
+function isExpandable(item: CommandCenterItem): boolean {
+	return SECTIONS.includes(item) || !!item.children?.length;
+}
 
 export class CommandCenter {
 	focused = false;
@@ -127,20 +141,21 @@ export class CommandCenter {
 		return theme.boxRound.vertical;
 	}
 
-	#menuRows(): MenuRow[] {
+	#menuRows(items = SECTIONS, parent?: CommandCenterItem, depth = 0): MenuRow[] {
 		const rows: MenuRow[] = [];
-		for (const item of SECTIONS) {
-			rows.push({ item });
+		for (const item of items) {
+			rows.push({ item, parent, depth });
 			if (this.#expanded.has(item) && item.children) {
-				rows.push(...item.children.map(child => ({ item: child, parent: item })));
+				rows.push(...this.#menuRows(item.children, item, depth + 1));
 			}
 		}
 		return rows;
 	}
 
-	#renderRow({ item, parent }: MenuRow, width: number): string[] {
+	#renderRow({ item, depth }: MenuRow, width: number): string[] {
 		const arrow = this.#expanded.has(item) ? theme.nav.collapse : theme.nav.expand;
-		const prefix = parent ? "     " : ` ${arrow} `;
+		const indent = 1 + depth * 2;
+		const prefix = isExpandable(item) ? `${padding(indent)}${arrow} ` : padding(indent + visibleWidth(arrow) + 1);
 		const indentation = visibleWidth(prefix);
 		const labels = width >= MIN_WIDTH ? wrapTextWithAnsi(item.label, Math.max(1, width - indentation)) : [item.label];
 		return labels.map((label, index) => {
@@ -153,14 +168,14 @@ export class CommandCenter {
 		if (!this.focused || width < MIN_WIDTH || height < 3) return [];
 		const up = selectorKeys("up");
 		const down = selectorKeys("down");
-		const toggle = selectorKeys("confirm");
+		const toggle = isExpandable(this.#selected) ? selectorKeys("confirm") : "";
 		const cancel = selectorKeys("cancel");
 		const rightCloses = getKeybindings().getKeys("tui.select.cancel").includes("right");
 		const movement = [up, down].filter(Boolean).join("/");
 		const leftMoves = movement.split("/").includes("Left");
 		const controls = [
 			movement && movement !== "Up/Down" && `${movement} Move`,
-			!hasParent && toggle && toggle !== "Enter" && `${toggle} Toggle`,
+			toggle && toggle !== "Enter" && `${toggle} Toggle`,
 			hasParent && !leftMoves && "Left Parent",
 			!rightCloses && "Right Chat",
 			cancel && `${cancel} Close`,
@@ -217,7 +232,7 @@ export class CommandCenter {
 
 	#activate(item: CommandCenterItem): void {
 		this.#selected = item;
-		if (SECTIONS.includes(item) && !this.#expanded.delete(item)) this.#expanded.add(item);
+		if (isExpandable(item) && !this.#expanded.delete(item)) this.#expanded.add(item);
 	}
 
 	invalidate(): void {}
