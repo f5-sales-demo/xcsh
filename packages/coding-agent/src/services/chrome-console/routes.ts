@@ -2,6 +2,9 @@
 export const HOME = "/web/home";
 export const AUDIT_LOGS = "/web/workspaces/audit-logs-and-alerts/notifications/audit_logs";
 export const SESSION_COOKIE = "xcsh_console";
+export const ACCESS_LOG_REPORT =
+	"/web/workspaces/distributed-apps/namespaces/default/mesh/service_mesh/default/request";
+export const ACCESS_LOG_NAMESPACE = "default";
 const tenantPattern = /^\/managed_tenant\/[a-z0-9][a-z0-9-]{0,62}$/;
 const webPath = /^\/web(?:\/[\w.~-]+)*\/?$/;
 const apiPath = /^\/api(?:\/[\w.~-]+)+\/?$/;
@@ -16,6 +19,11 @@ export function siteMapNamespace(path: string): string | undefined {
 export function siteMapGraphPaths(prefix: string, namespace: string): readonly [string, string] {
 	const base = `${prefix}/api/data/namespaces/${namespace}/graph`;
 	return [`${base}/site`, `${base}/service`];
+}
+
+export function accessLogQueryPaths(prefix: string): readonly [string, string] {
+	const query = `${prefix}/api/data/namespaces/${ACCESS_LOG_NAMESPACE}/access_logs`;
+	return [query, `${query}/aggregation`];
 }
 
 export interface ConsoleRequest {
