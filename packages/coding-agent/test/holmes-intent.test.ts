@@ -2572,3 +2572,55 @@ test.each([false, true])(
 	},
 	25_000,
 );
+
+test("answers the catalog part when a compound turn has no verified documentation", async () => {
+	const navigation = "I need the breadcrumb for TLS Certificates";
+	const explanation = "could you explain how F5 Distributed Cloud handles certificate renewal?";
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, [
+		"xcsh_console",
+		"xcsh_docs",
+	]);
+	const { session } = fixture;
+	const docs = session.getPreparedTool("xcsh_docs");
+	if (!docs) throw new Error("Expected the built-in documentation tool");
+	const stub = vi.spyOn(docs, "execute").mockResolvedValue({
+		content: [{ type: "text", text: "No verified documentation passage matched the request." }],
+		details: {
+			source: "f5",
+			status: "unavailable",
+			passages: [],
+			gaps: ["No verified documentation passage matched the request."],
+		},
+	});
+	try {
+		session.agent.streamFn = (model, context) => {
+			if (!context.systemPrompt?.includes("Select registered capabilities"))
+				return fixtureStream(fixtureReply(model, [{ type: "text", text: "" }]));
+			return fixtureStream(
+				fixtureReply(model, [
+					{
+						type: "text",
+						text: JSON.stringify({
+							operations: [
+								{ clause: 1, id: "native:xcsh_console", evidence: navigation, destinations: ["certificate"] },
+								{ clause: 2, id: "native:xcsh_docs", evidence: explanation },
+							],
+						}),
+					},
+				]),
+			);
+		};
+		await session.prompt(navigation + ", but " + explanation);
+		const results = session.messages.flatMap(message => (message.role === "toolResult" ? [message.toolName] : []));
+		expect(results).toEqual(["xcsh_console", "xcsh_docs"]);
+		const answer = session.messages.at(-1);
+		expect(answer?.role).toBe("assistant");
+		if (answer?.role !== "assistant") throw new Error("Expected a final answer");
+		const prose = answer.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+		expect(prose).toContain("xcsh://console/certificate");
+		expect(prose).toContain("couldn’t find a verified documentation passage");
+	} finally {
+		stub.mockRestore();
+		await fixture.close();
+	}
+});

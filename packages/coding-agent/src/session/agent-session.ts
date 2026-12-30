@@ -8314,6 +8314,32 @@ export class AgentSession {
 						return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
 					}
 				: undefined;
+			const catalogCall = calls.find(
+				call => call.name === "xcsh_console" && "action" in call.arguments && call.arguments.action === "navigate",
+			);
+			const docsCall = calls.find(call => call.name === "xcsh_docs");
+			const catalogWithDocs: AgentPromptOptions["preparedToolAnswer"] =
+				routedCalls?.length === 2 && catalogCall && docsCall && !capabilityRoute?.continueWithTools
+					? result => {
+							if (result.toolCallId !== calls.at(-1)?.id || !capabilityRoute?.isCurrent()) return;
+							const receipt = (id: string) =>
+								result.toolCallId === id
+									? result
+									: this.messages.findLast(item => item.role === "toolResult" && item.toolCallId === id);
+							const docs = receipt(docsCall.id);
+							if (docs?.role !== "toolResult" || docs.details?.status !== "unavailable") return;
+							const catalog = receipt(catalogCall.id);
+							if (catalog?.role !== "toolResult" || catalog.isError) return;
+							const guidance = catalog.content
+								.flatMap(part => (part.type === "text" ? [part.text] : []))
+								.join("\n");
+							if (guidance.trim())
+								return (
+									guidance +
+									"\n\nI couldn’t find a verified documentation passage for the other part of your question."
+								);
+						}
+					: undefined;
 			const preparedCallsOnChat =
 				!!consoleCall ||
 				!!schemaDocumentation ||
@@ -8333,7 +8359,7 @@ export class AgentSession {
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
 							continueAfterPreparedCalls: !!routedCalls?.length && capabilityRoute?.continueWithTools,
-							preparedToolAnswer: consoleReceipt,
+							preparedToolAnswer: consoleReceipt ?? catalogWithDocs,
 							signal: options?.signal,
 							toolChoice: options?.toolChoice,
 							serverTools: options?.serverTools,

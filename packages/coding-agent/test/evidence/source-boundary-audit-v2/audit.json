@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "28c80207253453dadff494e49ca78aff1c920a42",
+  "revision": "bc4a3a017ed8528c78a64f8ab6aa526f27e53337",
   "fingerprint": "fd7bba9fb19b9be051ccabd1ab24c17a040c5ff215f33368637090bf67fb2642",
   "counts": {
     "total": 289,
@@ -12212,6 +12212,7 @@
         "packages/coding-agent/test/file-mentions.test.ts",
         "packages/coding-agent/test/generated-index-lint.test.ts",
         "packages/coding-agent/test/git-sops-progressive-hints.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-spec-network-allowlist.test.ts",
