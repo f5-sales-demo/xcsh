@@ -1,16 +1,32 @@
-import { padding, type SgrMouseEvent, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import {
+	type InlineLeftRail,
+	padding,
+	type SgrMouseEvent,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
 import { theme } from "../theme/theme";
 
 const DEFAULT_WIDTH = 36;
 const MIN_WIDTH = 24;
 const MOTION_MS = 180;
-const TITLE = "Command Center";
-const MESSAGE = "Command Center features are coming soon.";
+const RAIL_WIDTH = 4;
+const MIN_PRIMARY_WIDTH = 48;
+
+export const ACTIVITY_PANELS = [
+	{ title: "Command Center", icon: "▦", action: "app.commandCenter.toggle" },
+	{ title: "Placeholder 1", icon: "◇", action: "app.commandCenter.togglePlaceholder1" },
+	{ title: "Placeholder 2", icon: "▤", action: "app.commandCenter.togglePlaceholder2" },
+] as const;
+
+type ActivityPanel = (typeof ACTIVITY_PANELS)[number];
 
 export class CommandCenter {
 	focused = false;
 	readonly gutterWidth = 2;
-	readonly minPrimaryWidth = 48;
+	readonly minPrimaryWidth = MIN_PRIMARY_WIDTH;
+	#panel: ActivityPanel = ACTIVITY_PANELS[0];
 	#open = false;
 	#preferredWidth = DEFAULT_WIDTH;
 	#columns = 0;
@@ -23,7 +39,18 @@ export class CommandCenter {
 
 	constructor(private readonly options: { focus: (focused: boolean) => void; requestRender: () => void }) {}
 
-	open(): void {
+	get selectedPanel(): ActivityPanel | undefined {
+		return this.#open ? this.#panel : undefined;
+	}
+
+	toggle(panel: ActivityPanel): void {
+		if (this.selectedPanel === panel) this.close();
+		else this.open(panel);
+	}
+
+	open(panel: ActivityPanel = ACTIVITY_PANELS[0]): void {
+		if (this.#panel !== panel) this.cancelMouseInteraction();
+		this.#panel = panel;
 		this.#setOpen(true);
 		this.options.focus(true);
 		this.options.requestRender();
@@ -79,11 +106,13 @@ export class CommandCenter {
 
 	render(width: number, height = Infinity): string[] {
 		if (width < this.#columns) this.#paintedWidth = width;
-		this.#closeCol = width >= visibleWidth(TITLE) + 4 ? width - 2 : -1;
-		const title = theme.fg(this.focused ? "accent" : "text", truncateToWidth(` ${TITLE}`, width));
+		this.#closeCol = width >= visibleWidth(this.#panel.title) + 4 ? width - 2 : -1;
+		const title = theme.fg(this.focused ? "accent" : "text", truncateToWidth(` ${this.#panel.title}`, width));
 		const header =
 			this.#closeCol < 0 ? title : title + padding(this.#closeCol - visibleWidth(title)) + theme.fg("muted", "×");
-		const message = width >= 3 ? wrapTextWithAnsi(MESSAGE, width - 2).map(line => ` ${theme.fg("muted", line)}`) : [];
+		const content =
+			this.#panel === ACTIVITY_PANELS[0] ? "Command Center features are coming soon." : "Features are coming soon.";
+		const message = width >= 3 ? wrapTextWithAnsi(content, width - 2).map(line => ` ${theme.fg("muted", line)}`) : [];
 		return [header, "", ...message].slice(0, height);
 	}
 
@@ -125,6 +154,49 @@ export class CommandCenter {
 			return;
 		}
 		if (close) this.#closePressed = true;
-		else this.open();
+		else this.open(this.#panel);
+	}
+}
+
+export class ActivityRail implements InlineLeftRail {
+	#pressed?: ActivityPanel;
+
+	constructor(private readonly center: CommandCenter) {}
+
+	width(columns: number, leftFocused: boolean): number {
+		return columns >= RAIL_WIDTH + (leftFocused ? MIN_WIDTH : MIN_PRIMARY_WIDTH) ? RAIL_WIDTH : 0;
+	}
+
+	render(width: number, height: number): string[] {
+		const ascii = theme.getSymbolPreset() === "ascii";
+		return ACTIVITY_PANELS.slice(0, height).map((panel, index) => {
+			const selected = this.center.selectedPanel === panel;
+			const marker = selected ? (ascii ? ">" : "▏") : " ";
+			const icon = ascii ? String(index + 1) : panel.icon;
+			const row = marker + icon;
+			const label = row + padding(width - visibleWidth(row));
+			return selected ? theme.bg("selectedBg", theme.fg("accent", label)) : theme.fg("muted", label);
+		});
+	}
+
+	get hasMouseCapture(): boolean {
+		return this.#pressed !== undefined;
+	}
+
+	cancelMouseInteraction(): void {
+		this.#pressed = undefined;
+	}
+
+	leaveMouse(): void {}
+
+	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
+		const hit = col >= 0 && col < RAIL_WIDTH ? ACTIVITY_PANELS[row] : undefined;
+		if (event.release) {
+			const pressed = this.#pressed;
+			this.#pressed = undefined;
+			if (pressed && pressed === hit && event.button === 0) this.center.toggle(pressed);
+		} else if (event.leftClick && event.button === 0) {
+			this.#pressed = hit;
+		}
 	}
 }

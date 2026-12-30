@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "112a089bd06dd242cc23fdd54cf246069057ccfc",
-  "fingerprint": "b6940bce788ff4029bdcd96610306fee82df514b9422d32720816e022e7dedc5",
+  "revision": "2f83d6e10e2e6a1706fd77a0a911e84e5372a36a",
+  "fingerprint": "941c8f1f424c3cbc1801b3d8bd1009e7c16d4f7969b57af6e04699a6cd029550",
   "counts": {
     "total": 287,
     "components": 134,
@@ -846,7 +846,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "78603f37586ead2176a1db4589d87708147f84a8910e6bc1ada23e98a85bc66c",
+      "sha256": "681358cde759deb962f457193861cf6c4eca00e0aee68acb924465edd0b0f35e",
       "exports": [
         "AppKeybinding",
         "KEYBINDINGS",
@@ -4489,8 +4489,10 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "fb677c750dfdbbbd02dba566b500f1595d05777ce4cde93ceb0d9da98b789d8c",
+      "sha256": "a196b06f324b973dab56e404f8301b7a9d3e69eaa8e339d696bb7cec8d2e1470",
       "exports": [
+        "ACTIVITY_PANELS",
+        "ActivityRail",
         "CommandCenter"
       ],
       "interactionSignals": [
@@ -9741,7 +9743,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6d1a0878853d4ff098c418da6a87b5723e64c5765e164a683dfc383f7f0fd1da",
+      "sha256": "d85bd8b4267a2537916d7b9faa0e6ac78e872cbd884330f78bb470f7f679947d",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11087,7 +11089,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3fcc6f7b9b11bd9855ed4832342eff9382fd14e5cd57421ddc01adb911c2c4a0",
+      "sha256": "d09981f88bffe7774209ce01494045a057a6f639a9c01e58861a02c099aae84e",
       "exports": [
         "HotkeysMarkdownBindings",
         "buildHotkeysMarkdown"
@@ -12313,6 +12315,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/agent-session-tree-navigation.test.ts",
         "packages/coding-agent/test/artifact-reader.test.ts",
+        "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/auth-profile-rpc-uat.test.ts",
         "packages/coding-agent/test/background-poll.test.ts",
         "packages/coding-agent/test/background-terminal.test.ts",
@@ -12355,6 +12358,7 @@
         "packages/coding-agent/test/cloudstatus.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction-hooks-example.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -21496,12 +21500,13 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "4748eca20b0f98f74c12f3aba75087f3cbdf82f0d60276f42ffa83cab0157b02",
+      "sha256": "0e50113476a19d1868b93afb15520ee24945dd8f2963cbbd698379a84c630406",
       "exports": [
         "CURSOR_MARKER",
         "Component",
         "Container",
         "Focusable",
+        "InlineLeftRail",
         "InlineLeftSidePane",
         "InlineSidePane",
         "InlineViewport",

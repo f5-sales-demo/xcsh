@@ -329,13 +329,21 @@ export type InlineViewport = Component &
 		cancelInteraction(): void;
 	};
 
-/** Companion for an inline viewport. Its frames use the alternate screen. */
-export interface InlineSidePane extends MouseRoutable {
-	width(columns: number): number;
+interface InlineMouseRegion extends MouseRoutable {
 	render(width: number, height: number): string[];
 	readonly hasMouseCapture: boolean;
 	leaveMouse(): void;
 	cancelMouseInteraction?(): void;
+}
+
+/** Companion for an inline viewport. Its frames use the alternate screen. */
+export interface InlineSidePane extends InlineMouseRegion {
+	width(columns: number): number;
+}
+
+/** Fixed navigation region shared by normal and docked inline views. */
+export interface InlineLeftRail extends InlineMouseRegion {
+	width(columns: number, leftFocused: boolean): number;
 }
 
 export interface InlineLeftSidePane extends InlineSidePane {
@@ -344,7 +352,7 @@ export interface InlineLeftSidePane extends InlineSidePane {
 }
 
 interface SideRegion {
-	pane: InlineSidePane;
+	pane: InlineMouseRegion;
 	col: number;
 	width: number;
 	divider?: number;
@@ -354,6 +362,7 @@ interface SideFrame {
 	width: number;
 	height: number;
 	primary: { col: number; width: number };
+	rail?: SideRegion;
 	left?: SideRegion;
 	right?: SideRegion;
 	overlay?: Component;
@@ -459,6 +468,8 @@ export class TUI extends Container {
 	#viewportProjected = false;
 	#inlineSidePane?: { pane: InlineSidePane; primary: Component };
 	#leftSidePane?: { pane: InlineLeftSidePane; primary: Component };
+	#leftRail?: { pane: InlineLeftRail; canInteract: () => boolean };
+	#normalRailWidth = 0;
 	#preferredSidePane?: InlineSidePane;
 	#sideFrame?: SideFrame;
 	#fullscreenLines: string[] = [];
@@ -483,6 +494,7 @@ export class TUI extends Container {
 			this.#inlineViewport?.component.cancelInteraction();
 			this.#editorMouseTarget?.component.cancelMouseInteraction?.();
 			this.#leftSidePane?.pane.cancelMouseInteraction?.();
+			this.#leftRail?.pane.cancelMouseInteraction?.();
 			this.#inlineSidePane?.pane.cancelMouseInteraction?.();
 			this.requestRender();
 		});
@@ -507,6 +519,10 @@ export class TUI extends Container {
 		} else {
 			this.#inlineSidePane = { pane: args[0], primary: args[1] };
 		}
+	}
+
+	setInlineLeftRail(pane: InlineLeftRail, canInteract: () => boolean): void {
+		this.#leftRail = { pane, canInteract };
 	}
 
 	get fullRedraws(): number {
@@ -592,6 +608,7 @@ export class TUI extends Container {
 			component.focused = true;
 		}
 		const viewport = this.#inlineViewport;
+		if (!this.#leftRail?.canInteract()) this.#leftRail?.pane.cancelMouseInteraction?.();
 		if (viewport && (this.hasOverlay() || !viewport.canInteract())) viewport.component.cancelInteraction();
 	}
 
@@ -883,6 +900,7 @@ export class TUI extends Container {
 		this.#leaveFullscreen();
 		this.#setMouseTracking(false);
 		this.#inlineMouseTarget = undefined;
+		this.#leftRail?.pane.cancelMouseInteraction?.();
 		this.#inlineViewport?.component.cancelInteraction();
 		// Move cursor to the end of the content to prevent overwriting/artifacts on exit
 		if (this.#previousLines.length > 0) {
@@ -996,7 +1014,7 @@ export class TUI extends Container {
 				const transcript = this.#inlineMouseTarget;
 				const editor = this.#editorMouseTarget;
 				const viewport = this.#inlineViewport;
-				const row = (frame ? 0 : this.#viewportTopRow) + event.row;
+				const row = (this.#fullscreenActive ? 0 : this.#viewportTopRow) + event.row;
 				if (
 					!this.hasOverlay() &&
 					(this.#sideFrame?.width ?? this.#previousWidth) === this.terminal.columns &&
@@ -1051,7 +1069,7 @@ export class TUI extends Container {
 	#routeSideMouse(event: Parameters<MouseRoutable["routeMouse"]>[0], frame: SideFrame): boolean {
 		if (frame.width !== this.terminal.columns || frame.height !== this.terminal.rows) return true;
 		const isContinuation = event.motion || event.release;
-		const sides = [frame.left, frame.right];
+		const sides = [frame.rail, frame.left, frame.right];
 		const captured = isContinuation && sides.find(region => region?.pane.hasMouseCapture);
 		const primaryCaptured =
 			isContinuation &&
@@ -1059,6 +1077,8 @@ export class TUI extends Container {
 		const region =
 			captured ||
 			(!primaryCaptured &&
+				event.row >= 0 &&
+				event.row < frame.height &&
 				sides.find(region => {
 					if (!region) return false;
 					if (region.divider !== undefined && region === frame.left) {
@@ -1072,7 +1092,11 @@ export class TUI extends Container {
 		if (!region) return !primaryCaptured && !frame.primary.width;
 
 		this.#inlineViewport?.component.leaveMouse?.();
-		region.pane.routeMouse(event, event.row, event.col - region.col);
+		if (region !== frame.rail || (!this.hasOverlay() && this.#leftRail?.canInteract())) {
+			region.pane.routeMouse(event, event.row, event.col - region.col);
+		} else {
+			region.pane.cancelMouseInteraction?.();
+		}
 		return true;
 	}
 
@@ -1426,7 +1450,8 @@ export class TUI extends Container {
 		const sideFrame = this.#layoutSideFrame(width, height, topOverlay?.component, !!showRight);
 		if (!sideFrame?.left) this.#leftSidePane?.pane.cancelMouseInteraction?.();
 		if (!sideFrame?.right) this.#inlineSidePane?.pane.cancelMouseInteraction?.();
-		if (sideFrame) {
+		if (!sideFrame?.rail || !this.#leftRail?.canInteract()) this.#leftRail?.pane.cancelMouseInteraction?.();
+		if (sideFrame?.left || sideFrame?.right) {
 			this.#enterFullscreen(true);
 			this.#sideFrame = sideFrame;
 			this.#renderSideFrame(sideFrame);
@@ -1441,9 +1466,26 @@ export class TUI extends Container {
 			return;
 		}
 		const restoredFromFullscreen = this.#fullscreenActive;
-		if (restoredFromFullscreen) {
-			this.#leaveFullscreen();
-		}
+		if (restoredFromFullscreen) this.#leaveFullscreen();
+		this.#sideFrame = sideFrame;
+		const rail = sideFrame?.rail;
+		const railLines = this.#renderRail(rail, height);
+		const railWidth = rail?.width ?? 0;
+		const railChanged = railWidth !== this.#normalRailWidth;
+		this.#normalRailWidth = railWidth;
+		this.#renderNormal(width, height, railLines, railWidth, railChanged, restoredFromFullscreen, !!topOverlay);
+		this.#paintNormalRail(railLines);
+	}
+
+	#renderNormal(
+		width: number,
+		height: number,
+		railLines: string[],
+		railWidth: number,
+		railChanged: boolean,
+		restoredFromFullscreen: boolean,
+		blocked: boolean,
+	): void {
 		let viewportTop = Math.max(0, this.#maxLinesRendered - height);
 		let prevViewportTop = this.#viewportTopRow;
 		let hardwareCursorRow = this.#hardwareCursorRow;
@@ -1454,11 +1496,14 @@ export class TUI extends Container {
 		};
 
 		const viewport = this.#inlineViewport;
-		const { lines, projected } = this.#renderInline(width, height, topOverlay !== undefined);
-		let newLines = lines;
+		const { lines, projected } = this.#renderInline(width - railWidth, height, blocked);
+		const inset = padding(railWidth);
+		let newLines = railWidth ? lines.map(line => inset + line) : lines;
 		const projectionChanged = projected !== this.#viewportProjected;
 		this.#viewportProjected = projected;
-		this.#setMouseTracking(this.#inlineMouseTarget !== undefined || this.#editorMouseTarget !== undefined);
+		this.#setMouseTracking(
+			this.#inlineMouseTarget !== undefined || this.#editorMouseTarget !== undefined || railWidth > 0,
+		);
 
 		// Composite overlays into the rendered lines (before differential compare)
 		if (this.overlayStack.length > 0) {
@@ -1478,7 +1523,10 @@ export class TUI extends Container {
 			let buffer = "\x1b[?2026h"; // Begin synchronized output
 			// Skip clearing scrollback (3J) in multiplexers — users actively navigate scrollback history
 			if (clear)
-				buffer += isMultiplexer() || preserveScrollback || viewport ? "\x1b[2J\x1b[H" : "\x1b[2J\x1b[H\x1b[3J";
+				buffer +=
+					isMultiplexer() || preserveScrollback || viewport || this.#leftRail
+						? "\x1b[2J\x1b[H"
+						: "\x1b[2J\x1b[H\x1b[3J";
 			const reset = SEGMENT_RESET;
 			for (let i = 0; i < newLines.length; i++) {
 				if (i > 0) buffer += "\r\n";
@@ -1515,7 +1563,7 @@ export class TUI extends Container {
 			this.#previousLines.length === 0 &&
 			newLines.length > 0 &&
 			(viewport !== undefined || this.#mouseTrackingActive);
-		if ((projectionChanged || firstInlineFrame) && !widthChanged && !heightChanged) {
+		if (railChanged || ((projectionChanged || firstInlineFrame) && !widthChanged && !heightChanged)) {
 			fullRender(true, true);
 			return;
 		}
@@ -1638,6 +1686,11 @@ export class TUI extends Container {
 			logRedraw(`firstChanged < viewportTop (${firstChanged} < ${previousContentViewportTop})`);
 			fullRender(true);
 			return;
+		}
+
+		// Clear the screen-fixed icons before appending rows that scroll the normal buffer.
+		if (railWidth && appendedLines && newLines.length > height) {
+			this.#paintNormalRail(railLines.map(() => inset));
 		}
 
 		// Render from first changed line to end
@@ -1837,34 +1890,75 @@ export class TUI extends Container {
 	): SideFrame | undefined {
 		const left = overlay ? undefined : this.#leftSidePane?.pane;
 		const right = showRight ? this.#inlineSidePane?.pane : undefined;
-		let rightWidth = right?.width(width) ?? 0;
-		let leftWidth = left?.width(width) ?? 0;
+		const railPane = overlay ? undefined : this.#leftRail?.pane;
+		const railWidth = railPane?.width(width, left !== undefined && Object.is(left, this.#focusedComponent)) ?? 0;
+		const rail = railPane && railWidth > 0 ? { pane: railPane, col: 0, width: railWidth } : undefined;
+		const contentWidth = width - railWidth;
+		let rightWidth = right?.width(contentWidth) ?? 0;
+		let leftWidth = left?.width(contentWidth) ?? 0;
 		const gutter = left?.gutterWidth ?? 0;
-		if (left && leftWidth && rightWidth && leftWidth + gutter + left.minPrimaryWidth + 1 + rightWidth > width) {
+		if (
+			left &&
+			leftWidth &&
+			rightWidth &&
+			leftWidth + gutter + left.minPrimaryWidth + 1 + rightWidth > contentWidth
+		) {
 			if (this.#preferredSidePane === left) rightWidth = 0;
 			else leftWidth = 0;
 		}
-		if (!leftWidth && !rightWidth) return;
-		if (left && leftWidth === width) {
-			return { width, height, primary: { col: 0, width: 0 }, left: { pane: left, col: 0, width } };
+		if (!rail && !leftWidth && !rightWidth) return;
+		if (left && leftWidth === contentWidth) {
+			return {
+				width,
+				height,
+				primary: { col: railWidth, width: 0 },
+				rail,
+				left: { pane: left, col: railWidth, width: contentWidth },
+			};
 		}
-		if (right && rightWidth >= width - 1) {
+		if (right && rightWidth >= contentWidth - 1) {
 			return { width, height, primary: { col: 0, width: 0 }, right: { pane: right, col: 0, width }, overlay };
 		}
-		const primaryCol = leftWidth ? leftWidth + gutter : 0;
+		const primaryCol = railWidth + (leftWidth ? leftWidth + gutter : 0);
 		const rightCol = width - rightWidth;
 		return {
 			width,
 			height,
 			primary: { col: primaryCol, width: rightCol - Number(rightWidth > 0) - primaryCol },
-			left: left && leftWidth ? { pane: left, col: 0, width: leftWidth, divider: leftWidth } : undefined,
+			rail,
+			left:
+				left && leftWidth
+					? { pane: left, col: railWidth, width: leftWidth, divider: railWidth + leftWidth }
+					: undefined,
 			right:
 				right && rightWidth ? { pane: right, col: rightCol, width: rightWidth, divider: rightCol - 1 } : undefined,
 			overlay,
 		};
 	}
 
-	#renderSideFrame({ width, height, primary, left, right, overlay }: SideFrame): void {
+	#renderRail(rail: SideRegion | undefined, height: number): string[] {
+		return (
+			rail?.pane
+				.render(rail.width, height)
+				.slice(0, height)
+				.map(line => {
+					const text = sliceByColumn(line, 0, rail.width, true);
+					return text + SEGMENT_RESET + padding(rail.width - visibleWidth(text));
+				}) ?? []
+		);
+	}
+
+	#paintNormalRail(lines: string[]): void {
+		if (!lines.length) return;
+		// Reserve columns in the normal flow and paint the icons at viewport rows.
+		// Saving the cursor lets the differential renderer retain its scrollback model.
+		const paint = lines.map((line, row) => `\x1b[${row + 1};1H${line}`).join("");
+		this.terminal.write(`\x1b[?2026h\x1b7${SEGMENT_RESET}${paint}\x1b8\x1b[?2026l`);
+	}
+
+	#renderSideFrame({ width, height, primary, rail, left, right, overlay }: SideFrame): void {
+		const railLines = this.#renderRail(rail, height);
+		const railInset = padding(rail?.width ?? 0);
 		const leftLines = left?.pane.render(left.width, height) ?? [];
 		const rightLines = right?.pane.render(right.width, height) ?? [];
 		if (!primary.width || overlay) {
@@ -1874,7 +1968,11 @@ export class TUI extends Container {
 			this.#updateViewportObservers([], height);
 		}
 		if (!primary.width) {
-			this.#writeFullscreenFrame(left ? leftLines : rightLines, width, height, true);
+			const lines = left ? leftLines : rightLines;
+			const frame = rail
+				? Array.from({ length: height }, (_, row) => (railLines[row] ?? railInset) + (lines[row] ?? ""))
+				: lines;
+			this.#writeFullscreenFrame(frame, width, height, true, visibleImageIds(lines, height));
 			return;
 		}
 		const primaryComponent =
@@ -1895,7 +1993,7 @@ export class TUI extends Container {
 		const cursor = this.#extractCursorPosition(lines, height);
 		const frame = Array.from({ length: height }, (_, row) => {
 			const line = lines[row + dropped] ?? "";
-			let painted = "";
+			let painted = railLines[row] ?? railInset;
 			if (left) {
 				const text = leftLines[row] ?? "";
 				painted +=
@@ -1903,7 +2001,7 @@ export class TUI extends Container {
 					SEGMENT_RESET +
 					padding(left.width - visibleWidth(text)) +
 					"│" +
-					padding(primary.col - left.width - 1);
+					padding(primary.col - left.col - left.width - 1);
 			}
 			painted += line;
 			if (right) {

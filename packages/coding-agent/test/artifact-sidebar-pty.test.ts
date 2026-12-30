@@ -37,6 +37,12 @@ test.skipIf(process.platform === "win32")(
 			} while (Date.now() < end);
 			throw new Error(`Expected ${marker} present=${present}:\n${lines().join("\n")}`);
 		};
+		const scrollback = () => {
+			const normal = terminal.buffer.normal;
+			return Array.from({ length: normal.baseY }, (_, i) => normal.getLine(i)?.translateToString(true)).join("\n");
+		};
+		const priorOutput = "OUTPUT FROM BEFORE XCSH";
+		await new Promise<void>(resolve => terminal.write(priorOutput + "\r\n".repeat(ROWS + 2), resolve));
 		let keyboardReady = false;
 		terminal.parser.registerCsiHandler({ prefix: ">", final: "u" }, params => {
 			if (params[0] === 7) keyboardReady = true;
@@ -66,9 +72,10 @@ test.skipIf(process.platform === "win32")(
 				await until("Add Model Provider", true, 30000);
 				for (let i = 0; i < 150 && !keyboardReady; i++) await Bun.sleep(20);
 				expect(keyboardReady).toBeTrue();
-				send("\x18a");
+				send("\x18a\x182");
 				await until("Add Model Provider");
 				expect(lines()[0]).not.toContain("Command Center");
+				expect(lines()[0]).not.toContain("Placeholder 1");
 				send("\x1b[27;1u\x1b[27;1u");
 				await until("Add Model Provider", false);
 				const center = "Command Center features are coming";
@@ -79,8 +86,17 @@ test.skipIf(process.platform === "win32")(
 					terminal.resize(cols, ROWS);
 					pty.resize(cols, ROWS);
 				};
-				const mouse = (button: number, col: number, release = false) =>
-					send(`\x1b[<${button};${col + 1};1${release ? "m" : "M"}`);
+				const mouse = (button: number, col: number, release = false, row = 0) =>
+					send(`\x1b[<${button};${col + 1};${row + 1}${release ? "m" : "M"}`);
+				const icon = (row: number) => {
+					mouse(0, 1, false, row);
+					mouse(0, 1, true, row);
+				};
+				const rail = () =>
+					lines()
+						.slice(0, 3)
+						.map(line => line[1])
+						.join("");
 				const divider = () => lines()[0]!.indexOf("│");
 				const waitFor = async (predicate: () => boolean) => {
 					for (let i = 0; i < 200; i++) {
@@ -90,23 +106,73 @@ test.skipIf(process.platform === "win32")(
 					throw new Error(`Unexpected Command Center frame:\n${lines().join("\n")}`);
 				};
 				expect(terminal.buffer.active.type).toBe("normal");
+				expect(scrollback()).toContain(priorOutput);
+				await waitFor(() => rail() === "▦◇▤");
+				resize(51);
+				await waitFor(() => rail() !== "▦◇▤");
+				resize(52);
+				await waitFor(() => rail() === "▦◇▤");
+				mouse(0, 1, false, 1);
+				mouse(0, 1, true, 2);
+				await Bun.sleep(60);
+				expect(terminal.buffer.active.type).toBe("normal");
+				expect(lines()[0]).not.toContain("Placeholder");
+				icon(1);
+				await until("Placeholder 1");
+				expect((await until("Features are coming soon.")).join("\n")).toContain("Placeholder 1");
+				resize(27);
+				await waitFor(() => rail() !== "▦◇▤");
+				resize(28);
+				await waitFor(() => rail() === "▦◇▤");
+				icon(2);
+				await until("Placeholder 2");
+				chord("1");
+				await until("features are coming");
+				chord("2");
+				await until("Placeholder 1");
+				chord("3");
+				await until("Placeholder 2");
+				icon(2);
+				await until("DRAFT-PRESERVE");
+				expect(terminal.buffer.active.type).toBe("normal");
+				expect(scrollback()).toContain(priorOutput);
+				resize(89);
+				await waitFor(() => lines().some(line => line.includes("╭─") && visibleWidth(line) >= 85));
+				icon(0);
+				await until(center);
+				expect(divider()).toBe(-1);
+				resize(90);
+				await waitFor(() => divider() === 40);
+				chord("1");
+				await until("DRAFT-PRESERVE");
+				await waitFor(() => terminal.buffer.active.type === "normal");
+				resize(COLS);
+				await until("DRAFT-PRESERVE");
 				send(left);
 				send("!");
 				await until("DRAFT-PRESERV!E");
 				send("\x7f");
 				click(await until("DRAFT-PRESERVE"), "← Command Center");
 				await until("Command Center features");
-				await waitFor(() => divider() === 36);
+				await waitFor(() => divider() === 40);
 				await Bun.sleep(180);
 				expect(terminal.buffer.active.type as string).toBe("alternate");
-				mouse(0, 36);
-				mouse(32, 40);
-				mouse(0, 44, true);
-				await waitFor(() => divider() === 44);
-				mouse(0, 44);
-				mouse(32, 28);
-				mouse(0, 28, true);
+				mouse(0, 40);
+				mouse(32, 44);
+				mouse(0, 48, true);
+				await waitFor(() => divider() === 48);
+				mouse(0, 48);
+				mouse(32, 1, false, 2);
+				mouse(0, 1, true, 2);
 				await waitFor(() => divider() === 28);
+				expect(lines()[0]).toContain("Command Center");
+				mouse(0, 28);
+				mouse(0, 32, true);
+				await waitFor(() => divider() === 32);
+				icon(1);
+				await waitFor(() => divider() === 32 && lines()[0]!.includes("Placeholder 1"));
+				chord("a");
+				await waitFor(() => divider() === 32 && lines()[0]!.includes("Command Center"));
 				send(right);
 				send("\x1b[1;1:2C\x1b[1;1:3C");
 				send("!");
@@ -127,7 +193,7 @@ test.skipIf(process.platform === "win32")(
 				await until(center, false);
 				send("/DRAFT-PRESERVE");
 				resize(COLS);
-				await waitFor(() => divider() === 28);
+				await waitFor(() => divider() === 32);
 				click(await until("DRAFT-PRESERVE"), "Artifact notes");
 				expect((await until(DOCUMENT_MARKER)).some(line => line.includes("│"))).toBeTrue();
 				expect(terminal.buffer.active.type).toBe("alternate");
@@ -149,7 +215,7 @@ test.skipIf(process.platform === "win32")(
 						.indexOf("│"),
 				).toBe(oldDivider - 1);
 				chord("a");
-				const threePanes = () => divider() === 28 && lines()[0]!.split("│").length === 3;
+				const threePanes = () => divider() === 32 && lines()[0]!.split("│").length === 3;
 				await waitFor(threePanes);
 				send(right);
 				click(lines(), "Command Center");
@@ -211,10 +277,24 @@ test.skipIf(process.platform === "win32")(
 				const journal = await Bun.file(fixture.session).text();
 				expect(journal).not.toContain(FULL_OUTPUT_MARKER);
 				expect(journal).not.toContain(DOCUMENT_MARKER);
-				send("\x03\x04");
-				expect(await child.exited).toBe(0);
-				await waitFor(() => terminal.modes.mouseTrackingMode === "none");
+				send("\x03/hot");
+				await until("Show all keyboard shortcuts");
+				icon(1);
+				await until("Show all keyboard shortcuts");
+				chord("2");
+				await until("/hot2");
 				expect(terminal.buffer.active.type).toBe("normal");
+				expect(lines()[0]).not.toContain("Placeholder 1");
+				send("\x15");
+				await until("/hot2", false);
+				chord("1");
+				await until("Command Center features");
+				send(right);
+				send("\x04");
+				expect(await child.exited).toBe(0);
+				await waitFor(() => terminal.modes.mouseTrackingMode === "none" && !terminal.modes.bracketedPasteMode);
+				expect(terminal.buffer.active.type).toBe("normal");
+				expect(scrollback()).toContain(priorOutput);
 			} finally {
 				response.dispose();
 				if (child.exitCode === null) child.kill("SIGKILL");

@@ -23,25 +23,34 @@ Open `/hotkeys` for the bindings registered by the running build. The prompt edi
 
 ## How do I open the Command Center?
 
-Click `← Command Center` above the composer, or press `Ctrl+X`, then `A`. With
-an empty composer, press `Left` when the transcript has no action for that key.
-The Command Center starts closed and opens on the left.
+The activity rail on the far left shows Command Center, Placeholder 1, and
+Placeholder 2, in that order. All three start collapsed. Click an icon to open
+and focus its panel. Click the selected icon again to collapse it, or click a
+different icon to switch panels. The ASCII symbol preset displays `1`, `2`,
+and `3` on the rail. Press `Ctrl+X`, then the corresponding digit, for the same
+toggle.
 
-Press `Right` or `Ctrl+X`, then `C`, to return to the composer and leave the pane
-open. You can also click chat, then click the Command Center to focus it again.
-Press `Escape` while the pane is focused or click `×` to close it.
+Click `← Command Center` above the composer, or press `Ctrl+X`, then `A`, to
+open or focus Command Center. With an empty composer, press `Left` when the
+transcript has no action for that key.
 
-Drag its divider to resize the pane for the current TUI. Below 86 columns,
-the Command Center fills the terminal while focused. When the Command Center
-and artifact reader compete for space, the most recently focused sidebar takes
-priority. Widen the terminal to see both again.
+Press `Right` or `Ctrl+X`, then `C`, to return to the composer and leave the panel
+open. Click inside the panel to focus it again. Press `Escape` while the panel
+is focused or click `×` to close it.
+
+Drag the divider to set the shared width for the current TUI. The collapsed
+rail appears from 52 columns and the left panel docks from 90 columns. In
+narrower terminals the focused panel takes over the viewport. The rail stays
+visible if at least 24 columns fit alongside it. The keyboard toggles work
+at every width. If both sidebars cannot fit, the most recently focused one
+takes priority. Widen the terminal to see both again.
 
 ## How do I read an artifact?
 
 Click a local file link or expand a tool card and select **Full output**. Press
 `Alt+Shift+L` to focus a visible transcript link, then use `Tab` and `Enter`.
-The reader opens on the right at 100 columns or wider. At narrower widths, it
-fills the screen while it has focus. Links can jump to source locations such as
+The reader opens on the right when at least 100 columns are available beside
+the activity rail. At narrower widths, it fills the screen while it has focus. Links can jump to source locations such as
 `sample.ts#L5-L7` or `sample.ts:5:2`.
 
 Use `F3` to search the reader and `Tab` to move through links in a document.

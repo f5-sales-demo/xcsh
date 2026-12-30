@@ -1,5 +1,6 @@
 import { t } from "@f5-sales-demo/pi-utils";
 import type { AppKeybinding, KeybindingsManager } from "../../config/keybindings";
+import { ACTIVITY_PANELS } from "../components/command-center";
 
 export interface HotkeysMarkdownBindings {
 	keybindings: Pick<KeybindingsManager, "getDisplayString">;
@@ -19,6 +20,9 @@ export function buildHotkeysMarkdown(bindings: HotkeysMarkdownBindings): string 
 		`| \`Ctrl+A\` / \`Home\` / \`Cmd+Left\` | ${t("hotkeys.navigation.startOfLine")} |`,
 		`| \`Ctrl+E\` / \`End\` / \`Cmd+Right\` | ${t("hotkeys.navigation.endOfLine")} |`,
 		`| \`${appKey(bindings, "app.commandCenter.open")}\` | Open or focus the Command Center |`,
+		...ACTIVITY_PANELS.map(({ action, title }) => `| \`${appKey(bindings, action)}\` | Toggle ${title} |`),
+		"| `Right` in a left panel | Return to the composer with the panel open |",
+		"| `Esc` in a left panel | Close the panel |",
 		`| \`${appKey(bindings, "app.artifacts.composer")}\` | Return from a sidebar to the composer |`,
 		"",
 		`**${t("hotkeys.editing.title")}**`,

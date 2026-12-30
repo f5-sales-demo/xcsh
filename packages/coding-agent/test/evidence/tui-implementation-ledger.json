@@ -9503,17 +9503,28 @@
         "source": "packages/coding-agent/src/modes/components/command-center.ts",
         "kind": "component"
       },
-      "status": "required",
-      "adapter": null,
+      "status": "in-progress",
+      "adapter": "InteractiveMode registers the activity rail and shared left pane with the TUI.",
       "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
+      "states": [
+        "Collapsed normal buffer",
+        "Focused and unfocused docked panel",
+        "Focused narrow viewport",
+        "Overlay suspension"
+      ],
+      "tests": [
+        "packages/coding-agent/test/command-center.test.ts",
+        "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
+        "packages/tui/test/fullscreen-overlay.test.ts"
+      ],
+      "persistence": [
+        "Selected panel and divider width belong to the running TUI. The composer draft and terminal scrollback survive panel transitions."
+      ],
       "captures": [],
       "visualVerdicts": [],
       "fingerprint": null,
       "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
+        "The Ubuntu PTY and component tests exercise destination switching, width thresholds and input routing."
       ]
     },
     {

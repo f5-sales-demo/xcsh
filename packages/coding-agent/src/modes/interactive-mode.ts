@@ -67,7 +67,7 @@ import { backgroundJobsLine } from "./components/background-jobs";
 import type { BashExecutionComponent } from "./components/bash-execution";
 import { statusNoticeDocument } from "./components/cloudstatus-card";
 import { CloudstatusPopList } from "./components/cloudstatus-pop-list";
-import { CommandCenter } from "./components/command-center";
+import { ACTIVITY_PANELS, ActivityRail, CommandCenter } from "./components/command-center";
 import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
 import type { GutterBlock } from "./components/gutter-block";
@@ -376,6 +376,13 @@ export class InteractiveMode implements InteractiveModeContext {
 			requestRender: () => this.ui.requestRender(),
 		});
 		this.ui.setInlineSidePane(this.#commandCenter, this.editor, "left");
+		this.ui.setInlineLeftRail(
+			new ActivityRail(this.#commandCenter),
+			() =>
+				!this.ui.hasOverlay() &&
+				this.#composerOwnsInput() &&
+				(this.editor.focused || this.#artifactReader.focused || this.#commandCenter.focused),
+		);
 		this.editor.commandCenterTrigger = {
 			available: () => !this.ui.hasOverlay() && this.#composerOwnsInput(),
 			open: () => this.#commandCenter.open(),
@@ -577,11 +584,14 @@ export class InteractiveMode implements InteractiveModeContext {
 				this.#inputController.handleSidePaneChord(
 					data,
 					action =>
-						(action === "app.commandCenter.open" && !overlay) ||
+						(!overlay &&
+							(action === "app.commandCenter.open" || ACTIVITY_PANELS.some(panel => panel.action === action))) ||
 						(action === "app.artifacts.composer" && fromCenter) ||
 						(readerAvailable && action.startsWith("app.artifacts.")),
 					action => {
-						if (action === "app.commandCenter.open") changeFocus(() => center.open());
+						const panel = ACTIVITY_PANELS.find(panel => panel.action === action);
+						if (panel) changeFocus(() => center.toggle(panel));
+						else if (action === "app.commandCenter.open") changeFocus(() => center.open());
 						else if (action === "app.artifacts.composer" && fromCenter) {
 							changeFocus(() => this.ui.focusOverlayOr(this.editor));
 						} else reader.action(action);

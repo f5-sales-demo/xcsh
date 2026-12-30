@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { CommandCenter } from "../src/modes/components/command-center";
+import { ACTIVITY_PANELS, ActivityRail, CommandCenter } from "../src/modes/components/command-center";
 import { initTheme } from "../src/modes/theme/theme";
 
 test("reverses slide motion from the displayed divider and preserves the chosen width", async () => {
@@ -46,5 +46,23 @@ test("reverses slide motion from the displayed divider and preserves the chosen 
 		expect(measure()).toBe(0);
 	} finally {
 		clock.mockRestore();
+	}
+});
+
+test("uses ASCII destinations and highlights the active icon", async () => {
+	await initTheme(false, "ascii");
+	try {
+		const center = new CommandCenter({ focus() {}, requestRender() {} });
+		const rail = new ActivityRail(center);
+		const inactive = rail.render(4, 3);
+		expect(inactive.map(line => Bun.stripANSI(line))).toEqual([" 1  ", " 2  ", " 3  "]);
+		center.toggle(ACTIVITY_PANELS[1]);
+		const active = rail.render(4, 3);
+		expect(active.map(line => Bun.stripANSI(line))).toEqual([" 1  ", ">2  ", " 3  "]);
+		expect(Bun.stripANSI(center.render(30).join("\n"))).toContain("Features are coming soon.");
+		center.toggle(ACTIVITY_PANELS[1]);
+		expect(rail.render(4, 3)).toEqual(inactive);
+	} finally {
+		await initTheme(false, "unicode");
 	}
 });

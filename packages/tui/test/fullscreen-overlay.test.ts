@@ -398,3 +398,62 @@ it("keeps clicks and keyboard focus on an inline picker beside an artifact", asy
 		tui.stop();
 	}
 });
+
+it("uses rail geometry for normal and docked cursor and mouse coordinates", async () => {
+	const terminal = new VirtualTerminal(60, 8);
+	const tui = new TUI(terminal, true);
+	const rail = Object.assign(new MouseComponent(), {
+		render: () => ["rail"],
+		width: () => 4,
+		hasMouseCapture: false,
+		leaveMouse() {},
+	});
+	const editor = new Editor(defaultEditorTheme);
+	editor.inlineMouseTracking = true;
+	editor.setText("draft");
+	const panel = Object.assign(new MouseComponent(), {
+		width: () => (open ? 8 : 0),
+		gutterWidth: 2,
+		minPrimaryWidth: 20,
+		hasMouseCapture: false,
+		leaveMouse() {},
+	});
+	let open = false;
+	let allowRail = true;
+	tui.addChild(editor);
+	tui.setFocus(editor);
+	tui.setInlineSidePane(panel, editor, "left");
+	tui.setInlineLeftRail(rail, () => allowRail);
+	tui.start();
+	try {
+		await Bun.sleep(0);
+		expect((await terminal.flushAndGetViewport())[0]).toStartWith("rail");
+		const normalCursor = terminal.getCursorPosition();
+		expect(normalCursor.column).toBe(12);
+		terminal.sendInput("\x1b[<0;2;1M");
+		expect(rail.events).toHaveLength(1);
+		allowRail = false;
+		terminal.sendInput("\x1b[<0;2;1M");
+		terminal.sendInput("X");
+		expect(rail.events).toHaveLength(1);
+		expect(editor.getText()).toBe("draftX");
+		allowRail = true;
+		editor.setText("draft");
+
+		open = true;
+		tui.requestRender();
+		await Bun.sleep(0);
+		expect((await terminal.flushAndGetViewport())[0]).toStartWith("railFULLSCREEN");
+		expect(terminal.getCursorPosition().column).toBe(normalCursor.column + 10);
+		terminal.sendInput("\x1b[<0;13;1M");
+		expect(panel.events).toHaveLength(1);
+
+		tui.showOverlay(new MouseComponent(), { fullscreen: true });
+		await Bun.sleep(0);
+		expect((await terminal.flushAndGetViewport())[0]).toBe("FULLSCREEN");
+		terminal.sendInput("\x1b[<0;2;1M");
+		expect(rail.events).toHaveLength(1);
+	} finally {
+		tui.stop();
+	}
+});

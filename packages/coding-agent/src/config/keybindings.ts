@@ -34,6 +34,9 @@ interface AppKeybindings {
 	"app.transcript.copy": true;
 	"app.transcript.links": true;
 	"app.commandCenter.open": true;
+	"app.commandCenter.toggle": true;
+	"app.commandCenter.togglePlaceholder1": true;
+	"app.commandCenter.togglePlaceholder2": true;
 	"app.artifacts.focus": true;
 	"app.artifacts.tabs": true;
 	"app.artifacts.composer": true;
@@ -129,6 +132,9 @@ export const KEYBINDINGS = {
 	"app.transcript.copy": { defaultKeys: "alt+shift+y", description: "Copy from the transcript" },
 	"app.transcript.links": { defaultKeys: "alt+shift+l", description: "Focus a visible transcript link" },
 	"app.commandCenter.open": { defaultKeys: "ctrl+x a", description: "Open or focus the Command Center" },
+	"app.commandCenter.toggle": { defaultKeys: "ctrl+x 1", description: "Toggle Command Center" },
+	"app.commandCenter.togglePlaceholder1": { defaultKeys: "ctrl+x 2", description: "Toggle Placeholder 1" },
+	"app.commandCenter.togglePlaceholder2": { defaultKeys: "ctrl+x 3", description: "Toggle Placeholder 2" },
 	"app.artifacts.focus": {
 		defaultKeys: ["ctrl+x s", "ctrl+x right", "ctrl+x l"],
 		description: "Focus or restore the artifact reader",

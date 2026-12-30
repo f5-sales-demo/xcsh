@@ -162,14 +162,14 @@
       "f506f755"
     ],
     "packages/coding-agent/src/modes/components/command-center.ts": [
-      "fb677c75",
-      "0dfdbbbd",
-      "02dba566",
-      "b500f159",
-      "5d05777c",
-      "e4cde93c",
-      "eb0d9da9",
-      "8b789d8c"
+      "a196b06f",
+      "324b973d",
+      "ab56e404",
+      "f8301b7a",
+      "9d3e69ea",
+      "a8e339d6",
+      "96bb7cec",
+      "8d2e1470"
     ],
     "packages/coding-agent/src/modes/components/context-add-wizard.ts": [
       "4fc1bc64",
@@ -1281,7 +1281,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/command-center.ts",
-      "line": 83,
+      "line": 110,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

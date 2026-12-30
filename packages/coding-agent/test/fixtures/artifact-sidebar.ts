@@ -27,7 +27,7 @@ export async function writeArtifactSidebarFixture(root: string) {
 	await Promise.all([
 		Bun.write(
 			join(agent, "config.yml"),
-			'marketplace:\n  autoUpdate: "off"\nstartup:\n  checkUpdate: false\n  quiet: true\ntui:\n  hyperlinks: "off"\n',
+			'marketplace:\n  autoUpdate: "off"\nstartup:\n  checkUpdate: false\n  quiet: true\nsymbolPreset: unicode\ntui:\n  hyperlinks: "off"\n',
 		),
 		Bun.write(
 			join(root, "notes.md"),
