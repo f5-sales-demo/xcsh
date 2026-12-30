@@ -30,6 +30,8 @@ import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";
 import { XcshConsoleTool } from "../src/tools/xcsh-console";
 
+import { authenticatedFixtureStatus } from "./context-fixture";
+
 const workspace = "shared-configuration";
 const tenant = "example-corp";
 const origin = "https://example-corp.console.ves.volterra.io";
@@ -322,7 +324,17 @@ test.each([
 	const auth = await AuthStorage.create(":memory:");
 	auth.setRuntimeApiKey(model.provider, "test-key");
 	const journal = SessionManager.inMemory();
-	const settings = Settings.isolated({ "compaction.enabled": false });
+	const settings = Settings.isolated({
+		"compaction.enabled": false,
+		"xcsh.contextAuthority": "context",
+		"bash.environment": {
+			XCSH_API_TOKEN: secret,
+			XCSH_API_URL: origin,
+			XCSH_CONTEXT_NAME: tenant,
+			XCSH_TENANT: tenant,
+			XCSH_NAMESPACE: namespace,
+		},
+	});
 	const reads: { routeId: string | undefined; namespace: string | undefined }[] = [];
 	let session: AgentSession | undefined;
 	const consoleTool = new XcshConsoleTool({
@@ -387,6 +399,7 @@ test.each([
 		settings,
 		modelRegistry: new ModelRegistry(auth),
 		toolRegistry: new Map<string, AgentTool>(tools.map(tool => [tool.name, tool])),
+		contextService: { getStatus: () => authenticatedFixtureStatus(tenant, tenant, namespace) } as ContextService,
 	});
 	try {
 		await session.prompt(question);
@@ -415,6 +428,7 @@ test.each(["denied", "context change", "matching tool checkpoint", "unrelated to
 				XCSH_API_TOKEN: secret,
 				XCSH_API_URL: origin,
 				XCSH_CONTEXT_NAME: tenant,
+				XCSH_TENANT: tenant,
 				XCSH_NAMESPACE: "active",
 			},
 		});
@@ -446,11 +460,8 @@ test.each(["denied", "context change", "matching tool checkpoint", "unrelated to
 		});
 		const context = {
 			getStatus: () => ({
-				activeContextName: tenant,
-				activeContextTenant: tenant,
-				activeContextNamespace: "active",
+				...authenticatedFixtureStatus(tenant, tenant, "active"),
 				activeContextRestoreIdentity: "restore-binding",
-				credentialSource: "context",
 				contextRevision: revision,
 			}),
 			getActiveApiClient: () => wrappedClient,

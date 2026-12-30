@@ -2191,7 +2191,7 @@ async function createAgentSessionInternal(
 				);
 			},
 			cursorExecHandlers: workspace ? undefined : cursorExecHandlers,
-			transformToolCallArguments: (args, _toolName) => {
+			transformToolCallArguments: (args, toolName) => {
 				let result = args;
 				const maxTimeout = settings.get("tools.maxTimeout");
 				if (maxTimeout > 0 && typeof result.timeout === "number") {
@@ -2200,6 +2200,7 @@ async function createAgentSessionInternal(
 				if (obfuscator?.hasSecrets()) {
 					result = obfuscator.deobfuscateObject(result);
 				}
+				session?.assertClassificationDispatch(toolName, result);
 				return result;
 			},
 			intentTracing: !!intentField,

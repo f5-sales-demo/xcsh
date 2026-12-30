@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import contextRegression from "../bench/capability-routing/context-regression.json";
 import development from "../bench/capability-routing/development.json";
 import { MarketplaceManager } from "../src/extensibility/plugins/marketplace";
+import { builtinCommandClassifications } from "../src/routing/builtin-command-classifications";
 import {
 	analyzeCapabilityRequest,
 	type CapabilityCandidate,
@@ -13,8 +15,14 @@ import {
 	retrieveCapabilities as retrieve,
 	validateCapabilitySelection,
 } from "../src/routing/capability-classification";
-import { nativeClassifications } from "../src/routing/native-classifications";
+import { contextRequiredClauses } from "../src/routing/context-admission";
+import {
+	baseClassifications,
+	nativeClassifications,
+	tenantClassifications,
+} from "../src/routing/native-classifications";
 import { loadPluginClassifications } from "../src/routing/plugin-classifications";
+import { BUILTIN_SLASH_COMMAND_DEFS } from "../src/slash-commands/builtin-registry";
 import { BUILTIN_TOOLS, HIDDEN_TOOLS } from "../src/tools";
 
 function plugin(name: string, anchors: string[], marketplace = "first-party"): CapabilityCandidate {
@@ -47,6 +55,17 @@ describe("shared capability classification", () => {
 			Object.keys({ ...BUILTIN_TOOLS, ...HIDDEN_TOOLS }).sort(),
 		);
 		for (const name of Object.keys(HIDDEN_TOOLS)) expect(nativeClassifications[name]).toBeNull();
+	});
+
+	test("audits every built-in slash command and keeps only mixed operations in both catalogs", () => {
+		expect(Object.keys(builtinCommandClassifications).sort()).toEqual(
+			BUILTIN_SLASH_COMMAND_DEFS.map(({ name }) => name).sort(),
+		);
+		expect(
+			Object.keys(tenantClassifications)
+				.filter(name => name in baseClassifications)
+				.sort(),
+		).toEqual(["tls_audit", "waf_signatures", "xc_configuration_guidance", "xcsh_blindfold", "xcsh_console"]);
 	});
 
 	test("retrieves and validates the native Support capability for plain ticket questions", () => {
@@ -489,4 +508,8 @@ describe("Chrome Console routing", () => {
 			retrieve(analyzeCapabilityRequest("Open XC Console Home"), [namesake], rankChromeTools).candidates,
 		).toEqual([]);
 	});
+});
+
+test.each(contextRegression.clauses)("$id marks only positive tenant clauses", ({ prompt, tenantClauses }) => {
+	expect(contextRequiredClauses(prompt)).toEqual(tenantClauses);
 });
