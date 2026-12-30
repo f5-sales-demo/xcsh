@@ -103,7 +103,7 @@
 		"statusLineGitConflictFg": 255,
 		"statusLinePlanModeBg": 236,
 		"statusLinePlanModeFg": 117,
-		"statusLineContextXcshBg": 124,
+		"statusLineContextXcshBg": "f5Red",
 		"statusLineContextXcshFg": 231,
 		"pythonMode": "#f0c040",
 		"syntaxControl": "#C586C0"

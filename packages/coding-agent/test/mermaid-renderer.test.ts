@@ -18,22 +18,23 @@ describe("mermaidRenderer.renderResult", () => {
 		expect(plain).not.toContain("PLACEHOLDER");
 	});
 
-	it("colorizes with a restrained palette (the F5 accent, not a rainbow)", async () => {
+	it("keeps a restrained palette with a readable accent and a branded frame", async () => {
 		const theme = (await getThemeByName("xcsh-dark"))!;
 		const result = { content: [{ type: "text", text: "" }], isError: false };
 		const raw = mermaidRenderer
 			.renderResult(result, { expanded: false, isPartial: false }, theme, { mermaid: SRC })
 			.render(100)
 			.join("\n");
-		// The single brand accent (arrowheads / frame) is present…
+		// Arrowheads use the text accent and the outer frame keeps the F5 border color.
 		expect(raw).toContain(theme.getFgAnsi("accent"));
+		expect(raw).toContain(theme.getFgAnsi("border"));
 		// …and the diagram is colorized but NOT a rainbow — only a few distinct fg colors.
 		// Match both truecolor (\x1b[38;2;R;G;Bm) and 256-color (\x1b[38;5;Nm) fg codes:
 		// the theme's color depth follows the terminal (COLORTERM/TERM), so CI/non-truecolor
 		// runners emit 256-color codes. The "restrained palette" property is depth-agnostic.
 		const fgColors = new Set(raw.match(/\x1b\[38;(?:2;[0-9;]+|5;[0-9]+)m/g) ?? []);
 		expect(fgColors.size).toBeGreaterThanOrEqual(2);
-		expect(fgColors.size).toBeLessThanOrEqual(5);
+		expect(fgColors.size).toBeLessThanOrEqual(6);
 	});
 
 	it("renders the full diagram without a '… N more lines' truncation", async () => {
