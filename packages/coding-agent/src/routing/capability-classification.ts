@@ -1,4 +1,5 @@
 import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
+import { chromeConsoleIntent } from "./chrome-console-intent";
 import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "./cloudstatus-intent";
 import {
 	apiSchemaQuestionField,
@@ -43,7 +44,7 @@ const explicitCommand =
 const explicitBundledReferenceRead =
 	/^\s*(?:please\s+)?(?:(?:call|invoke|use|run)\s+(?:the\s+)?\x60?read\x60?(?:\s+tool)?(?:\s+(?:on|(?:to\s+)?(?:open|read)))?|open|read)\s+[\x60"']?xcsh:\/\/(?:api-tool-reference|terraform-workflow)(?=[.,;!?]?(?:[\s\x60"'<>]|$))/i;
 const directive =
-	/\b(?:activate|add|assess|audit|build|calculate|cancel|change|check|classify|compare|compute|configure|confirm|convert|count|create|delegate|describe|display|draft|edit|extract|fetch|find|flag|gather|get|give|grab|halt|hand off|inspect|launch|list|look (?:at|over|up)|map|open|pause|plan|plot|poll|prepare|preview|pull up|read|render|restore|review|revise|run|save|scan|scrape|seal|search|send|show|sort|spin up|start|stop|summarize|surface|syntax-check|take a look|tell me (?:whether|if|which|what)|test|update|validate|verify|wait|walk through|write)\b/i;
+	/\b(?:activate|add|assess|audit|build|calculate|cancel|change|check|classify|close|compare|compute|configure|confirm|convert|count|create|delegate|describe|display|dismiss|draft|edit|extract|fetch|find|flag|follow|gather|get|give|grab|halt|hand off|inspect|launch|list|look (?:at|over|up)|map|open|pause|plan|plot|poll|prepare|preview|pull up|read|render|restore|review|revise|run|save|scan|scrape|seal|search|send|show|sort|spin up|start|stop|summarize|surface|syntax-check|take a look|tell me (?:whether|if|which|what)|test|update|validate|verify|wait|walk through|write)\b/i;
 const requestLead = /^\s*(?:please\s+)?(?:i|we) (?:need|want|would like)\b/i;
 const indirect =
 	/\b(?:(?:can|could|will|would) you|(?:i|we) (?:need|want|would like)|(?:which|how many|how much) [^?!]+|what\s+(?:does|do|did|can|would)|(?:does this|do these|could i|can i)\s+[^?!]+|(?:is|are|was|were)\s+[^?!]+\b(?:active|available|broken|connected|enabled|installed|listed|open|reachable|ready|running|set up|visible)|(?:what|how)\b[^?!]*\b(?:current(?:ly)?|right now|today|open|pending|running|still|status|time|state|look like))\b/i;
@@ -65,6 +66,8 @@ const localConstraint =
 	/(?:^|,\s*|\s+(?:but|and)\s+|\s+)(?:no\s+|without\s+|never\s+|don['’]t\s+|do not\s+|not\s+|(?:i|we) (?:do not|don['’]t) (?:need|want)\s+)[^,;.!?]+/gi;
 const negativeAction =
 	/^(?:apply|applying|install|installing|deploy|deploying|upload|uploading|change|changing|modify|modifying|execute|executing|run|running|write|writing|delete|deleting)\b/i;
+const capabilityQuotes =
+	/\x60{3}[\s\S]*?\x60{3}|\x60[^\x60\n]*\x60|"(?:\\.|[^"\\])*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^'\n]*'(?!\w)/g;
 const cloudProviders = new Set(["azure", "aws", "gcloud"]);
 
 export interface CapabilityClause {
@@ -146,13 +149,18 @@ function operationalText(text: string): boolean {
 	);
 }
 
+export function isChromeConsoleOperation(text: string): boolean {
+	return chromeConsoleIntent(text.replace(capabilityQuotes, " "));
+}
+
 export function analyzeCapabilityRequest(question: string, docsContext = false): CapabilityRequest {
 	if (question.length > questionLimit) return { reason: "too-long", clauses: [] };
 	if (explicitCommand.test(question) || explicitBundledReferenceRead.test(question))
 		return { reason: "explicit-command", clauses: [] };
 	const clauses: CapabilityClause[] = [];
 	let offset = 0;
-	const boundaries = [...question.matchAll(separators), { index: question.length, 0: "" }];
+	const boundaryText = question.replace(capabilityQuotes, quote => " ".repeat(quote.length));
+	const boundaries = [...boundaryText.matchAll(separators), { index: question.length, 0: "" }];
 	for (const boundary of boundaries) {
 		const segment = question.slice(offset, boundary.index);
 		const start = offset + segment.length - segment.trimStart().length;
@@ -165,11 +173,12 @@ export function analyzeCapabilityRequest(question: string, docsContext = false):
 			text: match[0],
 		}));
 		const positive = text.replace(localConstraint, " ").trim();
-		const documentation = isDocsQuestion(positive)
-			? "question"
-			: docsContext && isDocsFollowup(positive)
-				? "follow-up"
-				: undefined;
+		const documentation =
+			!isChromeConsoleOperation(positive) && isDocsQuestion(positive)
+				? "question"
+				: docsContext && isDocsFollowup(positive)
+					? "follow-up"
+					: undefined;
 		if (!operationalText(positive) && !documentation) continue;
 		if (clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
 		clauses.push({
@@ -290,6 +299,21 @@ function anchorScore(text: string, candidate: CapabilityCandidate): number {
 	return specificity ? specificity * 10 + Math.min(phrases.length, 5) + (candidate.capability ? 2 : 0) : 0;
 }
 
+function isChromeConsoleTool(candidate: CapabilityCandidate): boolean {
+	return candidate.capability?.kind === "tool" && candidate.capability.name === "chrome_console";
+}
+
+function isInstalledChromeConsole(candidate: CapabilityCandidate): boolean {
+	const plugin = candidate.plugin;
+	return (
+		isChromeConsoleTool(candidate) &&
+		plugin?.name === "chrome" &&
+		plugin.marketplace === "f5-sales-demo-marketplace" &&
+		plugin.state === "ready" &&
+		(plugin.scope === "user" || plugin.scope === "project")
+	);
+}
+
 type RankTools = (query: string) => readonly string[];
 
 interface CapabilityMatch {
@@ -312,6 +336,14 @@ export function retrieveCapabilities(
 ): CapabilityRetrieval {
 	const matches = new Map<number, CapabilityMatch[]>();
 	for (const clause of request.clauses) {
+		const consoleIntent = isChromeConsoleOperation(clause.positive);
+		const reportedConsoleIntent =
+			!/^\s*(?:(?:please|can you|could you)\s+)*(?:add|install|enable|disable|upgrade|uninstall|remove|set up)\b/i.test(
+				clause.positive,
+			) &&
+			[...clause.positive.matchAll(capabilityQuotes)].some(quote =>
+				chromeConsoleIntent(quote[0].replace(/^[^\w]+|[^\w]+$/g, "")),
+			);
 		const ranks = rankTools?.(clause.positive) ?? [];
 		matches.set(
 			clause.id,
@@ -319,6 +351,10 @@ export function retrieveCapabilities(
 				.flatMap(candidate => {
 					if (excluded(clause, candidate) || (candidate.nativeTool === "xcsh_docs" && !clause.documentation))
 						return [];
+					// An explicit Console operation requires the owning plugin's live registration.
+					if (consoleIntent) return isInstalledChromeConsole(candidate) ? [{ candidate, score: 1 }] : [];
+					if (isChromeConsoleTool(candidate)) return [];
+					if (candidate.plugin?.name === "chrome" && !candidate.capability && reportedConsoleIntent) return [];
 					const direct =
 						candidate.nativeTool === "xcsh_docs" && clause.documentation
 							? 95
@@ -401,8 +437,11 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 		const { clause } = row;
 		const evidence = item.evidence;
 		const tool = candidate.nativeTool ?? (candidate.capability?.kind === "tool" ? candidate.capability.name : "");
+		const console = isChromeConsoleTool(candidate);
+		const quotes = console ? [...clause.text.matchAll(capabilityQuotes)] : [];
 		let grounded = false;
 		for (let index = clause.text.indexOf(evidence); index >= 0; index = clause.text.indexOf(evidence, index + 1)) {
+			if (quotes.some(quote => index >= quote.index && index < quote.index + quote[0].length)) continue;
 			const start = clause.start + index;
 			const end = start + evidence.length;
 			let positive = evidence;
@@ -413,6 +452,11 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 				positive = `${positive.slice(0, from)} ${positive.slice(to)}`;
 			}
 			positive = positive.trim();
+			if (console) {
+				grounded = isChromeConsoleOperation(positive);
+				if (grounded) break;
+				continue;
+			}
 			const docsEvidence =
 				tool === "xcsh_docs" &&
 				(isDocsQuestion(positive) || (clause.documentation === "follow-up" && isDocsFollowup(positive)));

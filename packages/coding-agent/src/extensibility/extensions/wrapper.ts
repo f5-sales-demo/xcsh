@@ -47,6 +47,13 @@ function attachAdvisories<TDetails>(
 	};
 }
 
+// Tool wrappers forward this symbol with the rest of the underlying tool's metadata.
+const extensionRegistration = Symbol("extensionRegistration");
+
+export function getExtensionToolRegistration(tool: AgentTool | undefined): RegisteredTool | undefined {
+	return (tool as (AgentTool & { [extensionRegistration]?: RegisteredTool }) | undefined)?.[extensionRegistration];
+}
+
 /**
  * Adapts a RegisteredTool into an AgentTool.
  */
@@ -61,6 +68,10 @@ export class RegisteredToolAdapter implements AgentTool<any, any, any> {
 
 	renderCall?: (args: any, options: any, theme: any) => any;
 	renderResult?: (result: any, options: any, theme: any, args?: any) => any;
+
+	get [extensionRegistration](): RegisteredTool {
+		return this.registeredTool;
+	}
 
 	constructor(
 		private registeredTool: RegisteredTool,

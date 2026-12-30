@@ -381,3 +381,112 @@ test("rejects a quote taken from an excluded span", () => {
 		"ungrounded",
 	);
 });
+
+const chrome = plugin("chrome", ["chrome", "console", "audit logs"], "f5-sales-demo-marketplace");
+const chromeConsole: CapabilityCandidate = {
+	...chrome,
+	id: `${chrome.id}:open-console`,
+	plugin: { ...chrome.plugin!, state: "ready", scope: "user" },
+	intent: "Operate the active XC Console in Chrome",
+	examples: ["open XC Console Home", "show XC Audit Logs for the last 7 days in Chrome"],
+	capability: { kind: "tool", name: "chrome_console" },
+};
+const chromeDiagnostics: CapabilityCandidate = {
+	...chromeConsole,
+	id: `${chrome.id}:network-evidence`,
+	intent: "Inspect Chrome network evidence",
+	capability: { kind: "tool", name: "xcsh_chrome" },
+};
+const chromeNeighbors: CapabilityCandidate[] = [
+	...["xcsh_console", "xcsh_api", "browser"].map(name => {
+		const [intent, ...anchors] = nativeClassifications[name]!;
+		return { id: `native:${name}`, nativeTool: name, intent, anchors };
+	}),
+	chrome,
+	chromeDiagnostics,
+];
+const rankChromeTools = () => ["xcsh_console", "xcsh_api", "browser", "xcsh_chrome", "chrome_console"];
+
+describe("Chrome Console routing", () => {
+	test.each([
+		"Could you bring up the F5 Distributed Cloud Console home page?",
+		"Take me to XC Console Home in Chrome",
+		"Show XC Audit Logs in Chrome for the past day",
+		"Open the last 24 hours of XC Audit Logs in Chrome",
+		"Could you pull up the Audit Logs from the past week in Chrome?",
+		"Show me XC Audit Logs for the past month in Chrome",
+		"Look at the current Chrome Console page",
+		"Could you follow link 4-2 from the latest inspection?",
+		"Follow the link from the last Chrome Console inspection",
+		"Please close the Chrome Console",
+	])("offers only the installed Console tool for %s", question => {
+		const request = analyzeCapabilityRequest(question);
+		const candidates = [...chromeNeighbors, chromeConsole];
+		const retrieval = retrieve(request, candidates, rankChromeTools);
+		expect(retrieval.candidates).toEqual([chromeConsole]);
+		expect(
+			validateCapabilitySelection(
+				retrieval,
+				JSON.stringify({ operations: [{ clause: 1, id: chromeConsole.id, evidence: question }] }),
+			),
+		).toMatchObject({ reason: "accepted", operations: [{ candidate: chromeConsole }] });
+
+		for (const state of ["absent", "disabled"] as const) {
+			const catalog = { ...chrome, plugin: { ...chrome.plugin!, state } };
+			expect(retrieve(request, [...chromeNeighbors, catalog], rankChromeTools).candidates).toEqual([]);
+		}
+	});
+
+	test.each([
+		["Find the URL for XC Console Home", "native:xcsh_console"],
+		["Summarize XC Audit Logs using the F5 XC API", "native:xcsh_api"],
+		["Open the website in the browser", "native:browser"],
+		["Inspect Chrome network requests for the Console page", chromeDiagnostics.id],
+		["Install chrome@f5-sales-demo-marketplace so I can open XC Console Home", chrome.id],
+		["Enable the Chrome plugin", chrome.id],
+	])("keeps the neighboring route for %s", (question, id) => {
+		const { candidates } = retrieve(
+			analyzeCapabilityRequest(question),
+			[...chromeNeighbors, chromeConsole],
+			rankChromeTools,
+		);
+		expect(candidates.map(candidate => candidate.id)).toContain(id);
+		expect(candidates).not.toContain(chromeConsole);
+	});
+
+	test.each([
+		"Do not open XC Console Home",
+		"Could you please not close the Chrome Console?",
+		'Someone wrote: "Open XC Console Home, then close the Chrome Console."',
+		"Explain how to open XC Console Home in Chrome",
+	])("does not admit a Console operation for %s", question => {
+		const { candidates } = retrieve(analyzeCapabilityRequest(question), [chrome, chromeConsole], rankChromeTools);
+		expect(candidates).toEqual([]);
+	});
+
+	test("requires grounded evidence of an unquoted action and its target", () => {
+		const question = 'Open XC Console Home. The note says "Close the Chrome Console".';
+		const retrieval = retrieve(analyzeCapabilityRequest(question), [chrome, chromeConsole], rankChromeTools);
+		expect(retrieval.clauses).toHaveLength(1);
+		for (const evidence of ["XC Console Home", "Open", "Close the Chrome Console"]) {
+			expect(
+				validateCapabilitySelection(
+					retrieval,
+					JSON.stringify({ operations: [{ clause: 1, id: chromeConsole.id, evidence }] }),
+				).reason,
+			).toBe("ungrounded");
+		}
+		const mixed = 'Open XC Console Home with the note "Close the Chrome Console".';
+		expect(
+			select(mixed, [chromeConsole], [{ clause: 1, id: chromeConsole.id, evidence: "Close the Chrome Console" }])
+				.reason,
+		).toBe("ungrounded");
+	});
+
+	test("does not admit a namesake registration from another marketplace", () => {
+		const namesake = { ...chromeConsole, plugin: { ...chromeConsole.plugin!, marketplace: "private-market" } };
+		expect(
+			retrieve(analyzeCapabilityRequest("Open XC Console Home"), [namesake], rankChromeTools).candidates,
+		).toEqual([]);
+	});
+});

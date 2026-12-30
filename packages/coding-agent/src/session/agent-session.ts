@@ -264,7 +264,11 @@ import type {
 	UserPromptKind,
 } from "../extensibility/extensions";
 import type { CompactOptions, ContextRouteUsage, ContextUsage } from "../extensibility/extensions/types";
-import { ExtensionToolWrapper, wrapRegisteredTools } from "../extensibility/extensions/wrapper";
+import {
+	ExtensionToolWrapper,
+	getExtensionToolRegistration,
+	wrapRegisteredTools,
+} from "../extensibility/extensions/wrapper";
 import type { HookCommandContext } from "../extensibility/hooks/types";
 import type { MarketplaceManager } from "../extensibility/plugins/marketplace";
 import type { Skill, SkillWarning } from "../extensibility/skills";
@@ -311,6 +315,7 @@ import {
 	type CapabilityReference,
 	type CapabilityRequest,
 	type CapabilitySelection,
+	isChromeConsoleOperation,
 	isRestrictedCapabilityRequest,
 	prepareCapabilityNativeCall,
 	prepareSchemaDocumentationCall,
@@ -7378,8 +7383,13 @@ export class AgentSession {
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			const documentationClauses = humanQuestion
+				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
+				: [];
+			const chromeConsoleRequested = documentationClauses.some(clause => isChromeConsoleOperation(clause.positive));
 			const consoleCall =
 				humanQuestion &&
+				!chromeConsoleRequested &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
@@ -7387,9 +7397,6 @@ export class AgentSession {
 				!this.#extensionToolNames.has("xcsh_console")
 					? prepareConsoleInventoryRead(humanQuestion)
 					: undefined;
-			const documentationClauses = humanQuestion
-				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
-				: [];
 			const schemaDocumentation = prepareSchemaDocumentationCall(documentationClauses);
 			const documentationRequested =
 				!!schemaDocumentation ||
@@ -7406,6 +7413,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!chromeConsoleRequested &&
 				!consoleCall &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
@@ -7421,6 +7429,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!chromeConsoleRequested &&
 				!consoleCall &&
 				(!documentationRequested || options?.tenantOverviewQuestion) &&
 				!options?.beforeAdmission &&
@@ -7445,6 +7454,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!chromeConsoleRequested &&
 				!consoleCall &&
 				!documentationRequested &&
 				!options?.beforeAdmission &&
@@ -7533,6 +7543,7 @@ export class AgentSession {
 			const explicitXcApi = humanQuestion && requestsExplicitXcApi(humanQuestion);
 			const nativeQuestion =
 				humanQuestion &&
+				!chromeConsoleRequested &&
 				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
@@ -7586,6 +7597,7 @@ export class AgentSession {
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
+				!chromeConsoleRequested &&
 				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
@@ -7781,6 +7793,7 @@ export class AgentSession {
 			const holmes =
 				humanQuestion &&
 				!mixedRead &&
+				!chromeConsoleRequested &&
 				!documentationRequested &&
 				!evidenceOnly &&
 				!nativeCall &&
@@ -8630,11 +8643,12 @@ export class AgentSession {
 	#pluginCapabilityReferences(root: XcshPluginRoot, available: ReadonlySet<string>): CapabilityReference[] {
 		const runner = this.#extensionRunner;
 		return [
-			...(runner?.getAllRegisteredTools() ?? []).flatMap(tool =>
-				ownsPluginCapability(root, tool.extensionPath) && available.has(tool.definition.name)
-					? [{ kind: "tool" as const, name: tool.definition.name }]
-					: [],
-			),
+			...[...available].flatMap(name => {
+				const registration = getExtensionToolRegistration(this.#toolRegistry.get(name));
+				return registration && ownsPluginCapability(root, registration.extensionPath)
+					? [{ kind: "tool" as const, name }]
+					: [];
+			}),
 			...(runner?.getAllRegisteredIntegrations(root.path) ?? []).map(handle => ({
 				kind: "integration" as const,
 				name: handle.id,
@@ -8898,7 +8912,8 @@ export class AgentSession {
 				continue;
 			}
 			const lifecycle = catalog.lifecycles.get(id);
-			if (lifecycle?.setupRequired) {
+			// Console actions check the bound session. A setup probe would start a second browser.
+			if (lifecycle?.setupRequired && candidate.capability?.name !== "chrome_console") {
 				const handles = (this.#extensionRunner?.getAllRegisteredIntegrations(root.path) ?? []).filter(handle =>
 					lifecycle.integrations.includes(handle.id),
 				);

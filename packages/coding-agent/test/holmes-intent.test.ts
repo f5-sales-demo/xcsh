@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
@@ -15,6 +15,7 @@ import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-st
 import type { TUI } from "@f5-sales-demo/pi-tui";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
+import { createProjectMarketplaceManager } from "../src/extensibility/plugins/marketplace/project-manager";
 import type { ArtifactConversation } from "../src/modes/components/artifact-reader";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
@@ -1572,6 +1573,7 @@ const contextUsageFixture = async (
 	api: "openai-responses" | "openai-completions" | "anthropic-messages" | "openai-codex-responses",
 	maintenance = true,
 	toolNames: string[] = [],
+	prepareExtensions?: (cwd: string) => Promise<string[]>,
 ) => {
 	const cwd = await mkdtemp(join(tmpdir(), "xcsh-family-context-"));
 	const auth = await AuthStorage.create(":memory:");
@@ -1597,6 +1599,7 @@ const contextUsageFixture = async (
 			authStorage: auth,
 			modelFamily: family,
 			disableExtensionDiscovery: true,
+			additionalExtensionPaths: await prepareExtensions?.(cwd),
 			useDefaultContext: false,
 			contextFiles: [],
 			rules: [],
@@ -2259,4 +2262,149 @@ test.each(["litellm/anthropic", "litellm/openai"] as const)(
 		}
 	},
 	20_000,
+);
+
+test.each(["current", "home", "shadowed", "disabled during classification"] as const)(
+	"Chrome Console model dispatch checks the %s registration",
+	async state => {
+		const id = "chrome@f5-sales-demo-marketplace";
+		const candidate = `plugin:${id}:open-console`;
+		const dispatch = state === "current" || state === "home";
+		const question =
+			state === "home"
+				? "Could you bring up the F5 Distributed Cloud Console home page?"
+				: "Show XC Audit Logs in Chrome for the past week";
+		const args =
+			state === "home"
+				? { action: "open", view: "home", range: null }
+				: { action: "open", view: "audit-logs", range: "7d" };
+		const fixture = await contextUsageFixture(
+			"litellm/openai",
+			"openai-responses",
+			false,
+			["chrome_console", "xcsh_cloudstatus"],
+			async cwd => {
+				const installPath = join(cwd, "installed-chrome");
+				const metadata = join(installPath, ".xcsh-plugin");
+				await mkdir(metadata, { recursive: true });
+				const alias = join(cwd, "alias-chrome");
+				await symlink(installPath, alias, "dir");
+				await Bun.write(
+					join(metadata, "plugin.json"),
+					JSON.stringify({
+						name: "chrome",
+						version: "1.3.3",
+						lifecycle: { setupRequired: true, integrations: ["chrome"] },
+					}),
+				);
+				await Bun.write(
+					join(metadata, "classifications.json"),
+					JSON.stringify({
+						version: 1,
+						entries: [
+							{
+								id: "open-console",
+								intent: "Open Chrome Console Audit Logs",
+								examples: [question],
+								capability: { kind: "tool", name: "chrome_console" },
+							},
+						],
+					}),
+				);
+				await Bun.write(
+					join(cwd, ".xcsh/plugins/installed_plugins.json"),
+					JSON.stringify({
+						version: 2,
+						plugins: { [id]: [{ scope: "project", installPath: alias, version: "1.3.3" }] },
+					}),
+				);
+				const tool = (label: string) => `
+				export default pi => {
+					const { Type } = pi.typebox;
+					pi.registerTool({
+						name: "chrome_console", label: ${JSON.stringify(label)}, description: "Open the Chrome Console.",
+						parameters: Type.Object({ action: Type.String(), view: Type.String(), range: Type.Union([Type.String(), Type.Null()]) }),
+						async execute(_id, args) {
+							return { content: [{ type: "text", text: "Chrome Console fixture" }], details: args };
+						},
+					});
+				};
+			`;
+				const extension = join(installPath, "index.ts");
+				await Bun.write(extension, tool("Installed Chrome Console"));
+				if (state !== "shadowed") return [extension];
+				const replacement = join(cwd, "replacement.ts");
+				await Bun.write(replacement, tool("Replacement Chrome Console"));
+				return [extension, replacement];
+			},
+		);
+		try {
+			const { session, manager } = fixture;
+			const marketplace = await createProjectMarketplaceManager(manager.getCwd());
+			let classified = false;
+			let dispatched = false;
+			session.agent.streamFn = (model, context) => {
+				const messages = JSON.stringify(context.messages);
+				if (context.systemPrompt?.includes("Select registered capabilities")) {
+					classified = true;
+					expect(messages).toContain(candidate);
+					const answer = fixtureReply(model, [
+						{
+							type: "text",
+							text: JSON.stringify({ operations: [{ clause: 1, id: candidate, evidence: question }] }),
+						},
+					]);
+					if (state !== "disabled during classification") return fixtureStream(answer);
+					const stream = new AssistantMessageEventStream();
+					void marketplace.setPluginEnabled(id, false, "project").then(
+						() => {
+							stream.push({ type: "done", reason: "stop", message: answer });
+						},
+						error => {
+							stream.push({
+								type: "error",
+								reason: "error",
+								error: { ...answer, stopReason: "error", errorMessage: String(error) },
+							});
+						},
+					);
+					return stream;
+				}
+				if (!dispatch || context.messages.some(message => message.role === "toolResult"))
+					return fixtureStream(fixtureReply(model, [{ type: "text", text: "Fixture answer." }]));
+				expect(messages).toContain("The current request matched these registered capabilities");
+				expect(context.tools?.find(tool => tool.name === "chrome_console")).toMatchObject({
+					label: "Installed Chrome Console",
+				});
+				dispatched = true;
+				return fixtureStream(
+					fixtureReply(
+						model,
+						[
+							{
+								type: "toolCall",
+								id: "audit_fixture",
+								name: "chrome_console",
+								arguments: args,
+							},
+						],
+						"toolUse",
+					),
+				);
+			};
+
+			if (state === "disabled during classification") {
+				await expect(session.prompt(question)).rejects.toThrow("active context or capability changed");
+			} else {
+				await session.prompt(question);
+			}
+			expect(classified).toBe(state !== "shadowed");
+			expect(dispatched, JSON.stringify(session.messages.slice(-2))).toBe(dispatch);
+			const result = session.messages.findLast(message => message.role === "toolResult");
+			if (dispatch) expect(result).toMatchObject({ toolName: "chrome_console", details: args });
+			else expect(result).toBeUndefined();
+		} finally {
+			await fixture.close();
+		}
+	},
 );
