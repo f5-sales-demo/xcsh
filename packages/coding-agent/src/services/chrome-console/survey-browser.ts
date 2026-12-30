@@ -2,7 +2,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import type { ConsoleProxy } from "./proxy";
-import { consolePageLink, HOME, siteMapGraphPaths, siteMapNamespace, withoutSurveyViewState } from "./routes";
+import {
+	ACCESS_LOG_REPORT,
+	accessLogQueryPaths,
+	consolePageLink,
+	HOME,
+	siteMapGraphPaths,
+	siteMapNamespace,
+	withoutSurveyViewState,
+} from "./routes";
 import {
 	retryAfterMs,
 	type SurveyCatalog,
@@ -41,6 +49,8 @@ type Structure = {
 	pageRange?: { first: number; last: number; total: number };
 	notificationsOpen: boolean;
 	siteMapVisible: boolean;
+	accessLogsVisible: boolean;
+	vsuiListboxCount: number;
 	loading: boolean;
 };
 type RequestStatus = { method: string; resource: string; status?: number; retryAfter?: string; refusedPath?: string };
@@ -65,7 +75,7 @@ type Target = {
 const noAction =
 	/^(?:add|create|edit|new|delete|remove|clone|duplicate|import|apply|submit|save|reset|log out|sign out|update|deploy|enable|disable|rotate|revoke|approve|publish)\b/i;
 const controlSelector =
-	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
+	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next],vsui-overlay [role=option]";
 const controlLimit = 40;
 const requestLogLimit = 2000;
 const pageLimit = 12;
@@ -384,13 +394,14 @@ function inspectDocument(
 		}
 	}
 
+	const tableHeaders = labels("th,[role=columnheader]", main);
 	return {
 		title: document.title.trim().slice(0, 180),
 		headings: labels("h1,h2,h3,[role=heading]", main),
 		breadcrumbs: labels(
 			'[aria-label*="breadcrumb" i] a,[aria-label*="breadcrumb" i] [aria-current],.breadcrumb-item,vsui-breadcrumbs .breadcrumb-item-title',
 		),
-		tableHeaders: labels("th,[role=columnheader]", main),
+		tableHeaders,
 		fields: fields
 			.map(element => ({
 				label: element.getAttribute("aria-label") || (element.labels?.[0] ? label(element.labels[0]) : ""),
@@ -419,6 +430,14 @@ function inspectDocument(
 		siteMapVisible: Array.from(
 			document.querySelectorAll("vs-stellar-site-map vs-stellar-graph-container vscv-simple-map"),
 		).some(visible),
+		accessLogsVisible:
+			tableHeaders.length > 0 &&
+			["ves-access-logs-nav", "ves-logs-agg", "ves-logs-filter", "volterra-table ngx-datatable"].every(selector =>
+				Array.from(main.querySelectorAll(selector)).some(visible),
+			),
+		vsuiListboxCount: Array.from(document.querySelectorAll('vsui-overlay [role="listbox"]')).filter(
+			listbox => visible(listbox) && !listbox.closest('[hidden],[inert],[aria-hidden="true"]'),
+		).length,
 		loading:
 			document.readyState === "loading" ||
 			mainElement?.getAttribute("aria-busy") === "true" ||
@@ -571,6 +590,14 @@ function actionSignal(choice: Control, before: Structure, after: Structure): boo
 		);
 	if (choice.action === "select") return Boolean(control?.selected && (!choice.panel || control.panelVisible));
 	if (choice.notificationToggle) return !before.notificationsOpen && after.notificationsOpen;
+	// The VSUI portal replaces the declared panel with a listbox that has another ID.
+	if (
+		choice.panel?.startsWith("vsui-overlay") &&
+		control?.open &&
+		before.vsuiListboxCount === 0 &&
+		after.vsuiListboxCount === 1
+	)
+		return true;
 	// A flyout's expanded attribute can flip before a portal renders its contents.
 	const newChildren = after.controls.some(candidate => {
 		const inGroup =
@@ -590,7 +617,10 @@ export async function visitSurveyPage(target: Target) {
 	const objectReads = await subjectReads(target);
 	const siteNamespace = siteMapNamespace(path);
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
-	const graphReads = new Set<string>();
+	const accessLogPaths =
+		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
+	const readPaths = graphPaths ?? accessLogPaths;
+	const inspectedReads = new Set<string>();
 	let navigationId = 0;
 	const cdp = await page.createCDPSession();
 	const requests: RequestStatus[] = [];
@@ -714,9 +744,9 @@ export async function visitSurveyPage(target: Target) {
 						!source.search &&
 						reply.status === 200 &&
 						reply.jsonReferences &&
-						graphPaths?.includes(source.pathname)
+						readPaths?.includes(source.pathname)
 					) {
-						graphReads.add(source.pathname);
+						inspectedReads.add(source.pathname);
 					}
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
@@ -759,7 +789,8 @@ export async function visitSurveyPage(target: Target) {
 			requestsTruncated,
 			...(requestsTruncated ? { requestSummary: [...requestSummary.values()], requestSummaryTruncated } : {}),
 			exactObjectRead,
-			...(graphPaths ? { exactSiteMapReads: graphReads.size } : {}),
+			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
+			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			responses,
 			readiness,
 			...(finalUrl?.origin === proxy.origin ? { privateLandingPath: finalUrl.pathname } : {}),
@@ -890,7 +921,7 @@ export async function visitSurveyPage(target: Target) {
 		currentResponseGap = false;
 		exactObjectRead = false;
 		navigationId++;
-		graphReads.clear();
+		inspectedReads.clear();
 		const started = performance.now();
 		const reply = await page.goto(proxy.origin + prefix + path, {
 			waitUntil: "domcontentloaded",
@@ -904,16 +935,24 @@ export async function visitSurveyPage(target: Target) {
 		const current = await waitFor(
 			started,
 			target.timeout?.navigation ?? 30_000,
-			target.subject ? "verified-subject" : graphPaths ? "site-map-panel-and-reads" : "destination-marker",
+			target.subject
+				? "verified-subject"
+				: graphPaths
+					? "site-map-panel-and-reads"
+					: accessLogPaths
+						? "access-log-panel-and-reads"
+						: "destination-marker",
 			(snapshot, route) =>
 				terminalView(snapshot) !== undefined ||
-				hasMarker(
-					snapshot,
-					landingTemplate(route),
-					target,
-					exactObjectRead,
-					graphPaths ? graphReads.size === graphPaths.length : undefined,
-				),
+				(accessLogPaths
+					? route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length
+					: hasMarker(
+							snapshot,
+							landingTemplate(route),
+							target,
+							exactObjectRead,
+							graphPaths ? inspectedReads.size === graphPaths.length : undefined,
+						)),
 		);
 		const finalPath = landing();
 		if (!finalPath) return { outcome: "policy-blocked" } as const;

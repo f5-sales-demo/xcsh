@@ -8,7 +8,7 @@ import provenance from "../src/internal-urls/console-link-provenance.generated.j
 import { consoleContext } from "../src/internal-urls/console-links";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
+import { ACCESS_LOG_REPORT, HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
 import { maxSurveyPages, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
 import {
 	digest,
@@ -214,11 +214,13 @@ async function run() {
 				);
 				return;
 			}
-			// Graph reads are scoped to an explicitly selected Site Map route.
-			const siteNamespace =
+			// Data reads are scoped to the explicitly selected matching report.
+			const selectedReadPath =
 				selectedJob && values["bootstrap-reads"]
-					? siteMapNamespace(catalog.plan(selectedJob, context.namespace, fixtures)?.path ?? "")
+					? catalog.plan(selectedJob, context.namespace, fixtures)?.path
 					: undefined;
+			const siteNamespace = selectedReadPath ? siteMapNamespace(selectedReadPath) : undefined;
+			const accessLogReport = selectedJob?.template === ACCESS_LOG_REPORT && selectedReadPath === ACCESS_LOG_REPORT;
 			const proxy = await startConsoleProxy({
 				upstream: root.origin,
 				prefix,
@@ -227,6 +229,7 @@ async function run() {
 				readOnly: true,
 				...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
 				siteMapNamespace: siteNamespace,
+				...(accessLogReport ? { accessLogReportReads: true as const } : {}),
 			});
 			try {
 				if (values.responses) {

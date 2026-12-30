@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
+import { ACCESS_LOG_REPORT, accessLogQueryPaths } from "../src/services/chrome-console/routes";
 import { maxSurveyPages, type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { surveyResponseLimit } from "../src/services/chrome-console/survey-response";
@@ -556,6 +557,127 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies the selected Access Logs report from its panel and both freshly inspected reads",
+	async () => {
+		const controller = new AbortController();
+		const [query, aggregation] = accessLogQueryPaths("");
+		let panel = true;
+		let aggregationValid = true;
+		let showListbox = true;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			readOnly: true,
+			bootstrapReads: true,
+			accessLogReportReads: true,
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname;
+				if (path === query) return Response.json({});
+				if (path === aggregation) {
+					return aggregationValid
+						? Response.json({})
+						: new Response("{", { headers: { "content-type": "application/json" } });
+				}
+				if (path !== ACCESS_LOG_REPORT) return new Response(null, { status: 404 });
+				const logComponents = panel
+					? "<ves-access-logs-nav>Access Logs navigation</ves-access-logs-nav><ves-logs-agg>Breakdown</ves-logs-agg>" +
+						"<ves-logs-filter>Filters</ves-logs-filter><volterra-table><ngx-datatable><table><thead><tr><th>Time</th></tr></thead></table></ngx-datatable></volterra-table>"
+					: "<table><thead><tr><th>Time</th></tr></thead></table>";
+				const body = JSON.stringify({
+					namespace: "default",
+					query: "{}",
+					aggs: {},
+					start_time: "2024-01-01T00:00:00Z",
+					end_time: "2024-01-01T01:00:00Z",
+				});
+				return new Response(
+					`<main><h1>Distributed Apps</h1>${logComponents}
+						<div id="mesh-selector" aria-haspopup="listbox" aria-expanded="false" aria-controls="vsui-overlay-fixture">
+							Service Mesh: default
+						</div>
+						<div id="vsui-overlay-fixture" hidden></div>
+					</main><script>
+						document.querySelector("#mesh-selector").addEventListener("click", event => {
+							event.currentTarget.setAttribute("aria-expanded", "true");
+							document.querySelector("#vsui-overlay-fixture").remove();
+							if (${showListbox}) setTimeout(() => {
+								document.body.insertAdjacentHTML("beforeend",
+									'<vsui-overlay><div id="portal-listbox" role="listbox">' +
+									'<vsui-option role="option">Fixture mesh</vsui-option></div></vsui-overlay>');
+							}, 400);
+						});
+						for (const endpoint of ${JSON.stringify([query, aggregation])})
+							fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
+								body: ${JSON.stringify(body)} }).then(reply => reply.text());
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path: ACCESS_LOG_REPORT,
+						template: ACCESS_LOG_REPORT,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 3_500, action: 4_000 },
+					});
+				};
+				const complete = await visit();
+				expect(complete.result.outcome).toBe("page-rendered");
+				expect(complete.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(complete.exactAccessLogReads).toBe(2);
+				expect(complete.readiness).toContainEqual(
+					expect.objectContaining({ signal: "access-log-panel-and-reads", settled: true }),
+				);
+
+				expect(complete.readiness).toContainEqual(
+					expect.objectContaining({ signal: "open-flyout", settled: true }),
+				);
+				expect(complete.controls).toContainEqual(
+					expect.objectContaining({ label: "Fixture mesh", role: "option", hierarchy: ["Service Mesh: default"] }),
+				);
+
+				showListbox = false;
+				const expanded = await visit();
+				expect(expanded.result.outcome).toBe("page-rendered");
+				expect(expanded.coverage).toEqual({ interactions: "pending", responses: "gap" });
+				expect(expanded.readiness).toContainEqual(
+					expect.objectContaining({ signal: "open-flyout", settled: false }),
+				);
+
+				panel = false;
+				const shell = await visit();
+				expect(shell.result.outcome).toBe("inconclusive");
+				expect(shell.exactAccessLogReads).toBe(2);
+
+				panel = true;
+				aggregationValid = false;
+				const partial = await visit();
+				expect(partial.result.outcome).toBe("inconclusive");
+				expect(partial.exactAccessLogReads).toBe(1);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	25_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(

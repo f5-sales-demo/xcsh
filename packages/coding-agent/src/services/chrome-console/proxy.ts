@@ -1,7 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { consolePageLink, consoleRequest, SESSION_COOKIE, siteMapGraphPaths, surveyConsoleRequest } from "./routes";
+import {
+	ACCESS_LOG_NAMESPACE,
+	accessLogQueryPaths,
+	consolePageLink,
+	consoleRequest,
+	SESSION_COOKIE,
+	siteMapGraphPaths,
+	surveyConsoleRequest,
+} from "./routes";
 import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
 
 const MAX_BODY = 1024 * 1024;
@@ -16,6 +24,7 @@ interface ProxyOptions {
 	readOnly?: true;
 	bootstrapReads?: true;
 	siteMapNamespace?: string;
+	accessLogReportReads?: true;
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -79,6 +88,30 @@ function validSiteMapQuery(value: Record<string, unknown>, namespace: string): b
 	return Object.hasOwn(value, "field_selector");
 }
 
+function validAccessLogQuery(value: Record<string, unknown>): boolean {
+	const { namespace, query, aggs, start_time: start, end_time: end } = value;
+	if (
+		Object.keys(value).length !== 5 ||
+		namespace !== ACCESS_LOG_NAMESPACE ||
+		typeof query !== "string" ||
+		!aggs ||
+		typeof aggs !== "object" ||
+		Array.isArray(aggs) ||
+		typeof start !== "string" ||
+		typeof end !== "string"
+	) {
+		return false;
+	}
+	// The observed report requests an explicit one-hour window.
+	const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+	return (
+		timestamp.test(start) &&
+		timestamp.test(end) &&
+		Date.parse(end) - Date.parse(start) === 3_600_000 &&
+		Date.parse(end) <= Date.now() + 120_000
+	);
+}
+
 async function forward(
 	req: IncomingMessage,
 	res: ServerResponse,
@@ -109,10 +142,13 @@ async function forward(
 		method === "POST" &&
 		graphNamespace !== undefined &&
 		siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
+	const accessLogRead =
+		method === "POST" && options.accessLogReportReads && accessLogQueryPaths(options.prefix).includes(target);
 	const bootstrapRead =
 		options.readOnly &&
 		options.bootstrapReads &&
 		(graphRead ||
+			accessLogRead ||
 			(method === "POST" && target === `${options.prefix}/api/web/namespaces/system/evaluate-api-access`) ||
 			(method === "PUT" && target === `${options.prefix}/api/web/namespaces/system/catalogs`));
 	if (options.readOnly && !safeMethod && !bootstrapRead)
@@ -145,6 +181,8 @@ async function forward(
 		const type = req.headers["content-type"];
 		if (options.readOnly && graphRead && !bytes.length)
 			return refuse(res, 400, "Site Map graph reads require a JSON object.");
+		if (options.readOnly && accessLogRead && !bytes.length)
+			return refuse(res, 400, "Access Logs reads require a JSON query.");
 		if (bootstrapRead && bytes.length) {
 			if (type?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json")
 				return refuse(res, 415, "Console startup reads require JSON.");
@@ -154,6 +192,12 @@ async function forward(
 					return refuse(res, 400, "Console startup reads require a JSON object.");
 				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
 					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
+				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
+					return refuse(
+						res,
+						400,
+						"Access Logs read does not match the selected namespace or one-hour query shape.",
+					);
 			} catch {
 				return refuse(res, 400, "Console startup reads require a JSON object.");
 			}

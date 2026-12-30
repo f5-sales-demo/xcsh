@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { request } from "node:http";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { HOME, SESSION_COOKIE, siteMapGraphPaths } from "../src/services/chrome-console/routes";
+import { accessLogQueryPaths, HOME, SESSION_COOKIE, siteMapGraphPaths } from "../src/services/chrome-console/routes";
 
 const upstream = "https://fixture.example.test";
 const prefix = "/managed_tenant/fixture";
@@ -96,10 +96,12 @@ test("the survey proxy forwards only scoped GET and HEAD and strips view-only UR
 });
 
 test.each([
-	{ scope: "", enableGraph: true },
-	{ scope: prefix, enableGraph: true },
-	{ scope: prefix, enableGraph: false },
-])("read-only survey operations are limited to the enabled scope (%o)", async ({ scope, enableGraph }) => {
+	{ scope: "", enableGraph: true, enableAccessLogs: false },
+	{ scope: prefix, enableGraph: true, enableAccessLogs: true },
+	{ scope: prefix, enableGraph: false, enableAccessLogs: false },
+	{ scope: "", enableGraph: false, enableAccessLogs: true },
+])("read-only survey operations are limited to the enabled scope (%o)", async options => {
+	const { scope, enableGraph, enableAccessLogs } = options;
 	const controller = new AbortController();
 	const forwarded: string[] = [];
 	const proxy = await startConsoleProxy({
@@ -110,6 +112,7 @@ test.each([
 		readOnly: true,
 		bootstrapReads: true,
 		siteMapNamespace: enableGraph ? "default" : undefined,
+		accessLogReportReads: enableAccessLogs ? true : undefined,
 		fetch: (async (url, init) => {
 			forwarded.push([init?.method, new URL(String(url)).pathname].join(" "));
 			return Response.json({});
@@ -168,10 +171,42 @@ test.each([
 			expect(await send("POST", site, body, "text/plain")).toBe(415);
 			expect(await send("POST", site, body, "application/json", true)).toBe(403);
 		}
+		const [query, aggregation] = accessLogQueryPaths(scope);
+		const requestBody = {
+			query: "{}",
+			namespace: "default",
+			aggs: {},
+			start_time: "2024-01-01T00:00:00Z",
+			end_time: "2024-01-01T01:00:00Z",
+		};
+		const logBody = JSON.stringify(requestBody);
+		expect(await send("POST", query, logBody)).toBe(enableAccessLogs ? 200 : 405);
+		expect(await send("POST", aggregation, logBody)).toBe(enableAccessLogs ? 200 : 405);
+		expect(await send("POST", query.replace("/default/", "/system/"), logBody)).toBe(405);
+		expect(await send("POST", accessLogQueryPaths("/managed_tenant/other")[0], logBody)).toBe(405);
+		expect(await send("POST", `${query}?namespace=system`, logBody)).toBe(405);
+		expect(await send("PUT", query, logBody)).toBe(405);
+		if (enableAccessLogs) {
+			for (const invalid of [
+				{ namespace: "system" },
+				{ tenant: "other" },
+				{ scroll: true },
+				{ query: null },
+				{ aggs: [] },
+				{ end_time: "2024-01-01T02:00:00Z" },
+				{ start_time: "1704067200" },
+			]) {
+				expect(await send("POST", query, JSON.stringify({ ...requestBody, ...invalid }))).toBe(400);
+			}
+			expect(await send("POST", query, "")).toBe(400);
+			expect(await send("POST", aggregation, logBody, "text/plain")).toBe(415);
+			expect(await send("POST", query, logBody, "application/json", true)).toBe(403);
+		}
 		expect(forwarded).toEqual([
 			`POST ${evaluate}`,
 			`PUT ${catalogs}`,
 			...(enableGraph ? [`POST ${site}`, `POST ${service}`] : []),
+			...(enableAccessLogs ? [`POST ${query}`, `POST ${aggregation}`] : []),
 		]);
 	} finally {
 		controller.abort();
