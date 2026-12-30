@@ -161,7 +161,9 @@ export async function loadPluginClassifications(
 			)
 		)
 			continue;
-		usableRoots.set(root.id, root);
+		// The extension loader records canonical paths, even when an install lives under a symlink.
+		const canonical = await fs.realpath(root.path).catch(() => root.path);
+		usableRoots.set(root.id, { ...root, path: canonical });
 	}
 	const candidates = new Map<string, CapabilityCandidate>();
 	const lifecycles = new Map<string, MarketplacePluginLifecycle>();
