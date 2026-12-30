@@ -230,7 +230,19 @@ export function localHttpInventoryAction(
 	return grounded && validateInventoryAction(grounded, question, namespace, prior);
 }
 
+const inventoryFollowupPrefix = /^\s*(?:(?:and|now)\s+)?(?:what|how) about\s+/i;
+const shortInventoryNamespace = /\s+in\s+(?=["'\x60]?[a-z][a-z0-9-]{0,62}["'\x60]?[.!?]*\s*$)/i;
+
+export function explicitHttpInventoryFollowupNamespace(question: string): string | undefined {
+	const list = question.trim().replace(inventoryFollowupPrefix, "list ");
+	if (list === question.trim()) return;
+	const namespace = plainList.exec(list.replace(shortInventoryNamespace, " in namespace "))?.[1]?.toLowerCase();
+	if (namespace && isNamespaceName(namespace) && !/^(?:namespace|tenant|current|active|here)$/.test(namespace))
+		return namespace;
+}
+
 export function inventoryPriorForClassification(question: string, prior?: InventoryQuery): InventoryQuery | undefined {
+	if (explicitHttpInventoryFollowupNamespace(question)) return undefined;
 	return plainList.test(question.replace(allInventoryNamespaces, "").trim()) &&
 		!/\bagain[.!?]*$/i.test(question.trim())
 		? undefined
@@ -251,6 +263,8 @@ export function prepareInventoryAction(
 		// A completed structured reply can have a prose wrapper. Only exact local commands can recover it.
 	}
 	if (classified && Object.keys(classified).some(key => !keys.has(key))) return generic();
+	if (classified?.action === "refine" && explicitHttpInventoryFollowupNamespace(question) === namespace)
+		return validateInventoryAction({ action: "list", namespace }, question, namespace);
 	const result = groundedInventoryRequest(question, prior) ?? classified;
 	return result ? validateInventoryAction(result, question, namespace, prior) : generic();
 }

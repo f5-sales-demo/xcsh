@@ -18,6 +18,7 @@ import {
 } from "../src/services/http-load-balancer-fields";
 import {
 	inventoryClassifierInput,
+	inventoryPriorForClassification,
 	mayClassifyInventory,
 	newInventoryQuery,
 	prepareInventoryAction,
@@ -514,6 +515,24 @@ it("keeps explicit tools and compound commands on the agent path", () => {
 		expect(routineHttpInventoryParaphrase(prompt)).toBe(false);
 	}
 	expect(routineHttpInventoryParaphrase("Inspect the HTTP load balancers in the current namespace.")).toBe(true);
+});
+
+it("starts a fresh active-namespace list for a complete HTTP inventory follow-up", () => {
+	const question = "And what about the HTTP load balancers in example-old?";
+	const prior = { ...base, filters: { name: "filtered" } };
+	const refine = JSON.stringify({ action: "refine", namespace: "example-old" });
+	expect(inventoryPriorForClassification(question, prior)).toBeUndefined();
+	for (const previous of [undefined, prior]) {
+		expect(prepareInventoryAction(refine, question, "example-old", previous)).toMatchObject({
+			kind: "list",
+			query: { namespace: "example-old", namespaceScope: "explicit", filters: {} },
+		});
+	}
+	expect(prepareInventoryAction(refine, question, "other")).toMatchObject({ kind: "clarify" });
+	expect(prepareInventoryAction(refine, "And what about them in example-old?", "example-old")).toMatchObject({
+		kind: "clarify",
+	});
+	expect(prepareInventoryAction('{"action":"other"}', question, "example-old")).toEqual({ kind: "other" });
 });
 
 it("validates classifier scope, filters, columns, and named drill-down before any read", () => {

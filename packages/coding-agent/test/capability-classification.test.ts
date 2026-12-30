@@ -513,10 +513,8 @@ describe("Chrome Console routing", () => {
 test.each([
 	"And what about the HTTP load balancers in example-old?",
 	"Now how about load balancers in namespace example-old?",
-])("admits a fresh inventory request for the active namespace: %s", prompt => {
+])("requires an authenticated context for a named inventory follow-up: %s", prompt => {
 	expect(contextRequiredClauses(prompt)).toEqual([1]);
-	expect(referencesPreviousResult(prompt, "example-old")).toBe(false);
-	expect(referencesPreviousResult(prompt, "default")).toBe(true);
 	expect(referencesPreviousResult(prompt)).toBe(true);
 });
 
@@ -525,7 +523,7 @@ test.each([
 	"And what about those in example-old?",
 	"And what about the HTTP load balancers in example-old with the same owner?",
 ])("keeps dependent follow-ups tied to the previous result: %s", prompt => {
-	expect(referencesPreviousResult(prompt, "example-old")).toBe(true);
+	expect(referencesPreviousResult(prompt)).toBe(true);
 });
 
 test.each(contextRegression.clauses)("$id marks only positive tenant clauses", ({ prompt, tenantClauses }) => {
