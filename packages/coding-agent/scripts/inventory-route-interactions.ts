@@ -126,6 +126,13 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 		const configuredReference = { name: "reference-site", namespace: ns, tenant };
 		const settings: Record<string, object> = {
 			certificate: { manual: {} },
+			acme_issuer: {
+				server: `https://acct:${privateFixture}@acme.example.test/directory?key=${privateFixture}`,
+				email: [`${privateFixture}@example.test`],
+				external_account_binding: { key_id: privateFixture },
+			},
+			certificate_chain: { certificate_url: privateFixture },
+			trusted_ca_list: { trusted_ca_url: privateFixture },
 			public_ip: { virtual_sites: [configuredReference] },
 			route: { routes: [{ route_direct_response: { response_code: 200 }, match: [{ http_method: "GET" }] }] },
 			virtual_site: { site_type: "CUSTOMER_EDGE", site_selector: { expressions: ["region=west"] } },
@@ -266,6 +273,9 @@ function expectedMarkers(item: Case): string[] {
 	if (item.route.workspace !== "shared-configuration" || !reader.detail) return [];
 	const detailMarkers: Record<string, string[]> = {
 		certificate: ["Certificate type", "Manual"],
+		acme_issuer: ["Directory origin", "https://acme.example.test"],
+		certificate_chain: ["Public certificate information", "inventory.example.test"],
+		trusted_ca_list: ["Public certificate information", "inventory.example.test"],
 		public_ip: ["Virtual Sites", "reference-site"],
 		route: ["Ordered routes", "Direct response"],
 		virtual_site: ["Site selector", "region=west"],

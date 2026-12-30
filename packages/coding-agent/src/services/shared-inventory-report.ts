@@ -27,6 +27,12 @@ const capacity = (value: unknown) =>
 const timestamp = (value: unknown) =>
 	typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) ? value : undefined;
 
+function directoryOrigin(value: unknown) {
+	if (typeof value !== "string" || value.length > 2048 || !URL.canParse(value)) return;
+	const url = new URL(value);
+	if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
+}
+
 function choice(value: Fields | undefined, labels: Readonly<Record<string, string>>) {
 	const selected = Object.entries(labels).filter(([key]) => apiFields(value?.[key]));
 	return selected.length === 1 ? selected[0]![1] : undefined;
@@ -83,6 +89,35 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 			];
 			references("Configured HTTP Load Balancers", spec.http_loadbalancers);
 			references("Configured TCP Load Balancers", spec.tcp_loadbalancers);
+			break;
+		}
+		case "acme_issuer":
+			fields = [
+				["Directory origin", directoryOrigin(spec.server)],
+				["Account contacts", items(spec.email)?.length],
+				["External account binding", apiFields(spec.external_account_binding) ? "Configured" : undefined],
+				["Fallback issuers", items(spec.fallback_issuer_ref)?.length],
+			];
+			references("Configured fallback issuers", spec.fallback_issuer_ref);
+			break;
+		case "certificate_chain":
+		case "trusted_ca_list": {
+			const certificates = items(spec.infos);
+			fields = [["Reported certificates", certificates?.length]];
+			table(
+				"Public certificate information",
+				["Common name", "Issuer", "Expires", "Key algorithm"],
+				certificates ?? [],
+				value => {
+					const entry = apiFields(value);
+					return [
+						typeof entry?.common_name === "string" ? entry.common_name : undefined,
+						typeof entry?.issuer === "string" ? entry.issuer : undefined,
+						timestamp(entry?.expiry),
+						enumText(entry?.public_key_algorithm),
+					];
+				},
+			);
 			break;
 		}
 		case "public_ip":
@@ -220,7 +255,10 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 					value && !["Issuer", "Server name", "Certificate chain", "IPv4 address", "IPv6 address"].includes(label),
 			)
 			.slice(0, 3)
-			.map(([label, value], index) => [`setting${index + 1}`, `${label} · ${value}`]),
+			.map(([label, value], index) => [
+				`setting${index + 1}`,
+				label === "Directory origin" ? "ACME directory origin is configured." : `${label} · ${value}`,
+			]),
 	);
 	const coverage =
 		values.some(([, value]) => value) || sections.length
