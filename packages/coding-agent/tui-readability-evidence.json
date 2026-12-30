@@ -632,14 +632,14 @@
       "15ff8c9e"
     ],
     "packages/coding-agent/src/modes/utils/ui-helpers.ts": [
-      "603c4410",
-      "3aab688e",
-      "cce5fb5a",
-      "bc1b81e4",
-      "6fe2421a",
-      "110bba67",
-      "b14b89df",
-      "51c15641"
+      "a30da490",
+      "f550f7e1",
+      "3e04e6c3",
+      "06ffe901",
+      "c0fd4741",
+      "6c3635c5",
+      "ff3e2f7a",
+      "f03a01d8"
     ],
     "packages/coding-agent/src/task/render.ts": [
       "f395a34f",
@@ -872,14 +872,14 @@
       "55db3ccf"
     ],
     "packages/tui/src/components/markdown.ts": [
-      "93392c99",
-      "91aca44f",
-      "9e08ce9a",
-      "8a48745a",
-      "fb751a6d",
-      "bb97951a",
-      "c5468bf2",
-      "7c4f2375"
+      "78a75d81",
+      "08ea5c23",
+      "ee5e982a",
+      "7f725b2e",
+      "614900c9",
+      "31cd2ec2",
+      "84d7c957",
+      "6bc57aeb"
     ],
     "packages/tui/src/components/select-list.ts": [
       "83673445",
@@ -2587,13 +2587,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 604,
+      "line": 605,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 610,
+      "line": 611,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
@@ -3223,7 +3223,7 @@
     },
     {
       "file": "packages/tui/src/components/markdown.ts",
-      "line": 855,
+      "line": 859,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

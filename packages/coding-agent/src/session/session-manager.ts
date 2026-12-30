@@ -35,6 +35,7 @@ import {
 	browserScreenshotLabel,
 	browserScreenshotPurpose,
 	browserScreenshotRecord,
+	parseBrowserScreenshotHref,
 } from "../services/browser-screenshots";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { MANAGED_TENANT_WORKSPACE_LAYOUT, type TenantWorkspace } from "../services/tenant-workspace";
@@ -3399,6 +3400,13 @@ export class SessionManager {
 		return browserScreenshotLabel(record, undefined, {
 			title: this.#browserScreenshotIndex().labels.get(record.callId),
 		});
+	}
+
+	browserScreenshotLinkLabel(href: string): string | undefined {
+		const target = parseBrowserScreenshotHref(href);
+		if (!target) return undefined;
+		const record = this.browserScreenshotsForRun(target.runId).find(item => item.order === target.order);
+		return record && this.browserScreenshotCaption(record);
 	}
 
 	browserScreenshotsForCall(callId: string): readonly BrowserScreenshotRecord[] {

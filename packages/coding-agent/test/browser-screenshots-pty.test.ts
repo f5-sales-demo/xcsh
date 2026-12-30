@@ -153,10 +153,11 @@ test.skipIf(process.platform === "win32").each([
 				return true;
 			});
 			const mouseAt = (row: number, col: number) => send(`\x1b[<0;${col};${row}M\x1b[<0;${col};${row}m`);
-			const click = (frame: string[], label: string, fromRight = false) => {
-				const row = frame.findIndex(line => line.includes(label));
+			const click = (frame: string[], label: string, rowText = label) => {
+				const row = frame.findIndex(line => line.includes(rowText));
 				expect(row).toBeGreaterThanOrEqual(0);
-				const column = fromRight ? frame[row]!.lastIndexOf(label) : frame[row]!.indexOf(label);
+				const column = frame[row]!.indexOf(label);
+				expect(column).toBeGreaterThanOrEqual(0);
 				const col = visibleWidth(frame[row]!.slice(0, column)) + 1;
 				mouseAt(row + 1, col);
 			};
@@ -167,6 +168,8 @@ test.skipIf(process.platform === "win32").each([
 				await until("Chrome Console · Audit Logs");
 				await until("Last 7 days · Audit Logs overview");
 				await until("[Weekly Audit Logs]");
+				const answerText = "The second page shows Audit Logs (Weekly Audit Logs).";
+				const answer = await until(answerText);
 				let beforeThumb = rasters.length;
 				if (graphics) {
 					let target: (typeof rasters)[number] | undefined;
@@ -181,7 +184,7 @@ test.skipIf(process.platform === "win32").each([
 						);
 					beforeThumb = rasters.length;
 					mouseAt(target.row, target.col + 1);
-				} else click(await until("The second page shows Audit Logs"), "audit screenshot");
+				} else click(answer, "Weekly Audit Logs", answerText);
 				await until("Enter · Weekly Audit Logs");
 				if (!graphics) await until("002.png");
 				await until("Open full size", false);

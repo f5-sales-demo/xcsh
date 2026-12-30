@@ -243,6 +243,7 @@ export class EventController {
 						undefined,
 						this.ctx.settings,
 						createMarkdownMediaOptions(this.ctx.sessionManager, () => this.ctx.ui.requestRender()),
+						href => this.ctx.sessionManager.browserScreenshotLinkLabel(href),
 					);
 					this.ctx.streamingMessage = event.message;
 					this.ctx.streamingAssistantGutter = createStreamingAssistantGutter(

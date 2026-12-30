@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "15e5f650b0a0b7e2d954bfdd5ed7e5c72ac5c91d",
-  "fingerprint": "36b90f5692a338fb568587edf1346a86766a84f652eb9e1b0dce70c4265aeeba",
+  "revision": "099cc6a22a0160342891c72251cbc5d41fbf4f47",
+  "fingerprint": "fd7bba9fb19b9be051ccabd1ab24c17a040c5ff215f33368637090bf67fb2642",
   "counts": {
     "total": 289,
     "components": 135,
@@ -4326,7 +4326,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "257e36e4ef2af8d6c527807ab5d6d1614c59628fa878bb359969e90ec91e661a",
+      "sha256": "2d9c715a6966f9b63b3410588463b10606f369d59e162adcb33fd8b2de3ca331",
       "exports": [
         "AssistantMessageComponent",
         "shouldHideThinkingBlock"
@@ -9283,7 +9283,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "61ea7d774acece09fc615192b3547ef2e7fc6878fefdfb09d9f7b0e3688c171f",
+      "sha256": "4f073d14c6e7b2c169c8d766af8f8dae80d9e9e01a19d703a346322524deb69f",
       "exports": [
         "EventController"
       ],
@@ -11314,7 +11314,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "603c44103aab688ecce5fb5abc1b81e46fe2421a110bba67b14b89df51c15641",
+      "sha256": "a30da490f550f7e13e04e6c306ffe901c0fd47416c3635c5ff3e2f7af03a01d8",
       "exports": [
         "UiHelpers"
       ],
@@ -11685,7 +11685,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "d03aa0c25d531057ca8f97a0bb5875089dfa8fa670a84cfa4160ace57c901493",
+      "sha256": "d6528c0a975be60281c1bb8a5bf17b24958b2e0a53b7ff9764404cc6e26e40d7",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",
@@ -19060,7 +19060,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "93392c9991aca44f9e08ce9a8a48745afb751a6dbb97951ac5468bf27c4f2375",
+      "sha256": "78a75d8108ea5c23ee5e982a7f725b2e614900c931cd2ec284d7c9576bc57aeb",
       "exports": [
         "DefaultTextStyle",
         "Markdown",
