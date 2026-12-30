@@ -887,77 +887,84 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 	}
 });
 
-test("renders the same 16:9 Kitty canvas from World through a metro and back", async () => {
-	await initTheme(false, "unicode");
-	const previousCells = getCellDimensions();
-	const previousProtocol = TERMINAL.imageProtocol;
-	const view: CloudstatusReport = {
-		...report,
-		briefing: {
-			...report.briefing!,
-			groups: [
-				{
-					...groups[2]!,
-					members: [{ id: "osaka", name: "Osaka, Japan", status: "operational", description: "" }],
-				},
-			],
-		},
-		enrichment: {
-			matched: { osaka: { name: "os1-osa", latitude: 34.69, longitude: 135.5 } },
-			unmatched: [],
-		},
-	};
-	const data = { groups: view.briefing!.groups.filter(group => group.regional), matched: view.enrichment?.matched };
-	const explorer = new RegionalEdgeExplorer({
-		data: () => data,
-		mapStyle: () => "braille",
-		reducedMotion: () => true,
-		showImages: () => true,
-		requestRender() {},
-	});
-	setCellDimensions({ widthPx: 9, heightPx: 18 });
-	setTerminalImageProtocol(ImageProtocol.Kitty);
-	let lastImage = 0;
+test.each([
+	{ columns: 64, cell: { widthPx: 9, heightPx: 18 }, rows: 18 },
+	{ columns: 128, cell: { widthPx: 32, heightPx: 32 }, rows: 72 },
+])(
+	"renders the measured Kitty canvas at $columns columns from World through a metro and back",
+	async ({ columns, cell, rows: height }) => {
+		await initTheme(false, "unicode");
+		const previousCells = getCellDimensions();
+		const previousProtocol = TERMINAL.imageProtocol;
+		const view: CloudstatusReport = {
+			...report,
+			briefing: {
+				...report.briefing!,
+				groups: [
+					{
+						...groups[2]!,
+						members: [{ id: "osaka", name: "Osaka, Japan", status: "operational", description: "" }],
+					},
+				],
+			},
+			enrichment: {
+				matched: { osaka: { name: "os1-osa", latitude: 34.69, longitude: 135.5 } },
+				unmatched: [],
+			},
+		};
+		const data = { groups: view.briefing!.groups.filter(group => group.regional), matched: view.enrichment?.matched };
+		const explorer = new RegionalEdgeExplorer({
+			data: () => data,
+			mapStyle: () => "braille",
+			reducedMotion: () => true,
+			showImages: () => true,
+			requestRender() {},
+		});
+		setCellDimensions(cell);
+		setTerminalImageProtocol(ImageProtocol.Kitty);
+		const dimensions = { widthPx: columns * cell.widthPx, heightPx: height * cell.heightPx };
+		let lastImage = 0;
 
-	const expectCanvas = async (title: string) => {
-		const deadline = performance.now() + 2000;
-		do {
-			const [label, ...rows] = explorer.render(64).slice(1, -1);
-			expect(Bun.stripANSI(label!)).toContain(title);
-			const marker = rows.at(-1)?.match(/\x1b\]777;xcsh-image-frame;(\d+);\d+;(\d+);(\d+);(\d+)\x07/u);
-			const id = Number(marker?.[1]);
-			if (marker && id !== lastImage) {
-				expect(marker.slice(2).map(Number)).toEqual([18, 576, 324]);
-				expect(rows).toHaveLength(18);
-				const source = inspectionImages().find(image => image.id === id);
-				expect(source).toBeDefined();
-				expect(getImageDimensions(source!.data, source!.mimeType)).toEqual({ widthPx: 576, heightPx: 324 });
-				lastImage = id;
-				return;
+		const expectCanvas = async (title: string) => {
+			const deadline = performance.now() + 2000;
+			do {
+				const [label, ...rows] = explorer.render(columns).slice(1, -1);
+				expect(Bun.stripANSI(label!)).toContain(title);
+				const marker = rows.at(-1)?.match(/\x1b\]777;xcsh-image-frame;(\d+);\d+;(\d+);(\d+);(\d+)\x07/u);
+				const id = Number(marker?.[1]);
+				if (marker && id !== lastImage) {
+					expect(marker.slice(2).map(Number)).toEqual([height, dimensions.widthPx, dimensions.heightPx]);
+					expect(rows).toHaveLength(height);
+					const source = inspectionImages().find(image => image.id === id);
+					expect(source).toBeDefined();
+					expect(getImageDimensions(source!.data, source!.mimeType)).toEqual(dimensions);
+					lastImage = id;
+					return;
+				}
+				await Bun.sleep(10);
+			} while (performance.now() < deadline);
+			throw new Error(`No fresh Kitty image for ${title}`);
+		};
+
+		try {
+			await expectCanvas("World ·");
+			for (const title of ["Asia ·", "Japan · ●", "Japan · Osaka"]) {
+				explorer.openDropdown(20);
+				explorer.handleInput("\x1b[B");
+				explorer.handleInput("\r");
+				await expectCanvas(title);
 			}
-			await Bun.sleep(10);
-		} while (performance.now() < deadline);
-		throw new Error(`No fresh Kitty image for ${title}`);
-	};
-
-	try {
-		await expectCanvas("World ·");
-		for (const title of ["Asia ·", "Japan · ●", "Japan · Osaka"]) {
 			explorer.openDropdown(20);
-			explorer.handleInput("\x1b[B");
+			for (let i = 0; i < 3; i++) explorer.handleInput("\x1b[A");
 			explorer.handleInput("\r");
-			await expectCanvas(title);
+			await expectCanvas("World ·");
+		} finally {
+			explorer.unmount();
+			setTerminalImageProtocol(previousProtocol);
+			setCellDimensions(previousCells);
 		}
-		explorer.openDropdown(20);
-		for (let i = 0; i < 3; i++) explorer.handleInput("\x1b[A");
-		explorer.handleInput("\r");
-		await expectCanvas("World ·");
-	} finally {
-		explorer.unmount();
-		setTerminalImageProtocol(previousProtocol);
-		setCellDimensions(previousCells);
-	}
-});
+	},
+);
 
 test("keeps a zoomed map stage the same height and only plots sites in the camera", async () => {
 	await initTheme(false, "unicode");
@@ -1138,6 +1145,11 @@ test("resolves Japanese islands and nearby straits in the country-scale land atl
 	const glyph = Bun.stripANSI(map[Math.floor(y / 4)]!)[Math.floor(x / 2)]!;
 	const dots = [1, 8, 2, 16, 4, 32, 64, 128];
 	expect((glyph.codePointAt(0)! - 0x2800) & dots[(y % 4) * 2 + (x % 2)]!).toBeGreaterThan(0);
+});
+
+test("bundles detailed coastlines for Mumbai and Osaka metro views", () => {
+	expect(metroBoundary("IN", "Mumbai")?.land?.width).toBe(1024);
+	expect(metroBoundary("JP", "Osaka")?.land?.width).toBe(1024);
 });
 
 test("keeps a detailed shoreline when a wider map extends beyond its raster", async () => {

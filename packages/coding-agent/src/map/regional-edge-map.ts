@@ -552,16 +552,14 @@ function brailleMapPng(
 		const y = Math.floor(index / coastline.columns) * 4 + Math.floor(dot / 2);
 		raster.dot(inset + (x + 0.5) * dx - size / 2, (y + 0.5) * dy - size / 2, size, color);
 	};
-	for (const [index, cell] of coastline.braille.entries()) {
-		const mask = brailleMask(cell);
-		if (!mask && !wet) continue;
-		for (const [dot, bit] of brailleDots.entries()) {
+	// Carry fractional coastline coverage into the PNG, including dots below the text threshold.
+	for (const index of coastline.braille.keys()) {
+		for (let dot = 0; dot < brailleDots.length; dot++) {
 			const indexDot = index * brailleDots.length + dot;
 			const waterCoverage = wet?.dots[indexDot] ?? 0;
-			const isLand = (mask & bit) !== 0;
-			if (!isLand && waterCoverage < 2) continue;
 			const { color, coverage } = coastline.dots[indexDot]!;
-			const background = isLand ? blend(ocean, color, coverage / shadeSteps) : ocean;
+			if (!coverage && waterCoverage < 2) continue;
+			const background = blend(ocean, color, coverage / shadeSteps);
 			const lake = coastline.lakeDots[indexDot]!;
 			// Metro detail can add water to a dot already cut by the broader lake mask.
 			const extraWater = wet ? Math.max(0, waterCoverage * wet.frame.opacity - lake) : 0;
@@ -682,6 +680,7 @@ export class RegionalEdgeMapImage {
 							filename: "Regional Edge map",
 							maxWidthCells: columns,
 							maxHeightCells: rows,
+							previewMaxPixels: width * height,
 							onReady: this.refresh,
 						},
 						{ widthPx: width, heightPx: height },

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ab19d3545941a7c7a73261619f3e2a13ea19db69",
-  "fingerprint": "d496853e92fefa95dc56f5905fc321073e88c8e33ada3e8720f14637ba177d96",
+  "revision": "6d57b9498a945be41b20b622d11e95903774db20",
+  "fingerprint": "a028e3547f593beeaf89aa375c1851767f0e88150338328bbb2a0b30a5566b5f",
   "counts": {
     "total": 288,
     "components": 134,
@@ -3748,7 +3748,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "5d3d3c33b57445fc10735647a65f2934103ce7e09eda63392edb65e7e9df66de",
+      "sha256": "7cf7b707516ab8dbbe1cdbcf5c2c3ebcbf4302550c57fa947c68442a9fc87db6",
       "exports": [
         "MapImageCutout",
         "RegionalEdgeMapImage",
@@ -18230,7 +18230,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "7664430ac0e51abb3ff930e11080603a18cd9f6c18aac622484953857628bd75",
+      "sha256": "2a5b9d8c6752b6f390a51403212bba3486e61873dfbec8ae78bb7b8f55db3ccf",
       "exports": [
         "Image",
         "ImageOptions",
@@ -20467,7 +20467,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "09538612c78c8df52358dbda2e640512e9d42fc6e7e4ca3db71658967dd8a536",
+      "sha256": "54c83c8c5e1aec3faf03cd9b095ac6ec498830688e4f19cdda86f768505fd6e7",
       "exports": [
         "ImagePreview",
         "ImagePreviewBounds",

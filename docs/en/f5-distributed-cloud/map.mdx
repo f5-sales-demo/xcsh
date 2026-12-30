@@ -26,7 +26,8 @@ country view adds larger lakes and main river channels around Toronto and
 Montréal.
 
 The land, boundary, and water data are bundled for offline rendering. The
-worldwide land mask samples Natural Earth’s 1:10m coastline. Major lakes and
+worldwide land mask samples Natural Earth’s 1:10m coastline. Metro views use
+denser samples around their own footprints. Major lakes and
 their mapped outflow rivers appear at every zoom level. National and
 subdivision lines, major lake outlines, and river centerlines use [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/).
 Municipal boundaries and detailed regional and metro water use [Overture Maps](https://docs.overturemaps.org/attribution/).
@@ -48,7 +49,7 @@ to dismiss the dropdown and keep the current map view. Press Escape again or
 use **×** to return to the conversation. **Regional Edge Map Style** under **Appearance** switches between
 Braille and shaded quadrants. Auto draws Braille as an image when the terminal
 supports graphics and inline images are enabled. On Kitty-capable terminals,
-the map stays at image resolution behind the open dropdown. Auto uses shaded
+each zoom uses the measured canvas pixels, including behind the open dropdown. Auto uses shaded
 quadrants when graphics are unavailable. Reduced motion skips the zoom animation.
 
 For a static PNG, ask for a Regional Edge map or call `xcsh_map` with

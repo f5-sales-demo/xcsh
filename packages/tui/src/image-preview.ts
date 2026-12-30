@@ -2,11 +2,13 @@ import type { HorizontalImageCrop } from "@f5-sales-demo/pi-natives";
 
 /** Display rasters are bounded independently of the original decode limit. */
 export const MAX_IMAGE_PREVIEW_PIXELS = 8 * 1024 * 1024;
+const MAX_IMAGE_DECODE_PIXELS = 128 * 1024 * 1024;
 
 export interface ImagePreviewBounds {
 	maxWidthPx: number;
 	maxHeightPx?: number;
 	maxEdge?: number;
+	maxPixels?: number;
 	trimTransparentColumns?: boolean;
 }
 
@@ -44,7 +46,8 @@ export class ImagePreviewCache {
 		size: number | ImagePreviewBounds = this.limits.maxEdge,
 	): PreviewEntry {
 		const bounds = typeof size === "number" ? { maxWidthPx: size, maxHeightPx: size } : size;
-		const key = `${mimeType}:${bounds.maxWidthPx}:${bounds.maxHeightPx ?? "auto"}:${bounds.maxEdge ?? "auto"}:${Boolean(bounds.trimTransparentColumns)}:${new Bun.CryptoHasher("sha256").update(data).digest("hex")}`;
+		const maxPixels = bounds.maxPixels ?? MAX_IMAGE_PREVIEW_PIXELS;
+		const key = `${mimeType}:${bounds.maxWidthPx}:${bounds.maxHeightPx ?? "auto"}:${bounds.maxEdge ?? "auto"}:${maxPixels}:${Boolean(bounds.trimTransparentColumns)}:${new Bun.CryptoHasher("sha256").update(data).digest("hex")}`;
 		const cached = this.#entries.get(key);
 		if (cached) {
 			this.#entries.delete(key);
@@ -59,11 +62,13 @@ export class ImagePreviewCache {
 			try {
 				const bytes = Buffer.from(data, "base64");
 				if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error("Image input limit");
-				const image = new Bun.Image(bytes, { maxPixels: 128 * 1024 * 1024, autoOrient: false });
+				const image = new Bun.Image(bytes, { maxPixels: MAX_IMAGE_DECODE_PIXELS, autoOrient: false });
 				const metadata = await image.metadata();
 				if (
 					!Number.isFinite(bounds.maxWidthPx) ||
 					bounds.maxWidthPx <= 0 ||
+					!Number.isFinite(maxPixels) ||
+					maxPixels <= 0 ||
 					(bounds.maxHeightPx !== undefined &&
 						(!Number.isFinite(bounds.maxHeightPx) || bounds.maxHeightPx <= 0)) ||
 					(bounds.maxEdge !== undefined && (!Number.isFinite(bounds.maxEdge) || bounds.maxEdge <= 0))
@@ -74,7 +79,7 @@ export class ImagePreviewCache {
 					bounds.maxWidthPx / metadata.width,
 					bounds.maxHeightPx === undefined ? Infinity : bounds.maxHeightPx / metadata.height,
 					bounds.maxEdge === undefined ? Infinity : bounds.maxEdge / Math.max(metadata.width, metadata.height),
-					Math.sqrt(MAX_IMAGE_PREVIEW_PIXELS / (metadata.width * metadata.height)),
+					Math.sqrt(maxPixels / (metadata.width * metadata.height)),
 				);
 				const widthPx = Math.max(1, Math.floor(metadata.width * scale));
 				const heightPx = Math.max(1, Math.floor(metadata.height * scale));

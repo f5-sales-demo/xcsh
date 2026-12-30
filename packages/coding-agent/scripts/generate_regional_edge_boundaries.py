@@ -12,6 +12,7 @@ in an input directory:
 
 Run with the input directory and the coding-agent src/map directory.
 Pass --world-land first to regenerate the worldwide land mask from land.geojson.
+Pass --metro-land to refresh the land masks in the existing metro asset.
 The metro extraction reads the pinned Overture release and the two official
 supplemental boundaries. It caches only the selected source geometry in the input
 directory so the same assets can be regenerated without querying again.
@@ -21,9 +22,10 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 import sys
 import textwrap
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
@@ -33,7 +35,7 @@ import duckdb
 import numpy as np
 from defusedxml.ElementTree import fromstring
 from shapely import contains_xy, from_wkb, line_merge, make_valid, prepare, union_all
-from shapely.geometry import Point, box, mapping, shape
+from shapely.geometry import box, mapping, shape
 from shapely.strtree import STRtree
 
 if TYPE_CHECKING:
@@ -85,9 +87,6 @@ MAINLAND = {
     "jp:tokyo": (138.6, 35.2, 140.05, 36.1),
     "id:jakarta": (106.55, -6.5, 107.04, -6.01),
 }
-
-# City-territory boundaries can include water. Use independent, denser coastal sampling.
-DETAILED_COASTS = {"hk:hong kong", "sg:singapore"}
 
 LABELS = {
     "gb:london": "Greater London",
@@ -264,16 +263,12 @@ def admin_geometry(source: Path) -> dict[str, Any]:
     return {"countries": country, "subdivisions": subdivisions}
 
 
-def land_raster(  # pylint: disable=too-many-locals
-    city: BaseGeometry,
-    land: list[BaseGeometry],
-    index: STRtree,
-    *,
-    detailed_coast: bool = False,
+def metro_land_raster(
+    bounds: Sequence[float], land: list[BaseGeometry], index: STRtree
 ) -> dict[str, Any] | None:
-    """Sample the land and coastline around the metro bounds."""
-    west, south, east, north = city.bounds
-    width, height = (1024, 640) if detailed_coast else (256, 160)
+    """Sample the coastline independently of the metro's administrative outline."""
+    west, south, east, north = bounds
+    width, height = 1024, 640
     pad_x = max(1.5, (north - south) * 2)
     pad_y = max(0.8, (east - west) * 0.7)
     box_bounds = [west - pad_x, south - pad_y, east + pad_x, north + pad_y]
@@ -283,7 +278,6 @@ def land_raster(  # pylint: disable=too-many-locals
             land[i].intersection(frame)
             for i in index.query(frame, predicate="intersects")
         ]
-        + ([city] if city.area and not detailed_coast else [])
     )
     if local.covers(frame):
         return None
@@ -338,8 +332,6 @@ def metro_geometry(source: Path) -> dict[str, Any]:
         "RGN24CD='E12000007'",
         "RGN24CD,RGN24NM",
     )
-    land = natural_earth_land(source)
-    index = STRtree(land)
     result = {}
     for key, geometry in sorted(data.items()):
         city = (
@@ -355,16 +347,25 @@ def metro_geometry(source: Path) -> dict[str, Any]:
         }
         if key in LABELS:
             entry["label"] = LABELS[key]
-        detailed_coast = key in DETAILED_COASTS
-        footprint = box(*entry["bounds"]) if detailed_coast else city
-        raster = land_raster(footprint, land, index, detailed_coast=detailed_coast)
+        result[key] = entry
+    result["ae:dubai"] = {}
+    return with_metro_land(source, result)
+
+
+def with_metro_land(
+    source: Path, data: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Apply the same dense coastline sampling to every metro footprint."""
+    land = natural_earth_land(source)
+    index = STRtree(land)
+    for key, entry in data.items():
+        bounds = [55.27, 25.20, 55.27, 25.20] if key == "ae:dubai" else entry["bounds"]
+        raster = metro_land_raster(bounds, land, index)
         if raster:
             entry["land"] = raster
-        result[key] = entry
-    dubai = land_raster(Point(55.27, 25.20), land, index)
-    if dubai:
-        result["ae:dubai"] = {"land": dubai}
-    return result
+        else:
+            entry.pop("land", None)
+    return data
 
 
 def compressed_chunks(data: object) -> str:
@@ -413,11 +414,36 @@ def write_world_land(source: Path, output: Path) -> None:
     )
 
 
+def write_metro_asset(path: Path, data: dict[str, dict[str, Any]]) -> None:
+    """Write bundled metro boundaries and their independent coastline masks."""
+    write_asset(
+        path,
+        "metroBoundaries",
+        "// Boundary data derived from Overture Maps (2026-12-16.0), © OpenStreetMap contributors, ODbL 1.0.\n"
+        "// https://docs.overturemaps.org/attribution/ · https://opendatacommons.org/licenses/odbl/1-0/\n"
+        "// Coastal context: Natural Earth v5.1.2 (public domain). Ashburn: U.S. Census Bureau TIGERweb.\n"
+        "// London: Office for National Statistics (Open Government Licence v3.0); contains OS data © Crown copyright and database right.",
+        data,
+    )
+
+
 if __name__ == "__main__":
-    world_only = sys.argv[1:2] == ["--world-land"]
-    source, output = map(Path, sys.argv[2:] if world_only else sys.argv[1:])
+    mode = (
+        sys.argv[1]
+        if sys.argv[1:2] and sys.argv[1] in ("--world-land", "--metro-land")
+        else None
+    )
+    source, output = map(Path, sys.argv[2:] if mode else sys.argv[1:])
+    metro_asset = output / "regional-edge-metro-boundary-data.generated.ts"
+    if mode == "--metro-land":
+        chunks = re.findall(
+            r'^\s*"([A-Za-z0-9+/=]+)",$', metro_asset.read_text(), re.MULTILINE
+        )
+        prior = json.loads(gzip.decompress(b64decode("".join(chunks), validate=True)))
+        write_metro_asset(metro_asset, with_metro_land(source, prior))
+        sys.exit(0)
     write_world_land(source, output)
-    if world_only:
+    if mode == "--world-land":
         sys.exit(0)
     write_asset(
         output / "regional-edge-admin-boundary-data.generated.ts",
@@ -425,12 +451,4 @@ if __name__ == "__main__":
         "// Natural Earth v5.1.2 admin-0 and admin-1 boundary lines. Public domain.",
         admin_geometry(source),
     )
-    write_asset(
-        output / "regional-edge-metro-boundary-data.generated.ts",
-        "metroBoundaries",
-        "// Boundary data derived from Overture Maps (2026-12-16.0), © OpenStreetMap contributors, ODbL 1.0.\n"
-        "// https://docs.overturemaps.org/attribution/ · https://opendatacommons.org/licenses/odbl/1-0/\n"
-        "// Coastal context: Natural Earth v5.1.2 (public domain). Ashburn: U.S. Census Bureau TIGERweb.\n"
-        "// London: Office for National Statistics (Open Government Licence v3.0); contains OS data © Crown copyright and database right.",
-        metro_geometry(source),
-    )
+    write_metro_asset(metro_asset, metro_geometry(source))
