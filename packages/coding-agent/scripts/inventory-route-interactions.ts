@@ -271,7 +271,10 @@ function expectedMarkers(item: Case): string[] {
 	if (reader.kind === "openapi-files") return ["Versions", "v1-30-01-01"];
 	if (reader.kind !== "collection") return [];
 	const name = reader.path.split("/").at(-1);
-	if (name === "healthchecks") return ["Probe", "HTTP"];
+	if (name === "healthchecks")
+		return process.env.XCSH_INVENTORY_UAT_INVALID_HEALTH_SUMMARY === "1"
+			? ["Probe", "HTTP", "Site-level probe outcomes are unavailable."]
+			: ["Probe", "HTTP"];
 	if (name === "origin_pools") return ["8443"];
 	if (name === "tcp_loadbalancers") return ["Listener", "8443", "Origin pools"];
 	if (name === "udp_loadbalancers") return ["Listener", "8443", "Round Robin", "4000 ms"];
