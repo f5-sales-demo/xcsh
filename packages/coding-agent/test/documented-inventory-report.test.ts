@@ -22,6 +22,47 @@ const mcnAlertPoliciesRoute = "route-3ff9e3db0433a2e3d49e";
 const secret = "fixture-private-token";
 const modes = ["direct", "managed_support"] as const;
 
+const requalifiedListCases = [
+	[
+		"route-a427fd78edca6eb6cc32",
+		"direct",
+		"/web/workspaces/multi-cloud-app-connect/namespaces/{ns}/security/shared_objects/rate_limiters",
+	],
+	[
+		"route-2514be06324748b0f0c0",
+		"managed_support",
+		"/web/workspaces/multi-cloud-app-connect/namespaces/{ns}/manage/certificate_management/tls_certificate",
+	],
+	[
+		"route-3ff9e3db0433a2e3d49e",
+		"managed_support",
+		"/web/workspaces/multi-cloud-network-connect/manage/alert_config/alert_policies",
+	],
+	[
+		"route-729fe605277276b36cc9",
+		"managed_support",
+		"/web/workspaces/multi-cloud-network-connect/manage/firewall/policers",
+	],
+	["route-fe44833974320759563b", "managed_support", "/web/workspaces/multi-cloud-network-connect/manage/nfv_services"],
+	[
+		"route-5d0585ccbc9457fe6666",
+		"managed_support",
+		"/web/workspaces/web-app-and-api-protection/namespaces/{ns}/manage/certificate_management/intermediate_certificate_chains",
+	],
+] as const;
+
+test.each(requalifiedListCases)("links the requalified list %s in %s at the pinned path", (id, mode, template) => {
+	const route = consoleInventoryRoute(id)!;
+	const namespace = route.scope.kind === "fixed" ? route.scope.namespace : "test-app";
+	expect(route.consoleLinks[mode]).toBe(`xcsh-7107/${id}/${mode}`);
+	for (const access of modes) {
+		const base = access === "direct" ? origin : `${origin}/managed_tenant/example-corp`;
+		expect(consoleInventoryLink({ base, mode: access, namespace }, route, namespace)?.url).toBe(
+			base + template.replace("{ns}", namespace),
+		);
+	}
+});
+
 function safeSchema(schema: Record<string, unknown>) {
 	return (
 		!schema.writeOnly &&
@@ -193,6 +234,44 @@ test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] a
 		expect(await document?.analyze?.(signal)).toBeTruthy();
 	},
 );
+
+test("uses the verified managed Alert Policies collection when the drawer link contains redacted text", async () => {
+	const route = consoleInventoryRoute(mcnAlertPoliciesRoute)!;
+	const namespace = "system";
+	const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id", secrets: [subject] };
+	const fixture = documentedReportFixture(
+		documentedInventoryReportContract(route)!.fields,
+		namespace,
+		scope.tenant,
+		secret,
+	);
+	const base = `${origin}/managed_tenant/${scope.tenant}`;
+	const client = new XCSHApiClient({
+		apiUrl: base,
+		apiToken: secret,
+		delegatedTenant: { routeName: scope.tenant, tenantId: scope.tenantId },
+		fetch: async () =>
+			Response.json({
+				metadata: { name: subject, namespace },
+				tenant: scope.tenant,
+				...fixture.object,
+			}),
+	});
+	const doc = await readInventoryResourceDocument(
+		client,
+		route,
+		subject,
+		scope,
+		new Map(),
+		() => {},
+		new AbortController().signal,
+		{ console: { base, mode: "managed_support", namespace } },
+	);
+	const collection = `${base}/web/workspaces/multi-cloud-network-connect/manage/alert_config/alert_policies`;
+	expect([...(doc?.consoleLinks ?? [])]).toEqual([collection]);
+	expect(doc?.markdown).toContain(`(<${collection}>)`);
+	expect(doc?.markdown).not.toContain(subject);
+});
 
 test.each(modes)("rejects unverified Alert Policies identities and scope in %s access", async mode => {
 	const id = mcnAlertPoliciesRoute;
