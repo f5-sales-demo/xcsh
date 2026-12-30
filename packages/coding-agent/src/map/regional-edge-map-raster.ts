@@ -16,6 +16,14 @@ function unit(value: number): number {
 	return Math.max(0, Math.min(1, value));
 }
 
+const markerRadius = 1.5;
+const markerCoreRadius = 0.625;
+
+function markerOpacity(offset: number): number {
+	const edge = unit((markerRadius - Math.abs(offset)) / (markerRadius - markerCoreRadius));
+	return edge * edge * (3 - 2 * edge);
+}
+
 /** Draw the map directly into opaque PNG scanlines. */
 export class RegionalEdgeMapRaster {
 	readonly #stride: number;
@@ -47,7 +55,7 @@ export class RegionalEdgeMapRaster {
 		pixels[index + 2] = Math.round(pixels[index + 2]! * (1 - opacity) + blue * opacity);
 	}
 
-	dot(left: number, top: number, size: number, color: BoundaryRgb, opacity = 1): void {
+	dot(left: number, top: number, size: number, color: BoundaryRgb): void {
 		const right = left + size;
 		const bottom = top + size;
 		const endX = Math.min(this.width, Math.ceil(right));
@@ -56,8 +64,37 @@ export class RegionalEdgeMapRaster {
 			const vertical = Math.min(y + 1, bottom) - Math.max(y, top);
 			for (let x = Math.max(0, Math.floor(left)); x < endX; x++) {
 				const horizontal = Math.min(x + 1, right) - Math.max(x, left);
-				this.#blend(x, y, color, horizontal * vertical * opacity);
+				this.#blend(x, y, color, horizontal * vertical);
 			}
+		}
+	}
+
+	markers(
+		centers: readonly (readonly [number, number])[],
+		dotWidth: number,
+		dotHeight: number,
+		color: BoundaryRgb,
+	): void {
+		const radiusX = markerRadius * dotWidth;
+		const radiusY = markerRadius * dotHeight;
+		const coverage = new Map<number, number>();
+		for (const [centerX, centerY] of centers) {
+			const left = Math.max(0, Math.floor(centerX - radiusX));
+			const right = Math.min(this.width, Math.ceil(centerX + radiusX));
+			const top = Math.max(0, Math.floor(centerY - radiusY));
+			const bottom = Math.min(this.height, Math.ceil(centerY + radiusY));
+			for (let y = top; y < bottom; y++) {
+				const vertical = markerOpacity((y + 0.5 - centerY) / dotHeight);
+				for (let x = left; x < right; x++) {
+					const opacity = vertical * markerOpacity((x + 0.5 - centerX) / dotWidth);
+					const pixel = y * this.width + x;
+					// Overlapping markers use the strongest shade at each pixel.
+					if (opacity > (coverage.get(pixel) ?? 0)) coverage.set(pixel, opacity);
+				}
+			}
+		}
+		for (const [pixel, opacity] of coverage) {
+			this.#blend(pixel % this.width, Math.floor(pixel / this.width), color, opacity);
 		}
 	}
 

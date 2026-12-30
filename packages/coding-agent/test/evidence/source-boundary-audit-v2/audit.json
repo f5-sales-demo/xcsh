@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "91b66eb8634fdf69ee487e8a52d8ac1e12b9b9da",
-  "fingerprint": "3bda668d3c77afff4ed0c07d4c3fc55663d6d52d188082b7a25a912dd2bf3abc",
+  "revision": "9330dfad79caed4e159696275aee57262a729d91",
+  "fingerprint": "d63961bf001d723c9e389db1845dbe30c91aab2d6ba8f484b80d2438e0f1bd6c",
   "counts": {
     "total": 288,
     "components": 134,
@@ -3748,7 +3748,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3ff9c8968f73e0188ab424b7c4bb23c2af1dc76cc8d7e17daa86faa20cd509d7",
+      "sha256": "7aef60189e13c225a05e676962a38594525699b22f35600060f6041758100230",
       "exports": [
         "MapImageCutout",
         "RegionalEdgeMapImage",

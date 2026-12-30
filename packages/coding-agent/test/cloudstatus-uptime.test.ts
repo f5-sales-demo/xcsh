@@ -756,7 +756,7 @@ test("rasterizes fractional map dots and applies each border fade once", () => {
 	expect(colorAt(5, 4)).toEqual([4, 13, 32]);
 });
 
-test("renders a 3×3 PoP gradient at measured resolution with evenly spaced map dots", async () => {
+test("renders a continuous 3×3 PoP gradient at measured resolution with evenly spaced map dots", async () => {
 	await initTheme(false, "unicode");
 	const previousCells = getCellDimensions();
 	const previousProtocol = TERMINAL.imageProtocol;
@@ -829,12 +829,18 @@ test("renders a 3×3 PoP gradient at measured resolution with evenly spaced map 
 			expect(row[cell % columns]).toBe(String.fromCodePoint(0x2800 + mask));
 		}
 
-		const greenAtDot = (col: number, row: number) => {
+		const colorAtDot = (col: number, row: number) => {
 			const x = Math.floor((col + 0.5) * (widthPx / (columns * 2)));
 			const y = Math.floor((row + 0.5) * (heightPx / (rows * 4)));
-			return pixels[y * (widthPx * 3 + 1) + x * 3 + 2]!;
+			const start = y * (widthPx * 3 + 1) + x * 3 + 1;
+			return [...pixels.subarray(start, start + 3)];
 		};
-		expect(greenAtDot(dotX, dotY)).toBe(255);
+		for (const dy of [-0.5, 0, 0.5]) {
+			for (const dx of [-0.5, 0, 0.5]) {
+				expect(colorAtDot(dotX + dx, dotY + dy)).toEqual([150, 255, 108]);
+			}
+		}
+		const greenAtDot = (col: number, row: number) => colorAtDot(col, row)[1]!;
 		for (const dy of [-1, 1]) {
 			for (const dx of [-1, 1]) {
 				const corner = greenAtDot(dotX + dx, dotY + dy);

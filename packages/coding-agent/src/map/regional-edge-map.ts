@@ -569,10 +569,10 @@ function brailleMapPng(
 	// Keep dot centers subpixel-accurate to avoid periodic row gaps.
 	const size = Math.max(1, Math.min(dx, dy) / 2);
 	const raster = new RegionalEdgeMapRaster(width, height, ocean);
-	const plot = (index: number, dot: number, color: Rgb, opacity = 1) => {
+	const plot = (index: number, dot: number, color: Rgb) => {
 		const x = (index % coastline.columns) * 2 + (dot % 2);
 		const y = Math.floor(index / coastline.columns) * 4 + Math.floor(dot / 2);
-		raster.dot(inset + (x + 0.5) * dx - size / 2, (y + 0.5) * dy - size / 2, size, color, opacity);
+		raster.dot(inset + (x + 0.5) * dx - size / 2, (y + 0.5) * dy - size / 2, size, color);
 	};
 	// Carry fractional coastline coverage into the PNG, including dots below the text threshold.
 	for (const index of coastline.braille.keys()) {
@@ -597,11 +597,16 @@ function brailleMapPng(
 		const stroke = layer.kind === "waterways" ? { ...layer, strokeWidth: Math.max(size, layer.strokeWidth) } : layer;
 		raster.stroke(stroke, dx, dy, inset);
 	}
+	const centers: [number, number][] = [];
 	for (const [index, marker] of markers) {
 		for (const [dot, opacity] of marker.entries()) {
-			if (opacity) plot(index, dot, popGreen, opacity);
+			if (opacity !== 1) continue;
+			const x = (index % coastline.columns) * 2 + (dot % 2);
+			const y = Math.floor(index / coastline.columns) * 4 + Math.floor(dot / 2);
+			centers.push([inset + (x + 0.5) * dx, (y + 0.5) * dy]);
 		}
 	}
+	raster.markers(centers, dx, dy, popGreen);
 	if (inset > 0) {
 		const background = Bun.color(theme.getBgHex("toolPendingBg", "#171a21"), "[rgb]")!;
 		const border = Bun.color(theme.getFgHex("borderMuted"), "[rgb]")!;
