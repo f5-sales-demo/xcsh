@@ -1448,24 +1448,23 @@ try {
 		await wait(() => screen().includes(status), "model and Git status line");
 		await capture("model-and-git-status");
 
-		const focus = () =>
-			screen()
-				.split("\n")
-				.find(line => /[❯>]\s+\S/.test(line));
+		const initialFocus = () => /^[│|]\s+[❯>] Apply model family/m.test(screen());
+		const nextFocus = () => /^[│|]\s+[❯>] Add Model Provider/m.test(screen());
 		send("/model\r", "Open the model selector");
-		await wait(() => screen().includes("Model providers") && !!focus(), "initial model selector focus");
-		const initial = focus();
+		await wait(() => screen().includes("Model providers") && initialFocus(), "initial model selector focus");
 		await capture("model-focus");
 		send("\x1b[B", "Move focus down in the model selector");
-		await wait(() => !!focus() && focus() !== initial, "next model selector choice");
-		const selected = focus()!.trim().replace(/[│|]$/, "").trim();
+		await wait(nextFocus, "next model selector choice");
 		const small = variant.columns !== 60;
 		const size = small ? { columns: 60, rows: 20 } : { columns: 80, rows: 24 };
 		terminal.resize(size.columns, size.rows);
 		pty.resize(size.columns, size.rows);
 		await wait(
 			() =>
-				screen().includes("Model providers") && screen().includes(selected) && /Esc: (back|cancel)/.test(screen()),
+				screen().includes("Model providers") &&
+				nextFocus() &&
+				screen().includes("Esc: back") &&
+				screen().includes("Enter: select"),
 			"focused choice and cancel control after resize",
 		);
 		await capture("model-resized");
