@@ -1,0 +1,230 @@
+import { isIP } from "node:net";
+import { apiFields } from "../tools/xcsh-api-presentation";
+import { type InventorySubject, inventoryTenantMatches } from "./console-inventory";
+import { isInventoryObjectName } from "./http-load-balancer-inventory";
+import {
+	type InventoryDocumentText,
+	type InventoryValueRows,
+	inventoryDocumentTable,
+} from "./inventory-resource-document";
+import { isNamespaceName } from "./xcsh-namespace";
+
+type Fields = Record<string, unknown>;
+type Value = string | number | undefined;
+type Rows = readonly (readonly [string, Value])[];
+type Scope = InventorySubject & { namespace: string };
+const maxRows = 10;
+
+const items = (value: unknown): readonly unknown[] | undefined => (Array.isArray(value) ? value : undefined);
+const enumText = (value: unknown) =>
+	typeof value === "string" && /^[A-Z][A-Z_0-9]{0,79}$/.test(value) ? value : undefined;
+const flag = (value: unknown) => (typeof value === "boolean" ? (value ? "Enabled" : "Disabled") : undefined);
+const capacity = (value: unknown) =>
+	(typeof value === "number" && Number.isFinite(value) && value >= 0) ||
+	(typeof value === "string" && /^\d{1,20}$/.test(value))
+		? value
+		: undefined;
+const timestamp = (value: unknown) =>
+	typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) ? value : undefined;
+
+function choice(value: Fields | undefined, labels: Readonly<Record<string, string>>) {
+	const selected = Object.entries(labels).filter(([key]) => apiFields(value?.[key]));
+	return selected.length === 1 ? selected[0]![1] : undefined;
+}
+
+function reference(value: unknown, scope: Scope) {
+	const ref = apiFields(value);
+	if (!ref || !isInventoryObjectName(ref.name) || !inventoryTenantMatches(scope, ref.tenant)) return;
+	const namespace = ref.namespace ?? scope.namespace;
+	if (typeof namespace === "string" && isNamespaceName(namespace)) return `${namespace}/${ref.name}`;
+}
+
+export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, text: InventoryDocumentText) {
+	let fields: Rows;
+	const sections: string[] = [];
+	const table = (
+		title: string,
+		headers: readonly string[],
+		values: readonly unknown[],
+		row: (value: unknown) => Value[],
+	) => {
+		if (!values.length) return;
+		sections.push(
+			`### ${title}`,
+			inventoryDocumentTable(
+				headers,
+				values.slice(0, maxRows).map(value => row(value).map(text)),
+			),
+		);
+		if (values.length > maxRows) sections.push(`Showing ${maxRows} of ${values.length} entries.`);
+	};
+	const references = (label: string, value: unknown) => {
+		const entries = items(value);
+		if (!entries) return;
+		table(label, ["Configured reference"], entries, item => [reference(item, scope) ?? "Unavailable"]);
+	};
+	switch (kind) {
+		case "certificate": {
+			const certificates = items(spec.infos);
+			const first = apiFields(certificates?.[0]);
+			fields = [
+				[
+					"Certificate type",
+					choice(spec, {
+						auto_cert: "Automatic",
+						manual: "Manual",
+						virtual_host_auto_cert: "Virtual host automatic",
+					}),
+				],
+				["Issuer", typeof first?.issuer === "string" ? first.issuer : undefined],
+				["Key algorithm", enumText(first?.public_key_algorithm)],
+				["Certificate chain", reference(spec.certificate_chain, scope)],
+				["Reported certificates", certificates?.length],
+			];
+			references("Configured HTTP Load Balancers", spec.http_loadbalancers);
+			references("Configured TCP Load Balancers", spec.tcp_loadbalancers);
+			break;
+		}
+		case "public_ip":
+			fields = [
+				["IPv4 address", typeof spec.ip === "string" && isIP(spec.ip) === 4 ? spec.ip : undefined],
+				["IPv6 address", typeof spec.ipv6 === "string" && isIP(spec.ipv6) === 6 ? spec.ipv6 : undefined],
+				["Virtual Sites", items(spec.virtual_sites)?.length],
+			];
+			references("Configured Virtual Sites", spec.virtual_sites);
+			break;
+		case "route": {
+			const routes = items(spec.routes);
+			fields = [["Routes", routes?.length]];
+			table("Ordered routes", ["Action", "Matches", "Backend destinations"], routes ?? [], value => {
+				const entry = apiFields(value);
+				return [
+					choice(entry, {
+						route_destination: "Forward",
+						route_redirect: "Redirect",
+						route_direct_response: "Direct response",
+					}),
+					items(entry?.match)?.length,
+					items(apiFields(entry?.route_destination)?.destinations)?.length,
+				];
+			});
+			const clusters = routes?.slice(0, maxRows).flatMap(value => {
+				const destinations = items(apiFields(apiFields(value)?.route_destination)?.destinations);
+				return destinations?.slice(0, maxRows).flatMap(item => items(apiFields(item)?.cluster) ?? []) ?? [];
+			});
+			references("Configured backend clusters from displayed routes", clusters);
+			break;
+		}
+		case "virtual_site": {
+			const expressions = items(apiFields(spec.site_selector)?.expressions);
+			fields = [
+				["Site Type", enumText(spec.site_type)],
+				["Selector expressions", expressions?.length],
+			];
+			table("Site selector", ["Label expression"], expressions ?? [], value => [
+				typeof value === "string" ? value : undefined,
+			]);
+			break;
+		}
+		case "workload_flavor":
+			fields = [
+				["vCPUs", capacity(spec.vcpus)],
+				["Memory (MiB)", capacity(spec.memory)],
+				["Ephemeral Storage (MiB)", capacity(spec.ephemeral_storage)],
+			];
+			break;
+		case "app_type": {
+			const features = items(spec.features);
+			fields = [
+				["Features", features?.length],
+				[
+					"API Discovery",
+					choice(apiFields(spec.business_logic_markup_setting), { enable: "Enabled", disable: "Disabled" }),
+				],
+			];
+			table("Configured features", ["Feature"], features ?? [], value => [enumText(apiFields(value)?.type)]);
+			break;
+		}
+		case "secret_policy":
+		case "service_policy": {
+			const rules = items(apiFields(spec.rule_list)?.rules);
+			fields =
+				kind === "secret_policy"
+					? [
+							["Rules", rules?.length],
+							["F5 XC decryption access", flag(spec.allow_f5xc)],
+							[
+								"Decrypt cache timeout",
+								typeof spec.decrypt_cache_timeout === "string" &&
+								/^\d+(?:\.\d+)?[smh]$/.test(spec.decrypt_cache_timeout)
+									? spec.decrypt_cache_timeout
+									: undefined,
+							],
+							["Scheduled deletion", flag(spec.marked_for_delete)],
+							["Deletion time", timestamp(spec.deletion_time)],
+						]
+					: [
+							["Rules", rules?.length],
+							[
+								"Policy action",
+								choice(spec, {
+									allow_all_requests: "Allow all requests",
+									deny_all_requests: "Deny all requests",
+									allow_list: "Allow list",
+									deny_list: "Deny list",
+									rule_list: "Ordered rules",
+								}),
+							],
+							[
+								"Server match",
+								choice(spec, {
+									any_server: "Any server",
+									server_name_matcher: "Name matcher",
+									server_selector: "Label selector",
+								}),
+							],
+							["Server name", typeof spec.server_name === "string" ? spec.server_name : undefined],
+						];
+			table("Ordered rules", ["Rule", "Action"], rules ?? [], value => {
+				const rule = apiFields(value);
+				const name = apiFields(rule?.metadata)?.name;
+				return [isInventoryObjectName(name) ? name : undefined, enumText(apiFields(rule?.spec)?.action)];
+			});
+			break;
+		}
+		case "malicious_user_mitigation": {
+			const rules = items(apiFields(spec.mitigation_type)?.rules);
+			fields = [["Mitigation rules", rules?.length]];
+			table("Configured threat actions", ["Threat level", "Action"], rules ?? [], value => {
+				const rule = apiFields(value);
+				return [
+					choice(apiFields(rule?.threat_level), { low: "Low", medium: "Medium", high: "High" }),
+					choice(apiFields(rule?.mitigation_action), {
+						block_temporarily: "Block temporarily",
+						captcha_challenge: "CAPTCHA challenge",
+						javascript_challenge: "JavaScript challenge",
+					}),
+				];
+			});
+			break;
+		}
+		default:
+			return;
+	}
+	const values: InventoryValueRows = fields.map(([label, value]) => [label, text(value)]);
+	// Send only bounded scalar settings. Detailed references and free-form selectors stay in the report.
+	const facts = Object.fromEntries(
+		values
+			.filter(
+				([label, value]) =>
+					value && !["Issuer", "Server name", "Certificate chain", "IPv4 address", "IPv6 address"].includes(label),
+			)
+			.slice(0, 3)
+			.map(([label, value], index) => [`setting${index + 1}`, `${label} · ${value}`]),
+	);
+	const coverage =
+		values.some(([, value]) => value) || sections.length
+			? "The report shows configured values from this named object."
+			: "XC returned no verified settings for this report.";
+	return { values, sections, facts, coverage };
+}

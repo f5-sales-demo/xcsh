@@ -185,16 +185,17 @@ export function checkedSharedInventoryObject(
 	if (response.status === 404) return;
 	checkInventoryResponse(response.status);
 	const object = scopedInventoryItem(response.body, subject);
+	const spec = apiFields(object?.item.spec);
 	if (
 		response.invalidBody ||
 		!object ||
 		object.name !== name ||
 		object.metadata?.namespace !== subject.namespace ||
 		[object.item.kind, object.metadata?.kind].some(value => value != null && value !== kind) ||
-		!apiFields(object.item.spec)
+		!spec
 	)
 		throw new ConsoleInventoryError("failed", "XC returned an invalid or mismatched named inventory object.");
-	return object;
+	return { ...object, spec };
 }
 
 function checkedArrayBody(response: InventoryResponse, subject: InventorySubject, signal: AbortSignal) {
