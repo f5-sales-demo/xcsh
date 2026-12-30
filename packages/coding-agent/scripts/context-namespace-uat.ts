@@ -2418,7 +2418,13 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 0);
 				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, modelPosts);
 
+				const namespaceSelection = requests.length;
 				await selectNamespace("default");
+				await waitFor(
+					() =>
+						routeRequests(namespaceSelection, "bravo", NAMESPACE_PATH).some(request => request.method === "GET"),
+					"namespace selection inventory request",
+				);
 				const fields = async (input: string, question: string, ids: string[], paths: string[], marker: string) => {
 					const start = requests.length;
 					await app.command(input);
