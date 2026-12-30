@@ -68,11 +68,12 @@ describe("truncateContextLabel", () => {
 		expect(result).toBeNull();
 	});
 
-	it("preserves warning indicator and subtracts its width", () => {
+	it("keeps the complete authentication warning when space is tight", () => {
 		const status = makeStatus({ tokenHealth: "expiring" });
 		const result = truncateContextLabel(status, 15);
 		expect(result).not.toBeNull();
-		expect(result!).toContain("⚠");
+		expect(result).toBe("Auth expiring");
+		expect(truncateContextLabel(makeStatus({ tokenHealth: "expired" }), 12)).toBe("Auth expired");
 		expect(result!.length).toBeLessThanOrEqual(15);
 	});
 

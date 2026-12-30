@@ -1,15 +1,18 @@
 import { sliceByColumn, visibleWidth } from "@f5-sales-demo/pi-tui";
 import type { ContextStatus } from "./xcsh-context";
 
-function contextStatusSuffix(status: ContextStatus): string {
-	if (status.authStatus === "offline") return " · XC offline";
-	return status.tokenHealth === "expiring" || status.tokenHealth === "expired" ? " ⚠" : "";
+function contextStatusLabel(status: ContextStatus): string {
+	if (status.tokenHealth === "expiring") return "Auth expiring";
+	if (status.tokenHealth === "expired") return "Auth expired";
+	return status.authStatus === "offline" ? "XC offline" : "";
 }
 
 export function formatContextLabel(status: ContextStatus): string {
 	const left = status.activeContextTenant ?? status.activeContextName ?? "env";
 	const right = status.activeContextNamespace ?? "default";
-	return `${status.activeContextScope ?? `${left}:${right}`}${contextStatusSuffix(status)}`;
+	const scope = status.activeContextScope ?? `${left}:${right}`;
+	const warning = contextStatusLabel(status);
+	return warning ? `${scope} · ${warning}` : scope;
 }
 
 export function truncateContextLabel(status: ContextStatus, maxWidth: number): string | null {
@@ -17,13 +20,13 @@ export function truncateContextLabel(status: ContextStatus, maxWidth: number): s
 
 	const left = status.activeContextTenant ?? status.activeContextName ?? "env";
 	const right = status.activeContextNamespace ?? "default";
-	const warningSuffix = contextStatusSuffix(status);
-	const available = maxWidth - visibleWidth(warningSuffix);
-
-	if (available < 4) return status.authStatus === "offline" && maxWidth >= 10 ? "XC offline" : null;
-
 	const full = formatContextLabel(status);
 	if (visibleWidth(full) <= maxWidth) return full;
+
+	const warning = contextStatusLabel(status);
+	const warningSuffix = warning ? ` · ${warning}` : "";
+	const available = maxWidth - visibleWidth(warningSuffix);
+	if (available < 4) return warning && visibleWidth(warning) <= maxWidth ? warning : null;
 	const managed = status.activeManagedTenant;
 	if (managed) {
 		const scoped = `${managed}:${right}`;

@@ -1239,9 +1239,7 @@ export class PluginDashboard extends Container {
 	#renderTabs(inner: number): string[] {
 		const labels = this.#state.tabs.map((tab, index) => {
 			const label = ` ${tab.label} (${tab.count}) `;
-			return index === this.#state.activeTabIndex
-				? theme.bg("selectedBg", theme.fg("text", label))
-				: theme.fg("muted", label);
+			return index === this.#state.activeTabIndex ? theme.selected(label, "text") : theme.fg("muted", label);
 		});
 		return inner >= 56 ? [labels.join(" ")] : [labels[0]!, labels.slice(1).join(" ")];
 	}

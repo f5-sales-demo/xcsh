@@ -141,7 +141,7 @@ export class SupportListComponent implements Component {
 		const inset = 1 + selectorFramePadding(width);
 		const gap = inner >= 38 ? "  " : " ";
 		const activeControl = (control: ToolbarControl, label: string) =>
-			this.focused && state.control === control ? theme.bg("selectedBg", label) : label;
+			this.focused && state.control === control ? theme.selected(label) : label;
 		const checkbox = this.scope === "standard" ? theme.checkbox.checked : theme.checkbox.unchecked;
 		const myTickets = activeControl("myTickets", `${checkbox} My Tickets`);
 		const arrow = this.#filterOption === undefined ? "▾" : "▴";
@@ -233,7 +233,8 @@ export class SupportListComponent implements Component {
 		const border = (text: string) => theme.fg("border", text);
 		const options = filters.map((filter, index) => {
 			const label = filterLabels[filter].padEnd(width - 4);
-			const text = theme.bg(index === this.#filterOption ? "selectedBg" : "toolPendingBg", ` ${label} `);
+			const text =
+				index === this.#filterOption ? theme.selected(` ${label} `) : theme.bg("toolPendingBg", ` ${label} `);
 			return border(box.vertical) + text + border(box.vertical);
 		});
 		const rule = box.horizontal.repeat(width - 2);
