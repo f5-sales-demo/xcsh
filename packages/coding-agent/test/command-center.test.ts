@@ -101,14 +101,14 @@ test("shows a separate focus marker and reflects remapped controls in the footer
 		const center = new CommandCenter({ focus() {}, requestRender() {} });
 		center.focused = true;
 		const frame = () => center.render(36, 20);
-		const selected = frame().find(line => Bun.stripANSI(line).includes("> + Statistics"));
+		const selected = frame().find(line => Bun.stripANSI(line).includes("* + Statistics"));
 		expect(selected).toBeDefined();
 		expect(selected).toStartWith(theme.getBgAnsi("selectedBg") + theme.getFgAnsi("selectedText"));
 		expect(Bun.stripANSI(frame().join("\n"))).toContain("Alt+X Close");
 		expect(Bun.stripANSI(frame().join("\n"))).toContain("Ctrl+Y Toggle");
 		center.handleInput("\x0e");
 		center.handleInput("\x19");
-		expect(frame().some(line => Bun.stripANSI(line).includes("> - DNS"))).toBeTrue();
+		expect(frame().some(line => Bun.stripANSI(line).includes("* - DNS"))).toBeTrue();
 		expect(center.dividerGlyph).toBe("|");
 	} finally {
 		setKeybindings(original);
@@ -147,7 +147,7 @@ test("discloses System entries, keeps their labels readable, and returns focus t
 
 	center.handleInput("\x1b[B");
 	center.handleInput("\r");
-	expect(frame().some(line => line.includes(theme.nav.cursor) && line.endsWith("File Management"))).toBeTrue();
+	expect(frame().some(line => line.includes("●") && line.endsWith("File Management"))).toBeTrue();
 
 	center.width(24);
 	const continuation = frame(24).findIndex(line => line.trim() === "Management");
@@ -157,10 +157,10 @@ test("discloses System entries, keeps their labels readable, and returns focus t
 	center.routeMouse({ ...press, release: true, leftClick: false }, continuation, 9);
 
 	const narrow = frame(24, 6);
-	expect(narrow.some(line => line.includes(theme.nav.cursor) && line.endsWith("Certificate"))).toBeTrue();
+	expect(narrow.some(line => line.includes("●") && line.endsWith("Certificate"))).toBeTrue();
 	expect(narrow.some(line => line.trim() === "Management")).toBeTrue();
 	center.handleInput("\x1b[D");
-	expect(frame().some(line => line.includes(theme.nav.cursor) && line.endsWith("System"))).toBeTrue();
+	expect(frame().some(line => line.includes("●") && line.endsWith("System"))).toBeTrue();
 	center.handleInput(" ");
 	expect(frame().some(line => items.some(item => line.includes(item)))).toBeFalse();
 });

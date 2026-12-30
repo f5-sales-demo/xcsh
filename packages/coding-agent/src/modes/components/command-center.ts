@@ -140,7 +140,8 @@ export class CommandCenter {
 
 	#renderRow({ item, parent }: MenuRow, width: number): string[] {
 		const focused = this.focused && item === this.#selected;
-		const cursor = focused ? theme.nav.cursor : padding(visibleWidth(theme.nav.cursor));
+		const focusMarker = theme.getSymbolPreset() === "ascii" ? "*" : "●";
+		const cursor = focused ? focusMarker : padding(visibleWidth(focusMarker));
 		const arrow = this.#expanded.has(item) ? theme.nav.collapse : theme.nav.expand;
 		const prefix = parent ? ` ${cursor}     ` : ` ${cursor} ${arrow} `;
 		const indentation = visibleWidth(prefix);
