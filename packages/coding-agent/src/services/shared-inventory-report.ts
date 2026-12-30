@@ -27,6 +27,12 @@ const capacity = (value: unknown) =>
 const timestamp = (value: unknown) =>
 	typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) ? value : undefined;
 
+function directoryOrigin(value: unknown) {
+	if (typeof value !== "string" || value.length > 2048 || !URL.canParse(value)) return;
+	const url = new URL(value);
+	if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
+}
+
 function choice(value: Fields | undefined, labels: Readonly<Record<string, string>>) {
 	const selected = Object.entries(labels).filter(([key]) => apiFields(value?.[key]));
 	return selected.length === 1 ? selected[0]![1] : undefined;
@@ -37,6 +43,12 @@ function reference(value: unknown, scope: Scope) {
 	if (!ref || !isInventoryObjectName(ref.name) || !inventoryTenantMatches(scope, ref.tenant)) return;
 	const namespace = ref.namespace ?? scope.namespace;
 	if (typeof namespace === "string" && isNamespaceName(namespace)) return `${namespace}/${ref.name}`;
+}
+
+function portRange(value: unknown) {
+	if (typeof value !== "string" || !/^\d{1,5}(?:-\d{1,5})?$/.test(value)) return;
+	const [first = Number.NaN, last = first] = value.split("-").map(Number);
+	if (first <= last && last <= 65535) return value;
 }
 
 export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, text: InventoryDocumentText) {
@@ -83,6 +95,35 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 			];
 			references("Configured HTTP Load Balancers", spec.http_loadbalancers);
 			references("Configured TCP Load Balancers", spec.tcp_loadbalancers);
+			break;
+		}
+		case "acme_issuer":
+			fields = [
+				["Directory origin", directoryOrigin(spec.server)],
+				["Account contacts", items(spec.email)?.length],
+				["External account binding", apiFields(spec.external_account_binding) ? "Configured" : undefined],
+				["Fallback issuers", items(spec.fallback_issuer_ref)?.length],
+			];
+			references("Configured fallback issuers", spec.fallback_issuer_ref);
+			break;
+		case "certificate_chain":
+		case "trusted_ca_list": {
+			const certificates = items(spec.infos);
+			fields = [["Reported certificates", certificates?.length]];
+			table(
+				"Public certificate information",
+				["Common name", "Issuer", "Expires", "Key algorithm"],
+				certificates ?? [],
+				value => {
+					const entry = apiFields(value);
+					return [
+						typeof entry?.common_name === "string" ? entry.common_name : undefined,
+						typeof entry?.issuer === "string" ? entry.issuer : undefined,
+						timestamp(entry?.expiry),
+						enumText(entry?.public_key_algorithm),
+					];
+				},
+			);
 			break;
 		}
 		case "public_ip":
@@ -192,6 +233,81 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 			});
 			break;
 		}
+		case "network_policy": {
+			const rules = apiFields(spec.rules);
+			const ingress = items(rules?.ingress_rules);
+			const egress = items(rules?.egress_rules);
+			fields = [
+				[
+					"Endpoint selection",
+					choice(apiFields(spec.endpoint), {
+						any: "Any endpoint",
+						inside_endpoints: "Inside endpoints",
+						outside_endpoints: "Outside endpoints",
+						label_selector: "Label selector",
+						prefix_list: "Prefix list",
+					}),
+				],
+				["Ingress rules", ingress?.length],
+				["Egress rules", egress?.length],
+			];
+			const networkRule = (value: unknown) => {
+				const rule = apiFields(value);
+				const name = apiFields(rule?.metadata)?.name;
+				return [
+					isInventoryObjectName(name) ? name : undefined,
+					enumText(rule?.action),
+					choice(rule, {
+						all_traffic: "All traffic",
+						all_tcp_traffic: "TCP",
+						all_udp_traffic: "UDP",
+						protocol_port_range: "Protocol and port range",
+					}),
+				];
+			};
+			table("Ordered ingress rules", ["Rule", "Action", "Traffic"], ingress ?? [], networkRule);
+			table("Ordered egress rules", ["Rule", "Action", "Traffic"], egress ?? [], networkRule);
+			break;
+		}
+		case "network_policy_rule": {
+			const ports = items(spec.ports);
+			const prefixSets = items(apiFields(spec.ip_prefix_set)?.ref);
+			fields = [
+				["Action", enumText(spec.action)],
+				["Protocol", enumText(spec.protocol)],
+				["Port entries", ports?.length],
+				["IP Prefix Sets", prefixSets?.length],
+			];
+			table("Configured ports", ["Port or range"], ports ?? [], value => [portRange(value)]);
+			references("Configured IP Prefix Sets", prefixSets);
+			break;
+		}
+		case "secret_policy_rule":
+			fields = [
+				["Action", enumText(spec.action)],
+				[
+					"Client match",
+					typeof spec.client_name === "string" && spec.client_name
+						? "Explicit client name"
+						: choice(spec, { client_name_matcher: "Name matcher", client_selector: "Label selector" }),
+				],
+				["Selector expressions", items(apiFields(spec.client_selector)?.expressions)?.length],
+			];
+			break;
+		case "service_policy_rule": {
+			const methods = items(apiFields(spec.http_method)?.methods);
+			const ports = items(apiFields(spec.port_matcher)?.ports);
+			fields = [
+				["Action", enumText(spec.action)],
+				["HTTP method entries", methods?.length],
+				["Rule evaluation logging", flag(spec.log_rule_evaluation)],
+				["Expiration", timestamp(spec.expiration_timestamp)],
+				["Path matching", apiFields(spec.path) ? "Configured" : undefined],
+			];
+			table("Configured HTTP methods", ["Method"], methods ?? [], value => [enumText(value)]);
+			table("Configured ports", ["Port or range"], ports ?? [], value => [portRange(value)]);
+			break;
+		}
 		case "malicious_user_mitigation": {
 			const rules = items(apiFields(spec.mitigation_type)?.rules);
 			fields = [["Mitigation rules", rules?.length]];
@@ -220,7 +336,10 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 					value && !["Issuer", "Server name", "Certificate chain", "IPv4 address", "IPv6 address"].includes(label),
 			)
 			.slice(0, 3)
-			.map(([label, value], index) => [`setting${index + 1}`, `${label} · ${value}`]),
+			.map(([label, value], index) => [
+				`setting${index + 1}`,
+				label === "Directory origin" ? "ACME directory origin is configured." : `${label} · ${value}`,
+			]),
 	);
 	const coverage =
 		values.some(([, value]) => value) || sections.length

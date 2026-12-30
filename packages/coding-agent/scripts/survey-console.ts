@@ -9,7 +9,7 @@ import { consoleContext } from "../src/internal-urls/console-links";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { HOME } from "../src/services/chrome-console/routes";
-import { visitSurveyPage } from "../src/services/chrome-console/survey-browser";
+import { maxSurveyPages, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
 import {
 	digest,
 	openSurvey,
@@ -32,7 +32,7 @@ import { XCSH_API_TOKEN } from "../src/services/xcsh-env";
 const usage =
 	"bun packages/coding-agent/scripts/survey-console.ts --profile SELECTOR --tenant SLUG " +
 	"--mode direct|managed_support --catalog PATH --state-dir PRIVATE_DIRECTORY " +
-	"[--responses | --bootstrap-reads] [--fixtures PATH] [--max-routes COUNT | --route TEMPLATE [--rescan [--restart-controls]]]";
+	"[--responses | --bootstrap-reads] [--fixtures PATH] [--max-routes COUNT | --route TEMPLATE [--rescan [--restart-controls] [--max-pages COUNT]]]";
 
 class SurveyError extends Error {}
 
@@ -89,6 +89,7 @@ async function run() {
 			responses: { type: "boolean" },
 			"bootstrap-reads": { type: "boolean" },
 			"max-routes": { type: "string" },
+			"max-pages": { type: "string" },
 			route: { type: "string" },
 			rescan: { type: "boolean" },
 			"restart-controls": { type: "boolean" },
@@ -100,6 +101,7 @@ async function run() {
 	}
 	const { profile, tenant, mode, catalog: input, "state-dir": stateDir } = values;
 	const limit = values["max-routes"];
+	const maxPages = values["max-pages"] === undefined ? undefined : Number(values["max-pages"]);
 	const max = values.route ? 1 : limit === undefined ? Infinity : Number(limit);
 	if (
 		!profile ||
@@ -111,6 +113,8 @@ async function run() {
 		(values.route && limit) ||
 		(values.rescan && (!values.route || values.responses)) ||
 		(values["restart-controls"] && !values.rescan) ||
+		(maxPages !== undefined &&
+			(!values.rescan || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > maxSurveyPages)) ||
 		(values.responses && values["bootstrap-reads"]) ||
 		max < 1 ||
 		(max !== Infinity && !Number.isSafeInteger(max))
@@ -304,6 +308,7 @@ async function run() {
 									mode,
 									signal,
 									discover: phase !== "replay",
+									maxPages,
 									...(phase !== "replay"
 										? {
 												progress: retryFullCoverage ? undefined : progressByRoute[job.template],

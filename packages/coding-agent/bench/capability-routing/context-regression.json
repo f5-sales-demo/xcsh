@@ -166,6 +166,23 @@
       "tenantClauses": [
         1
       ]
+    },
+    {
+      "id": "xc-schema-field-description",
+      "prompt": "What does the interval field in the F5 XC healthcheck schema control? Do not query the live tenant.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-schema-resource",
+      "prompt": "First, inspect the F5 XC HTTP load balancer schema.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-schema-and-live",
+      "prompt": "Inspect the F5 XC HTTP load balancer schema. Then use xcsh_api to read my configuration.",
+      "tenantClauses": [
+        2
+      ]
     }
   ],
   "conversation": {

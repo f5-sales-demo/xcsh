@@ -6130,6 +6130,9 @@ export class AgentSession {
 		const execution = captureNextContextExecution(this.settings);
 		this.endAIAssistantCarryover();
 		await this.#showLocalReadTurn(text, async () => {
+			if (!this.#classificationContextReady(execution))
+				return { message: inventoryMessage(contextRequiredMessage, {}) };
+			this.#classificationTurns.set(execution, { needsContext: true, ready: true });
 			const admission = this.#nativeReadAdmission(execution, generation);
 			try {
 				if (!admission.ready() || this.#supportTool() !== support) return;

@@ -1,8 +1,11 @@
+import { spyOn } from "bun:test";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getXCSHDefaultContextPath, isContextId, SAVED_CONNECTION_VERSION } from "@f5-sales-demo/pi-utils";
-import type { ContextService, ContextStatus, XCSHContext } from "../src/services/xcsh-context";
+import type { Settings } from "../src/config/settings";
+import { captureNextContextExecution, contextExecutionScope } from "../src/services/context-execution";
+import { ContextService, type ContextStatus, type XCSHContext } from "../src/services/xcsh-context";
 
 export function fixtureContextId(label: string): string {
 	if (isContextId(label)) return label;
@@ -66,4 +69,26 @@ export function authenticatedFixtureStatus(name: string, tenant: string, namespa
 		authStatus: "connected",
 		isConfigured: true,
 	};
+}
+
+/** Tests that mock the API transport still need an applied, authenticated saved selection. */
+export function authenticatedFixtureContext(settings: Settings, directory?: string): ContextService {
+	const service = ContextService.forSettings(settings, directory);
+	mockAuthenticatedFixtureStatus(service, settings);
+	return service;
+}
+
+export function mockAuthenticatedFixtureStatus(service: ContextService, settings: Settings): void {
+	const original = service.getStatus.bind(service);
+	spyOn(service, "getStatus").mockImplementation(() => {
+		const execution = captureNextContextExecution(settings);
+		const scope = contextExecutionScope(execution);
+		const { XCSH_CONTEXT_NAME, XCSH_TENANT, XCSH_NAMESPACE, XCSH_API_URL } = execution.environment;
+		if (!scope || !XCSH_CONTEXT_NAME || !XCSH_TENANT || !XCSH_NAMESPACE) return original();
+		return {
+			...authenticatedFixtureStatus(XCSH_CONTEXT_NAME, XCSH_TENANT, XCSH_NAMESPACE),
+			activeContextScope: scope,
+			activeContextUrl: XCSH_API_URL ?? null,
+		};
+	});
 }

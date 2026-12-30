@@ -126,6 +126,13 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 		const configuredReference = { name: "reference-site", namespace: ns, tenant };
 		const settings: Record<string, object> = {
 			certificate: { manual: {} },
+			acme_issuer: {
+				server: `https://acct:${privateFixture}@acme.example.test/directory?key=${privateFixture}`,
+				email: [`${privateFixture}@example.test`],
+				external_account_binding: { key_id: privateFixture },
+			},
+			certificate_chain: { certificate_url: privateFixture },
+			trusted_ca_list: { trusted_ca_url: privateFixture },
 			public_ip: { virtual_sites: [configuredReference] },
 			route: { routes: [{ route_direct_response: { response_code: 200 }, match: [{ http_method: "GET" }] }] },
 			virtual_site: { site_type: "CUSTOMER_EDGE", site_selector: { expressions: ["region=west"] } },
@@ -133,6 +140,13 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 			app_type: { features: [{ type: "BUSINESS_LOGIC_MARKUP" }] },
 			secret_policy: { rule_list: { rules: [{ metadata: { name: "fixture-rule" }, spec: { action: "ALLOW" } }] } },
 			service_policy: { rule_list: { rules: [{ metadata: { name: "fixture-rule" }, spec: { action: "DENY" } }] } },
+			network_policy: {
+				endpoint: { any: {} },
+				rules: { ingress_rules: [{ action: "ALLOW", all_tcp_traffic: {} }], egress_rules: [] },
+			},
+			network_policy_rule: { action: "ALLOW", protocol: "TCP", ports: ["8080-8090"] },
+			secret_policy_rule: { action: "DENY", client_name: privateFixture },
+			service_policy_rule: { action: "ALLOW", http_method: { methods: ["PATCH"] }, log_rule_evaluation: true },
 			malicious_user_mitigation: {
 				mitigation_type: {
 					rules: [{ threat_level: { medium: {} }, mitigation_action: { captcha_challenge: {} } }],
@@ -266,6 +280,9 @@ function expectedMarkers(item: Case): string[] {
 	if (item.route.workspace !== "shared-configuration" || !reader.detail) return [];
 	const detailMarkers: Record<string, string[]> = {
 		certificate: ["Certificate type", "Manual"],
+		acme_issuer: ["Directory origin", "https://acme.example.test"],
+		certificate_chain: ["Public certificate information", "inventory.example.test"],
+		trusted_ca_list: ["Public certificate information", "inventory.example.test"],
 		public_ip: ["Virtual Sites", "reference-site"],
 		route: ["Ordered routes", "Direct response"],
 		virtual_site: ["Site selector", "region=west"],
@@ -273,6 +290,10 @@ function expectedMarkers(item: Case): string[] {
 		app_type: ["Configured features", "BUSINESS_LOGIC_MARKUP"],
 		secret_policy: ["Ordered rules", "ALLOW"],
 		service_policy: ["Ordered rules", "DENY"],
+		network_policy: ["Ordered ingress rules", "ALLOW"],
+		network_policy_rule: ["Configured ports", "8080-8090"],
+		secret_policy_rule: ["Client match", "Explicit client name"],
+		service_policy_rule: ["Configured HTTP methods", "PATCH"],
 		malicious_user_mitigation: ["Mitigation rules", "Medium"],
 	};
 	return detailMarkers[reader.detail.objectKind] ?? [reportValue];

@@ -9,12 +9,13 @@ import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
+import { authenticatedFixtureContext } from "./context-fixture";
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
 	for (const close of cleanup.splice(0).reverse()) await close();
 });
-async function create(available = true, active = false) {
+async function create(available = true, active = false, withTenant = false) {
 	const auth = await AuthStorage.create(":memory:");
 	cleanup.push(() => auth.close());
 	auth.setRuntimeApiKey("anthropic", "synthetic-key");
@@ -59,10 +60,24 @@ async function create(available = true, active = false) {
 			return stream;
 		},
 	});
+	const settings = Settings.isolated({
+		"compaction.enabled": false,
+		...(withTenant && {
+			"xcsh.contextAuthority": "context",
+			"bash.environment": {
+				XCSH_API_URL: "https://fixture.example.test",
+				XCSH_API_TOKEN: "synthetic-token",
+				XCSH_CONTEXT_NAME: "fixture",
+				XCSH_TENANT: "fixture",
+				XCSH_NAMESPACE: "default",
+			},
+		}),
+	});
 	const session = new AgentSession({
 		agent,
 		sessionManager: SessionManager.inMemory(),
-		settings: Settings.isolated({ "compaction.enabled": false }),
+		settings,
+		contextService: withTenant ? authenticatedFixtureContext(settings) : undefined,
 		modelRegistry: new ModelRegistry(auth),
 		toolRegistry: new Map(tools.map(t => [t.name, t])),
 		apiCatalogPreflight: async text => {
@@ -159,7 +174,7 @@ describe("shared runtime Blindfold awareness", () => {
 });
 
 it("prioritizes available native Blindfold over generic API preflight", async () => {
-	const { session, apiPreflights } = await create();
+	const { session, apiPreflights } = await create(true, false, true);
 	await session.prompt("Create a self-signed TLS certificate in F5 Distributed Cloud");
 	await session.prompt("Now inspect it");
 	await session.prompt("Now delete it");

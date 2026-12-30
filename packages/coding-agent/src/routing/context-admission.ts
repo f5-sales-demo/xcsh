@@ -58,7 +58,7 @@ const scopeWords =
 const operational =
 	/\b(?:list|show|read|get|compare|summarize|inspect|describe|find|check|count|display|open|audit|review|verify|create|delete|configure|change|update|add|remove|edit|fetch|look up|pull up|how (?:many|much)|which|who|what)\b/i;
 const foreignScope = /\b(?:github|gitlab|salesforce|jira|aws support|azure support)\b/i;
-const instructions = /^(?:please\s+)?(?:explain|define|how (?:can|do|should) (?:i|we)|what (?:is|are))\b/i;
+const instructions = /^(?:please\s+)?(?:explain|define|how (?:can|do|does|should)|what (?:is|are))\b/i;
 const illustrative = /\b(?:examples?|samples?|hypothetical)\b/i;
 
 function clauseNeedsContext(text: string, branch: readonly SessionEntry[]): boolean {
@@ -84,6 +84,16 @@ function clauseNeedsContext(text: string, branch: readonly SessionEntry[]): bool
 	if (
 		/^\s*(?:read|open|use|call|invoke)\b.*\bxcsh:\/\/(?:api-spec\/|api-tool-reference|terraform-workflow|docs\/|console\/)/i.test(
 			text,
+		)
+	)
+		return false;
+
+	// The schema itself is public. A separate live read still needs its own admission.
+	if (
+		/\b(?:schema|API spec(?:ification)?s?)\b/i.test(plain) &&
+		!requestsExplicitXcApi(plain) &&
+		!/\b(?:actual|live|(?:my|our|active|selected) (?:XC )?(?:tenant|namespace|configuration)|in namespace)\b/i.test(
+			plain,
 		)
 	)
 		return false;

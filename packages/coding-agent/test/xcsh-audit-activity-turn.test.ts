@@ -14,6 +14,7 @@ import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
 import type { XcshApiToolDetails } from "../src/tools/xcsh-api";
+import { authenticatedFixtureContext } from "./context-fixture";
 
 const host = "https://fixture.console.ves.volterra.io";
 const model = getBundledModel("openai", "gpt-4o-mini");
@@ -56,7 +57,14 @@ async function fixture(
 	const auth = await AuthStorage.create(join(cwd, "auth.db"));
 	const manager = SessionManager.create(cwd, join(cwd, "sessions"));
 	const settings = Settings.isolated({
-		"bash.environment": { XCSH_API_URL: host, XCSH_API_TOKEN: "synthetic-api-token", XCSH_NAMESPACE: "fixture" },
+		"xcsh.contextAuthority": "context",
+		"bash.environment": {
+			XCSH_API_URL: host,
+			XCSH_API_TOKEN: "synthetic-api-token",
+			XCSH_CONTEXT_NAME: "fixture",
+			XCSH_TENANT: "fixture",
+			XCSH_NAMESPACE: "fixture",
+		},
 		"retry.enabled": false,
 	});
 	auth.setRuntimeApiKey("openai", "synthetic-model-key");
@@ -66,6 +74,7 @@ async function fixture(
 			cwd,
 			agentDir: cwd,
 			settings,
+			contextService: authenticatedFixtureContext(settings, join(cwd, "contexts")),
 			authStorage: auth,
 			sessionManager: manager,
 			model,
