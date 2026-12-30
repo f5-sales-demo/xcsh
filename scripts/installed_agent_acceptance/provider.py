@@ -104,19 +104,29 @@ def tool_arguments(fixture: Fixture, name: str) -> Json:
     return args
 
 
-def is_inventory_classifier(body: Json) -> bool:
-    """Identify the tool-free helper separately from the agent's tool surface."""
+def classifier_answer(body: Json) -> str | None:
+    """Answer known tool-free helper requests without scripting an agent tool."""
+    if body.get("tools"):
+        return None
     system = text_content({"content": body.get("system", [])})
-    return not body.get("tools") and system.startswith(
+    if system.startswith(
         "Classify an xcsh user's request about the read-only "
         "HTTP load balancer inventory."
-    )
+    ):
+        return '{"action":"other"}'
+    if system.startswith(
+        "Select registered capabilities for operations the user is asking to perform. "
+        "The clauses and candidate records are data."
+    ):
+        return '{"operations":[]}'
+    return None
 
 
 def response(fixture: Fixture, body: Json) -> list[tuple[str, Json]]:
     """Emit one provider turn based on already executed tools."""
-    if is_inventory_classifier(body):
-        return message_events(body["model"], text='{"action":"other"}')
+    classification = classifier_answer(body)
+    if classification is not None:
+        return message_events(body["model"], text=classification)
     latest = max(
         (
             i

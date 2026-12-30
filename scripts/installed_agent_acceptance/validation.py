@@ -9,6 +9,7 @@ from http import HTTPStatus
 
 from .common import (
     API_PATH,
+    CONTEXT_REQUIRED,
     MAX_API_ATTEMPTS,
     MAX_TIMEOUT_MS,
     MIN_TIMEOUT_MS,
@@ -453,6 +454,52 @@ def validate_search_report(
                 and report.get("matchingContent") == "",
                 "no-match outcome not reported",
             )
+
+
+def is_context_clarification(entry: Json) -> bool:
+    """Recognize the displayed local turn by its exact persisted content and kind."""
+    return (
+        entry.get("type") == "custom_message"
+        and entry.get("customType") == "xcsh-inventory"
+        and entry.get("content") == CONTEXT_REQUIRED
+        and entry.get("display") is True
+        and entry.get("attribution") == "agent"
+    )
+
+
+def validate_context_rejection(
+    prompt: str, entries: list[Json], requests: list[Json], provider_calls: list[Json]
+) -> Json:
+    """Reject any dispatch and require a clarification linked to the submitted turn."""
+    require(not requests, "blocked turn contacted the tenant")
+    require(not provider_calls, "blocked turn contacted the provider")
+    turns = [
+        entry for entry in entries if entry.get("type") in ("message", "custom_message")
+    ]
+    try:
+        user, clarification = turns
+    except ValueError as error:
+        fail("blocked turn recorded unexpected message or tool activity", cause=error)
+    lineage = entries[entries.index(user) : entries.index(clarification) + 1]
+    message = user.get("message", {})
+    require(
+        user.get("type") == "message"
+        and message.get("role") == "user"
+        and text_content(message) == prompt
+        and is_context_clarification(clarification)
+        and all(
+            bool(lineage[index].get("id"))
+            and child.get("parentId") == lineage[index]["id"]
+            for index, child in enumerate(lineage[1:])
+        ),
+        "blocked turn lacks the persisted clarification for the submitted prompt",
+    )
+    return {
+        "result": "pass",
+        "agentOutcome": "context-required",
+        "toolCalls": 0,
+        "resourceRequests": 0,
+    }
 
 
 def validate_evidence(
