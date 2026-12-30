@@ -1,3 +1,4 @@
+import { setImmediate as yieldToInput } from "node:timers/promises";
 import { getCellDimensions, Image, TERMINAL } from "@f5-sales-demo/pi-tui";
 import type { SettingValue } from "../config/settings-schema";
 import { type Theme, theme } from "../modes/theme/theme";
@@ -198,26 +199,57 @@ function unpackTerrain(): Uint8Array {
 	return grid;
 }
 
-/** Blend neighboring terrain pixels with a tent filter, excluding open water. */
-function sampleTerrain(grid: Uint8Array, x: number, y: number, radiusX: number, radiusY: number): Rgb {
-	let red = 0;
-	let green = 0;
-	let blue = 0;
-	let total = 0;
-	for (let row = Math.max(0, Math.ceil(y - radiusY)); row <= Math.min(terrainHeight - 1, y + radiusY); row++) {
-		const vertical = 1 - Math.abs(row - y) / radiusY;
-		for (let col = Math.ceil(x - radiusX); col <= x + radiusX; col++) {
-			const kind = grid[row * terrainWidth + ((col + terrainWidth) % terrainWidth)];
-			if (!kind) continue;
-			const [r, g, b] = terrainColors[kind]!;
-			const weight = vertical * (1 - Math.abs(col - x) / radiusX);
-			red += r * weight;
-			green += g * weight;
-			blue += b * weight;
-			total += weight;
+type TerrainSum = [red: number, green: number, blue: number, weight: number];
+
+interface TerrainColumn {
+	indexes: number[];
+	weights: number[];
+	rows: TerrainSum[];
+}
+
+/** Reuse each horizontal half of the tent filter across neighboring screen rows. */
+function terrainSampler(grid: Uint8Array, radiusX: number) {
+	const columns: TerrainColumn[] = [];
+	return (column: number, x: number, y: number, radiusY: number): Rgb => {
+		let sample = columns[column];
+		if (!sample) {
+			const indexes: number[] = [];
+			const weights: number[] = [];
+			for (let col = Math.ceil(x - radiusX); col <= x + radiusX; col++) {
+				indexes.push((col + terrainWidth) % terrainWidth);
+				weights.push(1 - Math.abs(col - x) / radiusX);
+			}
+			sample = columns[column] = { indexes, weights, rows: [] };
 		}
-	}
-	return total ? [red / total, green / total, blue / total] : vegetation;
+		let red = 0;
+		let green = 0;
+		let blue = 0;
+		let total = 0;
+		const last = Math.min(terrainHeight - 1, Math.floor(y + radiusY));
+		for (let row = Math.max(0, Math.ceil(y - radiusY)); row <= last; row++) {
+			let sum = sample.rows[row];
+			if (!sum) {
+				sum = sample.rows[row] = [0, 0, 0, 0];
+				const offset = row * terrainWidth;
+				for (let i = 0; i < sample.indexes.length; i++) {
+					const kind = grid[offset + sample.indexes[i]!];
+					if (!kind) continue;
+					const [r, g, b] = terrainColors[kind]!;
+					const weight = sample.weights[i]!;
+					sum[0] += r * weight;
+					sum[1] += g * weight;
+					sum[2] += b * weight;
+					sum[3] += weight;
+				}
+			}
+			const vertical = 1 - Math.abs(row - y) / radiusY;
+			red += sum[0] * vertical;
+			green += sum[1] * vertical;
+			blue += sum[2] * vertical;
+			total += sum[3] * vertical;
+		}
+		return total ? [red / total, green / total, blue / total] : vegetation;
+	};
 }
 
 function buildCoastline(columns: number, rows: number, bounds: MapBounds, land: MetroLand): Coastline {
@@ -261,7 +293,7 @@ function buildCoastline(columns: number, rows: number, bounds: MapBounds, land: 
 	const terrainScaleY = (latitudePerPixel * terrainHeight) / (north - south);
 	const terrainOffsetX = ((west + 180) * terrainWidth) / 360;
 	const terrainOffsetY = ((north - top) * terrainHeight) / (north - south);
-	const radiusX = Math.max(4, dx * terrainScaleX);
+	const sampleTerrain = terrainSampler(grid, Math.max(4, dx * terrainScaleX));
 	const rowSamples = sourceRows.slice(0, -1).map((y, i) => {
 		const dy = sourceRows[i + 1]! - y;
 		return { y, dy, scale: shadeSteps / (dx * dy), radiusY: Math.max(4, dy * terrainScaleY) };
@@ -275,7 +307,8 @@ function buildCoastline(columns: number, rows: number, bounds: MapBounds, land: 
 			let blue = 0;
 			let total = 0;
 			const samples = brailleDots.map((_, index) => {
-				const x = originX + (col * 2 + (index % 2)) * dx;
+				const column = col * 2 + (index % 2);
+				const x = originX + column * dx;
 				const { y, dy, scale, radiusY } = rowSamples[row * 4 + Math.floor(index / 2)]!;
 				let area = rasterArea(sums, x, y, dx, dy);
 				if (atlas && (x < 0 || y < 0 || x + dx > sums.width || y + dy > sums.height)) {
@@ -299,10 +332,9 @@ function buildCoastline(columns: number, rows: number, bounds: MapBounds, land: 
 				const coverage = Math.min(shadeSteps - lake, Math.max(0, Math.round(area * scale)));
 				const color = coverage
 					? sampleTerrain(
-							grid,
+							column,
 							terrainOffsetX + (x + dx / 2) * terrainScaleX - 0.5,
 							terrainOffsetY + (y + dy / 2) * terrainScaleY - 0.5,
-							radiusX,
 							radiusY,
 						)
 					: ocean;
@@ -557,18 +589,16 @@ function brailleMapPng(
 	coastline: Coastline,
 	rows: number,
 	markers: ReadonlyMap<number, readonly number[]>,
-	width: number,
-	height: number,
+	raster: RegionalEdgeMapRaster,
 	borders: readonly ProjectedBoundary[],
 	wet: VisibleWater | undefined,
 	inset: number,
 	cutout: Parameters<RegionalEdgeMapRaster["png"]>[0],
-): Buffer {
-	const dx = (width - inset * 2) / (coastline.columns * 2);
-	const dy = height / (rows * 4);
+): Promise<Buffer> {
+	const dx = (raster.width - inset * 2) / (coastline.columns * 2);
+	const dy = raster.height / (rows * 4);
 	// Keep dot centers subpixel-accurate to avoid periodic row gaps.
 	const size = Math.max(1, Math.min(dx, dy) / 2);
-	const raster = new RegionalEdgeMapRaster(width, height, ocean);
 	const plot = (index: number, dot: number, color: Rgb) => {
 		const x = (index % coastline.columns) * 2 + (dot % 2);
 		const y = Math.floor(index / coastline.columns) * 4 + Math.floor(dot / 2);
@@ -619,13 +649,23 @@ interface MapImageFrame {
 	theme: Theme;
 	key: string;
 	image?: Image;
+	prepare?: () => Promise<void>;
 	status: "preparing" | "ready" | "settled";
 }
 
 /** Reuse the standard terminal image lifecycle for the composited Braille map. */
 export class RegionalEdgeMapImage {
 	#entry?: MapImageFrame;
-	#displayed?: { width: number; height: number; image: Image; cutoutKey?: string };
+	#preparing = false;
+	#raster?: RegionalEdgeMapRaster;
+	#displayed?: {
+		width: number;
+		height: number;
+		image: Image;
+		cutoutKey?: string;
+		protocol: typeof TERMINAL.imageProtocol;
+		lines: string[];
+	};
 
 	constructor(
 		private readonly refresh: () => void,
@@ -639,7 +679,7 @@ export class RegionalEdgeMapImage {
 	dispose(): void {
 		if (this.#entry?.image !== this.#displayed?.image) this.#entry?.image?.dispose();
 		this.#displayed?.image.dispose();
-		this.#entry = this.#displayed = undefined;
+		this.#entry = this.#displayed = this.#raster = undefined;
 	}
 
 	heldFrame(columns: number, rows: number, cutoutKey?: string): string[] | undefined {
@@ -648,10 +688,37 @@ export class RegionalEdgeMapImage {
 		if (
 			displayed?.width === Math.round(columns * cells.widthPx) &&
 			displayed.height === Math.round(rows * cells.heightPx) &&
-			displayed.cutoutKey === cutoutKey
+			displayed.cutoutKey === cutoutKey &&
+			displayed.protocol === TERMINAL.imageProtocol
 		) {
-			return displayed.image.render(columns + 2);
+			return displayed.lines.slice();
 		}
+	}
+
+	#prepareLatest(): void {
+		const entry = this.#entry;
+		if (this.#preparing || !entry?.prepare) return;
+		this.#preparing = true;
+		const prepare = entry.prepare;
+		entry.prepare = undefined;
+		// Let the terminal process input between geometry preparation and rasterization.
+		void yieldToInput()
+			.then(async () => {
+				if (this.#entry === entry) await prepare();
+			})
+			.catch(() => {
+				if (this.#entry !== entry) return;
+				entry.status = "settled";
+				entry.image?.dispose();
+				entry.image = undefined;
+				this.#displayed?.image.dispose();
+				this.#displayed = undefined;
+				this.refresh();
+			})
+			.finally(() => {
+				this.#preparing = false;
+				this.#prepareLatest();
+			});
 	}
 
 	render(
@@ -690,42 +757,44 @@ export class RegionalEdgeMapImage {
 			if (this.#entry?.image !== this.#displayed?.image) this.#entry?.image?.dispose();
 			const entry: MapImageFrame = { theme, key, status: "preparing" };
 			this.#entry = entry;
-			void Promise.resolve()
-				.then(async () => {
-					if (this.#entry !== entry) return;
-					const pixels = cutout && {
-						left: Math.round(cutout.left * cells.widthPx),
-						right: Math.round((cutout.left + cutout.width) * cells.widthPx),
-						bottom: Math.round(cutout.rows * cells.heightPx),
-					};
-					const png = brailleMapPng(coastline, rows, markers, width, height, borders, wet, inset, pixels);
-					entry.image = new Image(
-						png.toBase64(),
-						"image/png",
-						{ fallbackColor: text => theme.fg("dim", text) },
-						{
-							filename: "Regional Edge map",
-							maxWidthCells: columns,
-							maxHeightCells: rows,
-							previewMaxPixels: width * height,
-							onReady: this.refresh,
-						},
-						{ widthPx: width, heightPx: height },
-					);
-					await entry.image.ready(columns + 2);
-					if (this.#entry !== entry) return;
+			entry.prepare = async () => {
+				const pixels = cutout && {
+					left: Math.round(cutout.left * cells.widthPx),
+					right: Math.round((cutout.left + cutout.width) * cells.widthPx),
+					bottom: Math.round(cutout.rows * cells.heightPx),
+				};
+				let raster = this.#raster;
+				if (raster?.width === width && raster.height === height) raster.clear();
+				else raster = this.#raster = new RegionalEdgeMapRaster(width, height, ocean);
+				const png = await brailleMapPng(coastline, rows, markers, raster, borders, wet, inset, pixels);
+				if (this.#entry !== entry) return;
+				const data = png.toBase64();
+				const previous = this.#displayed;
+				// Nearby eased camera positions can rasterize to exactly the same pixels.
+				if (previous && previous.cutoutKey === cutoutKey && previous.image.getSource().data === data) {
+					entry.image = previous.image;
 					entry.status = "ready";
 					this.refresh();
-				})
-				.catch(() => {
-					if (this.#entry !== entry) return;
-					entry.status = "settled";
-					entry.image?.dispose();
-					entry.image = undefined;
-					this.#displayed?.image.dispose();
-					this.#displayed = undefined;
-					this.refresh();
-				});
+					return;
+				}
+				entry.image = new Image(
+					data,
+					"image/png",
+					{ fallbackColor: text => theme.fg("dim", text) },
+					{
+						filename: "Regional Edge map",
+						maxWidthCells: columns,
+						maxHeightCells: rows,
+						previewMaxPixels: width * height,
+					},
+					{ widthPx: width, heightPx: height },
+				);
+				await entry.image.ready(columns + 2);
+				if (this.#entry !== entry) return;
+				entry.status = "ready";
+				this.refresh();
+			};
+			this.#prepareLatest();
 		}
 		const entry = this.#entry;
 		if (!entry?.image || entry.status === "preparing") {
@@ -733,14 +802,16 @@ export class RegionalEdgeMapImage {
 			return this.heldFrame(columns, rows, cutoutKey);
 		}
 		const image = entry.image;
-		const lines = image.render(columns + 2);
+		const held = image === this.#displayed?.image ? this.heldFrame(columns, rows, cutoutKey) : undefined;
 		entry.status = "settled";
+		if (held) return held;
+		const lines = image.render(columns + 2);
 		if (this.#displayed?.image !== image) this.#displayed?.image.dispose();
 		if (!lines.some(line => TERMINAL.isImageLine(line))) {
 			this.#displayed = undefined;
 			return undefined;
 		}
-		this.#displayed = { width, height, image, cutoutKey };
+		this.#displayed = { width, height, image, cutoutKey, protocol: TERMINAL.imageProtocol, lines: lines.slice() };
 		return lines;
 	}
 }
