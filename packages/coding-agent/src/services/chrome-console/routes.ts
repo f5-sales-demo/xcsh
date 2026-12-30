@@ -44,14 +44,17 @@ export function consoleRequest(
 }
 
 const viewOverlay =
-	/^\(overlay:object-editor;mode=view;name=[\w.~-]+;namespace=[\w.~-]+;objectType=[\w.~-]+(?:;initialActiveTab=(?:Form|JSON))?\)$/;
+	/^\(overlay:object-editor;mode=view;name=[\w.~-]+;namespace=[\w.~-]+;objectType=(?:http_loadbalancer;initialActiveTab=Visualization|[\w.~-]+(?:;initialActiveTab=(?:Form|JSON))?)\)$/;
 const writeFlow = /(?:^|\/)(?:add|create|edit|new|delete|remove|clone|duplicate|import)(?:\/|$)/i;
 
 const alertsTab =
 	/^(\/web\/workspaces\/[\w.-]+(?:\/namespaces\/[\w.-]+)?\/notifications\/alerts);scope=(?:all|active)$/;
 
 export function withoutSurveyViewState(path: string): string {
-	return path.replace(/;initialActiveTab=(?:Form|JSON)\)$/, ")").replace(alertsTab, "$1");
+	return path
+		.replace(/;initialActiveTab=(?:Form|JSON)\)$/, ")")
+		.replace(/(;objectType=http_loadbalancer);initialActiveTab=Visualization\)$/, "$1)")
+		.replace(alertsTab, "$1");
 }
 
 export function surveyConsoleRequest(

@@ -117,7 +117,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						"setTimeout(() => outer.insertAdjacentHTML('beforeend', '<a href=/web/workspaces/product>Product</a>'), 850); }; }, 650); };" +
 						'items.onclick = () => { fetch("/api/web/namespaces/system/navigations").then(res => res.json());' +
 						'setTimeout(() => { const replacement = items.cloneNode(true); replacement.id = "renderedTab";' +
-						'replacement.setAttribute("aria-selected", "true"); replacement.setAttribute("aria-controls", "old-panel");' +
+						'replacement.setAttribute("aria-selected", "true"); replacement.setAttribute("aria-controls", "old-panel"); replacement.textContent = "Items Items";' +
 						'items.replaceWith(replacement); panel.setAttribute("role", "tabpanel");' +
 						'panel.setAttribute("aria-labelledby", "renderedTab"); panel.hidden = false; }, 700); };' +
 						'create.onclick = () => fetch("/api/config/namespaces", { method: "POST" });' +
@@ -212,7 +212,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					expect.arrayContaining(["truncated", "parse-failed"]),
 				);
 				expect(result.controls).toContainEqual(
-					expect.objectContaining({ role: "tab", label: "Items", selected: true }),
+					expect.objectContaining({ role: "tab", label: "Items Items", selected: true }),
 				);
 				expect(result.controls.some(control => control.label === "Create item" && control.selected)).toBeFalse();
 				expect(forwarded.length).toBeGreaterThan(0);

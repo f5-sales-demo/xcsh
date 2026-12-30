@@ -131,7 +131,9 @@ declare const innerHeight: number;
 declare function getComputedStyle(element: BrowserElement): { visibility: string };
 
 function controlIdentity(control: Control): string {
-	return JSON.stringify([control.role, control.label, control.hierarchy, control.href]);
+	const half = control.label.slice(0, Math.floor(control.label.length / 2));
+	const label = control.label === `${half} ${half}` ? half : control.label;
+	return JSON.stringify([control.role, label, control.hierarchy, control.href]);
 }
 
 function locateControl(controls: Control[], wanted: Control, identity: typeof controlIdentity): Control | undefined {
