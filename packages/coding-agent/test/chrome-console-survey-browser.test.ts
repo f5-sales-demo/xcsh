@@ -481,6 +481,84 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies the Site Map from its visible panel and both scoped graph reads",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/distributed-apps/namespaces/default/sites/site_map";
+		const site = "/api/data/namespaces/default/graph/site";
+		const service = "/api/data/namespaces/default/graph/service";
+		let panel = true;
+		let serviceAvailable = true;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			readOnly: true,
+			bootstrapReads: true,
+			siteMapNamespace: "default",
+			fetch: (async url => {
+				const target = new URL(String(url)).pathname;
+				if (target === site) return Response.json({});
+				if (target === service) return Response.json({}, { status: serviceAvailable ? 200 : 404 });
+				if (target !== path) return new Response(null, { status: 404 });
+				const map = panel
+					? "<vs-stellar-site-map><vs-stellar-graph-container><vscv-simple-map>Map controls</vscv-simple-map></vs-stellar-graph-container></vs-stellar-site-map>"
+					: "";
+				return new Response(
+					`<main><h1>Distributed Apps</h1>${map}</main><script>
+						for (const endpoint of ${JSON.stringify([site, service])}) {
+							fetch(endpoint, {method:"POST", headers:{"Content-Type":"application/json"},
+								body:JSON.stringify({field_selector:{}, step:"60s"})}).then(response => response.json());
+						}
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 3_500, action: 4_000 },
+					});
+				};
+				const completed = await visit();
+				expect(completed.result.outcome).toBe("page-rendered");
+				expect(completed.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(completed.exactSiteMapReads).toBe(2);
+
+				panel = false;
+				const shell = await visit();
+				expect(shell.result.outcome).toBe("inconclusive");
+				expect(shell.exactSiteMapReads).toBe(2);
+				panel = true;
+				serviceAvailable = false;
+				const partial = await visit();
+				expect(partial.result.outcome).toBe("inconclusive");
+				expect(partial.exactSiteMapReads).toBe(1);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"verifies a read-only drawer with visible identity and the exact documented object read",
 	async () => {
 		const controller = new AbortController();

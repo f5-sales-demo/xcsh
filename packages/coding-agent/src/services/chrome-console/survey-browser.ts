@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import type { ConsoleProxy } from "./proxy";
-import { consolePageLink, HOME, withoutSurveyViewState } from "./routes";
+import { consolePageLink, HOME, siteMapGraphPaths, siteMapNamespace, withoutSurveyViewState } from "./routes";
 import {
 	retryAfterMs,
 	type SurveyCatalog,
@@ -40,6 +40,7 @@ type Structure = {
 	tableState: number;
 	pageRange?: { first: number; last: number; total: number };
 	notificationsOpen: boolean;
+	siteMapVisible: boolean;
 	loading: boolean;
 };
 type RequestStatus = { method: string; resource: string; status?: number; retryAfter?: string; refusedPath?: string };
@@ -415,6 +416,9 @@ function inspectDocument(
 		tableState,
 		pageRange,
 		notificationsOpen,
+		siteMapVisible: Array.from(
+			document.querySelectorAll("vs-stellar-site-map vs-stellar-graph-container vscv-simple-map"),
+		).some(visible),
 		loading:
 			document.readyState === "loading" ||
 			mainElement?.getAttribute("aria-busy") === "true" ||
@@ -460,12 +464,21 @@ async function subjectReads(target: Target): Promise<Set<string>> {
 	);
 }
 
-function hasMarker(structure: Structure, template: string, target: Target, exactObjectRead: boolean): boolean {
+function hasMarker(
+	structure: Structure,
+	template: string,
+	target: Target,
+	exactObjectRead: boolean,
+	siteMapReadsComplete?: boolean,
+): boolean {
 	if (structure.loading) return false;
 	if (template === target.template && target.subject) {
 		if (target.path.includes("(overlay:object-editor;mode=view;"))
 			return exactObjectRead && (structure.subjectVerified || structure.readOnlyDrawerSubject);
 		return structure.subjectVerified;
+	}
+	if (template === target.template && siteMapReadsComplete !== undefined) {
+		return siteMapReadsComplete && structure.siteMapVisible;
 	}
 	if (template === HOME) return Boolean(structure.homeWorkspaceSection?.length);
 	const tail = template.split(/[;(]/, 1)[0]!.split("/").filter(Boolean).at(-1);
@@ -575,6 +588,10 @@ function isHeartbeat(path: string, prefix: string): boolean {
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
+	const siteNamespace = siteMapNamespace(path);
+	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
+	const graphReads = new Set<string>();
+	let navigationId = 0;
 	const cdp = await page.createCDPSession();
 	const requests: RequestStatus[] = [];
 	const responses: ResponseEvidence[] = [];
@@ -660,6 +677,7 @@ export async function visitSurveyPage(target: Target) {
 		);
 		if (request) attributed.add(request);
 		const issuedBy = action;
+		const navigation = navigationId;
 		const issuedKey = responseEvidenceKey;
 		const category = source.pathname.slice(prefix.length).split("/", 2)[1] ?? "";
 		return reply => {
@@ -690,6 +708,16 @@ export async function visitSurveyPage(target: Target) {
 						reply.jsonReferences,
 					);
 					if (!collecting) return;
+					if (
+						navigation === navigationId &&
+						method === "POST" &&
+						!source.search &&
+						reply.status === 200 &&
+						reply.jsonReferences &&
+						graphPaths?.includes(source.pathname)
+					) {
+						graphReads.add(source.pathname);
+					}
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
 				} catch {
@@ -731,6 +759,7 @@ export async function visitSurveyPage(target: Target) {
 			requestsTruncated,
 			...(requestsTruncated ? { requestSummary: [...requestSummary.values()], requestSummaryTruncated } : {}),
 			exactObjectRead,
+			...(graphPaths ? { exactSiteMapReads: graphReads.size } : {}),
 			responses,
 			readiness,
 			...(finalUrl?.origin === proxy.origin ? { privateLandingPath: finalUrl.pathname } : {}),
@@ -860,6 +889,8 @@ export async function visitSurveyPage(target: Target) {
 		responseEvidenceKey = action;
 		currentResponseGap = false;
 		exactObjectRead = false;
+		navigationId++;
+		graphReads.clear();
 		const started = performance.now();
 		const reply = await page.goto(proxy.origin + prefix + path, {
 			waitUntil: "domcontentloaded",
@@ -873,10 +904,16 @@ export async function visitSurveyPage(target: Target) {
 		const current = await waitFor(
 			started,
 			target.timeout?.navigation ?? 30_000,
-			target.subject ? "verified-subject" : "destination-marker",
+			target.subject ? "verified-subject" : graphPaths ? "site-map-panel-and-reads" : "destination-marker",
 			(snapshot, route) =>
 				terminalView(snapshot) !== undefined ||
-				hasMarker(snapshot, landingTemplate(route), target, exactObjectRead),
+				hasMarker(
+					snapshot,
+					landingTemplate(route),
+					target,
+					exactObjectRead,
+					graphPaths ? graphReads.size === graphPaths.length : undefined,
+				),
 		);
 		const finalPath = landing();
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
