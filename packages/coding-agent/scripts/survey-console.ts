@@ -8,7 +8,7 @@ import provenance from "../src/internal-urls/console-link-provenance.generated.j
 import { consoleContext } from "../src/internal-urls/console-links";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { HOME } from "../src/services/chrome-console/routes";
+import { HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
 import { maxSurveyPages, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
 import {
 	digest,
@@ -214,6 +214,11 @@ async function run() {
 				);
 				return;
 			}
+			// Graph reads are scoped to an explicitly selected Site Map route.
+			const siteNamespace =
+				selectedJob && values["bootstrap-reads"]
+					? siteMapNamespace(catalog.plan(selectedJob, context.namespace, fixtures)?.path ?? "")
+					: undefined;
 			const proxy = await startConsoleProxy({
 				upstream: root.origin,
 				prefix,
@@ -221,6 +226,7 @@ async function run() {
 				signal,
 				readOnly: true,
 				...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
+				siteMapNamespace: siteNamespace,
 			});
 			try {
 				if (values.responses) {

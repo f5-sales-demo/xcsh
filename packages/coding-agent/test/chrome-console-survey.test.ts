@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { request } from "node:http";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
+import { HOME, SESSION_COOKIE, siteMapGraphPaths } from "../src/services/chrome-console/routes";
 
 const upstream = "https://fixture.example.test";
 const prefix = "/managed_tenant/fixture";
@@ -95,7 +95,11 @@ test("the survey proxy forwards only scoped GET and HEAD and strips view-only UR
 	}
 });
 
-test.each(["", prefix])("startup reads admit only the documented operations in scope (%s)", async scope => {
+test.each([
+	{ scope: "", enableGraph: true },
+	{ scope: prefix, enableGraph: true },
+	{ scope: prefix, enableGraph: false },
+])("read-only survey operations are limited to the enabled scope (%o)", async ({ scope, enableGraph }) => {
 	const controller = new AbortController();
 	const forwarded: string[] = [];
 	const proxy = await startConsoleProxy({
@@ -105,6 +109,7 @@ test.each(["", prefix])("startup reads admit only the documented operations in s
 		signal: controller.signal,
 		readOnly: true,
 		bootstrapReads: true,
+		siteMapNamespace: enableGraph ? "default" : undefined,
 		fetch: (async (url, init) => {
 			forwarded.push([init?.method, new URL(String(url)).pathname].join(" "));
 			return Response.json({});
@@ -148,7 +153,26 @@ test.each(["", prefix])("startup reads admit only the documented operations in s
 		expect(await send("PUT", catalogs, "[]")).toBe(400);
 		expect(await send("PUT", catalogs, "{}", "text/plain")).toBe(415);
 		expect(await send("POST", evaluate, "{}", "application/json", true)).toBe(403);
-		expect(forwarded).toEqual([`POST ${evaluate}`, `PUT ${catalogs}`]);
+		const [site, service] = siteMapGraphPaths(scope, "default");
+		const body = JSON.stringify({ field_selector: {}, step: "60s", namespace: "default" });
+		expect(await send("POST", site, body)).toBe(enableGraph ? 200 : 405);
+		expect(await send("POST", service, body)).toBe(enableGraph ? 200 : 405);
+		expect(await send("POST", site.replace("/default/", "/system/"), body)).toBe(405);
+		expect(await send("POST", `${site}?namespace=system`, body)).toBe(405);
+		expect(await send("POST", siteMapGraphPaths("/managed_tenant/other", "default")[0], body)).toBe(405);
+		if (enableGraph) {
+			expect(await send("POST", site, JSON.stringify({ field_selector: {}, namespace: "system" }))).toBe(400);
+			expect(await send("POST", site, JSON.stringify({ field_selector: {}, tenant: "other" }))).toBe(400);
+			expect(await send("POST", site, "{}", "application/json")).toBe(400);
+			expect(await send("POST", site, "", "application/json")).toBe(400);
+			expect(await send("POST", site, body, "text/plain")).toBe(415);
+			expect(await send("POST", site, body, "application/json", true)).toBe(403);
+		}
+		expect(forwarded).toEqual([
+			`POST ${evaluate}`,
+			`PUT ${catalogs}`,
+			...(enableGraph ? [`POST ${site}`, `POST ${service}`] : []),
+		]);
 	} finally {
 		controller.abort();
 		proxy.close();
