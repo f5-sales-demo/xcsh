@@ -177,6 +177,11 @@ export function transitionBoundaryLayer(
 }
 
 function clipSegment(x: number, y: number, dx: number, dy: number, width: number, height: number) {
+	const endX = x + dx;
+	const endY = y + dy;
+	if (x >= 0 && x <= width && y >= 0 && y <= height && endX >= 0 && endX <= width && endY >= 0 && endY <= height) {
+		return [x, y, endX, endY] as [number, number, number, number];
+	}
 	let first = 0;
 	let last = 1;
 	for (const [p, q] of [

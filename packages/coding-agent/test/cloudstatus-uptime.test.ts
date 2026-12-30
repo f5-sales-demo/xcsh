@@ -724,7 +724,7 @@ test("fills the transcript width and uses the available height in measured termi
 	}
 });
 
-test("rasterizes fractional map dots and applies each border fade once", () => {
+test("rasterizes fractional map dots and applies each border fade once", async () => {
 	const raster = new RegionalEdgeMapRaster(6, 5, [4, 13, 32]);
 	raster.dot(0.25, 0.25, 1, [164, 173, 192]);
 	raster.stroke(
@@ -742,7 +742,7 @@ test("rasterizes fractional map dots and applies each border fade once", () => {
 		1,
 		1,
 	);
-	const png = raster.png();
+	const png = await raster.png();
 	const idat = png.indexOf("IDAT");
 	const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
 	const colorAt = (x: number, y: number) => {
@@ -756,13 +756,13 @@ test("rasterizes fractional map dots and applies each border fade once", () => {
 	expect(colorAt(5, 4)).toEqual([4, 13, 32]);
 });
 
-test("rounds the marker fade even when the map dots are not square", () => {
+test("rounds the marker fade even when the map dots are not square", async () => {
 	const width = 32;
 	const ocean: [number, number, number] = [4, 13, 32];
 	const green: [number, number, number] = [150, 255, 108];
 	const raster = new RegionalEdgeMapRaster(width, width, ocean);
 	raster.markers([[16.5, 16.5]], 8, 12, green);
-	const png = raster.png();
+	const png = await raster.png();
 	const idat = png.indexOf("IDAT");
 	const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
 	const colorAt = (dx: number, dy: number) => {

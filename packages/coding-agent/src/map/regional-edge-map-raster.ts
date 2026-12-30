@@ -1,6 +1,8 @@
-import { crc32, deflateSync } from "node:zlib";
+import { promisify } from "node:util";
+import { crc32, deflate } from "node:zlib";
 import type { BoundaryRgb, ProjectedBoundary } from "./regional-edge-boundaries";
 
+const compress = promisify(deflate);
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 function pngChunk(type: string, data: Uint8Array = Buffer.alloc(0)): Buffer {
@@ -28,6 +30,7 @@ function markerOpacity(distance: number): number {
 export class RegionalEdgeMapRaster {
 	readonly #stride: number;
 	readonly #pixels: Buffer;
+	readonly #backgroundRow: Buffer;
 	#strokeCoverage?: Uint8Array;
 
 	constructor(
@@ -38,13 +41,18 @@ export class RegionalEdgeMapRaster {
 		this.#stride = width * 3 + 1;
 		this.#pixels = Buffer.alloc(height * this.#stride);
 		// The byte at the start of each PNG scanline selects filter 0.
-		const row = this.#pixels.subarray(0, this.#stride);
+		const row = Buffer.alloc(this.#stride);
+		this.#backgroundRow = row;
 		for (let x = 1; x < row.length; x += 3) {
 			row[x] = red;
 			row[x + 1] = green;
 			row[x + 2] = blue;
 		}
-		for (let y = 1; y < height; y++) this.#pixels.set(row, y * this.#stride);
+		this.clear();
+	}
+
+	clear(): void {
+		for (let y = 0; y < this.height; y++) this.#pixels.set(this.#backgroundRow, y * this.#stride);
 	}
 
 	#blend(x: number, y: number, [red, green, blue]: BoundaryRgb, opacity: number): void {
@@ -55,16 +63,29 @@ export class RegionalEdgeMapRaster {
 		pixels[index + 2] = Math.round(pixels[index + 2]! * (1 - opacity) + blue * opacity);
 	}
 
-	dot(left: number, top: number, size: number, color: BoundaryRgb): void {
+	dot(left: number, top: number, size: number, [red, green, blue]: BoundaryRgb): void {
 		const right = left + size;
 		const bottom = top + size;
 		const endX = Math.min(this.width, Math.ceil(right));
 		const endY = Math.min(this.height, Math.ceil(bottom));
+		const pixels = this.#pixels;
+		const startX = Math.max(0, Math.floor(left));
 		for (let y = Math.max(0, Math.floor(top)); y < endY; y++) {
 			const vertical = Math.min(y + 1, bottom) - Math.max(y, top);
-			for (let x = Math.max(0, Math.floor(left)); x < endX; x++) {
+			let index = y * this.#stride + 1 + startX * 3;
+			for (let x = startX; x < endX; x++, index += 3) {
 				const horizontal = Math.min(x + 1, right) - Math.max(x, left);
-				this.#blend(x, y, color, horizontal * vertical);
+				const opacity = horizontal * vertical;
+				if (opacity === 1) {
+					pixels[index] = red;
+					pixels[index + 1] = green;
+					pixels[index + 2] = blue;
+				} else {
+					const background = 1 - opacity;
+					pixels[index] = Math.round(pixels[index]! * background + red * opacity);
+					pixels[index + 1] = Math.round(pixels[index + 1]! * background + green * opacity);
+					pixels[index + 2] = Math.round(pixels[index + 2]! * background + blue * opacity);
+				}
 			}
 		}
 	}
@@ -154,7 +175,7 @@ export class RegionalEdgeMapRaster {
 		}
 	}
 
-	png(cutout?: { left: number; right: number; bottom: number }): Buffer {
+	async png(cutout?: { left: number; right: number; bottom: number }): Promise<Buffer> {
 		const header = Buffer.alloc(13);
 		header.writeUInt32BE(this.width, 0);
 		header.writeUInt32BE(this.height, 4);
@@ -164,7 +185,7 @@ export class RegionalEdgeMapRaster {
 		return Buffer.concat([
 			pngSignature,
 			pngChunk("IHDR", header),
-			pngChunk("IDAT", deflateSync(pixels, { level: 1 })),
+			pngChunk("IDAT", await compress(pixels, { level: 1 })),
 			pngChunk("IEND"),
 		]);
 	}
