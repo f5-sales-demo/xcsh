@@ -54,7 +54,7 @@ test("reverses slide motion from the displayed divider and preserves the chosen 
 test("renders the parent sections in order and preserves their independent expansion state", async () => {
 	await initTheme(false, "unicode");
 	const center = new CommandCenter({ focus() {}, requestRender() {} });
-	const titles = ["Sites", "Load Balancers", "Shared", "Network", "DNS", "Security", "System"];
+	const titles = ["Statistics", "DNS", "Sites", "Load Balancers", "Shared Objects", "Security", "Network", "System"];
 	const rows = (height = 20) =>
 		center
 			.render(36, height)
@@ -68,23 +68,23 @@ test("renders the parent sections in order and preserves their independent expan
 	center.handleInput("\r");
 	center.handleInput("\x1b[B");
 	center.handleInput(" ");
-	expect(rows().slice(0, 2)).toEqual([expanded("Sites"), expanded("Load Balancers")]);
+	expect(rows().slice(0, 2)).toEqual([expanded("Statistics"), expanded("DNS")]);
 	center.handleInput("\x1b[A");
 	center.handleInput("\r");
 	center.close();
 	center.open();
-	expect(rows().slice(0, 2)).toEqual([collapsed("Sites"), expanded("Load Balancers")]);
+	expect(rows().slice(0, 2)).toEqual([collapsed("Statistics"), expanded("DNS")]);
 
 	for (let i = 0; i < titles.length - 2; i++) center.handleInput("\x1b[B");
 	center.handleInput("\r");
 	center.handleInput("\x1b[B");
-	expect(rows(4)).toEqual([collapsed("DNS"), expanded("Security"), collapsed("System")]);
+	expect(rows(4)).toEqual([collapsed("Security"), expanded("Network"), collapsed("System")]);
 	center.handleInput("\x1b[A");
 	center.handleInput("\r");
-	expect(rows(4)).toEqual([collapsed("DNS"), collapsed("Security"), collapsed("System")]);
+	expect(rows(4)).toEqual([collapsed("Security"), collapsed("Network"), collapsed("System")]);
 	center.handleInput("\x1b[A");
 	center.handleInput(" ");
-	expect(rows(4)).toEqual([expanded("DNS"), collapsed("Security"), collapsed("System")]);
+	expect(rows(4)).toEqual([expanded("Security"), collapsed("Network"), collapsed("System")]);
 });
 
 test("shows a separate focus marker and reflects remapped controls in the footer", async () => {
@@ -101,14 +101,14 @@ test("shows a separate focus marker and reflects remapped controls in the footer
 		const center = new CommandCenter({ focus() {}, requestRender() {} });
 		center.focused = true;
 		const frame = () => center.render(36, 20);
-		const selected = frame().find(line => Bun.stripANSI(line).includes("> + Sites"));
+		const selected = frame().find(line => Bun.stripANSI(line).includes("> + Statistics"));
 		expect(selected).toBeDefined();
 		expect(selected).toStartWith(theme.getBgAnsi("selectedBg") + theme.getFgAnsi("selectedText"));
 		expect(Bun.stripANSI(frame().join("\n"))).toContain("Alt+X Close");
 		expect(Bun.stripANSI(frame().join("\n"))).toContain("Ctrl+Y Toggle");
 		center.handleInput("\x0e");
 		center.handleInput("\x19");
-		expect(frame().some(line => Bun.stripANSI(line).includes("> - Load Balancers"))).toBeTrue();
+		expect(frame().some(line => Bun.stripANSI(line).includes("> - DNS"))).toBeTrue();
 		expect(center.dividerGlyph).toBe("|");
 	} finally {
 		setKeybindings(original);

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "19dead5a388406e915335313b528aad02222e855",
-  "fingerprint": "faee4fa5fb03eefd1485aac0077e84315bb69f9df41d082ba004881df9806bff",
+  "revision": "0bec8cfa2feef6e4d96c8426dd944d20c86916fa",
+  "fingerprint": "99b85a08de6e79d1823222f626dad66d91dc6870323770348c1702e45ba25ed5",
   "counts": {
     "total": 287,
     "components": 134,
@@ -4491,7 +4491,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "27c41cbe1a566c712fb1c4e6fead04641aa066b27b600f4fdfde0729228c6dc5",
+      "sha256": "60d64e10cabf3fae576c19d669d703db231363f24fbe3f189150a9a6d2ccd689",
       "exports": [
         "CommandCenter"
       ],

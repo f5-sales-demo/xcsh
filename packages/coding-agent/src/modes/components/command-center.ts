@@ -15,7 +15,16 @@ const DEFAULT_WIDTH = 36;
 const MIN_WIDTH = 24;
 const MOTION_MS = 180;
 const TITLE = "Command Center";
-const SECTIONS = ["Sites", "Load Balancers", "Shared", "Network", "DNS", "Security", "System"] as const;
+const SECTIONS = [
+	"Statistics",
+	"DNS",
+	"Sites",
+	"Load Balancers",
+	"Shared Objects",
+	"Security",
+	"Network",
+	"System",
+] as const;
 
 export class CommandCenter {
 	focused = false;
