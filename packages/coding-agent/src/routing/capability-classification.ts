@@ -1,5 +1,6 @@
+import { type ConsoleNavigation, consoleNavigationQuestion } from "../internal-urls/console-navigation";
 import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
-import { chromeConsoleIntent } from "./chrome-console-intent";
+import { chromeConsoleFollowup, chromeConsoleIntent } from "./chrome-console-intent";
 import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "./cloudstatus-intent";
 import {
 	apiSchemaQuestionField,
@@ -59,7 +60,7 @@ const instructional = /\b(?:how to|instructions (?:for|to)|example of how|show m
 const negativeStart =
 	/^\s*(?:please\s+)?(?:no\b|never\b|do not\b|don['’]t\b|avoid\b|skip\b|without\b|(?:i|we) (?:do not|don['’]t) (?:need|want)\b)/i;
 const separators = new RegExp(
-	String.raw`[;\n]+|[.?!](?=\s)|,?\s+(?:and\s+then|then)\s+|,?\s+and\s+(?=(?:please\s+)?(?:also\s+)?(?:${directive.source}|explain\b|which\b|what\b|where\b|how\b|why\b|can you\b|is\b|are\b))`,
+	String.raw`[;\n]+|[.?!](?=\s)|,?\s+(?:and\s+then|then)\s+|,?\s+and\s+(?=(?:please\s+)?(?:also\s+)?(?:${directive.source}|explain\b|which\b|what\b|where\b|how\b|why\b|(?:can|could|would|will) you\b|is\b|are\b))`,
 	"gi",
 );
 const localConstraint =
@@ -79,6 +80,13 @@ export interface CapabilityClause {
 	constraints: readonly { start: number; end: number; text: string }[];
 	scope: "user" | "project";
 	documentation?: "question" | "follow-up";
+	consoleNavigation?: ConsoleNavigation;
+	chromeConsoleFollowup?: "audit-logs";
+}
+
+export interface CapabilityConversation {
+	consoleNavigation?: ConsoleNavigation;
+	previousChromeView?: string;
 }
 
 export interface CapabilityRequest {
@@ -153,7 +161,11 @@ export function isChromeConsoleOperation(text: string): boolean {
 	return chromeConsoleIntent(text.replace(capabilityQuotes, " "));
 }
 
-export function analyzeCapabilityRequest(question: string, docsContext = false): CapabilityRequest {
+export function analyzeCapabilityRequest(
+	question: string,
+	docsContext = false,
+	conversation?: CapabilityConversation,
+): CapabilityRequest {
 	if (question.length > questionLimit) return { reason: "too-long", clauses: [] };
 	if (explicitCommand.test(question) || explicitBundledReferenceRead.test(question))
 		return { reason: "explicit-command", clauses: [] };
@@ -173,13 +185,17 @@ export function analyzeCapabilityRequest(question: string, docsContext = false):
 			text: match[0],
 		}));
 		const positive = text.replace(localConstraint, " ").trim();
+		const consoleNavigation = consoleNavigationQuestion(positive, conversation?.consoleNavigation);
+		const chromeFollowup = chromeConsoleFollowup(positive, conversation?.previousChromeView);
 		const documentation =
-			!isChromeConsoleOperation(positive) && isDocsQuestion(positive)
-				? "question"
-				: docsContext && isDocsFollowup(positive)
-					? "follow-up"
-					: undefined;
-		if (!operationalText(positive) && !documentation) continue;
+			!consoleNavigation && !chromeFollowup && !isChromeConsoleOperation(positive)
+				? isDocsQuestion(positive)
+					? "question"
+					: docsContext && isDocsFollowup(positive)
+						? "follow-up"
+						: undefined
+				: undefined;
+		if (!operationalText(positive) && !documentation && !consoleNavigation && !chromeFollowup) continue;
 		if (clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
 		clauses.push({
 			id: clauses.length + 1,
@@ -190,6 +206,8 @@ export function analyzeCapabilityRequest(question: string, docsContext = false):
 			constraints,
 			scope: capabilityInstallScope(positive),
 			...(documentation && { documentation }),
+			...(consoleNavigation && { consoleNavigation }),
+			...(chromeFollowup && { chromeConsoleFollowup: chromeFollowup }),
 		});
 	}
 	return { reason: clauses.length ? "admitted" : "no-operation", clauses };
@@ -336,7 +354,7 @@ export function retrieveCapabilities(
 ): CapabilityRetrieval {
 	const matches = new Map<number, CapabilityMatch[]>();
 	for (const clause of request.clauses) {
-		const consoleIntent = isChromeConsoleOperation(clause.positive);
+		const consoleIntent = clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive);
 		const reportedConsoleIntent =
 			!/^\s*(?:(?:please|can you|could you)\s+)*(?:add|install|enable|disable|upgrade|uninstall|remove|set up)\b/i.test(
 				clause.positive,
@@ -353,6 +371,8 @@ export function retrieveCapabilities(
 						return [];
 					// An explicit Console operation requires the owning plugin's live registration.
 					if (consoleIntent) return isInstalledChromeConsole(candidate) ? [{ candidate, score: 1 }] : [];
+					if (clause.consoleNavigation)
+						return candidate.nativeTool === "xcsh_console" ? [{ candidate, score: 1 }] : [];
 					if (isChromeConsoleTool(candidate)) return [];
 					if (candidate.plugin?.name === "chrome" && !candidate.capability && reportedConsoleIntent) return [];
 					const direct =
@@ -453,7 +473,13 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 			}
 			positive = positive.trim();
 			if (console) {
-				grounded = isChromeConsoleOperation(positive);
+				grounded =
+					isChromeConsoleOperation(positive) || (evidence === clause.text && !!clause.chromeConsoleFollowup);
+				if (grounded) break;
+				continue;
+			}
+			if (tool === "xcsh_console" && clause.consoleNavigation) {
+				grounded = evidence === clause.text;
 				if (grounded) break;
 				continue;
 			}
@@ -509,10 +535,14 @@ const arithmeticOperators: Record<string, string> = {
 
 export function prepareCapabilityNativeCall(
 	selection: CapabilitySelection,
-): { name: "read" | "calc" | "xcsh_docs" | "xcsh_api"; arguments: Record<string, unknown> } | undefined {
+):
+	| { name: "read" | "calc" | "xcsh_docs" | "xcsh_api" | "xcsh_console"; arguments: Record<string, unknown> }
+	| undefined {
 	const { candidate, clause } = selection;
 	const text = clause.positive.replace(/^(?:please\s+)?also\s+/i, "");
 	if (clause.constraints.some(constraint => /\b(?:tools?|tool calls?)\b/i.test(constraint.text))) return;
+	if (candidate.nativeTool === "xcsh_console" && clause.consoleNavigation)
+		return { name: "xcsh_console", arguments: { action: "navigate", ...clause.consoleNavigation } };
 	if (candidate.nativeTool === "xcsh_api") {
 		const inventory = prepareApplicationInventoryRead(text);
 		return inventory && { name: "xcsh_api", arguments: inventory };

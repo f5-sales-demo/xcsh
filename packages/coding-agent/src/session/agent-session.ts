@@ -323,6 +323,7 @@ import { recordRoutingBenchmark } from "../routing/benchmark-trace";
 import {
 	analyzeCapabilityRequest,
 	type CapabilityCandidate,
+	type CapabilityConversation,
 	type CapabilityReference,
 	type CapabilityRequest,
 	type CapabilitySelection,
@@ -4941,7 +4942,15 @@ export class AgentSession {
 		const explicitXcApi = requestsExplicitXcApi(scopedReadText);
 		const catalog =
 			eligibleForLocalRead && !tenantOverview && !explicitXcApi ? consoleQuestion(scopedReadText) : undefined;
-		if (catalog) {
+		const catalogClauses = catalog ? analyzeCapabilityRequest(scopedReadText).clauses : [];
+		if (
+			catalog &&
+			!catalogClauses.some(
+				clause =>
+					(this.model && clause.consoleNavigation) ||
+					(catalogClauses.length > 1 && isChromeConsoleOperation(clause.positive)),
+			)
+		) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
 			await this.#showLocalReadTurn(
@@ -7432,15 +7441,21 @@ export class AgentSession {
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
-			const documentationClauses = humanQuestion
-				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
-				: [];
+			const capabilityRequest = humanQuestion
+				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs(), this.#recentConsoleConversation())
+				: undefined;
+			const documentationClauses = capabilityRequest?.clauses ?? [];
 			const navigationScreenshots = this.#navigationScreenshotInputs.has(message);
-			const browserNavigationRequested =
-				navigationScreenshots || documentationClauses.some(clause => isChromeConsoleOperation(clause.positive));
+			const explicitChromeOperation = documentationClauses.some(
+				clause => clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive),
+			);
+			const consoleOrBrowserNavigation =
+				navigationScreenshots ||
+				explicitChromeOperation ||
+				documentationClauses.some(clause => clause.consoleNavigation);
 			const consoleCall =
 				humanQuestion &&
-				!browserNavigationRequested &&
+				!consoleOrBrowserNavigation &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
@@ -7464,7 +7479,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
-				!browserNavigationRequested &&
+				!consoleOrBrowserNavigation &&
 				!consoleCall &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
@@ -7480,7 +7495,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
-				!browserNavigationRequested &&
+				!consoleOrBrowserNavigation &&
 				!consoleCall &&
 				(!documentationRequested || options?.tenantOverviewQuestion) &&
 				!options?.beforeAdmission &&
@@ -7505,7 +7520,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
-				!browserNavigationRequested &&
+				!consoleOrBrowserNavigation &&
 				!consoleCall &&
 				!documentationRequested &&
 				!options?.beforeAdmission &&
@@ -7594,7 +7609,7 @@ export class AgentSession {
 			const explicitXcApi = humanQuestion && requestsExplicitXcApi(humanQuestion);
 			const nativeQuestion =
 				humanQuestion &&
-				!browserNavigationRequested &&
+				!consoleOrBrowserNavigation &&
 				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
@@ -7648,7 +7663,7 @@ export class AgentSession {
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
-				!browserNavigationRequested &&
+				!consoleOrBrowserNavigation &&
 				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
@@ -7844,7 +7859,7 @@ export class AgentSession {
 			const holmes =
 				humanQuestion &&
 				!mixedRead &&
-				!browserNavigationRequested &&
+				!consoleOrBrowserNavigation &&
 				!documentationRequested &&
 				!evidenceOnly &&
 				!nativeCall &&
@@ -7868,6 +7883,7 @@ export class AgentSession {
 			const capabilityRoute =
 				message.role === "user" &&
 				humanQuestion &&
+				capabilityRequest &&
 				!mixedRead &&
 				!holmes &&
 				!nativeCall &&
@@ -7879,6 +7895,7 @@ export class AgentSession {
 				committed
 					? await this.#prepareCapabilityRoute(
 							humanQuestion,
+							capabilityRequest,
 							message.timestamp,
 							generation,
 							committed.models.utility,
@@ -8016,14 +8033,31 @@ export class AgentSession {
 			// hidden/context injection so it remains the final instruction to the model.
 			const messages: AgentMessage[] = await logger.ttftAttr("ttft.build-context", async () => {
 				const built: AgentMessage[] = [];
+				const chromeAvailable = this.getActiveToolNames().includes("chrome_console");
+				if (explicitChromeOperation && !chromeAvailable)
+					built.push({
+						role: "custom",
+						customType: "console-browser-availability",
+						contextOnly: true,
+						display: false,
+						content:
+							"The requested live Console operation has no registered Chrome tool in this workspace. Answer the other clauses from their available evidence. Use the catalog for Console directions and report which live evidence is unavailable.",
+						attribution: "agent",
+						timestamp: Date.now(),
+					});
 				if (navigationScreenshots)
 					built.push({
 						role: "custom",
 						customType: "browser-navigation-screenshots",
 						contextOnly: true,
 						display: false,
-						content:
-							"For this request xcsh automatically saves a screenshot after each browser navigation. Use the browser tool (named puppeteer) for ordinary pages and chrome_console for XC Console navigation. Navigate each requested page in sequence. Answer the user's question in natural language using the tool results. Work the provided saved screenshot Markdown links into the relevant explanation sentences and pair each one with the page or finding it supports. Call a separate screenshot action only when automatic navigation capture was not requested.",
+						content: [
+							"For this request xcsh automatically saves a screenshot after each requested browser navigation. Use puppeteer only for requested non-Console pages.",
+							chromeAvailable
+								? "Use chrome_console for requested live XC Console views it supports. A question about where to click is catalog guidance."
+								: "Use catalog evidence for Console directions. If a Console capture was requested and none is returned, report that gap.",
+							"Answer in natural language using the tool results. Include only saved screenshot links returned as evidence, inline with the findings they support.",
+						].join(" "),
 						attribution: "agent",
 						timestamp: Date.now(),
 					});
@@ -8297,6 +8331,7 @@ export class AgentSession {
 							preparedResponse,
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
+							continueAfterPreparedCalls: !!routedCalls?.length && capabilityRoute?.continueWithTools,
 							preparedToolAnswer: consoleReceipt,
 							signal: options?.signal,
 							toolChoice: options?.toolChoice,
@@ -8768,8 +8803,33 @@ export class AgentSession {
 		return { name: "xcsh_docs", arguments: { ...call.arguments, query } };
 	}
 
+	#recentConsoleConversation(): CapabilityConversation {
+		const messages = this.agent.state.messages;
+		const previousUser = messages.findLastIndex(message => message.role === "user");
+		if (previousUser < 0) return {};
+		const navigations: NonNullable<CapabilityConversation["consoleNavigation"]>[] = [];
+		let previousChromeView: string | undefined;
+		for (const message of messages.slice(previousUser + 1)) {
+			if (message.role !== "toolResult") continue;
+			if (message.toolName === "xcsh_console" && !message.isError && !this.#extensionToolNames.has("xcsh_console")) {
+				const navigation = message.details?.navigation;
+				if (typeof navigation?.query === "string") navigations.push(navigation);
+			} else if (message.toolName === "chrome_console") {
+				previousChromeView =
+					!message.isError && !message.details?.error && message.details?.view === "audit-logs"
+						? "audit-logs"
+						: undefined;
+			}
+		}
+		return {
+			consoleNavigation: navigations.length === 1 ? navigations[0] : undefined,
+			previousChromeView,
+		};
+	}
+
 	async #prepareCapabilityRoute(
 		reply: string,
+		currentRequest: CapabilityRequest,
 		userTimestamp: number,
 		generation: number,
 		utility: Model,
@@ -8820,8 +8880,7 @@ export class AgentSession {
 			trace("effect", "refusal");
 			return { isCurrent, message: "I can help review existing defensive findings or configuration evidence." };
 		}
-		const request =
-			continuation && pending ? pending.request : analyzeCapabilityRequest(reply, this.#hasRecentDocs());
+		const request = continuation && pending ? pending.request : currentRequest;
 		if (isReportedDocsRequest(reply)) {
 			trace("admission", "reported-documentation");
 			return { isCurrent, message: "That is a quoted request. What would you like me to do with it?" };
@@ -8868,6 +8927,12 @@ export class AgentSession {
 			})),
 		});
 		if (!isCurrent()) return;
+		const navigationOperations: CapabilitySelection[] = retrieval.clauses.flatMap(({ clause, candidates }) => {
+			const candidate = candidates[0];
+			return clause.consoleNavigation && candidate?.nativeTool === "xcsh_console"
+				? [{ clause, candidate, alternatives: [] }]
+				: [];
+		});
 		let operations: CapabilitySelection[];
 		if (continuation) {
 			const candidate = allCandidates.find(candidate => candidate.id === continuation.candidate.id);
@@ -8876,6 +8941,8 @@ export class AgentSession {
 				return { isCurrent, message: "The selected plugin changed. Resubmit the original request." };
 			}
 			operations = [{ ...continuation, candidate, alternatives: [] }];
+		} else if (navigationOperations.length && navigationOperations.length === retrieval.clauses.length) {
+			operations = navigationOperations;
 		} else {
 			if (!retrieval.candidates.length) return;
 			const raw = await this.#requestRoutingText(reply, utility, utility, signal, () => {}, {
@@ -8884,6 +8951,8 @@ export class AgentSession {
 					clauses: retrieval.clauses.map(({ clause, candidates }) => ({
 						id: clause.id,
 						text: clause.text,
+						priorConsoleView: clause.chromeConsoleFollowup,
+						consoleNavigation: clause.consoleNavigation,
 						constraints: clause.constraints.map(constraint => constraint.text.trim()),
 						priorDocumentation: clause.documentation === "follow-up" || undefined,
 						candidates: candidates.map(candidate => candidate.id),
@@ -8907,9 +8976,15 @@ export class AgentSession {
 			const validated = validateCapabilitySelection(retrieval, raw);
 			if (validated.reason !== "accepted") {
 				trace("validation", validated.reason);
-				return;
+				if (!navigationOperations.length) return;
+				operations = navigationOperations;
+			} else {
+				const selectedClauses = new Set(validated.operations.map(operation => operation.clause.id));
+				operations = [
+					...validated.operations,
+					...navigationOperations.filter(operation => !selectedClauses.has(operation.clause.id)),
+				].sort((a, b) => a.clause.start - b.clause.start);
 			}
-			operations = validated.operations;
 		}
 		if (!isCurrent()) throw new Error("The active context or capability changed. Resubmit the request.");
 		trace("validation", "accepted", {
@@ -9117,7 +9192,9 @@ export class AgentSession {
 		};
 		const docsCount = operations.filter(operation => operation.candidate.nativeTool === "xcsh_docs").length;
 		const nativeOperations =
-			(request.clauses.length === 1 && operations.length === 1) || docsCount === 1 ? operations : [];
+			(request.clauses.length === 1 && operations.length === 1) || docsCount === 1 || navigationOperations.length
+				? operations
+				: [];
 		const prepared: { name: string; arguments: Record<string, unknown> }[] = [];
 		if (!/\b(?:no tools?|(?:do not|don['’]t|never) (?:use|call|invoke) (?:any |the )?tools?)\b/i.test(reply)) {
 			for (const operation of nativeOperations) {
@@ -9144,7 +9221,13 @@ export class AgentSession {
 			isCurrent: isDispatchCurrent,
 			hints,
 			prepared: prepared.length ? prepared : undefined,
-			continueWithTools: prepared.length < request.clauses.length,
+			continueWithTools:
+				prepared.length <
+				request.clauses.filter(
+					clause =>
+						!(clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive)) ||
+						operations.some(operation => operation.clause.id === clause.id),
+				).length,
 		};
 	}
 

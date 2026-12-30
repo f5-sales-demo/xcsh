@@ -490,3 +490,63 @@ describe("Chrome Console routing", () => {
 		).toEqual([]);
 	});
 });
+
+describe("conversational Console guidance", () => {
+	const [intent, ...anchors] = nativeClassifications.xcsh_console!;
+	const navigation = { id: "native:xcsh_console", nativeTool: "xcsh_console", intent, anchors };
+	const navigate = "Where do I click to find rate limiting";
+	const audit = "could you show XC Audit Logs in Chrome for the past week?";
+
+	test.each(["ready", "absent", "disabled", "setup"] as const)(
+		"keeps the catalog answer and gates the Chrome clause when the plugin is %s",
+		state => {
+			const candidate = { ...chromeConsole, plugin: { ...chromeConsole.plugin!, state } };
+			const request = analyzeCapabilityRequest([navigate, audit].join(" and "));
+			const retrieval = retrieve(
+				request,
+				[navigation, ...chromeNeighbors.filter(entry => entry.id !== navigation.id), candidate],
+				rankChromeTools,
+			);
+			expect(retrieval.clauses.map(row => row.candidates.map(entry => entry.id))).toEqual(
+				state === "ready" ? [[navigation.id], [candidate.id]] : [[navigation.id]],
+			);
+			const proposal = [
+				{ clause: 1, id: navigation.id, evidence: navigate },
+				...(state === "ready" ? [{ clause: 2, id: candidate.id, evidence: audit }] : []),
+			];
+			const result = validateCapabilitySelection(retrieval, JSON.stringify({ operations: proposal }));
+			expect(result.reason).toBe("accepted");
+			if (result.reason !== "accepted") throw new Error("Expected accepted operations");
+			expect(prepareCapabilityNativeCall(result.operations[0]!)).toEqual({
+				name: "xcsh_console",
+				arguments: { action: "navigate", query: "rate limiting" },
+			});
+		},
+	);
+
+	test("routes both navigation and documentation from separate clauses", () => {
+		const [docsIntent, ...docsAnchors] = nativeClassifications.xcsh_docs!;
+		const docs = { id: "native:xcsh_docs", nativeTool: "xcsh_docs", intent: docsIntent, anchors: docsAnchors };
+		const request = analyzeCapabilityRequest(navigate + " and explain how F5 XC rate limiting works.");
+		expect(
+			retrieve(request, [navigation, docs, chromeConsole]).clauses.map(row => row.candidates.map(entry => entry.id)),
+		).toEqual([[navigation.id], [docs.id]]);
+	});
+
+	test("grounded follow-ups keep their prior destination and recheck Chrome availability", () => {
+		const followUp = "What about in Multi-Cloud App Connect?";
+		const context = { consoleNavigation: { query: "rate limiting" }, previousChromeView: "audit-logs" };
+		const request = analyzeCapabilityRequest(followUp, false, context);
+		expect(request.clauses[0]?.consoleNavigation).toEqual({
+			query: "rate limiting",
+			workspace: "multi-cloud-app-connect",
+		});
+		expect(retrieve(request, [navigation, chromeConsole]).candidates).toEqual([navigation]);
+		const range = analyzeCapabilityRequest("Can you show me the last 24 hours instead?", false, context);
+		expect(retrieve(range, [navigation, chromeConsole]).candidates).toEqual([chromeConsole]);
+		expect(retrieve(range, [navigation, ...chromeNeighbors]).candidates).toEqual([]);
+		expect(
+			analyzeCapabilityRequest("Can you show me the last 24 hours instead?").clauses[0]?.chromeConsoleFollowup,
+		).toBeUndefined();
+	});
+});

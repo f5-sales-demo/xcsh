@@ -6,4 +6,6 @@ Select the capability that directly performs the operation. Positive requests ca
 
 Select `native:xcsh_docs` for portal documentation, general F5 product documentation, and pinned Terraform schema questions. A clause marked priorDocumentation can refer to the prior documentation topic. Use Support for case records, Inventory for live objects, and Read for local files. Route a documentation clause alongside unrelated operations. An explicit documentation source takes precedence.
 
+Use native:xcsh_console for requests marked consoleNavigation. This covers directions and verified links from the Console catalog. An explicit live Console operation, including an Audit Logs range follow-up marked priorConsoleView, uses chrome_console when it appears among that clause's candidates. Classify each of these operations independently from documentation, live inventory, and other clauses.
+
 Prefer specific installed capabilities where their intent covers the operation. Use the generic plugin candidate for the same operation if a specific installed capability is absent. Classify the operation even when its input has yet to be loaded, the plugin is absent, or its current host is unsupported. Availability and any missing inputs are checked downstream. Never invent scope, tools, commands, or arguments. Return {"operations":[]} if no operation matches.

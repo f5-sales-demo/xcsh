@@ -1,6 +1,7 @@
 import type { AgentTool } from "@f5-sales-demo/pi-agent-core";
 import { type Static, Type } from "@sinclair/typebox";
-import { type ConsoleLookup, consoleContext, formatConsoleLookup, lookupConsole } from "../internal-urls/console-links";
+import { consoleContext, formatConsoleLookup, lookupConsole } from "../internal-urls/console-links";
+import { type ConsoleNavigationLookup, lookupConsoleNavigation } from "../internal-urls/console-navigation";
 import { consoleInventoryRoute, newConsoleInventoryQuery } from "../services/console-inventory";
 import { consoleInventoryIntent } from "../services/console-inventory-intent";
 import { captureXcshToolExecution } from "../services/context-execution";
@@ -8,9 +9,15 @@ import type { ToolSession } from "./index";
 
 const schema = Type.Object(
 	{
-		action: Type.Union([Type.Literal("search"), Type.Literal("link"), Type.Literal("inventory")]),
+		action: Type.Union([
+			Type.Literal("search"),
+			Type.Literal("link"),
+			Type.Literal("navigate"),
+			Type.Literal("inventory"),
+		]),
 		query: Type.String({
-			description: "Search term, exact resource kind, or Console route ID. For inventory use the exact route ID.",
+			description:
+				"Search term, Console navigation subject, exact resource kind, or Console route ID. For inventory use the exact route ID.",
 		}),
 		name: Type.Optional(Type.String({ description: "Object name for link or inventory lookup." })),
 		nameContains: Type.Optional(
@@ -71,21 +78,24 @@ export function prepareConsoleInventoryRead(question: string) {
 		};
 }
 
-export class XcshConsoleTool implements AgentTool<typeof schema, ConsoleLookup> {
+export class XcshConsoleTool implements AgentTool<typeof schema, ConsoleNavigationLookup> {
 	readonly name = "xcsh_console";
 	readonly label = "Console";
 	readonly description =
-		"Search the local F5 Distributed Cloud Console catalog, resolve a verified Console link, or render a read-only inventory card for an explicitly requested route. Use the inventory action with an exact route ID for a requested read. The user request supplies display options.";
+		"Search the F5 Distributed Cloud Console catalog, resolve a verified link, give menu directions with navigate, or render read-only inventory for an explicitly requested route. Use navigate for questions about where to click. Use the inventory action with an exact route ID for a requested read.";
 	readonly parameters = schema;
 	constructor(private readonly session: ToolSession) {}
 
 	async execute(id: string, params: Static<typeof schema>, signal?: AbortSignal) {
 		const execution = captureXcshToolExecution(this.session.settings);
 		const { action } = params;
-		let lookup: ConsoleLookup;
+		let lookup: ConsoleNavigationLookup;
 		if (action === "inventory") {
 			const message = await this.#inventory(id, params, execution, signal);
 			lookup = { message, links: [], matches: [] };
+		} else if (action === "navigate") {
+			const { query, namespace, workspace } = params;
+			lookup = lookupConsoleNavigation(consoleContext(execution), { query, namespace, workspace });
 		} else {
 			lookup = lookupConsole(consoleContext(execution), {
 				...params,
