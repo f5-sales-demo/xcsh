@@ -18,6 +18,7 @@ import { apiFields } from "../src/tools/xcsh-api-presentation";
 const entries = Object.entries(documentedInventoryRoutes);
 const origin = "https://example-corp.console.ves.volterra.io";
 const subject = "qualified-object";
+const mcnAlertPoliciesRoute = "route-3ff9e3db0433a2e3d49e";
 const secret = "fixture-private-token";
 const modes = ["direct", "managed_support"] as const;
 
@@ -218,7 +219,15 @@ test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] a
 			expect(document?.markdown, label).toContain(`| ${label} | ${text(marker)}`);
 		expect(document?.markdown).not.toContain(secret);
 		expect(document?.markdown).not.toContain("foreign-reference");
-		if (!route.detailRoute) {
+		if (id === mcnAlertPoliciesRoute) {
+			const collection = `${console.base}/web/workspaces/multi-cloud-network-connect/manage/alert_config/alert_policies`;
+			const destination =
+				mode === "managed_support"
+					? `${collection}(overlay:object-editor;mode=view;name=${subject};namespace=system;objectType=alert_policy)`
+					: collection;
+			expect([...(document?.consoleLinks ?? [])]).toEqual([destination]);
+			expect(document?.markdown).toContain(`(<${destination}>)`);
+		} else if (!route.detailRoute) {
 			const destination = consoleInventoryLink(console, route, namespace)?.url;
 			expect([...(document?.consoleLinks ?? [])]).toEqual(destination ? [destination] : []);
 		}
@@ -226,19 +235,24 @@ test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] a
 	},
 );
 
-test("rejects unverified identities, malformed reads, wrong fixed scopes, and cancellation", async () => {
-	const id = entries.find(([routeId]) => consoleInventoryRoute(routeId)?.scope.kind === "fixed")![0];
+test.each(modes)("rejects unverified Alert Policies identities and scope in %s access", async mode => {
+	const id = mcnAlertPoliciesRoute;
 	const route = consoleInventoryRoute(id)!;
 	expect(route.scope.kind).toBe("fixed");
 	if (route.scope.kind !== "fixed") return;
 	const namespace = route.scope.namespace;
-	const scope = { namespace, tenant: "example-corp", secrets: [secret] };
+	const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id", secrets: [secret] };
+	const base = mode === "managed_support" ? `${origin}/managed_tenant/${scope.tenant}` : origin;
+	const console = { base, mode, namespace };
 	let calls = 0;
 	const read = (payload: unknown, status = 200, signal = new AbortController().signal) =>
 		readInventoryResourceDocument(
 			new XCSHApiClient({
-				apiUrl: origin,
+				apiUrl: base,
 				apiToken: secret,
+				...(mode === "managed_support" && {
+					delegatedTenant: { routeName: scope.tenant, tenantId: scope.tenantId },
+				}),
 				fetch: async () => {
 					calls++;
 					return Response.json(payload, { status });
@@ -250,9 +264,10 @@ test("rejects unverified identities, malformed reads, wrong fixed scopes, and ca
 			new Map(),
 			() => {},
 			signal,
+			{ console },
 		);
-	expect(() => inventoryObjectPath(id, "incorrect-scope", "direct", subject)).toThrow();
-	expect(inventoryObjectPath(id, namespace, "direct", "../different")).toBeUndefined();
+	expect(() => inventoryObjectPath(id, "incorrect-scope", mode, subject)).toThrow();
+	expect(inventoryObjectPath(id, namespace, mode, "../different")).toBeUndefined();
 	await expect(read({}, 200, AbortSignal.abort())).rejects.toThrow();
 	expect(calls).toBe(0);
 	for (const body of [
@@ -263,5 +278,11 @@ test("rejects unverified identities, malformed reads, wrong fixed scopes, and ca
 	])
 		await expect(read(body)).rejects.toThrow("mismatched named inventory object");
 	await expect(read({}, 403)).rejects.toThrow("denied");
-	expect((await read({}, 404))?.markdown).toContain("could not find this resource");
+	const missing = await read({}, 404);
+	expect(missing?.markdown).toContain("could not find this resource");
+	expect(missing?.consoleLinks).toBeUndefined();
+
+	const mismatchedKind = await read({ metadata: { name: subject, namespace, kind: "policer" }, spec: {} });
+	const collection = consoleInventoryLink(console, route, namespace)?.url;
+	expect([...(mismatchedKind?.consoleLinks ?? [])]).toEqual(collection ? [collection] : []);
 });
