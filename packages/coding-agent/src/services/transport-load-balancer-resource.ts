@@ -16,6 +16,14 @@ import { loadBalancerPoolWeights } from "./origin-pool-inventory-read";
 import { effectiveListenerPolicy } from "./tls-audit";
 import type { XCSHApiClient } from "./xcsh-api-client";
 
+export const UDP_LOAD_BALANCER_COLLECTION_PATH = "/api/config/namespaces/{namespace}/udp_loadbalancers";
+
+const udpHashPolicies = {
+	hash_policy_choice_random: "Random",
+	hash_policy_choice_round_robin: "Round Robin",
+	hash_policy_choice_source_ip_stickiness: "Source IP Stickiness",
+} as const;
+
 const transportOptions = {
 	tcp: "TCP passthrough",
 	tls_tcp: "TCP with TLS termination",
@@ -40,8 +48,10 @@ function portRanges(value: unknown): string | undefined {
 	return parts.join(", ");
 }
 
-export async function readTcpLoadBalancerResource(
-	client: Pick<XCSHApiClient, "readOriginPoolInventoryObject">,
+export async function readTransportLoadBalancerResource(
+	client: Pick<XCSHApiClient, "readOriginPoolInventoryObject" | "readConsoleInventoryObject">,
+	routeId: string,
+	protocol: "TCP" | "UDP",
 	name: string,
 	scope: InventorySubject & { namespace: string },
 	checkCurrent: () => void,
@@ -52,22 +62,36 @@ export async function readTcpLoadBalancerResource(
 	const { namespace, secrets = [] } = scope;
 	const { text, link, consoleLinks } = inventoryResourceDocument(secrets, console);
 	const title = `${namespace}/${name}`;
-	const path = `${TCP_LOAD_BALANCER_COLLECTION_PATH.replace("{namespace}", namespace)}/${name}`;
+	const isUdp = protocol === "UDP";
+	const collection = isUdp ? UDP_LOAD_BALANCER_COLLECTION_PATH : TCP_LOAD_BALANCER_COLLECTION_PATH;
+	const path = `${collection.replace("{namespace}", namespace)}/${name}`;
 	checkCurrent();
 	signal.throwIfAborted();
-	const response = await client.readOriginPoolInventoryObject("tcp", namespace, name, signal);
+	const response = await (isUdp
+		? client.readConsoleInventoryObject(routeId, namespace, name, signal)
+		: client.readOriginPoolInventoryObject("tcp", namespace, name, signal));
 	checkCurrent();
 	signal.throwIfAborted();
 	const object = namedInventoryItem(response, scope, name);
-	if (!object) return { markdown: `## ${text(title)}\n\nXC could not find this TCP load balancer.` };
+	if (!object) return { markdown: `## ${text(title)}\n\nXC could not find this ${protocol} load balancer.` };
 	const identity = consoleApiIdentity(path, response.body);
-	if (!identity) throw new InventoryReadError("XC could not verify the requested TCP load balancer identity.");
+	if (!identity) throw new InventoryReadError(`XC could not verify the requested ${protocol} load balancer identity.`);
 
 	const destination = resolveConsoleApiIdentity(console, identity);
 	const hasObjectLink = destination?.type === "link";
 	const { spec } = object;
 	const listenerOptions = Object.entries(transportOptions).filter(([key]) => apiFields(spec[key]));
-	const [key, mode] = listenerOptions.length === 1 ? listenerOptions[0]! : [];
+	const [key, reportedMode] = !isUdp && listenerOptions.length === 1 ? listenerOptions[0]! : [];
+	const mode = isUdp ? "UDP" : reportedMode;
+	const udpHash = isUdp ? Object.entries(udpHashPolicies).filter(([selector]) => apiFields(spec[selector])) : [];
+	const hashPolicy = udpHash.length === 1 ? udpHash[0]![1] : undefined;
+	const idleTimeout =
+		isUdp &&
+		typeof spec.idle_timeout === "number" &&
+		Number.isSafeInteger(spec.idle_timeout) &&
+		spec.idle_timeout >= 0
+			? spec.idle_timeout
+			: undefined;
 	const config = key ? apiFields(spec[key]) : undefined;
 	const tlsSelectors = ["tls_parameters", "tls_cert_params"].filter(selector => apiFields(config?.[selector]));
 	const tls =
@@ -83,20 +107,49 @@ export async function readTcpLoadBalancerResource(
 		? [...new Set(spec.domains.filter((item): item is string => typeof item === "string" && isInventoryDns(item)))]
 		: undefined;
 	const disabled = object.metadata?.disable === true;
-	const { weights, incomplete } = loadBalancerPoolWeights("tcp", spec);
-	const pools = weights.flatMap(weight => {
+	const { weights, incomplete } = isUdp
+		? {
+				weights: Array.isArray(spec.origin_pools_weights) ? spec.origin_pools_weights : [],
+				incomplete: !Array.isArray(spec.origin_pools_weights),
+			}
+		: loadBalancerPoolWeights("tcp", spec);
+	const backendNumber = (value: unknown) =>
+		typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? text(value) : undefined;
+	const backends = weights.flatMap(weight => {
 		const fields = apiFields(weight);
-		const ref = referenceLocation(apiFields(fields?.pool), namespace, "origin_pool", scope);
-		if (!ref || !isInventoryObjectName(ref.name)) return [];
-		const weightValue = fields?.weight;
-		const weightCell =
-			typeof weightValue === "number" && Number.isSafeInteger(weightValue) && weightValue >= 0
-				? text(weightValue)
-				: undefined;
-		return [[text(`${ref.namespace}/${ref.name}`), weightCell]];
+		const pool = apiFields(fields?.pool);
+		const cluster = apiFields(fields?.cluster);
+		if (Boolean(pool) === Boolean(cluster)) return [];
+		const connection = referenceLocation(pool ?? cluster, namespace, pool ? "origin_pool" : "cluster", scope);
+		if (!connection || !isInventoryObjectName(connection.name)) return [];
+		return [
+			{
+				kind: pool ? "Origin pool" : "Cluster",
+				cells: [
+					text(`${connection.namespace}/${connection.name}`),
+					backendNumber(fields?.weight),
+					backendNumber(fields?.priority),
+				],
+			},
+		];
 	});
+	const hasPriority = backends.some(({ cells }) => cells[2] !== undefined);
+	const hasClusters = backends.some(({ kind }) => kind === "Cluster");
+	const backendHeaders = [
+		...(hasClusters ? ["Type", "Backend"] : ["Origin pool"]),
+		"Weight",
+		...(hasPriority ? ["Priority"] : []),
+	];
+	const backendRows = backends.map(({ kind, cells }) => [
+		...(hasClusters ? [kind] : []),
+		...cells.slice(0, hasPriority ? 3 : 2),
+	]);
 	const coverage =
-		incomplete || pools.length !== weights.length || !mode
+		incomplete ||
+		backends.length !== weights.length ||
+		!mode ||
+		(isUdp &&
+			(udpHash.length > 1 || Boolean(port && ranges) || (spec.idle_timeout != null && idleTimeout === undefined)))
 			? "Configuration coverage is partial. Some listener or origin settings could not be verified."
 			: "";
 	const facts = {
@@ -107,14 +160,16 @@ export async function readTcpLoadBalancerResource(
 			port || ranges
 				? `Reported listener ports: ${[port, ranges].filter(Boolean).join(", ")}.`
 				: "Listener ports were not reported.",
-		origins: `${pools.length} origin pool references were verified in the configuration.`,
+		origins: `${backends.length} backend references were verified in the configuration.`,
 		...(tlsPolicy && { tls: `Configured TLS policy is ${tlsPolicy}.` }),
+		...(hashPolicy && { hash: `Configured hash policy is ${hashPolicy}.` }),
+		...(idleTimeout !== undefined && { idle: `Configured idle timeout is ${idleTimeout} ms.` }),
 	};
 	return {
 		markdown: joinInventorySections([
 			`## ${hasObjectLink ? link(title, path, response.body) : text(title)}`,
 			destination?.type === "list"
-				? link("Open the TCP Load Balancers collection in Console", path, response.body, undefined, true)
+				? link(`Open the ${protocol} Load Balancers collection in Console`, path, response.body, undefined, true)
 				: "",
 			inventoryValuesTable([
 				["Listener", mode ?? "Unreported"],
@@ -130,17 +185,17 @@ export async function readTcpLoadBalancerResource(
 							: "Unreported",
 				],
 				["TLS policy", text(tlsPolicy)],
+				["Hash policy", isUdp ? (text(hashPolicy) ?? "Unreported") : undefined],
+				["Idle timeout", idleTimeout === undefined ? undefined : `${idleTimeout} ms`],
 			]),
-			"### Origin pools",
-			pools.length
-				? inventoryDocumentTable(["Origin pool", "Weight"], pools)
-				: "No origin pool references were verified.",
+			hasClusters ? "### Origin pools and clusters" : "### Origin pools",
+			backends.length ? inventoryDocumentTable(backendHeaders, backendRows) : "No backend references were verified.",
 			coverage,
 		]),
 		consoleLinks,
 		...(analyze && {
 			analyze: (analysisSignal: AbortSignal) =>
-				analyzeLoadBalancerFacts("TCP Load Balancer", facts, coverage, analyze, analysisSignal),
+				analyzeLoadBalancerFacts(`${protocol} Load Balancer`, facts, coverage, analyze, analysisSignal),
 		}),
 	};
 }
