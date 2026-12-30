@@ -8928,11 +8928,13 @@ export class AgentSession {
 		});
 		if (request.reason !== "admitted" || this.#taskDepth > 0) return;
 		const available = new Set([...this.getActiveToolNames(), ...this.getDiscoverableTools().map(tool => tool.name)]);
-		const native: CapabilityCandidate[] = Object.entries(nativeClassifications).flatMap(([name, entry]) =>
-			entry && available.has(name) && !this.#extensionToolNames.has(name)
-				? [{ id: `native:${name}`, intent: entry[0], anchors: entry.slice(1), nativeTool: name }]
-				: [],
-		);
+		const native: CapabilityCandidate[] = Object.entries(nativeClassifications).flatMap(([name, entry]) => {
+			// The browser factory registers its tool as puppeteer.
+			const tool = name === "browser" ? "puppeteer" : name;
+			return entry && available.has(tool) && !this.#extensionToolNames.has(tool)
+				? [{ id: `native:${name}`, intent: entry[0], anchors: entry.slice(1), nativeTool: tool }]
+				: [];
+		});
 		const loadCatalog = () =>
 			loadPluginClassifications(cwd, root => this.#pluginCapabilityReferences(root, available), signal).catch(
 				error => {

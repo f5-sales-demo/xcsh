@@ -28,6 +28,7 @@ import {
 } from "../src/routing/holmes-intent";
 import { ABLITERATION_FAMILY_ID } from "../src/routing/model-families";
 import { createAgentSession } from "../src/sdk";
+import { browserScreenshotHref, readBrowserScreenshot } from "../src/services/browser-screenshots";
 import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import { ContextService } from "../src/services/xcsh-context";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -1574,6 +1575,7 @@ const contextUsageFixture = async (
 	maintenance = true,
 	toolNames: string[] = [],
 	prepareExtensions?: (cwd: string) => Promise<string[]>,
+	settingsOverrides?: Parameters<typeof Settings.isolated>[0],
 ) => {
 	const cwd = await mkdtemp(join(tmpdir(), "xcsh-family-context-"));
 	const auth = await AuthStorage.create(":memory:");
@@ -1614,6 +1616,7 @@ const contextUsageFixture = async (
 				"compaction.autoContinue": false,
 				"compaction.thresholdPercent": 99,
 				"retry.enabled": false,
+				...settingsOverrides,
 			}),
 		});
 		return {
@@ -2624,3 +2627,153 @@ test("answers the catalog part when a compound turn has no verified documentatio
 		await fixture.close();
 	}
 });
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([false, true])(
+	"dispatches screenshot and non-screenshot tools with the Chrome plugin installed = %s",
+	async installed => {
+		const page = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () =>
+				new Response("<title>Browser Fixture</title><h1>Browser Fixture</h1>", {
+					headers: { "content-type": "text/html" },
+				}),
+		});
+		const audit = "Show XC Audit Logs in Chrome for the past week";
+		const docsQuestion = "Explain what F5 XC health checks do";
+		const visit = "Open " + page.url.href + " in the browser";
+		const fixture = await contextUsageFixture(
+			"litellm/openai",
+			"openai-responses",
+			false,
+			["browser", "puppeteer", "xcsh_console", "xcsh_docs", ...(installed ? ["chrome_console"] : [])],
+			installed ? cwd => registerChromeFixture(cwd, [audit]) : undefined,
+			{ "browser.enabled": true, "browser.headless": true, "browser.connectUrl": "" },
+		).catch(error => {
+			page.stop(true);
+			throw error;
+		});
+		const { session, manager } = fixture;
+		const docs = session.getPreparedTool("xcsh_docs")!;
+		const stub = vi.spyOn(docs, "execute").mockResolvedValue({
+			content: [{ type: "text", text: "Health checks tell you whether origins are available." }],
+			details: { source: "f5", status: "pinned", passages: [], gaps: [] },
+		});
+		const browserTools = ["puppeteer", ...(installed ? ["chrome_console"] : [])];
+		try {
+			let capture = true;
+			session.agent.streamFn = (model, context) => {
+				const round = context.messages.slice(context.messages.findLastIndex(item => item.role === "user"));
+				if (context.systemPrompt?.includes("Select registered capabilities")) {
+					const packet = JSON.stringify(round);
+					expect(packet).toContain("native:browser");
+					expect(packet.includes(chromeFixtureCapability)).toBe(installed);
+					return fixtureStream(
+						fixtureReply(model, [
+							{
+								type: "text",
+								text: JSON.stringify({
+									operations: [
+										{ clause: 2, id: "native:xcsh_docs", evidence: docsQuestion },
+										{
+											clause: 3,
+											id: "native:browser",
+											evidence: capture ? visit + " and take a screenshot" : visit,
+										},
+										...(installed ? [{ clause: 4, id: chromeFixtureCapability, evidence: audit }] : []),
+									],
+								}),
+							},
+						]),
+					);
+				}
+				const results = round.filter(item => item.role === "toolResult");
+				expect(results.map(item => item.toolName).slice(0, 2)).toEqual(["xcsh_console", "xcsh_docs"]);
+				if (!results.some(item => item.toolName === "puppeteer"))
+					return fixtureStream(
+						fixtureReply(
+							model,
+							[
+								{
+									type: "toolCall",
+									id: capture ? "browser_with_shot" : "browser_plain",
+									name: "puppeteer",
+									arguments: { action: "goto", url: page.url.href },
+								},
+							],
+							"toolUse",
+						),
+					);
+				if (installed && !results.some(item => item.toolName === "chrome_console"))
+					return fixtureStream(
+						fixtureReply(
+							model,
+							[
+								{
+									type: "toolCall",
+									id: capture ? "console_with_shot" : "console_plain",
+									name: "chrome_console",
+									arguments: { action: "open", view: "audit-logs", range: "7d" },
+								},
+							],
+							"toolUse",
+						),
+					);
+				const evidence = results.flatMap(item =>
+					item.content.flatMap(part =>
+						part.type === "text"
+							? [...part.text.matchAll(/\[[^\]]+\]\(screenshot:\/\/[^)]+\)/g)].map(match => match[0])
+							: [],
+					),
+				);
+				expect(evidence).toHaveLength(capture ? browserTools.length : 0);
+				return fixtureStream(
+					fixtureReply(model, [
+						{
+							type: "text",
+							text:
+								"Use Rate Limiter Policies to manage limits. Health checks report origin availability. " +
+								evidence.join(" "),
+						},
+					]),
+				);
+			};
+
+			for (capture of [true, false]) {
+				const before = session.messages.length;
+				await session.prompt(
+					[
+						"Where do I click to find rate limiting",
+						docsQuestion,
+						capture ? visit + " and take a screenshot" : visit,
+						audit,
+					].join("; "),
+				);
+				const results = session.messages.slice(before).filter(item => item.role === "toolResult");
+				expect(results.map(item => item.toolName)).toEqual(["xcsh_console", "xcsh_docs", ...browserTools]);
+				const answer = JSON.stringify(session.messages.at(-1));
+				expect(answer).toContain("Health checks report origin availability");
+				expect(answer.includes("screenshot://")).toBe(capture);
+				for (const result of results) {
+					const shots = manager.browserScreenshotsForCall(result.toolCallId);
+					expect(shots, result.toolName).toHaveLength(capture && browserTools.includes(result.toolName) ? 1 : 0);
+					for (const shot of shots) {
+						if (!shot.path) throw new Error("The capture was not saved");
+						expect(answer).toContain(browserScreenshotHref(shot));
+						const png = await readBrowserScreenshot(manager.getCwd(), { ...shot, path: shot.path });
+						expect(png.subarray(1, 4).toString()).toBe("PNG");
+					}
+				}
+			}
+		} finally {
+			stub.mockRestore();
+			try {
+				await session.getPreparedTool("puppeteer")?.execute("browser_close", { action: "close" });
+			} finally {
+				page.stop(true);
+				await fixture.close();
+			}
+		}
+	},
+	35_000,
+);
