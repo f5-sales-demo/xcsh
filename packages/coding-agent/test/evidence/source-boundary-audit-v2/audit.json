@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "777f5f0d75c44cd75e478b7509da33c7da05ea96",
+  "revision": "605c8457a7d5c8d145b4c69514c1abaf733d7f38",
   "fingerprint": "72ea862f311c24e75d3af95d8d8e45b07594f806655f636977ac41adcf23f7be",
   "counts": {
     "total": 288,
@@ -21827,6 +21827,7 @@
         "packages/coding-agent/test/session-observer-overlay.test.ts",
         "packages/coding-agent/test/settings-draft-review.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
+        "packages/coding-agent/test/shared-configuration-inventory.test.ts",
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
         "packages/coding-agent/test/signal-teardown-wiring.test.ts",
         "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
