@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "605c8457a7d5c8d145b4c69514c1abaf733d7f38",
-  "fingerprint": "72ea862f311c24e75d3af95d8d8e45b07594f806655f636977ac41adcf23f7be",
+  "revision": "7934fc876c0ff416817e241778e4665fa148f3be",
+  "fingerprint": "20e4e8dbd43b40b8b9f0a0556e1fb8c9b3364504f18c8b0fd6f3db52397867a2",
   "counts": {
     "total": 288,
     "components": 134,
@@ -3746,7 +3746,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "e835c980211135cbebd80d54bd6b194f56cb93cbd1a7d6e086cef66b9a97da12",
+      "sha256": "7edc71da5b2cedb46b10aafe1bb9a6d5b107da86460484ec075ccd5178751249",
       "exports": [
         "RegionalEdgeExplorer"
       ],
@@ -3767,7 +3767,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "7aef60189e13c225a05e676962a38594525699b22f35600060f6041758100230",
+      "sha256": "bb8963f83ff5a8711a1cac9e28ef42081deb797ee94eaf43d677325bdee5a6bb",
       "exports": [
         "MapImageCutout",
         "RegionalEdgeMapImage",
@@ -3780,7 +3780,8 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/cloudstatus-uptime.test.ts"
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts"
       ],
       "classification": "packages/coding-agent/src/map/regional-edge-map.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },

@@ -259,25 +259,22 @@ export class RegionalEdgeExplorer implements Component {
 	}
 
 	#schedule(): void {
-		if (this.#timer !== undefined || !this.#motion) return;
-		this.#timer = setTimeout(() => {
-			this.#timer = undefined;
-			const motion = this.#motion;
-			if (!motion) return;
-			if (this.options.reducedMotion()) {
-				this.#settle();
-			} else if (this.#renderingImage?.pending) {
-				// Let the next pose and its border opacity reach the canvas together.
-				this.#schedule();
-				return;
-			} else {
+		const motion = this.#motion;
+		if (this.#timer !== undefined || !motion || this.#renderingImage?.pending) return;
+		const next = Math.min(motion.elapsed + frameInterval, zoomDuration);
+		this.#timer = setTimeout(
+			() => {
+				this.#timer = undefined;
+				// The image-ready redraw schedules the next pose once the previous pose is placed.
+				if (this.#renderingImage?.pending) return;
 				motion.elapsed = performance.now() - motion.started;
-				if (motion.elapsed >= zoomDuration) this.#settle();
+				if (this.options.reducedMotion() || motion.elapsed >= zoomDuration) this.#settle();
 				else motion.frame = interpolateCamera(motion.from, motion.to, motion.elapsed, zoomDuration);
-			}
-			this.options.requestRender();
-			this.#schedule();
-		}, frameInterval);
+				this.options.requestRender();
+				this.#schedule();
+			},
+			Math.max(0, motion.started + next - performance.now()),
+		);
 	}
 
 	#fit(entry: Entry): MapBounds {
@@ -381,6 +378,7 @@ export class RegionalEdgeExplorer implements Component {
 
 	render(width: number, dropdownHeight?: number, closeFocused = false): string[] {
 		this.#syncData();
+		if (this.#motion && this.options.reducedMotion()) this.#settle();
 		const framed = width >= 8;
 		const maxRows = this.options.maxRows?.();
 		const size = regionalEdgeMapSize(width, maxRows, framed);
@@ -409,6 +407,7 @@ export class RegionalEdgeExplorer implements Component {
 			}
 		}
 		const { count, rows } = this.#renderCanvas(width, maxRows, framed, style, cutout);
+		this.#schedule();
 		const box = theme.boxRound;
 		const border = (text: string) => theme.fg("borderMuted", text);
 		const foreground = (text: string) => theme.fg("contentAccent", text);
