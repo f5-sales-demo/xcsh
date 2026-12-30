@@ -4866,7 +4866,8 @@ export class AgentSession {
 	#contextForQuestion(question: string) {
 		const branch = this.sessionManager.getBranch();
 		const clauses = contextRequiredClauses(question, branch);
-		if (!referencesPreviousResult(question)) return { needsContext: clauses.length > 0, stale: false };
+		const namespace = this.contextService?.getStatus().activeContextNamespace;
+		if (!referencesPreviousResult(question, namespace)) return { needsContext: clauses.length > 0, stale: false };
 		let stale = false;
 		for (let index = branch.length - 1; index >= 0; index--) {
 			const entry = branch[index]!;
