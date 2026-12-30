@@ -2427,6 +2427,7 @@ test.each([false, true])(
 		const guidance = "Where do I click to find rate limiting";
 		const open = "could you show XC Audit Logs in Chrome for the past week?";
 		const follow = "Can you show me the last 24 hours instead?";
+		const paraphrase = "I forgot which menu contains DNS Zones";
 		const fixture = await contextUsageFixture(
 			"litellm/openai",
 			"openai-responses",
@@ -2436,16 +2437,39 @@ test.each([false, true])(
 		);
 		try {
 			const { session } = fixture;
-			let phase: "combined" | "range" | "guidance" | "link" = "combined";
+			let phase: "combined" | "range" | "guidance" | "link" | "paraphrase" = "combined";
 			const classifierCalls: string[] = [];
 			const chromeCalls: string[] = [];
 			const screenshotLinks: string[] = [];
 			session.agent.streamFn = (model, context) => {
 				const messages = context.messages;
 				if (context.systemPrompt?.includes("Select registered capabilities")) {
+					const text = JSON.stringify(messages);
+					if (phase === "paraphrase") {
+						expect(text).toContain("consoleDestinations");
+						expect(text).toContain("dns-zone");
+						expect(text).not.toContain(chromeFixtureCapability);
+						classifierCalls.push(phase);
+						return fixtureStream(
+							fixtureReply(model, [
+								{
+									type: "text",
+									text: JSON.stringify({
+										operations: [
+											{
+												clause: 1,
+												id: "native:xcsh_console",
+												evidence: paraphrase,
+												destinations: ["dns-zone"],
+											},
+										],
+									}),
+								},
+							]),
+						);
+					}
 					expect(installed).toBe(true);
 					expect(phase === "combined" || phase === "range").toBe(true);
-					const text = JSON.stringify(messages);
 					expect(text).toContain(chromeFixtureCapability);
 					if (phase === "range") expect(text).toContain("priorConsoleView");
 					classifierCalls.push(phase);
@@ -2470,6 +2494,11 @@ test.each([false, true])(
 				const calls = currentTurn.filter(message => message.role === "toolResult");
 				const chrome = context.tools?.find(tool => tool.name === "chrome_console");
 				if (!installed) expect(chrome).toBeUndefined();
+				if (phase === "paraphrase") {
+					expect(calls.find(message => message.toolName === "xcsh_console")?.details.message).toContain(
+						"xcsh://console/dns-zone",
+					);
+				}
 				if (phase === "combined" || phase === "guidance" || phase === "link") {
 					const catalog = calls.find(message => message.toolName === "xcsh_console");
 					expect(catalog?.details.message).toContain("Manage › Rate Limiter Policies");
@@ -2532,7 +2561,9 @@ test.each([false, true])(
 			expect(await turn("Where can I find rate limiting in the XC Console?")).toEqual(["xcsh_console"]);
 			phase = "link";
 			expect(await turn("Can I get the link?")).toEqual(["xcsh_console"]);
-			expect(classifierCalls).toEqual(installed ? ["combined", "range"] : []);
+			phase = "paraphrase";
+			expect(await turn(paraphrase)).toEqual(["xcsh_console"]);
+			expect(classifierCalls).toEqual(installed ? ["combined", "range", "paraphrase"] : ["paraphrase"]);
 			expect(chromeCalls).toEqual(installed ? ["7d", "24h"] : []);
 			expect(screenshotLinks).toHaveLength(installed ? 1 : 0);
 		} finally {

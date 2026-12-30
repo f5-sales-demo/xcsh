@@ -4948,7 +4948,8 @@ export class AgentSession {
 			!catalogClauses.some(
 				clause =>
 					(this.model && clause.consoleNavigation) ||
-					(catalogClauses.length > 1 && isChromeConsoleOperation(clause.positive)),
+					(catalogClauses.length > 1 &&
+						(clause.consoleNavigationCandidates?.length || isChromeConsoleOperation(clause.positive))),
 			)
 		) {
 			if (options?.signal?.aborted) return;
@@ -7452,7 +7453,7 @@ export class AgentSession {
 			const consoleOrBrowserNavigation =
 				navigationScreenshots ||
 				explicitChromeOperation ||
-				documentationClauses.some(clause => clause.consoleNavigation);
+				documentationClauses.some(clause => clause.consoleNavigation || clause.consoleNavigationCandidates?.length);
 			const consoleCall =
 				humanQuestion &&
 				!consoleOrBrowserNavigation &&
@@ -8953,6 +8954,7 @@ export class AgentSession {
 						text: clause.text,
 						priorConsoleView: clause.chromeConsoleFollowup,
 						consoleNavigation: clause.consoleNavigation,
+						consoleDestinations: clause.consoleNavigationCandidates,
 						constraints: clause.constraints.map(constraint => constraint.text.trim()),
 						priorDocumentation: clause.documentation === "follow-up" || undefined,
 						candidates: candidates.map(candidate => candidate.id),
@@ -9192,7 +9194,10 @@ export class AgentSession {
 		};
 		const docsCount = operations.filter(operation => operation.candidate.nativeTool === "xcsh_docs").length;
 		const nativeOperations =
-			(request.clauses.length === 1 && operations.length === 1) || docsCount === 1 || navigationOperations.length
+			(request.clauses.length === 1 && operations.length === 1) ||
+			docsCount === 1 ||
+			navigationOperations.length ||
+			operations.some(operation => operation.navigation)
 				? operations
 				: [];
 		const prepared: { name: string; arguments: Record<string, unknown> }[] = [];

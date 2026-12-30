@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import development from "../bench/capability-routing/development.json";
 import { MarketplaceManager } from "../src/extensibility/plugins/marketplace";
+import consoleDocuments from "../src/internal-urls/console-release-documents.generated.json";
 import {
 	analyzeCapabilityRequest,
 	type CapabilityCandidate,
@@ -548,5 +549,172 @@ describe("conversational Console guidance", () => {
 		expect(
 			analyzeCapabilityRequest("Can you show me the last 24 hours instead?").clauses[0]?.chromeConsoleFollowup,
 		).toBeUndefined();
+	});
+});
+
+describe("catalog-backed Console paraphrases", () => {
+	const [intent, ...anchors] = nativeClassifications.xcsh_console!;
+	const native = { id: "native:xcsh_console", nativeTool: "xcsh_console", intent, anchors };
+
+	test("grounds a conversational request without an exact navigation lead", () => {
+		const text = "I'm trying to track down the Origin Pools screen. What's the menu path?";
+		const request = analyzeCapabilityRequest(text);
+		const guidance = request.clauses.find(clause => clause.consoleNavigationCandidates?.length);
+		expect(guidance?.consoleNavigationCandidates).toContainEqual({ query: "origin-pool", label: "Origin Pools" });
+		const retrieval = retrieve(request, [native, chromeConsole], rankChromeTools);
+		expect(retrieval.clauses.find(row => row.clause.id === guidance?.id)?.candidates).toEqual([native]);
+		const result = validateCapabilitySelection(
+			retrieval,
+			JSON.stringify({
+				operations: [
+					{ clause: guidance?.id, id: native.id, evidence: guidance?.text, destinations: ["origin-pool"] },
+				],
+			}),
+		);
+		expect(result.reason).toBe("accepted");
+		if (result.reason !== "accepted") throw new Error("Expected accepted navigation");
+		expect(prepareCapabilityNativeCall(result.operations[0]!)).toEqual({
+			name: "xcsh_console",
+			arguments: { action: "navigate", query: "origin-pool" },
+		});
+	});
+
+	test("retrieves catalog resources across a generated matrix of conversational wording", () => {
+		const templates = [
+			(label: string) => `I'm trying to track down the ${label} screen.`,
+			(label: string) => `Could you direct me to the ${label} page?`,
+			(label: string) => `I need the breadcrumb for ${label}.`,
+			(label: string) => `My team needs a shortcut to ${label} in the XC Console.`,
+			(label: string) => `I forgot which menu contains ${label}.`,
+			(label: string) => `The ${label} tab is hiding from me.`,
+		];
+		let count = 0;
+		for (const [id, resource] of Object.entries(consoleDocuments.resources)) {
+			if (!resource.label || !("menu_path" in resource.console) || !resource.console.menu_path.length) continue;
+			for (const phrase of templates) {
+				const prompt = phrase(resource.label);
+				const request = analyzeCapabilityRequest(prompt);
+				const clause = request.clauses.find(clause =>
+					clause.consoleNavigationCandidates?.some(option => option.query === id),
+				);
+				expect(clause, prompt).toBeDefined();
+				const routing = retrieve(request, [native, chromeConsole]);
+				const selection = validateCapabilitySelection(
+					routing,
+					JSON.stringify({
+						operations: [{ clause: clause!.id, id: native.id, evidence: clause!.text, destinations: [id] }],
+					}),
+				);
+				expect(selection.reason, prompt).toBe("accepted");
+				count++;
+			}
+			for (const prompt of [
+				`List my current ${resource.label}.`,
+				`I need a shortcut to ${resource.label} in the Azure portal.`,
+			]) {
+				expect(
+					analyzeCapabilityRequest(prompt).clauses.every(
+						clause => !clause.consoleNavigation && !clause.consoleNavigationCandidates,
+					),
+					prompt,
+				).toBe(true);
+				count++;
+			}
+		}
+		expect(count).toBeGreaterThanOrEqual(400);
+	});
+
+	test.each([
+		["I'm not sure which menu contains TLS Certificates", "certificate"],
+		['I don\'t know which tab has the "Origin Pools" screen', "origin-pool"],
+		["I'm after a link to Multi-Cloud App Connect Audit Logs", "Audit Logs"],
+		[
+			"Could you point me to the rate limiting menu in workspace Multi-Cloud App Connect in namespace staging",
+			"rate-limiter-policy",
+		],
+		["I need the menu for DNS Zones, not Origin Pools", "dns-zone"],
+	] as const)("finds %s in natural phrasing", (question, destination) => {
+		const request = analyzeCapabilityRequest(question);
+		expect(
+			request.clauses.flatMap(clause => clause.consoleNavigationCandidates ?? []).map(option => option.query),
+		).toContain(destination);
+	});
+
+	test("reuses the most recent grounded guidance for an unambiguous follow-up", () => {
+		const question = "Which tab is that under?";
+		expect(analyzeCapabilityRequest(question).clauses.some(clause => clause.consoleNavigation)).toBe(false);
+		expect(
+			analyzeCapabilityRequest(question, false, {
+				consoleNavigation: { query: "dns-zone", namespace: "demo" },
+			}).clauses[0]?.consoleNavigation,
+		).toEqual({ query: "dns-zone", namespace: "demo" });
+	});
+
+	test.each([false, true])("routes a three-clause question with Chrome registered = %s", installed => {
+		const location = "I'm after a bookmark for TLS Certificates";
+		const documentation = "could you explain how F5 Distributed Cloud handles certificate renewal";
+		const open = "show XC Audit Logs in Chrome for the past week?";
+		const request = analyzeCapabilityRequest(location + ", but " + documentation + ", as well as " + open);
+		const [docsIntent, ...docsAnchors] = nativeClassifications.xcsh_docs!;
+		const docs = { id: "native:xcsh_docs", nativeTool: "xcsh_docs", intent: docsIntent, anchors: docsAnchors };
+		const routing = retrieve(request, [native, docs, ...(installed ? [chromeConsole] : [])]);
+		expect(routing.clauses.map(row => row.candidates.map(candidate => candidate.id))).toEqual([
+			[native.id],
+			[docs.id],
+			...(installed ? [[chromeConsole.id]] : []),
+		]);
+		const selection = validateCapabilitySelection(
+			routing,
+			JSON.stringify({
+				operations: [
+					{ clause: 1, id: native.id, evidence: location, destinations: ["certificate"] },
+					{ clause: 2, id: docs.id, evidence: documentation },
+					...(installed ? [{ clause: 3, id: chromeConsole.id, evidence: open }] : []),
+				],
+			}),
+		);
+		if (selection.reason !== "accepted") throw new Error(selection.reason);
+		expect(selection.operations.map(operation => prepareCapabilityNativeCall(operation)?.name)).toEqual([
+			"xcsh_console",
+			"xcsh_docs",
+			...(installed ? [undefined] : []),
+		]);
+	});
+
+	test("checks model destinations against the clause shortlist", () => {
+		const text = "I need the breadcrumb for Origin Pools and Health Checks";
+		const retrieval = retrieve(analyzeCapabilityRequest(text), [native]);
+		for (const destinations of [["rate-limiter"], ["origin-pool", "origin-pool"], ["https://example.test"], []]) {
+			const result = validateCapabilitySelection(
+				retrieval,
+				JSON.stringify({ operations: [{ clause: 1, id: native.id, evidence: text, destinations }] }),
+			);
+			expect(result.reason).not.toBe("accepted");
+		}
+		const result = validateCapabilitySelection(
+			retrieval,
+			JSON.stringify({
+				operations: [{ clause: 1, id: native.id, evidence: text, destinations: ["origin-pool", "health-check"] }],
+			}),
+		);
+		if (result.reason !== "accepted") throw new Error("Expected both catalog destinations");
+		expect(prepareCapabilityNativeCall(result.operations[0]!)?.arguments.query).toBe("origin-pool and health-check");
+	});
+
+	test.each([
+		"List my current HTTP Load Balancers",
+		"Delete DNS Zones from the page",
+		"My coworker said: “I need the breadcrumb for DNS Zones.”",
+		"I need a shortcut to DNS Zones in the Azure portal",
+		"Explain how Health Checks work",
+		"Where in the official documentation are Health Checks explained?",
+		"Do not open the Origin Pools page",
+		"I need the breadcrumb for DNS Zones, not Origin Pools",
+	])("keeps separate intent and constraints in %s", question => {
+		const options = analyzeCapabilityRequest(question).clauses.flatMap(
+			clause => clause.consoleNavigationCandidates ?? [],
+		);
+		expect(options.map(option => option.query)).not.toContain("origin-pool");
+		if (!question.includes(", not")) expect(options).toEqual([]);
 	});
 });
