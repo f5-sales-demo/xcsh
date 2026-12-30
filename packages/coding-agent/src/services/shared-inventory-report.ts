@@ -39,6 +39,12 @@ function reference(value: unknown, scope: Scope) {
 	if (typeof namespace === "string" && isNamespaceName(namespace)) return `${namespace}/${ref.name}`;
 }
 
+function portRange(value: unknown) {
+	if (typeof value !== "string" || !/^\d{1,5}(?:-\d{1,5})?$/.test(value)) return;
+	const [first = Number.NaN, last = first] = value.split("-").map(Number);
+	if (first <= last && last <= 65535) return value;
+}
+
 export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, text: InventoryDocumentText) {
 	let fields: Rows;
 	const sections: string[] = [];
@@ -190,6 +196,81 @@ export function sharedInventoryReport(kind: string, spec: Fields, scope: Scope, 
 				const name = apiFields(rule?.metadata)?.name;
 				return [isInventoryObjectName(name) ? name : undefined, enumText(apiFields(rule?.spec)?.action)];
 			});
+			break;
+		}
+		case "network_policy": {
+			const rules = apiFields(spec.rules);
+			const ingress = items(rules?.ingress_rules);
+			const egress = items(rules?.egress_rules);
+			fields = [
+				[
+					"Endpoint selection",
+					choice(apiFields(spec.endpoint), {
+						any: "Any endpoint",
+						inside_endpoints: "Inside endpoints",
+						outside_endpoints: "Outside endpoints",
+						label_selector: "Label selector",
+						prefix_list: "Prefix list",
+					}),
+				],
+				["Ingress rules", ingress?.length],
+				["Egress rules", egress?.length],
+			];
+			const networkRule = (value: unknown) => {
+				const rule = apiFields(value);
+				const name = apiFields(rule?.metadata)?.name;
+				return [
+					isInventoryObjectName(name) ? name : undefined,
+					enumText(rule?.action),
+					choice(rule, {
+						all_traffic: "All traffic",
+						all_tcp_traffic: "TCP",
+						all_udp_traffic: "UDP",
+						protocol_port_range: "Protocol and port range",
+					}),
+				];
+			};
+			table("Ordered ingress rules", ["Rule", "Action", "Traffic"], ingress ?? [], networkRule);
+			table("Ordered egress rules", ["Rule", "Action", "Traffic"], egress ?? [], networkRule);
+			break;
+		}
+		case "network_policy_rule": {
+			const ports = items(spec.ports);
+			const prefixSets = items(apiFields(spec.ip_prefix_set)?.ref);
+			fields = [
+				["Action", enumText(spec.action)],
+				["Protocol", enumText(spec.protocol)],
+				["Port entries", ports?.length],
+				["IP Prefix Sets", prefixSets?.length],
+			];
+			table("Configured ports", ["Port or range"], ports ?? [], value => [portRange(value)]);
+			references("Configured IP Prefix Sets", prefixSets);
+			break;
+		}
+		case "secret_policy_rule":
+			fields = [
+				["Action", enumText(spec.action)],
+				[
+					"Client match",
+					typeof spec.client_name === "string" && spec.client_name
+						? "Explicit client name"
+						: choice(spec, { client_name_matcher: "Name matcher", client_selector: "Label selector" }),
+				],
+				["Selector expressions", items(apiFields(spec.client_selector)?.expressions)?.length],
+			];
+			break;
+		case "service_policy_rule": {
+			const methods = items(apiFields(spec.http_method)?.methods);
+			const ports = items(apiFields(spec.port_matcher)?.ports);
+			fields = [
+				["Action", enumText(spec.action)],
+				["HTTP method entries", methods?.length],
+				["Rule evaluation logging", flag(spec.log_rule_evaluation)],
+				["Expiration", timestamp(spec.expiration_timestamp)],
+				["Path matching", apiFields(spec.path) ? "Configured" : undefined],
+			];
+			table("Configured HTTP methods", ["Method"], methods ?? [], value => [enumText(value)]);
+			table("Configured ports", ["Port or range"], ports ?? [], value => [portRange(value)]);
 			break;
 		}
 		case "malicious_user_mitigation": {
