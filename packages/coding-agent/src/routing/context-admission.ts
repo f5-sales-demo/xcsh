@@ -1,7 +1,10 @@
 import { consoleQuestion } from "../internal-urls/console-question";
 import { consoleInventoryIntent } from "../services/console-inventory-intent";
 import { type ContextExecutionSnapshot, contextExecutionScope } from "../services/context-execution";
-import { routineHttpInventoryParaphrase } from "../services/http-load-balancer-intent";
+import {
+	explicitHttpInventoryFollowupNamespace,
+	routineHttpInventoryParaphrase,
+} from "../services/http-load-balancer-intent";
 import { quotaAdmissionSignal } from "../services/tenant-quota-intent";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { requestsTlsAuditReview } from "../services/tls-audit-review";
@@ -150,9 +153,6 @@ export function referencesPreviousResult(question: string): boolean {
 	);
 }
 
-const explicitHttpInventoryFollowup =
-	/^\s*(?:(?:and|now)\s+)?(?:what|how) about\s+(?:the\s+)?http[ -]+load[ -]+balancers\s+in\s+(?:namespace\s+)?(["'\x60]?)([a-z][a-z0-9-]{0,62})\1[.!?]*\s*$/i;
-
 /** A fully specified list can restart in the verified namespace of the same tenant. */
 export function canReadFreshHttpInventory(
 	question: string,
@@ -161,9 +161,8 @@ export function canReadFreshHttpInventory(
 	branch: readonly SessionEntry[],
 	resultIndex: number,
 ): boolean {
-	const namespace = explicitHttpInventoryFollowup.exec(question)?.[2]?.toLowerCase();
-	if (!namespace || namespace !== verifiedNamespace || /^(?:namespace|tenant|current|active|here)$/.test(namespace))
-		return false;
+	const namespace = explicitHttpInventoryFollowupNamespace(question);
+	if (!namespace || namespace !== verifiedNamespace) return false;
 	const previous = branch.slice(0, resultIndex).findLast(entry => entry.type === "context_change");
 	const changes = branch.slice(resultIndex + 1).filter(entry => entry.type === "context_change");
 	return (
