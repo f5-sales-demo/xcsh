@@ -805,6 +805,19 @@ export class TranscriptViewport extends DisposableContainer {
 		this.#newActivity = false;
 	}
 
+	/** Open at a component row and keep it in place as the transcript grows. */
+	showFrom(component: Component, row = 0): void {
+		this.#syncSession();
+		this.follow();
+		this.#position = { component, row };
+	}
+
+	leaveTenantOverviewPosition(): void {
+		if (typeof this.#position === "object" && this.#position.component instanceof TenantOverviewComponent) {
+			this.follow();
+		}
+	}
+
 	handleSelectionKey(data: string): boolean {
 		this.#syncSession();
 		const handled = this.#selection.handleKey(

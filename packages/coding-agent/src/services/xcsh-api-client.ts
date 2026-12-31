@@ -288,18 +288,15 @@ export class XCSHApiClient {
 		signal: AbortSignal,
 		tenantId?: string,
 	) {
+		if (section === "publicIps") {
+			return this.readConsoleInventory(ADMIN_PUBLIC_IP_ROUTE, "system", signal, { publicIpSpec: true });
+		}
 		const paths = {
 			settings: TENANT_SETTINGS_PATH,
 			idm: TENANT_IDM_PATH,
 			support: TENANT_SUPPORT_ACCESS_PATH,
 			flow: TENANT_FLOW_PATH,
 			logo: TENANT_LOGO_PATH,
-			publicIps: inventoryCollectionPath(
-				ADMIN_PUBLIC_IP_ROUTE,
-				"system",
-				this.#delegatedTenant ? "managed_support" : "direct",
-				{ publicIpSpec: true },
-			),
 		};
 		if (
 			section === "summary" &&
@@ -312,7 +309,7 @@ export class XCSHApiClient {
 			"GET",
 			undefined,
 			signal,
-			section === "publicIps" ? 8 * 1024 * 1024 : 1024 * 1024,
+			1024 * 1024,
 			this.#timeoutMs,
 			crypto.randomUUID(),
 			section === "logo",
