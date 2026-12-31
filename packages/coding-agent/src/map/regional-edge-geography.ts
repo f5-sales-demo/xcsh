@@ -199,8 +199,8 @@ export function metroCamera(
 
 export function zoomProgress(elapsed: number, duration: number): number {
 	const t = Math.max(0, Math.min(1, elapsed / duration));
-	// Quintic easing, as used for the Codex TUI blossom morph and focus fade.
-	return t * t * t * (t * (t * 6 - 15) + 10);
+	// Cubic ease-in-out keeps the camera slow at both ends of the move.
+	return t * t * (3 - 2 * t);
 }
 
 export function interpolateCamera(from: MapBounds, to: MapBounds, elapsed: number, duration: number): MapBounds {
