@@ -6,6 +6,8 @@ const fixtureValue = {
 	duration: "923s",
 	"integer-string": "483",
 	name: "verified-setting",
+	version: "9.2024.6",
+	"display-name": "Example Group",
 	ip: "192.0.2.37",
 	cidr: "198.51.100.0/24",
 	timestamp: "2032-03-04T05:06:07Z",

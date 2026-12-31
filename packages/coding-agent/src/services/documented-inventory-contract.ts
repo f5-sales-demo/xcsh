@@ -19,6 +19,8 @@ export type DocumentedInventoryField = {
 				| "reference"
 				| "references"
 				| "name"
+				| "version"
+				| "display-name"
 				| "ip"
 				| "cidr"
 				| "timestamp"
