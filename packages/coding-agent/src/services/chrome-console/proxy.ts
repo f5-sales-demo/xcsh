@@ -14,7 +14,7 @@ import {
 	siteMapGraphPaths,
 } from "./routes";
 import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
-import { validWaapDashboardRead, waapDashboardNamespace, waapDashboardReads } from "./waap-survey";
+import { validWaapDashboardRead, waapReportReads, waapReportScope } from "./waap-survey";
 
 const MAX_BODY = 1024 * 1024;
 export const consoleBoundaryHeader = "x-xcsh-console-boundary";
@@ -43,7 +43,7 @@ interface ProxyOptions {
 	requestTimeoutMs?: number;
 	siteMapNamespace?: string;
 	accessLogReportReads?: true;
-	waapDashboard?: { path: string; currentPage: () => string | undefined };
+	waapReport?: { path: string; currentPage: () => string | undefined };
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -204,11 +204,10 @@ async function forward(
 		surveyQuery && graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
 	const accessLogRead =
 		surveyQuery && options.accessLogReportReads && accessLogQueryPaths(options.prefix).includes(target);
-	const dashboard = options.waapDashboard;
-	const waapNamespace = surveyQuery && dashboard ? waapDashboardNamespace(dashboard.path) : undefined;
-	const dashboardActive = () => dashboard?.currentPage() === `${origin}${options.prefix}${dashboard?.path}`;
-	const waapRead =
-		waapNamespace && dashboardActive() ? waapDashboardReads(options.prefix, waapNamespace).get(target) : undefined;
+	const selected = options.waapReport;
+	const waapScope = surveyQuery && selected ? waapReportScope(selected.path) : undefined;
+	const reportActive = () => selected?.currentPage() === `${origin}${options.prefix}${selected?.path}`;
+	const waapRead = waapScope && reportActive() ? waapReportReads(options.prefix, waapScope).get(target) : undefined;
 	const request = waapRead
 		? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
 		: graphRead || accessLogRead
@@ -283,8 +282,8 @@ async function forward(
 					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
 				if (
 					waapRead &&
-					waapNamespace &&
-					!validWaapDashboardRead(value as Record<string, unknown>, waapRead, waapNamespace)
+					waapScope &&
+					!validWaapDashboardRead(value as Record<string, unknown>, waapRead, waapScope.namespace)
 				)
 					return refuse(res, 400, "WAAP dashboard read does not match the selected namespace or query shape.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
@@ -303,8 +302,8 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
-	if (waapRead && !dashboardActive())
-		return refuse(res, 405, "The selected WAAP dashboard is no longer active.", "method-refused");
+	if (waapRead && !reportActive())
+		return refuse(res, 405, "The selected WAAP report is no longer active.", "method-refused");
 	const url = new URL(options.upstream + request.path + request.query);
 	// Bind the observation to the action that issued the browser request.
 	const capture = observer?.(new URL(target, options.upstream), method);
@@ -345,7 +344,10 @@ async function forward(
 		if (request.kind !== "page" && /(?:html|svg)/i.test(type) && request.kind !== "asset") {
 			return refuse(res, 502, "Unexpected Console API response.");
 		}
-		if (request.kind === "asset" && /^text\/html(?:;|$)/i.test(type)) {
+		if (request.kind === "asset" && contentType === "text/html") {
+			// An automatic favicon lookup can receive the Console's HTML fallback.
+			if (request.path === "/favicon.ico" && (upstream.ok || upstream.status === 404))
+				return refuse(res, 404, "Console favicon is unavailable.");
 			return refuse(res, 502, "Unexpected Console asset response.");
 		}
 		const encoding = upstream.headers.get("content-encoding")?.trim().toLowerCase();

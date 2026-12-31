@@ -385,7 +385,7 @@ describe("Chrome Console proxy", () => {
 			signal: new AbortController().signal,
 			mode: "survey",
 			bootstrapReads: true,
-			waapDashboard: { path: dashboard, currentPage: () => currentPage },
+			waapReport: { path: dashboard, currentPage: () => currentPage },
 			fetch: (async url => {
 				forwarded.push(String(url));
 				return Response.json({});
@@ -424,6 +424,46 @@ describe("Chrome Console proxy", () => {
 		expect((await post(scope + stats)).headers["x-xcsh-console-boundary"]).toBe("method-refused");
 		expect(forwarded).toEqual([support + scope + stats, support + scope + waapReads[0]]);
 	});
+
+	test.each(["malicious-users", "threat-campaigns"])(
+		"limits the selected %s report to its event aggregation",
+		async report => {
+			const path = `/web/workspaces/web-app-and-api-protection/namespaces/default/overview/security/${report}`;
+			let currentPage = "";
+			let forwarded = 0;
+			const upstream = async () => {
+				forwarded++;
+				return Response.json({});
+			};
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				signal: new AbortController().signal,
+				mode: "survey",
+				bootstrapReads: true,
+				waapReport: { path, currentPage: () => currentPage },
+				fetch: Object.assign(upstream, { preconnect: fetch.preconnect }),
+			});
+			currentPage = active.origin + prefix + path;
+			const post = {
+				method: "POST",
+				headers: { origin: active.origin, "content-type": "application/json" },
+				body: JSON.stringify({
+					aggs: {},
+					namespace: "default",
+					query: "",
+					start_time: "2026-12-30T12:00:00Z",
+					end_time: "2026-12-31T12:00:00Z",
+				}),
+			};
+			expect((await local(active, prefix + waapReads[2]!, post)).status).toBe(200);
+			expect((await local(active, prefix + waapReads[3]!, post)).status).toBe(405);
+			currentPage += "/other";
+			expect((await local(active, prefix + waapReads[2]!, post)).status).toBe(405);
+			expect(forwarded).toBe(1);
+		},
+	);
 
 	test.each(["", prefix])("admits audited data and validation POSTs only in preview (%s)", async scope => {
 		const upstreamRequests: Array<{ path: string; method?: string; body: string }> = [];
@@ -560,6 +600,26 @@ describe("Chrome Console proxy", () => {
 		expect((await local(active, prefix + path + overlay)).status).toBe(200);
 		expect((await local(active, "/managed_tenant/foreign" + path + overlay)).status).toBe(403);
 		expect(seen).toEqual([prefix + path]);
+	});
+
+	test("reports an HTML favicon fallback as missing and still refuses HTML at other asset paths", async () => {
+		let type = "text/html; charset=utf-8";
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			signal: new AbortController().signal,
+			mode: "survey",
+			fetch: Object.assign(async () => new Response("fixture", { headers: { "content-type": type } }), {
+				preconnect: fetch.preconnect,
+			}),
+		});
+		const icon = await local(active, "/favicon.ico");
+		expect(icon.status).toBe(404);
+		expect(icon.text).not.toContain("fixture");
+		expect((await local(active, "/cdn/app.js")).status).toBe(502);
+		type = "image/x-icon";
+		expect((await local(active, "/favicon.ico")).status).toBe(200);
 	});
 
 	test("forwards conditional and range headers while retaining private response handling", async () => {

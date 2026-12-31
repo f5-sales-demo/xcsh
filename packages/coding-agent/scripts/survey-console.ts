@@ -28,7 +28,7 @@ import {
 } from "../src/services/chrome-console/survey-queue";
 import { visitSurveyResponse } from "../src/services/chrome-console/survey-response";
 import { createSurveySession } from "../src/services/chrome-console/survey-session";
-import { waapDashboardNamespace } from "../src/services/chrome-console/waap-survey";
+import { waapReportScope } from "../src/services/chrome-console/waap-survey";
 import {
 	captureNextContextExecution,
 	consoleContextChangeSignal,
@@ -41,7 +41,7 @@ const usage =
 	"bun packages/coding-agent/scripts/survey-console.ts --profile SELECTOR --tenant SLUG " +
 	"--mode direct|managed_support --state-dir PRIVATE_DIRECTORY [--catalog PATH] " +
 	"[--namespace NAME | --tenant-wide | --inventory] [--seed-file PATH] [--responses | --bootstrap-reads] " +
-	"[--fixtures PATH] [--screenshots] [--max-routes COUNT | --route TEMPLATE [--rescan [--restart-controls] [--max-pages COUNT]]]";
+	"[--fixtures PATH] [--screenshots] [--max-routes COUNT | --route TEMPLATE [--max-pages COUNT] [--rescan [--restart-controls]]]";
 
 class SurveyError extends Error {}
 
@@ -131,7 +131,11 @@ async function run() {
 		(values.rescan && (!values.route || values.responses)) ||
 		(values["restart-controls"] && !values.rescan) ||
 		(maxPages !== undefined &&
-			(!values.rescan || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > maxSurveyPages)) ||
+			(!values.route ||
+				values.responses ||
+				!Number.isSafeInteger(maxPages) ||
+				maxPages < 1 ||
+				maxPages > maxSurveyPages)) ||
 		(values.responses && values["bootstrap-reads"]) ||
 		max < 1 ||
 		(max !== Infinity && !Number.isSafeInteger(max))
@@ -262,7 +266,7 @@ async function run() {
 			const siteNamespace = selectedReadPath ? siteMapNamespace(selectedReadPath) : undefined;
 			const accessLogReport = selectedJob?.template === ACCESS_LOG_REPORT && selectedReadPath === ACCESS_LOG_REPORT;
 			const session = createSurveySession(
-				async waapDashboard => {
+				async waapReport => {
 					let browser: ConsoleBrowser | undefined;
 					const proxy = await startConsoleProxy({
 						upstream: root.origin,
@@ -272,8 +276,8 @@ async function run() {
 						mode: "survey",
 						...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
 						siteMapNamespace: siteNamespace,
-						...(waapDashboard && {
-							waapDashboard: { path: waapDashboard, currentPage: () => browser?.page.url() },
+						...(waapReport && {
+							waapReport: { path: waapReport, currentPage: () => browser?.page.url() },
 						}),
 						...(accessLogReport ? { accessLogReportReads: true as const } : {}),
 					});
@@ -388,8 +392,7 @@ async function run() {
 							(!job.scan &&
 								savedResult?.coverage?.responses === "gap" &&
 								savedResult.coverage.interactions === "complete");
-						const dashboard =
-							values["bootstrap-reads"] && waapDashboardNamespace(target.path) ? target.path : undefined;
+						const dashboard = values["bootstrap-reads"] && waapReportScope(target.path) ? target.path : undefined;
 						return surveyAttempts(
 							async attempt =>
 								session.use(async ({ proxy, browser }) => {
