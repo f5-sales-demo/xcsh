@@ -157,16 +157,15 @@ export class TenantOverviewComponent implements Component {
 		const lines = ["", ...renderHeading(`Tenant Overview · ${tenant}`, width, consoleLinks.overview)];
 		const profile = scope === "Managed" && this.supportProfile ? ` · ${this.supportProfile}` : "";
 		lines.push(...wrapTextWithAnsi(theme.fg("muted", `Scope · ${scope}${profile}`), width));
-		const vip = tenantOverviewFields.ipv4.label;
 		const summary = this.#sections.get("summary");
 		lines.push(
 			...renderBlock(
 				{
 					rows: [
 						[
-							vip,
+							"Default IPv4 VIP",
 							Array.isArray(summary)
-								? (this.#field("summary", vip) ?? "No data returned")
+								? (this.#field("summary", tenantOverviewFields.ipv4.label) ?? "No data returned")
 								: (summary ?? "Loading"),
 						],
 						[tenantOverviewFields.publicIps.label, this.#publicIpStatus, consoleLinks.publicIps],

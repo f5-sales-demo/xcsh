@@ -200,7 +200,7 @@ describe("Tenant Overview loopback reads", () => {
 				});
 				try {
 					expect(await vip.promise).toHaveProperty("result.value", [
-						["Default IPv4 VIP", "192.0.2.1"],
+						["Default public IPv4 VIP", "192.0.2.1"],
 						["Default public IPv6 VIP", "2001:db8::1"],
 						["Persistent log storage region", "US"],
 					]);

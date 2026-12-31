@@ -876,6 +876,12 @@ test.each([
 		expect(viewport.navigate("\x1b[6~")).toBe(true);
 	}
 	expect(visible().join("\n")).toContain("Public IP Addresses table detail");
+
+	viewport.showFrom(card, 1);
+	expect(visible()[0]).toBe(heading);
+	viewport.leaveTenantOverviewPosition();
+	viewport.addChild(new Text("Namespace inventory", 0, 0));
+	expect(visible().join("\n")).toContain("Namespace inventory");
 });
 
 test.each([

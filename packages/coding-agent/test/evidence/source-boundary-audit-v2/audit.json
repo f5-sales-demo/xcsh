@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d0efa83abc3eee7165acb70e6b05d92055c17c04",
-  "fingerprint": "ae684c7e2cb78159f8f06e9caf48973811b0f4f311450f09b3bce46c2601c22a",
+  "revision": "72148c15e8fef75e7db922ec5f39dc5188b35fc1",
+  "fingerprint": "4233ce3fd7f6a1e5e1df4cf0bb794df185166b474528aec81dca2368739048c2",
   "counts": {
     "total": 288,
     "components": 134,
@@ -8707,7 +8707,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "0cbe4013a3ae2154cdfc30abbac550a8e2f12ced408a52499a2cfec011830e8f",
+      "sha256": "4798481023e73f61f022e66d5f1a7865682fbcd28185ab2b907564f3336b6e95",
       "exports": [
         "TenantOverviewComponent"
       ],
@@ -8954,7 +8954,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "069ca91fe02b4bc0127b49ef3d5751f23c9fd038d13747b7790c44773f80be33",
+      "sha256": "d26a11e7f43c5c4c926ff03ea8bee930a43d2e3e4c4aeb5aa532dc2dd34e1d1a",
       "exports": [
         "TranscriptViewport"
       ],
@@ -9335,7 +9335,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "2e626d24a7a33f2ace4f80306a180253692cccc5c682713c196f05d95a1bca14",
+      "sha256": "28a800a9bbfc0e6cb1101fba47bead1c714bc8a54eb78ea9b24c4afafcaa5ad0",
       "exports": [
         "InputController"
       ],
@@ -12419,6 +12419,7 @@
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-disclosure.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
         "packages/coding-agent/test/udp-load-balancer-resource.test.ts",
         "packages/coding-agent/test/waap-inventory.test.ts",

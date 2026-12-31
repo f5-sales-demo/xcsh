@@ -80,7 +80,7 @@ export const tenantOverviewFields: Readonly<Record<TenantOverviewFieldId, Field>
 	},
 	company: { source: "settings", group: identity, label: "Company", select: o => text(o.company_name) },
 	logo: { source: "logo", group: identity, label: "Tenant logo" },
-	ipv4: { source: "summary", group: network, label: "Default IPv4 VIP", select: o => ip(o.vip, 4) },
+	ipv4: { source: "summary", group: network, label: "Default public IPv4 VIP", select: o => ip(o.vip, 4) },
 	ipv6: { source: "summary", group: network, label: "Default public IPv6 VIP", select: o => ip(o.vip_v6, 6) },
 	logStorageRegion: {
 		source: "summary",

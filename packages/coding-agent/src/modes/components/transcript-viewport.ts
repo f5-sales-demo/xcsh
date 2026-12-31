@@ -812,6 +812,12 @@ export class TranscriptViewport extends DisposableContainer {
 		this.#position = { component, row };
 	}
 
+	leaveTenantOverviewPosition(): void {
+		if (typeof this.#position === "object" && this.#position.component instanceof TenantOverviewComponent) {
+			this.follow();
+		}
+	}
+
 	handleSelectionKey(data: string): boolean {
 		this.#syncSession();
 		const handled = this.#selection.handleKey(
