@@ -63,82 +63,116 @@ test.each(requalifiedListCases)("links the requalified list %s in %s at the pinn
 	}
 });
 
-const dnsMonitorRoute = "route-1e703bbadefbd82617cb";
-const dnsDashboardRoute = "route-7cd2d491392644985b7a";
-
-test.each(modes)("links the qualified DNS Monitors dashboard and report in %s", async mode => {
-	const namespace = "dns-demo";
-	const route = consoleInventoryRoute(dnsMonitorRoute)!;
-	const base =
-		mode === "direct" ? origin : "https://example-support.console.ves.volterra.io/managed_tenant/example-corp";
-	const console = { base, mode, namespace };
-	const target = `${base}/web/workspaces/observability/namespaces/${namespace}/synthetic-monitors/dns-monitors/dashboard`;
-	const collection = `/api/observability/synthetic_monitor/namespaces/${namespace}/v1_dns_monitors`;
-	const objectPath = `${collection}/${subject}`;
-	const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id", secrets: [secret] };
-	const signal = new AbortController().signal;
-	const calls: string[] = [];
-	let status = 200;
-	const client = new XCSHApiClient({
-		apiUrl: base,
-		apiToken: secret,
-		...(mode === "managed_support" && { delegatedTenant: { routeName: scope.tenant, tenantId: scope.tenantId } }),
-		fetch: async (input, init) => {
-			expect(init?.method).toBe("GET");
-			calls.push(String(input));
-			return Response.json(
-				{
-					metadata: { name: subject, namespace },
-					tenant: scope.tenant,
-					spec: {
-						domain: "monitor.example.test",
-						protocol: "UDP",
-						record_type: "AAAA",
-						lookup_timeout: 5000,
-						note: secret,
-					},
-				},
-				{ status },
-			);
+const monitorDashboardCases = [
+	{
+		label: "DNS Monitors",
+		route: "route-1e703bbadefbd82617cb",
+		dashboard: "route-7cd2d491392644985b7a",
+		segment: "dns-monitors",
+		collection: "v1_dns_monitors",
+		spec: {
+			domain: "monitor.example.test",
+			protocol: "UDP",
+			record_type: "AAAA",
+			lookup_timeout: 5000,
+			note: secret,
 		},
-	});
+		markers: [
+			"| Monitored DNS domain | monitor.example.test |",
+			"| DNS transport | UDP |",
+			"| DNS record type | AAAA |",
+			"| Lookup timeout | 5000 |",
+		],
+		facts: ["DNS transport · UDP", "DNS record type · AAAA", "Lookup timeout · 5000"],
+	},
+	{
+		label: "HTTP Monitors",
+		route: "route-eca3a51a40e460a9cea3",
+		dashboard: "route-5b45f9e2333ee464fcb0",
+		segment: "http-monitors",
+		collection: "v1_http_monitors",
+		spec: {
+			get: {},
+			response_timeout: 3200,
+			response_codes: [200, 204],
+			follow_redirects: false,
+			url: `https://unlisted.example.test/check?token=${secret}`,
+			request_headers: [{ name: "Authorization", value: secret }],
+		},
+		markers: [
+			"| GET probe | Configured |",
+			"| Response timeout | 3200 |",
+			"| Expected response codes | 2 |",
+			"| Follow redirects | No |",
+		],
+		facts: ["GET probe · Configured", "Response timeout · 3200", "Expected response codes · 2"],
+	},
+] as const;
 
-	expect(route.consoleLinks[mode]).toBe(`${dnsDashboardRoute}/${mode}`);
-	expect(consoleInventoryLink(console, route, namespace)).toMatchObject({ routeId: dnsDashboardRoute, url: target });
-	expect(consoleInventoryLink(console, route, "invalid/namespace")).toBeUndefined();
-	expect(inventoryObjectPath(route.id, namespace, mode, subject)).toBe(objectPath);
-	const read = () =>
-		readInventoryResourceDocument(client, route, subject, scope, new Map(), () => {}, signal, {
-			console,
-			analyze: async analysis => {
-				expect(JSON.stringify(analysis.prepare())).not.toContain(secret);
-				return analysis.render('{"order":["setting1","setting2","setting3"]}');
+test.each(monitorDashboardCases.flatMap(entry => modes.map(mode => [entry.label, mode, entry] as const)))(
+	"links the qualified %s dashboard and report in %s",
+	async (_label, mode, fixture) => {
+		const namespace = "monitor-demo";
+		const route = consoleInventoryRoute(fixture.route)!;
+		const base =
+			mode === "direct" ? origin : "https://example-support.console.ves.volterra.io/managed_tenant/example-corp";
+		const console = { base, mode, namespace };
+		const target = `${base}/web/workspaces/observability/namespaces/${namespace}/synthetic-monitors/${fixture.segment}/dashboard`;
+		const collection = `/api/observability/synthetic_monitor/namespaces/${namespace}/${fixture.collection}`;
+		const objectPath = `${collection}/${subject}`;
+		const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id", secrets: [secret] };
+		const signal = new AbortController().signal;
+		const calls: string[] = [];
+		let status = 200;
+		const client = new XCSHApiClient({
+			apiUrl: base,
+			apiToken: secret,
+			...(mode === "managed_support" && { delegatedTenant: { routeName: scope.tenant, tenantId: scope.tenantId } }),
+			fetch: async (input, init) => {
+				expect(init?.method).toBe("GET");
+				calls.push(String(input));
+				return Response.json(
+					{ metadata: { name: subject, namespace }, tenant: scope.tenant, spec: fixture.spec },
+					{ status },
+				);
 			},
 		});
-	const report = await read();
-	expect(report?.markdown).toContain(`(<${target}>)`);
-	expect(report?.consoleLinks).toEqual(new Set([target]));
-	for (const marker of [
-		"| Monitored DNS domain | monitor.example.test |",
-		"| DNS transport | UDP |",
-		"| DNS record type | AAAA |",
-		"| Lookup timeout | 5000 |",
-	])
-		expect(report?.markdown).toContain(marker);
-	expect(report?.markdown).not.toContain(secret);
-	const summary = await report?.analyze?.(signal);
-	for (const fact of ["DNS transport · UDP", "DNS record type · AAAA", "Lookup timeout · 5000"])
-		expect(summary).toContain(fact);
 
-	status = 404;
-	const unavailable = await read();
-	expect(unavailable?.markdown).toContain("XC could not find this resource.");
-	expect(unavailable?.markdown).not.toContain(target);
-	expect(unavailable?.markdown).not.toContain(secret);
-	expect(unavailable?.consoleLinks?.size ?? 0).toBe(0);
-	expect(unavailable?.analyze).toBeUndefined();
-	expect(calls).toEqual([base + objectPath, base + objectPath]);
-});
+		expect(route.consoleLinks[mode]).toBe(`${fixture.dashboard}/${mode}`);
+		expect(consoleInventoryLink(console, route, namespace)).toMatchObject({
+			routeId: fixture.dashboard,
+			url: target,
+		});
+		expect(consoleInventoryLink(console, route, "invalid/namespace")).toBeUndefined();
+		expect(inventoryObjectPath(route.id, namespace, mode, subject)).toBe(objectPath);
+		const read = () =>
+			readInventoryResourceDocument(client, route, subject, scope, new Map(), () => {}, signal, {
+				console,
+				analyze: async analysis => {
+					expect(JSON.stringify(analysis.prepare())).not.toContain(secret);
+					expect(JSON.stringify(analysis.prepare())).not.toContain("unlisted.example.test");
+					return analysis.render('{"order":["setting1","setting2","setting3"]}');
+				},
+			});
+		const report = await read();
+		expect(report?.markdown).toContain(`(<${target}>)`);
+		expect(report?.consoleLinks).toEqual(new Set([target]));
+		for (const marker of fixture.markers) expect(report?.markdown).toContain(marker);
+		expect(report?.markdown).not.toContain(secret);
+		expect(report?.markdown).not.toContain("unlisted.example.test");
+		const summary = await report?.analyze?.(signal);
+		for (const fact of fixture.facts) expect(summary).toContain(fact);
+
+		status = 404;
+		const unavailable = await read();
+		expect(unavailable?.markdown).toContain("XC could not find this resource.");
+		expect(unavailable?.markdown).not.toContain(target);
+		expect(unavailable?.markdown).not.toContain(secret);
+		expect(unavailable?.consoleLinks?.size ?? 0).toBe(0);
+		expect(unavailable?.analyze).toBeUndefined();
+		expect(calls).toEqual([base + objectPath, base + objectPath]);
+	},
+);
 
 const endpointPolicyCases = [
 	[

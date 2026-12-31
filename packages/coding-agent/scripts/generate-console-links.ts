@@ -701,38 +701,55 @@ for (const [id, mode, , listPath] of scopedRequalifiedLists) {
 	)
 		throw new Error(`Requalified Console list has no matching inventory reader for ${id}/${mode}`);
 }
-// Chrome reached the same DNS Monitors view in both scopes from the parent and dashboard in xcsh#7131.
-const dnsMonitorId = "route-1e703bbadefbd82617cb";
-const dnsDashboardId = "route-7cd2d491392644985b7a";
-const dnsMonitorTemplate = "/web/workspaces/observability/namespaces/{ns}/synthetic-monitors/dns-monitors";
-const dnsMonitor = projection.find(route => route[0] === dnsMonitorId);
-const dnsDashboard = projection.find(route => route[0] === dnsDashboardId);
-const dnsInventory = inventory.find(route => route.id === dnsMonitorId);
-if (
-	dnsMonitor?.[1] !== dnsMonitorTemplate ||
-	dnsMonitor[5] !== "list" ||
-	!dnsMonitor[4].includes("v1_dns_monitor") ||
-	dnsDashboard?.[1] !== `${dnsMonitorTemplate}/dashboard` ||
-	dnsDashboard[5] !== "page" ||
-	dnsMonitor[2] !== "observability" ||
-	dnsDashboard[2] !== dnsMonitor[2] ||
-	dnsInventory?.scope.kind !== "namespace" ||
-	dnsInventory.reader?.kind !== "collection" ||
-	dnsInventory.reader.path !== "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_dns_monitors" ||
-	dnsInventory.reader.operation !== "ves.io.schema.observability.synthetic_monitor.v1_dns_monitor.API.List"
-)
-	throw new Error("DNS Monitors no longer matches the qualified parent, dashboard, and inventory reader.");
-for (const [index, mode] of modes.entries()) {
-	const dashboardEvidence = dnsDashboard[6][index];
+// Chrome reached each exact dashboard and rendered the same scoped collection from both entry points
+// in direct and managed scopes. See xcsh#7131 and xcsh#7142.
+const monitorDashboards = [
+	{
+		label: "DNS Monitors",
+		routeId: "route-1e703bbadefbd82617cb",
+		dashboardId: "route-7cd2d491392644985b7a",
+		segment: "dns-monitors",
+		kind: "v1_dns_monitor",
+	},
+	{
+		label: "HTTP Monitors",
+		routeId: "route-eca3a51a40e460a9cea3",
+		dashboardId: "route-5b45f9e2333ee464fcb0",
+		segment: "http-monitors",
+		kind: "v1_http_monitor",
+	},
+] as const;
+for (const { label, routeId, dashboardId, segment, kind } of monitorDashboards) {
+	const template = `/web/workspaces/observability/namespaces/{ns}/synthetic-monitors/${segment}`;
+	const parent = projection.find(route => route[0] === routeId);
+	const dashboard = projection.find(route => route[0] === dashboardId);
+	const row = inventory.find(route => route.id === routeId);
 	if (
-		dnsMonitor[6][index] ||
-		dnsMonitor[8]?.[index] !== dnsDashboardId ||
-		!dashboardEvidence ||
-		dnsInventory.consoleLinks[mode] ||
-		!dnsInventory.reader.modes.includes(mode)
+		parent?.[1] !== template ||
+		parent[5] !== "list" ||
+		!parent[4].includes(kind) ||
+		dashboard?.[1] !== `${template}/dashboard` ||
+		dashboard[5] !== "page" ||
+		parent[2] !== "observability" ||
+		dashboard[2] !== parent[2] ||
+		row?.scope.kind !== "namespace" ||
+		row.reader?.kind !== "collection" ||
+		row.reader.path !== `/api/observability/synthetic_monitor/namespaces/{namespace}/${kind}s` ||
+		row.reader.operation !== `ves.io.schema.observability.synthetic_monitor.${kind}.API.List`
 	)
-		throw new Error(`DNS Monitors dashboard no longer matches the qualified ${mode} redirect.`);
-	dnsInventory.consoleLinks[mode] = dashboardEvidence;
+		throw new Error(`${label} no longer matches the qualified parent, dashboard, and inventory reader.`);
+	for (const [index, mode] of modes.entries()) {
+		const dashboardEvidence = dashboard[6][index];
+		if (
+			parent[6][index] ||
+			parent[8]?.[index] !== dashboardId ||
+			!dashboardEvidence ||
+			row.consoleLinks[mode] ||
+			!row.reader.modes.includes(mode)
+		)
+			throw new Error(`${label} dashboard no longer matches the qualified ${mode} redirect.`);
+		row.consoleLinks[mode] = dashboardEvidence;
+	}
 }
 await emit("inventory", inventory);
 await emit("inventory-navigation", projectConsoleInventoryNavigation(catalog, inventory));
