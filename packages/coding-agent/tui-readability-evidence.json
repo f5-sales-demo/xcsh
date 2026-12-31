@@ -142,14 +142,14 @@
       "85a6a935"
     ],
     "packages/coding-agent/src/modes/components/cloudstatus-card.ts": [
-      "56a9c1c0",
-      "897a43da",
-      "ce72f478",
-      "d2b4c80f",
-      "befda997",
-      "dd252334",
-      "671d8511",
-      "6b501378"
+      "9284751b",
+      "e29d671d",
+      "6537ccd3",
+      "c24be980",
+      "da9c9751",
+      "a0a6eb1c",
+      "af111d1a",
+      "12033c39"
     ],
     "packages/coding-agent/src/modes/components/command-center.ts": [
       "fb677c75",
@@ -572,14 +572,14 @@
       "b5074c46"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "c05a7c05",
-      "977803c7",
-      "31293645",
-      "ed13f59a",
-      "72d5d0d2",
-      "e1c916ff",
-      "54fe1c57",
-      "5192c56b"
+      "f1b7c471",
+      "094a6e88",
+      "e6c450f9",
+      "9f0294d8",
+      "b03d9c7d",
+      "5c8f1937",
+      "ece8b8df",
+      "5d7af87c"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -2445,19 +2445,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 587,
+      "line": 598,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 588,
+      "line": 599,
       "sink": "SelectList",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 640,
+      "line": 651,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

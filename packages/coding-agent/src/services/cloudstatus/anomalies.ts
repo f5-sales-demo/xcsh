@@ -74,6 +74,26 @@ const componentDisruption = new Map([
 const changeTitle =
 	/\b(?:capacity expansion|maintenance pause|ip (?:address |subnet )?(?:change|migration)|(?:service |platform )?migration|decommission(?:ing)?|retirement|operational change)\b/i;
 
+export function cloudstatusOutagesOnly(question: string, topics: readonly CloudstatusTopic[]): boolean {
+	return (
+		topics.length === 1 &&
+		topics[0] === "disruption" &&
+		/\boutages?\b/i.test(question) &&
+		!/\b(?:incidents?|disruptions?|degrad(?:ed|ation))\b/i.test(question)
+	);
+}
+
+function isOutageStatus(status: string | undefined): boolean {
+	return status === "partial_outage" || status === "major_outage";
+}
+
+function publishedOutageTitle(name: string): boolean {
+	return (
+		/\boutages?\b/i.test(name) &&
+		!/\b(?:informational|no|possible|potential|planned|prevented|resolved|restored)\b/i.test(name)
+	);
+}
+
 function utcTime(value: string | undefined): number | undefined {
 	if (!value || !/T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) return;
 	const time = Date.parse(value);
@@ -193,6 +213,7 @@ export function selectCloudstatusEvidence(
 	if (!briefing || now === undefined) return { findings, coverage: ["F5’s public status summary is unavailable."] };
 
 	const scopeQuery = query || serviceQuery(briefing, question);
+	const outagesOnly = cloudstatusOutagesOnly(question, topics);
 	const groups = scopeQuery ? findComponents(briefing.groups, scopeQuery) : briefing.groups;
 	const scope = new Map(
 		groups
@@ -243,23 +264,34 @@ export function selectCloudstatusEvidence(
 
 	const currentIncidents = new Set(briefing.incidents.map(notice => notice.id));
 	const allComponents = new Map(
-		briefing.groups.flatMap(group => [group, ...group.members]).map(item => [item.id, item.name]),
+		briefing.groups.flatMap(group => [group, ...group.members]).map(item => [item.id, item]),
 	);
 	const represented = new Set<string>();
 	for (const notice of notices.values()) {
 		const ids = notice.affectedIds ?? [];
 		const capacitySites = /\bcapacity expansion\b/i.test(notice.name)
 			? ids.filter(id => {
-					const city = allComponents.get(id)?.split(/\s*[(,]/, 1)[0];
+					const city = allComponents.get(id)?.name.split(/\s*[(,]/, 1)[0];
 					return city && includesWords(notice.name, city);
 				})
 			: [];
-		const scopedIds = (capacitySites.length ? capacitySites : ids).filter(id => scope.has(id));
+		let scopedIds = (capacitySites.length ? capacitySites : ids).filter(id => scope.has(id));
 		if (
 			(ids.length && !scopedIds.length) ||
 			(scopeQuery && !scopedIds.length && !includesWords(notice.name, scopeQuery))
 		)
 			continue;
+		if (outagesOnly && currentIncidents.has(notice.id)) {
+			const outageIds = ids.filter(id => isOutageStatus(allComponents.get(id)?.status));
+			const matchingOutages = scopedIds.filter(id => outageIds.includes(id));
+			if (matchingOutages.length) scopedIds = matchingOutages;
+			else if (
+				outageIds.length ||
+				!publishedOutageTitle(notice.name) ||
+				(scopeQuery && !includesWords(notice.name, scopeQuery))
+			)
+				continue;
+		}
 		const names = [...new Set(scopedIds.map(id => clean(scope.get(id)!)))];
 		const affectedScope = names.length
 			? names.slice(0, 3).join(", ") + (names.length > 3 ? ` +${names.length - 3} listed components` : "")
@@ -322,10 +354,18 @@ export function selectCloudstatusEvidence(
 
 	if (topics.includes("disruption")) {
 		for (const group of groups) {
-			const memberFindings = group.members.filter(member => componentDisruption.has(member.status));
+			const memberFindings = group.members.filter(member =>
+				outagesOnly ? isOutageStatus(member.status) : componentDisruption.has(member.status),
+			);
 			for (const component of memberFindings.length ? memberFindings : [group]) {
 				const status = componentDisruption.get(component.status);
-				if (!status || !scope.has(component.id) || represented.has(component.id)) continue;
+				if (
+					!status ||
+					(outagesOnly && !isOutageStatus(component.status)) ||
+					!scope.has(component.id) ||
+					represented.has(component.id)
+				)
+					continue;
 				findings.push({
 					id: `component:${component.id}`,
 					topic: "disruption",
@@ -340,7 +380,7 @@ export function selectCloudstatusEvidence(
 			groups.some(group => group.members.some(member => member.status === "unknown")) ||
 			(!scopeQuery &&
 				!findings.some(item => item.topic === "disruption") &&
-				["minor", "major", "critical"].includes(briefing.indicator))
+				(outagesOnly ? ["major", "critical"] : ["minor", "major", "critical"]).includes(briefing.indicator))
 		)
 			coverage.add("F5’s public component evidence has incomplete disruption coverage.");
 	}

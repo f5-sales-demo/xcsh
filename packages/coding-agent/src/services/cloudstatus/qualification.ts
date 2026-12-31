@@ -1,5 +1,5 @@
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import { Effort, type Model } from "@f5-sales-demo/pi-ai";
+import { Effort, type Model, ReasoningEffort } from "@f5-sales-demo/pi-ai";
 import type { ModelFamilyId } from "../../routing/model-families";
 import { type FamilyRoutes, modelSelector } from "../../routing/model-family-registry";
 import type { RoutingTier } from "../../routing/types";
@@ -12,7 +12,7 @@ type Qualification = {
 	selector: string;
 	api: Model["api"];
 	thinking: ThinkingLevel;
-	effort: ReturnType<typeof toReasoningEffort>;
+	effort: ReasoningEffort | undefined;
 	seed: string;
 };
 
@@ -52,6 +52,15 @@ const qualifications: readonly Qualification[] = [
 		api: "openai-responses",
 		thinking: ThinkingLevel.Low,
 		effort: Effort.Low,
+		seed: "cloudstatus-order-v3",
+	},
+	{
+		family: "abliteration/abliteration",
+		tier: "utility",
+		selector: "abliteration/abliterated-model-large-flash",
+		api: "openai-completions",
+		thinking: ThinkingLevel.Off,
+		effort: ReasoningEffort.None,
 		seed: "cloudstatus-order-v3",
 	},
 ];
