@@ -72,14 +72,14 @@
       "2bbda348"
     ],
     "packages/coding-agent/src/map/regional-edge-explorer.ts": [
-      "7c1d2906",
-      "329cbdd7",
-      "cfbdfaa1",
-      "64343b84",
-      "d5be4d06",
-      "c1c481ed",
-      "f1f1c185",
-      "2f8d8122"
+      "adac8fe6",
+      "5fadf135",
+      "34f948cc",
+      "4100aab3",
+      "b8c44acd",
+      "f172e755",
+      "38e9f648",
+      "f9288666"
     ],
     "packages/coding-agent/src/modes/components/agent-dashboard.ts": [
       "8f6b8437",
@@ -1071,37 +1071,31 @@
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 495,
+      "line": 508,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 497,
+      "line": 510,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 512,
+      "line": 525,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 513,
+      "line": 526,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 543,
-      "sink": "truncateToWidth",
-      "entry": "coding-agent-previews"
-    },
-    {
-      "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 549,
+      "line": 556,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
@@ -1113,7 +1107,13 @@
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 637,
+      "line": 575,
+      "sink": "truncateToWidth",
+      "entry": "coding-agent-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
+      "line": 650,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },

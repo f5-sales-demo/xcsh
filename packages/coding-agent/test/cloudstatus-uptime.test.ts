@@ -25,7 +25,9 @@ import {
 import { selectRegionalEdges } from "../src/map/regional-edge-data";
 import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
 import {
+	type CameraLeg,
 	countryCamera,
+	createCameraPath,
 	fitMercatorFrame,
 	fitNorthAnchoredFrame,
 	interpolateCamera,
@@ -772,6 +774,66 @@ test("moves the center toward a metro before tightening the view and retraces it
 		const inward = interpolateCamera(world, metro, elapsed, duration, true);
 		const outward = interpolateCamera(metro, world, duration - elapsed, duration, true);
 		for (const [edge, coordinate] of inward.entries()) expect(coordinate).toBeCloseTo(outward[edge]!, 8);
+	}
+});
+
+test("blends pan and scale through the same fitted views in both directions", () => {
+	const world: MapBounds = [-150, -50, 145, 62];
+	const continent: MapBounds = [-134, 15, -51, 56];
+	const country: MapBounds = [-83, 41, -70, 49];
+	const metro: MapBounds = [-74.1, 45.25, -73.1, 45.75];
+	const legs = [
+		{ from: world, to: continent, duration: 1200, metroReframe: false },
+		{ from: continent, to: country, duration: 1200, metroReframe: false },
+		{ from: country, to: metro, duration: 1500, metroReframe: true },
+	] as const;
+	const reverse = (leg: CameraLeg) => ({ ...leg, from: leg.to, to: leg.from });
+	const toward = createCameraPath(legs);
+	const away = createCameraPath([reverse(legs[2]), reverse(legs[1]), reverse(legs[0])]);
+	const coordinates = ([west, south, east, north]: MapBounds) => [
+		(west + east) / 2,
+		(projectLatitude(south) + projectLatitude(north)) / 2,
+		Math.log(east - west),
+		Math.log(projectLatitude(north) - projectLatitude(south)),
+	];
+
+	expect(toward(0)).toBe(world);
+	expect(toward(1200)).toBe(continent);
+	expect(toward(2400)).toBe(country);
+	expect(toward(3900)).toBe(metro);
+	expect(toward(3150)).toEqual(interpolateCamera(country, metro, 750, 1500, true));
+
+	for (const seam of [1200, 2400]) {
+		const step = 0.1;
+		const earlier = coordinates(toward(seam - 2 * step));
+		const before = coordinates(toward(seam - step));
+		const at = coordinates(toward(seam));
+		const after = coordinates(toward(seam + step));
+		const later = coordinates(toward(seam + 2 * step));
+		for (const [axis, value] of at.entries()) {
+			expect((after[axis]! - value) / step).toBeCloseTo((value - before[axis]!) / step, 4);
+			expect((value - 2 * before[axis]! + earlier[axis]!) / step ** 2).toBeCloseTo(0, 5);
+			expect((later[axis]! - 2 * after[axis]! + value) / step ** 2).toBeCloseTo(0, 5);
+		}
+		expect((after[2]! - at[2]!) / step).toBeLessThan(-0.00005);
+		expect((after[3]! - at[3]!) / step).toBeLessThan(-0.00005);
+	}
+
+	let start = 0;
+	for (const leg of legs) {
+		const from = coordinates(leg.from);
+		const to = coordinates(leg.to);
+		for (let elapsed = start; elapsed <= start + leg.duration; elapsed += 50) {
+			const value = toward(elapsed);
+			for (const [axis, coordinate] of coordinates(value).entries()) {
+				expect(coordinate).toBeGreaterThanOrEqual(Math.min(from[axis]!, to[axis]!) - 1e-8);
+				expect(coordinate).toBeLessThanOrEqual(Math.max(from[axis]!, to[axis]!) + 1e-8);
+			}
+			for (const [edge, coordinate] of value.entries()) {
+				expect(coordinate).toBeCloseTo(away(3900 - elapsed)[edge]!, 8);
+			}
+		}
+		start += leg.duration;
 	}
 });
 
