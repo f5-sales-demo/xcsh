@@ -88,6 +88,8 @@ test("only explicit navigation screenshot requests opt in", () => {
 		"How does last week's Audit Logs view look? Show me a screenshot.",
 		"Can you open the two pages and show me screenshots of them in your answer?",
 		"Open page A and then page B, taking a screenshot after each navigation.",
+		"Open page A and then page B. Take and include a saved screenshot after each browser navigation.",
+		"Open page A and then page B. Include a saved screenshot after each browser navigation.",
 	])
 		expect(requestsNavigationScreenshots(request)).toBe(true);
 	for (const request of [
@@ -101,6 +103,8 @@ test("only explicit navigation screenshot requests opt in", () => {
 		'Explain "take a screenshot after each navigation".',
 		"> Take a screenshot after each navigation.",
 		"Open page A. Never capture screenshots after each navigation.",
+		"Open page A. Do not include a saved screenshot after each navigation.",
+		"Show me the previously saved screenshot of page A.",
 		"`Take a screenshot after each navigation`",
 	])
 		expect(requestsNavigationScreenshots(request)).toBe(false);
