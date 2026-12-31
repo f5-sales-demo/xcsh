@@ -197,15 +197,21 @@ export function metroCamera(
 	return fitBounds([west, south, east, north], 0.16, 0.1);
 }
 
+const peakZoomSpeed = 1.5; // Relative to the average speed over the move.
+// Size the two ramps so the total distance stays one at this peak speed.
+const zoomRampOffset = (1 - 1 / peakZoomSpeed) / 2;
+const zoomRampDuration = zoomRampOffset / (1 - Math.log1p(3) / 3);
+
 export function zoomProgress(elapsed: number, duration: number): number {
 	const t = Math.max(0, Math.min(1, elapsed / duration));
-	const rampDuration = 1 / 3;
 	const fromEndpoint = Math.min(t, 1 - t);
-	const phase = fromEndpoint / rampDuration;
-	// Integrate smoothstep velocity through each ramp, then travel at a constant speed.
+	const phase = fromEndpoint / zoomRampDuration;
+	// The logarithmic ramp meets the steady middle at matching speed and zero acceleration.
 	const distance =
-		fromEndpoint < rampDuration ? rampDuration * phase ** 3 * (1 - phase / 2) : fromEndpoint - rampDuration / 2;
-	const progress = distance / (1 - rampDuration);
+		fromEndpoint < zoomRampDuration
+			? (zoomRampDuration * Math.log1p(3 * phase ** 4)) / 3
+			: fromEndpoint - zoomRampOffset;
+	const progress = distance * peakZoomSpeed;
 	return t <= 0.5 ? progress : 1 - progress;
 }
 

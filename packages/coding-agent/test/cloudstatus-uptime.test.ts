@@ -709,19 +709,34 @@ test("projects boundary paths at their Mercator row and interpolates zoom in pro
 	);
 });
 
-test("eases regional camera progress into and out of a zoom", () => {
-	const duration = 550;
+test("ramps regional camera speed with symmetric logarithmic easing", () => {
+	const duration = 1200;
+	const speedAt = (elapsed: number) =>
+		((zoomProgress(elapsed + 1, duration) - zoomProgress(elapsed - 1, duration)) * duration) / 2;
+
 	expect(zoomProgress(-1, duration)).toBe(0);
 	expect(zoomProgress(0, duration)).toBe(0);
-	expect(zoomProgress(55, duration)).toBeCloseTo(0.011475, 8);
-	expect(zoomProgress(duration / 3, duration)).toBeCloseTo(0.25, 8);
-	expect(zoomProgress(220, duration)).toBeCloseTo(0.35, 8);
-	expect(zoomProgress(275, duration)).toBeCloseTo(0.5, 8);
-	expect(zoomProgress(330, duration)).toBeCloseTo(0.65, 8);
-	expect(zoomProgress((2 * duration) / 3, duration)).toBeCloseTo(0.75, 8);
-	expect(zoomProgress(495, duration)).toBeCloseTo(0.988525, 8);
+	expect(zoomProgress(120, duration)).toBeCloseTo(0.00496227, 8);
+	expect(zoomProgress(240, duration)).toBeCloseTo(0.06494782, 8);
+	expect(zoomProgress(480, duration)).toBeCloseTo(0.35, 8);
+	expect(zoomProgress(600, duration)).toBeCloseTo(0.5, 8);
+	expect(zoomProgress(720, duration)).toBeCloseTo(0.65, 8);
 	expect(zoomProgress(duration, duration)).toBe(1);
-	expect(zoomProgress(551, duration)).toBe(1);
+	expect(zoomProgress(duration + 1, duration)).toBe(1);
+
+	let previousSpeed = 0;
+	for (const elapsed of [60, 120, 240, 360, 480]) {
+		const speed = speedAt(elapsed);
+		expect(speed).toBeGreaterThan(previousSpeed);
+		expect(speedAt(duration - elapsed)).toBeCloseTo(speed, 8);
+		expect(zoomProgress(elapsed, duration) + zoomProgress(duration - elapsed, duration)).toBeCloseTo(1, 8);
+		previousSpeed = speed;
+	}
+	expect(speedAt(0)).toBeCloseTo(0, 6);
+	expect(speedAt(duration)).toBeCloseTo(0, 6);
+	expect(speedAt(371)).toBeCloseTo(speedAt(373), 4);
+	expect(speedAt(480)).toBeCloseTo(1.5, 8);
+	expect(speedAt(600)).toBeCloseTo(1.5, 8);
 });
 
 test("fills the transcript width and uses the available height in measured terminal cells", async () => {
