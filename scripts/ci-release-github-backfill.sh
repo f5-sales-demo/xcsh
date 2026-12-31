@@ -187,7 +187,20 @@ elif [ "$source_root" != "." ] && [ -f "$source_root/packages/coding-agent/scrip
 else
   bun packages/coding-agent/scripts/check-corpus-freshness.ts
 fi
-gh release edit "$tag" --repo "$repository" --draft=false --latest=false
+# Refresh the head of the published stable series before finalizing. An
+# older recovery remains discoverable by tag without replacing Latest.
+current_releases=$(gh api "$release_list_url")
+newest_stable=$(jq -r '
+  [.[] | select(.draft == false and .prerelease == false) | .tag_name]
+  | map(select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))
+  | map({tag: ., version: (ltrimstr("v") | split(".") | map(tonumber))})
+  | max_by(.version) | .tag // empty
+' <<<"$current_releases")
+latest=false
+if [ -z "$newest_stable" ] || [ "$(printf '%s\n%s\n' "$tag" "$newest_stable" | LC_ALL=C sort -V | tail -n 1)" = "$tag" ]; then
+  latest=true
+fi
+gh release edit "$tag" --repo "$repository" --draft=false --latest="$latest"
 gh api "repos/${repository}/releases/${release_id}" |
   jq -e --arg tag "$tag" --argjson count "${#expected_assets[@]}" '.tag_name == $tag and .draft == false and .prerelease == false and .immutable == true and (.assets | length) == $count' \
     >/dev/null

@@ -99,6 +99,16 @@ grep -Fq 'Release upload failed; preserving draft release $tag' "$script" || fai
 grep -Fq 'Release upload complete: uploaded=' "$script" || fail "upload timing report is missing"
 grep -Fq 'diff -u "$work/expected-assets" "$work/actual-assets"' "$script" || fail "exact asset verification is missing"
 grep -Fq 'release edit "$tag" --repo "$repository" --draft=false' "$script" || fail "final publication is missing"
+publish_selection=$(sed -n '/^newest_stable=/,/^gh release edit /p' "$script" | sed '$d')
+test_latest_selection() {
+  local tag=$1 expected=$2 current_releases=$3 latest newest_stable
+  eval "$publish_selection"
+  [[ "$latest" == "$expected" ]] || fail "Latest selection failed for $tag"
+}
+test_latest_selection v35.5.0 true '[{"tag_name":"v35.4.0","draft":false,"prerelease":false}]'
+test_latest_selection v35.3.9 false '[{"tag_name":"v35.4.0","draft":false,"prerelease":false}]'
+test_latest_selection v35.5.0 true '[{"tag_name":"v35.6.0","draft":true,"prerelease":false},{"tag_name":"v36.0.0","draft":false,"prerelease":true}]'
+test_latest_selection v35.10.0 true '[{"tag_name":"v35.9.0","draft":false,"prerelease":false}]'
 grep -Fq '.immutable == true and (.assets | length) == $count' "$script" || fail "immutable final-state verification is missing"
 grep -Fq 'file_size()' "$script" || fail "uploader needs portable file-size lookup"
 grep -Fq 'stat -f %z' "$script" || fail "uploader must support macOS file-size lookup"
