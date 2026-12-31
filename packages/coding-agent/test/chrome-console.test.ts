@@ -511,6 +511,26 @@ describe("Chrome Console proxy", () => {
 		expect(seen).toEqual([prefix + path]);
 	});
 
+	test("reports an HTML favicon fallback as missing and still refuses HTML at other asset paths", async () => {
+		let type = "text/html; charset=utf-8";
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			signal: new AbortController().signal,
+			mode: "survey",
+			fetch: Object.assign(async () => new Response("fixture", { headers: { "content-type": type } }), {
+				preconnect: fetch.preconnect,
+			}),
+		});
+		const icon = await local(active, "/favicon.ico");
+		expect(icon.status).toBe(404);
+		expect(icon.text).not.toContain("fixture");
+		expect((await local(active, "/cdn/app.js")).status).toBe(502);
+		type = "image/x-icon";
+		expect((await local(active, "/favicon.ico")).status).toBe(200);
+	});
+
 	test("forwards conditional and range headers while retaining private response handling", async () => {
 		const file = prefix + "/api/data/namespaces/default/export";
 		const up = ["range", "if-range", "if-modified-since", "if-unmodified-since"];

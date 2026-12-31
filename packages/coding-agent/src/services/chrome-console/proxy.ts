@@ -325,7 +325,10 @@ async function forward(
 		if (request.kind !== "page" && /(?:html|svg)/i.test(type) && request.kind !== "asset") {
 			return refuse(res, 502, "Unexpected Console API response.");
 		}
-		if (request.kind === "asset" && /^text\/html(?:;|$)/i.test(type)) {
+		if (request.kind === "asset" && contentType === "text/html") {
+			// An automatic favicon lookup can receive the Console's HTML fallback.
+			if (request.path === "/favicon.ico" && (upstream.ok || upstream.status === 404))
+				return refuse(res, 404, "Console favicon is unavailable.");
 			return refuse(res, 502, "Unexpected Console asset response.");
 		}
 		const encoding = upstream.headers.get("content-encoding")?.trim().toLowerCase();
