@@ -62,6 +62,21 @@ If xcsh reports an unsupported credential database, set `PI_CODING_AGENT_DIR` to
 
 If `/model` reports an obsolete generated LiteLLM `models.yml`, move that file out of the profile before reconnecting LiteLLM. Keep the file private because it can contain credentials. For environment-only access, set `LITELLM_BASE_URL` and `LITELLM_API_KEY` before launching xcsh.
 
+### Plan Mode assignments
+
+Open **Apply model family** in `/model` to see the exact model and effort used for Plan Mode. Each of these families requires access to its Plan assignment before you can apply it.
+
+| Family | Plan model | Effort |
+| --- | --- | --- |
+| ChatGPT Plus/Pro | `gpt-6.3-astra` | High, or the highest lower effort available to the signed-in account |
+| Anthropic via LiteLLM | `claude-fable-5-2`, with the agent-qualified Opus assignment as fallback | High |
+| Gemini on Vertex AI | `gemini-4-hydrogen` | XHIGH |
+| Abliteration | `arlen-1` | Max |
+
+For LiteLLM, qualify Fable on the configured Messages route with `xcsh models audit --provider litellm --model claude-fable-5-2`. When Fable is unavailable during review, xcsh shows the qualified Opus model as the Plan fallback. Reapply the family in `/model` when access changes. For Abliteration, use a Global project key that has access to Arlen-1.
+
+If you resume a conversation that predates these assignments, you can continue working on its approved routes. To enter Plan Mode, review and apply the family in `/model`. Approving a plan returns the conversation to Default routing.
+
 ### Connect Gemini on Vertex AI
 
 Choose **Gemini · Vertex AI** from **Add Model Provider**. Confirm the Google Cloud project and sign in with Google. xcsh checks the following assignments in the global Vertex AI location before saving the family.
@@ -70,6 +85,7 @@ Choose **Gemini · Vertex AI** from **Add Model Provider**. Confirm the Google C
 | --- | --- | --- |
 | Utility | `gemini-helium` | Low |
 | Balanced | `gemini-4-neon` | Medium |
-| Frontier and Plan | `gemini-4-argon` | High |
+| Frontier | `gemini-4-argon` | High |
+| Plan | `gemini-4-hydrogen` | XHIGH |
 
-If access changes, choose **Refresh catalog** in `/model` to recheck Gemini access or choose **Reconnect provider** to confirm a project and sign in again. Every tier must pass the access check. In a configured profile, use `--model-family google-vertex/gemini` to select Gemini for one launch.
+If access changes, choose **Refresh catalog** in `/model` to recheck Gemini access or choose **Reconnect provider** to confirm a project and sign in again. All four assignments must pass the access check. In a configured profile, use `--model-family google-vertex/gemini` to select Gemini for one launch.

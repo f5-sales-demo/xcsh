@@ -9,6 +9,7 @@ import {
 } from "@f5-sales-demo/pi-tui";
 import {
 	completeFamilyReview,
+	familyPlanEffort,
 	getModelFamilyDefinition,
 	isModelFamilyId,
 	MODEL_FAMILIES,
@@ -272,15 +273,22 @@ export class ModelFamilySelectorComponent extends Container {
 	}
 
 	#assignmentDetails(id: ModelFamilyId, review: ModelFamilyReview): string[] {
-		const { alternativeLabel, tierEfforts, tierLabels } = getModelFamilyDefinition(id);
+		const definition = getModelFamilyDefinition(id);
+		const { alternativeLabel, tierEfforts, tierLabels } = definition;
 		const assignment = (
 			tier: (typeof MODEL_FAMILY_TIERS)[number] | "plan",
 			model: NonNullable<ModelFamilyReview["plan"]>,
 		) => {
 			const name = tier === "plan" ? "Plan" : (tierLabels?.[tier] ?? tier[0].toUpperCase() + tier.slice(1));
 			const fallback = review.fallback?.includes(tier) ? ` · ${alternativeLabel ?? "Uses default"}` : "";
-			const effort = tierEfforts ? ` · ${tierEfforts[tier]}` : "";
-			return `${name}${fallback} · ${modelSelector(model)}${effort} · ${model.api}`;
+			const planEffort = tier === "plan" ? familyPlanEffort(definition, model, review.models.frontier) : undefined;
+			const effort =
+				tier !== "plan"
+					? tierEfforts?.[tier]
+					: planEffort === "xhigh"
+						? "XHIGH"
+						: planEffort && planEffort[0].toUpperCase() + planEffort.slice(1);
+			return `${name}${fallback} · ${modelSelector(model)}${effort ? ` · ${effort}` : ""} · ${model.api}`;
 		};
 		return [
 			...(review.error ? [review.error] : []),
@@ -289,7 +297,9 @@ export class ModelFamilySelectorComponent extends Container {
 				return model ? [assignment(tier, model)] : [];
 			}),
 			...(review.plan &&
-			(tierEfforts || !sameModelRoute(review.plan, review.models.frontier) || review.fallback?.includes("plan"))
+			(definition.planModel ||
+				!sameModelRoute(review.plan, review.models.frontier) ||
+				review.fallback?.includes("plan"))
 				? [assignment("plan", review.plan)]
 				: []),
 			...(!review.error ? ["Applies to this conversation and saves as default."] : []),

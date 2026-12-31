@@ -2147,11 +2147,15 @@ async function createAgentSessionInternal(
 				let vertexProject: string | undefined;
 				if (familyOnly || session?.modelFamily) {
 					if (!session) throw new Error("Select a qualified model family before starting a request.");
-					const authorized = await session.authorizeFamilyRequest(requestModel);
+					const authorized = await session.authorizeFamilyAnswerRequest(requestModel, context.messages);
 					requestOptions?.signal?.throwIfAborted();
 					requestModel = authorized.model;
 					vertexProject = authorized.project;
-					requestOptions = { ...requestOptions, apiKey: authorized.apiKey };
+					requestOptions = {
+						...requestOptions,
+						apiKey: authorized.apiKey,
+						reasoning: authorized.planEffort ?? requestOptions?.reasoning,
+					};
 				}
 				if (
 					workspace &&

@@ -1,12 +1,14 @@
 import {
+	ABLITERATION_ARLEN_MODEL,
 	ABLITERATION_DEFAULT_MODEL,
 	ABLITERATION_FLASH_MODEL,
 	ABLITERATION_FLASH_V2_MODEL,
 	ABLITERATION_ROUTES,
 	type AbliterationRoute,
+	Effort,
 	type Model,
 } from "@f5-sales-demo/pi-ai";
-import { findAutomaticModel, getGPTModelSeries } from "../config/model-catalog";
+import { findAutomaticModel, getGPTModelSeries, LITELLM_ANTHROPIC_PLAN_MODEL } from "../config/model-catalog";
 import type { ModelRegistry } from "../config/model-registry";
 import {
 	inspectLiteLLMFamilyModels,
@@ -22,6 +24,7 @@ import {
 	type FamilyRecoveryKind,
 	type FamilyReview,
 	type FamilySelection,
+	familyPlanEffort,
 	isCompleteFamilyReview,
 	MODEL_FAMILY_TIERS,
 	type ModelFamilyDefinition,
@@ -29,12 +32,18 @@ import {
 	modelSelector,
 } from "./model-family-registry";
 import type { RoutingTier } from "./types";
-import { VERTEX_FAMILY_EFFORTS, VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "./vertex-family-access";
+import {
+	VERTEX_FAMILY_EFFORTS,
+	VERTEX_FAMILY_ID,
+	VERTEX_FAMILY_PLAN,
+	VERTEX_FAMILY_PROVIDER,
+} from "./vertex-family-access";
 
-export { modelSelector };
+export { familyPlanEffort, modelSelector };
 
 export const ABLITERATION_FAMILY_ID = "abliteration/abliteration";
 const ABLITERATION_FAMILY_ROUTE: AbliterationRoute = "abliteration";
+const abliterationPlan = { id: ABLITERATION_ARLEN_MODEL, effort: Effort.Max };
 const ABLITERATION_FAMILY_TIERS = {
 	utility: ABLITERATION_FLASH_MODEL,
 	balanced: ABLITERATION_FLASH_V2_MODEL,
@@ -42,13 +51,19 @@ const ABLITERATION_FAMILY_TIERS = {
 } satisfies Record<RoutingTier, string>;
 
 const SUBSCRIPTION_PROVIDER = "openai-codex";
+const subscriptionPlan = {
+	id: "gpt-6.3-astra",
+	effort: Effort.High,
+	lowerEfforts: [Effort.Medium, Effort.Low, Effort.Minimal],
+};
+const liteLLMAnthropicPlan = { id: LITELLM_ANTHROPIC_PLAN_MODEL, effort: Effort.High, fallbackToFrontier: true };
 const subscriptionAssignments = {
 	utility: "openai-codex/latest-luna",
 	balanced: "openai-codex/latest-terra",
 	frontier: "openai-codex/latest-sol",
 } satisfies Record<RoutingTier, string>;
 
-function subscriptionReview(balanced?: Model, utility?: Model, frontier?: Model): ModelFamilyReview {
+function subscriptionReview(balanced?: Model, utility?: Model, frontier?: Model, plan?: Model): ModelFamilyReview {
 	if (!balanced)
 		return {
 			models: { utility, frontier },
@@ -57,11 +72,15 @@ function subscriptionReview(balanced?: Model, utility?: Model, frontier?: Model)
 		};
 	const fallback: NonNullable<ModelFamilyReview["fallback"]>[number][] = [];
 	if (!utility) fallback.push("utility");
-	if (!frontier) fallback.push("frontier", "plan");
+	if (!frontier) fallback.push("frontier");
 	return {
 		models: { utility: utility ?? balanced, balanced, frontier: frontier ?? balanced },
-		plan: frontier ?? balanced,
+		plan,
 		fallback,
+		...(!plan && {
+			unavailable: ["plan"],
+			error: "The ChatGPT catalog is missing the Plan assignment (gpt-6.3-astra) with supported reasoning. Check your ChatGPT model access.",
+		}),
 	};
 }
 
@@ -76,6 +95,7 @@ function inspectSubscriptionFamily(registry: ModelRegistry): ModelFamilyReview {
 		findAutomaticModel(subscriptionAssignments.balanced, candidates, model => model),
 		findAutomaticModel(subscriptionAssignments.utility, candidates, model => model),
 		frontier,
+		candidates.find(model => familyPlanEffort({ planModel: subscriptionPlan }, model)),
 	);
 }
 
@@ -88,17 +108,19 @@ async function resolveSubscriptionFamily(registry: ModelRegistry, sessionId: str
 	};
 	const balanced = await authorize(subscriptionAssignments.balanced);
 	if (!balanced) return subscriptionReview();
-	const [utility, frontier] = await Promise.all([
+	const plan = candidates.find(model => familyPlanEffort({ planModel: subscriptionPlan }, model));
+	const [utility, frontier, planKey] = await Promise.all([
 		authorize(subscriptionAssignments.utility),
 		authorize(subscriptionAssignments.frontier),
+		plan && registry.getApiKey(plan, sessionId).catch(() => undefined),
 	]);
-	return subscriptionReview(balanced, utility, frontier);
+	return subscriptionReview(balanced, utility, frontier, planKey ? plan : undefined);
 }
 
 function qualifiedSubscriptionModels(registry: ModelRegistry, provider: string): Model[] {
 	return registry
 		.getAutomaticModelCandidates(provider, registry.getAvailable())
-		.filter(model => getGPTModelSeries(model.id) !== undefined);
+		.filter(model => getGPTModelSeries(model.id) !== undefined || model.id === subscriptionPlan.id);
 }
 
 function qualifiedAbliterationFamilyModels(registry: ModelRegistry): Model[] {
@@ -115,7 +137,7 @@ function qualifiedAbliterationFamilyModels(registry: ModelRegistry): Model[] {
 				model.baseUrl === route.baseUrl &&
 				model.visibility !== "hide" &&
 				discovery.models.includes(model.id) &&
-				Object.values(ABLITERATION_FAMILY_TIERS).includes(model.id) &&
+				(Object.values(ABLITERATION_FAMILY_TIERS).includes(model.id) || model.id === abliterationPlan.id) &&
 				(model.id !== ABLITERATION_FAMILY_TIERS.balanced || model.input.includes("image")),
 		);
 }
@@ -133,15 +155,18 @@ function inspectAbliterationFamily(registry: ModelRegistry): ModelFamilyReview {
 		if (model) models[tier] = model;
 		return !model;
 	});
-	if (unavailable.length)
+	const plan = candidates.find(model => familyPlanEffort({ planModel: abliterationPlan }, model));
+	if (unavailable.length || !plan)
 		return {
 			models,
-			unavailable,
-			error: `The Abliteration project is missing qualified assignments: ${unavailable
-				.map(tier => ABLITERATION_FAMILY_TIERS[tier])
-				.join(", ")}.`,
+			plan,
+			unavailable: plan ? unavailable : [...unavailable, "plan"],
+			error: `The Abliteration project is missing qualified assignments: ${[
+				...unavailable.map(tier => ABLITERATION_FAMILY_TIERS[tier]),
+				...(!plan ? [`Plan (${abliterationPlan.id})`] : []),
+			].join(", ")}.`,
 		};
-	return { models, plan: models.frontier };
+	return { models, plan };
 }
 
 async function reviewAbliterationFamily(
@@ -160,10 +185,36 @@ async function reviewAbliterationFamily(
 			models: review.models,
 			error: "The Abliteration project credential changed. Check the connection with /model.",
 		};
+	if (!review.plan || !(await registry.getApiKey(review.plan, sessionId).catch(() => undefined)))
+		return {
+			models: review.models,
+			unavailable: ["plan"],
+			error: "Authorize Arlen-1 on the connected Abliteration project in /model.",
+		};
 	return { ...review, credentialBinding };
 }
 
 function liteLLMFamily(id: LiteLLMFamilyId, name: string): ModelFamilyDefinition {
+	const planModel = id === "litellm/anthropic" ? liteLLMAnthropicPlan : undefined;
+	const preferredPlan = (registry: ModelRegistry) =>
+		planModel && qualifiedLiteLLMFamilyModels(registry, id).find(model => familyPlanEffort({ planModel }, model));
+	const withPlan = (review: FamilyReview, plan?: Model): FamilyReview => {
+		if (!planModel) return review;
+		if (plan) return { ...review, plan };
+		const opus = review.models.frontier;
+		if (opus && !review.unavailable?.includes("frontier") && familyPlanEffort({ planModel }, opus, opus))
+			return { ...review, plan: opus, fallback: ["plan"] };
+		return {
+			...review,
+			unavailable: [...(review.unavailable ?? []), "plan"],
+			error: [
+				review.error,
+				`Plan requires agent-qualified Fable or Opus with High reasoning. Check the LiteLLM catalog and run xcsh models audit --provider litellm.`,
+			]
+				.filter(Boolean)
+				.join(" "),
+		};
+	};
 	return {
 		name,
 		label: LITELLM_MODEL_FAMILIES[id].label,
@@ -172,8 +223,19 @@ function liteLLMFamily(id: LiteLLMFamilyId, name: string): ModelFamilyDefinition
 		group: { id: "litellm", label: "LiteLLM" },
 		provider: registry => liteLLMFamilyProvider(registry, id),
 		available: registry => qualifiedLiteLLMFamilyModels(registry, id),
-		inspect: registry => inspectLiteLLMFamilyModels(registry, id),
-		review: (registry, sessionId, refresh) => previewLiteLLMFamilyModels(registry, sessionId, id, refresh),
+		planModel,
+		alternativeLabel: planModel ? "Fallback" : undefined,
+		inspect: registry => withPlan(inspectLiteLLMFamilyModels(registry, id), preferredPlan(registry)),
+		review: async (registry, sessionId, refresh) => {
+			const review = await previewLiteLLMFamilyModels(registry, sessionId, id, refresh);
+			const preferred = preferredPlan(registry);
+			return withPlan(
+				review,
+				preferred && (await registry.getApiKey(preferred, sessionId).catch(() => undefined))
+					? preferred
+					: undefined,
+			);
+		},
 	};
 }
 
@@ -197,6 +259,7 @@ export const MODEL_FAMILIES = {
 			if (access.failureReason) return { models: {}, error: access.failureReason };
 			return resolveSubscriptionFamily(registry, sessionId);
 		},
+		planModel: subscriptionPlan,
 	},
 	[VERTEX_FAMILY_ID]: {
 		name: "Gemini",
@@ -210,11 +273,13 @@ export const MODEL_FAMILIES = {
 		checkAssignments: (routes, registry) => registry.vertexFamilyAccess.accepts(routes),
 		checkCommittedAccess: async (registry, sessionId) => {
 			const review = await registry.vertexFamilyAccess.review(sessionId);
-			if (review.error) throw new ModelFamilyReviewError(review.error);
+			if (review.error && MODEL_FAMILY_TIERS.some(tier => !review.models[tier]))
+				throw new ModelFamilyReviewError(review.error);
 		},
 		bindCredential: async (registry, sessionId, routes) => registry.vertexFamilyAccess.binding(sessionId, routes),
 		authorizeCredential: (registry, sessionId, routes) => registry.vertexFamilyAccess.authorize(sessionId, routes),
 		explicitSetup: true,
+		planModel: VERTEX_FAMILY_PLAN,
 		tierEfforts: VERTEX_FAMILY_EFFORTS,
 		retainImageHistory: true,
 	},
@@ -229,10 +294,11 @@ export const MODEL_FAMILIES = {
 		review: reviewAbliterationFamily,
 		checkAssignments: ({ models, plan }) =>
 			MODEL_FAMILY_TIERS.every(tier => models[tier].id === ABLITERATION_FAMILY_TIERS[tier]) &&
-			plan === models.frontier,
+			(plan === models.frontier || plan.id === abliterationPlan.id),
 		bindCredential: (registry, sessionId, { models }) =>
 			registry.getAbliterationCatalogBinding(models.balanced, sessionId),
 		balancedEffort: "high",
+		planModel: abliterationPlan,
 		retainImageHistory: true,
 	},
 } satisfies Record<string, ModelFamilyDefinition>;
@@ -246,6 +312,7 @@ export const isModelFamilyId = familyRegistry.has;
 export const completeFamilyReview = isCompleteFamilyReview;
 export const validateModelFamily = familyRegistry.validate;
 export const resolveCommittedFamily = familyRegistry.resolve;
+export const resolveCommittedFamilyPlan = familyRegistry.resolvePlan;
 export const authorizeCommittedFamily = familyRegistry.authorizeRoutes;
 export const authorizeModelFamilyRequest = familyRegistry.authorizeRequest;
 

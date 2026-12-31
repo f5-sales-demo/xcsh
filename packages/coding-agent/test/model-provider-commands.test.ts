@@ -47,7 +47,7 @@ it("uses the shell entry point for piped login, catalog refresh, persisted apply
 	await Bun.write(
 		preload,
 		`
-const catalog = ["abliterated-model-large-flash", "abliterated-model-large-flash-v2", "abliterated-model-large-v2"].map(id => ({
+const catalog = ["abliterated-model-large-flash", "abliterated-model-large-flash-v2", "abliterated-model-large-v2", "arlen-1"].map(id => ({
 	id,
 	is_ready: true,
 	input_modalities: ["text", "image"],

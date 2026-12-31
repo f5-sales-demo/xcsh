@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d337af16bffb43e584a2bd908b5df4f9e13ae929",
-  "fingerprint": "9e597a350f87f82c8d53b688c5af70b38b272a0215ba3c95b5f2ac8e3ba28da8",
+  "revision": "f8d46fc66bdb0051481d5dbfa2c845c7e6100975",
+  "fingerprint": "06f09cf98782c16c33ee48e19d2de0233ae64662101f61b5d7a6f713ec497afd",
   "counts": {
     "total": 288,
     "components": 134,
@@ -6384,7 +6384,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "3447e61fc9c5d9b84fecc4767b79e0fa175f37e68146c33c3b6df329cb0fd8e1",
+      "sha256": "5b851b1ef93a5de73f1ec05cad0fee989ce1862ad469f083f8ad29e5d4ee0a1b",
       "exports": [
         "FamilyPickerPosition",
         "ModelFamilySelectorComponent"
@@ -7588,7 +7588,8 @@
         "packages/coding-agent/test/question-parity-4749.test.ts",
         "packages/coding-agent/test/remote-control/interaction-host.test.ts",
         "packages/coding-agent/test/request-user-input-contract.test.ts",
-        "packages/coding-agent/test/request-user-input-polish.test.ts"
+        "packages/coding-agent/test/request-user-input-polish.test.ts",
+        "packages/coding-agent/test/vertex-family-selection.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/request-user-input.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -11341,7 +11342,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "e83d2f532bfc9853cbba5ed1bc2746bd16d274475c6f1911239922fe31a9c0e6",
+      "sha256": "e6907a7e76dbf5455e5921c1bfeb275a510eacb3ecb5e94cc5eb2cc3fa54fa51",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12651,6 +12652,7 @@
         "packages/coding-agent/test/modes/controllers/btw-controller.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/utils/copy-targets.test.ts",
         "packages/coding-agent/test/native-api-masking.test.ts",
@@ -14500,6 +14502,7 @@
         "packages/coding-agent/test/udp-load-balancer-resource.test.ts",
         "packages/coding-agent/test/update-cli.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/vertex-family-selection.test.ts",
         "packages/coding-agent/test/waap-inventory.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
@@ -18528,6 +18531,7 @@
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/utils/image-convert.test.ts",
         "packages/coding-agent/test/utils/image-resize.test.ts",
+        "packages/coding-agent/test/vertex-family-selection.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",
@@ -19200,6 +19204,7 @@
         "packages/coding-agent/test/udp-load-balancer-resource.test.ts",
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/vertex-family-selection.test.ts",
         "packages/coding-agent/test/waap-inventory.test.ts",
         "packages/tui/test/code-presentation.test.ts",
         "packages/tui/test/markdown-fidelity.test.ts",

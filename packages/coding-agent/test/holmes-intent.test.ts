@@ -7,6 +7,8 @@ import * as ai from "@f5-sales-demo/pi-ai";
 import {
 	ABLITERATION_ROUTES,
 	type AssistantMessage,
+	createThinkingConfig,
+	Effort,
 	getBundledModel,
 	type Model,
 	type ToolResultMessage,
@@ -72,13 +74,24 @@ const execution = {
 	sensitiveKeys: [],
 };
 const familyIds = {
-	"litellm/anthropic": { utility: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", frontier: "claude-opus-5-5" },
+	"litellm/anthropic": {
+		utility: "claude-haiku-5-5",
+		balanced: "claude-sonnet-5-5",
+		frontier: "claude-opus-5-5",
+		plan: "claude-fable-5-2",
+	},
 	"litellm/openai": { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6.2-sol" },
-	"openai-codex/openai": { utility: "gpt-6-luna", balanced: "gpt-6.1-terra", frontier: "gpt-6.1-terra" },
+	"openai-codex/openai": {
+		utility: "gpt-6-luna",
+		balanced: "gpt-6.1-terra",
+		frontier: "gpt-6.1-terra",
+		plan: "gpt-6.3-astra",
+	},
 	[ABLITERATION_FAMILY_ID]: {
 		utility: "abliterated-model-large-flash",
 		balanced: "abliterated-model-large-flash-v2",
 		frontier: "abliterated-model-large-v2",
+		plan: "arlen-1",
 	},
 };
 type FixtureFamilyId = keyof typeof familyIds;
@@ -116,6 +129,9 @@ function enableFamily(
 				baseUrl,
 				api,
 				id,
+				...(tier === "plan" && {
+					thinking: createThinkingConfig([Effort.High, Effort.Max], "effort", Effort.High),
+				}),
 				...(provider === "abliteration" && { input: tier === "frontier" ? ["text"] : ["text", "image"] }),
 				litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 3_600_000 },
 			} satisfies Model,
@@ -141,6 +157,7 @@ function enableFamily(
 	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
 	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...Object.values(tiers)]);
 	vi.spyOn(registry, "getApiKey").mockResolvedValue("synthetic-key");
+	vi.spyOn(registry, "getApiKeyForProvider").mockResolvedValue("synthetic-key");
 	vi.spyOn(registry, "getAbliterationCatalogBinding").mockResolvedValue("synthetic-binding");
 	vi.spyOn(registry, "getProviderDiscoveryState").mockReturnValue({
 		provider,
@@ -1984,9 +2001,30 @@ test("context usage deduplicates shared answer assignments and follows Plan Mode
 
 		await session.setPlanModeState({ enabled: true });
 		const plan = session.getContextUsage();
-		expect(plan?.routes?.map(route => route.model)).toEqual([tiers.balanced.id]);
+		expect(plan?.routes?.map(route => route.model)).toEqual(["gpt-6.3-astra"]);
 		expect(plan?.limitingRoute?.contextWindow).toBe(48_000);
 		expect(plan?.percent).toBeLessThan(100);
+	} finally {
+		await fixture.close();
+	}
+});
+
+test("a dedicated Plan answer that exceeds capacity never falls back to a working route", async () => {
+	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false);
+	try {
+		const { session } = fixture;
+		await session.setPlanModeState({ enabled: true });
+		const plan = session.resolveRoleModel("plan")!;
+		plan.contextWindow = 1_024;
+		const send = vi.fn((model: Model) => fixtureStream(fixtureReply(model, [{ type: "text", text: "Unexpected" }])));
+		session.agent.streamFn = send;
+		await session.prompt("Plan a sample report.");
+		expect(send).not.toHaveBeenCalled();
+		expect(session.messages.findLast(message => message.role === "assistant")).toMatchObject({
+			model: "gpt-6.3-astra",
+			stopReason: "error",
+			errorMessage: expect.stringContaining("Shorten the input, use /compact"),
+		});
 	} finally {
 		await fixture.close();
 	}

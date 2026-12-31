@@ -14,7 +14,7 @@ import {
 } from "@f5-sales-demo/pi-ai";
 import { isEnoent, isRecord } from "@f5-sales-demo/pi-utils";
 import { Type } from "@sinclair/typebox";
-import { isGatewayChatModel } from "./model-catalog";
+import { isGatewayChatModel, LITELLM_ANTHROPIC_PLAN_MODEL } from "./model-catalog";
 
 type Transport = "openai-responses" | "openai-completions" | "anthropic-messages";
 type Capability = "agent" | "chat";
@@ -107,7 +107,8 @@ function catalogLifecycle(row: Record<string, unknown>): Lifecycle {
 	return "unconfirmed";
 }
 
-const CLAUDE_56_GATEWAY_NAMES: Readonly<Record<string, string>> = {
+const ADAPTIVE_CLAUDE_GATEWAY_NAMES: Readonly<Record<string, string>> = {
+	[LITELLM_ANTHROPIC_PLAN_MODEL]: "Claude Fable 5.2",
 	"claude-sonnet-5-6": "Claude Sonnet 5.6",
 	"claude-opus-5-6": "Claude Opus 5.6",
 };
@@ -120,7 +121,8 @@ function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, trans
 			: transport === "openai-responses"
 				? getBundledModels("litellm").find(model => model.id === id)
 				: undefined;
-	const claude56Name = transport === "anthropic-messages" ? CLAUDE_56_GATEWAY_NAMES[id] : undefined;
+	const adaptiveClaude = transport === "anthropic-messages" ? ADAPTIVE_CLAUDE_GATEWAY_NAMES[id] : undefined;
+	const fablePlan = transport === "anthropic-messages" && id === LITELLM_ANTHROPIC_PLAN_MODEL;
 	const reasoning = transport === "openai-responses" && isGatewayChatModel(id, "gpt");
 	const providerContextWindow = entry?.context_window ?? entry?.max_input_tokens;
 	const count = (value: unknown, fallback: number) =>
@@ -128,7 +130,7 @@ function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, trans
 	return enrichModelThinking({
 		...reference,
 		id,
-		name: reference?.name ?? claude56Name ?? id,
+		name: reference?.name ?? adaptiveClaude ?? id,
 		provider: "litellm",
 		api: transport,
 		baseUrl:
@@ -137,8 +139,8 @@ function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, trans
 				: transport === "openai-responses"
 					? catalog.base
 					: gateway.primary,
-		input: reference?.input ?? (reasoning || claude56Name ? ["text", "image"] : ["text"]),
-		reasoning: reference?.reasoning ?? (reasoning || !!claude56Name),
+		input: reference?.input ?? (reasoning || adaptiveClaude ? ["text", "image"] : ["text"]),
+		reasoning: reference?.reasoning ?? (reasoning || !!adaptiveClaude),
 		thinking:
 			reference?.thinking ??
 			(reasoning
@@ -151,19 +153,19 @@ function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, trans
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: count(
 			providerContextWindow,
-			reference?.provider === "anthropic" ? reference.contextWindow : claude56Name ? 1_000_000 : 128_000,
+			reference?.provider === "anthropic" ? reference.contextWindow : adaptiveClaude ? 1_000_000 : 128_000,
 		),
 		providerContextWindow: count(providerContextWindow, 0) || undefined,
 		maxInputTokens: count(entry?.max_input_tokens, 0) || undefined,
-		maxTokens: count(entry?.max_output_tokens, reference?.maxTokens ?? (claude56Name ? 128_000 : 8192)),
+		maxTokens: count(entry?.max_output_tokens, reference?.maxTokens ?? (adaptiveClaude ? 128_000 : 8192)),
 		compat:
 			transport === "openai-completions"
 				? { supportsStore: false }
 				: transport === "anthropic-messages"
 					? {
 							...reference?.compat,
-							...(claude56Name && { forceAdaptiveThinking: true, supportsTemperature: false }),
-							requiresThinkingEnabled: false,
+							...(adaptiveClaude && { forceAdaptiveThinking: true, supportsTemperature: false }),
+							requiresThinkingEnabled: fablePlan,
 							supportsMessageThreads: false,
 						}
 					: reasoning
@@ -272,6 +274,7 @@ export async function auditLiteLLM(
 				const ask = (context: Context) =>
 					completeSimple(model, context, {
 						apiKey: gateway.apiKey,
+						reasoning: id === LITELLM_ANTHROPIC_PLAN_MODEL ? Effort.High : undefined,
 						maxTokens: Math.min(2048, model.maxTokens),
 						maxRetries: 0,
 						signal: AbortSignal.timeout(35_000),

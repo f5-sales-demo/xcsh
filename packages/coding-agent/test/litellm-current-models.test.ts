@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type Api, calculateCost, Effort, writeModelCache } from "@f5-sales-demo/pi-ai";
+import { type Api, calculateCost, completeSimple, Effort, writeModelCache } from "@f5-sales-demo/pi-ai";
 import { streamOpenAIResponses } from "@f5-sales-demo/pi-ai/providers/openai-responses";
 import type { Context, Model } from "@f5-sales-demo/pi-ai/types";
 import { Type } from "@sinclair/typebox";
@@ -146,6 +146,32 @@ describe("current internal LiteLLM model contract", () => {
 				shouldCompact(850_001, model.contextWindow, DEFAULT_COMPACTION_SETTINGS, model.autoCompactTokenLimit),
 			).toBe(true);
 		}
+	});
+
+	it("sends High adaptive reasoning for the qualified Fable Plan model through Messages", async () => {
+		const registry = await discover([...CATALOG, "claude-fable-5-2"]);
+		const model = registry.find("anthropic", "claude-fable-5-2")!;
+		expect(model?.thinking?.mode).toBe("anthropic-adaptive");
+		let sent: unknown;
+		await completeSimple(
+			model,
+			{ messages: [{ role: "user", content: "Plan a sample report.", timestamp: 1 }] },
+			{
+				apiKey: "synthetic-test-key",
+				reasoning: Effort.High,
+				maxRetries: 0,
+				fetch: async (url, init) => {
+					expect(String(url)).toBe("https://proxy.example.com/anthropic/v1/messages");
+					sent = JSON.parse(String(init?.body));
+					return Response.json({ error: { type: "authentication_error", message: "fixture" } }, { status: 401 });
+				},
+			},
+		);
+		expect(sent).toMatchObject({
+			model: "claude-fable-5-2",
+			thinking: { type: "adaptive" },
+			output_config: { effort: "high" },
+		});
 	});
 
 	it("ignores an obsolete profile and its warm cache without rewriting YAML", async () => {
