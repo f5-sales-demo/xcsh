@@ -290,7 +290,13 @@ const endpointPolicyBindings = [
 const endpointPolicyListPath = "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys";
 const endpointPolicyListOperation = "ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.List";
 const endpointPolicyRedirects = new Map<string, string>();
-function matchesEndpointPolicyList(route: Route | undefined, workspace: string, template: string): route is Route {
+function matchesScopedList(
+	route: Route | undefined,
+	workspace: string,
+	template: string,
+	kind: string,
+	listPath: string,
+): route is Route {
 	return (
 		!!route &&
 		route.workspace === workspace &&
@@ -299,19 +305,22 @@ function matchesEndpointPolicyList(route: Route | undefined, workspace: string, 
 		!route.object_view &&
 		route.page_types.includes("list") &&
 		route.kinds.length === 1 &&
-		route.kinds[0] === "bot_endpoint_policy" &&
-		catalog.corrected_rows.some(
-			row =>
-				row.route_id === route.id && row.kind === "bot_endpoint_policy" && row.list_path === endpointPolicyListPath,
-		)
+		route.kinds[0] === kind &&
+		catalog.corrected_rows.some(row => row.route_id === route.id && row.kind === kind && row.list_path === listPath)
 	);
 }
 for (const { parent, child, workspace, template } of endpointPolicyBindings) {
 	const parentPage = byId.get(parent);
 	const childPage = byId.get(child);
 	if (
-		!matchesEndpointPolicyList(parentPage, workspace, template) ||
-		!matchesEndpointPolicyList(childPage, workspace, `${template}/endpoint-policy`)
+		!matchesScopedList(parentPage, workspace, template, "bot_endpoint_policy", endpointPolicyListPath) ||
+		!matchesScopedList(
+			childPage,
+			workspace,
+			`${template}/endpoint-policy`,
+			"bot_endpoint_policy",
+			endpointPolicyListPath,
+		)
 	)
 		throw new Error(`Endpoint Policy no longer matches the pinned collection paths for ${workspace}`);
 	for (const mode of modes) {
@@ -750,6 +759,86 @@ for (const { label, routeId, dashboardId, segment, kind } of monitorDashboards) 
 			throw new Error(`${label} dashboard no longer matches the qualified ${mode} redirect.`);
 		row.consoleLinks[mode] = dashboardEvidence;
 	}
+}
+// These Zero Trust inventory aliases share the documented List with the
+// independently verified WAAP collection in both modes (xcsh#7148).
+const zeroTrustInventoryListRoutes = [
+	[
+		"route-40ec5721f60f2b50f04b",
+		"route-a7579d8ae73a890c71a7",
+		"alert_config/alert_policies",
+		"alert_policy",
+		"alert_policys",
+	],
+	[
+		"route-8c54f9130f59d3bbabcf",
+		"route-454501161d1f8c57b181",
+		"alert_config/alert_receivers",
+		"alert_receiver",
+		"alert_receivers",
+	],
+	[
+		"route-765c6dd17314499b2f6a",
+		"route-5d0585ccbc9457fe6666",
+		"certificate_management/intermediate_certificate_chains",
+		"certificate_chain",
+		"certificate_chains",
+	],
+	[
+		"route-7440c6c016b0f49ea3f1",
+		"route-43310be5cba7b62eb272",
+		"certificate_management/root_ca_certificate",
+		"trusted_ca_list",
+		"trusted_ca_lists",
+	],
+] as const;
+for (const [id, targetId, page, kind, collection] of zeroTrustInventoryListRoutes) {
+	const listPath = `/api/config/namespaces/{namespace}/${collection}`;
+	const operation = `ves.io.schema.${kind}.API.List`;
+	const sourcePage = byId.get(id);
+	const targetPage = byId.get(targetId);
+	const row = inventory.find(entry => entry.id === id);
+	const targetRow = inventory.find(entry => entry.id === targetId);
+	const targetProjection = projection.find(entry => entry[0] === targetId);
+	if (
+		!matchesScopedList(
+			sourcePage,
+			"zero-trust-access",
+			`/web/workspaces/zero-trust-access/namespaces/{ns}/administration/${page}`,
+			kind,
+			listPath,
+		) ||
+		!matchesScopedList(
+			targetPage,
+			"web-app-and-api-protection",
+			`/web/workspaces/web-app-and-api-protection/namespaces/{ns}/manage/${page}`,
+			kind,
+			listPath,
+		) ||
+		!row ||
+		!targetRow ||
+		![row, targetRow].every(
+			entry =>
+				entry.scope.kind === "namespace" &&
+				entry.reader?.kind === "collection" &&
+				entry.reader.path === listPath &&
+				entry.reader.operation === operation &&
+				modes.every(mode => entry.reader?.modes.includes(mode)),
+		)
+	)
+		throw new Error(`Zero Trust alias has no matching scoped WAAP List for ${id}`);
+	for (const [index, mode] of modes.entries()) {
+		const receipt = targetProjection?.[6][index];
+		if (
+			!receipt ||
+			targetRow.consoleLinks[mode] !== receipt ||
+			row.consoleLinks[mode] !== null ||
+			sourcePage.evidence[mode].status !== "untested"
+		)
+			throw new Error(`Zero Trust alias has no verified collection receipt for ${id}/${mode}`);
+		row.consoleLinks[mode] = receipt;
+	}
+	row.consoleListRoute = targetId;
 }
 await emit("inventory", inventory);
 await emit("inventory-navigation", projectConsoleInventoryNavigation(catalog, inventory));

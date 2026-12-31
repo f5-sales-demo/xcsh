@@ -3,6 +3,7 @@ import { documentedReportFixture } from "../scripts/documented-inventory-fixture
 import { API_SPEC_DATA } from "../src/internal-urls/api-spec-index.generated";
 import { resolveSchemaRef } from "../src/internal-urls/api-spec-resolve";
 import type { OpenAPISpec } from "../src/internal-urls/api-spec-types";
+import { lookupConsole } from "../src/internal-urls/console-links";
 import { consoleInventoryLink, consoleInventoryRoute, inventoryObjectPath } from "../src/services/console-inventory";
 import {
 	type DocumentedInventoryField,
@@ -250,6 +251,54 @@ test("preserves the pending ASN Prefix Console coverage in both modes", () => {
 	const route = consoleInventoryRoute("route-52a706f1ebde3ba25148")!;
 	expect(route.consoleLinks).toEqual({ direct: null, managed_support: null });
 });
+
+const zeroTrustInventoryLinkCases = [
+	["route-40ec5721f60f2b50f04b", "route-a7579d8ae73a890c71a7", "alert_config/alert_policies"],
+	["route-8c54f9130f59d3bbabcf", "route-454501161d1f8c57b181", "alert_config/alert_receivers"],
+	[
+		"route-765c6dd17314499b2f6a",
+		"route-5d0585ccbc9457fe6666",
+		"certificate_management/intermediate_certificate_chains",
+	],
+	["route-7440c6c016b0f49ea3f1", "route-43310be5cba7b62eb272", "certificate_management/root_ca_certificate"],
+] as const;
+
+test.each(zeroTrustInventoryLinkCases)(
+	"binds the scoped Zero Trust inventory alias %s to its verified collection",
+	(id, targetId, page) => {
+		const route = consoleInventoryRoute(id)!;
+		const target = consoleInventoryRoute(targetId)!;
+		expect(route.scope).toEqual({ kind: "namespace" });
+		expect(route.reader).toEqual(target.reader);
+		for (const mode of modes) {
+			const base = mode === "direct" ? origin : `${origin}/managed_tenant/example-corp`;
+			const context = { base, mode, namespace: "default" };
+			const path = `/web/workspaces/web-app-and-api-protection/namespaces/test-app/manage/${page}`;
+			expect(consoleInventoryLink(context, route, "test-app")).toMatchObject({
+				url: base + path,
+				routeId: targetId,
+				workspace: "web-app-and-api-protection",
+				mode,
+				type: "list",
+				evidence: target.consoleLinks[mode],
+			});
+			expect(
+				lookupConsole(context, { action: "link", query: id, workspace: "zero-trust-access", namespace: "test-app" })
+					.links,
+			).toEqual([]);
+			expect(lookupConsole(context, { action: "link", query: id, namespace: "test-app" }).links).toEqual([]);
+		}
+	},
+);
+
+test.each(["route-211e9585eae89aba2455", "route-59525ff97a087e00f57e", "route-e90c49c974da1ee539f8"])(
+	"preserves pending scoped Console coverage for %s",
+	id => {
+		const route = consoleInventoryRoute(id)!;
+		expect(route.consoleLinks).toEqual({ direct: null, managed_support: null });
+		expect(route.consoleListRoute).toBeUndefined();
+	},
+);
 
 function safeSchema(schema: Record<string, unknown>) {
 	return (

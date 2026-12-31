@@ -286,8 +286,15 @@ export function consoleInventoryLink(
 	if (!context || (!route.consoleLinks[context.mode] && route.id !== "route-3b09f8d046cd73aafcda")) return undefined;
 	const binding = resolveInventoryScope(route, undefined, namespace);
 	if (binding.error) return undefined;
-	return lookupConsole(context, { action: "link", query: route.id, namespace: binding.namespace || undefined })
+	const target = route.consoleListRoute ?? route.id;
+	const link = lookupConsole(context, { action: "link", query: target, namespace: binding.namespace || undefined })
 		.links[0];
+	if (
+		route.consoleListRoute &&
+		(link?.routeId !== target || link.type !== "list" || link.evidence !== route.consoleLinks[context.mode])
+	)
+		return undefined;
+	return link;
 }
 
 const namespaceConsoleList =
