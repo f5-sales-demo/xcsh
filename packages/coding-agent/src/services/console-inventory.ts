@@ -84,6 +84,10 @@ export const isOriginPoolRoute = (route: ConsoleInventoryRoute | undefined): boo
 export const isHealthCheckRoute = (route: ConsoleInventoryRoute | undefined): boolean =>
 	route?.reader?.kind === "collection" && route.reader.path === HEALTH_CHECK_COLLECTION_PATH;
 
+export function inventoryResourceRouteId(route: ConsoleInventoryRoute | undefined): string | undefined {
+	return isInventoryCollectionReport(route) || documentedInventoryReportContract(route) ? route?.id : undefined;
+}
+
 export function inventoryResourceType(route: ConsoleInventoryRoute | undefined): string | undefined {
 	const reader = route?.reader;
 	if (reader?.kind === "collection") return reader.path;

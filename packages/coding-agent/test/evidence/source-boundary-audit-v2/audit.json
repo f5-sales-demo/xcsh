@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c3bd1ff1d36d7dd72a0acfc84fd06764c7f532c3",
-  "fingerprint": "8632ace0dd4a51f3f01240171de7fa1d9051521c217b59172c1250d0b9113d63",
+  "revision": "4e4661e5957f21e4704945998dd83518e69528f5",
+  "fingerprint": "bd3fcdbc78f7ac4e61663878e6d9875b1be614d7e00a4e264462b7a94518d767",
   "counts": {
     "total": 289,
     "components": 135,
@@ -6251,7 +6251,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "50a34dfe4b2a3e6c60e5c7ace0ea81e35ec585965717a922edf3a4b80dcd51e5",
+      "sha256": "c8e9c210333f2ba127b747c688eb30141562bcbc36b8875df5d4343f82a48897",
       "exports": [
         "InventoryCardComponent",
         "InventoryDocumentComponent",
@@ -6264,6 +6264,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
         "packages/coding-agent/test/inventory-row-action.test.ts",
@@ -12451,6 +12452,7 @@
       "testCandidates": [
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-creator-inventory.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
