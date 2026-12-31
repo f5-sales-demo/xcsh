@@ -260,13 +260,8 @@ async function run() {
 				);
 				return;
 			}
-			// Data reads are scoped to the explicitly selected matching report.
-			const selectedReadPath =
-				selectedJob && values["bootstrap-reads"] ? catalog.plan(selectedJob, namespace, fixtures)?.path : undefined;
-			const siteNamespace = selectedReadPath ? siteMapNamespace(selectedReadPath) : undefined;
-			const accessLogReport = selectedJob?.template === ACCESS_LOG_REPORT && selectedReadPath === ACCESS_LOG_REPORT;
 			const session = createSurveySession(
-				async waapReport => {
+				async report => {
 					let browser: ConsoleBrowser | undefined;
 					const proxy = await startConsoleProxy({
 						upstream: root.origin,
@@ -275,11 +270,10 @@ async function run() {
 						signal,
 						mode: "survey",
 						...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
-						siteMapNamespace: siteNamespace,
-						...(waapReport && {
-							waapReport: { path: waapReport, currentPage: () => browser?.page.url() },
-						}),
-						...(accessLogReport ? { accessLogReportReads: true as const } : {}),
+						...(report &&
+							(waapReportScope(report)
+								? { waapReport: { path: report, currentPage: () => browser?.page.url() } }
+								: { scopedReport: { path: report, currentPage: () => browser?.page.url() } })),
 					});
 					let closing = false;
 					try {
@@ -392,7 +386,13 @@ async function run() {
 							(!job.scan &&
 								savedResult?.coverage?.responses === "gap" &&
 								savedResult.coverage.interactions === "complete");
-						const dashboard = values["bootstrap-reads"] && waapReportScope(target.path) ? target.path : undefined;
+						const report =
+							values["bootstrap-reads"] &&
+							(waapReportScope(target.path) ||
+								siteMapNamespace(target.path) ||
+								target.path === ACCESS_LOG_REPORT)
+								? target.path
+								: undefined;
 						return surveyAttempts(
 							async attempt =>
 								session.use(async ({ proxy, browser }) => {
@@ -430,7 +430,7 @@ async function run() {
 									const { progress: _progress, ...trace } = receipt;
 									await survey.trace({ mode, template: job.template, phase, attempt, ...trace });
 									return receipt;
-								}, dashboard),
+								}, report),
 							signal,
 						);
 					};

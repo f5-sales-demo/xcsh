@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
 import {
 	ACCESS_LOG_NAMESPACE,
+	ACCESS_LOG_REPORT,
 	accessLogQueryPaths,
 	type ConsoleMode,
 	consolePageLink,
@@ -12,6 +13,7 @@ import {
 	consoleRequestForMode,
 	SESSION_COOKIE,
 	siteMapGraphPaths,
+	siteMapNamespace,
 } from "./routes";
 import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
 import { validWaapDashboardRead, waapReportReads, waapReportScope } from "./waap-survey";
@@ -41,8 +43,7 @@ interface ProxyOptions {
 	mode: ConsoleMode;
 	bootstrapReads?: true;
 	requestTimeoutMs?: number;
-	siteMapNamespace?: string;
-	accessLogReportReads?: true;
+	scopedReport?: { path: string; currentPage: () => string | undefined };
 	waapReport?: { path: string; currentPage: () => string | undefined };
 	fetch?: typeof globalThis.fetch;
 }
@@ -199,11 +200,14 @@ async function forward(
 	const target = req.url ?? "";
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
-	const graphNamespace = options.siteMapNamespace;
-	const graphRead =
-		surveyQuery && graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
-	const accessLogRead =
-		surveyQuery && options.accessLogReportReads && accessLogQueryPaths(options.prefix).includes(target);
+	const scopedReport = options.scopedReport;
+	const activePath =
+		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
+			? scopedReport?.path
+			: undefined;
+	const graphNamespace = activePath ? siteMapNamespace(activePath) : undefined;
+	const graphRead = graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
+	const accessLogRead = activePath === ACCESS_LOG_REPORT && accessLogQueryPaths(options.prefix).includes(target);
 	const selected = options.waapReport;
 	const waapScope = surveyQuery && selected ? waapReportScope(selected.path) : undefined;
 	const reportActive = () => selected?.currentPage() === `${origin}${options.prefix}${selected?.path}`;
