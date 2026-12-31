@@ -34,7 +34,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			fetch: (async (url, init) => {
 				forwarded.push(init?.method ?? "");
 				const path = new URL(String(url)).pathname;
@@ -246,7 +246,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			fetch: (async url => {
 				if (new URL(String(url)).pathname !== path) return new Response(null, { status: 404 });
 				return new Response(
@@ -320,7 +320,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			fetch: (async url => {
 				const path = new URL(String(url)).pathname;
 				if (path.startsWith("/api/config/")) return Response.json({});

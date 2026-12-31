@@ -469,7 +469,7 @@ function hasMarker(structure: Structure, template: string, target: Target, exact
 function routePath(href: string, target: Target): string | undefined {
 	const origin = target.proxy.origin;
 	const absolute = href.startsWith("/") && !href.startsWith("//") ? origin + href : href;
-	const url = consolePageLink(absolute, origin, target.prefix, true);
+	const url = consolePageLink(absolute, origin, target.prefix, "survey");
 	return url ? withoutSurveyViewState(url.pathname.slice(target.prefix.length)) : undefined;
 }
 
@@ -962,7 +962,7 @@ export async function visitSurveyPage(target: Target) {
 	page.on("response", response);
 	page.on("requestfailed", failed);
 	try {
-		if (!consolePageLink(proxy.origin + prefix + path, proxy.origin, prefix, true))
+		if (!consolePageLink(proxy.origin + prefix + path, proxy.origin, prefix, "survey"))
 			return finish({ outcome: "policy-blocked" });
 		const { current: initial, ...result } = await navigate();
 		if (!initial) return finish(result);

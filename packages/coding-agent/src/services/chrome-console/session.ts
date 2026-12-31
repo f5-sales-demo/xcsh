@@ -13,7 +13,7 @@ import { XCSH_API_TOKEN } from "../xcsh-env";
 import { type ConsoleBrowser, type ConsoleDisplay, launchConsoleBrowser } from "./browser";
 import { runLoadBalancerWalkthrough } from "./load-balancer-walkthrough";
 import { type ConsoleProxy, startConsoleProxy } from "./proxy";
-import { AUDIT_LOGS, consolePageLink, HOME } from "./routes";
+import { AUDIT_LOGS, type ConsoleMode, consolePageLink, HOME } from "./routes";
 
 type ContextSettings = Parameters<typeof captureXcshToolExecution>[0];
 
@@ -107,6 +107,7 @@ interface OpenSession {
 	browser?: ConsoleBrowser;
 	started?: Promise<void>;
 	prefix: string;
+	mode: ConsoleMode;
 	token: string;
 	display?: ConsoleDisplay;
 	lastInspection?: { document: string; links: Map<string, string> };
@@ -167,7 +168,7 @@ export class ChromeConsoleSession {
 
 		this.#busy = true;
 		try {
-			await this.#open({ action: "open", view: "home" }, signal, undefined, true);
+			await this.#open({ action: "open", view: "home" }, signal);
 			const current = this.#session!;
 			const page = current.browser!.page;
 			const active = AbortSignal.any([signal, current.controller.signal, current.contextSignal]);
@@ -191,7 +192,6 @@ export class ChromeConsoleSession {
 		action: Extract<ChromeConsoleAction, { action: "open" }>,
 		signal?: AbortSignal,
 		callId?: string,
-		preview = false,
 	): Promise<ChromeConsoleResult> {
 		const execution = captureXcshToolExecution(this.settings);
 		const context = consoleContext(execution);
@@ -228,6 +228,7 @@ export class ChromeConsoleSession {
 				execution,
 				token,
 				prefix,
+				mode: this.screenshots ? "preview" : "interactive",
 				controller,
 				contextSignal,
 				expires,
@@ -250,8 +251,8 @@ export class ChromeConsoleSession {
 					upstream: upstream.origin,
 					prefix,
 					token,
-					signal: controller.signal,
-					...(preview && { readOnly: true, bootstrapReads: true }),
+					signal: AbortSignal.any([controller.signal, contextSignal]),
+					mode: current.mode,
 				});
 				current.browser = await launchConsoleBrowser({
 					signal: controller.signal,
@@ -331,6 +332,8 @@ export class ChromeConsoleSession {
 
 	async #navigate(session: OpenSession, href: string, signal?: AbortSignal): Promise<void> {
 		this.#assertCurrent(session, signal);
+		if (!consolePageLink(href, session.proxy!.origin, session.prefix, session.mode))
+			throw new Error("Open a Console page in the active context first.");
 		const page = session.browser!.page;
 		session.lastInspection = undefined;
 		const response = await page.goto(href, { waitUntil: "domcontentloaded", timeout: 20_000, signal }).catch(() => {
@@ -353,7 +356,7 @@ export class ChromeConsoleSession {
 		const page = session.browser!.page;
 		const origin = session.proxy!.origin;
 		const documentUrl = page.url();
-		const current = consolePageLink(documentUrl, origin, session.prefix);
+		const current = consolePageLink(documentUrl, origin, session.prefix, session.mode);
 		if (!current) throw new Error("Open a Console page in the active context first.");
 		const path = current.pathname.slice(session.prefix.length).split(";")[0];
 		const signals = [session.controller.signal, session.contextSignal];
@@ -370,7 +373,7 @@ export class ChromeConsoleSession {
 		const resultLinks: { id: string; label: string }[] = [];
 		for (const link of evidence.links) {
 			if (resultLinks.length >= 20) break;
-			if (!consolePageLink(link.href, origin, session.prefix)) continue;
+			if (!consolePageLink(link.href, origin, session.prefix, session.mode)) continue;
 			const id = `${inspection}-${resultLinks.length + 1}`;
 			links.set(id, link.href);
 			resultLinks.push({ id, label: redact(link.label, session.token) });

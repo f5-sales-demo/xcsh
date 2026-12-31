@@ -49,7 +49,7 @@ test("records identical HTTP 200 shells separately from rendered routes and foll
 		prefix,
 		token: "fixture",
 		signal: controller.signal,
-		readOnly: true,
+		mode: "survey",
 		fetch: (async (url, init) => {
 			const path = new URL(String(url)).pathname;
 			calls.push({ path, method: init?.method });

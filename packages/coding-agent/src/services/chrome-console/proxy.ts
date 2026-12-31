@@ -1,11 +1,23 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { consolePageLink, consoleRequest, SESSION_COOKIE, surveyConsoleRequest } from "./routes";
+import { type ConsoleMode, consolePageLink, consoleRequestForMode, SESSION_COOKIE } from "./routes";
 import { isSurveyJson, surveyResponseLimit } from "./survey-response";
 
 const MAX_BODY = 1024 * 1024;
 const ttlSeconds = 60 * 60;
+const requestHeaders = [
+	"accept",
+	"if-match",
+	"if-modified-since",
+	"if-none-match",
+	"if-range",
+	"if-unmodified-since",
+	"range",
+] as const;
+const responseHeaders = ["content-disposition", "etag", "last-modified", "retry-after", "vary"] as const;
+const redirectStatuses = [301, 302, 303, 307, 308];
 const isolatedPolicy =
 	"connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'";
 interface ProxyOptions {
@@ -13,7 +25,7 @@ interface ProxyOptions {
 	prefix: string;
 	token: string;
 	signal: AbortSignal;
-	readOnly?: true;
+	mode: ConsoleMode;
 	bootstrapReads?: true;
 	fetch?: typeof globalThis.fetch;
 }
@@ -57,6 +69,34 @@ async function readBody(req: IncomingMessage, signal: AbortSignal): Promise<Uint
 	return Buffer.concat(chunks);
 }
 
+function redirectLocation(
+	location: string | null,
+	url: URL,
+	method: string,
+	status: number,
+	acceptsHtml: boolean,
+	options: ProxyOptions,
+): string | undefined {
+	if (!location || !URL.canParse(location, url.href)) return undefined;
+	const next = new URL(location, url);
+	if (next.origin !== options.upstream || next.username || next.password) return undefined;
+	const target = next.pathname + next.search;
+	if (options.mode === "survey") {
+		if (method !== "GET" && method !== "HEAD") return undefined;
+		if (!consolePageLink(next.href, options.upstream, options.prefix, "survey")) return undefined;
+	} else {
+		// Match Fetch's method changes. The browser still sends the follow-up
+		// through the same request and body checks.
+		const followMethod =
+			(status === 303 && method !== "HEAD") || ((status === 301 || status === 302) && method === "POST")
+				? "GET"
+				: method;
+		const follow = consoleRequestForMode(followMethod, target, options.prefix, acceptsHtml, options.mode);
+		if (!follow || follow === "method-refused") return undefined;
+	}
+	return target + next.hash;
+}
+
 async function forward(
 	req: IncomingMessage,
 	res: ServerResponse,
@@ -79,35 +119,37 @@ async function forward(
 	}
 	const method = req.method ?? "";
 	const safeMethod = method === "GET" || method === "HEAD";
-	// The XC OpenAPI operations EvaluateAPIAccess and pbac.catalog.List
-	// read permission and catalogue data. Bind their method and complete path.
 	const target = req.url ?? "";
-	const bootstrapRead =
-		options.readOnly &&
-		options.bootstrapReads &&
-		((method === "POST" && target === `${options.prefix}/api/web/namespaces/system/evaluate-api-access`) ||
-			(method === "PUT" && target === `${options.prefix}/api/web/namespaces/system/catalogs`));
-	if (options.readOnly && !safeMethod && !bootstrapRead)
-		return refuse(res, 405, "Console survey request method refused.");
+	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
+	const request = consoleRequestForMode(
+		method,
+		target,
+		options.prefix,
+		acceptsHtml,
+		options.mode,
+		options.bootstrapReads,
+	);
+	if (request === "method-refused") return refuse(res, 405, "Console read-only request method refused.");
 	if (
 		(req.headers.origin !== undefined && req.headers.origin !== origin) ||
 		(!safeMethod && req.headers.origin !== origin) ||
 		(req.headers["sec-fetch-site"] !== undefined && !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
 	)
 		return refuse(res, 403, "Console request origin refused.");
-	const resolveRequest = options.readOnly && !bootstrapRead ? surveyConsoleRequest : consoleRequest;
-	const request = resolveRequest(method, target, options.prefix, req.headers.accept?.includes("text/html") ?? false);
-	if (!request || (bootstrapRead && request.kind !== "api"))
-		return refuse(res, 403, "Outside the active Console context.");
+	if (!request) return refuse(res, 403, "Outside the active Console context.");
 	const disconnect = new AbortController();
 	const signal = AbortSignal.any([options.signal, disconnect.signal, AbortSignal.timeout(30_000)]);
 	res.on("close", () => {
 		if (!res.writableFinished) disconnect.abort();
 	});
 	const headers = new Headers({ Authorization: `APIToken ${options.token}` });
-	for (const header of ["accept", "if-match", "if-none-match"] as const) {
-		if (req.headers[header]) headers.set(header, req.headers[header]);
+	for (const header of requestHeaders) {
+		const value = req.headers[header];
+		if (typeof value === "string") headers.set(header, value);
 	}
+	// Fetch decodes content codings. Preserve byte offsets by asking for the
+	// identity representation whenever Chrome sends a Range request.
+	if (headers.has("range")) headers.set("Accept-Encoding", "identity");
 	let body: Uint8Array | undefined;
 	if (!safeMethod) {
 		if (Number(req.headers["content-length"]) > MAX_BODY)
@@ -115,15 +157,17 @@ async function forward(
 		const bytes = await readBody(req, signal);
 		if (!bytes) return refuse(res, 413, "Console API request exceeds the size limit.");
 		const type = req.headers["content-type"];
-		if (bootstrapRead && bytes.length) {
+		if (request.jsonBody === "required" && !bytes.length)
+			return refuse(res, 400, "Console read requests require a JSON object.");
+		if (request.jsonBody && bytes.length) {
 			if (type?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json")
-				return refuse(res, 415, "Console startup reads require JSON.");
+				return refuse(res, 415, "Console read requests require JSON.");
 			try {
-				const value: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"));
+				const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 				if (!value || typeof value !== "object" || Array.isArray(value))
-					return refuse(res, 400, "Console startup reads require a JSON object.");
+					return refuse(res, 400, "Console read requests require a JSON object.");
 			} catch {
-				return refuse(res, 400, "Console startup reads require a JSON object.");
+				return refuse(res, 400, "Console read requests require a JSON object.");
 			}
 		}
 		if (bytes.length) {
@@ -146,42 +190,56 @@ async function forward(
 				"XC refused this Console request. Check the active /context and its API token permissions.",
 			);
 		}
-		if ([301, 302, 303, 307, 308].includes(upstream.status)) {
-			const location = upstream.headers.get("location");
-			const next = location && URL.canParse(location, url.href) ? new URL(location, url) : undefined;
-			if (!safeMethod || !next || !consolePageLink(next.href, options.upstream, options.prefix, options.readOnly)) {
-				return refuse(res, 502, "XC Console redirect outside the active context.");
-			}
-			res.writeHead(upstream.status, {
-				Location: next.pathname + next.search + next.hash,
-				"Cache-Control": "no-store",
-			});
-			capture?.({ status: upstream.status, contentType: "", location: next.pathname + next.search + next.hash });
+		if (redirectStatuses.includes(upstream.status)) {
+			const location = redirectLocation(
+				upstream.headers.get("location"),
+				url,
+				method,
+				upstream.status,
+				acceptsHtml,
+				options,
+			);
+			if (!location) return refuse(res, 502, "XC Console redirect outside the active context.");
+			res.writeHead(upstream.status, { Location: location, "Cache-Control": "no-store" });
+			capture?.({ status: upstream.status, contentType: "", location });
 			res.end();
 			return;
 		}
-		const type = upstream.headers.get("content-type") ?? "application/octet-stream";
+		const upstreamType = upstream.headers.get("content-type");
+		const type = upstreamType ?? "application/octet-stream";
 		if (request.kind !== "page" && /(?:html|svg)/i.test(type) && request.kind !== "asset") {
 			return refuse(res, 502, "Unexpected Console API response.");
 		}
 		if (request.kind === "asset" && /^text\/html(?:;|$)/i.test(type)) {
 			return refuse(res, 502, "Unexpected Console asset response.");
 		}
+		const encoding = upstream.headers.get("content-encoding")?.trim().toLowerCase();
+		const identity = !encoding || encoding === "identity";
+		if (!identity && upstream.status === 206) return refuse(res, 502, "XC returned an encoded partial response.");
 		const policy = upstream.headers
 			.get("content-security-policy")
 			?.replace(/(?:^|;)\s*upgrade-insecure-requests\s*(?=;|$)/gi, "");
 		res.setHeader("Content-Security-Policy", policy?.trim() ? [policy, isolatedPolicy] : isolatedPolicy);
 		res.setHeader("Cache-Control", "no-store");
-		res.setHeader("Content-Type", type);
-		const retryAfter = upstream.headers.get("retry-after");
-		if (options.readOnly && upstream.status === 429 && retryAfter) res.setHeader("Retry-After", retryAfter);
+		if (upstreamType || upstream.body) res.setHeader("Content-Type", type);
+		for (const name of responseHeaders) {
+			const value = upstream.headers.get(name);
+			if (value !== null) res.setHeader(name, value);
+		}
+		if (identity) {
+			for (const name of ["accept-ranges", "content-range"]) {
+				const value = upstream.headers.get(name);
+				if (value !== null) res.setHeader(name, value);
+			}
+			const length = upstream.headers.get("content-length");
+			if (length && /^\d+$/.test(length) && upstream.status !== 204 && upstream.status !== 304)
+				res.setHeader("Content-Length", length);
+		}
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		res.setHeader("Referrer-Policy", "no-referrer");
-		const etag = upstream.headers.get("etag");
-		if (etag) res.setHeader("ETag", etag);
 		res.statusCode = upstream.status;
 		const contentType = type.split(";", 1)[0]!.trim().toLowerCase();
-		if (!upstream.body) res.end();
+		if (method === "HEAD" || !upstream.body) res.end();
 		else if (capture && upstream.ok && (contentType === "text/html" || isSurveyJson(contentType))) {
 			// Tap the decoded bytes already on their way to Chrome. Never refetch a
 			// response or buffer more than the extraction limit.
@@ -196,7 +254,7 @@ async function forward(
 				},
 			});
 			try {
-				await pipeline(upstream.body.pipeThrough(tap), res, { signal });
+				await pipeline(Readable.fromWeb(upstream.body.pipeThrough(tap)), res, { signal });
 				capture(
 					size <= surveyResponseLimit
 						? { status: upstream.status, contentType, body: Buffer.concat(chunks) }
@@ -206,7 +264,7 @@ async function forward(
 				capture({ status: upstream.status, contentType, gap: "stream-failed" });
 				throw error;
 			}
-		} else await pipeline(upstream.body, res, { signal });
+		} else await pipeline(Readable.fromWeb(upstream.body), res, { signal });
 	} finally {
 		if (!upstream.bodyUsed) await upstream.body?.cancel().catch(() => {});
 	}
@@ -254,7 +312,7 @@ export async function startConsoleProxy(options: ProxyOptions): Promise<ConsoleP
 			cookie,
 			expires,
 			close,
-			...(options.readOnly && {
+			...(options.mode === "survey" && {
 				observeResponses(listener: ResponseObserver) {
 					if (observer) throw new Error("A Console response observer is already active.");
 					observer = listener;

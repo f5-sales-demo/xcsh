@@ -215,7 +215,7 @@ async function run() {
 				prefix,
 				token,
 				signal,
-				readOnly: true,
+				mode: "survey",
 				...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
 			});
 			try {

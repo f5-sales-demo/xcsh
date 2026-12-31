@@ -7,10 +7,13 @@ const webPath = /^\/web(?:\/[\w.~-]+)*\/?$/;
 const apiPath = /^\/api(?:\/[\w.~-]+)+\/?$/;
 const apiMethods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 
+export type ConsoleMode = "interactive" | "preview" | "survey";
+
 export interface ConsoleRequest {
 	path: string;
 	query: string;
 	kind: "page" | "asset" | "api";
+	jsonBody?: "required" | "optional";
 }
 
 export function consoleRequest(
@@ -88,15 +91,46 @@ export function surveyConsoleRequest(
 	return request;
 }
 
-export function consolePageLink(url: string, origin: string, prefix: string, readOnly?: true): URL | undefined {
+// POST operations documented in the XC virtual and tenant_and_identity OpenAPI specs.
+const waapReadRoutes: Readonly<Record<string, readonly string[]>> = {
+	// Application Objects Inventory
+	config: ["application_inventory"],
+	// Metrics, Security Events Aggregation Query, Security Incidents Aggregation Query
+	data: ["app_firewall/metrics", "app_security/events/aggregation", "app_security/incidents/aggregation"],
+	// GET API Endpoints Stats for Namespace
+	"ml/data": ["api_endpoints/stats"],
+};
+const waapReadPath = /^\/api\/(config|data|ml\/data)\/namespaces\/[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\/(.+)$/;
+
+export function consoleRequestForMode(
+	method: string,
+	target: string,
+	prefix: string,
+	acceptsHtml: boolean,
+	mode: ConsoleMode,
+	bootstrapReads = false,
+): ConsoleRequest | "method-refused" | undefined {
+	if (mode === "interactive") return consoleRequest(method, target, prefix, acceptsHtml);
+	if (method === "GET" || method === "HEAD") return surveyConsoleRequest(method, target, prefix, acceptsHtml);
+
+	// EvaluateAPIAccess and pbac.catalog.List read permission and catalogue data.
+	const bootstrap =
+		(mode === "preview" || bootstrapReads) &&
+		((method === "POST" && target === prefix + "/api/web/namespaces/system/evaluate-api-access") ||
+			(method === "PUT" && target === prefix + "/api/web/namespaces/system/catalogs"));
+	const request = consoleRequest(method, target, prefix, acceptsHtml);
+	if (bootstrap && request?.kind === "api") return { ...request, jsonBody: "optional" };
+	if (mode === "preview" && method === "POST" && request?.kind === "api" && !request.query) {
+		const match = waapReadPath.exec(request.path.slice(prefix.length));
+		if (match && waapReadRoutes[match[1]!]!.includes(match[2]!)) return { ...request, jsonBody: "required" };
+	}
+	return "method-refused";
+}
+
+export function consolePageLink(url: string, origin: string, prefix: string, mode: ConsoleMode): URL | undefined {
 	if (!URL.canParse(url)) return undefined;
 	const parsed = new URL(url);
 	if (parsed.origin !== origin || parsed.username || parsed.password) return undefined;
-	const request = (readOnly ? surveyConsoleRequest : consoleRequest)(
-		"GET",
-		parsed.pathname + parsed.search,
-		prefix,
-		true,
-	);
-	return request?.kind === "page" ? parsed : undefined;
+	const request = consoleRequestForMode("GET", parsed.pathname + parsed.search, prefix, true, mode);
+	return request && request !== "method-refused" && request.kind === "page" ? parsed : undefined;
 }

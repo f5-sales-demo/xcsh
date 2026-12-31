@@ -24,6 +24,14 @@ import { consoleContextChangeSignal, setContextExecutionDelegatedTenant } from "
 const token = "fixture-token";
 const support = "https://support.example.test";
 const prefix = "/managed_tenant/example";
+const waapReads = [
+	"/api/config/namespaces/default/application_inventory",
+	"/api/data/namespaces/default/app_firewall/metrics",
+	"/api/data/namespaces/default/app_security/events/aggregation",
+	"/api/data/namespaces/default/app_security/incidents/aggregation",
+	"/api/ml/data/namespaces/default/api_endpoints/stats",
+];
+const waapBody = '{ "query": "fixture" }';
 let active: ConsoleProxy | undefined;
 afterEach(() => {
 	active?.close();
@@ -80,6 +88,7 @@ describe("Chrome Console proxy", () => {
 			prefix: scope,
 			token,
 			signal: controller.signal,
+			mode: "interactive",
 			fetch: (async (url, init) => {
 				received.push({ url: String(url), headers: new Headers(init?.headers), method: init?.method });
 				return new Response("<html><body><h1>Audit Logs</h1></body></html>", {
@@ -120,6 +129,7 @@ describe("Chrome Console proxy", () => {
 			prefix,
 			token,
 			signal: new AbortController().signal,
+			mode: "interactive",
 			fetch: (async () => {
 				forwarded++;
 				return Response.json({});
@@ -156,6 +166,7 @@ describe("Chrome Console proxy", () => {
 			prefix,
 			token,
 			signal: new AbortController().signal,
+			mode: "interactive",
 			fetch: (async (_url, init) => {
 				bodies.push(init?.body);
 				return Response.json({});
@@ -225,6 +236,7 @@ describe("Chrome Console proxy", () => {
 				prefix: scope,
 				token: boundToken,
 				signal: new AbortController().signal,
+				mode: "interactive",
 				fetch: upstream,
 			});
 			const headers = {
@@ -261,6 +273,7 @@ describe("Chrome Console proxy", () => {
 			prefix,
 			token,
 			signal: new AbortController().signal,
+			mode: "interactive",
 			fetch: (async () => reply) as unknown as typeof fetch,
 		});
 		expect((await local(active, prefix + HOME)).headers.location).toBe(
@@ -277,6 +290,235 @@ describe("Chrome Console proxy", () => {
 		expect(result.text).not.toContain("internal credential details");
 	});
 
+	test.each(["", prefix])("admits only the five reviewed WAAP POSTs in preview (%s)", async scope => {
+		const received: Array<{ method?: string; url: string; body: string; token: string | null }> = [];
+		let status = 200;
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix: scope,
+			token,
+			signal: new AbortController().signal,
+			mode: "preview",
+			fetch: (async (url, init) => {
+				received.push({
+					method: init?.method,
+					url: String(url),
+					body: Buffer.from(init?.body as Uint8Array).toString(),
+					token: new Headers(init?.headers).get("authorization"),
+				});
+				return Response.json({}, { status });
+			}) as typeof fetch,
+		});
+		const headers = { origin: active.origin, "content-type": "application/json; charset=utf-8" };
+		const post = { method: "POST", headers, body: waapBody };
+		for (const path of waapReads) expect((await local(active, scope + path, post)).status).toBe(200);
+		expect(received).toEqual(
+			waapReads.map(path => ({
+				method: "POST",
+				url: support + scope + path,
+				body: waapBody,
+				token: "APIToken " + token,
+			})),
+		);
+		status = 403;
+		const path = scope + waapReads[0]!;
+		expect((await local(active, path, post)).status).toBe(403);
+		expect(received).toHaveLength(6);
+		for (const invalid of [
+			path + "/",
+			path + "?namespace=foreign",
+			path + "/extra",
+			path.replace("/default/", "/Invalid/"),
+			path.replace("/default/", "/-invalid/"),
+			path.replace("/default/", "/invalid-/"),
+			path.replace("/default/", "/%64efault/"),
+			"/managed_tenant/foreign" + waapReads[0],
+		])
+			expect((await local(active, invalid, post)).status).toBe(405);
+		for (const method of ["PUT", "PATCH", "DELETE"]) {
+			expect((await local(active, path, { ...post, method })).status).toBe(405);
+		}
+		const balancers = scope + "/api/config/namespaces/default/http_loadbalancers";
+		expect((await local(active, balancers, post)).status).toBe(405);
+		for (const method of ["PUT", "PATCH", "DELETE"]) {
+			expect((await local(active, balancers + "/example", { ...post, method })).status).toBe(405);
+		}
+		expect(
+			(await local(active, path, { ...post, headers: { ...headers, origin: "https://foreign.example" } })).status,
+		).toBe(403);
+		expect(
+			(await local(active, path, { ...post, headers: { ...headers, "content-type": "text/plain" } })).status,
+		).toBe(415);
+		for (const body of ["", "null", "[]", "{broken"]) {
+			expect((await local(active, path, { ...post, body })).status).toBe(400);
+		}
+		expect(
+			(
+				await local(active, path, {
+					...post,
+					body: " ".repeat(1048577),
+					headers: { ...headers, "transfer-encoding": "chunked" },
+				})
+			).status,
+		).toBe(413);
+		expect(received).toHaveLength(6);
+	});
+
+	test("forwards conditional and range headers while retaining private response handling", async () => {
+		const file = prefix + "/api/data/namespaces/default/export";
+		const up = ["range", "if-range", "if-modified-since", "if-unmodified-since"];
+		const modified = "Wed, 30 Dec 2026 12:00:00 GMT";
+		const observed: Headers[] = [];
+		let upstream = new Response("abc", {
+			status: 206,
+			headers: {
+				"Accept-Ranges": "bytes",
+				"Content-Disposition": 'attachment; filename="example.csv"',
+				"Content-Length": "3",
+				"Content-Range": "bytes 0-2/12",
+				"Content-Type": "text/csv",
+				ETag: '"revision"',
+				"Last-Modified": modified,
+				Vary: "Accept",
+				"Cache-Control": "public, max-age=300",
+				"Set-Cookie": "secret=hidden",
+			},
+		});
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			mode: "interactive",
+			signal: new AbortController().signal,
+			fetch: (async (_url, init) => {
+				observed.push(new Headers(init?.headers));
+				return upstream;
+			}) as typeof fetch,
+		});
+		const result = await local(active, file, {
+			headers: {
+				range: "bytes=0-2",
+				"if-range": '"revision"',
+				"if-modified-since": modified,
+				"if-unmodified-since": modified,
+			},
+		});
+		expect(up.map(header => observed[0]?.get(header))).toEqual(["bytes=0-2", '"revision"', modified, modified]);
+		expect(observed[0]?.get("accept-encoding")).toBe("identity");
+		expect(result.status).toBe(206);
+		expect(result.text).toBe("abc");
+		expect(result.headers).toMatchObject({
+			"accept-ranges": "bytes",
+			"cache-control": "no-store",
+			"content-disposition": 'attachment; filename="example.csv"',
+			"content-length": "3",
+			"content-range": "bytes 0-2/12",
+			"content-type": "text/csv",
+			etag: '"revision"',
+			"last-modified": modified,
+			vary: "Accept",
+		});
+		expect(result.headers["set-cookie"]).toBeUndefined();
+		upstream = new Response(null, { status: 304, headers: { ETag: '"revision"', "Last-Modified": modified } });
+		const cached = await local(active, file, { headers: { "if-none-match": '"revision"' } });
+		expect(cached.status).toBe(304);
+		expect(cached.text).toBe("");
+		expect(cached.headers["last-modified"]).toBe(modified);
+		upstream = new Response(null, { status: 503, headers: { "Retry-After": "120" } });
+		expect((await local(active, file)).headers["retry-after"]).toBe("120");
+		upstream = new Response("decoded", { headers: { "Content-Encoding": "gzip", "Content-Length": "23" } });
+		const decoded = await local(active, file);
+		expect(decoded.text).toBe("decoded");
+		expect(decoded.headers["content-length"]).toBeUndefined();
+		expect(decoded.headers["content-encoding"]).toBeUndefined();
+	});
+
+	test("validates the redirect's follow-up method and scope", async () => {
+		const like = prefix + waapReads[0]!;
+		const admitted = prefix + waapReads[1]!;
+		const mutation = prefix + "/api/config/namespaces/default/http_loadbalancers";
+		let status = 307;
+		let location = admitted;
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			mode: "preview",
+			signal: new AbortController().signal,
+			fetch: (async () =>
+				new Response(null, { status, headers: { Location: location } })) as unknown as typeof fetch,
+		});
+		const post = {
+			method: "POST",
+			body: waapBody,
+			headers: { origin: active.origin, "content-type": "application/json" },
+		};
+		const allowed = await local(active, like, post);
+		expect(allowed.status).toBe(307);
+		expect(allowed.headers.location).toBe(admitted);
+		location = mutation;
+		expect((await local(active, like, post)).status).toBe(502);
+		status = 302; // Chrome follows POST 302 as GET.
+		const get = await local(active, like, post);
+		expect(get.status).toBe(302);
+		expect(get.headers.location).toBe(mutation);
+		location = "/managed_tenant/foreign" + waapReads[1];
+		expect((await local(active, like, post)).status).toBe(502);
+		location = "https://foreign.example" + admitted;
+		expect((await local(active, like, post)).status).toBe(502);
+	});
+
+	test("relays a chunk before upstream finishes and cancels when Chrome disconnects", async () => {
+		const cancelled = Promise.withResolvers<void>();
+		const aborted = Promise.withResolvers<void>();
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			mode: "preview",
+			signal: new AbortController().signal,
+			fetch: (async (_url, init) => {
+				init?.signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+				return new Response(
+					new ReadableStream({
+						start(controller) {
+							controller.enqueue(Buffer.from("first chunk"));
+						},
+						cancel() {
+							cancelled.resolve();
+						},
+					}),
+				);
+			}) as typeof fetch,
+		});
+		const url = new URL(active.origin);
+		const firstChunk = Promise.withResolvers<string>();
+		const req = request(
+			{
+				hostname: "127.0.0.1",
+				port: url.port,
+				path: prefix + "/api/data/namespaces/default/export",
+				headers: { host: url.host, cookie: `${SESSION_COOKIE}=${active.cookie}` },
+			},
+			res => {
+				res.once("data", chunk => {
+					firstChunk.resolve(chunk.toString());
+					res.destroy();
+				});
+				res.on("error", firstChunk.reject);
+			},
+		);
+		req.on("error", firstChunk.reject);
+		req.end();
+		try {
+			expect(await firstChunk.promise).toBe("first chunk");
+		} finally {
+			req.destroy();
+		}
+		await aborted.promise;
+		await cancelled.promise;
+	});
+
 	test("applied context changes revoke the old listener and abort in-flight forwarding", async () => {
 		const settings = {};
 		const admitted = consoleContextChangeSignal(settings);
@@ -286,6 +528,7 @@ describe("Chrome Console proxy", () => {
 			prefix,
 			token,
 			signal: admitted,
+			mode: "interactive",
 			fetch: (async (_url, init) => {
 				started.resolve(init!.signal!);
 				return new Promise<Response>((_resolve, reject) =>
@@ -326,6 +569,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				prefix,
 				token,
 				signal: controller.signal,
+				mode: "interactive",
 				fetch: (async (url, init) => {
 					const path = new URL(String(url)).pathname;
 					paths.push(path);
@@ -474,6 +718,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				prefix,
 				token,
 				signal: controller.signal,
+				mode: "interactive",
 				fetch: (async url => {
 					if (!new URL(String(url)).pathname.startsWith(prefix + AUDIT_LOGS))
 						return new Response(null, { status: 404 });
@@ -525,6 +770,8 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		const list = workspace + "/namespaces/default/manage/load_balancers/http_loadbalancers";
 		const api = "/api/config/namespaces/default/http_loadbalancers";
 		const requests: string[] = [];
+		const reads: { path: string; body: string }[] = [];
+		let waapStatuses: string | undefined;
 		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
 		try {
 			active = await startConsoleProxy({
@@ -532,16 +779,27 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				prefix: "",
 				token,
 				signal: controller.signal,
-				readOnly: true,
-				bootstrapReads: true,
+				mode: "preview",
 				fetch: (async (url, input) => {
 					const path = new URL(String(url)).pathname;
 					requests.push(String(input?.method) + " " + path);
+					if (waapReads.includes(path)) {
+						reads.push({ path, body: Buffer.from(input?.body as Uint8Array).toString() });
+						return Response.json({});
+					}
 					const body =
 						path === HOME
 							? '<a href="' + workspace + '">Web App &amp; API Protection</a>'
 							: path === workspace
-								? '<button aria-expanded="false" onclick="this.setAttribute(\x27aria-expanded\x27,\x27true\x27);manage.hidden=false">Manage</button>' +
+								? '<output id="waap-status"></output><script>' +
+									"Promise.all(" +
+									JSON.stringify(waapReads) +
+									".map(path => fetch(path, {" +
+									'method: "POST", headers: {"content-type": "application/json"}, body: ' +
+									JSON.stringify(waapBody) +
+									"}).then(response => response.status)))" +
+									'.then(statuses => document.querySelector("#waap-status").textContent = statuses.join(","));</script>' +
+									'<button aria-expanded="false" onclick="this.setAttribute(\x27aria-expanded\x27,\x27true\x27);manage.hidden=false">Manage</button>' +
 									'<div id="manage" hidden><button onmouseenter="loadBalancers.hidden=false">Load Balancers</button></div>' +
 									'<div id="loadBalancers" hidden><a href="' +
 									list +
@@ -562,10 +820,20 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			const stoppedAt = await runLoadBalancerWalkthrough(
 				page,
 				list,
-				label => run.capture("walkthrough", () => settledViewport(page, run.signal), { label }),
+				async label => {
+					if (label === "Open WAAP Workspace") {
+						const status = await page.waitForFunction('document.querySelector("#waap-status")?.textContent', {
+							timeout: 5000,
+						});
+						waapStatuses = String(await status.jsonValue());
+						await status.dispose();
+					}
+					await run.capture("walkthrough", () => settledViewport(page, run.signal), { label });
+				},
 				run.signal,
 				() => run.signal.throwIfAborted(),
 			);
+			expect(waapStatuses).toBe("200,200,200,200,200");
 			expect(stoppedAt).toBeUndefined();
 			expect(
 				await page
@@ -586,7 +854,14 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					.wait(),
 			).toBe("");
 			expect((await local(active, api, { method: "POST", headers: { origin: active.origin } })).status).toBe(405);
-			expect(requests.filter(request => !request.startsWith("GET "))).toEqual([]);
+			expect(requests.filter(request => !request.startsWith("GET ")).sort()).toEqual(
+				waapReads.map(path => "POST " + path).sort(),
+			);
+			expect(reads.sort((left, right) => left.path.localeCompare(right.path))).toEqual(
+				waapReads
+					.map(path => ({ path, body: waapBody }))
+					.sort((left, right) => left.path.localeCompare(right.path)),
+			);
 			expect(records.map(record => record.label)).toEqual([
 				"Open WAAP Workspace",
 				"Open WAAP Configuration",

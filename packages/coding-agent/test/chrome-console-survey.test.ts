@@ -15,7 +15,7 @@ test("the survey proxy forwards only scoped GET and HEAD and strips view-only UR
 		prefix,
 		token: "fixture",
 		signal: controller.signal,
-		readOnly: true,
+		mode: "survey",
 		fetch: (async (url, init) => {
 			forwarded.push(`${init?.method} ${url}`);
 			return redirect
@@ -103,7 +103,7 @@ test.each(["", prefix])("startup reads admit only the documented operations in s
 		prefix: scope,
 		token: "fixture",
 		signal: controller.signal,
-		readOnly: true,
+		mode: "survey",
 		bootstrapReads: true,
 		fetch: (async (url, init) => {
 			forwarded.push([init?.method, new URL(String(url)).pathname].join(" "));
