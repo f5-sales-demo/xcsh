@@ -39,9 +39,9 @@ export async function dashboardPluginReadiness(
 
 function readinessStatus(
 	handle: IntegrationHandle<unknown>,
-	{ state, reason, retryAt }: PluginReadinessStatus,
+	{ state, reason, retryAt, guidance }: PluginReadinessStatus,
 ): PluginReadinessStatus {
-	return { state, reason, retryAt, canConfigure: Boolean(handle.prepareConfiguration) };
+	return { state, reason, retryAt, guidance, canConfigure: Boolean(handle.prepareConfiguration) };
 }
 
 /** A dynamically prepared plan may omit satisfied steps, but cannot expand the selected catalog action. */
