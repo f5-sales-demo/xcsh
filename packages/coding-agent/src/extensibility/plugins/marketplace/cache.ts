@@ -15,7 +15,7 @@ import * as nodeFs from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import { isEnoent } from "@f5-sales-demo/pi-utils";
+import { isEnoent, pathIsWithin } from "@f5-sales-demo/pi-utils";
 
 import { isValidNameSegment } from "./types";
 
@@ -89,33 +89,44 @@ export async function cachePlugin(
 	return targetPath;
 }
 
-async function pluginTreeDigest(root: string): Promise<string> {
+function isPackageRelativeLink(location: string, target: string): boolean {
+	if (path.parse(target).root) return false;
+	const segments = path.sep === "/" ? target.split("/") : target.replaceAll(path.sep, "/").split("/");
+	let depth = location.split("/").length - 1;
+	for (const segment of segments) {
+		if (!segment || segment === ".") continue;
+		depth += segment === ".." ? -1 : 1;
+		if (depth < 0) return false;
+	}
+	return true;
+}
+
+export async function pluginTreeDigest(root: string, requireContainedLinks = false): Promise<string> {
 	const hash = createHash("sha256");
 	const visit = async (directory: string, prefix = ""): Promise<void> => {
-		const entries = await fs.readdir(directory, { withFileTypes: true });
-		entries.sort((left, right) => left.name.localeCompare(right.name));
-		for (const entry of entries) {
-			const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-			const absolute = path.join(directory, entry.name);
+		const entries = (await fs.readdir(directory)).sort();
+		for (const name of entries) {
+			const relative = prefix ? `${prefix}/${name}` : name;
+			const absolute = path.join(directory, name);
 			const stat = await fs.lstat(absolute);
-			hash
-				.update(relative)
-				.update("\0")
-				.update((stat.mode & 0o777).toString(8))
-				.update("\0");
-			if (entry.isDirectory()) {
-				hash.update("directory\0");
+			const mode = stat.mode & 0o777;
+			if (stat.isDirectory()) {
+				hash.update(JSON.stringify([relative, mode, "directory"]));
 				await visit(absolute, relative);
-			} else if (entry.isFile()) {
-				hash
-					.update("file\0")
+			} else if (stat.isFile()) {
+				const digest = createHash("sha256")
 					.update(await fs.readFile(absolute))
-					.update("\0");
-			} else if (entry.isSymbolicLink()) {
-				hash
-					.update("symlink\0")
-					.update(await fs.readlink(absolute))
-					.update("\0");
+					.digest("hex");
+				hash.update(JSON.stringify([relative, mode, "file", digest]));
+			} else if (stat.isSymbolicLink()) {
+				const target = await fs.readlink(absolute);
+				if (requireContainedLinks) {
+					const resolved = await fs.realpath(absolute).catch(() => undefined);
+					if (!isPackageRelativeLink(relative, target) || !resolved || !pathIsWithin(root, resolved)) {
+						throw new Error(`Plugin source link must resolve within the package: ${relative}`);
+					}
+				}
+				hash.update(JSON.stringify([relative, mode, "symlink", target]));
 			} else {
 				throw new Error(`Unsupported plugin source entry: ${relative}`);
 			}
@@ -135,7 +146,33 @@ export async function cachePluginSnapshot(
 ): Promise<string> {
 	const sourceDigest = await pluginTreeDigest(sourcePath);
 	const snapshotVersion = `${version}+snapshot.${sourceDigest.slice(0, 16)}`;
-	const targetPath = getCachedPluginPath(cacheDir, marketplace, pluginName, snapshotVersion);
+	return cacheSnapshot(
+		sourcePath,
+		getCachedPluginPath(cacheDir, marketplace, pluginName, snapshotVersion),
+		sourceDigest,
+	);
+}
+
+/** Publish only the staged contents bound to a review, under an immutable cache path. */
+export async function cacheReviewedPlugin(
+	sourcePath: string,
+	digest: string,
+	cacheDir: string,
+	marketplace: string,
+	pluginName: string,
+	version: string,
+	registryPath: string,
+): Promise<string> {
+	validateCacheComponents(marketplace, pluginName, version);
+	// A declared plugin version cannot address a reviewed cache entry.
+	const key = createHash("sha256")
+		.update(JSON.stringify([path.resolve(registryPath), digest]))
+		.digest("hex");
+	const targetPath = `${getCachedPluginPath(cacheDir, marketplace, pluginName, "review")}~${key}`;
+	return cacheSnapshot(sourcePath, targetPath, digest);
+}
+
+async function cacheSnapshot(sourcePath: string, targetPath: string, sourceDigest: string): Promise<string> {
 	try {
 		if ((await pluginTreeDigest(targetPath)) === sourceDigest) return targetPath;
 		throw new Error(`Plugin cache snapshot collision: ${targetPath}`);
@@ -143,10 +180,10 @@ export async function cachePluginSnapshot(
 		if (!isEnoent(error)) throw error;
 	}
 
-	await fs.mkdir(cacheDir, { recursive: true });
+	await fs.mkdir(path.dirname(targetPath), { recursive: true });
 	const stagingPath = `${targetPath}.staging-${process.pid}-${randomUUID()}`;
 	try {
-		await fs.cp(sourcePath, stagingPath, { recursive: true });
+		await fs.cp(sourcePath, stagingPath, { recursive: true, verbatimSymlinks: true });
 		if ((await pluginTreeDigest(stagingPath)) !== sourceDigest) {
 			throw new Error("Plugin source changed while its immutable cache snapshot was being created");
 		}

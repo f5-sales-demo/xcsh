@@ -7,9 +7,11 @@ import { assertRuntimeRequirement } from "./runtime";
  * the real `clearXcshPluginRootsCache` while tests supply a counter stub.
  */
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { isEnoent, logger } from "@f5-sales-demo/pi-utils";
 import { withFileLock } from "../../../config/file-lock";
@@ -20,10 +22,9 @@ import {
 	getBuiltinMarketplaceSnapshot,
 	isBuiltinMarketplaceSource,
 } from "./builtin";
-import { cachePlugin, cachePluginSnapshot } from "./cache";
+import { cachePlugin, cachePluginSnapshot, cacheReviewedPlugin, pluginTreeDigest } from "./cache";
 import { classifySource, fetchMarketplace, parseMarketplaceCatalog, promoteCloneToCache } from "./fetcher";
 import {
-	addInstalledPlugin,
 	addMarketplaceEntry,
 	collectReferencedPaths,
 	getInstalledPlugin,
@@ -43,6 +44,7 @@ import type {
 	MarketplaceCatalog,
 	MarketplacePluginEntry,
 	MarketplaceRegistryEntry,
+	MarketplacesRegistry,
 } from "./types";
 import { buildPluginId, isInstalledPluginEffectivelyEnabled, isValidNameSegment, parsePluginId } from "./types";
 
@@ -74,6 +76,37 @@ interface InstallReview {
 		installed: InstalledPluginsRegistry["plugins"],
 	) => void;
 	record?: (installed: ReadonlyMap<string, InstalledPluginEntry>) => void;
+}
+
+interface PluginInstallOptions {
+	force?: boolean;
+	scope?: "user" | "project";
+	validateCatalog?: (catalog: MarketplaceCatalog) => void;
+	review?: InstallReview;
+}
+
+interface ReviewedPluginPackage {
+	plugin: MarketplacePluginEntry;
+	version: string;
+	directory: string;
+	digest: string;
+}
+
+interface ReviewedMarketplaceDestination {
+	registry: MarketplacesRegistry;
+	current: MarketplaceRegistryEntry;
+}
+
+interface ReviewedPluginPlan {
+	entry: MarketplaceRegistryEntry;
+	catalog: MarketplaceCatalog;
+	packages: ReviewedPluginPackage[];
+	clonePath?: string;
+}
+
+function marketplaceInstallSource(entry: MarketplaceRegistryEntry) {
+	const { name, sourceUri, sourceType, addedAt, enabled } = entry;
+	return { name, sourceUri, sourceType, addedAt, enabled };
 }
 
 export interface PluginUpdate {
@@ -174,6 +207,13 @@ export class MarketplaceManager {
 		const registry = this.#opts.marketplacesRegistryPath;
 		await fs.mkdir(path.dirname(registry), { recursive: true, mode: 0o700 });
 		return withFileLock(registry, operation);
+	}
+
+	// Serialize install, uninstall and enablement across scopes sharing this cache.
+	async #withInstallLock<T>(operation: () => Promise<T>): Promise<T> {
+		const registry = this.#opts.installedRegistryPath;
+		await fs.mkdir(path.dirname(registry), { recursive: true, mode: 0o700 });
+		return withFileLock(registry, operation, { staleMs: 15 * 60_000 });
 	}
 
 	async #readMarketplacesRegistry(persistDefaults = true) {
@@ -330,19 +370,31 @@ export class MarketplaceManager {
 				) {
 					throw new Error(`Marketplace "${name}" changed during refresh. Retry the update.`);
 				}
-				if (clonePath) await promoteCloneToCache(clonePath, this.#opts.marketplacesCacheDir, catalog.name);
-				await Bun.write(current.catalogPath, `${JSON.stringify(catalog, null, 2)}\n`);
-				const updatedEntry = { ...current, updatedAt: new Date().toISOString() };
-				await writeMarketplacesRegistry(this.#opts.marketplacesRegistryPath, {
-					...latest,
-					marketplaces: latest.marketplaces.map(m => (m.name === name ? updatedEntry : m)),
-				});
-				logger.debug("Marketplace updated", { name });
-				return updatedEntry;
+				return this.#storeMarketplaceSnapshot(latest, current, catalog, clonePath);
 			});
 		} finally {
 			if (clonePath) await fs.rm(clonePath, { recursive: true, force: true }).catch(() => {});
 		}
+	}
+
+	async #storeMarketplaceSnapshot(
+		registry: MarketplacesRegistry,
+		entry: MarketplaceRegistryEntry,
+		catalog: MarketplaceCatalog,
+		clonePath?: string,
+	): Promise<MarketplaceRegistryEntry> {
+		if (clonePath) await promoteCloneToCache(clonePath, this.#opts.marketplacesCacheDir, catalog.name);
+		await Bun.write(entry.catalogPath, `${JSON.stringify(catalog, null, 2)}\n`);
+		const updated = { ...entry, updatedAt: new Date().toISOString() };
+		const found = registry.marketplaces.some(marketplace => marketplace.name === entry.name);
+		await writeMarketplacesRegistry(this.#opts.marketplacesRegistryPath, {
+			...registry,
+			marketplaces: found
+				? registry.marketplaces.map(marketplace => (marketplace.name === entry.name ? updated : marketplace))
+				: [...registry.marketplaces, updated],
+		});
+		logger.debug("Marketplace updated", { name: entry.name });
+		return updated;
 	}
 
 	async updateAllMarketplaces(): Promise<MarketplaceRegistryEntry[]> {
@@ -503,192 +555,282 @@ export class MarketplaceManager {
 
 	// ── Install / uninstall ───────────────────────────────────────────────────
 
+	async inspectReviewedPluginInstall(name: string, marketplace: string, scope: "user" | "project", force: boolean) {
+		return this.#withReviewedPackages(name, marketplace, async ({ entry, catalog, packages }) => {
+			const registryPath = this.#registryPath(scope);
+			const { plugins } = await readInstalledPluginsRegistry(registryPath);
+			return {
+				plugin: packages.at(-1)!.plugin,
+				version: packages.at(-1)!.version,
+				existing: plugins[buildPluginId(name, marketplace)] ?? [],
+				dependencyPlan: resolvePluginDependencyPlan(catalog, name, scope),
+				revision: this.#installRevision(entry, scope, force, packages, plugins),
+			};
+		});
+	}
+
+	async installReviewedPlugin(
+		name: string,
+		marketplace: string,
+		scope: "user" | "project",
+		force: boolean,
+		validate: (revision: string) => void,
+	): Promise<InstalledPluginEntry> {
+		const cacheDir = this.#opts.marketplacesCacheDir;
+		return this.#withReviewedPackages(
+			name,
+			marketplace,
+			async ({ entry, catalog, packages, clonePath }) => {
+				const validateSource = async (installed: InstalledPluginsRegistry["plugins"]) => {
+					const registry = await this.#loadMarketplacesRegistry(false);
+					const current = getMarketplaceEntry(registry, marketplace);
+					const sameSource =
+						current && isDeepStrictEqual(marketplaceInstallSource(current), marketplaceInstallSource(entry));
+					if (!sameSource) {
+						validate("");
+						throw new Error(`Marketplace "${marketplace}" changed during installation review.`);
+					}
+					validate(this.#installRevision(entry, scope, force, packages, installed));
+					return { registry, current };
+				};
+				return this.#withInstallLock(() =>
+					this.#installPluginPlan(
+						name,
+						entry,
+						catalog,
+						{ scope, force },
+						{
+							packages,
+							validate: validateSource,
+							storeCatalog: ({ registry, current }) =>
+								this.#storeMarketplaceSnapshot(registry, current, catalog, clonePath),
+						},
+					),
+				);
+			},
+			cacheDir,
+		);
+	}
+
+	#installRevision(
+		entry: MarketplaceRegistryEntry,
+		scope: "user" | "project",
+		force: boolean,
+		packages: readonly ReviewedPluginPackage[],
+		installed: InstalledPluginsRegistry["plugins"],
+	): string {
+		return createHash("sha256")
+			.update(
+				JSON.stringify({
+					marketplace: marketplaceInstallSource(entry),
+					destination: path.resolve(this.#registryPath(scope)),
+					scope,
+					force,
+					packages: packages.map(({ plugin, version, digest }) => ({
+						plugin,
+						version,
+						digest,
+						installed: installed[buildPluginId(plugin.name, entry.name)] ?? [],
+					})),
+				}),
+			)
+			.digest("hex");
+	}
+
+	async #withReviewedPackages<T>(
+		name: string,
+		marketplace: string,
+		use: (plan: ReviewedPluginPlan) => Promise<T>,
+		scratchParent = os.tmpdir(),
+	): Promise<T> {
+		const entry = getMarketplaceEntry(await this.#loadMarketplacesRegistry(false), marketplace);
+		if (!entry?.enabled) throw new Error(`Marketplace "${marketplace}" is unavailable or disabled.`);
+		await fs.mkdir(scratchParent, { recursive: true, mode: 0o700 });
+		const scratch = await fs.mkdtemp(path.join(scratchParent, ".xcsh-reviewed-plugin-"));
+		try {
+			const { catalog, clonePath } = await fetchMarketplace(entry.sourceUri, scratch);
+			if (catalog.name !== marketplace) throw new Error(`Marketplace "${marketplace}" changed its name.`);
+			const packages: ReviewedPluginPackage[] = [];
+			for (const pluginName of resolvePluginDependencyNames(catalog, name)) {
+				const plugin = catalog.plugins.find(item => item.name === pluginName)!;
+				assertRuntimeRequirement(plugin);
+				const directory = path.join(scratch, "packages", pluginName);
+				await this.#withPluginSource(
+					plugin,
+					entry,
+					catalog,
+					scratch,
+					async source => {
+						await fs.cp(await fs.realpath(source), directory, {
+							recursive: true,
+							verbatimSymlinks: true,
+							filter: file => path.basename(file) !== ".git",
+						});
+					},
+					clonePath,
+				);
+				const digest = await pluginTreeDigest(await fs.realpath(directory), true);
+				const version = await this.#resolvePluginVersion(plugin, directory);
+				packages.push({ plugin, version, directory, digest });
+			}
+			return await use({ entry, catalog, packages, clonePath });
+		} finally {
+			await fs.rm(scratch, { recursive: true, force: true });
+		}
+	}
+
 	async installPlugin(
 		name: string,
 		marketplace: string,
-		options?: {
-			force?: boolean;
-			scope?: "user" | "project";
-			validateCatalog?: (catalog: MarketplaceCatalog) => void;
-			review?: InstallReview;
-		},
+		options: PluginInstallOptions = {},
 	): Promise<InstalledPluginEntry> {
-		const scope = options?.scope ?? "user";
-		const marketplaces = await this.#readMarketplacesRegistry();
-		const entry = getMarketplaceEntry(marketplaces, marketplace);
-		if (!entry) throw new Error(`Marketplace "${marketplace}" not found`);
-		const catalog = await this.readMarketplaceCatalog(entry);
-		options?.validateCatalog?.(catalog);
-		const plan = resolvePluginDependencyNames(catalog, name);
-		for (const pluginName of plan)
-			assertRuntimeRequirement(catalog.plugins.find(plugin => plugin.name === pluginName)!);
-		const retainReplacedCache = entry.sourceType === "local";
-		const registryPath = this.#registryPath(scope);
-		const before = await readInstalledPluginsRegistry(registryPath);
-		options?.review?.validate(entry, catalog, before.plugins);
-		const staged = new Map<string, InstalledPluginEntry>();
-		let result: InstalledPluginEntry | undefined;
-		try {
-			for (const pluginName of plan) {
-				// Dependencies are synchronized to the catalog before their dependent.
-				result = await this.#installPluginOne(pluginName, entry, catalog, {
-					scope,
-					force: pluginName === name ? options?.force : true,
-					enable: pluginName !== name,
-					cleanupExisting: false,
-				});
-				staged.set(buildPluginId(pluginName, marketplace), result);
-			}
-		} catch (error) {
-			await writeInstalledPluginsRegistry(registryPath, before);
-			const referenced = collectReferencedPaths(...(await this.#readInstalledRegistries()));
-			for (const stagedEntry of staged.values()) {
-				if (!referenced.has(stagedEntry.installPath)) {
-					await fs.rm(stagedEntry.installPath, {
-						recursive: true,
-						force: true,
-					});
-				}
-			}
-			this.#clearCache();
-			throw error;
-		}
-		if (!result) throw new Error(`Plugin "${name}" not found in marketplace "${marketplace}"`);
-		options?.review?.record?.(staged);
-		const referenced = collectReferencedPaths(...(await this.#readInstalledRegistries()));
-		for (const pluginName of plan) {
-			const pluginId = buildPluginId(pluginName, marketplace);
-			for (const previous of before.plugins[pluginId] ?? []) {
-				if (!retainReplacedCache && !referenced.has(previous.installPath)) {
-					await fs.rm(previous.installPath, { recursive: true, force: true });
-				}
-			}
-		}
-		return result;
+		return this.#withInstallLock(async () => {
+			const marketplaces = await this.#readMarketplacesRegistry();
+			const entry = getMarketplaceEntry(marketplaces, marketplace);
+			if (!entry) throw new Error(`Marketplace "${marketplace}" not found`);
+			const catalog = await this.readMarketplaceCatalog(entry);
+			options.validateCatalog?.(catalog);
+			return this.#installPluginPlan(name, entry, catalog, options);
+		});
 	}
 
-	async #installPluginOne(
+	async #installPluginPlan(
 		name: string,
-		mktEntry: MarketplaceRegistryEntry,
+		entry: MarketplaceRegistryEntry,
 		catalog: MarketplaceCatalog,
-		options?: {
-			force?: boolean;
-			scope?: "user" | "project";
-			enable?: boolean;
-			cleanupExisting?: boolean;
+		options: PluginInstallOptions,
+		reviewed?: {
+			packages: readonly ReviewedPluginPackage[];
+			validate: (installed: InstalledPluginsRegistry["plugins"]) => Promise<ReviewedMarketplaceDestination>;
+			storeCatalog: (destination: ReviewedMarketplaceDestination) => Promise<MarketplaceRegistryEntry>;
 		},
 	): Promise<InstalledPluginEntry> {
-		const force = options?.force ?? false;
-		const scope = options?.scope ?? "user";
-		const registryPath = this.#registryPath(scope);
-
-		const marketplace = mktEntry.name;
-		if (!mktEntry.enabled) {
+		const { name: marketplace } = entry;
+		if (!entry.enabled) {
 			throw new Error(`Marketplace "${marketplace}" is disabled. Enable it before installing plugins.`);
 		}
-
-		// 2. Find plugin in catalog
-		const pluginEntry = catalog.plugins.find(p => p.name === name);
-		if (!pluginEntry) {
-			throw new Error(`Plugin "${name}" not found in marketplace "${marketplace}"`);
-		}
-
+		const scope = options.scope ?? "user";
+		const registryPath = this.#registryPath(scope);
+		const before = await readInstalledPluginsRegistry(registryPath);
 		const pluginId = buildPluginId(name, marketplace);
-
-		// 3. Check if already installed
-		const instReg = await readInstalledPluginsRegistry(registryPath);
-		const existing = getInstalledPlugin(instReg, pluginId);
-		if (existing && existing.length > 0 && !force) {
+		options.review?.validate(entry, catalog, before.plugins);
+		await reviewed?.validate(before.plugins);
+		if (before.plugins[pluginId]?.length && !options.force) {
 			throw new Error(`Plugin "${pluginId}" is already installed. Use force option to reinstall.`);
 		}
 
-		// 4. Resolve source path.
-		// marketplaceClonePath is the marketplace root — the directory containing .xcsh-plugin/
-		// catalogPath is <marketplacesCacheDir>/<name>/marketplace.json, so the root is two levels up.
-		// For local sources the content was fetched from a local path; the stored catalog is a copy
-		// under marketplacesCacheDir. We need the original source root for resolving relative paths.
-		// Use: path.dirname(catalogPath) is <cacheDir>/<name>/, and that IS the stored copy root,
-		// so `path.resolve(mktEntry.catalogPath, "../..")` = parent of <name>/ inside cacheDir
-		// which is wrong for local sources. Instead, derive from the stored catalog directory:
-		// stored at: <marketplacesCacheDir>/<catalogName>/marketplace.json
-		// The marketplace root for local sources should be the actual local path, but we only have
-		// sourceUri. For local sources, use path.resolve of sourceUri; for others use the cache dir.
-		const marketplaceClonePath = this.#resolveMarketplaceRoot(mktEntry);
+		const plan = resolvePluginDependencyNames(catalog, name).map(
+			pluginName => catalog.plugins.find(plugin => plugin.name === pluginName)!,
+		);
+		for (const plugin of plan) assertRuntimeRequirement(plugin);
 
-		// URL-sourced marketplaces only cache marketplace.json, not the full plugin tree.
-		// Relative string sources ("./plugins/foo") cannot be resolved against the cache dir.
-		if (mktEntry.sourceType === "url" && typeof pluginEntry.source === "string") {
-			throw new Error(
-				`Plugin "${name}" uses a relative source path but marketplace "${marketplace}" was added via URL. ` +
-					`Relative sources require a git or local marketplace. Re-add the marketplace using its git URL.`,
-			);
-		}
-
-		const { dir: sourcePath, tempCloneRoot } = await resolvePluginSource(pluginEntry, {
-			marketplaceClonePath,
-			catalogMetadata: catalog.metadata,
-			tmpDir: os.tmpdir(),
-		});
-
-		// 5. Determine version: catalog entry > plugin manifest > git SHA > fallback
-		let version!: string;
-		let cachePath!: string;
+		const staged = new Map<string, InstalledPluginEntry>();
 		try {
-			version = await this.#resolvePluginVersion(pluginEntry, sourcePath);
-			cachePath = await (mktEntry.sourceType === "local" ? cachePluginSnapshot : cachePlugin)(
-				sourcePath,
-				this.#opts.pluginsCacheDir,
-				marketplace,
-				name,
-				version,
-			);
-		} finally {
-			// Clean up temp clone dirs created by resolvePluginSource; leave user-supplied local dirs alone
-			if (tempCloneRoot) {
-				await fs.rm(tempCloneRoot, { recursive: true, force: true }).catch(() => {});
+			for (const [index, plugin] of plan.entries()) {
+				const snapshot = reviewed?.packages[index];
+				const { version, installPath } = snapshot
+					? {
+							version: snapshot.version,
+							installPath: await cacheReviewedPlugin(
+								snapshot.directory,
+								snapshot.digest,
+								this.#opts.pluginsCacheDir,
+								marketplace,
+								plugin.name,
+								snapshot.version,
+								registryPath,
+							),
+						}
+					: await this.#withPluginSource(plugin, entry, catalog, os.tmpdir(), async source => {
+							const version = await this.#resolvePluginVersion(plugin, source);
+							const cache = entry.sourceType === "local" ? cachePluginSnapshot : cachePlugin;
+							const installPath = await cache(
+								source,
+								this.#opts.pluginsCacheDir,
+								marketplace,
+								plugin.name,
+								version,
+							);
+							return { version, installPath };
+						});
+				const id = buildPluginId(plugin.name, marketplace);
+				const previous = before.plugins[id];
+				const disabled = previous?.length
+					? plugin.name === name && previous.some(item => item.enabled === false)
+					: plugin.defaultEnabled === false;
+				const now = new Date().toISOString();
+				staged.set(id, {
+					scope,
+					installPath,
+					version,
+					installedAt: now,
+					lastUpdated: now,
+					...(disabled && { enabled: false }),
+				});
 			}
+			const commit = async () => {
+				const destination = await reviewed?.validate(before.plugins);
+				const plugins = { ...before.plugins };
+				for (const [id, installation] of staged) plugins[id] = [installation];
+				await writeInstalledPluginsRegistry(registryPath, { ...before, plugins });
+				if (reviewed && destination) {
+					await reviewed.storeCatalog(destination).catch(error => {
+						logger.warn("Reviewed plugin installed but the Marketplace cache could not be refreshed", {
+							marketplace,
+							error: String(error),
+						});
+					});
+				}
+			};
+			if (reviewed) await this.#withMarketplacesLock(commit);
+			else await commit();
+		} catch (error) {
+			const referenced = collectReferencedPaths(...(await this.#readInstalledRegistries()));
+			for (const packageEntry of staged.values()) {
+				if (!referenced.has(packageEntry.installPath)) {
+					await fs.rm(packageEntry.installPath, { recursive: true, force: true });
+				}
+			}
+			throw error;
 		}
-
-		// Only now clean up old entries — new cache succeeded, so it is safe to remove old ones.
-		if (existing && existing.length > 0) {
-			// Remove from scope-appropriate registry first, then cross-check refs before disk deletion.
-			const prunedReg = removeInstalledPlugin(await readInstalledPluginsRegistry(registryPath), pluginId);
-			await writeInstalledPluginsRegistry(registryPath, prunedReg);
-
-			// Read both registries AFTER removal — only delete paths no longer referenced by either.
-			if (options?.cleanupExisting !== false) {
-				const referenced = collectReferencedPaths(...(await this.#readInstalledRegistries()));
-				for (const entry of existing) {
-					if (entry.installPath !== cachePath && !referenced.has(entry.installPath)) {
-						await fs.rm(entry.installPath, { recursive: true, force: true });
-					}
+		this.#clearCache();
+		options.review?.record?.(staged);
+		if (entry.sourceType !== "local") {
+			const referenced = collectReferencedPaths(...(await this.#readInstalledRegistries()));
+			for (const id of staged.keys()) {
+				for (const previous of before.plugins[id] ?? []) {
+					if (!referenced.has(previous.installPath))
+						await fs.rm(previous.installPath, { recursive: true, force: true });
 				}
 			}
 		}
+		return staged.get(pluginId)!;
+	}
 
-		// 6. Build and register the entry, preserving enabled state from previous install
-		const now = new Date().toISOString();
-		// Carry over enabled flag from existing entry — a disabled plugin must stay disabled after upgrade
-		const wasDisabled = options?.enable !== true && existing?.some(e => e.enabled === false);
-		// Honor defaultEnabled from catalog — new installs with defaultEnabled: false start disabled
-		const defaultDisabled = !existing && pluginEntry.defaultEnabled === false;
-		const installedEntry: InstalledPluginEntry = {
-			scope,
-			installPath: cachePath,
-			version,
-			installedAt: now,
-			lastUpdated: now,
-			...(wasDisabled || defaultDisabled ? { enabled: false } : {}),
-		};
-
-		const freshInstReg = await readInstalledPluginsRegistry(registryPath);
-		const newInstReg = addInstalledPlugin(freshInstReg, pluginId, installedEntry);
-		await writeInstalledPluginsRegistry(registryPath, newInstReg);
-
-		this.#clearCache();
-
-		logger.debug("Plugin installed", { pluginId, version, cachePath });
-		return installedEntry;
+	async #withPluginSource<T>(
+		plugin: MarketplacePluginEntry,
+		entry: MarketplaceRegistryEntry,
+		catalog: MarketplaceCatalog,
+		tmpDir: string,
+		use: (source: string) => Promise<T>,
+		clonePath?: string,
+	): Promise<T> {
+		if (entry.sourceType === "url" && typeof plugin.source === "string") {
+			throw new Error(
+				`Plugin "${plugin.name}" uses a relative source path but marketplace "${entry.name}" was added via URL. ` +
+					"Relative sources require a git or local marketplace. Re-add the marketplace using its git URL.",
+			);
+		}
+		const { dir, tempCloneRoot } = await resolvePluginSource(plugin, {
+			marketplaceClonePath: clonePath ?? this.#resolveMarketplaceRoot(entry),
+			catalogMetadata: catalog.metadata,
+			tmpDir,
+		});
+		try {
+			return await use(dir);
+		} finally {
+			if (tempCloneRoot) await fs.rm(tempCloneRoot, { recursive: true, force: true }).catch(() => {});
+		}
 	}
 
 	/**
@@ -805,6 +947,14 @@ export class MarketplaceManager {
 		scope?: "user" | "project",
 		validate?: (entries: readonly InstalledPluginEntry[]) => void,
 	): Promise<void> {
+		return this.#withInstallLock(() => this.#uninstallPlugin(pluginId, scope, validate));
+	}
+
+	async #uninstallPlugin(
+		pluginId: string,
+		scope?: "user" | "project",
+		validate?: (entries: readonly InstalledPluginEntry[]) => void,
+	): Promise<void> {
 		const {
 			pluginId: resolvedPluginId,
 			targetEntries,
@@ -903,6 +1053,10 @@ export class MarketplaceManager {
 	}
 
 	async setPluginEnabled(pluginId: string, enabled: boolean, scope?: "user" | "project"): Promise<void> {
+		return this.#withInstallLock(() => this.#setPluginEnabled(pluginId, enabled, scope));
+	}
+
+	async #setPluginEnabled(pluginId: string, enabled: boolean, scope?: "user" | "project"): Promise<void> {
 		const { userEntries, projectEntries, userReg, projectReg } = await this.#findInBothRegistries(pluginId);
 
 		const inUser = userEntries && userEntries.length > 0;
