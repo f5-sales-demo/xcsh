@@ -16,6 +16,7 @@ from .common import (
     CONTEXT_A,
     CONTEXT_B,
     CONTEXT_REQUIRED,
+    NAMESPACE_CONTEXT_GUIDANCE,
     NEGATIVE_SCENARIOS,
     PROMPT,
     SHELL_COMMAND,
@@ -24,6 +25,7 @@ from .common import (
     Json,
     digest,
     expects_context_admission,
+    expects_namespace_revocation,
     fail,
     write_json,
 )
@@ -47,6 +49,7 @@ from .validation import (
     is_context_clarification,
     validate_context_rejection,
     validate_evidence,
+    validate_namespace_revocation,
     validate_observations,
 )
 
@@ -54,7 +57,6 @@ if TYPE_CHECKING:
     import pathlib
 
 PLUGIN_STATUS_TIMEOUT_SECONDS = 90
-
 PLUGIN_FIXTURE = """import fs from 'node:fs';
 export default function fixture(pi) {
   const keys = ['XCSH_API_URL', 'XCSH_API_TOKEN', 'XCSH_NAMESPACE', 'XCSH_USERNAME', 'XCSH_REGION', 'XCSH_STALE'];
@@ -128,6 +130,7 @@ class RunEvidence:
     evaluations: list[tuple[list[Json], list[Json], Json]] = field(default_factory=list)
     selection_start: int = 0
     provider_start: int = 0
+    admitted_provider_count: int = 0
     journal_start: int = 0
 
 
@@ -138,8 +141,10 @@ class ScenarioRun:
         """Create one evidence directory and independent transport fixture."""
         self.options, self.scenario = options, scenario
         self.run_name = scenario + "-" + str(repetition)
-        self.expects_context_rejection = expects_context_admission(
-            scenario, options.fingerprint["version"]
+        version = options.fingerprint["version"]
+        self.expects_context_rejection = expects_context_admission(scenario, version)
+        self.expects_namespace_revocation = expects_namespace_revocation(
+            scenario, version
         )
         self.private = options.output / "private" / self.run_name
         self.private.mkdir(parents=True, mode=0o700)
@@ -306,11 +311,16 @@ class ScenarioRun:
             if self.scenario == "no-context":
                 self.active_terminal.send("/namespace default\r")
                 self.active_terminal.wait(
-                    lambda: (
-                        "Choose an F5 XC profile with /context first."
-                        in self.active_terminal.screen.text()
+                    lambda: any(
+                        message in self.active_terminal.screen.text()
+                        for message in NAMESPACE_CONTEXT_GUIDANCE
                     ),
                     "no-context-rejection",
+                )
+                guidance = next(
+                    message
+                    for message in NAMESPACE_CONTEXT_GUIDANCE
+                    if message in self.active_terminal.screen.text()
                 )
                 self.evidence.observations.update(
                     selectionFeedback=True,
@@ -318,7 +328,7 @@ class ScenarioRun:
                 )
                 self.active_terminal.capture(
                     "no-context-rejection",
-                    required=("Choose an F5 XC profile with /context first.",),
+                    required=(guidance,),
                     forbidden=("Unhandled Rejection",),
                 )
             else:
@@ -582,6 +592,7 @@ class ScenarioRun:
             self.active_terminal.wait(
                 self.fixture.gates.gated.is_set, "admitted-a-request", seconds=120
             )
+            self.evidence.admitted_provider_count = len(self.fixture.events.provider)
             if self.scenario == "admitted-context":
                 self.activate_context_b()
             else:
@@ -654,6 +665,8 @@ class ScenarioRun:
             ):
                 fail("local clarification changed the visible context")
             required += (CONTEXT_REQUIRED,)
+        if self.expects_namespace_revocation:
+            required += ("The active F5 XC context or namespace changed.",)
         self.active_terminal.capture(
             "completion",
             required=required,
@@ -716,6 +729,14 @@ class ScenarioRun:
                     "tenant switch did not cancel the original turn under its admitted scope"
                 )
             self.evidence.observations["previousTenantTurnCancelled"] = True
+            return
+        if self.expects_namespace_revocation:
+            validate_namespace_revocation(
+                messages,
+                requests,
+                self.fixture.events.provider[self.evidence.admitted_provider_count :],
+            )
+            self.evidence.observations["previousNamespaceTurnRevoked"] = True
             return
         if self.scenario == "admitted-namespace":
             expected.update(
@@ -845,7 +866,7 @@ class ScenarioRun:
                 expected,
                 self.evidence.observations,
             )
-            if self.scenario == "admitted-context":
+            if self.scenario == "admitted-context" or self.expects_namespace_revocation:
                 self.evidence.receipt.update(second)
             self.evidence.receipt["subsequentAdmission"] = second
 
