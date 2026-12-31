@@ -77,6 +77,20 @@ diagrams, statically readable cards and tabs, callouts, and figure captions.
 An invalid preview revision leaves the last readable page visible and reports
 the error in chat. Interactive MDX components can run in the generated website.
 
+The Docs pane and navigation paint foreground and background from the active
+xcsh theme. Transparent images use that background when their strokes have
+enough contrast. xcsh uses a contrasting neutral backdrop when it improves
+visibility. Author light and dark artwork with static `ThemeImage` props, or
+with `light:sl-hidden` and `dark:sl-hidden` on paired MDX images.
+
+Ghostty can select a paired desktop theme with
+`theme = light:Rose Pine Dawn,dark:Rose Pine`. Explicit Ghostty foreground and
+background settings override those theme colors. Inside Herdr, xcsh's auto
+slot uses the terminal background reported by OSC 11. A forced xcsh slot
+controls the Docs surface independently. Ghostty's `minimum-contrast` setting
+applies to text, while xcsh supplies the image backdrop.
+[Ghostty configuration reference](https://ghostty.org/docs/config/reference)
+
 | Control | Action |
 | --- | --- |
 | **Ctrl+X A** | Focus Command Center |

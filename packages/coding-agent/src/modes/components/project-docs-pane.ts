@@ -5,6 +5,7 @@ import {
 	type MarkdownLinkSpan,
 	matchesKey,
 	type SgrMouseEvent,
+	TERMINAL,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
@@ -12,7 +13,7 @@ import { DocsDocuments, docsHeadingSlug } from "../../project-docs/documents";
 import type { DocsNavEntry } from "../../project-docs/navigation";
 import { DocsPreview } from "../../project-docs/preview";
 import { buildDocs } from "../../project-docs/runtime";
-import { getMarkdownTheme, theme } from "../theme/theme";
+import { type DocsSurface, getDocsSurface, getMarkdownTheme } from "../theme/theme";
 import { highlightTranscript } from "./transcript-selection";
 
 const MIN_DOCS_ROWS = 5;
@@ -26,6 +27,7 @@ export class ProjectDocsPane implements InlineTopPane {
 	readonly preview: DocsPreview;
 	#documents?: DocsDocuments;
 	#document?: Markdown;
+	#surface?: DocsSurface;
 	#path?: string;
 	#history: ReadingPosition[] = [];
 	#lines: string[] = [];
@@ -65,13 +67,14 @@ export class ProjectDocsPane implements InlineTopPane {
 					publishSite ? join(revision.root, "site") : undefined,
 				);
 				const path = revision.page ?? (this.#path && documents.has(this.#path) ? this.#path : documents.homepage);
-				const text = documents.read(path);
+				const surface = getDocsSurface();
+				const text = documents.read(path, surface.appearance);
 				signal.throwIfAborted();
 				return {
 					activate: () => {
 						const top = this.#path === path ? this.#top : 0;
 						this.#documents = documents;
-						this.#setPage(path, text, top);
+						this.#setPage(path, text, top, undefined, surface);
 					},
 					close: async () => {},
 				};
@@ -80,6 +83,7 @@ export class ProjectDocsPane implements InlineTopPane {
 				this.#documents = undefined;
 				this.#document?.unmount();
 				this.#document = undefined;
+				this.#surface = undefined;
 				this.#path = undefined;
 				this.#history = [];
 				this.#lines = [];
@@ -141,7 +145,8 @@ export class ProjectDocsPane implements InlineTopPane {
 		this.options.requestRender();
 	}
 
-	#setPage(path: string, text: string, top: number, anchor?: string): void {
+	#setPage(path: string, text: string, top: number, anchor?: string, surface = getDocsSurface()): void {
+		this.#surface = surface;
 		this.#path = path;
 		this.#top = top;
 		this.#anchor = anchor;
@@ -155,7 +160,7 @@ export class ProjectDocsPane implements InlineTopPane {
 			interactiveLink: href => !!this.#documents?.resolve(href, path),
 			omitEmptyTableHeaders: true,
 			mediaOptions: {
-				resolve: ({ source, alt }) => documents.image(path, source, alt),
+				resolve: ({ source, alt }) => documents.image(path, source, alt, surface.background),
 				onInvalidate: this.options.requestRender,
 				disabled: () => this.options.showImages?.() === false,
 				altFallback: true,
@@ -184,11 +189,16 @@ export class ProjectDocsPane implements InlineTopPane {
 
 	render(width: number, height = this.#docsRows): string[] {
 		if (width <= 0 || height <= 0) return [];
+		const surface = getDocsSurface();
+		if (this.#surface !== surface && this.#documents && this.#path) {
+			const path = this.#path;
+			this.#setPage(path, this.#documents.read(path, surface.appearance), this.#top, this.#anchor, surface);
+		}
 		const document = this.#document;
-		if (!document)
-			return wrapTextWithAnsi(this.preview.message, width)
-				.slice(0, height)
-				.map(line => theme.fg("muted", line));
+		if (!document) {
+			const lines = wrapTextWithAnsi(this.preview.message, width);
+			return Array.from({ length: height }, (_, row) => surface.paint(lines[row] ?? "", width));
+		}
 		const lines = document.render(width);
 		if (lines !== this.#lines) {
 			const selected = this.#selected;
@@ -211,7 +221,10 @@ export class ProjectDocsPane implements InlineTopPane {
 			const line = visible[row];
 			if (line !== undefined) visible[row] = highlightTranscript(line, selection.start, selection.end, width);
 		}
-		return visible;
+		return Array.from({ length: height }, (_, row) => {
+			const line = visible[row] ?? "";
+			return TERMINAL.isImageLine(line) ? line : surface.paint(line, width);
+		});
 	}
 
 	#activate(link: Link): void {
@@ -233,12 +246,13 @@ export class ProjectDocsPane implements InlineTopPane {
 		const documents = this.#documents;
 		if (!documents) return;
 		try {
-			const text = documents.read(target);
+			const surface = getDocsSurface();
+			const text = documents.read(target, surface.appearance);
 			if (this.#path && target !== this.#path) {
 				this.#history.push({ path: this.#path, top: this.#top });
 				if (this.#history.length > 32) this.#history.shift();
 			}
-			this.#setPage(target, text, 0, anchor);
+			this.#setPage(target, text, 0, anchor, surface);
 			this.options.requestRender();
 		} catch (error) {
 			this.options.showStatus(error instanceof Error ? error.message : "Could not open the Docs page.");
@@ -251,7 +265,14 @@ export class ProjectDocsPane implements InlineTopPane {
 			const previous = this.#history.pop()!;
 			if (!documents.has(previous.path)) continue;
 			try {
-				this.#setPage(previous.path, documents.read(previous.path), previous.top);
+				const surface = getDocsSurface();
+				this.#setPage(
+					previous.path,
+					documents.read(previous.path, surface.appearance),
+					previous.top,
+					undefined,
+					surface,
+				);
 			} catch (error) {
 				this.options.showStatus(error instanceof Error ? error.message : "Could not open the Docs page.");
 			}

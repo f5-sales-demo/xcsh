@@ -3,11 +3,15 @@ import { mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ImageProtocol, TERMINAL } from "@f5-sales-demo/pi-tui";
+import { Resvg } from "@resvg/resvg-wasm";
+import { CommandCenter } from "../src/modes/components/command-center";
 import { ProjectDocsPane } from "../src/modes/components/project-docs-pane";
-import { initTheme } from "../src/modes/theme/theme";
+import { getDocsSurface, getThemeByName, initTheme, setThemeInstance } from "../src/modes/theme/theme";
 import { DocsDocuments, docsMarkdown } from "../src/project-docs/documents";
+import { chooseDocsImageBackdrop, contrastRatio, luminance } from "../src/project-docs/image-backdrop";
 import { DocsPreview } from "../src/project-docs/preview";
 import { docsHomepage, docsIdentity, snapshotDocs } from "../src/project-docs/source";
+import { renderSvg } from "../src/utils/svg-convert";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -405,3 +409,194 @@ test("paints project-local MDX images in the terminal and uses descriptions with
 		terminal.imageProtocol = original;
 	}
 }, 10_000);
+
+test("selects a readable backdrop for unpaired transparent drawings and keeps opaque art intact", () => {
+	const shapes = Uint8Array.from([0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255, 60, 90, 180, 255]);
+	expect(chooseDocsImageBackdrop(shapes, "#15191f")).toBe("#faf8f5");
+	expect(chooseDocsImageBackdrop(shapes, "#ffffff")).toBe("#ffffff");
+	expect(chooseDocsImageBackdrop(shapes.subarray(4), "#15191f")).toBeUndefined();
+	const bright = Uint8Array.from([0, 0, 0, 0, 255, 255, 255, 255]);
+	expect(chooseDocsImageBackdrop(bright, "#faf8f5")).toBe("#15191f");
+});
+
+test("uses the xcsh theme slot for authored image variants", () => {
+	const source = [
+		"---",
+		"title: Theme examples",
+		"hero:",
+		"  image:",
+		"    dark: ../images/banner-dark.png",
+		"    light: ../images/banner-light.png",
+		"    alt: Banner",
+		"---",
+		"",
+		"import Light from '../images/light.svg';",
+		"import Dark from '../images/dark.svg';",
+		"",
+		'<ThemeImage light={Light} dark={Dark} alt="Network drawing" />',
+		'<Image src={Dark} class="light:sl-hidden" alt="Dark example" />',
+		'<Image src={Light} class="dark:sl-hidden" alt="Light example" />',
+	].join("\n");
+	const dark = docsMarkdown(source, "en/guide.mdx", "dark");
+	const light = docsMarkdown(source, "en/guide.mdx", "light");
+	expect(dark).toContain("banner-dark.png");
+	expect(dark).toContain("![Network drawing](<../images/dark.svg>)");
+	expect(dark).toContain("Dark example");
+	expect(dark).not.toContain("Light example");
+	expect(light).toContain("banner-light.png");
+	expect(light).toContain("![Network drawing](<../images/light.svg>)");
+	expect(light).toContain("Light example");
+	expect(light).not.toContain("Dark example");
+});
+
+test("keeps Docs text and navigation paired in both themes and terminal palette modes", async () => {
+	const root = await temp();
+	const pane = new ProjectDocsPane({
+		cwd: () => root,
+		requestRender() {},
+		showStatus() {},
+		focus() {},
+		openExternal() {},
+		showImages: () => false,
+	});
+	const center = new CommandCenter({
+		focus() {},
+		requestRender() {},
+		docs: {
+			available: () => true,
+			active: () => true,
+			scope: () => root,
+			current: () => pane.currentPage,
+			navigation: () => pane.navigation,
+			open: (path, focus) => pane.openNavigationPage(path, focus),
+			close: () => pane.close(),
+		},
+	});
+	const rgb = (parameters: number[]): [number, number, number] => {
+		if (parameters[1] === 2) return [parameters[2]!, parameters[3]!, parameters[4]!];
+		const index = parameters[2]!;
+		expect(index).toBeGreaterThanOrEqual(16);
+		if (index >= 232) return [0, 0, 0].map(() => (index - 232) * 10 + 8) as [number, number, number];
+		const color = index - 16;
+		return [Math.floor(color / 36), Math.floor(color / 6) % 6, color % 6].map(value =>
+			value === 0 ? 0 : 55 + value * 40,
+		) as [number, number, number];
+	};
+	const checkColors = (line: string) => {
+		let front: number | undefined;
+		let back: number | undefined;
+		let position = 0;
+		const check = (text: string) => {
+			if (!text.trim()) return;
+			expect(front).toBeDefined();
+			expect(back).toBeDefined();
+			expect(contrastRatio(front!, back!)).toBeGreaterThanOrEqual(4.5);
+		};
+		for (const control of line.matchAll(/\x1b\[([0-9;]*)m/gu)) {
+			check(line.slice(position, control.index));
+			position = control.index! + control[0].length;
+			const parts = control[1]!.split(";").map(Number);
+			if (parts[0] === 38) front = luminance(...rgb(parts));
+			if (parts[0] === 48) back = luminance(...rgb(parts));
+		}
+		check(line.slice(position));
+	};
+	try {
+		await Bun.write(
+			join(root, "docs/en/index.mdx"),
+			[
+				"---",
+				"title: Review Docs",
+				"---",
+				"",
+				"Document text and a [local guide](/en/guide/).",
+				"",
+				'<Image src="day.png" class="dark:sl-hidden" alt="Light image" />',
+				'<Image src="night.png" class="light:sl-hidden" alt="Dark image" />',
+				"",
+				"> A caption visible on both surfaces.",
+				"",
+				"~~~typescript",
+				'const theme = "light";',
+				"~~~",
+			].join("\n"),
+		);
+		await Bun.write(join(root, "docs/en/guide.mdx"), "---\ntitle: Local guide\n---\n\n# Steps\n");
+		await initTheme(false, "unicode");
+		expect((await pane.preview.present("en/index.mdx")).state).toBe("published");
+		center.handleDocsKey("enter");
+		for (const name of ["xcsh-dark", "xcsh-light"] as const) {
+			for (const mode of ["truecolor", "256color"] as const) {
+				for (const symbols of ["unicode", "ascii"] as const) {
+					const active = await getThemeByName(name, { mode, symbolPresetOverride: symbols });
+					expect(active).toBeDefined();
+					setThemeInstance(active!);
+					const surface = getDocsSurface(active!);
+					for (const [width, height] of [
+						[60, 20],
+						[80, 24],
+						[100, 32],
+						[140, 40],
+					]) {
+						const rows = pane.layout(width!, height!).rows;
+						const view = pane.render(width!, rows);
+						expect(view).toHaveLength(rows);
+						expect(Bun.stripANSI(view[0]!).trim()).toBe("Review Docs");
+						const page = view.map(line => Bun.stripANSI(line)).join("\n");
+						expect(page).toContain(name === "xcsh-dark" ? "[Image: Dark image]" : "[Image: Light image]");
+						expect(page).not.toContain(name === "xcsh-dark" ? "[Image: Light image]" : "[Image: Dark image]");
+						const nav = center.render(36, height!);
+						expect(nav.map(line => Bun.stripANSI(line)).join("\n")).toContain("Local guide");
+						for (const line of [...view, ...nav]) checkColors(line);
+						expect(surface.appearance).toBe(name === "xcsh-dark" ? "dark" : "light");
+					}
+				}
+			}
+		}
+	} finally {
+		await pane.preview.dispose();
+		await initTheme(false, "unicode");
+	}
+}, 15_000);
+
+test("mattes SVG and raster transparency using the color actually sent to a 256-color terminal", async () => {
+	const root = await temp();
+	const svg =
+		'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect x="4" y="4" width="8" height="8" fill="#000000"/></svg>';
+	await Bun.write(join(root, "ink.svg"), svg);
+	const source = Buffer.from(svg).toString("base64");
+	await Bun.write(join(root, "ink.png"), await renderSvg(source, 16));
+	const catalog = new DocsDocuments("index.md", root);
+	const active = (await getThemeByName("xcsh-dark", { mode: "256color" }))!;
+	const surface = getDocsSurface(active);
+	const background = Bun.color("#faf8f5", "[rgb]")!;
+	for (const name of ["ink.svg", "ink.png"]) {
+		const image = await catalog.image("index.md", name, name, surface.background);
+		const options = await new Bun.Image(Buffer.from(image.data, "base64")).metadata();
+		const wrapper =
+			'<svg xmlns="http://www.w3.org/2000/svg" width="' +
+			options.width +
+			'" height="' +
+			options.height +
+			'"><image width="' +
+			options.width +
+			'" height="' +
+			options.height +
+			'" href="data:image/png;base64,' +
+			image.data +
+			'"/></svg>';
+		const renderer = new Resvg(wrapper);
+		try {
+			const output = renderer.render();
+			try {
+				expect([...output.pixels.subarray(0, 4)]).toEqual([...background, 255]);
+				const centerPixel = (options.width * Math.floor(options.height / 2) + Math.floor(options.width / 2)) * 4;
+				expect([...output.pixels.subarray(centerPixel, centerPixel + 4)]).toEqual([0, 0, 0, 255]);
+			} finally {
+				output.free();
+			}
+		} finally {
+			renderer.free();
+		}
+	}
+});

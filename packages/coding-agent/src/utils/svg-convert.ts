@@ -3,7 +3,12 @@ import resvgWasmPath from "@resvg/resvg-wasm/index_bg.wasm" with { type: "file" 
 
 let resvgReady: Promise<void> | undefined;
 
-export async function renderSvg(base64Data: string, width = 1600, maxHeight?: number): Promise<Uint8Array> {
+export async function renderSvg(
+	base64Data: string,
+	width = 1600,
+	maxHeight?: number,
+	chooseBackground?: (pixels: Uint8Array) => string | undefined,
+): Promise<Uint8Array> {
 	resvgReady ??= Bun.file(resvgWasmPath)
 		.arrayBuffer()
 		.then(bytes => initWasm(bytes));
@@ -20,15 +25,19 @@ export async function renderSvg(base64Data: string, width = 1600, maxHeight?: nu
 			original.free();
 		}
 	}
-	const renderer = new Resvg(svg, { fitTo, font });
-	try {
-		const rendered = renderer.render();
+	const render = (background?: string): Uint8Array => {
+		const renderer = new Resvg(svg, { fitTo, font, background });
 		try {
-			return rendered.asPng();
+			const rendered = renderer.render();
+			try {
+				const backdrop = background ? undefined : chooseBackground?.(rendered.pixels);
+				return backdrop ? render(backdrop) : rendered.asPng();
+			} finally {
+				rendered.free();
+			}
 		} finally {
-			rendered.free();
+			renderer.free();
 		}
-	} finally {
-		renderer.free();
-	}
+	};
+	return render();
 }

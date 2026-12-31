@@ -1,6 +1,6 @@
 import { padding, type SgrMouseEvent, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import type { DocsNavEntry } from "../../project-docs/navigation";
-import { theme } from "../theme/theme";
+import { getDocsSurface, theme } from "../theme/theme";
 
 const DEFAULT_WIDTH = 36;
 const MIN_WIDTH = 24;
@@ -136,7 +136,10 @@ export class CommandCenter {
 				? focus + padding(this.#docsCloseCol - visibleWidth(text)) + theme.fg("muted", "×")
 				: focus;
 		});
-		return [header, "", ...lines];
+		const surface = getDocsSurface();
+		const frame = [header, "", ...lines];
+		const rows = Number.isFinite(height) ? height : frame.length;
+		return Array.from({ length: rows }, (_, row) => surface.paint(frame[row] ?? "", width));
 	}
 
 	#navigationRows(): DocsRow[] {
