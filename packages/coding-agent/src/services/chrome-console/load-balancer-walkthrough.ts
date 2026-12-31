@@ -4,8 +4,9 @@ import { type BrowserScreenshotRecord, browserScreenshotHref } from "../browser-
 export const loadBalancerWalkthroughResource = "http-load-balancer";
 const sampleName = "example-load-balancer";
 const sampleDomain = "app.example";
+const createTab = '[role="tab"]';
 const addLabels = ["Add HTTP Load Balancer", "Add Load Balancer"];
-const timeout = 12_000;
+const timeout = 18_000;
 
 const steps = [
 	{ label: "WAAP Workspace", instruction: "From Console Home, open **Web App & API Protection**." },
@@ -16,7 +17,7 @@ const steps = [
 	{
 		label: "Required Fields",
 		instruction:
-			"Fill **Name** and **Domains** using your application values. The preview uses **example-load-balancer** and **app.example**. Choose the load balancer type and the origin settings for your application before submitting.",
+			"Fill **Name** and **Domains** using your application values. The preview uses **example-load-balancer** and **app.example**. Use **Add** in the Domains section to apply each domain, then choose the load balancer type and the origin settings for your application.",
 	},
 ] as const;
 
@@ -32,7 +33,7 @@ export function consoleWalkthroughQuestion(question: string): typeof loadBalance
 
 export function formatLoadBalancerWalkthrough(captures: readonly BrowserScreenshotRecord[], status?: string): string {
 	return [
-		"To create an HTTP load balancer in the F5 Distributed Cloud Console:",
+		"Follow these steps to create an HTTP load balancer in the F5 Distributed Cloud Console.",
 		...steps.map((step, index) => {
 			const shot = captures.find(capture => capture.label === step.label && capture.path !== undefined);
 			const evidence = shot ? ` [${step.label}](${browserScreenshotHref(shot)})` : "";
@@ -45,17 +46,31 @@ export function formatLoadBalancerWalkthrough(captures: readonly BrowserScreensh
 }
 
 // Bind automation to visible menu controls by name.
-async function control(page: Page, labels: string[], signal: AbortSignal) {
-	const expression = String.raw`(() => {
+function controlExpression(labels: string[], selector?: string) {
+	return String.raw`(() => {
 		const labels = ${JSON.stringify(labels)};
-		const targets = Array.from(document.querySelectorAll('a,button,[role=button],[role=link],[role=menuitem],[tabindex="0"]'));
-		return targets.find(element => {
-			const visible = element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
-			const label = (element.getAttribute("aria-label") || element.innerText).trim().replace(/\s+/g, " ");
-			return visible && labels.includes(label);
-		});
+		const interactive = ${JSON.stringify(selector)} || 'a,button,[role=button],[role=link],[role=menuitem],[tabindex="0"]';
+		const normalize = label => label.trim().replace(/\s+/g, " ").toLowerCase();
+		const names = labels.map(normalize);
+		const visible = element => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+		const matches = element => [element.getAttribute("aria-label"), element.innerText].some(
+			label => label && names.includes(normalize(label)),
+		);
+		const controls = Array.from(document.querySelectorAll(interactive));
+		const named = controls.find(element => visible(element) && matches(element));
+		if (named || ${selector !== undefined}) return named;
+		// Workspace tiles and submenu headers can contain their title in a nested label.
+		const label = Array.from(document.querySelectorAll("span,div,p,strong,h2,h3,h4,aside,section"))
+			.find(element => !element.children.length && visible(element) && matches(element));
+		return label?.closest(interactive) ?? label;
 	})()`;
-	const result = await page.waitForFunction(expression, { timeout, signal });
+}
+async function control(page: Page, labels: string[], signal: AbortSignal, selector?: string, wait = timeout) {
+	const result = await page.waitForFunction(controlExpression(labels, selector), {
+		timeout: wait,
+		signal,
+		polling: 100,
+	});
 	const element = result.asElement();
 	if (!element) {
 		await result.dispose();
@@ -64,8 +79,14 @@ async function control(page: Page, labels: string[], signal: AbortSignal) {
 	return element;
 }
 
-async function useControl(page: Page, names: string[], action: "click" | "hover", signal: AbortSignal) {
-	const element = await control(page, names, signal);
+async function useControl(
+	page: Page,
+	names: string[],
+	action: "click" | "hover",
+	signal: AbortSignal,
+	selector?: string,
+) {
+	const element = await control(page, names, signal, selector);
 	try {
 		signal.throwIfAborted();
 		await element[action]();
@@ -74,11 +95,15 @@ async function useControl(page: Page, names: string[], action: "click" | "hover"
 	}
 }
 
+// The current editor uses an unlabeled inline text field within the Domains card.
+const domainsCard = String.raw`Array.from(document.querySelectorAll(".tile-header__name"))
+	.find(title => title.textContent.trim() === "Domains")?.closest(".card")`;
+
 async function exampleField(page: Page, label: string, signal: AbortSignal) {
 	const expression = String.raw`(() => {
 		const name = ${JSON.stringify(label.toLowerCase())};
 		const normalize = value => value?.trim().replace(/\s*\*$/, "").toLowerCase();
-		return Array.from(document.querySelectorAll("input")).find(field => {
+		const named = Array.from(document.querySelectorAll("input")).find(field => {
 			if (field.disabled || field.readOnly || !field.getClientRects().length || getComputedStyle(field).visibility !== "visible") return false;
 			const labelledBy = field.getAttribute("aria-labelledby")?.split(/\s+/)
 				.map(id => document.getElementById(id)?.textContent).join(" ");
@@ -86,6 +111,10 @@ async function exampleField(page: Page, label: string, signal: AbortSignal) {
 				labelledBy, ...Array.from(field.labels ?? [], node => node.textContent)];
 			return labels.some(value => normalize(value) === name);
 		});
+		if (named || name !== "domains") return named;
+		const candidates = Array.from((${domainsCard})?.querySelectorAll("input") ?? [])
+			.filter(field => field.type === "text" && !field.disabled && !field.readOnly && field.getClientRects().length > 0);
+		return candidates.length === 1 ? candidates[0] : undefined;
 	})()`;
 	const handle = await page.waitForFunction(expression, { timeout, signal });
 	const field = handle.asElement();
@@ -105,6 +134,38 @@ async function fillExample(page: Page, label: string, value: string, signal: Abo
 	} finally {
 		await field.dispose();
 	}
+}
+
+async function revealLoadBalancerSubmenu(page: Page, signal: AbortSignal) {
+	for (let attempt = 0; attempt < 3; attempt++) {
+		signal.throwIfAborted();
+		await page.mouse.move(1, 1);
+		await useControl(page, ["Load Balancers"], "hover", signal);
+		const submenu = await control(page, ["HTTP Load Balancers"], signal, undefined, 2500).catch(() => undefined);
+		if (submenu) {
+			await submenu.dispose();
+			return;
+		}
+	}
+	signal.throwIfAborted();
+	throw new Error("The Load Balancers submenu did not stay open");
+}
+
+async function clickLoadBalancerSubmenu(page: Page, signal: AbortSignal) {
+	const selector = controlExpression(["HTTP Load Balancers"]);
+	// Activate the live item without moving the pointer away from the hover menu.
+	for (let attempt = 0; attempt < 2; attempt++) {
+		await revealLoadBalancerSubmenu(page, signal);
+		signal.throwIfAborted();
+		const activated = await page.evaluate(`(() => {
+			const item = ${selector};
+			if (!item) return false;
+			setTimeout(() => item.click(), 0);
+			return true;
+		})()`);
+		if (activated) return;
+	}
+	throw new Error("The Load Balancers submenu closed before selection");
 }
 
 export async function runLoadBalancerWalkthrough(
@@ -136,19 +197,18 @@ export async function runLoadBalancerWalkthrough(
 			}
 			await (await control(page, ["Load Balancers"], signal)).dispose();
 		},
+		() => revealLoadBalancerSubmenu(page, signal),
 		async () => {
-			await useControl(page, ["Load Balancers"], "hover", signal);
-			await (await control(page, ["HTTP Load Balancers"], signal)).dispose();
+			await clickLoadBalancerSubmenu(page, signal).catch(() => signal.throwIfAborted());
+			const tab = await control(page, addLabels, signal, createTab, 4000).catch(() => undefined);
+			await tab?.dispose();
+			if (!tab || new URL(page.url()).pathname.split(";")[0]?.replace(/\/$/, "") !== listPath) {
+				await page.goto(new URL(listPath, page.url()).href, { waitUntil: "domcontentloaded", timeout, signal });
+				await (await control(page, addLabels, signal, createTab)).dispose();
+			}
 		},
 		async () => {
-			await useControl(page, ["HTTP Load Balancers"], "click", signal);
-			await (
-				await page.waitForFunction(`location.pathname === ${JSON.stringify(listPath)}`, { timeout, signal })
-			).dispose();
-			await (await control(page, addLabels, signal)).dispose();
-		},
-		async () => {
-			await useControl(page, addLabels, "click", signal);
+			await useControl(page, addLabels, "click", signal, createTab);
 			await (await exampleField(page, "Domains", signal)).dispose();
 			await (await exampleField(page, "Name", signal)).dispose();
 		},

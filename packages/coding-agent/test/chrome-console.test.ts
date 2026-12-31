@@ -531,8 +531,8 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 									list +
 									'">HTTP Load Balancers</a></div>'
 								: path === list
-									? '<h1>HTTP Load Balancers</h1><button onclick="editor.hidden=false">Add HTTP Load Balancer</button>' +
-										'<div id="editor" hidden><label>Name <input></label><input placeholder="Domains">' +
+									? '<h1>HTTP Load Balancers</h1><button role="tab" onclick="editor.hidden=false">Add HTTP Load Balancer</button>' +
+										'<div id="editor" hidden><label>Name <input></label><div class="card"><span class="tile-header__name">Domains</span><input type="text" id="domain"><button type="button" onclick="document.getElementById(&quot;domainValue&quot;).textContent=document.getElementById(&quot;domain&quot;).value">Add</button><div id="domainValue"></div></div>' +
 										'<button type="submit">Save</button></div>'
 									: undefined;
 					return body === undefined
@@ -559,10 +559,16 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			).toBe("example-load-balancer");
 			expect(
 				await page
-					.locator("input[placeholder=Domains]")
+					.locator("#domain")
 					.map(element => (element as { value: string }).value)
 					.wait(),
 			).toBe("app.example");
+			expect(
+				await page
+					.locator("#domainValue")
+					.map(element => element.textContent)
+					.wait(),
+			).toBe("");
 			expect((await local(active, api, { method: "POST", headers: { origin: active.origin } })).status).toBe(405);
 			expect(requests.filter(request => !request.startsWith("GET "))).toEqual([]);
 			expect(records.map(record => record.label)).toEqual([
