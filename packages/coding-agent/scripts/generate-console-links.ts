@@ -221,6 +221,69 @@ for (const [id, mode, template, listPath, kind, priorStatus] of requalifiedLists
 		throw new Error(`Requalified Console collection no longer matches the pinned route ${key}`);
 	requalifiedListEvidence.set(key, `xcsh-7107/${key}`);
 }
+// NUC Chrome verified each Endpoint Policy collection and the same-workspace
+// redirect from its Bot & Risk Policies parent in both access modes (xcsh#7135).
+const endpointPolicyBindings = [
+	{
+		parent: "route-9415192e8d16153754a6",
+		child: "route-200c4beaa12c95d32c32",
+		workspace: "bot-defense",
+		template: "/web/workspaces/bot-defense/namespaces/{ns}/manage/bot-policies",
+	},
+	{
+		parent: "route-58ad5864fe91cdf1fc5a",
+		child: "route-151cfe862bc7fc3fadf3",
+		workspace: "web-app-and-api-protection",
+		template: "/web/workspaces/web-app-and-api-protection/namespaces/{ns}/manage/bot-defense-management/bot-policies",
+	},
+] as const;
+const endpointPolicyListPath = "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys";
+const endpointPolicyListOperation = "ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.List";
+const endpointPolicyRedirects = new Map<string, string>();
+function matchesEndpointPolicyList(route: Route | undefined, workspace: string, template: string): route is Route {
+	return (
+		!!route &&
+		route.workspace === workspace &&
+		route.template === template &&
+		route.bindings.page_namespace.type === "parameter" &&
+		!route.object_view &&
+		route.page_types.includes("list") &&
+		route.kinds.length === 1 &&
+		route.kinds[0] === "bot_endpoint_policy" &&
+		catalog.corrected_rows.some(
+			row =>
+				row.route_id === route.id && row.kind === "bot_endpoint_policy" && row.list_path === endpointPolicyListPath,
+		)
+	);
+}
+for (const { parent, child, workspace, template } of endpointPolicyBindings) {
+	const parentPage = byId.get(parent);
+	const childPage = byId.get(child);
+	if (
+		!matchesEndpointPolicyList(parentPage, workspace, template) ||
+		!matchesEndpointPolicyList(childPage, workspace, `${template}/endpoint-policy`)
+	)
+		throw new Error(`Endpoint Policy no longer matches the pinned collection paths for ${workspace}`);
+	for (const mode of modes) {
+		const parentKey = `${parent}/${mode}`;
+		const childKey = `${child}/${mode}`;
+		if (
+			parentPage.evidence[mode].status !== "unavailable" ||
+			childPage.evidence[mode].status !== "unavailable" ||
+			catalog.relationships.some(
+				edge =>
+					edge.from === parent &&
+					(edge.type === "redirect" || edge.type === "fallback-list") &&
+					(!edge.mode || edge.mode === mode),
+			) ||
+			requalifiedListEvidence.has(childKey) ||
+			endpointPolicyRedirects.has(parentKey)
+		)
+			throw new Error(`Endpoint Policy no longer matches the pinned access evidence for ${parentKey}`);
+		requalifiedListEvidence.set(childKey, `xcsh-7135/${childKey}`);
+		endpointPolicyRedirects.set(parentKey, child);
+	}
+}
 const projection: ConsoleRoute[] = catalog.routes.map(route => {
 	const evidence = modes.map(mode => {
 		const expected = route.object_view ? "subject-verified" : "page-rendered";
@@ -267,6 +330,11 @@ const projection: ConsoleRoute[] = catalog.routes.map(route => {
 	});
 	const redirects: [string | null, string | null] = [null, null];
 	for (const [index, mode] of modes.entries()) {
+		const endpointPolicyChild = endpointPolicyRedirects.get(`${route.id}/${mode}`);
+		if (endpointPolicyChild) {
+			redirects[index] = endpointPolicyChild;
+			continue;
+		}
 		if (evidence[index] || route.object_view || route.evidence[mode].status !== "redirect") continue;
 		const destinations = new Set(
 			catalog.relationships
@@ -539,6 +607,29 @@ const inventory = projectConsoleInventory(
 	[...mappings.values()],
 	Object.values(API_CATALOG_DATA).flatMap(category => category.operations),
 );
+for (const { parent, child } of endpointPolicyBindings) {
+	const parentRow = inventory.find(entry => entry.id === parent);
+	const childRow = inventory.find(entry => entry.id === child);
+	if (
+		!parentRow ||
+		!childRow ||
+		![parentRow, childRow].every(
+			row =>
+				row.scope.kind === "namespace" &&
+				row.reader?.kind === "collection" &&
+				row.reader.path === endpointPolicyListPath &&
+				row.reader.operation === endpointPolicyListOperation &&
+				modes.every(mode => row.reader?.modes.includes(mode)),
+		)
+	)
+		throw new Error(`Endpoint Policy has no matching documented inventory list reader for ${parent}`);
+	for (const mode of modes) {
+		const receipt = requalifiedListEvidence.get(`${child}/${mode}`);
+		if (!receipt || childRow.consoleLinks[mode] !== receipt || parentRow.consoleLinks[mode] !== null)
+			throw new Error(`Endpoint Policy redirect has no verified list destination for ${parent}/${mode}`);
+		parentRow.consoleLinks[mode] = receipt;
+	}
+}
 for (const [id, mode, , listPath] of requalifiedLists) {
 	const row = inventory.find(entry => entry.id === id);
 	if (
