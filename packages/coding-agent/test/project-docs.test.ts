@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProjectDocsPane } from "../src/modes/components/project-docs-pane";
+import { initTheme } from "../src/modes/theme/theme";
+import { DocsDocuments } from "../src/project-docs/documents";
 import { DocsPreview } from "../src/project-docs/preview";
-import { type DocsSite, serveDocs } from "../src/project-docs/site";
 import { docsHomepage, docsIdentity, snapshotDocs } from "../src/project-docs/source";
 
 const directories: string[] = [];
@@ -57,7 +58,7 @@ describe("project Docs preview", () => {
 	test("switches page, asset and publication as one revision and retires prior origins", async () => {
 		let cwd = await temp();
 		const docs = join(cwd, "docs");
-		let site: DocsSite | undefined;
+		let site: string | undefined;
 		const built: string[] = [];
 		const dirs: string[] = [];
 		const pending = new Promise<void>(() => {});
@@ -88,22 +89,19 @@ describe("project Docs preview", () => {
 					await Bun.write(join(root, "site/fr/index.html"), mark);
 			},
 			load: async ({ root }) => {
-				const next = await serveDocs(join(root, "site"));
+				const next = join(root, "site");
 				return {
 					activate: () => {
 						site = next;
 					},
-					close: next.close,
+					close: async () => {},
 				};
 			},
 		});
 		async function revision(mark: string) {
 			const active = site!;
-			const paths = ["/", "/images/revision.txt", "/llms.txt"];
-			for (const path of paths) {
-				expect(await (await fetch(active.origin + path, { headers: active.headers })).text()).toBe(mark);
-			}
-			expect((await fetch(`${active.origin}/`)).status).toBe(404);
+			const paths = ["index.html", "images/revision.txt", "llms.txt"];
+			for (const path of paths) expect(await Bun.file(join(active, path)).text()).toBe(mark);
 		}
 		preview.start();
 		try {
@@ -131,11 +129,11 @@ describe("project Docs preview", () => {
 			await Bun.write(join(docs, "index.md"), "three");
 			await until(() => !!site && site !== second);
 			await revision("three");
-			expect(await site!.hasRoute("/fr/")).toBe(true);
+			expect(await Bun.file(join(site!, "fr/index.html")).exists()).toBe(true);
 			const third = site;
 			await rm(join(docs, "fr"), { recursive: true });
 			await until(() => !!site && site !== third);
-			expect(await site!.hasRoute("/fr/")).toBe(false);
+			expect(await Bun.file(join(site!, "fr/index.html")).exists()).toBe(false);
 			const next = await temp();
 			await Bun.write(join(next, "docs/index.md"), "other project");
 			cwd = next;
@@ -168,7 +166,6 @@ test("the Docs divider grabs the pointer and resizes the split", () => {
 	let focused = false;
 	const pane = new ProjectDocsPane({
 		cwd: () => "/unopened-project",
-		measuredCells: () => false,
 		showStatus: () => {},
 		requestRender: () => {},
 		focus: active => {
@@ -186,4 +183,83 @@ test("the Docs divider grabs the pointer and resizes the split", () => {
 	pane.routeMouse({ ...press, release: true, leftClick: false }, initial.rows - 6, 40);
 	expect(pane.hasMouseCapture).toBe(false);
 	expect(pane.layout(100, 52)).toEqual({ rows: initial.rows - 6, divider: true });
+});
+
+test("shows a full-width terminal Docs page and follows local links with no site builder", async () => {
+	const root = await temp();
+	await initTheme(false, "unicode");
+	const statuses: string[] = [];
+	const pane = new ProjectDocsPane({
+		cwd: () => root,
+		requestRender: () => {},
+		showStatus: text => statuses.push(text),
+		focus: active => {
+			pane.focused = active;
+		},
+		openExternal: () => {},
+	});
+	const page = () => pane.render(76, pane.layout(76, 16).rows).map(line => Bun.stripANSI(line).trimEnd());
+	try {
+		await Bun.write(join(root, "docs/en/index.mdx"), "---\ntitle: Project guide\n---\n\n[Next page](/en/topics/)\n");
+		await Bun.write(
+			join(root, "docs/en/topics/index.md"),
+			"# Topics\n\n[Jump down](#verification)\n\n" +
+				Array.from({ length: 16 }, (_, index) => `Paragraph ${index}`).join("\n\n") +
+				"\n\n## Verification\n\nCheck success.\n",
+		);
+		expect(await pane.preview.present("en/index.mdx")).toEqual({ state: "published" });
+		expect(page()[0]).toBe("Project guide");
+		const row = page().findIndex(line => line.includes("Next page"));
+		const click = { button: 0, row, col: 2, motion: false, release: false, leftClick: true, wheel: null };
+		pane.routeMouse(click, row, 2);
+		pane.routeMouse({ ...click, leftClick: false, release: true }, row, 2);
+		expect(page()[0]).toBe("Topics");
+		pane.handleInput("\t");
+		pane.handleInput("\r");
+		expect(page().some(line => line.includes("Check success."))).toBe(true);
+		pane.handleInput("\x7f");
+		expect(page()[0]).toBe("Project guide");
+		await Bun.write(join(root, "docs/en/index.mdx"), "# Revised guide\n\n[Next page](/en/topics/)\n");
+		await until(() => page()[0] === "Revised guide");
+		const failure = await pane.preview.present("en/missing.mdx");
+		expect(failure.state).toBe("failed");
+		expect(page()[0]).toBe("Revised guide");
+		expect(statuses.some(status => status.includes("missing.mdx"))).toBe(true);
+	} finally {
+		await pane.preview.dispose();
+	}
+}, 10_000);
+
+test("lightweight snapshots omit assets and render static MDX cards and literal examples", async () => {
+	const root = await temp();
+	const docs = join(root, "docs");
+	const snapshot = join(root, "snapshot");
+	const fenced = ["~~~mdx", '<LinkCard title="Example" href="/sample/" />', "~~~"].join("\n");
+	await Bun.write(
+		join(docs, "index.mdx"),
+		[
+			"---",
+			"title: Readable MDX",
+			"---",
+			"",
+			"import { CardGrid, LinkCard } from '@astrojs/starlight/components';",
+			"",
+			"<CardGrid>",
+			'<LinkCard title="Overview" href="/guide/" />',
+			"</CardGrid>",
+			"",
+			fenced,
+		].join("\n"),
+	);
+	await Bun.write(join(docs, "hero.svg"), "<svg/>");
+	const digest = await snapshotDocs(docs, snapshot, true);
+	expect(await Bun.file(join(snapshot, "hero.svg")).exists()).toBe(false);
+	await Bun.write(join(docs, "hero.svg"), "<svg>changed</svg>");
+	expect(await snapshotDocs(docs, undefined, true)).toBe(digest);
+	const catalog = new DocsDocuments("index.mdx", snapshot);
+	expect(catalog.read("index.mdx")).toContain("[Overview](</guide/>)");
+	expect(catalog.read("index.mdx")).not.toContain("import {");
+	expect(catalog.read("index.mdx")).toContain(fenced);
+	expect(catalog.resolve("file:///etc/passwd", "index.mdx")).toBeUndefined();
+	expect(catalog.resolve("https://name:secret@example.test", "index.mdx")).toBeUndefined();
 });

@@ -374,7 +374,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.setInlineSidePane(this.#artifactReader, this.editor);
 		this.#projectDocs = new ProjectDocsPane({
 			cwd: () => this.sessionManager.getCwd(),
-			measuredCells: () => this.ui.measuredCellSize,
 			showStatus: message => this.showStatus(message),
 			requestRender: () => this.ui.requestRender(),
 			focus: active => this.ui.focusOverlayOr(active ? this.#projectDocs : this.editor),

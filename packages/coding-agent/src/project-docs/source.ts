@@ -24,13 +24,14 @@ export function docsHomepage(root: string): string | undefined {
 	});
 }
 
-export async function snapshotDocs(root: string, destination?: string): Promise<string> {
+export async function snapshotDocs(root: string, destination?: string, pagesOnly = false): Promise<string> {
 	const hash = createHash("sha256");
 	async function visit(directory: string): Promise<void> {
 		const entries = await readdir(directory, { withFileTypes: true });
 		entries.sort((left, right) => left.name.localeCompare(right.name));
 		for (const entry of entries) {
 			if (entry.name.startsWith(".")) continue;
+			if (pagesOnly && !entry.isDirectory() && (!entry.isFile() || !/\.mdx?$/iu.test(entry.name))) continue;
 			const file = join(directory, entry.name);
 			const name = relative(root, file);
 			hash.update(JSON.stringify(name));

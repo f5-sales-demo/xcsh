@@ -39,13 +39,8 @@ try {
 	await mkdir(runtime, { recursive: true });
 	const nodeBase = "node-v" + manifest.node + "-" + platform.nodePlatform;
 	const nodeFile = nodeBase + (windows ? ".zip" : ".tar.gz");
-	const chromeBase = "chrome-headless-shell-" + platform.chromiumPlatform;
-	const chromeUrl = [
-		"https://storage.googleapis.com/chrome-for-testing-public", manifest.chromium, platform.chromiumPlatform, chromeBase + ".zip",
-	].join("/");
 	const archives = await Promise.allSettled([
 		download("https://nodejs.org/dist/v" + manifest.node + "/" + nodeFile, work, platform.nodeSha256),
-		download(chromeUrl, work, platform.chromiumSha256),
 		download(
 			"https://codeload.github.com/f5-sales-demo/docs-builder/tar.gz/" + manifest.builder.source,
 			work,
@@ -59,13 +54,10 @@ try {
 	await mkdir(builder);
 	if (windows) {
 		await $`tar -xf ${artifact(0)} -C ${work}`;
-		await $`tar -xf ${artifact(1)} -C ${work}`;
 	} else {
 		await $`tar -xzf ${artifact(0)} -C ${work}`;
-		await $`unzip -q ${artifact(1)} -d ${work}`;
 	}
-	await $`tar -xzf ${artifact(2)} --strip-components=1 -C ${builder}`;
-	await rename(join(work, chromeBase), join(runtime, "chromium"));
+	await $`tar -xzf ${artifact(1)} --strip-components=1 -C ${builder}`;
 	const nodeTree = join(work, nodeBase);
 	const node = windows ? join(nodeTree, "node.exe") : join(nodeTree, "bin", "node");
 	const npm = windows ? join(nodeTree, "node_modules/npm/bin/npm-cli.js") : join(nodeTree, "lib/node_modules/npm/bin/npm-cli.js");

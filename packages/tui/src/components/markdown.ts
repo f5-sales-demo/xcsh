@@ -411,6 +411,7 @@ export interface MarkdownTranscriptBlock {
 export class Markdown implements Component {
 	transcriptRows: Array<MarkdownTranscriptRow | undefined> = [];
 	transcriptBlocks: MarkdownTranscriptBlock[] = [];
+	transcriptHeadings: Array<{ row: number; text: string }> = [];
 
 	get sourceText(): string {
 		return this.#text;
@@ -535,6 +536,7 @@ export class Markdown implements Component {
 		const contentWidth = Math.max(1, width - this.#paddingX * 2);
 		this.transcriptRows = Array(this.#paddingY).fill(undefined);
 		this.transcriptBlocks = [];
+		this.transcriptHeadings = [];
 		this.#linkTargets = [];
 
 		// Don't render anything if there's no actual text
@@ -566,6 +568,8 @@ export class Markdown implements Component {
 			const mapped = this.#trackTranscript ? new Map<number, MarkdownTranscriptRow>() : undefined;
 			const tokenLines = this.#renderToken(token, contentWidth, tokens[i + 1]?.type, undefined, mapped, table);
 			const start = this.#paddingY + wrappedLines.length;
+			if (this.#trackTranscript && token.type === "heading")
+				this.transcriptHeadings.push({ row: start, text: plainInlineTokens(token.tokens) });
 			let end = start;
 			for (const [tokenRow, line] of tokenLines.entries()) {
 				if (TERMINAL.isImageLine(line)) {

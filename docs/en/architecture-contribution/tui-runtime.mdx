@@ -64,12 +64,11 @@ page. When the page changes during drafting, xcsh asks you to resubmit so it
 can read the latest revision. Say **Open Docs preview** or **Close Docs** to
 control the pane from chat.
 
-Builds run from a private copy of the project documentation. An unsuccessful
-build leaves the previous site available and reports the error in chat. The
-browser fills the Docs pane from edge to edge. The HTML, static assets, and
-`llms.txt` all come from the same successful build. The browser accepts pointer
-input, scrolling, keyboard input, and bracketed paste.
-An explicit activation opens HTTP and HTTPS links to other sites.
+The Docs pane renders Markdown and readable MDX directly in xcsh. It uses all of
+the panel and updates when the project files change. The pane displays images
+by their alternative text and turns supported MDX cards into links. An invalid
+preview revision leaves the last readable page visible and reports the error in
+chat.
 
 | Control | Action |
 | --- | --- |
@@ -77,19 +76,14 @@ An explicit activation opens HTTP and HTTPS links to other sites.
 | **Ctrl+X C** | Return to chat |
 | **Ctrl+X R** while Docs has focus | Resize with Up or Down and press Enter to finish |
 | Drag the horizontal divider | Resize Docs and chat |
+| **Up**, **Down**, **Page Up**, **Page Down**, or mouse wheel | Scroll the document |
+| **Tab** or **Shift+Tab**, then **Enter** | Follow a link |
+| **Backspace** | Return to the previous page |
 | **Ctrl+X D** or the × next to Docs in Command Center | Close Docs |
 
-The preview needs SGR mouse tracking, a terminal that reports pixel cell
-dimensions using CSI 16 t, and a graphics protocol xcsh can use. Kitty and
-Ghostty can provide Kitty graphics on Linux and macOS. iTerm2 can provide its
-inline image protocol on macOS. Windows Terminal can provide SIXEL when the
-installed version advertises support. Multiplexers must preserve graphics
-packets, mouse reports and cell measurements. The Docs pane reports a missing
-capability when the terminal cannot display the browser.
-
-For development, stage the pinned platform companion with
-`bun scripts/stage-docs-runtime.ts <new-directory>` and set `XCSH_DOCS_RUNTIME`
-to its absolute path. Pass an xcsh executable as the second argument to stage
-it alongside the companion for packaged testing. On Linux, the preview uses
-`/usr/bin/bwrap` and requires user namespaces. On macOS, the builder uses the
-system sandbox. Windows requires a native builder isolation implementation.
+To build the full website alongside the terminal preview, stage the pinned
+docs-builder companion with `bun scripts/stage-docs-runtime.ts <new-directory>`
+and set `XCSH_DOCS_RUNTIME` to its absolute path before starting xcsh. The
+companion generates HTML, static assets, and `llms.txt` from the same revision.
+On Linux, site publication uses `/usr/bin/bwrap` and requires user namespaces.
+On macOS, it uses the system sandbox.

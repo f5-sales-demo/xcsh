@@ -11,7 +11,6 @@ const isWindows = process.platform === "win32";
 export interface DocsRuntime {
 	root: string;
 	node: string;
-	chromium: string;
 }
 
 export async function docsRuntime(): Promise<DocsRuntime> {
@@ -28,22 +27,16 @@ export async function docsRuntime(): Promise<DocsRuntime> {
 	for (const root of roots) {
 		try {
 			const node = join(root, isWindows ? "node.exe" : "node");
-			const chromium = join(root, "chromium", isWindows ? "chrome-headless-shell.exe" : "chrome-headless-shell");
-			await Promise.all([
-				access(node, constants.X_OK),
-				access(chromium, constants.X_OK),
-				access(join(root, "builder", "entrypoint.sh")),
-			]);
+			await Promise.all([access(node, constants.X_OK), access(join(root, "builder", "entrypoint.sh"))]);
 			const receipt = await Bun.file(join(root, "release-manifest.json")).json();
 			if (
 				receipt.target !== [process.platform, process.arch].join("-") ||
 				receipt.builder?.source !== manifest.builder.source ||
 				receipt.builder?.image !== manifest.builder.image ||
-				receipt.node !== manifest.node ||
-				receipt.chromium !== manifest.chromium
+				receipt.node !== manifest.node
 			)
 				continue;
-			return { root: await realpath(root), node, chromium };
+			return { root: await realpath(root), node };
 		} catch {
 			// Try the other package layout.
 		}
@@ -51,7 +44,7 @@ export async function docsRuntime(): Promise<DocsRuntime> {
 	throw new Error("The xcsh Docs runtime is unavailable in this installation.");
 }
 
-export const linuxDocsIsolation = [
+const linuxDocsIsolation = [
 	"--unshare-all",
 	"--die-with-parent",
 	"--new-session",
@@ -112,7 +105,7 @@ function builderCommand(runtime: DocsRuntime, root: string): { command: string[]
 				],
 				env: {
 					...environment("/tmp", "/runtime:/usr/bin:/bin"),
-					CONTENT_DIR: "/work/input",
+					CONTENT_DIR: "/work/builder-input",
 					OUTPUT_DIR: "/work/site",
 				},
 			};
@@ -129,7 +122,7 @@ function builderCommand(runtime: DocsRuntime, root: string): { command: string[]
 				command: ["/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", join(app, "entrypoint.sh")],
 				env: {
 					...environment(root, `${runtime.root}:/usr/bin:/bin`),
-					CONTENT_DIR: join(root, "input"),
+					CONTENT_DIR: join(root, "builder-input"),
 					OUTPUT_DIR: join(root, "site"),
 				},
 			};
@@ -238,7 +231,10 @@ export default createF5xcDocsConfig({ site: ${JSON.stringify(previewSite)}, loca
 export async function buildDocs(revision: DocsRevision, signal: AbortSignal): Promise<void> {
 	const runtime = await docsRuntime();
 	const root = revision.root;
-	await prepareBuilder(runtime, revision);
+	const input = join(root, "builder-input");
+	await cp(revision.input, input, { recursive: true });
+	signal.throwIfAborted();
+	await prepareBuilder(runtime, { ...revision, input });
 	const { command, env } = builderCommand(runtime, root);
 	signal.throwIfAborted();
 	const child = Bun.spawn(command, {
@@ -275,7 +271,7 @@ export async function buildDocs(revision: DocsRevision, signal: AbortSignal): Pr
 	const site = join(root, "site");
 	if (!(await stat(join(site, "llms.txt"))).size) throw new Error("The Docs build did not publish llms.txt.");
 	// Starlight's text publication resolves local links against the configured site.
-	// Keep those links within the published revision even though its loopback port is assigned later.
+	// Keep those links within the published revision.
 	const publications = await readdir(site, { recursive: true, withFileTypes: true });
 	for (const file of publications) {
 		if (!file.isFile() || !/\.(?:txt|md)$/u.test(file.name)) continue;
@@ -287,7 +283,7 @@ export async function buildDocs(revision: DocsRevision, signal: AbortSignal): Pr
 	if (!docsIdentity(join(site, "en")) && !(await Bun.file(join(site, "index.html")).exists()))
 		throw new Error("The Docs build did not publish an English homepage.");
 	await Promise.all(
-		[join(root, "app"), revision.input, ...dependencyCaches.map(cache => join(root, cache))].map(directory =>
+		[join(root, "app"), input, ...dependencyCaches.map(cache => join(root, cache))].map(directory =>
 			rm(directory, { recursive: true, force: true }),
 		),
 	);

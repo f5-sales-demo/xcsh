@@ -862,14 +862,14 @@
       "55db3ccf"
     ],
     "packages/tui/src/components/markdown.ts": [
-      "93392c99",
-      "91aca44f",
-      "9e08ce9a",
-      "8a48745a",
-      "fb751a6d",
-      "bb97951a",
-      "c5468bf2",
-      "7c4f2375"
+      "7118f2ae",
+      "eecd048f",
+      "b3d204b5",
+      "2deff31e",
+      "8319cbdc",
+      "0ed3d75d",
+      "4fece7ce",
+      "bcbf9ef4"
     ],
     "packages/tui/src/components/select-list.ts": [
       "83673445",
@@ -3165,7 +3165,7 @@
     },
     {
       "file": "packages/tui/src/components/markdown.ts",
-      "line": 855,
+      "line": 859,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

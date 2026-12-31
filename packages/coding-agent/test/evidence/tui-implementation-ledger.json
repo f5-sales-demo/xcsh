@@ -15734,25 +15734,6 @@
     },
     {
       "surface": {
-        "id": "source:packages/coding-agent/src/project-docs/browser.ts",
-        "source": "packages/coding-agent/src/project-docs/browser.ts",
-        "kind": "integration"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
         "id": "source:packages/coding-agent/src/sdk.ts",
         "source": "packages/coding-agent/src/sdk.ts",
         "kind": "integration"

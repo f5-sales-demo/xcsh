@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DOCS_HOMEPAGES, docsHomepage, docsIdentity, snapshotDocs } from "./source";
 
-export const DOCS_BUILDING = "Building project documentation…";
+const DOCS_LOADING = "Loading project documentation…";
+const DOCS_BUILDING = "Building project documentation…";
 
 export interface DocsRevision {
 	input: string;
@@ -41,7 +42,7 @@ export class DocsPreview {
 		private readonly options: {
 			cwd: () => string;
 			changed: () => void;
-			build: (revision: DocsRevision, signal: AbortSignal) => Promise<void>;
+			build?: (revision: DocsRevision, signal: AbortSignal) => Promise<void>;
 			load: (
 				revision: DocsRevision,
 				signal: AbortSignal,
@@ -52,6 +53,10 @@ export class DocsPreview {
 			removed: () => void;
 		},
 	) {}
+
+	get loading(): boolean {
+		return this.message === DOCS_BUILDING || this.message === DOCS_LOADING;
+	}
 
 	start(): void {
 		this.refresh();
@@ -90,7 +95,7 @@ export class DocsPreview {
 		if (!this.available) return false;
 		if (this.active) return true;
 		this.active = true;
-		this.message = DOCS_BUILDING;
+		this.message = this.options.build ? DOCS_BUILDING : DOCS_LOADING;
 		this.#bindDocs(join(this.#scope!, "docs"));
 		this.#schedule(0);
 		this.options.changed();
@@ -103,7 +108,7 @@ export class DocsPreview {
 		this.#presentation?.resolve({ state: "closed", message: "A newer Docs page was requested." });
 		this.#presentation = Promise.withResolvers<DocsBuildStatus>();
 		this.#preferredPage = page;
-		this.message = DOCS_BUILDING;
+		this.message = this.options.build ? DOCS_BUILDING : DOCS_LOADING;
 		this.#schedule(0);
 		this.options.changed();
 		return this.#presentation.promise;
@@ -177,7 +182,8 @@ export class DocsPreview {
 			}
 			root = await mkdtemp(join(await realpath(tmpdir()), "xcsh-project-docs-"));
 			const input = join(root, "input");
-			digest = await snapshotDocs(source, input);
+			const pagesOnly = !this.options.build;
+			digest = await snapshotDocs(source, input, pagesOnly);
 			const homepage = docsHomepage(input);
 			if (!homepage || !current() || (!presentation && this.#attempted === digest)) return;
 			if (!page && this.#published?.digest === digest) {
@@ -187,11 +193,11 @@ export class DocsPreview {
 			}
 
 			const staged = { root, input, homepage, page };
-			this.message = DOCS_BUILDING;
+			this.message = this.options.build ? DOCS_BUILDING : DOCS_LOADING;
 			this.options.changed();
-			await this.options.build(staged, signal);
+			await this.options.build?.(staged, signal);
 			if (!current()) return;
-			const latest = await snapshotDocs(source);
+			const latest = await snapshotDocs(source, undefined, pagesOnly);
 			if (latest !== digest) {
 				this.#schedule();
 				return;
@@ -199,7 +205,7 @@ export class DocsPreview {
 			await this.#retiring;
 			if (!current()) return;
 			candidate = await this.options.load(staged, signal);
-			if ((await snapshotDocs(source)) !== digest && current()) this.#schedule();
+			if ((await snapshotDocs(source, undefined, pagesOnly)) !== digest && current()) this.#schedule();
 			if (!current()) return;
 			const previous = this.#published;
 			candidate.activate();

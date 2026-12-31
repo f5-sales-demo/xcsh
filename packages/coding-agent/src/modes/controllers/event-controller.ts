@@ -477,7 +477,7 @@ export class EventController {
 				const publication = docs ? this.ctx.openProjectDocs?.(docs.path) : undefined;
 				if (publication) {
 					component.updateResult(
-						{ ...result, details: { ...docs, build: "Building preview…" } },
+						{ ...result, details: { ...docs, build: "Updating preview…" } },
 						false,
 						event.toolCallId,
 					);
@@ -487,8 +487,7 @@ export class EventController {
 								...result,
 								details: {
 									...docs,
-									build:
-										status.state === "published" ? "Preview published" : (status.message ?? "Preview closed"),
+									build: status.state === "published" ? "Preview ready" : (status.message ?? "Preview closed"),
 								},
 							},
 							false,

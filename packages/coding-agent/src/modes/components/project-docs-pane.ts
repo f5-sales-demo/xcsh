@@ -1,93 +1,97 @@
-import { randomInt } from "node:crypto";
+import { join } from "node:path";
 import {
-	getCellDimensions,
 	type InlineTopPane,
+	Markdown,
+	type MarkdownLinkSpan,
 	matchesKey,
-	renderImage,
 	type SgrMouseEvent,
-	TERMINAL,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
-import { DocsBrowser, type DocsFrameSize } from "../../project-docs/browser";
-import { DOCS_BUILDING, DocsPreview } from "../../project-docs/preview";
+import { DocsDocuments, docsHeadingSlug } from "../../project-docs/documents";
+import { DocsPreview } from "../../project-docs/preview";
 import { buildDocs } from "../../project-docs/runtime";
-import { getCurrentThemeName, isLightTheme, theme } from "../theme/theme";
+import { getMarkdownTheme, theme } from "../theme/theme";
+import { highlightTranscript } from "./transcript-selection";
 
 const MIN_DOCS_ROWS = 5;
 const MIN_CHAT_ROWS = 7;
 
+type Link = MarkdownLinkSpan & { row: number };
+type ReadingPosition = { path: string; top: number };
+
 export class ProjectDocsPane implements InlineTopPane {
 	focused = false;
 	readonly preview: DocsPreview;
-	#browser?: DocsBrowser;
-	#image?: { size: DocsFrameSize; sequence: string };
-	#sampling = false;
-	#frameTimer?: ReturnType<typeof setTimeout>;
-	#input = Promise.resolve();
-	#size?: DocsFrameSize;
-	#id = randomInt(1, 0x7fffffff);
+	#documents?: DocsDocuments;
+	#document?: Markdown;
+	#path?: string;
+	#history: ReadingPosition[] = [];
+	#lines: string[] = [];
+	#links: Link[] = [];
+	#pressed?: Link;
+	#selected?: Link;
+	#top = 0;
+	#anchor?: string;
 	#share = 2 / 3;
 	#docsRows = 0;
 	#totalRows = 0;
+	#width = 0;
 	#split = false;
 	#resizing = false;
 	#dragging = false;
-	#pointerDown = false;
-	#browserMessage = "";
 	#reportedStatus = "";
 
 	constructor(
 		private readonly options: {
 			cwd: () => string;
-			measuredCells: () => boolean;
 			requestRender: () => void;
 			showStatus: (message: string) => void;
 			focus: (active: boolean) => void;
 			openExternal: (url: string) => void;
 		},
 	) {
+		const publishSite = !!process.env.XCSH_DOCS_RUNTIME;
 		this.preview = new DocsPreview({
 			cwd: options.cwd,
 			changed: () => this.#changed(),
-			build: buildDocs,
+			build: publishSite ? buildDocs : undefined,
 			load: async (revision, signal) => {
-				const browser = await DocsBrowser.open(
-					revision,
-					signal,
-					this.#size ?? { width: 800, height: 480, dark: this.#dark() },
-					this.#browser,
+				const documents = new DocsDocuments(
+					revision.homepage,
+					revision.input,
+					publishSite ? join(revision.root, "site") : undefined,
 				);
-				try {
-					const image = await this.#capture(browser, this.#size);
-					return {
-						activate: () => {
-							this.#browser = browser;
-							this.#browserMessage = "";
-							this.#image = image;
-						},
-						close: () => browser.close(),
-					};
-				} catch (error) {
-					await browser.close();
-					throw error;
-				}
+				const path = revision.page ?? (this.#path && documents.has(this.#path) ? this.#path : documents.homepage);
+				const text = documents.read(path);
+				signal.throwIfAborted();
+				return {
+					activate: () => {
+						const top = this.#path === path ? this.#top : 0;
+						this.#documents = documents;
+						this.#setPage(path, text, top);
+					},
+					close: async () => {},
+				};
 			},
 			removed: () => {
-				this.#browser = undefined;
-				this.#image = undefined;
-				this.#size = undefined;
-				this.#browserMessage = "";
+				this.#documents = undefined;
+				this.#document = undefined;
+				this.#path = undefined;
+				this.#history = [];
+				this.#lines = [];
+				this.#links = [];
+				this.#selected = undefined;
 				this.#reportedStatus = "";
 				this.#resizing = false;
 				this.cancelMouseInteraction();
-				clearTimeout(this.#frameTimer);
-				this.#frameTimer = undefined;
 				if (this.focused) options.focus(false);
 			},
 		});
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.#document?.invalidate();
+	}
 
 	open(): void {
 		if (this.preview.open()) this.options.focus(true);
@@ -108,93 +112,116 @@ export class ProjectDocsPane implements InlineTopPane {
 		return { rows: this.#docsRows, divider: this.#split };
 	}
 
-	#dark(): boolean {
-		return !isLightTheme(getCurrentThemeName());
-	}
-
 	#changed(): void {
 		const message = this.preview.message;
 		if (!message) this.#reportedStatus = "";
-		else if (this.#browser && message !== DOCS_BUILDING && message !== this.#reportedStatus) {
+		else if (this.#document && !this.preview.loading && message !== this.#reportedStatus) {
 			this.#reportedStatus = message;
 			this.options.showStatus(message);
 		}
 		this.options.requestRender();
 	}
 
+	#setPage(path: string, text: string, top: number, anchor?: string): void {
+		this.#path = path;
+		this.#top = top;
+		this.#anchor = anchor;
+		this.#links = [];
+		this.#lines = [];
+		this.#selected = undefined;
+		this.#pressed = undefined;
+		this.#document = new Markdown(text, 0, 0, getMarkdownTheme(), undefined, {
+			interactiveLink: href => !!this.#documents?.resolve(href, path),
+			omitEmptyTableHeaders: true,
+		});
+	}
+
+	#move(top: number): void {
+		this.#top = Math.max(0, Math.min(top, this.#lines.length - this.#docsRows));
+	}
+
+	#jumpToAnchor(anchor: string): void {
+		const used = new Set<string>();
+		for (const heading of this.#document?.transcriptHeadings ?? []) {
+			const base = docsHeadingSlug(heading.text);
+			let slug = base;
+			for (let duplicate = 1; used.has(slug); duplicate++) slug = `${base}-${duplicate}`;
+			if (slug === anchor) {
+				this.#move(heading.row);
+				return;
+			}
+			used.add(slug);
+		}
+	}
+
 	render(width: number, height = this.#docsRows): string[] {
-		const requirement = !TERMINAL.imageProtocol
-			? "Docs requires terminal graphics support."
-			: !this.options.measuredCells()
-				? "Docs requires a terminal that reports pixel cell dimensions."
-				: "";
-		if (requirement || width <= 0 || height <= 0) {
-			this.#size = undefined;
-			if (width <= 0 || height <= 0) return [];
-			return wrapTextWithAnsi(requirement, width)
+		if (width <= 0 || height <= 0) return [];
+		const document = this.#document;
+		if (!document)
+			return wrapTextWithAnsi(this.preview.message, width)
 				.slice(0, height)
 				.map(line => theme.fg("muted", line));
+		const lines = document.render(width);
+		if (lines !== this.#lines) {
+			const selected = this.#selected;
+			this.#lines = lines;
+			this.#links = document.transcriptRows.flatMap((item, row) =>
+				(item?.links ?? []).map(link => ({ ...link, row })),
+			);
+			this.#selected = this.#links.find(link => link.href === selected?.href && link.row === selected.row);
 		}
-		const cell = getCellDimensions();
-		this.#size = { width: width * cell.widthPx, height: height * cell.heightPx, dark: this.#dark() };
-		this.#scheduleFrame();
-		const image = this.#image;
-		if (image?.size.width === this.#size.width && image.size.height === this.#size.height) return [image.sequence];
-		const message = this.#browserMessage || (!this.#browser ? this.preview.message : "");
-		return message
-			? wrapTextWithAnsi(message, width)
-					.slice(0, height)
-					.map(line => theme.fg("muted", line))
-			: [];
+		this.#width = width;
+		this.#move(this.#top);
+		if (this.#anchor) {
+			this.#jumpToAnchor(this.#anchor);
+			this.#anchor = undefined;
+		}
+		const visible = lines.slice(this.#top, this.#top + height);
+		const selection = this.focused ? this.#selected : undefined;
+		if (selection) {
+			const row = selection.row - this.#top;
+			const line = visible[row];
+			if (line !== undefined) visible[row] = highlightTranscript(line, selection.start, selection.end, width);
+		}
+		return visible;
 	}
 
-	#scheduleFrame(): void {
-		if (this.#frameTimer || this.#sampling || !this.#browser || this.#browserMessage) return;
-		this.#frameTimer = setTimeout(() => {
-			this.#frameTimer = undefined;
-			const browser = this.#browser;
-			const size = this.#size;
-			if (!browser || !size || !this.preview.active) return;
-			this.#sampling = true;
-			void this.#capture(browser, size)
-				.then(image => {
-					if (browser !== this.#browser || image?.sequence === this.#image?.sequence) return;
-					this.#image = image;
-					this.options.requestRender();
-				})
-				.catch(() => {
-					if (browser !== this.#browser) return;
-					this.#browserMessage = "Docs browser stopped responding. Close and reopen Docs to reconnect.";
-					this.options.showStatus(this.#browserMessage);
-					this.options.requestRender();
-				})
-				.finally(() => {
-					this.#sampling = false;
-					if (this.#size && !this.#browserMessage) this.#scheduleFrame();
-				});
-		}, 180).unref();
+	#activate(link: Link): void {
+		const documents = this.#documents;
+		const path = this.#path;
+		if (!documents || !path) return;
+		const target = documents.resolve(link.href, path);
+		if (!target) return;
+		if ("url" in target) {
+			this.options.openExternal(target.url);
+		} else if (target.path === path && target.anchor) {
+			this.#jumpToAnchor(target.anchor);
+		} else {
+			try {
+				const text = documents.read(target.path);
+				if (target.path !== path) {
+					this.#history.push({ path, top: this.#top });
+					if (this.#history.length > 32) this.#history.shift();
+				}
+				this.#setPage(target.path, text, 0, target.anchor);
+			} catch (error) {
+				this.options.showStatus(error instanceof Error ? error.message : "Could not open the Docs page.");
+			}
+		}
 	}
 
-	async #capture(browser: DocsBrowser, size?: DocsFrameSize) {
-		if (!size) return;
-		const sequence = renderImage(
-			await browser.frame(size),
-			{ widthPx: size.width, heightPx: size.height },
-			{ imageId: this.#id },
-		)?.sequence;
-		if (sequence) return { size, sequence };
-	}
-
-	#send(action: (browser: DocsBrowser) => Promise<string | undefined>, external = true): void {
-		const browser = this.#browser;
-		if (!browser) return;
-		this.#input = this.#input
-			.then(async () => {
-				if (browser !== this.#browser) return;
-				const url = await action(browser);
-				if (url && external && this.#browser === browser) this.options.openExternal(url);
-			})
-			.catch(() => {});
+	#back(): void {
+		const documents = this.#documents;
+		while (documents && this.#history.length) {
+			const previous = this.#history.pop()!;
+			if (!documents.has(previous.path)) continue;
+			try {
+				this.#setPage(previous.path, documents.read(previous.path), previous.top);
+			} catch (error) {
+				this.options.showStatus(error instanceof Error ? error.message : "Could not open the Docs page.");
+			}
+			break;
+		}
 	}
 
 	#resize(rows: number): void {
@@ -208,37 +235,41 @@ export class ProjectDocsPane implements InlineTopPane {
 	}
 
 	handleInput(data: string): void {
+		const is = (key: Parameters<typeof matchesKey>[1]) => matchesKey(data, key);
 		if (this.#resizing) {
-			if (matchesKey(data, "escape") || matchesKey(data, "enter")) this.#resizing = false;
-			else if (matchesKey(data, "up")) this.#resize(this.#docsRows - 1);
-			else if (matchesKey(data, "down")) this.#resize(this.#docsRows + 1);
+			if (is("escape") || is("enter")) this.#resizing = false;
+			else if (is("up")) this.#resize(this.#docsRows - 1);
+			else if (is("down")) this.#resize(this.#docsRows + 1);
 			return;
 		}
-		this.#send(browser => browser.key(data));
+		if (is("tab") || is("shift+tab")) {
+			const count = this.#links.length;
+			if (!count) return;
+			const index = this.#selected ? this.#links.indexOf(this.#selected) : -1;
+			const next = is("shift+tab") ? (index <= 0 ? count - 1 : index - 1) : (index + 1) % count;
+			this.#selected = this.#links[next];
+			const row = this.#selected!.row;
+			if (row < this.#top || row >= this.#top + this.#docsRows) this.#move(row);
+		} else if (is("enter") && this.#selected) this.#activate(this.#selected);
+		else if (is("backspace")) this.#back();
+		else if (is("home")) this.#move(0);
+		else if (is("end")) this.#move(this.#lines.length);
+		else if (is("up")) this.#move(this.#top - 1);
+		else if (is("down")) this.#move(this.#top + 1);
+		else if (is("pageUp")) this.#move(this.#top - Math.max(1, this.#docsRows - 1));
+		else if (is("pageDown")) this.#move(this.#top + Math.max(1, this.#docsRows - 1));
 	}
 
 	get hasMouseCapture(): boolean {
-		return this.#dragging || this.#pointerDown;
+		return this.#dragging || !!this.#pressed;
 	}
 
 	cancelMouseInteraction(): void {
 		this.#dragging = false;
-		if (this.#pointerDown) {
-			this.#pointerDown = false;
-			this.#send(
-				browser =>
-					browser.mouse(
-						{ button: 0, leftClick: false, motion: false, release: true, wheel: null, row: -1, col: -1 },
-						-1,
-						-1,
-					),
-				false,
-			);
-		}
+		this.#pressed = undefined;
 	}
 
 	suspend(): void {
-		this.#size = undefined;
 		this.cancelMouseInteraction();
 	}
 
@@ -248,20 +279,19 @@ export class ProjectDocsPane implements InlineTopPane {
 			if (event.release) this.#dragging = false;
 			return;
 		}
-		if (!this.#pointerDown && event.leftClick) {
+		const inside = row >= 0 && row < this.#docsRows && col >= 0 && col < this.#width;
+		const link = inside
+			? this.#links.find(link => link.row === row + this.#top && col >= link.start && col < link.end)
+			: undefined;
+		if (event.release && this.#pressed) {
+			if (link === this.#pressed) this.#activate(link);
+			this.#pressed = undefined;
+		} else if (inside && event.wheel !== null) {
+			this.#move(this.#top + event.wheel * 3);
+		} else if (event.leftClick) {
 			this.options.focus(true);
 			this.#dragging = this.#split && row === this.#docsRows;
+			this.#pressed = link;
 		}
-		const size = this.#size;
-		if (!size || this.#image?.size.width !== size.width || this.#image.size.height !== size.height) return;
-		const cell = getCellDimensions();
-		const x = (col + 0.5) * cell.widthPx;
-		const y = (row + 0.5) * cell.heightPx;
-		const inside = x >= 0 && x < size.width && y >= 0 && y < size.height;
-		if (!inside && !this.#pointerDown) return;
-		const activated = event.release && this.#pointerDown && inside;
-		if (event.leftClick) this.#pointerDown = true;
-		if (event.release) this.#pointerDown = false;
-		this.#send(browser => browser.mouse(event, x, y), activated);
 	}
 }
