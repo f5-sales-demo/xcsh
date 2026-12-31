@@ -35,6 +35,7 @@ export interface TranscriptRowDisclosure {
 	detailEnd?: number;
 	selectionGroup?: string;
 	keyboardOnly?: true;
+	highlightOnHover?: false;
 	tooltip?: TranscriptTooltip;
 	activate?: () => { focus: string };
 	selector?: {
@@ -374,7 +375,11 @@ export class CloudstatusCardComponent implements Component {
 			const open = !expandable || this.#open(key, options.initiallyOpen);
 			const arrow = open ? theme.nav.collapse : theme.nav.expand;
 			const marker = expandable ? `${arrow} ` : "";
-			const control: TranscriptRowDisclosure = { id: this.#key(key), ...row(title, depth, options, marker) };
+			const control: TranscriptRowDisclosure = {
+				id: this.#key(key),
+				...row(title, depth, options, marker),
+				highlightOnHover: false,
+			};
 			if (expandable) disclosures.push(control);
 			options.preview?.();
 			if (!open) return true;

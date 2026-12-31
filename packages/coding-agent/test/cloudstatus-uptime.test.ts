@@ -705,6 +705,11 @@ test("opens and closes individual PoP groups inline with mouse and keyboard", as
 		expect(initial).not.toContain("Tokyo");
 		expect(initial).not.toContain("Phoenix");
 		expect(initial).not.toContain("Open map");
+		const asia = (await snapshot()).findIndex(line => line.includes("Asia PoPs · 1"));
+		expect(asia).toBeGreaterThanOrEqual(0);
+		terminal.sendInput(`[<35;3;${asia + 1}M`);
+		await snapshot();
+		expect(terminal.isInverse(asia, 2)).toBe(false);
 		await clickAsia();
 		expect((await snapshot()).join("\n")).toContain("Japan, Tokyo, ty8-tky");
 		expect((await snapshot()).join("\n")).not.toContain("Phoenix");

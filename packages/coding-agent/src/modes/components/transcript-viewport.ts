@@ -52,6 +52,7 @@ type Header = {
 	detailEnd?: number;
 	selectionGroup?: string;
 	keyboardOnly?: boolean;
+	highlightOnHover?: false;
 	tooltip?: TranscriptTooltip;
 	activate?: TranscriptRowDisclosure["activate"];
 	selector?: TranscriptRowDisclosure["selector"];
@@ -229,6 +230,8 @@ export class TranscriptViewport extends DisposableContainer {
 						end: offset + disclosure.end,
 						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
 						keyboardOnly: "keyboardOnly" in disclosure && disclosure.keyboardOnly === true,
+						highlightOnHover:
+							"highlightOnHover" in disclosure && disclosure.highlightOnHover === false ? false : undefined,
 						tooltip: "tooltip" in disclosure ? (disclosure.tooltip as TranscriptTooltip | undefined) : undefined,
 						activate: "activate" in disclosure ? (disclosure.activate as Header["activate"]) : undefined,
 						selector: "selector" in disclosure ? (disclosure.selector as Header["selector"]) : undefined,
@@ -663,7 +666,9 @@ export class TranscriptViewport extends DisposableContainer {
 					control.id === (this.#keyboardLink ?? this.#hover ?? focused) &&
 					(this.#keyboardLink !== undefined ||
 						(this.#hover === undefined && control.id === focused) ||
-						(!control.resource && this.#hoverPoint?.row === row))
+						(!control.resource &&
+							this.#hoverPoint?.row === row &&
+							source.headers.get(control.id)?.highlightOnHover !== false))
 				);
 			});
 		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {

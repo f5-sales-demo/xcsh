@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "12ec5c2377dbbec02965904333ea34d009f08f9f",
-  "fingerprint": "4e8f8cb5431f5765a9544847b7812fc85599712089bc9b4f45c84f4edb9c38de",
+  "revision": "f610b3327e73cde76328c61c733a69bd3ef9719d",
+  "fingerprint": "17a36b5ef41d08bf5e55d3aef0bf101bd0f1e214e9b2a3bc50b733c2ce999690",
   "counts": {
     "total": 288,
     "components": 134,
@@ -4523,7 +4523,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "dcacc13710349483f7cf5662c4cf8d38c375f1835de5f5c5ddc021a5e1af5a3f",
+      "sha256": "56a9c1c0897a43dace72f478d2b4c80fbefda997dd252334671d85116b501378",
       "exports": [
         "CloudstatusCardComponent",
         "TranscriptRowDisclosure",
@@ -8968,7 +8968,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "b18fd79277d2d4d6892f3ade2a37e50d6aceaf386b86670c9128a9ef0c7fc402",
+      "sha256": "acead13c78371b617f033630e3e50f34af81a0fc18504c7c4f7efb27238d4c6c",
       "exports": [
         "TranscriptViewport"
       ],
