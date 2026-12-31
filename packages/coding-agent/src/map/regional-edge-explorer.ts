@@ -41,7 +41,7 @@ import {
 } from "./regional-edge-map";
 
 const frameInterval = 16;
-const zoomDuration = 550;
+const zoomDuration = 1_200;
 const maxZoomAdvance = 4 * frameInterval;
 const canadaInternationalBorder: BoundaryRgb = [227, 187, 121];
 const canadaProvincialBorder: BoundaryRgb = [145, 191, 229];
