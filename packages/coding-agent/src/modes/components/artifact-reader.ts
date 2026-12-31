@@ -16,6 +16,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
+import { isKeyRepeat } from "@f5-sales-demo/pi-tui/keys";
 import { getImageDimensions } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { type BrowserScreenshotRecord, parseBrowserScreenshotHref } from "../../services/browser-screenshots";
 import { readBoundedFile } from "../../utils/bounded-file";
@@ -1208,6 +1209,8 @@ export class ArtifactReader implements Focusable {
 		if (!this.available()) return;
 		const tab = this.#active!;
 		const is = (key: Parameters<typeof matchesKey>[1]) => matchesKey(data, key);
+		// A held key may repeat after the viewer has returned focus to the reader.
+		if (isKeyRepeat(data) && (is("escape") || is("enter"))) return;
 		if (this.#resizeStart !== undefined) {
 			const step =
 				is("left") || is("h")

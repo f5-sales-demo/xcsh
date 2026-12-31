@@ -1163,8 +1163,18 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 									'">HTTP Load Balancers</a></div>'
 								: path === list
 									? '<h1>HTTP Load Balancers</h1><button role="tab" onclick="editor.hidden=false">Add HTTP Load Balancer</button>' +
-										'<div id="editor" hidden><label>Name <input></label><div class="card"><span class="tile-header__name">Domains</span><input type="text" id="domain"><button type="button" onclick="document.getElementById(&quot;domainValue&quot;).textContent=document.getElementById(&quot;domain&quot;).value">Add</button><div id="domainValue"></div></div>' +
-										'<button type="submit">Save</button></div>'
+										'<form id="editor" hidden><label>Name <input></label><div class="card"><span class="tile-header__name">Domains</span><input type="text" id="domain"><button type="button" onclick="document.getElementById(&quot;domainValue&quot;).textContent=document.getElementById(&quot;domain&quot;).value">Add</button><div id="domainValue"></div></div>' +
+										'<button type="submit">Save</button></form>' +
+										`<script>
+											document.querySelector("#editor").addEventListener("submit", event => {
+												event.preventDefault();
+												void fetch(${JSON.stringify(api)}, {
+													method: "POST",
+													headers: {"content-type": "application/json"},
+													body: JSON.stringify({metadata: {name: "fixture"}}),
+												});
+											});
+										</script>`
 									: undefined;
 					return body === undefined
 						? Response.json({})
@@ -1210,7 +1220,20 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					.map(element => element.textContent)
 					.wait(),
 			).toBe("");
-			expect((await local(active, api, { method: "POST", headers: { origin: active.origin } })).status).toBe(405);
+			const writeUrl = active.origin + api;
+			const writeResponse = (response: { url(): string; request(): { method(): string } }) =>
+				response.url() === writeUrl && response.request().method() === "POST";
+			const keyboardWrite = page.waitForResponse(writeResponse);
+			await page.focus("label input");
+			await page.keyboard.down("Enter");
+			await page.keyboard.down("Enter");
+			await page.keyboard.up("Enter");
+			expect((await keyboardWrite).status()).toBe(405);
+			await page.waitForNetworkIdle({ idleTime: 120, timeout: 2000 });
+			const pointerWrite = page.waitForResponse(writeResponse);
+			await page.click('button[type="submit"]', { count: 2 });
+			expect((await pointerWrite).status()).toBe(405);
+			await page.waitForNetworkIdle({ idleTime: 120, timeout: 2000 });
 			expect(requests.filter(request => !request.startsWith("GET ")).sort()).toEqual(
 				waapReads.map(path => "POST " + path).sort(),
 			);

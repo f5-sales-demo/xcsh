@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "285e47839f3dce15c827a25fb7143472666de85d",
-  "fingerprint": "b0e7e7c9299e62e0795dced5e07e95dfe87cbd6c605479ce3abe76c17427b639",
+  "revision": "bc9ff415cd212a84a33ffb59a867fad04dc4b57f",
+  "fingerprint": "a6d1317394208a90695ac6770a3760571a7033200427659b1249d8b0c696f1f3",
   "counts": {
     "total": 289,
     "components": 135,
@@ -4299,7 +4299,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "eb598026d487628f9809051c7aa920ccd2a49c5fa41dbc33a3df9fd76004675b",
+      "sha256": "f93cb26a3f5313d52a4624eae66d45c48e69f9f9af726a6c1c2a49eba1ee2c5f",
       "exports": [
         "ArtifactConversation",
         "ArtifactConversationHandle",
@@ -5859,7 +5859,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "d20c91363b05e252df6616c9fab60eb9ddad3605e7e22478c4644d4f4e26c3b0",
+      "sha256": "0b5110e09dcf8793ecd2daaf106f1a5d90ffb88af08a2bb78345fa00a85a6f39",
       "exports": [
         "ImageInspector",
         "InspectableImage",
@@ -18601,6 +18601,7 @@
         "packages/coding-agent/test/blindfold-tool.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
+        "packages/coding-agent/test/browser-screenshots-pty.test.ts",
         "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/browser/bridge-cert.test.ts",
         "packages/coding-agent/test/browser/chat-handler.server-tools.test.ts",

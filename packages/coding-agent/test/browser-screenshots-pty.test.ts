@@ -205,6 +205,17 @@ test.skipIf(process.platform === "win32").each([
 					.getLine(terminal.buffer.active.viewportY + labelRow)
 					?.getCell(actionStart);
 				expect(labelCell?.isBgDefault()).toBeTrue();
+				const clickColumn = actionStart + 1;
+				const clickRow = labelRow + 1;
+				// Drag outside the gallery, then release over the original tile.
+				send(`\x1b[<0;${clickColumn};${clickRow}M\x1b[<32;1;${clickRow}M\x1b[<0;${clickColumn};${clickRow}m`);
+				// A secondary click should also leave the viewer closed.
+				send(`\x1b[<2;${clickColumn};${clickRow}M\x1b[<2;${clickColumn};${clickRow}m`);
+				// Verify input reached the gallery with a wheel gesture that changes selection.
+				send(`\x1b[<64;${clickColumn};${clickRow}M`);
+				await until("↵ · Create New Load Balancer");
+				send(`\x1b[<65;${clickColumn};${clickRow}M`);
+				await until("Enter · Weekly Audit Logs");
 				const galleryRasters = graphics ? await waitForGalleryRasters(beforeThumb) : [];
 				const thumbnailRaster = galleryRasters[0];
 				const beforePopup = rasters.length;
@@ -232,8 +243,17 @@ test.skipIf(process.platform === "win32").each([
 				expect(terminal.modes.mouseTrackingMode).toBe("any");
 				click(await until("Previous"), "Previous");
 				await until("Create New Load Balancer · 1 of 3");
-				send("\t\r");
+				send("\t\x1b[13;1u\x1b[13;1:2u\x1b[13;1:3u");
 				await until("Weekly Audit Logs · 2 of 3");
+				send("\x1b[Z ");
+				await until("Create New Load Balancer · 1 of 3");
+				send("\x1b[<65;5;5M");
+				await until("Weekly Audit Logs · 2 of 3");
+				terminal.resize(54, 24);
+				pty.resize(54, 24);
+				const resized = await until("Weekly Audit Logs · 2 of 3");
+				const resizedTitle = resized.find(line => line.includes("Image viewer"))!;
+				expect(Math.abs(2 * resizedTitle.length - resizedTitle.trimStart().length - terminal.cols)).toBeLessThan(2);
 				click(await until("Close"), "Close");
 				await until("Enter · Weekly Audit Logs");
 				await until("Image viewer", false);
@@ -259,7 +279,8 @@ test.skipIf(process.platform === "win32").each([
 				expect(Math.abs(2 * narrowTitle.length - narrowTitle.trimStart().length - terminal.cols)).toBeLessThan(2);
 				send("\x1b[C");
 				await until("Weekly Audit Logs · 2 of 3");
-				send("\x1b[27;1u");
+				send("VIEWER-TEXT-MUST-NOT-REACH-COMPOSER");
+				send("\x1b[27;1u\x1b[27;1:2u\x1b[27;1:3u");
 				await until("Enter · Weekly Audit Logs");
 				send("\r");
 				await until("Weekly Audit Logs · 2 of 3");
@@ -270,7 +291,8 @@ test.skipIf(process.platform === "win32").each([
 				await until("003.png");
 				send("\x1b[27;1u");
 				await until("Screenshots", false);
-				await until("DRAFT-PRESERVE");
+				const restored = await until("DRAFT-PRESERVE");
+				expect(restored.join("\n")).not.toContain("VIEWER-TEXT-MUST-NOT-REACH-COMPOSER");
 			} finally {
 				response.dispose();
 				pty.close();

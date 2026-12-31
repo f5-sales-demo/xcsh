@@ -1,4 +1,5 @@
 import { type Component, Image, matchesKey, padding, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { isKeyRepeat } from "@f5-sales-demo/pi-tui/keys";
 import type { SgrMouseEvent } from "@f5-sales-demo/pi-tui/mouse";
 import { TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { settings } from "../../config/settings";
@@ -193,8 +194,10 @@ export class ImageInspector implements Component {
 	}
 
 	#viewerInput(data: string): void {
-		if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) this.#viewerAction("close");
-		else if (matchesKey(data, "left") || matchesKey(data, "up")) this.#viewerAction("previous");
+		const repeat = isKeyRepeat(data);
+		if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
+			if (!repeat) this.#viewerAction("close");
+		} else if (matchesKey(data, "left") || matchesKey(data, "up")) this.#viewerAction("previous");
 		else if (matchesKey(data, "right") || matchesKey(data, "down")) this.#viewerAction("next");
 		else if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
 			const controls = this.#viewerControls;
@@ -208,7 +211,7 @@ export class ImageInspector implements Component {
 						: 0
 					: (current + (backwards ? -1 : 1) + controls.length) % controls.length;
 			this.#viewerFocus = controls[next]!.action;
-		} else if (this.#viewerFocus && (matchesKey(data, "enter") || matchesKey(data, "space"))) {
+		} else if (!repeat && this.#viewerFocus && (matchesKey(data, "enter") || matchesKey(data, "space"))) {
 			this.#viewerAction(this.#viewerFocus);
 		}
 	}
