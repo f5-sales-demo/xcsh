@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { type DelegatedTenant, discoverManagedTenants } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { Settings } from "../src/config/settings";
 import { consoleContext } from "../src/internal-urls/console-links";
+import { auditLogSurveyScope } from "../src/services/chrome-console/audit-survey";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { ACCESS_LOG_REPORT, HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
@@ -263,6 +264,7 @@ async function run() {
 			const session = createSurveySession(
 				async report => {
 					let browser: ConsoleBrowser | undefined;
+					const activeReport = report ? { path: report, currentPage: () => browser?.page.url() } : undefined;
 					const proxy = await startConsoleProxy({
 						upstream: root.origin,
 						prefix,
@@ -270,10 +272,12 @@ async function run() {
 						signal,
 						mode: "survey",
 						...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
-						...(report &&
-							(waapReportScope(report)
-								? { waapReport: { path: report, currentPage: () => browser?.page.url() } }
-								: { scopedReport: { path: report, currentPage: () => browser?.page.url() } })),
+						...(activeReport &&
+							(auditLogSurveyScope(activeReport.path)
+								? { auditLogReport: activeReport }
+								: waapReportScope(activeReport.path)
+									? { waapReport: activeReport }
+									: { scopedReport: activeReport })),
 					});
 					let closing = false;
 					try {
@@ -389,6 +393,7 @@ async function run() {
 						const report =
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
+								auditLogSurveyScope(target.path) ||
 								siteMapNamespace(target.path) ||
 								target.path === ACCESS_LOG_REPORT)
 								? target.path

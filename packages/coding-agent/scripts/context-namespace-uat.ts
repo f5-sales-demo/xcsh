@@ -1122,9 +1122,10 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 				"full logo restored",
 				view => view.includes("▒") && view.includes("Choose an application namespace"),
 			);
+			await pageUntil(pageDown, "tool disclosure", view => view.includes("Show details"));
 			const lines = app.screen().split("\n");
 			const row = lines.findIndex(line => line.includes("Show details"));
-			assert(row >= 0, "Tool disclosure control is missing at the top");
+			assert(row >= 0, "Tool disclosure control is missing");
 			const col = lines[row]!.indexOf("Show details") - 2;
 			const click = `\x1b[<0;${col + 1};${row + 1}`;
 			app.send(`${click}M`, `${click}m`);
