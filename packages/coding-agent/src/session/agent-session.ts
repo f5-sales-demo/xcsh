@@ -465,6 +465,8 @@ import {
 	type ConversationPlan,
 	ConversationPlans,
 	PLAN_ACTIONS,
+	PLAN_IMPLEMENTATION_PROMPT,
+	PLAN_TEXT_IMPLEMENTATION_PROMPT,
 	type PlanAction,
 } from "../shared-interactions/conversation-plan";
 import type { InteractivePluginInstallRequest } from "../slash-commands/builtin-registry";
@@ -1703,9 +1705,12 @@ export class AgentSession {
 				assertCurrent();
 			}
 
+			const implementationPrompt = this.getModelActiveTools().length
+				? PLAN_IMPLEMENTATION_PROMPT
+				: PLAN_TEXT_IMPLEMENTATION_PROMPT;
 			const admission = Promise.withResolvers<boolean>();
 			const turn = this.#submitPrompt(
-				"Implement the plan.",
+				implementationPrompt,
 				{ expandPromptTemplates: false },
 				{
 					messages: action === "fresh" ? [] : [approvedPlan],

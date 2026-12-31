@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "bc2e0dd5688df8a4f255bb74a4e26d3d26ff71a7",
+  "revision": "20b65f8be0377a72a4bdf333bc616d561bd05493",
   "fingerprint": "f74a402f4f266f99e3a74f85c5493dc99cfa206b03b20b86cd3a80c6011c5b63",
   "counts": {
     "total": 290,
@@ -10261,6 +10261,7 @@
         "packages/coding-agent/test/http-load-balancer-resource.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
         "packages/coding-agent/test/interaction-parity.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/console-local-routing.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",

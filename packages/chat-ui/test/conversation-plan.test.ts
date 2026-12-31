@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ConversationPlans, PLAN_ACTIONS } from "../src/interactions/conversation-plan";
+import { ConversationPlans, PLAN_ACTIONS, PLAN_IMPLEMENTATION_PROMPT } from "../src/interactions/conversation-plan";
 
 test("split delimiters emit one complete plan and preserve the selected identity", () => {
 	const plans = new ConversationPlans();
@@ -9,7 +9,7 @@ test("split delimiters emit one complete plan and preserve the selected identity
 	expect(plans.decide(plans.current!.id, "implement")).toEqual({
 		mode: "default",
 		freshContext: false,
-		text: "Implement the plan.",
+		text: PLAN_IMPLEMENTATION_PROMPT,
 	});
 	expect(plans.decide(plans.current!.id, "implement")).toBeUndefined();
 });
@@ -20,7 +20,9 @@ test("revisions supersede approvals; only explicit fresh context carries the pla
 	const old = plans.current!.id;
 	plans.append("turn:2", "<proposed_plan>\nSecond\n</proposed_plan>");
 	expect(plans.decide(old, "implement")).toBeUndefined();
-	expect(plans.decide(plans.current!.id, "fresh")?.text).toEndWith("\n\nSecond");
+	const implementation = plans.decide(plans.current!.id, "fresh")?.text;
+	expect(implementation).toStartWith(PLAN_IMPLEMENTATION_PROMPT);
+	expect(implementation).toEndWith("\n\nSecond");
 });
 
 test("stay retains mode and does not submit a user message", () => {
