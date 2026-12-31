@@ -10,7 +10,6 @@ import { formatMarketplaceRefreshWarning, type MarketplaceManager } from "../ext
 import { parseMarketplaceCatalog } from "../extensibility/plugins/marketplace/fetcher";
 import { createProjectMarketplaceManager } from "../extensibility/plugins/marketplace/project-manager";
 import {
-	createSetupStepRunner,
 	describeInstallSetupOutcome,
 	describeInteractiveInstallSetupNextAction,
 	describeSetupPlan,
@@ -23,6 +22,7 @@ import { contextProfileRows } from "../modes/components/context-profile-display"
 import { reviewIntegrationConfiguration } from "../modes/components/integration-configuration";
 import { type ActionReview, StaleActionReviewError } from "../modes/components/reviewed-action";
 import { runReviewedAction } from "../modes/components/reviewed-action-dialog";
+import { createInteractiveSetupRunner } from "../modes/controllers/dashboard-plugin-setup";
 import { theme } from "../modes/theme/theme";
 import type { InteractiveModeContext } from "../modes/types";
 import { personProfileService } from "../person-profile/service";
@@ -199,7 +199,6 @@ export async function reviewInteractivePluginInstall(
 		requiredPluginPath: loadsHere ? installedPath : undefined,
 	});
 	const handles = loadsHere ? (ctx.session?.extensionRunner?.getAllRegisteredIntegrations() ?? []) : [];
-	const contextEnv = createContextEnv(ctx.settings);
 	const installed = t("commands.plugin.installed", { name, marketplace });
 	const reviewLines: string[] = [];
 	const setupResult = await executeInstallAuthorizedSetup({
@@ -207,7 +206,7 @@ export async function reviewInteractivePluginInstall(
 		lifecycle: prepared.target,
 		trigger: "direct-install",
 		handles,
-		run: createSetupStepRunner(key => contextEnv.get(key) ?? process.env[key]),
+		run: createInteractiveSetupRunner(ctx),
 		review: async handle => {
 			if (request.isScopeCurrent && !request.isScopeCurrent()) throw new StaleActionReviewError();
 			const plan = describeSetupPlan(handle);
@@ -228,11 +227,6 @@ export async function reviewInteractivePluginInstall(
 	const nextAction = describeInteractiveInstallSetupNextAction(name, prepared.target);
 	const result = nextAction ? `${installed}\nnext: ${nextAction}` : installed;
 	return catalogRevision === undefined ? result : `${result}\nResubmit your original request to retry.`;
-}
-
-function activeContextSetupRunner(runtime: BuiltinSlashCommandRuntime) {
-	const contextEnv = createContextEnv(runtime.ctx.settings);
-	return createSetupStepRunner(name => contextEnv.get(name) ?? process.env[name]);
 }
 
 function activeContextSatisfiesSetup(runtime: BuiltinSlashCommandRuntime, plan: IntegrationSetupPlan): boolean {
@@ -1634,7 +1628,11 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						}
 						if (current.state === "ready") {
 							await reviewIntegrationConfiguration(runtime.ctx, handle);
-							showPluginStatus(`${handle.plugin ?? handle.id}: ready (setup is not required)`);
+							showPluginStatus(
+								[`${handle.plugin ?? handle.id}: ready (setup is not required)`, current.guidance]
+									.filter(Boolean)
+									.join("\n"),
+							);
 							break;
 						}
 						if (handle.prepareSetup) plan = await handle.prepareSetup();
@@ -1675,7 +1673,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 								result = await executeReviewedSetup(
 									target.handle,
 									target.plan,
-									activeContextSetupRunner(runtime),
+									createInteractiveSetupRunner(runtime.ctx),
 								);
 								await personProfileService.reconcileFromCollectors(undefined, 0);
 							},
@@ -1686,7 +1684,12 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						else if (outcome === "succeeded" && result) {
 							if (result.state === "ready") await reviewIntegrationConfiguration(runtime.ctx, handle);
 							showPluginStatus(
-								`${handle.plugin ?? handle.id}: ${result.state}${result.reason ? ` (${result.reason})` : ""}`,
+								[
+									`${handle.plugin ?? handle.id}: ${result.state}${result.reason ? ` (${result.reason})` : ""}`,
+									result.guidance,
+								]
+									.filter(Boolean)
+									.join("\n"),
 							);
 						}
 						break;
