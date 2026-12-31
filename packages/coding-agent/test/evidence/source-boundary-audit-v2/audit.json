@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b9f6fe7472d9d20d1dde2bbc710d1f82c3668264",
+  "revision": "e9d917240668b056227423aebb2854591bb4b1c4",
   "fingerprint": "bd3fcdbc78f7ac4e61663878e6d9875b1be614d7e00a4e264462b7a94518d767",
   "counts": {
     "total": 289,
@@ -10117,6 +10117,7 @@
         "external-process"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/rpc-client.start.test.ts",
         "packages/coding-agent/test/rpc-host-tools.test.ts",
         "packages/coding-agent/test/rpc.test.ts"
@@ -10142,6 +10143,7 @@
         "settings-mutation"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/references-event.test.ts",
         "packages/coding-agent/test/rpc-mode-extension-ui.test.ts"
       ],
@@ -10166,6 +10168,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/acp-agent.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/rpc-mode-extension-ui.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/rpc/rpc-types.ts is individually classified as machine-protocol-contract in the protocols domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."

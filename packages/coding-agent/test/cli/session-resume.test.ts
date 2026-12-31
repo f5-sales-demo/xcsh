@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import xterm from "@xterm/headless";
 import { liteLLMGateway } from "../../src/config/litellm-audit";
+import { RpcClient } from "../../src/modes/rpc/rpc-client";
 import { seedLiteLLMQualifications } from "../helpers/litellm-qualification";
 
 const cli = resolve(import.meta.dir, "../../src/cli.ts");
@@ -48,6 +49,7 @@ async function fixture() {
 `,
 	);
 	const modelIds = ["gpt-6-luna", "gpt-5.6-terra", "gpt-6.2-sol"];
+	const dispatches: Array<{ model: string; title: boolean }> = [];
 	const gateway = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -55,12 +57,12 @@ async function fixture() {
 			const path = new URL(request.url).pathname;
 			if (path === "/v1/models") return Response.json({ data: modelIds.map(id => ({ id })) });
 			if (path !== "/v1/responses") return new Response(null, { status: 404 });
-			const { input } = (await request.json()) as { input: unknown[] };
+			const { input, model } = (await request.json()) as { input: unknown[]; model: string };
 			const history = JSON.stringify(input);
+			const isTitle = history.includes("<user-message>");
+			dispatches.push({ model, title: isTitle });
 			const text =
-				history.includes("<user-message>") &&
-				history.includes("Repair the worker") &&
-				history.includes("The cache worker is paused")
+				isTitle && history.includes("Repair the worker") && history.includes("The cache worker is paused")
 					? JSON.stringify({ title, provisional: false })
 					: "The cache worker is paused";
 			const output = { type: "message", id: "resume-output", role: "assistant" };
@@ -93,7 +95,7 @@ async function fixture() {
 		}),
 	);
 	const env = {
-		PATH: process.env.PATH,
+		PATH: process.env.PATH ?? "",
 		HOME: home,
 		USERPROFILE: home,
 		TERM: "xterm-256color",
@@ -102,7 +104,7 @@ async function fixture() {
 		TMUX_PANE: "resume-fixture",
 	};
 	const argv = (...args: string[]) => [process.execPath, cli, ...args, ...flags, "--extension", provider];
-	return { agent, argv, cwd, custom, env, home, sibling, stop: () => gateway.stop(true) };
+	return { agent, argv, cwd, custom, dispatches, env, home, provider, sibling, stop: () => gateway.stop(true) };
 }
 
 async function writeSession(dir: string, cwd: string, id: string, title: string, mtime: number) {
@@ -401,6 +403,89 @@ function printedResume(output: string): string {
 	if (!command) throw new Error("No resume command was printed");
 	return command;
 }
+
+test.skipIf(process.platform === "win32")(
+	"the terminal, print CLI, and RPC settle one answer each on the same resumed family",
+	async () => {
+		const profile = await fixture();
+		const answer = "The cache worker is paused";
+		const family = "litellm/openai";
+		const model = "gpt-5.6-terra";
+		try {
+			let resume = "";
+			await runTerminal(profile, [], async (output, send, child) => {
+				await child.waitForInput();
+				send("Show the worker status.\r");
+				await eventually(() => output().includes(answer), "the terminal answer");
+				send("/exit\r");
+				await eventually(() => output().includes("To continue this session, run:"), "the resume command");
+				expect(await child.exited).toBe(0);
+				resume = printedResume(output());
+			});
+
+			const resumed = await executePrintedResume(profile, resume);
+			expect(resumed.state).toMatchObject({ modelFamily: family, model: { id: model } });
+			const sessionFile = resumed.state.sessionFile as string;
+			const assistant = expect.objectContaining({
+				role: "assistant",
+				model,
+				content: [expect.objectContaining({ type: "text", phase: "final_answer", text: answer })],
+			});
+			expect(resumed.messages.filter((message: { role: string }) => message.role === "assistant")).toEqual([
+				assistant,
+			]);
+
+			const print = Bun.spawn(profile.argv("--session", sessionFile, "-p", "Show the worker status again."), {
+				cwd: profile.cwd,
+				env: profile.env,
+				stdout: "pipe",
+				stderr: "pipe",
+				stdin: "ignore",
+			});
+			const timeout = setTimeout(() => print.kill(), 25_000);
+			try {
+				const [code, stdout, stderr] = await Promise.all([
+					print.exited,
+					new Response(print.stdout).text(),
+					new Response(print.stderr).text(),
+				]);
+				expect({ code, stderr }).toMatchObject({ code: 0 });
+				expect(stdout.trim()).toBe(answer);
+			} finally {
+				clearTimeout(timeout);
+			}
+
+			using rpc = new RpcClient({
+				cliPath: cli,
+				cwd: profile.cwd,
+				env: profile.env,
+				args: ["--session", sessionFile, ...flags, "--extension", profile.provider],
+			});
+			await rpc.start();
+			const state = await rpc.getState();
+			expect(state).toMatchObject({ modelFamily: family, model: { id: model }, sessionFile });
+			expect(state.sessionId).toBe(resumed.state.sessionId);
+			expect((await rpc.getMessages()).filter(message => message.role === "assistant")).toEqual([
+				assistant,
+				assistant,
+			]);
+			const events = await rpc.promptAndWait("Confirm the worker status.", undefined, 15_000);
+			expect(events.filter(event => event.type === "message_end" && event.message.role === "assistant")).toEqual([
+				expect.objectContaining({ message: assistant }),
+			]);
+			expect(await rpc.getLastAssistantText()).toBe(answer);
+			expect(profile.dispatches.filter(dispatch => !dispatch.title).map(dispatch => dispatch.model)).toEqual([
+				model,
+				model,
+				model,
+			]);
+		} finally {
+			profile.stop();
+			await rm(profile.home, { recursive: true, force: true });
+		}
+	},
+	90_000,
+);
 
 test.skipIf(process.platform === "win32")(
 	"/exit prints one executable resume command for the exact saved conversation after restoring the terminal",
