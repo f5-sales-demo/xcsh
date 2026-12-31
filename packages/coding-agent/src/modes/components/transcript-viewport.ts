@@ -207,6 +207,8 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		const rendered = layout(this.startup.render(width));
 		const shortcut = this.shortcut();
+		let afterCloudstatusCard = false;
+		let cloudstatusFooter = false;
 		for (const child of this.children) {
 			const component = child instanceof GutterBlock ? child.child : child;
 			const card = this.#card(component);
@@ -219,9 +221,17 @@ export class TranscriptViewport extends DisposableContainer {
 				if (card && id)
 					card.setDisclosure(this.#expanded.has(id) || id === this.#searchCard, this.#focused === id, shortcut);
 				const rows = child.render(width);
+				if (!rows.length) continue;
+				if (afterCloudstatusCard && transcriptText(rows[0]!)) rendered.lines.push("");
+				const isCloudstatusCard = rowCard instanceof CloudstatusCardComponent;
+				cloudstatusFooter =
+					isCloudstatusCard ||
+					(afterCloudstatusCard &&
+						component instanceof AssistantMessageComponent &&
+						component.preparedAnswerFor === "xcsh_cloudstatus");
+				afterCloudstatusCard = isCloudstatusCard;
 				const start = rendered.lines.length;
 				for (const row of rows) rendered.lines.push(row);
-				if (!rows.length) continue;
 				const span = { component, start, end: rendered.lines.length };
 				rendered.spans.push(span);
 				const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
@@ -347,6 +357,7 @@ export class TranscriptViewport extends DisposableContainer {
 				// A transcript component may fail without affecting its neighbors.
 			}
 		}
+		if (cloudstatusFooter) rendered.lines.push("");
 		const latest = rendered.spans.at(-1);
 		const tail = {
 			component: latest?.component,
