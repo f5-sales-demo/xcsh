@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFile, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { HOME, withoutSurveyViewState } from "./routes";
+import { HOME, surveyConsoleRequest, withoutSurveyViewState } from "./routes";
 import type { SurveyProgress } from "./survey-browser";
 
 type Mode = "direct" | "managed_support";
@@ -19,6 +19,9 @@ type Catalogue = {
 	controls: { type: string; label: string; destinations?: Partial<Record<Mode, string>> }[];
 };
 export type SurveyJob = { template: string; path?: string };
+// Undefined preserves the original single-context survey. Null selects the
+// tenant-wide and fixed routes. A name selects only parameterized routes.
+export type SurveyScope = string | null | undefined;
 export type SurveyVisit = SurveyJob & { scan?: true };
 export type SurveyFixture = { name: string; namespace: string };
 export type SurveyFixtures = Record<string, SurveyFixture>;
@@ -57,6 +60,8 @@ const syntax = /[.*+?^${}()|[\]\\]/g;
 const binding = /(\{ns\}|\{name\}|\{filters\})/g;
 const builtInNamespace = /^(?:default|system|shared)$/;
 const segment = /^[\w.-]+$/;
+const namespaceBinding = "/namespaces/{ns}";
+const pageNamespace = /\/namespaces\/([^/;(){}]+)/;
 const syntheticFilter = encodeURIComponent(
 	JSON.stringify([{ values: ["xcsh-catalog-survey"], key: "req_id", operator: "In" }]),
 )
@@ -75,13 +80,36 @@ function matcher(template: string): RegExp {
 	return new RegExp(`^${pattern}$`);
 }
 
+export function surveySeedTemplates(value: unknown): string[] {
+	if (!Array.isArray(value)) throw new Error("Survey seeds must be an array of read-only Console route templates.");
+	return [
+		...new Set(
+			value.map((template: unknown) => {
+				if (typeof template !== "string" || !template.startsWith("/web/"))
+					throw new Error("Survey seeds must be read-only Console route templates.");
+				const path = template
+					.replaceAll("{ns}", "default")
+					.replaceAll("{name}", "sample")
+					.replaceAll("{filters}", "sample");
+				if (!surveyConsoleRequest("GET", path, "", true) || /[{}?#]/.test(path))
+					throw new Error("Survey seeds must be read-only Console route templates.");
+				return withoutSurveyViewState(template);
+			}),
+		),
+	];
+}
+
 export class SurveyCatalog {
 	readonly routes: Map<string, Route>;
 	readonly #patterns: { template: string; pattern: RegExp }[];
 	readonly #tiles: Catalogue["controls"];
 	readonly #byId: Map<string | undefined, Route>;
 
-	constructor(catalogue: Catalogue) {
+	constructor(
+		catalogue: Catalogue,
+		private readonly scope?: SurveyScope,
+		private readonly extraSeeds: readonly string[] = [],
+	) {
 		this.routes = new Map(catalogue.routes.map(route => [route.template, route]));
 		this.#byId = new Map(catalogue.routes.map(route => [route.id, route]));
 		this.#tiles = catalogue.controls.filter(control => control.type === "tile");
@@ -95,9 +123,23 @@ export class SurveyCatalog {
 		const workspaces = this.#tiles.map(
 			tile => this.#byId.get(tile.destinations?.direct ?? tile.destinations?.managed_support)?.template,
 		);
-		return [...new Set([HOME, ...workspaces.filter(template => template !== undefined), ...this.routes.keys()])].map(
-			template => ({ template }),
-		);
+		return [
+			...new Set([
+				HOME,
+				...workspaces.filter(template => template !== undefined),
+				...this.routes.keys(),
+				...this.extraSeeds,
+			]),
+		]
+			.map(template => ({ template }))
+			.filter(job => this.inScope(job));
+	}
+
+	inScope(job: SurveyJob): boolean {
+		if (this.scope === undefined) return true;
+		const parameterized = job.template.includes(namespaceBinding);
+		if (this.scope === null) return !parameterized;
+		return parameterized && (!job.path || pageNamespace.exec(job.path)?.[1] === this.scope);
 	}
 
 	workspaceLabels(): string[] {
@@ -126,13 +168,18 @@ export class SurveyCatalog {
 	plan(job: SurveyJob, namespace: string | undefined, fixtures: SurveyFixtures) {
 		const route = this.routes.get(job.template);
 		const kind = route?.kinds.length === 1 ? route.kinds[0] : /;objectType=([\w.-]+)\)$/.exec(job.template)?.[1];
-		const fixture = fixtures[job.template] ?? (kind ? fixtures[kind] : undefined);
+		const fixtureNamespace = typeof this.scope === "string" ? this.scope : undefined;
+		const fixture =
+			(fixtureNamespace && kind ? fixtures[`${fixtureNamespace}:${kind}`] : undefined) ??
+			fixtures[job.template] ??
+			(kind ? fixtures[kind] : undefined);
 		const [page, overlay] = job.template.split("(overlay:", 2);
 		const object = Boolean(route?.object_view || job.template.includes("{name}") || overlay);
 		const ns = object ? fixture?.namespace : namespace;
 		if (object && (!fixture || !segment.test(fixture.name) || !segment.test(fixture.namespace))) return undefined;
 		if (ns && !segment.test(ns)) return undefined;
-		const fixedNamespace = /\/namespaces\/([^/;(){}]+)/.exec(page!)?.[1];
+		if (object && fixtureNamespace && fixture?.namespace !== fixtureNamespace) return undefined;
+		const fixedNamespace = pageNamespace.exec(page!)?.[1];
 		const fixedSubjectNamespace = /;namespace=([^;{}]+)/.exec(overlay ?? "")?.[1];
 		const expectedNamespace = overlay ? fixedSubjectNamespace : fixedNamespace;
 		if (object && expectedNamespace && expectedNamespace !== ns) return undefined;
@@ -179,6 +226,8 @@ export type SurveyIdentity = {
 	target: string;
 	baseline: string;
 	fixtureRevision: string;
+	namespace?: SurveyScope;
+	seedRevision?: string;
 	responseAudit?: true;
 	bootstrapReads?: true;
 };
@@ -239,7 +288,9 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 			(![1, 2].includes(loaded.version) ||
 				loaded.identity.responseAudit !== identity.responseAudit ||
 				loaded.identity.bootstrapReads !== identity.bootstrapReads ||
-				!Object.entries(identity).every(([key, value]) => loaded.identity[key as keyof SurveyIdentity] === value))
+				!Object.entries({ ...loaded.identity, ...identity }).every(
+					([key]) => loaded.identity[key as keyof SurveyIdentity] === identity[key as keyof SurveyIdentity],
+				))
 		) {
 			throw new Error("The survey checkpoint has a different identity.");
 		}
@@ -256,6 +307,7 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 						scanProgress: {},
 					};
 		const queued = new Map(state.jobs.map(job => [job.template, job]));
+		const requiresHome = queued.has(HOME) && !identity.responseAudit;
 		const save = async () => {
 			const next = `${location}.next`;
 			try {
@@ -278,15 +330,13 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 		});
 		const next = (attempted = new Set<string>()): SurveyVisit | undefined => {
 			const unvisited = state.jobs.find(job => !state.results[job.template]);
-			if (
-				unvisited &&
-				!(!identity.responseAudit && state.results[HOME] && state.results[HOME].outcome !== "page-rendered")
-			)
+			if (unvisited && !(requiresHome && state.results[HOME] && state.results[HOME].outcome !== "page-rendered"))
 				return unvisited;
 			if (identity.responseAudit)
 				return state.jobs.find(job => state.results[job.template]?.outcome === "rate-limited");
 			const home = state.results[HOME];
-			if (home?.outcome !== "page-rendered") return attempted.has(HOME) ? undefined : queued.get(HOME);
+			if (requiresHome && home?.outcome !== "page-rendered")
+				return attempted.has(HOME) ? undefined : queued.get(HOME);
 			if (state.discoveryComplete || state.stalled) return undefined;
 			state.sweep ??= {
 				retries: state.jobs.filter(job => surveyGap(state.results[job.template])).map(job => job.template),
@@ -336,6 +386,7 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 		const addDiscovered = (discovered: SurveyJob[]) => {
 			let added = 0;
 			for (const job of discovered) {
+				if (!catalog.inScope(job)) continue;
 				const prior = queued.get(job.template);
 				if (prior) {
 					if (identity.responseAudit && job.path && !prior.path) {

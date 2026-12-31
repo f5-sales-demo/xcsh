@@ -928,6 +928,15 @@ test("an account lookup is scoped to a single activation across switches and key
 	}
 });
 
+test("an ephemeral session gives an actionable error before trying to switch tenants", async () => {
+	const h = harness([]);
+	await TenantSelectionController.for(h.ctx).handle("");
+	expect(h.ctx.showError).toHaveBeenCalledWith(
+		"Tenant switching requires a saved session. Restart xcsh without --no-session.",
+	);
+	expect(h.screens).toEqual([]);
+});
+
 test("context and tenant share the initial discovery page and cancel without a handoff", async () => {
 	const service = ContextService.instance;
 	const profile = await service.createContext({
