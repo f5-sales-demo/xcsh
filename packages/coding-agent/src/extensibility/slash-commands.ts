@@ -7,6 +7,7 @@ import { loadCapability } from "../discovery";
 import type { NamespaceController } from "../modes/controllers/namespace-controller";
 import type { TenantSelectionController } from "../modes/controllers/tenant-selection-controller";
 import type { SlashCommandDiscoveryCandidate } from "../modes/slash-command-discovery";
+import { builtinCommandNeedsContext } from "../routing/builtin-command-classifications";
 import {
 	BUILTIN_SLASH_COMMAND_DEFS,
 	type BuiltinSlashCommand,
@@ -113,11 +114,13 @@ export function getBuiltinSlashCommandDiscoveryCandidates(
 	namespace?: Pick<NamespaceController, "complete">,
 	inventoryStatus?: () => { activeManagedTenant?: unknown; activeContextNamespace?: string | null } | undefined,
 	chromeDiagnostics?: () => boolean,
+	contextReady: () => boolean = () => false,
 ): SlashCommandDiscoveryCandidate[] {
 	return BUILTIN_SLASH_COMMANDS.map(command => ({
 		...command,
+		...(builtinCommandNeedsContext(command.name) && { isAvailable: contextReady }),
 		...(command.name === "tenant" && {
-			isAvailable: () => tenant?.available === true,
+			isAvailable: () => contextReady() && tenant?.available === true,
 			getArgumentCompletions: (prefix: string, signal?: AbortSignal) => tenant?.complete(prefix, signal) ?? null,
 		}),
 		...(command.name === "chrome" &&
@@ -145,6 +148,24 @@ export function getBuiltinSlashCommandDiscoveryCandidates(
 					namespace: status?.activeContextNamespace,
 				});
 			},
+		}),
+		...(command.name === "console" && {
+			getInlineHint: (args: string) =>
+				contextReady() ? (command.getInlineHint?.(args) ?? null) : args.trim() ? null : "search <text>",
+		}),
+		...(command.name === "backup" && {
+			getArgumentCompletions: (prefix: string) =>
+				contextReady()
+					? (command.getArgumentCompletions?.(prefix) ?? null)
+					: completeSubcommands(command.subcommands?.filter(item => item.name === "verify") ?? [], prefix),
+			getInlineHint: (args: string) =>
+				builtinCommandNeedsContext(command.name, args) && !contextReady()
+					? null
+					: (command.getInlineHint?.(args) ?? null),
+		}),
+		...(command.name === "ai-assistant" && {
+			getInlineHint: (args: string) =>
+				contextReady() ? (command.getInlineHint?.(args) ?? null) : args.trim() ? null : "help | reset | details",
 		}),
 		caseInsensitive: true,
 		requiresExplicitSelection: command.name === "exit",

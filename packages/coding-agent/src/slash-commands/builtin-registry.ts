@@ -27,6 +27,8 @@ import { theme } from "../modes/theme/theme";
 import type { InteractiveModeContext } from "../modes/types";
 import { personProfileService } from "../person-profile/service";
 import { resolveRemoteThreadId } from "../remote-control/thread-identity";
+import { builtinCommandNeedsContext } from "../routing/builtin-command-classifications";
+import { contextRequiredMessage } from "../routing/context-admission";
 import { MODEL_FAMILY_IDS } from "../routing/model-families";
 import { MODEL_PROVIDER_IDS, modelProviderActions, modelProviderOptions } from "../routing/model-provider-command";
 import { createContextEnv } from "../services/context-env";
@@ -2278,6 +2280,10 @@ export async function executeBuiltinSlashCommand(
 	parsed.name = parsed.name.toLowerCase();
 	const command = BUILTIN_SLASH_COMMAND_LOOKUP.get(parsed.name);
 	if (!command) return false;
+	if (builtinCommandNeedsContext(parsed.name, parsed.args) && !runtime.ctx.session?.hasAuthenticatedXcContext?.()) {
+		runtime.ctx.showWarning(contextRequiredMessage);
+		return true;
+	}
 	if (parsed.args.length > 0 && !command.allowArgs) {
 		runtime.ctx.showWarning(`Usage: /${command.name}`);
 		return true;

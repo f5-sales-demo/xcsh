@@ -2821,3 +2821,89 @@ test.each([
 		}
 	},
 );
+
+test("conversation discovers scoped tools only in an authenticated applied context", async () => {
+	const scoped = ["xcsh_api", "xcsh_quotas", "xcsh_tenant-overview"];
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, [
+		...scoped,
+		"xcsh_console",
+		"xcsh_docs",
+		"read",
+	]);
+	const { session, manager } = fixture;
+	const packets: import("@f5-sales-demo/pi-ai").Context[] = [];
+	const stream = vi.spyOn(ai, "streamSimple").mockImplementation((model, packet) => {
+		packets.push(packet);
+		return fixtureStream(fixtureReply(model, [{ type: "text", text: "Synthetic greeting." }]));
+	});
+	const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected external request"));
+	const origin = "https://fixture.console.ves.volterra.io";
+	const status = vi.spyOn(session.contextService!, "getStatus");
+	const initialStatus = session.contextService!.getStatus();
+	const publicTools = ["xcsh_console", "xcsh_docs", "read"];
+	const indexedNames = () => session.getDiscoverableToolSearchIndex().documents.map(({ tool }) => tool.name);
+	async function check(name: string, ready: boolean) {
+		const visible = ready ? scoped : [];
+		expect(
+			session
+				.getDiscoverableTools()
+				.map(tool => tool.name)
+				.filter(tool => scoped.includes(tool)),
+		).toEqual(visible);
+		expect(indexedNames().filter(tool => scoped.includes(tool))).toEqual(visible);
+		expect(session.getActiveToolNames().filter(tool => scoped.includes(tool))).toEqual(visible);
+		expect(await session.activateDiscoveredTools(scoped)).toEqual(visible);
+		await session.prompt(`Say hello. Use ${name} as the greeting.`);
+		const packet = packets.pop();
+		expect(packets).toHaveLength(0);
+		expect(packet?.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining([...visible, ...publicTools]));
+		expect(packet?.tools?.filter(tool => scoped.includes(tool.name)).map(tool => tool.name)).toEqual(visible);
+		const console = packet?.tools?.find(tool => tool.name === "xcsh_console");
+		if (ready) {
+			expect(console?.parameters.properties.action.anyOf.map((action: { const: string }) => action.const)).toEqual([
+				"search",
+				"link",
+				"inventory",
+			]);
+		} else {
+			expect(console?.parameters.properties.action.const).toBe("search");
+			expect(console?.parameters.properties).not.toHaveProperty("namespace");
+		}
+	}
+	try {
+		await manager.setSessionName("XC discovery fixture", "user");
+		await check("fresh", false);
+		session.settings.override("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "synthetic" });
+		status.mockReturnValue({ ...initialStatus, credentialSource: "environment", authStatus: "connected" });
+		await check("ambient", false);
+
+		applySavedFixture(session, origin, "synthetic");
+		const connected = session.contextService!.getStatus();
+		status.mockReturnValue({ ...connected, authStatus: "auth_error" });
+		await check("invalid", false);
+		status.mockReturnValue(connected);
+		await check("direct", true);
+		status.mockReturnValue({ ...connected, tokenHealth: "expired" });
+		await check("expired", false);
+
+		const delegated = { routeName: "managed", tenantId: "managed-id" };
+		setContextExecutionDelegatedTenant(session.settings, `${origin}/managed_tenant/managed`, delegated, true);
+		status.mockReturnValue({
+			...connected,
+			activeManagedTenant: delegated.routeName,
+			activeContextScope: contextExecutionScope(captureNextContextExecution(session.settings)),
+		});
+		await check("delegated", true);
+
+		session.settings.override("xcsh.contextAuthority", "environment");
+		session.settings.override("bash.environment", {});
+		status.mockReturnValue(initialStatus);
+		await check("removed", false);
+		expect(fetch).not.toHaveBeenCalled();
+	} finally {
+		status.mockRestore();
+		fetch.mockRestore();
+		stream.mockRestore();
+		await fixture.close();
+	}
+});

@@ -639,7 +639,7 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 					discoverableToolNames: session.getDiscoverableTools().map(tool => tool.name),
 					activeToolNames: session.getActiveToolNames(),
 					toolChoiceState: session.toolChoiceQueue.snapshot(),
-					dumpTools: session.agent.state.tools.map(tool => ({
+					dumpTools: session.getModelActiveTools().map(tool => ({
 						name: tool.name,
 						description: tool.description,
 						parameters: tool.parameters,

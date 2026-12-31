@@ -15,6 +15,7 @@ import { NamespaceController } from "../../../src/modes/controllers/namespace-co
 import { TenantSelectionController } from "../../../src/modes/controllers/tenant-selection-controller";
 import { getThemeByName, setThemeInstance } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
+import { authenticatedClassificationContext } from "../../../src/routing/context-admission";
 import { captureContextExecution, runWithContextExecution } from "../../../src/services/context-execution";
 import { recentTenantSelections } from "../../../src/services/tenant-session";
 import { WHOAMI_PATH } from "../../../src/services/xcsh-api-paths";
@@ -292,6 +293,7 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 		defaultNamespace: "ns-old",
 	});
 	await service.activate({ name: fixtureContextId("context-a") });
+	await service.validateToken();
 	writeDefaultContextFixture(dirname(service.contextsDir), fixtureContextId("context-a"));
 	const saved = fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8");
 	for (const guided of [false, true]) {
@@ -304,6 +306,10 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 			sessionManager: { getCwd: () => directory, getSessionId: () => "test-session", ensureOnDisk, flush },
 		});
 		expect(h.border()).toContain("tenant-a:ns-old");
+		Object.assign(h.ctx.session, {
+			hasAuthenticatedXcContext: () =>
+				authenticatedClassificationContext(service.getStatus(), captureContextExecution(Settings.instance)),
+		});
 		const selecting = executeBuiltinSlashCommand(guided ? "/namespace" : "/namespace default", {
 			ctx: h.ctx,
 			historyCwd: directory,

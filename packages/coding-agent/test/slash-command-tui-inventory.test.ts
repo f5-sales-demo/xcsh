@@ -78,7 +78,7 @@ test("each canonical command reaches its registry handler boundary", async () =>
 		const reachedHandler = new Error(command.name);
 		await expect(
 			executeBuiltinSlashCommand(`/${command.name.toUpperCase()}`, {
-				ctx: {} as InteractiveModeContext,
+				ctx: { session: { hasAuthenticatedXcContext: () => true } } as unknown as InteractiveModeContext,
 				onAccepted: name => {
 					expect(name).toBe(command.name);
 					throw reachedHandler;

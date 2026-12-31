@@ -57,10 +57,10 @@ export const builtinCommandClassifications: Readonly<Record<string, CommandClass
 	delete: explicitTenant,
 	describe: explicitTenant,
 	diff: explicitTenant,
-	signatures: { context: "operation", route: "waf_signatures for public signature lookup and coverage" },
+	signatures: { context: "tenant", route: "waf_signatures for signature catalog lookup and coverage" },
 	get: explicitTenant,
-	backup: explicitTenant,
-	manifest: explicit,
+	backup: { context: "operation", route: null },
+	manifest: explicitTenant,
 	context: { context: "base", route: "context status and xcsh_context selection" },
 	tenant: { context: "tenant", route: "managed tenant discovery through the context handler" },
 	"tenant-overview": { context: "tenant", route: "prepared tenant settings read" },
@@ -74,3 +74,20 @@ export const builtinCommandClassifications: Readonly<Record<string, CommandClass
 	quotas: { context: "tenant", route: "prepared xcsh_quotas reads" },
 	"ai-assistant": { context: "operation", route: "dedicated AI Assistant admission and execution" },
 };
+
+/** A mixed command remains discoverable with only its context-free operations. */
+export function builtinCommandNeedsContext(name: string, args?: string): boolean {
+	if (builtinCommandClassifications[name]?.context === "tenant") return true;
+	if (args === undefined) return false;
+	const action = args.trim().split(/\s+/, 1)[0];
+	switch (name) {
+		case "console":
+			return action === "link";
+		case "backup":
+			return action === "full" || action === "partial" || action === "resource";
+		case "ai-assistant":
+			return action !== "help" && action !== "reset" && action !== "details";
+		default:
+			return false;
+	}
+}

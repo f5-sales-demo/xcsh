@@ -13,6 +13,7 @@ import { quotaAdmissionSignal } from "../services/tenant-quota-intent";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { requestsTlsAuditReview } from "../services/tls-audit-review";
 import { preparedTlsAuditArguments, requestsTlsAudit } from "../services/tls-audit-target";
+import { parseSignatureIntent } from "../services/waf-signatures";
 import { prepareApplicationInventoryRead, requestsExplicitXcApi } from "../services/xcsh-api-paths";
 import { prepareAuditActivity } from "../services/xcsh-audit-window";
 import type { ContextStatus } from "../services/xcsh-context";
@@ -94,6 +95,13 @@ function clauseNeedsContext(text: string, branch: readonly SessionEntry[]): bool
 	}
 	if (explicitTool === "xcsh_console")
 		return !/^\s*(?:tool\s+)?(?:to\s+)?(?:search|look up)\b/i.test(text.replace(toolRequest, ""));
+	if (explicitTool === "waf_signatures") {
+		const subject = text.replace(toolRequest, "").replace(/^\s*(?:tool\s+)?(?:to\s+)?/i, "");
+		const query = parseSignatureIntent(subject);
+		return !query || nativeCallNeedsContext(explicitTool, { ...query });
+	}
+	if (explicitTool === "xcsh_backup" && /^\s*(?:tool\s+)?(?:to\s+)?verify\b/i.test(text.replace(toolRequest, "")))
+		return false;
 	if (explicitTool === "xcsh_blindfold" && /\boffline\b/i.test(plain)) return false;
 	if (
 		/\b(?:WAF|signature)\b/i.test(plain) &&

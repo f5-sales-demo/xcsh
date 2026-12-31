@@ -26,7 +26,10 @@ export async function handleBackupCommand(
 					new ReportDetailsComponent(
 						"Tenant backup",
 						"Usage",
-						backupSubcommands.map(item => `/backup ${item.name} ${item.usage}`).join("\n"),
+						backupSubcommands
+							.filter(item => item.name === "verify" || session.hasAuthenticatedXcContext())
+							.map(item => `/backup ${item.name} ${item.usage}`)
+							.join("\n"),
 						() => done(),
 						() => ui.terminal.rows,
 					),
