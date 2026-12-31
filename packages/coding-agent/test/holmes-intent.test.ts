@@ -2615,9 +2615,72 @@ test.each([
 	}
 });
 
-test("a context change between prepared calls revokes the remaining tenant call", async () => {
-	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_docs", "xcsh_api"]);
+const scopeChanges = ["tenant", "namespace", "removed", "expired"] as const;
+type ScopeChange = (typeof scopeChanges)[number];
+
+function changeFixtureScope(
+	session: Awaited<ReturnType<typeof createAgentSession>>["session"],
+	origin: string,
+	change: ScopeChange,
+): void {
+	if (change === "tenant") {
+		applySavedFixture(session, "https://different.console.ves.volterra.io", "synthetic-token");
+	} else if (change === "namespace") {
+		applySavedFixture(session, origin, "synthetic-token", "staging");
+	} else {
+		const status = authenticatedFixtureStatus("fixture", "synthetic", "demo");
+		vi.spyOn(session.contextService!, "getStatus").mockReturnValue(
+			change === "expired"
+				? { ...status, tokenHealth: "expired" }
+				: { ...status, credentialSource: "none", authStatus: "unknown", activeContextName: null },
+		);
+	}
+}
+
+function scopeChangeGuidance(change: ScopeChange): string {
+	return change === "removed" || change === "expired"
+		? "Select an authenticated F5 XC context"
+		: "active F5 XC context or namespace changed";
+}
+
+test.each(scopeChanges)("a scoped turn stops before fallback inference after its context becomes %s", async change => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_api"]);
 	const { session, manager } = fixture;
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const send = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async () => {
+				throw new Error("Unexpected fixture transport");
+			},
+			{ preconnect() {} },
+		),
+	);
+	try {
+		applySavedFixture(session, origin, "synthetic-token");
+		const packets: string[] = [];
+		session.agent.streamFn = (model, packet) => {
+			const classifier = packet.systemPrompt?.startsWith("Classify the question.");
+			packets.push(classifier ? "classifier" : "fallback");
+			if (classifier) changeFixtureScope(session, origin, change);
+			return fixtureStream(fixtureReply(model, [{ type: "text", text: "fixture declined to produce a plan" }]));
+		};
+		const entries = manager.getBranch().length;
+		await session.prompt(question);
+		const turn = manager.getBranch().slice(entries);
+		expect(turn.filter(entry => entry.type === "message" && entry.message.role === "user")).toHaveLength(1);
+		expect(turn.filter(entry => entry.type === "custom_message")).toHaveLength(1);
+		expect(packets).toEqual(["classifier"]);
+		expect(send).not.toHaveBeenCalled();
+		expect(JSON.stringify(session.messages.at(-1))).toContain(scopeChangeGuidance(change));
+	} finally {
+		send.mockRestore();
+		await fixture.close();
+	}
+});
+
+test.each(scopeChanges)("%s context transition between prepared calls stops tenant dispatch", async change => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_docs", "xcsh_api"]);
+	const { session } = fixture;
 	const origin = "https://synthetic.console.ves.volterra.io";
 	const calls: string[] = [];
 	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
@@ -2632,15 +2695,14 @@ test("a context change between prepared calls revokes the remaining tenant call"
 	const unsubscribe = session.subscribe(event => {
 		if (event.type === "tool_execution_start") calls.push(event.toolName);
 		if (event.type === "tool_execution_end" && event.toolName === "xcsh_docs") {
-			applySavedFixture(session, origin, "synthetic-token", "staging");
-			manager.appendContextChange("fixture", "synthetic", "staging");
+			changeFixtureScope(session, origin, change);
 		}
 	});
 	try {
 		await session.prompt(contextRegression.conversation.steps.find(step => step.scope)!.prompt);
 		expect(calls).toEqual(["xcsh_docs"]);
 		expect(fetch).not.toHaveBeenCalled();
-		expect(JSON.stringify(session.messages.at(-1))).toContain("active F5 XC context or namespace changed");
+		expect(JSON.stringify(session.messages.at(-1))).toContain(scopeChangeGuidance(change));
 	} finally {
 		unsubscribe();
 		fetch.mockRestore();

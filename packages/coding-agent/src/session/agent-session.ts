@@ -331,7 +331,9 @@ import {
 import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "../routing/cloudstatus-intent";
 import {
 	authenticatedClassificationContext,
+	ConversationContextError,
 	canReadFreshHttpInventory,
+	contextAdmissionProblem,
 	contextChangedMessage,
 	contextRequiredClauses,
 	contextRequiredMessage,
@@ -5001,16 +5003,26 @@ export class AgentSession {
 		return { needsContext: clauses.length > 0, stale: false };
 	}
 
+	#conversationContextProblem(execution: ContextExecutionSnapshot | undefined, scopedOperation = false) {
+		const turn = execution && this.#classificationTurns.get(execution);
+		if (!execution || !turn || (!turn.needsContext && !scopedOperation)) return;
+		return contextAdmissionProblem(this.settings, execution, this.contextService?.getStatus(), turn.ready);
+	}
+
+	assertConversationContextCurrent(): void {
+		const problem = this.#conversationContextProblem(currentContextExecution());
+		if (problem) throw new ConversationContextError(problem);
+	}
+
 	/** Only conversation dispatch uses this check. Explicit CLI and SDK calls retain their own admission. */
 	assertClassificationDispatch(name: string, args: Record<string, unknown>): void {
 		const execution = currentContextExecution();
 		const turn = execution && this.#classificationTurns.get(execution);
-		if (!execution || !turn) return;
-		const scopedNativeCall = !this.#extensionToolNames.has(name) && nativeCallNeedsContext(name, args);
-		if (!turn.needsContext && !scopedNativeCall) return;
-		if (!turn.ready) throw new Error(contextRequiredMessage);
-		if (!isUnchangedConsoleExecution(this.settings, execution)) throw new Error(contextChangedMessage);
-		if (!this.#classificationContextReady(execution)) throw new Error(contextRequiredMessage);
+		if (!turn) return;
+		const scopedOperation = !this.#extensionToolNames.has(name) && nativeCallNeedsContext(name, args);
+		const problem = this.#conversationContextProblem(execution, scopedOperation);
+		if (problem) throw new ConversationContextError(problem);
+		if (scopedOperation) turn.needsContext = true;
 	}
 
 	async #submitPrompt(
@@ -5046,12 +5058,10 @@ export class AgentSession {
 		const context = naturalLanguage
 			? this.#contextForQuestion(humanText, contextReady ? execution.environment.XCSH_NAMESPACE : undefined)
 			: undefined;
+		if (context)
+			this.#classificationTurns.set(execution, { needsContext: context.needsContext, ready: contextReady });
 		const contextProblem =
-			context?.needsContext && !contextReady
-				? contextRequiredMessage
-				: context?.stale
-					? tenantReferenceChangedMessage
-					: undefined;
+			this.#conversationContextProblem(execution) ?? (context?.stale ? tenantReferenceChangedMessage : undefined);
 		if (contextProblem && !this.isStreaming && !queueAfterLocalRead) {
 			this.endAIAssistantCarryover();
 			await this.#showLocalReadTurn(
@@ -5105,7 +5115,7 @@ export class AgentSession {
 					resolveTenantOverviewIntent(scopedReadText, this.#previousTenantOverviewFields(execution))));
 		const scopedCurrent = () =>
 			context?.needsContext
-				? this.#classificationContextReady(execution) && isUnchangedConsoleExecution(this.settings, execution)
+				? !this.#conversationContextProblem(execution)
 				: contextIntent?.kind !== "scoped" || isUnchangedConsoleExecution(this.settings, execution);
 		const explicitXcApi = requestsExplicitXcApi(scopedReadText);
 		const catalog =
@@ -5143,6 +5153,7 @@ export class AgentSession {
 						};
 				},
 				options?.signal,
+				execution,
 			);
 			return;
 		}
@@ -5206,6 +5217,7 @@ export class AgentSession {
 						: this.#readInventoryTurn(localHttp, options?.signal, cardId);
 				},
 				options?.signal,
+				execution,
 			);
 			return;
 		}
@@ -5274,6 +5286,7 @@ export class AgentSession {
 					);
 				},
 				options?.signal,
+				execution,
 			);
 			return;
 		}
@@ -5315,6 +5328,7 @@ export class AgentSession {
 					};
 				},
 				options?.signal,
+				execution,
 			);
 			return;
 		}
@@ -5871,7 +5885,7 @@ export class AgentSession {
 	}
 
 	async #answerConsoleQuestion(question: string, query: ConsoleQuery, generation: number, signal?: AbortSignal) {
-		const execution = captureNextContextExecution(this.settings);
+		const execution = captureContextExecution(this.settings);
 		const context = consoleContext(execution);
 		const lookup = lookupConsole(context, query);
 		if (lookup.links.length || lookup.matches.length || query.action === "search") return formatConsoleLookup(lookup);
@@ -5911,7 +5925,7 @@ export class AgentSession {
 		if (exact?.kind === "query") return this.#readInventoryTurn({ kind: "list", query: exact.query }, signal);
 		let id = exact?.kind === "list" ? exact.routeId : undefined;
 		if (!id) {
-			const execution = captureNextContextExecution(this.settings);
+			const execution = captureContextExecution(this.settings);
 			const console = consoleContext(execution);
 			if (!console || !inventoryScope(this.contextService?.getStatus()))
 				return explain("Select an XC context with /context before reading inventory.");
@@ -6013,7 +6027,7 @@ export class AgentSession {
 		const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
 		const namespace = status?.activeContextNamespace ?? "";
 		if (!utility) return prepareInventoryAction(undefined, question, namespace, prior?.query);
-		const execution = captureNextContextExecution(this.settings);
+		const execution = captureContextExecution(this.settings);
 		const leaf = this.sessionManager.getLeafId();
 		const controller = new AbortController();
 		const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
@@ -6444,6 +6458,7 @@ export class AgentSession {
 		input: string | undefined,
 		read: (publish: (message: CustomMessage) => Promise<void>) => Promise<{ message: CustomMessage } | undefined>,
 		signal?: AbortSignal,
+		execution?: ContextExecutionSnapshot,
 	): Promise<void> {
 		this.#sessionTransitions.assertAvailable();
 		await this.#assertTenantWorkspaceContext();
@@ -6465,8 +6480,18 @@ export class AgentSession {
 					published = true;
 					await this.#publishLocalTurn(input, message);
 				};
-				const result = await read(publish);
-				if (result) await publish(result.message);
+				const scopeProblem = () => this.#conversationContextProblem(execution);
+				const before = scopeProblem();
+				if (before) {
+					await publish(inventoryMessage(before, {}));
+				} else {
+					const result = await (execution
+						? runWithContextExecution(execution, () => read(publish))
+						: read(publish));
+					const after = scopeProblem();
+					if (after) await publish(inventoryMessage(after, {}));
+					else if (result) await publish(result.message);
+				}
 				if (!published || signal?.aborted || !this.#isPromptCurrent(generation)) return "aborted";
 				return failed ? "error" : "stop";
 			}, signal);
@@ -6527,11 +6552,17 @@ export class AgentSession {
 	): Promise<
 		{ message: CustomMessage; analysis?: import("@f5-sales-demo/pi-agent-core").PreparedAnalysis } | undefined
 	> {
+		const admitted = currentContextExecution();
+		const problem = this.#conversationContextProblem(admitted);
+		if (problem) return { message: inventoryMessage(problem, {}) };
 		const context = this.contextService;
 		const status = context?.getStatus();
 		const scope = inventoryScope(status);
 		const client = context?.getActiveApiClient();
-		const execution = captureNextContextExecution(this.settings);
+		const execution =
+			admitted && this.#classificationTurns.get(admitted)?.needsContext
+				? admitted
+				: captureNextContextExecution(this.settings);
 		const tenant = xcContextTenant(execution) ?? status?.activeContextTenant ?? undefined;
 		const mode = execution.delegatedTenant ? "managed_support" : "direct";
 		const input = action.query;
@@ -6631,6 +6662,7 @@ export class AgentSession {
 			const current = context.getStatus();
 			if (
 				!this.#isPromptCurrent(generation) ||
+				this.#conversationContextProblem(execution) ||
 				!onReadBranch() ||
 				current.contextRevision !== status.contextRevision ||
 				inventoryScope(current) !== scope
@@ -7241,7 +7273,7 @@ export class AgentSession {
 			this.#isPromptCurrent(generation) &&
 			this.sessionManager === owner &&
 			isUnchangedConsoleExecution(this.settings, execution) &&
-			(!this.#classificationTurns.get(execution)?.needsContext || this.#classificationContextReady(execution));
+			!this.#conversationContextProblem(execution);
 		const onBranch = () => {
 			if (!current()) return false;
 			return !leaf || owner.getLeafId() === leaf || owner.getBranch().some(entry => entry.id === leaf);
@@ -7636,21 +7668,16 @@ export class AgentSession {
 					question,
 					ready ? execution.environment.XCSH_NAMESPACE : undefined,
 				);
+				const admitted = this.#classificationTurns.get(execution);
+				this.#classificationTurns.set(execution, { needsContext, ready: admitted?.ready ?? ready });
 				const problem =
-					needsContext && !isUnchangedConsoleExecution(this.settings, execution)
-						? contextChangedMessage
-						: needsContext && !ready
-							? contextRequiredMessage
-							: stale
-								? tenantReferenceChangedMessage
-								: undefined;
+					this.#conversationContextProblem(execution) ?? (stale ? tenantReferenceChangedMessage : undefined);
 				if (problem && message.role === "user") {
 					await this.#publishLocalTurn(message, inventoryMessage(problem, {}));
 					this.#turnPhase.settle("stop");
 					settled = true;
 					return;
 				}
-				this.#classificationTurns.set(execution, { needsContext, ready });
 			}
 			const xcContext = classifyXcContext(execution);
 			const scopeIntent = rawHumanQuestion
@@ -8104,6 +8131,7 @@ export class AgentSession {
 						)
 					: undefined;
 			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
+			this.assertConversationContextCurrent();
 			const capabilityRoute =
 				groundedRoute ??
 				(message.role === "user" &&
@@ -8127,6 +8155,7 @@ export class AgentSession {
 						)
 					: undefined);
 			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
+			this.assertConversationContextCurrent();
 			if (message.role === "user" && capabilityRoute?.message) {
 				await this.#publishLocalTurn(message, inventoryMessage(capabilityRoute.message, {}));
 				this.#turnPhase.settle("stop");
@@ -8524,13 +8553,16 @@ export class AgentSession {
 									return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
 								}
 							: undefined;
+			const routedContextProblem = () =>
+				this.#conversationContextProblem(execution) ??
+				(!capabilityRoute?.isCurrent() ? contextChangedMessage : undefined);
 			const routedReceipt: AgentPromptOptions["preparedToolAnswer"] =
 				routedCalls?.length && capabilityRoute
-					? result => (!capabilityRoute.isCurrent() ? contextChangedMessage : consoleReceipt?.(result))
+					? result => routedContextProblem() ?? consoleReceipt?.(result)
 					: consoleReceipt;
 			const routedResponse: AgentPromptOptions["preparedResponse"] =
 				routedCalls?.length && capabilityRoute
-					? () => (!capabilityRoute.isCurrent() ? contextChangedMessage : preparedResponse?.())
+					? () => routedContextProblem() ?? preparedResponse?.()
 					: preparedResponse;
 			const preparedCallsOnChat =
 				!!consoleCall ||
@@ -8557,25 +8589,20 @@ export class AgentSession {
 							responseMedia: options?.responseMedia,
 						}
 					: undefined;
+			this.assertConversationContextCurrent();
 			if (tlsReviewRequested) this.#tlsReviewTurnId = phaseTurnId;
-			agentLoopStarted = true;
 			await logger
 				.ttftAttr("ttft.agent-loop-total", () =>
-					this.#promptAgentWithIdleRetry(
-						messages,
-						agentPromptOptions,
-						options?.beforeAdmission || capabilityRoute?.hints
-							? () => {
-									if (capabilityRoute?.hints && !capabilityRoute.isCurrent())
-										throw new Error("The active context or capability changed. Resubmit the request.");
-									if (options?.beforeAdmission) {
-										if (!this.#isPromptCurrent(generation))
-											throw new Error("Plan implementation was superseded.");
-										options.beforeAdmission();
-									}
-								}
-							: undefined,
-					),
+					this.#promptAgentWithIdleRetry(messages, agentPromptOptions, () => {
+						this.assertConversationContextCurrent();
+						if (capabilityRoute?.hints && !capabilityRoute.isCurrent())
+							throw new Error("The active context or capability changed. Resubmit the request.");
+						if (options?.beforeAdmission) {
+							if (!this.#isPromptCurrent(generation)) throw new Error("Plan implementation was superseded.");
+							options.beforeAdmission();
+						}
+						agentLoopStarted = true;
+					}),
 				)
 				.finally(() => {
 					this.#toolChoiceQueue.removeByLabel(directive);
@@ -8615,6 +8642,18 @@ export class AgentSession {
 			)
 				void coordinateSessionTitle(this);
 		} catch (error) {
+			if (
+				error instanceof ConversationContextError &&
+				!agentLoopStarted &&
+				message.role === "user" &&
+				this.#isPromptCurrent(generation) &&
+				this.#turnPhase.current.turnId === phaseTurnId
+			) {
+				await this.#publishLocalTurn(message, inventoryMessage(error.message, {}));
+				this.#turnPhase.settle("stop");
+				settled = true;
+				return;
+			}
 			// Setup can be aborted before any assistant message exists. Its rejected
 			// preflight is cancellation, and a late rejection must not settle a newer
 			// visible turn after an abort/new-prompt cycle.
@@ -8883,6 +8922,7 @@ export class AgentSession {
 					auth = await authorize(model);
 				}
 				if (!auth?.apiKey || cancellation.aborted) return;
+				this.assertConversationContextCurrent();
 				onRequest(model);
 				const scoped = !request?.kind?.startsWith("xcsh_identity_");
 				const xcContext = scoped
@@ -9047,7 +9087,7 @@ export class AgentSession {
 				this.#isPromptCurrent(generation) &&
 				this.#toolSelectionRevision === toolsRevision &&
 				isUnchangedConsoleExecution(this.settings, execution) &&
-				(!this.#classificationTurns.get(execution)?.needsContext || this.#classificationContextReady(execution)),
+				!this.#conversationContextProblem(execution),
 		};
 	}
 
@@ -9071,7 +9111,7 @@ export class AgentSession {
 			this.sessionId === sessionId &&
 			this.sessionManager.getCwd() === cwd &&
 			isUnchangedConsoleExecution(this.settings, execution) &&
-			(!this.#classificationTurns.get(execution)?.needsContext || this.#classificationContextReady(execution)) &&
+			!this.#conversationContextProblem(execution) &&
 			isDeepStrictEqual(captureNextContextExecution(this.settings), execution);
 		const isRoutingContextCurrent = () =>
 			isScopeCurrent() && this.#activeModelFamily() === family && getXcshPluginCacheGeneration() === pluginsRevision;
@@ -9179,6 +9219,7 @@ export class AgentSession {
 				authorize: model => this.#getRequestAuthorization(model),
 				onResponse: response => trace("model", response.stopReason),
 			});
+			this.assertConversationContextCurrent();
 			if (raw === undefined) trace("model", "no-usable-response");
 			const validated = validateCapabilitySelection(retrieval, raw);
 			if (validated.reason !== "accepted") {
@@ -12984,6 +13025,7 @@ export class AgentSession {
 					this.#activeHumanInput = undefined;
 					this.#realtimeContext.beginTurn(this.sessionId);
 					beforeAdmission?.();
+					this.assertConversationContextCurrent();
 				}
 				await this.agent.prompt(messages, options);
 				return;

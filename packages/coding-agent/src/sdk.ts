@@ -2164,6 +2164,7 @@ async function createAgentSessionInternal(
 					throw new Error("The selected XC context does not own this tenant session.");
 				}
 				requestOptions?.signal?.throwIfAborted();
+				session?.assertConversationContextCurrent();
 				const outcomes = session?.takeBackgroundOutcomes();
 				const providerContext = obfuscateProviderContext(
 					obfuscator,
