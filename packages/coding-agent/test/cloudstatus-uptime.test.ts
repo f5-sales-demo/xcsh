@@ -19,6 +19,7 @@ import {
 	metroBoundary,
 	metroWater,
 	projectBoundaries,
+	transitionWaterFrame,
 	waterForViewport,
 } from "../src/map/regional-edge-boundaries";
 import { selectRegionalEdges } from "../src/map/regional-edge-data";
@@ -28,6 +29,7 @@ import {
 	fitMercatorFrame,
 	fitNorthAnchoredFrame,
 	interpolateCamera,
+	type MapBounds,
 	mapAspect,
 	metroCamera,
 	projectLatitude,
@@ -672,7 +674,7 @@ test("widens the world frame for a PoP beyond the default crop", async () => {
 	expect(Bun.stripANSI(world!)).toContain("● 2 API sites");
 });
 
-test("projects boundary paths at their Mercator row and interpolates zoom in projected space", () => {
+test("projects boundary paths at their Mercator row", () => {
 	const water: Parameters<typeof projectBoundaries>[0] = [
 		{
 			layer: {
@@ -696,17 +698,99 @@ test("projects boundary paths at their Mercator row and interpolates zoom in pro
 	expect([left, right]).toEqual([0, 10]);
 	expect(y).toBeCloseTo(24.9571426, 6);
 	expect(endY).toBe(y);
+});
 
-	const start = [0, -20, 10, 20] as const;
-	const end = [5, 59, 6, 61] as const;
-	const [, south, , north] = interpolateCamera(start, end, 200, 400);
-	const initialSpan = projectLatitude(start[3]) - projectLatitude(start[1]);
-	const endSpan = projectLatitude(end[3]) - projectLatitude(end[1]);
-	expect(projectLatitude(north) - projectLatitude(south)).toBeCloseTo(Math.sqrt(initialSpan * endSpan), 8);
-	expect((projectLatitude(north) + projectLatitude(south)) / 2).toBeCloseTo(
-		(projectLatitude(end[3]) + projectLatitude(end[1])) / 4,
+test("scales late from World into a region or metro and scales early on the return", () => {
+	const world: MapBounds = [-140, -50, 155, 62];
+	const region: MapBounds = [-134, 14, -56, 55];
+	const metro: MapBounds = [-74.1, 45.25, -73.1, 45.75];
+	const duration = 1200;
+	const spans = ([west, south, east, north]: MapBounds) => [
+		east - west,
+		projectLatitude(north) - projectLatitude(south),
+	];
+	const projectedCenter = ([west, south, east, north]: MapBounds) => [
+		(west + east) / 2,
+		(projectLatitude(south) + projectLatitude(north)) / 2,
+	];
+	const worldSpans = spans(world);
+	const worldCenter = projectedCenter(world);
+
+	for (const target of [region, metro]) {
+		const targetSpans = spans(target);
+		const targetCenter = projectedCenter(target);
+		const zoomIn = interpolateCamera(world, target, 600, duration);
+		const zoomOut = interpolateCamera(target, world, 600, duration);
+		const outSpans = spans(zoomOut);
+
+		for (const [axis, midSpan] of spans(zoomIn).entries()) {
+			const broad = worldSpans[axis]!;
+			const narrow = targetSpans[axis]!;
+			expect(Math.log(midSpan / broad) / Math.log(narrow / broad)).toBeCloseTo(0.25, 8);
+			expect(Math.log(outSpans[axis]! / narrow) / Math.log(broad / narrow)).toBeCloseTo(0.75, 8);
+		}
+		for (const [axis, center] of projectedCenter(zoomIn).entries()) {
+			expect(center).toBeCloseTo((worldCenter[axis]! + targetCenter[axis]!) / 2, 8);
+		}
+		for (const elapsed of [300, 600, 900]) {
+			const inward = interpolateCamera(world, target, elapsed, duration);
+			const outward = interpolateCamera(target, world, duration - elapsed, duration);
+			for (const [edge, coordinate] of inward.entries()) {
+				expect(coordinate).toBeCloseTo(outward[edge]!, 8);
+			}
+		}
+		expect(interpolateCamera(world, target, 0, duration)).toBe(world);
+		expect(interpolateCamera(world, target, duration, duration)).toBe(target);
+		expect(interpolateCamera(target, world, 0, duration)).toBe(target);
+		expect(interpolateCamera(target, world, duration, duration)).toBe(world);
+	}
+	const panned = interpolateCamera(world, [-150, world[1], 145, world[3]], 600, duration);
+	expect(panned[0]).toBeCloseTo(-145, 8);
+	expect(panned[2]).toBeCloseTo(150, 8);
+	expect(panned[1]).toBeCloseTo(world[1], 8);
+	expect(panned[3]).toBeCloseTo(world[3], 8);
+});
+
+test("moves the center toward a metro before tightening the view and retraces it on the return", () => {
+	const world: MapBounds = [-140, -50, 155, 62];
+	const metro: MapBounds = [-74.1, 45.25, -73.1, 45.75];
+	const duration = 1500;
+	const fromCenterX = (world[0] + world[2]) / 2;
+	const toCenterX = (metro[0] + metro[2]) / 2;
+	const fromCenterY = (projectLatitude(world[1]) + projectLatitude(world[3])) / 2;
+	const toCenterY = (projectLatitude(metro[1]) + projectLatitude(metro[3])) / 2;
+	const midpoint = interpolateCamera(world, metro, 750, duration, true);
+
+	expect((midpoint[0] + midpoint[2]) / 2).toBeCloseTo(fromCenterX * 0.25 + toCenterX * 0.75, 8);
+	expect((projectLatitude(midpoint[1]) + projectLatitude(midpoint[3])) / 2).toBeCloseTo(
+		fromCenterY * 0.25 + toCenterY * 0.75,
 		8,
 	);
+	const width = world[2] - world[0];
+	expect(Math.log((midpoint[2] - midpoint[0]) / width) / Math.log((metro[2] - metro[0]) / width)).toBeCloseTo(0.25, 8);
+	for (const elapsed of [375, 750, 1125]) {
+		const inward = interpolateCamera(world, metro, elapsed, duration, true);
+		const outward = interpolateCamera(metro, world, duration - elapsed, duration, true);
+		for (const [edge, coordinate] of inward.entries()) expect(coordinate).toBeCloseTo(outward[edge]!, 8);
+	}
+});
+
+test("fades between water detail layers without switching at visible opacity", () => {
+	const raster = { bounds: [0, 0, 1, 1] as const, width: 1, spans: [[0, 1]] };
+	const country = { id: "country", raster };
+	const metro = { id: "metro", raster };
+	const previous = { data: country, opacity: 0.8 };
+
+	expect(transitionWaterFrame(previous, metro, 0)).toEqual(previous);
+	expect(transitionWaterFrame(previous, metro, 0.49)?.data).toBe(country);
+	expect(transitionWaterFrame(previous, metro, 0.49)?.opacity).toBeLessThan(0.002);
+	expect(transitionWaterFrame(previous, metro, 0.5)?.opacity).toBe(0);
+	expect(transitionWaterFrame(previous, metro, 0.51)?.data).toBe(metro);
+	expect(transitionWaterFrame(previous, metro, 0.51)?.opacity).toBeLessThan(0.002);
+	expect(transitionWaterFrame(previous, metro, 1)).toEqual({ data: metro, opacity: 1 });
+	expect(transitionWaterFrame(previous, country, 0.5)?.opacity).toBeCloseTo(0.9, 8);
+	expect(transitionWaterFrame(previous, undefined, 0.5)?.opacity).toBeCloseTo(0.4, 8);
+	expect(transitionWaterFrame(undefined, metro, 0.5)).toEqual({ data: metro, opacity: 0.5 });
 });
 
 test("ramps regional camera speed with symmetric logarithmic easing", () => {

@@ -15,6 +15,7 @@ import {
 	metroBoundary,
 	metroWater,
 	transitionBoundaryLayer,
+	transitionWaterFrame,
 	type WaterFrame,
 } from "./regional-edge-boundaries";
 import type { RegionalEdgeMapData } from "./regional-edge-data";
@@ -42,6 +43,7 @@ import {
 
 const frameInterval = 16;
 const zoomDuration = 1_200;
+const metroZoomDuration = 1_500;
 const maxZoomAdvance = 4 * frameInterval;
 const canadaInternationalBorder: BoundaryRgb = [227, 187, 121];
 const canadaProvincialBorder: BoundaryRgb = [145, 191, 229];
@@ -188,6 +190,9 @@ export class RegionalEdgeExplorer implements Component {
 		frame: MapBounds;
 		lastTick: number;
 		elapsed: number;
+		duration: number;
+		metroReframe: boolean;
+		retainedLand?: MetroLand;
 		boundaries: BoundaryFrame[];
 		water?: WaterFrame;
 	};
@@ -262,7 +267,7 @@ export class RegionalEdgeExplorer implements Component {
 	#schedule(): void {
 		const motion = this.#motion;
 		if (this.#timer !== undefined || !motion || this.#renderingImage?.pending) return;
-		const delay = Math.min(frameInterval, zoomDuration - motion.elapsed);
+		const delay = Math.min(frameInterval, motion.duration - motion.elapsed);
 		this.#timer = setTimeout(
 			() => {
 				this.#timer = undefined;
@@ -272,8 +277,15 @@ export class RegionalEdgeExplorer implements Component {
 				// A pending raster can outlast the timeline. Resume with a bounded camera step.
 				motion.elapsed += Math.min(now - motion.lastTick, maxZoomAdvance);
 				motion.lastTick = now;
-				if (this.options.reducedMotion() || motion.elapsed >= zoomDuration) this.#settle();
-				else motion.frame = interpolateCamera(motion.from, motion.to, motion.elapsed, zoomDuration);
+				if (this.options.reducedMotion() || motion.elapsed >= motion.duration) this.#settle();
+				else
+					motion.frame = interpolateCamera(
+						motion.from,
+						motion.to,
+						motion.elapsed,
+						motion.duration,
+						motion.metroReframe,
+					);
 				this.options.requestRender();
 				this.#schedule();
 			},
@@ -295,11 +307,27 @@ export class RegionalEdgeExplorer implements Component {
 		const water = this.#waterFrame();
 		const from = this.#motion?.frame ?? this.#fit(this.#selected);
 		const to = this.#fit(entry);
+		const fromMetro = this.#selected.depth === 2;
+		const toMetro = entry.depth === 2;
+		const retainedLand = toMetro
+			? undefined
+			: (this.#motion?.retainedLand ?? (fromMetro ? this.#selected.land : undefined));
 		this.#selected = entry;
 		if (!this.#hasCoordinates || this.options.reducedMotion() || from.every((value, i) => value === to[i])) {
 			this.#settle();
 		} else {
-			this.#motion = { from, to, frame: from, lastTick: performance.now(), elapsed: 0, boundaries, water };
+			this.#motion = {
+				from,
+				to,
+				frame: from,
+				lastTick: performance.now(),
+				elapsed: 0,
+				duration: fromMetro || toMetro ? metroZoomDuration : zoomDuration,
+				metroReframe: fromMetro !== toMetro,
+				retainedLand,
+				boundaries,
+				water,
+			};
 			this.#schedule();
 		}
 		this.options.requestRender();
@@ -308,7 +336,7 @@ export class RegionalEdgeExplorer implements Component {
 	#boundaryFrames(): BoundaryFrame[] {
 		const active = this.#selected.boundaries ?? [];
 		if (!this.#motion) return active.map(layer => ({ layer, opacity: 1 }));
-		const progress = zoomProgress(this.#motion.elapsed, zoomDuration);
+		const progress = zoomProgress(this.#motion.elapsed, this.#motion.duration);
 		const previous = new Map(this.#motion.boundaries.map(frame => [frame.layer.id, frame]));
 		const next = active.map(layer => {
 			const from = previous.get(layer.id);
@@ -329,13 +357,8 @@ export class RegionalEdgeExplorer implements Component {
 	#waterFrame(): WaterFrame | undefined {
 		const active = this.#selected.water?.();
 		if (!this.#motion) return active && { data: active, opacity: 1 };
-		const previous = this.#motion.water;
-		const progress = zoomProgress(this.#motion.elapsed, zoomDuration);
-		if (active && previous?.data.id === active.id)
-			return { data: active, opacity: previous.opacity * (1 - progress) + progress };
-		if (previous && (!active || progress < 0.5))
-			return { data: previous.data, opacity: previous.opacity * (1 - progress) };
-		return active && { data: active, opacity: progress };
+		const progress = zoomProgress(this.#motion.elapsed, this.#motion.duration);
+		return transitionWaterFrame(this.#motion.water, active, progress);
 	}
 
 	#scroll(offset: number): void {
@@ -518,7 +541,7 @@ export class RegionalEdgeExplorer implements Component {
 				framed,
 				boundaries: this.#boundaryFrames(),
 				moving: this.#motion !== undefined,
-				land: this.#selected.land,
+				land: this.#motion?.retainedLand ?? this.#selected.land,
 				water: this.#waterFrame(),
 			},
 		);

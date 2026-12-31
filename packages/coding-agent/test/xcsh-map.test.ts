@@ -11,8 +11,10 @@ import {
 import chalk from "chalk";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { Settings } from "../src/config/settings";
+import { metroBoundary } from "../src/map/regional-edge-boundaries";
 import { collectRegionalEdgeMap, selectRegionalEdges } from "../src/map/regional-edge-data";
 import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
+import { RegionalEdgeMapImage } from "../src/map/regional-edge-map";
 import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
 import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
 import { initTheme, setThemeInstance, theme } from "../src/modes/theme/theme";
@@ -582,43 +584,95 @@ test("keeps controls responsive and renders only the latest native canvas behind
 	}
 });
 
-test("keeps the regional camera moving at 600 ms and settles by 1200 ms", async () => {
+for (const [from, to, arrow, duration] of [
+	["North America", "Canada", "C", 1200],
+	["Canada", "Montreal", "C", 1500],
+	["Montreal", "Canada", "D", 1500],
+] as const) {
+	test(`keeps the ${from} to ${to} camera moving and settles by ${duration} ms`, async () => {
+		await initTheme(false, "unicode");
+		const origin = selectRegionalEdges(groups, matches, { query: from });
+		let data = selectRegionalEdges(groups, matches, { query: to });
+		let renderRequests = 0;
+		const explorer = new RegionalEdgeExplorer({
+			data: () => data,
+			mapStyle: () => "braille",
+			maxRows: () => 27,
+			reducedMotion: () => false,
+			requestRender: () => renderRequests++,
+		});
+		const render = () => explorer.render(100).slice(1, -1).join("\n");
+		let now = performance.now();
+		const clock = spyOn(performance, "now").mockImplementation(() => now);
+		const advance = async (milliseconds: number) => {
+			for (let elapsed = 0; elapsed < milliseconds; elapsed += 50) {
+				const previousRequests = renderRequests;
+				const deadline = Date.now() + 500;
+				now += 50;
+				while (renderRequests === previousRequests && Date.now() < deadline) await Bun.sleep(5);
+				expect(renderRequests).toBeGreaterThan(previousRequests);
+			}
+		};
+		try {
+			const destination = render();
+			data = origin;
+			explorer.reset();
+			const initial = render();
+			explorer.openDropdown(16);
+			explorer.handleInput(`\x1b[${arrow}`);
+			explorer.handleInput("\r");
+			await advance(600);
+			const moving = render();
+			expect(moving === initial).toBe(false);
+			expect(moving === destination).toBe(false);
+			await advance(600);
+			if (duration > 1200) {
+				expect(render() === destination).toBe(false);
+				await advance(duration - 1200);
+			}
+			expect(render() === destination).toBe(true);
+		} finally {
+			explorer.unmount();
+			clock.mockRestore();
+		}
+	});
+}
+
+test("keeps the detailed metro land at the start of a zoom out", async () => {
 	await initTheme(false, "unicode");
-	const canada = selectRegionalEdges(groups, matches, { query: "Canada" });
-	let data = selectRegionalEdges(groups, matches, { query: "Montreal" });
+	const protocol = TERMINAL.imageProtocol;
+	const sites = { bom: { name: "bom1", latitude: 19.09, longitude: 72.87 } };
+	const data = selectRegionalEdges([region("asia", "Asia", [member("bom", "Mumbai, India")])], sites, {
+		query: "Mumbai",
+	});
+	const detail = metroBoundary("IN", "Mumbai")?.land;
+	expect(detail).toBeDefined();
+	let reducedMotion = false;
 	const explorer = new RegionalEdgeExplorer({
 		data: () => data,
-		mapStyle: () => "braille",
+		mapStyle: () => "auto",
 		maxRows: () => 27,
-		reducedMotion: () => false,
+		reducedMotion: () => reducedMotion,
+		showImages: () => true,
 		requestRender() {},
 	});
-	const render = () => explorer.render(100).slice(1, -1).join("\n");
-	let now = performance.now();
-	const clock = spyOn(performance, "now").mockImplementation(() => now);
-	const advance = async () => {
-		for (let step = 0; step < 15; step++) {
-			now += 40;
-			await Bun.sleep(20);
-		}
-	};
+	const image = spyOn(RegionalEdgeMapImage.prototype, "render").mockReturnValue(undefined);
+	setTerminalImageProtocol(ImageProtocol.Kitty);
 	try {
-		const destination = render();
-		data = canada;
-		explorer.reset();
-		const initial = render();
+		explorer.render(100);
+		expect(image.mock.lastCall?.[0].land).toBe(detail);
 		explorer.openDropdown(16);
-		explorer.handleInput("\x1b[C");
+		explorer.handleInput("\x1b[H");
 		explorer.handleInput("\r");
-		await advance();
-		const moving = render();
-		expect(moving === initial).toBe(false);
-		expect(moving === destination).toBe(false);
-		await advance();
-		expect(render() === destination).toBe(true);
+		explorer.render(100);
+		expect(image.mock.lastCall?.[0].land).toBe(detail);
+		reducedMotion = true;
+		explorer.render(100);
+		expect(image.mock.lastCall?.[0].land).not.toBe(detail);
 	} finally {
 		explorer.unmount();
-		clock.mockRestore();
+		image.mockRestore();
+		setTerminalImageProtocol(protocol);
 	}
 });
 
@@ -681,7 +735,7 @@ test("still renders intermediate native frames when the first render outlasts th
 			paint();
 			now += 16;
 			await started.promise;
-			now += 1400;
+			now += 1700;
 			release.resolve();
 
 			const intermediate = new Set<string>();

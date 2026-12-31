@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7018c13bd9d7b2bc72191b042c97a57ecf8bbfdc",
-  "fingerprint": "c69647504581e48bd0e0ba7ab2897f5b08d4102c5857927429cb01edfb7112a4",
+  "revision": "2812bb872c6b93c7f344a519eddcd673be70bf68",
+  "fingerprint": "a67898186d475590313e5d10d673dcf4cb58394c56f077f3854c2cd2f7f2dc91",
   "counts": {
     "total": 289,
     "components": 135,
@@ -3763,7 +3763,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3ee299e6424df2580078518c02858d7bad0a9d5ee053a5d86b9bcf3f0d0371c2",
+      "sha256": "c8c82b43a7573410672543a9c5878bded0bdfd858d1c868628139fda081525e1",
       "exports": [
         "RegionalEdgeExplorer"
       ],

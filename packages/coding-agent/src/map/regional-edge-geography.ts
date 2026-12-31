@@ -215,19 +215,32 @@ export function zoomProgress(elapsed: number, duration: number): number {
 	return t <= 0.5 ? progress : 1 - progress;
 }
 
-export function interpolateCamera(from: MapBounds, to: MapBounds, elapsed: number, duration: number): MapBounds {
+export function interpolateCamera(
+	from: MapBounds,
+	to: MapBounds,
+	elapsed: number,
+	duration: number,
+	metroReframe = false,
+): MapBounds {
 	const ease = zoomProgress(elapsed, duration);
 	if (ease === 0) return from;
 	if (ease === 1) return to;
-	const mix = (a: number, b: number) => a + (b - a) * ease;
-	const scale = (a: number, b: number) => a * (b / a) ** ease;
-	const cx = mix((from[0] + from[2]) / 2, (to[0] + to[2]) / 2);
 	const fromSouth = projectLatitude(from[1]);
 	const fromNorth = projectLatitude(from[3]);
 	const toSouth = projectLatitude(to[1]);
 	const toNorth = projectLatitude(to[3]);
+	const fromWidth = from[2] - from[0];
+	const fromHeight = fromNorth - fromSouth;
+	const widthRatio = (to[2] - to[0]) / fromWidth;
+	const heightRatio = (toNorth - toSouth) / fromHeight;
+	// Shift scaling toward the wider view. On a metro move, shift centering the other way.
+	const scaleBias = Math.sign(widthRatio * heightRatio - 1) * ease * (1 - ease);
+	const scaleProgress = ease + scaleBias;
+	const centerProgress = metroReframe ? ease - scaleBias : ease;
+	const mix = (a: number, b: number) => a + (b - a) * centerProgress;
+	const cx = mix((from[0] + from[2]) / 2, (to[0] + to[2]) / 2);
 	const cy = mix((fromSouth + fromNorth) / 2, (toSouth + toNorth) / 2);
-	const rx = scale(from[2] - from[0], to[2] - to[0]) / 2;
-	const ry = scale(fromNorth - fromSouth, toNorth - toSouth) / 2;
+	const rx = (fromWidth * widthRatio ** scaleProgress) / 2;
+	const ry = (fromHeight * heightRatio ** scaleProgress) / 2;
 	return [cx - rx, unprojectLatitude(cy - ry), cx + rx, unprojectLatitude(cy + ry)];
 }
