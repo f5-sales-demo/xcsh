@@ -20,26 +20,31 @@ function makeEnvironment(): { home: string; source: string } {
 	fs.mkdirSync(path.join(builtin, ".xcsh-plugin"), { recursive: true });
 	fs.writeFileSync(path.join(builtin, ".xcsh-plugin", "marketplace.json"), getBuiltinMarketplaceSnapshot().json);
 	fs.writeFileSync(path.join(builtin, "fixture-marker"), "local built-in catalog\n");
-	for (const args of [
-		["init", "--quiet"],
-		["add", "."],
-		[
-			"-c",
-			"user.name=Fixture",
-			"-c",
-			"user.email=fixture@example.com",
-			"-c",
-			"commit.gpgsign=false",
-			"commit",
-			"--quiet",
-			"-m",
-			"test: local built-in catalog",
-		],
-	]) {
-		const result = Bun.spawnSync(["git", ...args], { cwd: builtin, stdout: "pipe", stderr: "pipe" });
-		if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-	}
+	git(builtin, "init", "--quiet");
+	commitFixture(builtin);
 	return { home, source };
+}
+
+function git(cwd: string, ...args: string[]): void {
+	const result = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+	if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+}
+
+function commitFixture(cwd: string): void {
+	git(cwd, "add", ".");
+	git(
+		cwd,
+		"-c",
+		"user.name=Fixture",
+		"-c",
+		"user.email=fixture@example.com",
+		"-c",
+		"commit.gpgsign=false",
+		"commit",
+		"--quiet",
+		"-m",
+		"test: marketplace fixture",
+	);
 }
 
 function setSourceVersion(source: string, version: string): void {
@@ -68,9 +73,11 @@ async function runScript(
 			...process.env,
 			HOME: home,
 			TEST_MARKETPLACE_SOURCE: source,
-			GIT_CONFIG_COUNT: "1",
+			GIT_CONFIG_COUNT: "2",
 			GIT_CONFIG_KEY_0: `url.file://${path.join(home, "..", "builtin")}.insteadOf`,
 			GIT_CONFIG_VALUE_0: "https://github.com/f5-sales-demo/marketplace.git",
+			GIT_CONFIG_KEY_1: `url.file://${source}.insteadOf`,
+			GIT_CONFIG_VALUE_1: "https://example.test/marketplace-fixture.git",
 			GIT_ALLOW_PROTOCOL: "file",
 		},
 		stdout: "pipe",
@@ -310,6 +317,56 @@ describe("interactive marketplace refresh surfaces", () => {
 			 if (!render().includes("Plugin information is up to date.")) throw new Error(render());
 			 const marker = await Bun.file(getMarketplacesCacheDir() + "/f5-sales-demo-marketplace/fixture-marker").text();
 			 if (marker !== "local built-in catalog\\n") throw new Error("built-in catalog was not cloned from the local fixture");`,
+			home,
+			source,
+		);
+		if (result.code !== 0) throw new Error(result.stderr || result.stdout);
+	}, 60_000);
+
+	it("binds a Git-backed reviewed install to the commits' package contents", async () => {
+		const { home, source } = makeEnvironment();
+		git(source, "init", "--quiet");
+		const marker = path.join(source, "plugins", "hello-plugin", "marker.txt");
+		fs.writeFileSync(marker, "first reviewed contents");
+		commitFixture(source);
+		const result = await runScript(
+			`import assert from "node:assert/strict";
+		 import { execFileSync } from "node:child_process";
+		 import { join } from "node:path";
+		 import { MarketplaceManager } from "./src/extensibility/plugins/marketplace";
+		 import { StaleActionReviewError } from "./src/modes/components/reviewed-action";
+		 import { executePluginInstall, preparePluginInstall } from "./src/slash-commands/plugin-reviewed-actions";
+		 const root = process.env.HOME;
+		 const marketplace = join(root, "marketplaces.json");
+		 const manager = new MarketplaceManager({
+		   marketplacesRegistryPath: marketplace,
+		   installedRegistryPath: join(root, "installed.json"),
+		   marketplacesCacheDir: join(root, "marketplace-cache"),
+		   pluginsCacheDir: join(root, "plugin-cache"),
+		   includeBuiltinMarketplace: false,
+		 });
+		 const entry = await manager.addMarketplace("https://example.test/marketplace-fixture.git");
+		 assert.equal(entry.sourceType, "git");
+		 const registry = Bun.file(marketplace);
+		 const before = await registry.text();
+		 const inode = (await registry.stat()).ino;
+		 const prepare = () => preparePluginInstall(manager, "hello-plugin", "test-marketplace", "user", false);
+		 const old = await prepare();
+		 const source = process.env.TEST_MARKETPLACE_SOURCE;
+		 await Bun.write(join(source, "plugins", "hello-plugin", "marker.txt"), "second reviewed contents");
+		 execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c",
+		   "commit.gpgsign=false", "commit", "-qam", "test: change fixture text"], { cwd: source });
+		 const latest = await prepare();
+		 assert.equal(old.target.catalogRevision, latest.target.catalogRevision);
+		 assert.notEqual(old.review.revision, latest.review.revision);
+		 await assert.rejects(executePluginInstall(manager, old.target), StaleActionReviewError);
+		 assert.equal(await registry.text(), before);
+		 assert.equal((await registry.stat()).ino, inode);
+		 assert.deepEqual(await manager.listInstalledPlugins({ readOnly: true }), []);
+		 await executePluginInstall(manager, latest.target);
+		 const [installed] = await manager.listInstalledPlugins({ readOnly: true });
+		 assert.equal(installed.scope, "user");
+		 assert.equal(await Bun.file(join(installed.entries[0].installPath, "marker.txt")).text(), "second reviewed contents");`,
 			home,
 			source,
 		);
