@@ -16,8 +16,9 @@ receive value-free results, including during explicit reads of the profile
 resources. Profile tools return state and revision for subsequent operations.
 Ask `Show my personal profile` to see saved facts, linked accounts and
 source-labelled profile details, or `Show my linked accounts` to see the
-saved provider identities. An association comes from a profile source or a user
-update. Use the provider's account status to check the active credential.
+saved provider identities. Identical display rows appear once, and the store
+keeps each account association for its scope and provenance. Use the provider's
+account status to check the active credential.
 In a tenant session, both profile answers render only for the local terminal
 submission. Shared events and the tenant journal carry a value-free receipt.
 Bare `Who am I?` still identifies the authenticated XC account.
@@ -76,6 +77,9 @@ Use Person fields when the source supplies their meaning. Use a stable
 source-prefixed `additionalProperty.propertyID` and a source-labelled name
 for claims such as a free-form company or location from a public profile.
 Report service principals as account associations with their principal type.
+The shared Person service trims and lowercases typed email addresses, keeps each
+distinct address once per list, and compares email facts regardless of list order
+or singleton representation. The same rules apply when reading a saved profile.
 Keep private values out of integration guidance and setup receipts.
 
 ## PII durability contract

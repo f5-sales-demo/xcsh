@@ -74,6 +74,9 @@ export class AssistantMessageComponent extends Container {
 				.trim() || undefined
 		);
 	}
+	get preparedAnswerFor(): string | undefined {
+		return this.#lastMessage?.preparedAnswerFor;
+	}
 	get streaming(): boolean {
 		return this.#streaming;
 	}

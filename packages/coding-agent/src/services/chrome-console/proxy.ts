@@ -8,6 +8,7 @@ import {
 	ACCESS_LOG_NAMESPACE,
 	accessLogQueryPaths,
 	type ConsoleMode,
+	type ConsoleRequest,
 	consolePageLink,
 	consoleRequest,
 	consoleRequestForMode,
@@ -61,6 +62,7 @@ export type ConsoleReadResponse = {
 type ResponseObserver = (source: URL, method: string) => ((response: ConsoleReadResponse) => void) | undefined;
 
 export interface ConsoleProxy {
+	cachePublicAssets?: true;
 	origin: string;
 	cookie: string;
 	expires: number;
@@ -168,6 +170,50 @@ function redirectLocation(
 		if (!follow || follow === "method-refused") return undefined;
 	}
 	return target + next.hash;
+}
+
+const reusableAssetType = /^(?:(?:application|text)\/(?:java|ecma)script|text\/css)$/;
+
+function surveyAssetCacheControl(
+	request: ConsoleRequest,
+	method: string,
+	requestHeaders: Headers,
+	response: Response,
+	contentType: string,
+	expires: number,
+): string {
+	if (
+		method !== "GET" ||
+		request.kind !== "asset" ||
+		request.query ||
+		!/^\/cdn\/.*\.(?:m?js|css)$/.test(request.path) ||
+		!reusableAssetType.test(contentType) ||
+		response.status !== 200 ||
+		response.headers.has("set-cookie") ||
+		requestHeaders.has("range") ||
+		Array.from(requestHeaders.keys()).some(name => name.startsWith("if-"))
+	)
+		return "no-store";
+	const vary = response.headers.get("vary")?.trim().toLowerCase();
+	if (vary && vary !== "accept-encoding") return "no-store";
+	const directives =
+		response.headers
+			.get("cache-control")
+			?.toLowerCase()
+			.split(",")
+			.map(value => value.trim()) ?? [];
+	if (!directives.includes("public") || directives.some(value => /^(?:private|no-store|no-cache)(?:=|$)/.test(value)))
+		return "no-store";
+	const freshness = directives.filter(value => value.startsWith("max-age="));
+	if (freshness.length !== 1 || !/^max-age=\d+$/.test(freshness[0]!)) return "no-store";
+	const maxAge = Number(freshness[0]!.slice(8));
+	const age = Number(response.headers.get("age") ?? "0");
+	if (!Number.isSafeInteger(maxAge) || !Number.isSafeInteger(age) || age < 0) return "no-store";
+	const now = Math.floor(Date.now() / 1000);
+	const date = Date.parse(response.headers.get("date") ?? "");
+	const apparentAge = Number.isFinite(date) ? Math.max(0, now - Math.floor(date / 1000)) : 0;
+	const lifetime = Math.min(maxAge - Math.max(age, apparentAge), expires - now);
+	return lifetime > 0 ? `private, max-age=${lifetime}` : "no-store";
 }
 
 async function forward(
@@ -372,7 +418,12 @@ async function forward(
 			.get("content-security-policy")
 			?.replace(/(?:^|;)\s*upgrade-insecure-requests\s*(?=;|$)/gi, "");
 		res.setHeader("Content-Security-Policy", policy?.trim() ? [policy, isolatedPolicy] : isolatedPolicy);
-		res.setHeader("Cache-Control", "no-store");
+		res.setHeader(
+			"Cache-Control",
+			options.mode === "survey"
+				? surveyAssetCacheControl(request, method, headers, upstream, contentType, expires)
+				: "no-store",
+		);
 		if (upstreamType || upstream.body) res.setHeader("Content-Type", type);
 		for (const name of responseHeaders) {
 			const value = upstream.headers.get(name);
@@ -483,6 +534,7 @@ export async function startConsoleProxy(options: ProxyOptions): Promise<ConsoleP
 			expires,
 			close,
 			...(options.mode === "survey" && {
+				cachePublicAssets: true as const,
 				observeResponses(listener: ResponseObserver) {
 					if (observer) throw new Error("A Console response observer is already active.");
 					observer = listener;

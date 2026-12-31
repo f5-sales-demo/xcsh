@@ -1,6 +1,11 @@
 import type { AgentTool, AgentToolResult, AgentToolUpdateCallback } from "@f5-sales-demo/pi-agent-core";
 import { type Static, Type } from "@sinclair/typebox";
-import { CLOUDSTATUS_TOOL_NAME, cloudstatusPathRequested } from "../routing/cloudstatus-intent";
+import {
+	CLOUDSTATUS_TOOL_NAME,
+	cloudstatusIntent,
+	cloudstatusPathRequested,
+	cloudstatusSummaryTopics,
+} from "../routing/cloudstatus-intent";
 import {
 	cloudstatusSummary,
 	collectCloudstatus,
@@ -55,10 +60,22 @@ export class XcshCloudstatusTool implements AgentTool<typeof schema, unknown> {
 				return result("Set STATUSPAGE_URL to the provider's public Statuspage.");
 			const client = provider === "configured" ? statuspageForRequest() : new StatuspageClient();
 			const snapshot = captureXcshToolExecution(this.session.settings);
+			const intent = question && operation === "incidents" ? cloudstatusIntent(question) : undefined;
+			const topics = intent && question && cloudstatusSummaryTopics(question, intent);
+			const incidentQuestion =
+				intent?.provider === provider &&
+				intent?.operation === operation &&
+				(intent.query ?? "") === query &&
+				topics &&
+				topics.length === 1 &&
+				topics[0] === "disruption"
+					? question
+					: undefined;
 			const report = await collectCloudstatus(client, operation as StatusOperation, query, {
 				snapshot,
 				settings: this.session.settings,
 				signal,
+				incidentQuestion,
 				onPublic: publicReport => onUpdate?.(result(cloudstatusSummary(publicReport), publicReport)),
 			});
 			return result(cloudstatusSummary(report), report);

@@ -656,6 +656,40 @@ describe("Chrome Console proxy", () => {
 		expect(seen).toEqual([prefix + path]);
 	});
 
+	test("only marks public scoped scripts and styles fresh during surveys", async () => {
+		const response = new Headers({
+			"cache-control": "public, max-age=604800",
+			"content-type": "application/javascript",
+		});
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			signal: new AbortController().signal,
+			mode: "survey",
+			fetch: (async _url => new Response("fixture", { headers: response })) as typeof fetch,
+		});
+		const read = async (path: string, headers?: Record<string, string>) =>
+			(await local(active!, path, { headers })).headers["cache-control"];
+		const asset = "/cdn/fixture.js";
+		expect(await read(asset)).toMatch(/^private, max-age=[1-9][0-9]*$/);
+		expect(await read(prefix + HOME)).toBe("no-store");
+		expect(await read(prefix + "/api/config/namespaces/default/http_loadbalancers")).toBe("no-store");
+		expect(await read(asset + "?variant=1")).toBe("no-store");
+		expect(await read(asset, { "if-none-match": '"example"' })).toBe("no-store");
+		response.set("vary", "Authorization");
+		expect(await read(asset)).toBe("no-store");
+		response.set("vary", "Accept-Encoding");
+		response.set("set-cookie", "fixture=1");
+		expect(await read(asset)).toBe("no-store");
+		response.delete("set-cookie");
+		response.set("age", "604800");
+		expect(await read(asset)).toBe("no-store");
+		response.delete("age");
+		response.set("cache-control", "public, max-age=604800, no-cache");
+		expect(await read(asset)).toBe("no-store");
+	});
+
 	test("reports an HTML favicon fallback as missing and still refuses HTML at other asset paths", async () => {
 		let type = "text/html; charset=utf-8";
 		active = await startConsoleProxy({
@@ -1434,4 +1468,67 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	25_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"reuses public survey assets while fetching the document and API again and separating proxy sessions",
+	async () => {
+		const routes = new Map<string, number>();
+		const asset = "/cdn/public-fixture.js";
+		const dynamic = "/cdn/private-fixture.js";
+		const data = "/api/config/namespaces/default/fixtures";
+		const controller = new AbortController();
+		const open = async () =>
+			startConsoleProxy({
+				upstream: support,
+				prefix: "",
+				token,
+				signal: controller.signal,
+				mode: "survey",
+				fetch: (async input => {
+					const path = new URL(String(input)).pathname;
+					routes.set(path, (routes.get(path) ?? 0) + 1);
+					if (path === HOME)
+						return new Response(
+							`<script src="${asset}"></script><script src="${dynamic}"></script><script>fetch("${data}").then(() => {document.title="Ready";})</script>`,
+							{ headers: { "content-type": "text/html", "cache-control": "public, max-age=604800" } },
+						);
+					if (path === data) return Response.json({}, { headers: { "cache-control": "public, max-age=604800" } });
+					return new Response("void 0;", {
+						headers: {
+							"content-type": "application/javascript",
+							"cache-control": path === asset ? "public, max-age=604800" : "no-store",
+						},
+					});
+				}) as typeof fetch,
+			});
+		const visit = async (count: number) => {
+			const proxy = await open();
+			try {
+				const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+				try {
+					for (let index = 0; index < count; index++) {
+						await browser.page.goto("about:blank");
+						await browser.page.goto(proxy.origin + HOME);
+						await browser.page.waitForFunction("document.title === 'Ready'");
+					}
+				} finally {
+					await browser.close();
+				}
+			} finally {
+				proxy.close();
+			}
+		};
+		try {
+			await visit(2);
+			expect(routes.get(asset)).toBe(1);
+			for (const path of [HOME, data, dynamic]) expect(routes.get(path)).toBe(2);
+			await visit(1);
+			expect(routes.get(asset)).toBe(2);
+			for (const path of [HOME, data, dynamic]) expect(routes.get(path)).toBe(3);
+		} finally {
+			controller.abort();
+		}
+	},
+	20_000,
 );

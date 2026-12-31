@@ -236,6 +236,44 @@ test("shows saved linked accounts and plugin details using the private Person pa
 	});
 });
 
+test("deduplicates visible linked account rows before applying the summary limit", async () => {
+	await fixture(async ({ session, person, answers }) => {
+		const saved = await person.update({
+			accounts: [
+				{ provider: "github", identifier: "1", username: "Fixture@Example.TEST", principalType: "user" },
+				{
+					provider: "github",
+					identifier: "1",
+					username: "fixture@example.test",
+					tenantId: "2",
+					principalType: "user",
+				},
+				{ provider: "github", identifier: "3", username: "fixture@example.test", principalType: "service" },
+				{ provider: "gitlab", identifier: "4", username: "fixture@example.test", principalType: "user" },
+				{ provider: "github", identifier: "5", username: "fixture-next", principalType: "user" },
+				{ provider: "github", identifier: "6", username: "fixture-fifth", principalType: "user" },
+				{ provider: "github", identifier: "7", username: "fixture-sixth", principalType: "user" },
+			],
+		});
+		expect(saved.facts.accounts).toHaveLength(7);
+		await session.prompt("Show my personal profile.");
+		expect(answers[0]).toBe(
+			[
+				"Linked accounts:",
+				"- github: fixture@example.test",
+				"- github: fixture@example.test (service)",
+				"- gitlab: fixture@example.test",
+				"- github: fixture-next",
+				"- github: fixture-fifth",
+				"- 1 more saved accounts",
+			].join("\n"),
+		);
+		await session.prompt("Show my linked accounts.");
+		expect(answers[1]).toBe(answers[0].replace("- 1 more saved accounts", "- github: fixture-sixth"));
+		expect((await person.get()).facts.accounts).toHaveLength(7);
+	});
+});
+
 test("identifies the authenticated XC principal without adding it to the person profile", async () => {
 	await fixture(async ({ session, person, answers }) => {
 		const requests: { pathname: string; token: string | null }[] = [];
