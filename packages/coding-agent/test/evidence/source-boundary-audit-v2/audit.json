@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "495a2ec1da308765c8c49759cec9b2d22c361017",
-  "fingerprint": "26217480659939bcd5fd4776913ef65ea2eec1938a28c1ea10a2d997d1f4be8b",
+  "revision": "693dbcd332b075d86320333d89ff36c45676c89f",
+  "fingerprint": "fd18a9bac1f68acd95addf9e51530f6c31cba3aeae85974918f0d5c9f63a9b6d",
   "counts": {
     "total": 289,
     "components": 135,
@@ -9285,9 +9285,10 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "settings",
-      "sha256": "a68152b741da921475d5884400842727224ac9802df8c46d445f81633b32abc5",
+      "sha256": "febb2a032e442793ec469340bf4ad9eb8903d49528372e5c22ad2ac0e6a6bf49",
       "exports": [
         "catalogCoversSetup",
+        "createInteractiveSetupRunner",
         "dashboardPluginReadiness",
         "runDashboardPluginSetup"
       ],
@@ -11986,7 +11987,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "445e577fe71d0eee7f2a0b217fe4dc931c00ae61a67d0bd44d6ac969ae95cda1",
+      "sha256": "064faafa19e44a34efa07a34253b70701f0221e9774ec33830e35f0fc0a25589",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -16153,6 +16154,7 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-branch.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
         "packages/coding-agent/test/modes/controllers/ssh-command-controller-review.test.ts",
@@ -18791,6 +18793,7 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-selection.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
         "packages/coding-agent/test/modes/controllers/session-selector-delete.test.ts",

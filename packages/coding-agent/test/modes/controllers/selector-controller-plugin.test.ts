@@ -96,6 +96,43 @@ it("resumes a cancelled sign-in on the same installed copy and verifies readines
 	expect(ctx.showHookCustom).not.toHaveBeenCalled();
 });
 
+it.skipIf(process.platform === "win32")(
+	"hands a reviewed setup prompt terminal input and restores the TUI",
+	async () => {
+		const module = new URL("../../../src/modes/controllers/dashboard-plugin-setup.ts", import.meta.url).pathname;
+		const program = [
+			"import { createInteractiveSetupRunner } from " + JSON.stringify(module) + ";",
+			"process.stdin.setRawMode(true);",
+			"const ui = { stop() { process.stdin.setRawMode(false); }, start() { process.stdin.setRawMode(true); }, requestRender() {} };",
+			"const run = createInteractiveSetupRunner({ settings: {get() {}}, ui });",
+			'const program = "console.log(process.stdin.isTTY ? \\"DEVICE_PROMPT\\" : \\"NO_TTY\\"); for await (const input of process.stdin) { process.exit(input.toString().trim() === \\"continue\\" ? 0 : 1); }";',
+			'const code = await run({kind: "login", argv: [process.execPath, "-e", program], timeoutMs: 4000});',
+			'console.log(code === 0 && process.stdin.isRaw ? "SETUP_RESTORED" : "SETUP_FAILED");',
+			"process.exit(code);",
+		].join("\n");
+		let output = "";
+		let sent = false;
+		const proc = Bun.spawn([process.execPath, "-e", program], {
+			signal: AbortSignal.timeout(8000),
+			terminal: {
+				data(terminal, bytes) {
+					output += Buffer.from(bytes).toString();
+					if (!sent && output.includes("DEVICE_PROMPT")) {
+						sent = true;
+						terminal.write("continue\n");
+					}
+				},
+			},
+		});
+		try {
+			expect(await proc.exited).toBe(0);
+			expect(output).toContain("SETUP_RESTORED");
+		} finally {
+			proc.terminal?.close();
+		}
+	},
+);
+
 it.skipIf(process.platform === "win32").each([
 	["Escape", "\x1b"],
 	["Ctrl+C", "\x03"],
