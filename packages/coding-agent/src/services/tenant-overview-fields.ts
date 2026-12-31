@@ -181,7 +181,7 @@ export const tenantOverviewFields: Readonly<Record<TenantOverviewFieldId, Field>
 		label: "Flow anomaly detection",
 		select: o => flowStatus(o.flow_anomaly_detection_result),
 	},
-	publicIps: { source: "publicIps", group: "Public IP Addresses", label: "Public IP Addresses" },
+	publicIps: { source: "publicIps", group: "Public IP Addresses", label: "Configured Public IP Addresses" },
 };
 
 export type TenantOverviewFieldId =

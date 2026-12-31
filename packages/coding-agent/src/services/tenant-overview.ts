@@ -71,11 +71,18 @@ export type OverviewUpdate = {
 const unavailable = { status: "Unavailable" } as const;
 const empty = { status: "No data returned" } as const;
 
-function readStatus(status: number): Exclude<OverviewStatus, "Loading"> {
+export function formatConfiguredPublicIpCount(count: number, incomplete: boolean): string {
+	return incomplete ? `Partial inventory · ${count} returned` : `${count} configured`;
+}
+
+function readStatus(
+	status: number,
+	missing: "No data returned" | "Unavailable" = "No data returned",
+): Exclude<OverviewStatus, "Loading"> {
 	return status === 401 || status === 403
 		? "Access denied"
 		: status === 204 || status === 404
-			? "No data returned"
+			? missing
 			: "Unavailable";
 }
 
@@ -311,6 +318,7 @@ function referenceRows(
 
 export class TenantOverview {
 	readonly tenant: string;
+	readonly scope: "Operating" | "Managed";
 	readonly consoleUrl: string;
 	readonly consoleLinks: { home?: string; overview?: string; login?: string; publicIps?: string };
 	readonly #client: XCSHApiClient;
@@ -324,6 +332,7 @@ export class TenantOverview {
 		private readonly signal: AbortSignal,
 	) {
 		const { environment, delegatedTenant } = snapshot;
+		this.scope = delegatedTenant ? "Managed" : "Operating";
 		const apiUrl = environment[XCSH_API_URL]!;
 		const apiToken = environment[XCSH_API_TOKEN]!;
 		const console = consoleContext(snapshot);
@@ -373,10 +382,12 @@ export class TenantOverview {
 		const summaryIdentity = section === "summary" ? await this.#readIdentity() : undefined;
 		if (summaryIdentity && "status" in summaryIdentity) return summaryIdentity;
 		const response = await this.#client.readTenantOverview(section, this.signal, summaryIdentity?.value);
-		if (response.status !== 200) return { status: readStatus(response.status) };
+		if (response.status !== 200) {
+			return { status: readStatus(response.status, section === "publicIps" ? "Unavailable" : undefined) };
+		}
 		const object = apiFields(response.body);
 		if (!object || response.invalidBody) return unavailable;
-		if (!Object.keys(object).length) return empty;
+		if (section !== "publicIps" && !Object.keys(object).length) return empty;
 		const tenantId =
 			section === "settings" || section === "publicIps" || tenantIdentities(object).length
 				? await this.tenantId()

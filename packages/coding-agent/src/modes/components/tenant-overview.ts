@@ -1,6 +1,13 @@
 import { type Component, Image, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { getImageDimensions, TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
-import type { OverviewField, OverviewStatus, OverviewUpdate, TenantOverview } from "../../services/tenant-overview";
+import {
+	formatConfiguredPublicIpCount,
+	type OverviewField,
+	type OverviewStatus,
+	type OverviewUpdate,
+	type TenantOverview,
+} from "../../services/tenant-overview";
+import { tenantOverviewFields } from "../../services/tenant-overview-fields";
 import { verifiedWebHyperlink } from "../../tui/hyperlink";
 import { theme } from "../theme/theme";
 
@@ -20,7 +27,7 @@ function renderHeading(title: string, width: number, link?: string): string[] {
 	return wrapTextWithAnsi(title, width).map(line => theme.bold(renderLink(line, link)));
 }
 
-function renderBlock(block: Block | BlockGroup, width: number): string[] {
+function renderBlock(block: Block | BlockGroup, width: number, minimumValueWidth = 12): string[] {
 	if ("blocks" in block) {
 		const indent = width > 2 ? "  " : "";
 		const children = renderStack(block.blocks, width - indent.length);
@@ -35,7 +42,7 @@ function renderBlock(block: Block | BlockGroup, width: number): string[] {
 	const labels = rows.map(([label]) => visibleWidth(label));
 	const labelWidth = Math.max(0, ...labels);
 	const gap = 2;
-	const aligned = width >= labelWidth + gap + 12;
+	const aligned = width >= labelWidth + gap + minimumValueWidth;
 	for (const [label, value, link] of rows) {
 		const display = (line: string) => (link ? renderLink(line, link) : theme.fg("text", line));
 		if (!aligned) {
@@ -78,13 +85,22 @@ export class TenantOverviewComponent implements Component {
 	#sections = new Map<Section, OverviewField[] | OverviewStatus>();
 	#logoStatus: OverviewStatus | "Custom logo configured" = "Loading";
 	#logo?: Image;
+	#publicIpStatus = "Loading";
 
 	constructor(
 		private readonly overview: TenantOverview,
 		private readonly showImages: () => boolean,
+		private readonly supportProfile?: string,
 	) {}
 
-	update({ section, result }: Exclude<OverviewUpdate, { section: "publicIps" }>): void {
+	update({ section, result }: OverviewUpdate): void {
+		if (section === "publicIps") {
+			this.#publicIpStatus =
+				"status" in result
+					? result.status
+					: formatConfiguredPublicIpCount(result.value.card.matched, result.value.card.incomplete);
+			return;
+		}
 		if (section !== "logo") {
 			this.#sections.set(section, "value" in result ? result.value : result.status);
 			return;
@@ -137,8 +153,28 @@ export class TenantOverviewComponent implements Component {
 	}
 
 	render(width: number): string[] {
-		const { consoleLinks, consoleUrl, tenant } = this.overview;
+		const { consoleLinks, consoleUrl, scope, tenant } = this.overview;
 		const lines = ["", ...renderHeading(`Tenant Overview · ${tenant}`, width, consoleLinks.overview)];
+		const profile = scope === "Managed" && this.supportProfile ? ` · ${this.supportProfile}` : "";
+		lines.push(...wrapTextWithAnsi(theme.fg("muted", `Scope · ${scope}${profile}`), width));
+		const summary = this.#sections.get("summary");
+		lines.push(
+			...renderBlock(
+				{
+					rows: [
+						[
+							"Default IPv4 VIP",
+							Array.isArray(summary)
+								? (this.#field("summary", tenantOverviewFields.ipv4.label) ?? "No data returned")
+								: (summary ?? "Loading"),
+						],
+						[tenantOverviewFields.publicIps.label, this.#publicIpStatus, consoleLinks.publicIps],
+					],
+				},
+				width,
+				32,
+			),
+		);
 		if (this.#logo && this.showImages() && TERMINAL.imageProtocol) {
 			lines.push(...this.#logo.render(width));
 		} else if (this.#logoStatus !== "No data returned") {
@@ -154,7 +190,6 @@ export class TenantOverviewComponent implements Component {
 			],
 		};
 		const network = this.#block("Network & storage", "summary", [
-			["Default public IPv4 VIP", "Default IPv4 VIP"],
 			["Default public IPv6 VIP", "Default IPv6 VIP"],
 			["Persistent log storage region", "Log storage region"],
 		]);

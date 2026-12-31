@@ -1472,7 +1472,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	showTenantOverview(selectedSite?: VirtualSiteReference, loaded?: TenantOverview): void {
-		if (!ContextService.initialized || ContextService.instance.getStatus().credentialSource !== "context") {
+		const service = ContextService.initialized ? ContextService.instance : undefined;
+		const activation = service?.getStatus();
+		if (!service || activation?.credentialSource !== "context") {
 			this.showStatus("Choose an F5 XC profile with /context first.");
 			return;
 		}
@@ -1486,12 +1488,15 @@ export class InteractiveMode implements InteractiveModeContext {
 			return;
 		}
 		this.#clearTenantOverview?.();
-		const service = ContextService.instance;
-		const generation = service.getStatus().activationGeneration;
+		const generation = activation.activationGeneration;
 		const sessionId = this.sessionManager.getSessionId();
 		const controller = new AbortController();
 		const overview = loaded ?? new TenantOverview(execution, controller.signal);
-		const details = new TenantOverviewComponent(overview, () => this.settings.get("terminal.showImages"));
+		const details = new TenantOverviewComponent(
+			overview,
+			() => this.settings.get("terminal.showImages"),
+			activation.activeContextSelector,
+		);
 		const siteAction = (site: VirtualSiteReference, inventory?: PublicIpInventory) => {
 			const label = `Virtual site ${site.namespace}/${site.name}`;
 			return {
@@ -1583,7 +1588,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (selectedSite) siteAction(selectedSite).open();
 		this.chatContainer.addChild(details);
 		this.chatContainer.addChild(publicIps);
-		this.chatContainer.follow();
+		this.chatContainer.showFrom(details, 1);
 		this.ui.requestRender();
 		void overview.tenantId().then(id => {
 			if (!current()) return;
@@ -1593,12 +1598,13 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 		overview.load(update => {
 			if (!current()) return;
+			details.update(update);
 			if (update.section === "publicIps") {
 				if ("value" in update.result) {
 					publicIps.card = update.result.value.card;
 					publicIpInventory = update.result.value;
 				} else publicIps.card = { ...publicIps.card, note: update.result.status };
-			} else details.update(update);
+			}
 			this.ui.requestRender();
 		});
 	}
