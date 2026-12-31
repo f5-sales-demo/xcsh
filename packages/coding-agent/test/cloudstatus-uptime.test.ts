@@ -178,6 +178,159 @@ test("loads published 90-day and shorter uptime bands when Service Status is ope
 	expect(calls).toHaveLength(1);
 });
 
+function calendarResponse(id: string, page: number) {
+	const isGroup = id === "servicegroup";
+	return {
+		component: { id, start_date: isGroup ? null : "2026-10-02T00:00:00.000Z" },
+		is_group: isGroup,
+		months: Array.from({ length: 3 }, (_, index) => {
+			const month = (page === 1 ? 9 : 6) + index;
+			const start = new Date(Date.UTC(2026, month, 1));
+			return {
+				name: start.toLocaleString("en", { month: "long", timeZone: "UTC" }),
+				year: 2026,
+				uptime_percentage: index === 0 ? 0.99995 : 1,
+				days: Array.from({ length: new Date(Date.UTC(2026, month + 1, 0)).getUTCDate() }, (_, day) => ({
+					date: new Date(Date.UTC(2026, month, day + 1)).toISOString(),
+					...(isGroup ? { mc: 0, pc: day === 0 ? 2 : 0 } : { m: day === 1 ? 360 : 0, p: 0 }),
+					events: day === 1 ? [{ code: "incident123", name: "A related incident" }] : [],
+				})),
+			};
+		}),
+	};
+}
+
+test("loads and validates the published calendar for the selected component and window", async () => {
+	const calls: string[] = [];
+	const client = new StatuspageClient(undefined, {
+		fetch: async input => {
+			calls.push(String(input));
+			return Response.json(calendarResponse("dns", 2));
+		},
+	});
+	const result = await client.uptimeCalendar("dns", 2);
+	expect(calls).toEqual([`${F5_STATUSPAGE}/uptime/dns?page=2`]);
+	expect(result.months.map(month => month.start)).toEqual(["2026-07-01", "2026-08-01", "2026-09-01"]);
+	expect(result.months[0]?.percentage).toBe(99.99);
+	expect(result.months[0]?.days[0]?.missing).toBe(true);
+	expect(result.months[0]?.days[1]).toMatchObject({
+		date: "2026-07-02",
+		major: 360,
+		events: [{ name: "A related incident", code: "incident123" }],
+	});
+	await expect(client.uptimeCalendar("servicegroup", 2)).rejects.toThrow("invalid uptime calendar data");
+	await expect(client.uptimeCalendar("../dns", 1)).rejects.toThrow("Invalid F5 uptime calendar selection");
+	await expect(client.uptimeCalendar("dns", 41)).rejects.toThrow("Invalid F5 uptime calendar selection");
+	expect(calls).toHaveLength(2);
+});
+
+test("opens the inline calendar, browses quarters and components, and inspects daily uptime", async () => {
+	await initTheme(false, "unicode");
+	const terminal = new VirtualTerminal(120, 40);
+	const ui = new TUI(terminal);
+	const viewport = new TranscriptViewport(
+		() => "calendar",
+		() => "Ctrl+O",
+		{
+			copyOnRelease: true,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => ui.requestRender(),
+		},
+	);
+	const calls: [string, number][] = [];
+	const client = new StatuspageClient(undefined, {
+		fetch: async input => {
+			const url = new URL(String(input));
+			const id = url.pathname.split("/").at(-1)!;
+			const page = Number(url.searchParams.get("page") ?? "1");
+			calls.push([id, page]);
+			return Response.json(calendarResponse(id, page));
+		},
+	});
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		report,
+		() => ui.requestRender(),
+		async () => ({}),
+		(id, page, signal) => client.uptimeCalendar(id, page, signal),
+	);
+	ui.addChild(viewport);
+	ui.setInlineViewport(viewport, () => true);
+	ui.addInputListener(data => {
+		if (!viewport.navigate(data, true)) return;
+		ui.requestRender();
+		return { consume: true };
+	});
+	viewport.addChild(card);
+	const snapshot = async () => {
+		await new Promise(resolve => setImmediate(resolve));
+		return terminal.flushAndGetViewport();
+	};
+	const clickText = async (text: string) => {
+		const lines = await snapshot();
+		const row = lines.findIndex(line => line.trimEnd().includes(text));
+		expect(row).toBeGreaterThanOrEqual(0);
+		const col = lines[row]!.indexOf(text);
+		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;${col + 1};${row + 1}${suffix}`);
+	};
+	const waitFor = async (text: string) => {
+		for (let i = 0; i < 15; i++) {
+			const view = (await snapshot()).join("\n");
+			if (view.includes(text)) return view;
+		}
+		throw new Error(`Calendar did not render ${text}`);
+	};
+	ui.start();
+	try {
+		const before = (await snapshot()).join("\n");
+		expect(before).not.toContain("October 2026");
+		expect(calls).toEqual([]);
+		await clickText("Uptime");
+		const wide = await waitFor("October 2026");
+		expect(wide).toMatch(/October 2026 · 99\.99% +November 2026 · 100% +December 2026 · 100%/);
+		const first = card.rowDisclosures.find(row => row.id.endsWith("servicegroup:1:2026-10-01"));
+		const chart = (await snapshot()).findIndex(line => line.includes("▓▓"));
+		expect(first).toBeDefined();
+		expect(chart).toBeGreaterThanOrEqual(0);
+		terminal.sendInput(`\x1b[<35;${first!.start + 1};${chart + 1}M`);
+		expect(await waitFor("Partial outage · 2 components")).toContain("1 Oct 2026");
+		terminal.sendInput(`\x1b[<35;1;${chart + 1}M`);
+		await clickText("< Older");
+		expect(await waitFor("July 2026")).toContain("Jul 2026 – Sep 2026");
+		const selectorRow = (await snapshot()).findIndex(line => line.trimEnd().endsWith(" Services"));
+		expect(selectorRow).toBeGreaterThanOrEqual(0);
+		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;3;${selectorRow + 1}${suffix}`);
+		await snapshot();
+		const selector = card.rowDisclosures.find(control => control.id === "cloud:calendar:choose:dns");
+		expect(selector).toBeDefined();
+		expect(card.rowDisclosures.some(control => control.id === "cloud:calendar:choose:cdn")).toBe(false);
+		await clickText("DNS");
+		expect(await waitFor("July 2026")).not.toContain("All Services");
+		await clickText("Newer >");
+		await waitFor("October 2026");
+		expect(calls).toEqual([
+			["servicegroup", 1],
+			["servicegroup", 2],
+			["dns", 2],
+			["dns", 1],
+		]);
+		expect(card.rowDisclosures.some(control => control.id === "cloud:calendar:page:-1")).toBe(false);
+		terminal.sendInput("\r");
+		terminal.sendInput("\x1b[D");
+		expect(await waitFor("30 Dec 2026")).toContain("No downtime recorded on this day.");
+		terminal.sendInput("\x1b");
+		expect((await snapshot()).join("\n")).not.toContain("30 Dec 2026");
+		const narrow = card.render(34).map(line => Bun.stripANSI(line));
+		expect(narrow.every(line => visibleWidth(line) <= 34)).toBe(true);
+		expect(narrow.findIndex(line => line.includes("November 2026"))).toBeGreaterThan(
+			narrow.findIndex(line => line.includes("October 2026")),
+		);
+	} finally {
+		ui.stop();
+		card.unmount();
+	}
+});
+
 test("opens Service Status initially and toggles it with the keyboard without a model", async () => {
 	await initTheme(false);
 	const viewport = new TranscriptViewport(
@@ -276,6 +429,7 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 		terminal.sendInput(`\x1b[<35;1;${dns + 1}M`);
 		expect((await snapshot()).join("\n")).not.toContain("Resolves application domains");
 		expect(viewport.focusActivity()).toBe(true);
+		expect(viewport.navigate("\x1b[A", true)).toBe(true);
 		expect(viewport.navigate("\r", true)).toBe(true);
 		ui.requestRender();
 		expect((await snapshot()).join("\n")).toContain("Resolves application domains");
@@ -495,6 +649,7 @@ test("opens and closes individual PoP groups inline with mouse and keyboard", as
 		expect((await snapshot()).join("\n")).toContain("Japan, Tokyo, ty8-tky");
 		expect((await snapshot()).join("\n")).not.toContain("Phoenix");
 		expect(viewport.focusActivity()).toBe(true);
+		expect(viewport.navigate("\x1b[A", true)).toBe(true);
 		expect(viewport.navigate("\r", true)).toBe(true);
 		ui.requestRender();
 		expect((await snapshot()).join("\n")).toContain("Phoenix, phx1-phx");
@@ -2006,7 +2161,6 @@ test("uptime day inspection supports keyboard browsing and opens related notices
 		"cloud",
 		{
 			...report,
-			operation: "uptime",
 			history: [],
 			historySources: [`${F5_STATUSPAGE}/api/v2/incidents.json`],
 			briefing: {

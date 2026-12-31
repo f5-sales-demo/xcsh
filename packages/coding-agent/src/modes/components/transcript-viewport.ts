@@ -13,7 +13,7 @@ import type { SupportTicketSelection } from "../../services/xcsh-support";
 import { consoleLinkForeground, theme } from "../theme/theme";
 import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
-import { CloudstatusCardComponent } from "./cloudstatus-card";
+import { CloudstatusCardComponent, type TranscriptRowDisclosure } from "./cloudstatus-card";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import {
 	InventoryCardComponent,
@@ -51,7 +51,7 @@ type Header = {
 	selectionGroup?: string;
 	keyboardOnly?: boolean;
 	tooltip?: TranscriptTooltip;
-	activate?: () => void;
+	activate?: TranscriptRowDisclosure["activate"];
 };
 type Span = { component: Component; start: number; end: number };
 type ReadingPosition = { component: Component; row: number; logical?: number } | number | undefined;
@@ -221,7 +221,7 @@ export class TranscriptViewport extends DisposableContainer {
 						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
 						keyboardOnly: "keyboardOnly" in disclosure && disclosure.keyboardOnly === true,
 						tooltip: "tooltip" in disclosure ? (disclosure.tooltip as TranscriptTooltip | undefined) : undefined,
-						activate: "activate" in disclosure ? (disclosure.activate as (() => void) | undefined) : undefined,
+						activate: "activate" in disclosure ? (disclosure.activate as Header["activate"]) : undefined,
 						selectionGroup:
 							"selectionGroup" in disclosure && typeof disclosure.selectionGroup === "string"
 								? disclosure.selectionGroup
@@ -855,7 +855,12 @@ export class TranscriptViewport extends DisposableContainer {
 		this.#anchor = { id: this.#focused, row: group ? (this.#visibleHeader(group) ?? row) : row };
 		if (id === this.#searchCard) this.#searchCard = undefined;
 		if (header?.activate) {
-			header.activate();
+			const action = header.activate();
+			if (action) {
+				if (action.collapse) this.#expanded.delete(action.focus);
+				this.#focused = action.focus;
+				this.#anchor = { id: action.focus, row: this.#visibleHeader(action.focus) ?? row };
+			}
 			return;
 		}
 		if (header?.tooltip && !group) {

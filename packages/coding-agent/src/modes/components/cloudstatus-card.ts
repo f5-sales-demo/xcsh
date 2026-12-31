@@ -8,7 +8,12 @@ import {
 	type StatusNotice,
 	StatuspageClient,
 } from "../../services/statuspage/statuspage";
-import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/statuspage/uptime";
+import {
+	type UptimeCalendar,
+	type UptimeDay,
+	type UptimeTimelines,
+	uptimeCalendarPages,
+} from "../../services/statuspage/uptime";
 import { safeRecoveryUrl, verifiedWebHyperlink } from "../../tui/hyperlink";
 import { theme } from "../theme/theme";
 import { statusColor } from "./service-status-symbols";
@@ -24,7 +29,7 @@ export interface TranscriptRowDisclosure {
 	selectionGroup?: string;
 	keyboardOnly?: true;
 	tooltip?: TranscriptTooltip;
-	activate?: () => void;
+	activate?: () => { focus: string; collapse?: true };
 	open?: boolean;
 }
 
@@ -34,6 +39,18 @@ const uptimeDateFormat = new Intl.DateTimeFormat("en-GB", {
 	month: "short",
 	year: "numeric",
 });
+const calendarMonth = new Intl.DateTimeFormat("en", { timeZone: "UTC", month: "long", year: "numeric" });
+const calendarRangeMonth = new Intl.DateTimeFormat("en", { timeZone: "UTC", month: "short", year: "numeric" });
+const calendarWeekdays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+function hasCalendarId(component: StatusComponent): boolean {
+	return /^[a-z0-9]{1,40}$/.test(component.id);
+}
+
+function hasCalendarHistory(component: StatusComponent): boolean {
+	return component.showcase === true && hasCalendarId(component);
+}
+
 const placeOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 function utc(value: string): string {
@@ -153,6 +170,10 @@ export class CloudstatusCardComponent implements Component {
 	#uptime?: UptimeTimelines;
 	#fetching?: AbortController;
 	#uptimeError = false;
+	#calendarComponent?: string;
+	#calendarPage = 1;
+	#calendar?: { key: string; data?: UptimeCalendar };
+	#calendarRequest?: AbortController;
 
 	constructor(
 		readonly id: string,
@@ -160,6 +181,8 @@ export class CloudstatusCardComponent implements Component {
 		private readonly refresh: () => void,
 		private readonly loadUptime: StatuspageClient["uptime"] = (groups, signal) =>
 			new StatuspageClient().uptime(groups, signal),
+		private readonly loadCalendar: StatuspageClient["uptimeCalendar"] = (component, page, signal) =>
+			new StatuspageClient().uptimeCalendar(component, page, signal),
 	) {}
 
 	setExpandedRows(expanded: ReadonlySet<string>): void {
@@ -196,6 +219,34 @@ export class CloudstatusCardComponent implements Component {
 	unmount(): void {
 		this.#fetching?.abort();
 		this.#fetching = undefined;
+		if (this.#calendarRequest) {
+			this.#calendarRequest.abort();
+			this.#calendarRequest = undefined;
+			this.#calendar = undefined;
+		}
+	}
+
+	#requestCalendar(component: string): void {
+		const key = `${component}:${this.#calendarPage}`;
+		if (this.#calendar?.key === key) return;
+		this.#calendarRequest?.abort();
+		const request = new AbortController();
+		this.#calendarRequest = request;
+		this.#calendar = { key };
+		void this.loadCalendar(component, this.#calendarPage, request.signal)
+			.then(
+				data => {
+					if (this.#calendarRequest === request) this.#calendar = { key, data };
+				},
+				() => {
+					// Keep the selected window so it can be retried in place.
+				},
+			)
+			.finally(() => {
+				if (this.#calendarRequest !== request) return;
+				this.#calendarRequest = undefined;
+				this.refresh();
+			});
 	}
 
 	invalidate(): void {}
@@ -347,7 +398,7 @@ export class CloudstatusCardComponent implements Component {
 						start: pad.length + start,
 						end: pad.length + end,
 						selectionGroup: group,
-						tooltip: dayTooltip(day, timeline),
+						tooltip: dayTooltip(day, !!unknown),
 					});
 				}
 				lines.push(pad + bars.trimEnd());
@@ -362,13 +413,14 @@ export class CloudstatusCardComponent implements Component {
 			const legend = window !== 30 && room >= 2 ? `${left}  ${line}  ${center}  ${line}  ${right}` : label;
 			disclosures.push({ id: group, ...row(legend, depth, { muted: true }), keyboardOnly: true });
 		};
-		const dayTooltip = (day: UptimeDay, timeline: UptimeTimeline): TranscriptTooltip => {
-			const unknown = timeline.startDate && day.date < timeline.startDate;
+		const dayTooltip = (day: UptimeDay, unknown: boolean, grouped = false): TranscriptTooltip => {
+			const impact = (value: number) =>
+				grouped ? `${value} component${value === 1 ? "" : "s"}` : outageDuration(value);
 			const summary = unknown
 				? "No data exists for this day."
 				: [
-						day.major && `Major outage · ${outageDuration(day.major)}`,
-						day.partial && `Partial outage · ${outageDuration(day.partial)}`,
+						day.major && `Major outage · ${impact(day.major)}`,
+						day.partial && `Partial outage · ${impact(day.partial)}`,
 					]
 						.filter(Boolean)
 						.join(" · ") || "No downtime recorded on this day.";
@@ -389,6 +441,205 @@ export class CloudstatusCardComponent implements Component {
 			}
 			return { style: "uptime-day", lines };
 		};
+		const drawCalendar = (calendar: UptimeCalendar, group: string, depth: number) => {
+			const pad = indent(depth);
+			const available = width - pad.length;
+			if (available < 7) return;
+			const columns = available >= 84 ? 3 : 1;
+			const monthWidth = Math.min(26, available);
+			const cell = monthWidth >= 20 ? 3 : monthWidth >= 13 ? 2 : 1;
+			const tileWidth = cell === 3 ? 2 : 1;
+			const ascii = theme.getSymbolPreset() === "ascii";
+			const dayKey = `${group}:${this.#calendar?.key}`;
+			const days = calendar.months.flatMap(month => month.days);
+			const selected = this.#expanded.has(group)
+				? (days.find(day => this.#expanded.has(`${dayKey}:${day.date}`)) ?? days.at(-1))
+				: undefined;
+			const marks = ascii
+				? { muted: ".", error: "X", warning: "!", success: "#" }
+				: { muted: "·", error: "×", warning: "▓", success: "█" };
+			for (let index = 0; index < calendar.months.length; index += columns) {
+				const months = calendar.months.slice(index, index + columns);
+				const blocks = months.map((month, column) => {
+					const start = new Date(month.start);
+					const title = calendarMonth.format(start);
+					const percent = month.percentage === undefined ? "" : ` · ${month.percentage}%`;
+					const weekday = calendarWeekdays
+						.map(label => label.slice(0, tileWidth).padEnd(cell))
+						.join("")
+						.trimEnd();
+					const block = [truncateToWidth(title + percent, monthWidth), theme.fg("muted", weekday)];
+					const offset = start.getUTCDay();
+					const left = pad.length + column * (monthWidth + 3);
+					for (let first = 0; first < offset + month.days.length; first += 7) {
+						let week = "";
+						for (let col = 0; col < 7; col++) {
+							const day = month.days[first + col - offset];
+							if (!day) {
+								week += " ".repeat(cell);
+								continue;
+							}
+							const tone = day.missing ? "muted" : day.major ? "error" : day.partial ? "warning" : "success";
+							const mark = marks[tone].repeat(tileWidth);
+							week +=
+								theme.fg(tone, day === selected ? theme.underline(mark) : mark) + " ".repeat(cell - tileWidth);
+							const colStart = left + col * cell;
+							disclosures.push({
+								id: `${dayKey}:${day.date}`,
+								row: lines.length + block.length,
+								start: colStart,
+								end: colStart + tileWidth,
+								selectionGroup: group,
+								tooltip: dayTooltip(day, day.missing, calendar.grouped),
+							});
+						}
+						block.push(week.trimEnd());
+					}
+					return block;
+				});
+				const height = Math.max(...blocks.map(block => block.length));
+				for (let i = 0; i < height; i++) {
+					const line = blocks
+						.map((block, column) => {
+							const text = block[i] ?? "";
+							return column === blocks.length - 1
+								? text
+								: text + " ".repeat(monthWidth + 3 - visibleWidth(text));
+						})
+						.join("");
+					lines.push(pad + line.trimEnd());
+				}
+				if (index + columns < calendar.months.length) lines.push("");
+			}
+		};
+		const drawUptimeSection = (groups: readonly StatusGroup[], query: string) => {
+			const choices = groups.flatMap(group => {
+				const members = group.members.filter(hasCalendarHistory);
+				const hasGroup = hasCalendarId(group) && (group.showcase === true || members.length > 0);
+				return hasGroup || members.length ? [{ group, members, hasGroup }] : [];
+			});
+			const options = choices.flatMap(({ group, members, hasGroup }) => (hasGroup ? [group, ...members] : members));
+			const onlyGroup = groups.length === 1 ? groups[0] : undefined;
+			const matchedMember =
+				query && onlyGroup?.members.length === 1 && !onlyGroup.name.toLowerCase().includes(query.toLowerCase())
+					? onlyGroup.members[0]
+					: undefined;
+			const selected =
+				options.find(item => item.id === this.#calendarComponent) ??
+				options.find(item => item === matchedMember) ??
+				options.find(item => item.name === "Services") ??
+				options[0];
+			if (!selected) {
+				if (this.report.operation === "uptime")
+					write("Uptime history unavailable for the matching components", 0, "muted");
+				return;
+			}
+			const selector = "calendar:component";
+			const range = "calendar:days";
+			const action = (key: string, title: string, depth: number, activate: TranscriptRowDisclosure["activate"]) => {
+				disclosures.push({ id: this.#key(key), ...row(title, depth, {}), activate });
+			};
+			const choose = (component: StatusComponent, title: string, depth: number) => {
+				action(`calendar:choose:${component.id}`, title, depth, () => {
+					this.#calendarComponent = component.id;
+					return { focus: this.#key(selector), collapse: true };
+				});
+			};
+			fold(
+				"calendar",
+				"Uptime",
+				0,
+				() => {
+					this.#requestCalendar(selected.id);
+					fold(
+						selector,
+						selected.name,
+						1,
+						() => {
+							for (const { group, members, hasGroup } of choices) {
+								if (!members.length) {
+									if (hasGroup) choose(group, group.name, 2);
+									continue;
+								}
+								fold(
+									`calendar:options:${group.id}`,
+									group.name,
+									2,
+									() => {
+										if (hasGroup) choose(group, `All ${group.name}`, 3);
+										for (const member of members) choose(member, member.name, 3);
+									},
+									{
+										collapsible: true,
+										initiallyOpen: group.id === selected.id || members.includes(selected),
+									},
+								);
+							}
+						},
+						{ collapsible: true },
+					);
+					const calendar = this.#calendar?.data;
+					const label = calendar
+						? [calendar.months[0]!, calendar.months.at(-1)!]
+								.map(month => calendarRangeMonth.format(new Date(month.start)))
+								.join(" – ")
+						: this.#calendarRequest
+							? "Loading uptime calendar…"
+							: "Uptime calendar unavailable";
+					const pad = indent(1);
+					const previous = "< Older";
+					const next = "Newer >";
+					const rangeWidth = visibleWidth(label);
+					const inline = pad.length + previous.length + rangeWidth + next.length + 6 <= width;
+					if (!inline)
+						disclosures.push({ id: this.#key(range), ...row(label, 1, { muted: true }), keyboardOnly: true });
+					let controls = pad;
+					const pageButton = (title: string, step: number) => {
+						const start = visibleWidth(controls);
+						const page = this.#calendarPage + step;
+						if (page < 1 || page > uptimeCalendarPages) {
+							controls += theme.fg("muted", title);
+							return;
+						}
+						controls += title;
+						disclosures.push({
+							id: this.#key(`calendar:page:${step}`),
+							row: lines.length,
+							start,
+							end: visibleWidth(controls),
+							activate: () => {
+								this.#calendarPage = page;
+								return { focus: this.#key(range) };
+							},
+						});
+					};
+					pageButton(previous, 1);
+					if (inline) {
+						controls += "   ";
+						const start = visibleWidth(controls);
+						controls += label;
+						disclosures.push({
+							id: this.#key(range),
+							row: lines.length,
+							start,
+							end: visibleWidth(controls),
+							keyboardOnly: true,
+						});
+						controls += "   ";
+					} else controls += "   ";
+					pageButton(next, -1);
+					lines.push(truncateToWidth(controls, width));
+					if (calendar) drawCalendar(calendar, this.#key(range), 1);
+					else if (!this.#calendarRequest)
+						action("calendar:retry", "Retry uptime calendar", 1, () => {
+							this.#calendar = undefined;
+							return { focus: this.#key(range) };
+						});
+				},
+				{ collapsible: true, initiallyOpen: this.report.operation === "uptime" },
+			);
+		};
+
 		const drawComponent = (
 			component: StatusComponent,
 			depth: number,
@@ -530,7 +781,7 @@ export class CloudstatusCardComponent implements Component {
 			);
 		};
 
-		const { briefing, history, operation, enrichment, enrichmentPending, warnings } = this.report;
+		const { briefing, history, operation, query, enrichment, enrichmentPending, warnings } = this.report;
 		if (briefing) {
 			write(`${briefing.page} · ${briefing.status}`, 0, statusColor(briefing.indicator));
 			if (!["incidents", "maintenance"].includes(operation) && !briefing.groups.length) {
@@ -608,6 +859,7 @@ export class CloudstatusCardComponent implements Component {
 						minimumLines: groupCount,
 					},
 				);
+				if (f5) drawUptimeSection(briefing.groups, query);
 			}
 			if (["briefing", "status", "incidents", "search"].includes(operation))
 				notices("incidents", "Current Incidents", briefing.incidents);

@@ -1,6 +1,6 @@
 import { readStreamCappedText } from "@f5-sales-demo/pi-utils";
 import type { FetchFn } from "../xcsh-api-client";
-import { parseUptime } from "./uptime";
+import { parseUptime, parseUptimeCalendar, uptimeCalendarPages } from "./uptime";
 
 export const F5_STATUSPAGE = "https://www.f5cloudstatus.com";
 const legacy = new Set(["Silverline - Legacy", "Bot and Risk Mgt - Legacy"]);
@@ -285,6 +285,20 @@ export class StatuspageClient {
 				timeline.startDate ??= component.startDate;
 		}
 		return timelines;
+	}
+
+	async uptimeCalendar(componentId: string, page: number, signal?: AbortSignal) {
+		if (
+			!isF5Statuspage(this) ||
+			!/^[a-z0-9]{1,40}$/.test(componentId) ||
+			!Number.isInteger(page) ||
+			page < 1 ||
+			page > uptimeCalendarPages
+		)
+			throw new Error("Invalid F5 uptime calendar selection.");
+		const url = new URL(`/uptime/${componentId}`, this.base);
+		if (page > 1) url.searchParams.set("page", String(page));
+		return parseUptimeCalendar(await this.#read(url.href, signal), componentId);
 	}
 
 	async feed(kind: NoticeKind, feed: string, signal?: AbortSignal): Promise<StatusNotice[]> {
