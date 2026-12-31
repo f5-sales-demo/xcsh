@@ -582,6 +582,46 @@ test("keeps controls responsive and renders only the latest native canvas behind
 	}
 });
 
+test("keeps the regional camera moving at 600 ms and settles by 1200 ms", async () => {
+	await initTheme(false, "unicode");
+	const canada = selectRegionalEdges(groups, matches, { query: "Canada" });
+	let data = selectRegionalEdges(groups, matches, { query: "Montreal" });
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "braille",
+		maxRows: () => 27,
+		reducedMotion: () => false,
+		requestRender() {},
+	});
+	const render = () => explorer.render(100).slice(1, -1).join("\n");
+	let now = performance.now();
+	const clock = spyOn(performance, "now").mockImplementation(() => now);
+	const advance = async () => {
+		for (let step = 0; step < 15; step++) {
+			now += 40;
+			await Bun.sleep(20);
+		}
+	};
+	try {
+		const destination = render();
+		data = canada;
+		explorer.reset();
+		const initial = render();
+		explorer.openDropdown(16);
+		explorer.handleInput("\x1b[C");
+		explorer.handleInput("\r");
+		await advance();
+		const moving = render();
+		expect(moving === initial).toBe(false);
+		expect(moving === destination).toBe(false);
+		await advance();
+		expect(render() === destination).toBe(true);
+	} finally {
+		explorer.unmount();
+		clock.mockRestore();
+	}
+});
+
 test("still renders intermediate native frames when the first render outlasts the zoom", async () => {
 	await initTheme(false, "unicode");
 	const protocol = TERMINAL.imageProtocol;
@@ -641,7 +681,7 @@ test("still renders intermediate native frames when the first render outlasts th
 			paint();
 			now += 16;
 			await started.promise;
-			now += 600;
+			now += 1400;
 			release.resolve();
 
 			const intermediate = new Set<string>();
