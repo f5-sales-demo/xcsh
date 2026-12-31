@@ -963,6 +963,10 @@ describe("Holmes initial intent", () => {
 					})
 				).session;
 			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
+			expect(session.resolveRoleModelWithThinking("default")).toMatchObject({
+				model: tiers.balanced,
+				thinkingLevel: family === ABLITERATION_FAMILY_ID ? Effort.High : Effort.Medium,
+			});
 			applySavedFixture(session, server.url.origin, "synthetic");
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
