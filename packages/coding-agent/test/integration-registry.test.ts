@@ -417,6 +417,7 @@ describe("IntegrationRegistry", () => {
 	});
 
 	test("reconciles Person collectors when explicit setup reuses existing credentials", async () => {
+		registry = new IntegrationRegistry();
 		const handle = registry.register("plugin:github", {
 			id: "github",
 			name: "GitHub",
