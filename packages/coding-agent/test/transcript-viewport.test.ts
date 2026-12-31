@@ -982,6 +982,65 @@ test.each([
 	}
 });
 
+test.each(["auto", "off"] as const)(
+	"Cloudstatus summary citations respect %s without opening on the host",
+	async mode => {
+		await initTheme(false, "unicode");
+		await Settings.init({ inMemory: true, cwd: process.cwd() });
+		const displaySettings = Settings.isolated({ "tui.hyperlinks": mode });
+		const terminal = new VirtualTerminal(72, 18);
+		const writes: string[] = [];
+		const write = terminal.write.bind(terminal);
+		terminal.write = data => {
+			writes.push(data);
+			write(data);
+		};
+		const ui = new TUI(terminal);
+		const opened: string[] = [];
+		const viewport = new TranscriptViewport(
+			() => "cloudstatus",
+			() => "",
+			{
+				copyOnRelease: false,
+				copy: async () => ({ ok: true, delivery: "copied" }),
+				requestRender: () => ui.requestRender(),
+				openLink: href => opened.push(href),
+			},
+		);
+		const url = "https://stspg.io/5glf79s142j6";
+		viewport.addChild(
+			new AssistantMessageComponent(
+				{
+					...assistantMsg(`An upcoming operational change. [F5 source](<${url}>)`),
+					preparedAnswerFor: "xcsh_cloudstatus",
+				},
+				displaySettings,
+			),
+		);
+		const composer = { focused: false, render: () => ["Composer"], invalidate() {} };
+		ui.addChild(viewport);
+		ui.addChild(composer);
+		ui.setFocus(composer);
+		ui.setInlineViewport(viewport, () => composer.focused);
+		ui.start();
+		try {
+			const before = await terminal.flushAndGetViewport();
+			const row = before.findIndex(line => line.includes("F5 source"));
+			expect(row).toBeGreaterThanOrEqual(0);
+			const emitted = writes.join("").includes(`\x1b]8;;${url}\x07`);
+			expect(emitted).toBe(mode === "auto");
+			if (mode === "off") expect(before.join("\n")).toContain(url);
+			const x = before[row]!.indexOf("F5 source") + 1;
+			terminal.sendInput(`\x1b[<0;${x};${row + 1}M\x1b[<0;${x};${row + 1}m`);
+			await terminal.flushAndGetViewport();
+			expect(viewport.focusLink()).toBe(false);
+			expect(opened).toEqual([]);
+		} finally {
+			ui.stop();
+		}
+	},
+);
+
 test("link destination painting preserves an adjacent image command", () => {
 	const protocol = TERMINAL.imageProtocol;
 	try {

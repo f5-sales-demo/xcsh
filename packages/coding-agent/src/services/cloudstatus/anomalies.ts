@@ -2,6 +2,7 @@ import { untilAborted } from "@f5-sales-demo/pi-utils";
 import {
 	currentFeeds,
 	F5_STATUSPAGE,
+	f5StatuspageSourceUrl,
 	findComponents,
 	historyFeeds,
 	type StatusBriefing,
@@ -141,14 +142,8 @@ function clean(value: string, max = 200): string {
 }
 
 function noticeLink(notice: StatusNotice): string {
-	const url = URL.canParse(notice.link) ? new URL(notice.link) : undefined;
-	if (
-		url?.protocol === "https:" &&
-		!url.username &&
-		!url.password &&
-		(url.origin === F5_STATUSPAGE || url.hostname === "stspg.io")
-	)
-		return url.href;
+	const url = f5StatuspageSourceUrl(notice.link);
+	if (url) return url;
 	return /^[a-z0-9]{1,40}$/.test(notice.id) ? `${F5_STATUSPAGE}/incidents/${notice.id}` : F5_STATUSPAGE;
 }
 

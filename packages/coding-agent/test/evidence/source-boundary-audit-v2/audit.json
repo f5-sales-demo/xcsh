@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c3bd1ff1d36d7dd72a0acfc84fd06764c7f532c3",
-  "fingerprint": "8632ace0dd4a51f3f01240171de7fa1d9051521c217b59172c1250d0b9113d63",
+  "revision": "c73476908230c6ee2eb41589c928a33862cb9d21",
+  "fingerprint": "bf6a7b8e0dee150025b050cec52ef843c7473387a690b535abb1b68dcf6fa64c",
   "counts": {
     "total": 289,
     "components": 135,
@@ -4361,7 +4361,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "39eefd6de6c7c785a0a3f3f3aeb723a724b1dcbc4ecc33f81415b2f1d2c80c6e",
+      "sha256": "1929f32f1ec6e949e35200e2d351031b885a014a76b5a55c303f2625d9af7d13",
       "exports": [
         "AssistantMessageComponent",
         "shouldHideThinkingBlock"
@@ -9023,7 +9023,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "f1b7c471094a6e88e6c450f99f0294d8b03d9c7d5c8f1937ece8b8df5d7af87c",
+      "sha256": "bf70f64638a0838ad8e14612d875041a13e5ece144659ecc3a27fd4cc5276e9b",
       "exports": [
         "TranscriptViewport"
       ],
@@ -17046,6 +17046,7 @@
         "packages/coding-agent/test/sanitize-error-message.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/tools/web-search-render.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/tui/hyperlink.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-console-compound.test.ts",
