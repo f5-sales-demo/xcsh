@@ -72,14 +72,14 @@
       "2bbda348"
     ],
     "packages/coding-agent/src/map/regional-edge-explorer.ts": [
-      "eec33646",
-      "7ee7c3a7",
-      "120d39fb",
-      "e11bd593",
-      "be46d535",
-      "75ab8ed3",
-      "bfc18ea6",
-      "ea5af44e"
+      "c42a3bc3",
+      "46a71397",
+      "25bfe375",
+      "0cc6e206",
+      "8e575bf0",
+      "ec5ce99c",
+      "3ffbe2ab",
+      "11566b37"
     ],
     "packages/coding-agent/src/modes/components/agent-dashboard.ts": [
       "8f6b8437",
@@ -1071,49 +1071,49 @@
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
+      "line": 499,
+      "sink": "truncateToWidth",
+      "entry": "coding-agent-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
       "line": 501,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 503,
+      "line": 516,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 518,
+      "line": 517,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 519,
+      "line": 547,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 549,
+      "line": 553,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 555,
+      "line": 566,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 568,
-      "sink": "truncateToWidth",
-      "entry": "coding-agent-previews"
-    },
-    {
-      "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 643,
+      "line": 641,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },

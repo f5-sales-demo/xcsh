@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { inflateSync } from "node:zlib";
 import {
 	getCellDimensions,
@@ -1362,71 +1362,79 @@ test("renders a continuous 3×3 PoP gradient at measured resolution with evenly 
 });
 
 test("keeps country outlines during the Asia to India zoom and adds India's subdivisions", async () => {
-	const previous = Bun.env.COLORTERM;
-	const view: CloudstatusReport = {
-		...report,
-		briefing: {
-			...report.briefing!,
-			groups: [
-				{
-					...groups[2]!,
-					members: [{ id: "mumbai", name: "Mumbai, India", status: "operational", description: "" }],
-				},
-			],
-		},
-		enrichment: {
-			matched: { mumbai: { name: "mb2-mum", latitude: 19.08, longitude: 72.88 } },
-			unmatched: [],
-		},
+	await initTheme(false, "unicode");
+	const asia = {
+		...groups[2]!,
+		members: [
+			{ id: "mumbai", name: "Mumbai, India", status: "operational", description: "" },
+			{ id: "kolkata", name: "Kolkata, India", status: "operational", description: "" },
+		],
 	};
+	// Kolkata keeps the Bangladesh border inside the same frame as India's subdivisions.
+	const data = selectRegionalEdges(
+		[asia],
+		{
+			mumbai: { name: "mb2-mum", latitude: 19.08, longitude: 72.88 },
+			kolkata: { name: "kolkata", latitude: 22.57, longitude: 88.36 },
+		},
+		{},
+	);
 	let reducedMotion = true;
-	const data = { groups: view.briefing!.groups.filter(group => group.regional), matched: view.enrichment?.matched };
 	const explorer = new RegionalEdgeExplorer({
 		data: () => data,
-		mapStyle: () => "braille",
+		mapStyle: () => "auto",
 		reducedMotion: () => reducedMotion,
+		showImages: () => true,
 		requestRender() {},
 	});
+	const previousProtocol = TERMINAL.imageProtocol;
+	const image = spyOn(RegionalEdgeMapImage.prototype, "render").mockReturnValue(undefined);
+	setTerminalImageProtocol(ImageProtocol.Kitty);
 	const selectNext = () => {
 		explorer.openDropdown(20);
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\r");
 	};
-	const countryInk = "\x1b[38;2;111;140;163m";
-	const subdivisionInk = "\x1b[38;2;137;153;175m";
-	Bun.env.COLORTERM = "truecolor";
+	const render = () => {
+		const rows = explorer.render(76).slice(1, -1);
+		const borders = image.mock.lastCall![3];
+		return {
+			rows,
+			countries: borders.find(layer => layer.kind === "countries"),
+			subdivisions: borders.find(layer => layer.kind === "subdivisions"),
+		};
+	};
 	try {
-		await initTheme(false, "unicode");
-		const world = explorer.render(76).slice(1, -1);
-		expect(world.join("\n")).not.toContain(countryInk);
+		expect(render().countries).toBeUndefined();
 
 		selectNext();
-		const asia = explorer.render(76).slice(1, -1);
-		expect(Bun.stripANSI(asia[0]!)).toContain("Asia ·");
-		expect(asia.join("\n")).toContain(countryInk);
-		expect(asia.join("\n")).not.toContain(subdivisionInk);
+		const continent = render();
+		expect(Bun.stripANSI(continent.rows[0]!)).toContain("Asia ·");
+		expect(continent.countries?.segments.length).toBeGreaterThan(0);
+		expect(continent.subdivisions).toBeUndefined();
 
 		reducedMotion = false;
 		selectNext();
 		await Bun.sleep(190);
-		const inFlight = explorer.render(76).slice(1, -1);
-		expect(inFlight.join("\n")).toContain(countryInk);
-		expect(inFlight).toHaveLength(asia.length);
+		const inFlight = render();
+		expect(inFlight.countries?.segments.length).toBeGreaterThan(0);
+		expect(inFlight.rows).toHaveLength(continent.rows.length);
 
 		const deadline = Date.now() + 1600;
-		let india = explorer.render(76).slice(1, -1);
-		while (!india.some(line => line.includes(subdivisionInk)) && Date.now() < deadline) {
+		let india = render();
+		while (india.subdivisions?.opacity !== 1 && Date.now() < deadline) {
 			await Bun.sleep(20);
-			india = explorer.render(76).slice(1, -1);
+			india = render();
 		}
-		expect(Bun.stripANSI(india[0]!)).toContain("India ·");
-		expect(india.join("\n")).toContain(countryInk);
-		expect(india.join("\n")).toContain(subdivisionInk);
-		expect(india).toHaveLength(asia.length);
+		expect(Bun.stripANSI(india.rows[0]!)).toContain("India ·");
+		expect(india.countries?.segments.length).toBeGreaterThan(0);
+		expect(india.subdivisions?.opacity).toBe(1);
+		expect(india.subdivisions?.segments.length).toBeGreaterThan(0);
+		expect(india.rows).toHaveLength(continent.rows.length);
 	} finally {
 		explorer.unmount();
-		if (previous === undefined) delete Bun.env.COLORTERM;
-		else Bun.env.COLORTERM = previous;
+		image.mockRestore();
+		setTerminalImageProtocol(previousProtocol);
 	}
 });
 
@@ -1672,7 +1680,8 @@ test("resolves Japanese islands and nearby straits in the country-scale land atl
 		{ name: "Tokyo", latitude: 35.66, longitude: 139.72 },
 		{ name: "Osaka", latitude: 34.69, longitude: 135.5 },
 	];
-	const camera = countryCamera("Japan", sites)!;
+	// Use a geographic frame that includes Sado to exercise the country-scale atlas.
+	const camera: MapBounds = [127, 30, 147, 46];
 	const size = regionalEdgeMapSize(163, 49, true);
 	const [west, southEdge, east, northEdge] = fitMercatorFrame(camera, size.aspect, false);
 	const [label, ...map] = renderRegionalEdgeMap(sites, 163, "braille", undefined, {

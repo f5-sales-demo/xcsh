@@ -145,9 +145,7 @@ function regionalEntries(data: RegionalEdgeMapData, world: Entry): { entries: En
 				parent: continent,
 				title: country,
 				depth: 1,
-				bounds: territory?.bounds
-					? metroCamera(territory.bounds, countrySites)
-					: countryCamera(country, countrySites),
+				bounds: countryCamera(country, countrySites, territory?.bounds),
 				boundaries: territory?.layer ? [{ ...territory.layer, color: countryInternationalBorder }] : boundaries,
 				land: territory?.land ?? detail?.land,
 				water: territory && code ? () => metroWater(code, country) : detail && (() => detail.water),
