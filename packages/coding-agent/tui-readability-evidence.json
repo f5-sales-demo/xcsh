@@ -142,14 +142,14 @@
       "85a6a935"
     ],
     "packages/coding-agent/src/modes/components/cloudstatus-card.ts": [
-      "b5588d7c",
-      "36bdc00d",
-      "302b9468",
-      "32f9ea42",
-      "86c6d702",
-      "0a29f3d9",
-      "f534d1c0",
-      "54e81927"
+      "90d5bace",
+      "38ea2365",
+      "7c28eff0",
+      "ff21d17d",
+      "d18e6041",
+      "b2aacd1e",
+      "9c37c233",
+      "6fa80260"
     ],
     "packages/coding-agent/src/modes/components/command-center.ts": [
       "fb677c75",
@@ -1271,7 +1271,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 221,
+      "line": 225,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

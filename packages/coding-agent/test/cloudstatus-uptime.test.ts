@@ -160,13 +160,11 @@ test("loads published 90-day and shorter uptime bands when Service Status is ope
 			?.trimStart(),
 	).toStartWith("90 days ago");
 	expect(
-		view(126)
+		publicView
 			.split("\n")
 			.find(line => line.includes("Services ·"))
-			?.trimEnd()
-			.endsWith("Operational"),
-	).toBe(true);
-	expect(view(126)).not.toContain("Services · Operational");
+			?.trim(),
+	).toBe(`${theme.nav.expand} Services · 4`);
 	expanded.add("cloud:group:servicegroup");
 	expanded.add("cloud:uptime:dns");
 	expanded.add("cloud:uptime:dns:2026-10-01");
@@ -355,8 +353,7 @@ test("keeps public PoP names and adds authenticated metadata to normalized statu
 	expect(card.rowDisclosures.some(control => control.id === "cloud:group:oceania")).toBe(true);
 	expanded.add("cloud:group:northamerica");
 	card.setExpandedRows(expanded);
-	const withoutStatus = (value: string) => value.replace(/ {2,}Operational$/gm, "");
-	const authenticated = withoutStatus(lines());
+	const authenticated = lines();
 	expect(authenticated).toContain("North America PoPs · 4\n    Canada, Toronto, tr2-tor");
 	expect(authenticated).toContain("    United States, VA, Ashburn, dc12-ash (?)");
 	expect(authenticated).toContain("    Ashburn (b-dc12), VA, United States");
@@ -382,7 +379,7 @@ test("keeps public PoP names and adds authenticated metadata to normalized statu
 	expect(lines()).not.toContain("Toronto");
 	expanded.add("cloud:group:northamerica");
 	card.report = { ...view, enrichment: undefined };
-	const publicRows = withoutStatus(lines());
+	const publicRows = lines();
 	expect(publicRows).not.toContain("Regional Edge map");
 	expect(publicRows).toContain("North America PoPs · 4\n    Ashburn (dc12), VA, United States\n    Toronto, Canada");
 	expect(publicRows).not.toContain("tr2-tor");
@@ -418,6 +415,42 @@ const regionalReport: CloudstatusReport = {
 		unmatched: [],
 	},
 };
+
+test("colors the disclosure and title only for affected service and PoP groups", async () => {
+	await initTheme(false, "unicode");
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		{
+			...regionalReport,
+			briefing: {
+				...regionalReport.briefing!,
+				groups: regionalReport.briefing!.groups.map(group => {
+					if (group.id === "asia") return { ...group, status: "partial_outage" };
+					if (group.id === "servicegroup") {
+						const [dns, ...other] = group.members;
+						return { ...group, members: [{ ...dns!, status: "degraded_performance" }, ...other] };
+					}
+					return group;
+				}),
+			},
+		},
+		() => {},
+	);
+	for (const width of [36, 120]) {
+		const rows = card.render(width);
+		expect(rows.find(line => line.includes("Asia PoPs"))?.trimStart()).toBe(
+			theme.fg("error", `${theme.nav.expand} Asia PoPs · 1`),
+		);
+		expect(rows.find(line => line.includes("Services ·"))?.trimStart()).toBe(
+			theme.fg("error", `${theme.nav.expand} Services · 1 of 4 affected`),
+		);
+		expect(rows.find(line => line.includes("North America PoPs"))?.trimStart()).toBe(
+			theme.fg("text", `${theme.nav.expand} North America PoPs · 1`),
+		);
+		expect(rows.filter(line => line.includes("Operational"))).toHaveLength(1);
+	}
+	card.unmount();
+});
 
 test("opens and closes individual PoP groups inline with mouse and keyboard", async () => {
 	await initTheme(false, "unicode");

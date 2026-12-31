@@ -50,6 +50,10 @@ function statusLabel(value: string): string {
 	return value.replaceAll("_", " ").replace(/^./, first => first.toUpperCase());
 }
 
+function hasServiceProblem(status: string): boolean {
+	return status === "degraded_performance" || status.endsWith("_outage") || status === "critical";
+}
+
 export function statusNoticeDocument(notice: StatusNotice): string {
 	const literal = (value: string) => safeToolText(value).replace(/[\\`*_{}[\]<>#~|!]/g, "\\$&");
 	const heading = notice.kind === "maintenance" ? "Maintenance" : "Incident";
@@ -223,35 +227,26 @@ export class CloudstatusCardComponent implements Component {
 			if (destination) lines.push(pad + destination);
 		};
 		type RowOptions = {
-			status?: string;
+			problem?: boolean;
 			muted?: boolean;
 			href?: string;
 			wrap?: boolean;
 			info?: { key: string; text: string };
 		};
-		const row = (title: string, depth: number, { status = "", muted, href, wrap, info }: RowOptions, marker = "") => {
+		const row = (title: string, depth: number, { problem, muted, href, wrap, info }: RowOptions, marker = "") => {
 			const pad = indent(depth);
 			const available = width - pad.length;
-			const statusText = safeToolText(statusLabel(status));
-			const statusWidth = visibleWidth(statusText);
-			const showStatus = statusWidth > 0 && available >= statusWidth + 6;
 			const label = safeToolText(marker + title);
-			const headingWidth = available - (showStatus ? statusWidth + 2 : 0);
-			const showInfo = headingWidth >= 6 ? info : undefined;
+			const showInfo = available >= 6 ? info : undefined;
 			const infoWidth = showInfo ? 4 : 0;
-			const continuation = wrap ? Math.min(visibleWidth(marker), Math.max(0, headingWidth - infoWidth - 1)) : 0;
+			const continuation = wrap ? Math.min(visibleWidth(marker), Math.max(0, available - infoWidth - 1)) : 0;
 			const [heading = "", ...rest] = wrap
-				? wrapTextWithAnsi(label, headingWidth - infoWidth - continuation)
-				: [truncateToWidth(label, headingWidth - infoWidth)];
+				? wrapTextWithAnsi(label, available - infoWidth - continuation)
+				: [truncateToWidth(label, available - infoWidth)];
 			const headingEnd = pad.length + visibleWidth(heading);
-			const gap = showStatus ? " ".repeat(available - visibleWidth(heading) - infoWidth - statusWidth) : "";
-			const rightStatus = showStatus ? gap + theme.fg(statusColor(status), statusText) : "";
-			const control = {
-				row: lines.length,
-				start: pad.length,
-				end: headingEnd + infoWidth + visibleWidth(rightStatus),
-			};
-			const painted = (href && link(href, heading)) || theme.fg(muted ? "muted" : "text", heading);
+			const control = { row: lines.length, start: pad.length, end: headingEnd + infoWidth };
+			const tone = problem ? "error" : muted ? "muted" : "text";
+			const painted = (href && link(href, heading)) || theme.fg(tone, heading);
 			if (showInfo)
 				disclosures.push({
 					id: this.#key(showInfo.key),
@@ -260,10 +255,8 @@ export class CloudstatusCardComponent implements Component {
 					end: headingEnd + infoWidth,
 					tooltip: { above: true, lines: [{ text: showInfo.text }] },
 				});
-			lines.push(pad + painted + (showInfo ? theme.fg("muted", " (?)") : "") + rightStatus);
-			for (const part of rest) lines.push(pad + " ".repeat(continuation) + theme.fg(muted ? "muted" : "text", part));
-			if (statusText && !showStatus && status !== "operational" && status !== "unknown")
-				write(statusText, depth + 1, statusColor(status));
+			lines.push(pad + painted + (showInfo ? theme.fg("muted", " (?)") : ""));
+			for (const part of rest) lines.push(pad + " ".repeat(continuation) + theme.fg(tone, part));
 			return control;
 		};
 		const fold = (
@@ -410,7 +403,7 @@ export class CloudstatusCardComponent implements Component {
 				.filter(Boolean)
 				.join(" · ");
 			row(safeToolText(title), depth, {
-				status: component.status,
+				problem: hasServiceProblem(component.status),
 				muted,
 				wrap,
 				info: description ? { key: `info:component:${component.id}`, text: description } : undefined,
@@ -424,7 +417,7 @@ export class CloudstatusCardComponent implements Component {
 		const groupOptions = (group: StatusGroup, f5: boolean): RowOptions => {
 			const description = f5 && group.name === "Services" ? "" : distinctDescription(group);
 			return {
-				status: group.status,
+				problem: hasServiceProblem(group.status) || group.members.some(member => hasServiceProblem(member.status)),
 				info: description ? { key: `info:group:${group.id}`, text: description } : undefined,
 			};
 		};
