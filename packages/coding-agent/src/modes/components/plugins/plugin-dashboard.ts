@@ -126,6 +126,7 @@ function readinessAction(plugin: DashboardPlugin): "Finish setup" | "Retry" | un
 }
 
 function readinessGuidance(plugin: DashboardPlugin): string | undefined {
+	if (plugin.readiness?.guidance) return plugin.readiness.guidance;
 	switch (plugin.readiness?.reason) {
 		case "unsupported_host":
 			return `Use a supported host: ${plugin.lifecycle?.hosts?.join(", ") || "see Details"}.`;
@@ -963,7 +964,12 @@ export class PluginDashboard extends Container {
 				plugin.readiness.state === "ready"
 					? {
 							kind: "success",
-							message: `${contributionsReloaded ? "Upgrade completed. " : ""}${plugin.displayName ?? plugin.name} is ready.`,
+							message: [
+								`${contributionsReloaded ? "Upgrade completed. " : ""}${plugin.displayName ?? plugin.name} is ready.`,
+								readinessGuidance(plugin),
+							]
+								.filter(Boolean)
+								.join(" "),
 						}
 					: {
 							kind: "warning",

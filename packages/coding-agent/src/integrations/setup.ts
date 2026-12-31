@@ -1,3 +1,4 @@
+import type { MarketplacePluginLifecycle } from "../extensibility/plugins/marketplace/types";
 import { presentation } from "../extensibility/presentation";
 import { installArchive } from "../host/archive";
 import { host } from "../host/host";
@@ -193,6 +194,60 @@ export async function executeReviewedSetup<T>(
 	return handle.verifyAfterSetup(reviewedPlan, signal);
 }
 
+/** Run only the declared installer prefix. Authentication still needs a terminal. */
+export async function executeCatalogPrerequisites(
+	handle: IntegrationHandle<unknown>,
+	lifecycle: MarketplacePluginLifecycle,
+	run: SetupStepRunner = runSetupStep,
+): Promise<IntegrationSnapshot> {
+	if (
+		!handle.setupPlan ||
+		lifecycle.readiness?.kind !== "integration" ||
+		lifecycle.readiness.action !== "setup" ||
+		lifecycle.readiness.id !== handle.id ||
+		lifecycle.setupAuthorization !== "install"
+	)
+		throw new Error("Plugin setup requires an interactive terminal");
+	const effects = (lifecycle.setupEffects ?? []).filter(
+		effect =>
+			effect.unattended &&
+			effect.kind === "install" &&
+			!effect.stdin &&
+			(!effect.platform || effect.platform === process.platform),
+	);
+	if (!effects.length) throw new Error("Plugin setup requires an interactive terminal");
+
+	const current = await handle.get();
+	if (current.reason !== "cli_missing") return current;
+	const plan = handle.prepareSetup ? await handle.prepareSetup() : handle.setupPlan;
+	const firstInteractive = plan.steps.findIndex(step => step.kind !== "install" || step.stdin);
+	const installers = firstInteractive < 0 ? plan.steps : plan.steps.slice(0, firstInteractive);
+	let next = 0;
+	for (const step of installers) {
+		const index = effects.findIndex(
+			(effect, i) =>
+				i >= next &&
+				!step.archive &&
+				effect.argv.length === step.argv.length &&
+				effect.argv.every((arg, j) => arg === step.argv[j]) &&
+				!step.environment?.some(name => !effect.environment?.includes(name)),
+		);
+		if (index < 0) throw new Error("Prerequisite changed. Review plugin setup in an interactive terminal.");
+		next = index + 1;
+	}
+	if (!installers.length || plan.guidedAction || plan.requiredEnvironment.length || plan.pluginDependencies.length)
+		throw new Error("Plugin setup requires an interactive terminal");
+
+	await plan.validate?.();
+	for (const step of installers) {
+		if (await step.isSatisfied?.()) continue;
+		if (handle.setupPlan !== plan) throw new Error("Setup plan changed. Review plugin setup again.");
+		if ((await run(step)) !== 0)
+			throw new Error("Prerequisite installation failed. Check package availability and privileges.");
+	}
+	return handle.verifyAfterSetup(plan);
+}
+
 /**
  * Consume install-scoped setup authorization only for the reviewed root plugin.
  * Indirect installation surfaces deliberately return without inspecting handles.
@@ -224,6 +279,6 @@ export async function executeInstallAuthorizedSetup(
 	const current = await handle.get(options.signal);
 	if (current.state !== "setup_required" && current.state !== "degraded") return current;
 	const plan = handle.prepareSetup ? await handle.prepareSetup(options.signal) : handle.setupPlan!;
-	await options.review?.(handle, plan);
+	if (plan.steps.length || plan.guidedAction) await options.review?.(handle, plan);
 	return executeReviewedSetup(handle, plan, options.run, options.signal);
 }
