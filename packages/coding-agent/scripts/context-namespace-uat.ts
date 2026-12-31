@@ -9,6 +9,7 @@ import { getAgentDbPath } from "@f5-sales-demo/pi-utils";
 import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { parseDocument } from "yaml";
 import { liteLLMGateway } from "../src/config/litellm-audit";
+import { contextRequiredMessage } from "../src/routing/context-admission";
 import { TENANT_OVERVIEW_TOOL } from "../src/routing/tenant-overview-intent";
 import {
 	TENANT_IDM_PATH,
@@ -123,6 +124,17 @@ async function waitFor<T>(
 	throw new Error(`Timed out waiting for ${label}`);
 }
 
+function viewportContains(view: string, text: string): boolean {
+	if (view.includes(text)) return true;
+	// Dialogs put a border on each line, including wrapped text at narrow widths.
+	return view
+		.split("\n")
+		.map(line => line.trim().replace(/^(?:[│|]|[╰+][─-])\s*|\s*[│|]$/g, ""))
+		.join(" ")
+		.replace(/\s+/g, " ")
+		.includes(text);
+}
+
 function applicationArgs(profile: Profile, flags: string[], resume?: string[], useSessionDir = true) {
 	const args = executable ? [executable] : profile.args.slice(0, 2);
 	const common = profile.args.slice(2);
@@ -168,7 +180,11 @@ function terminalSession(profile: Profile, flags: string[], resume?: string[], u
 			(_, row) =>
 				terminal.buffer.active.getLine(terminal.buffer.active.viewportY + row)?.translateToString(true) ?? "",
 		).join("\n");
-	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label), timeout?: number) =>
+	const wait = (
+		label: string,
+		match: (view: string) => boolean = view => viewportContains(view, label),
+		timeout?: number,
+	) =>
 		waitFor(
 			async () => {
 				await updates;
@@ -239,8 +255,11 @@ function herdrSession(profile: Profile, command: string) {
 	const pane = (narrow ? created.pane : created.root_pane).pane_id as string;
 	const ansi = () => herdr("pane", "read", pane, "--source", "visible", "--ansi", "--raw");
 	const screen = () => Bun.stripANSI(ansi());
-	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label), timeout?: number) =>
-		waitFor(() => match(screen()), label, timeout);
+	const wait = (
+		label: string,
+		match: (view: string) => boolean = view => viewportContains(view, label),
+		timeout?: number,
+	) => waitFor(() => match(screen()), label, timeout);
 	const send = (...inputs: string[]) => {
 		for (const input of inputs) {
 			const key = herdrKeys.get(input) ?? (/^[a-z0-9]$/.test(input) ? input : undefined);
@@ -267,9 +286,11 @@ function herdrSession(profile: Profile, command: string) {
 		resize: undefined,
 		async command(text: string) {
 			send(text);
-			await wait(`command in editor: ${text.split(/\s+/).slice(0, 2).join(" ")}`, view =>
-				view.split("\n").some(line => /^[╰+][─-]/.test(line) && line.includes(text.slice(0, 24))),
-			);
+			await wait(`command in editor: ${text.split(/\s+/).slice(0, 2).join(" ")}`, view => {
+				const lines = view.split("\n");
+				const editorTop = lines.findLastIndex(line => /^[╭+][─-]/.test(line));
+				return editorTop >= 0 && viewportContains(lines.slice(editorTop + 1).join("\n"), text.slice(0, 24));
+			});
 			send(enter);
 		},
 		generation: () => {
@@ -1173,7 +1194,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			);
 		});
 	};
-	const closePicker = (label: string) => app.wait(`closed ${label}`, view => !view.includes(label));
+	const closePicker = (label: string) => app.wait(`closed ${label}`, view => !viewportContains(view, label));
 	const namespaceRow = (name: string) =>
 		app.wait(`${name} namespace row`, view =>
 			view
@@ -1260,6 +1281,11 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			assert.equal(request.credential, "delegated");
 			assert.equal(request.path, `/api/config/namespaces/${namespace}/${kind}s`);
 			await app.wait(`namespace selection ${namespace} · 0 returned`);
+			assert.equal(
+				requests.slice(after).filter(entry => entry.path.endsWith(`/${kind}s`)).length,
+				1,
+				`One submission produces one ${kind} request`,
+			);
 			app.send(esc);
 			await closePicker("· 0 returned");
 		}
@@ -1296,7 +1322,6 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		[
 			"cold start without model or applied profile",
 			async () => {
-				await app.ready();
 				await app.wait("Add Model Provider");
 				app.send(esc);
 				await app.wait(
@@ -1879,13 +1904,26 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("alpha:west");
 				await app.wait(alphaMarker);
 				assert(!app.screen().includes(bravoMarker));
+				await checkLoadBalancerScope("alpha", "west");
 				await selectNamespace("west-internal");
 				assert.equal((await journal("alpha", "west-internal")).header.id, old.header.id);
 
+				// Tenant switches open the fresh overview below the resumed transcript.
 				await switchTenant("bravo", "bravo", "bravo-only");
+				await app.wait("Tenant Overview · bravo");
+				app.send(pageUp);
 				await app.wait(bravoMarker);
+				assert(!app.screen().includes(alphaMarker));
+				assert.equal((await journal("bravo", "bravo-only")).header.id, bravo.header.id);
+				await checkLoadBalancerScope("bravo", "bravo-only");
+
 				await switchTenant("alpha", "alpha", "west-internal");
+				await app.wait("Tenant Overview · alpha");
+				app.send(pageUp);
 				await app.wait(alphaMarker);
+				assert(!app.screen().includes(bravoMarker));
+				assert.equal((await journal("alpha", "west-internal")).header.id, old.header.id);
+				await checkLoadBalancerScope("alpha", "west-internal");
 				await selectNamespace("default");
 				assert.equal((await journal("alpha", "default")).header.id, old.header.id);
 
@@ -2119,7 +2157,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				for (const type of ["builtins", "empty"] as const) {
 					options.inventory = type;
 					await app.command("/namespace list");
-					await app.wait("Create an application namespace if your key has permission");
+					await app.wait(
+						"namespace creation guidance",
+						view =>
+							viewportContains(view, "Create an application namespace if your key has permission") ||
+							(view.includes("Create if permitted") && view.includes("/namespace create NAME")),
+					);
 					await app.wait(type === "builtins" ? "shared" : "0 namespaces visible to the active connection");
 				}
 				options.inventory = "partial";
@@ -2139,8 +2182,20 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				profile.env.XCSH_API_URL = server.url.origin;
 				profile.env.XCSH_API_TOKEN = credentials.plain;
 				await replay("--no-session");
+				await waitFor(
+					() => routeRequests(after, "operating").some(request => request.credential === "plain"),
+					"ambient credential startup validation",
+				);
+				const beforeUnboundCommand = requests.length;
+				const beforeUnboundModel = fixture.modelRequests.length;
 				await app.command("/namespace list");
-				await app.wait("Choose an F5 XC profile with /context first.");
+				await app.wait(contextRequiredMessage);
+				assert.deepEqual(requests.slice(beforeUnboundCommand), [], "Typed command made no XC requests");
+				assert.equal(
+					fixture.modelRequests.slice(beforeUnboundModel).filter(request => request.method === "POST").length,
+					0,
+					"Typed command made no inference request",
+				);
 				delete profile.env.XCSH_API_URL;
 				delete profile.env.XCSH_API_TOKEN;
 				await replay("--no-session");
