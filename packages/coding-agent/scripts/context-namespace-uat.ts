@@ -1192,7 +1192,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			);
 		});
 	};
-	const closePicker = (label: string) => app.wait(`closed ${label}`, view => !view.includes(label));
+	const closePicker = (label: string) => app.wait(`closed ${label}`, view => !viewportContains(view, label));
 	const namespaceRow = (name: string) =>
 		app.wait(`${name} namespace row`, view =>
 			view
@@ -1320,7 +1320,6 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		[
 			"cold start without model or applied profile",
 			async () => {
-				await app.ready();
 				await app.wait("Add Model Provider");
 				app.send(esc);
 				await app.wait(
