@@ -602,7 +602,7 @@ for (const [from, to, arrow, duration] of [
 			requestRender: () => renderRequests++,
 		});
 		const render = () => explorer.render(100).slice(1, -1).join("\n");
-		let now = performance.now();
+		let now = Math.floor(performance.now());
 		const clock = spyOn(performance, "now").mockImplementation(() => now);
 		const advance = async (milliseconds: number) => {
 			for (let elapsed = 0; elapsed < milliseconds; elapsed += 50) {
@@ -653,7 +653,7 @@ test("passes through fitted geographic waypoints in both directions", async () =
 		requestRender: () => renderRequests++,
 	});
 	const image = spyOn(RegionalEdgeMapImage.prototype, "render").mockReturnValue(undefined);
-	let now = performance.now();
+	let now = Math.floor(performance.now());
 	const clock = spyOn(performance, "now").mockImplementation(() => now);
 	setTerminalImageProtocol(ImageProtocol.Kitty);
 

@@ -8,6 +8,7 @@ import {
 	inventoryCollectionPath,
 	inventoryObjectPath,
 } from "./console-inventory";
+import { assertCurrentConversationContext } from "./context-execution";
 import { type InventoryReadOptions, inventoryReadPath, isInventoryObjectName } from "./http-load-balancer-inventory";
 import { ORIGIN_POOL_COLLECTION_PATH, TCP_LOAD_BALANCER_COLLECTION_PATH } from "./origin-pool-inventory";
 import {
@@ -533,6 +534,8 @@ export class XCSHApiClient {
 		const requestSignal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
 		const url = `${this.#apiUrl}${path}`;
 		if (this.#delegatedTenant) assertDelegatedRequest(this.#apiUrl, url);
+		assertCurrentConversationContext();
+		requestSignal.throwIfAborted();
 		const response = await this.#fetch(url, {
 			redirect: "error",
 			method,
@@ -601,6 +604,7 @@ export class XCSHApiClient {
 		let lastStatus: number | undefined;
 
 		for (let attempt = 0; attempt < maxAttempts; attempt++) {
+			assertCurrentConversationContext();
 			let response: Response;
 			try {
 				const start = performance.now();

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "1ed41b62a906573209ec3da446bd2e55c2029e5a",
-  "fingerprint": "fbc1edff008284e8a64d98390da80e847ba2be16d6a0d6de44a01aa6c050b11e",
+  "revision": "95e82da2cc29aec723cd280caf20d2e3578b349b",
+  "fingerprint": "7be8b1fca8dbf50c9ea6e4f57bb1767b5d5a8812fd9390194ebac351214fd203",
   "counts": {
     "total": 289,
     "components": 135,
@@ -10011,6 +10011,7 @@
         "settings-mutation"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/modes/print-mode-json-events.test.ts",
         "packages/coding-agent/test/modes/print-mode-json-header.test.ts",
         "packages/coding-agent/test/modes/print-mode-required-tool.test.ts",
@@ -11372,7 +11373,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "e6907a7e76dbf5455e5921c1bfeb275a510eacb3ecb5e94cc5eb2cc3fa54fa51",
+      "sha256": "e424991a67eab0ac2b24705debf56570157684d1b0af522ca3c4eb37d1b73aac",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
