@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type {
+	InstalledPluginEntry,
 	InstalledPluginSummary,
 	MarketplaceManager,
 	MarketplacePluginEntry,
@@ -27,12 +28,11 @@ export interface PreparedPluginInstall {
 		scope: PluginScope;
 		force: boolean;
 		catalogRevision: string;
-		dependencyPlanRevision: string;
-		installedRegistryRevision: string;
+		revision: string;
+		dependencyPlan: ReturnType<typeof resolvePluginDependencyPlan>;
 		setupRequired: boolean;
 		setupAuthorization: "separate" | "install";
 	};
-	warnings: string[];
 }
 
 export interface PreparedInstalledPluginAction {
@@ -153,24 +153,19 @@ export async function preparePluginInstall(
 	scope: PluginScope,
 	force: boolean,
 ): Promise<PreparedPluginInstall> {
-	const preview = await manager.previewMarketplacePlugins([marketplace]);
-	const catalog = preview.plugins.find(item => item.marketplace === marketplace && item.plugin.name === name)?.plugin;
-	if (!catalog)
-		throw new Error(
-			preview.failed.includes(marketplace)
-				? `Marketplace "${marketplace}" is unavailable and has no cached entry for "${name}".`
-				: `Plugin "${name}" was not found in marketplace "${marketplace}".`,
-		);
-	const pluginId = `${name}@${marketplace}`;
-	const existing = (await manager.listInstalledPlugins()).find(
-		summary => summary.id === pluginId && summary.scope === scope,
-	);
-	if (existing && !force)
+	const {
+		plugin: catalog,
+		version,
+		existing,
+		dependencyPlan,
+		revision,
+	} = await manager.inspectReviewedPluginInstall(name, marketplace, scope, force);
+	const pluginId = buildPluginId(name, marketplace);
+	if (existing.length && !force)
 		throw new Error(
 			`Plugin "${pluginId}" is already installed in ${scope} scope. Use --force to review a reinstall.`,
 		);
-	const oldEntry = existing?.entries[0];
-	const version = catalog.version ?? "resolved manifest version";
+	const oldEntry = existing[0];
 	const enabledAfter = oldEntry
 		? oldEntry.enabled === false
 			? "Disabled (preserved)"
@@ -179,24 +174,11 @@ export async function preparePluginInstall(
 			? "Disabled"
 			: "Enabled";
 	const catalogRevision = pluginCatalogRevision(catalog);
-	const dependencyPlan = resolvePluginDependencyPlan(
-		{
-			name: marketplace,
-			owner: { name: marketplace },
-			plugins: preview.plugins.filter(item => item.marketplace === marketplace).map(item => item.plugin),
-		},
-		name,
-		scope,
-	);
-	const dependencyPlanRevision = JSON.stringify(dependencyPlan);
 	return {
 		review: {
 			identity: `plugin:${pluginId}:${scope}`,
 			scope: `${scope} plugin registry`,
-			revision: JSON.stringify({
-				catalogRevision,
-				installed: existing ? installedRevision({ summary: existing, entry: oldEntry! }) : null,
-			}),
+			revision,
 			changes: [
 				{
 					field: "Installed version",
@@ -223,7 +205,7 @@ export async function preparePluginInstall(
 							: "Require a separate setup review",
 				},
 			],
-			consequence: `${force ? "Reinstalls" : "Installs"} this exact catalog entry and writes the ${scope} registry. Lifecycle: ${catalog.lifecycle.mode}; setup ${catalog.lifecycle.setupRequired ? "required" : "not required"}. ${catalog.lifecycle.setupRequired && catalog.lifecycle.setupAuthorization === "install" ? "Confirming this direct install authorizes its declared setup plan without a second prompt. " : ""}${preview.failed.length ? `The preview used last-known data for ${preview.failed.join(", ")}; confirmation will require a fresh catalog.` : "The catalog preview is current."} --force controls replacement only; this review is still required.`,
+			consequence: `${force ? "Reinstalls" : "Installs"} the reviewed package and dependencies and writes the ${scope} registry. Lifecycle: ${catalog.lifecycle.mode}; setup ${catalog.lifecycle.setupRequired ? "required" : "not required"}. ${catalog.lifecycle.setupRequired && catalog.lifecycle.setupAuthorization === "install" ? "Confirming this direct install authorizes its declared setup plan without a second prompt. " : ""} --force controls replacement only; this review is still required.`,
 		},
 		target: {
 			name,
@@ -231,12 +213,11 @@ export async function preparePluginInstall(
 			scope,
 			force,
 			catalogRevision,
-			dependencyPlanRevision,
-			installedRegistryRevision: JSON.stringify(existing?.entries ?? []),
+			revision,
+			dependencyPlan,
 			setupRequired: catalog.lifecycle.setupRequired,
 			setupAuthorization: catalog.lifecycle.setupAuthorization ?? "separate",
 		},
-		warnings: preview.failed.map(source => `Using last-known catalog data for ${source}.`),
 	};
 }
 
@@ -244,30 +225,10 @@ export async function executePluginInstall(
 	manager: MarketplaceManager,
 	target: PreparedPluginInstall["target"],
 	assertCurrent?: () => void,
-): Promise<void> {
-	const refresh = await manager.refreshMarketplaces([target.marketplace]);
-	if (refresh.failed.includes(target.marketplace))
-		throw new Error(`Marketplace "${target.marketplace}" could not be refreshed; installation was not started.`);
-	await manager.installPlugin(target.name, target.marketplace, {
-		force: target.force,
-		scope: target.scope,
-		review: {
-			validate: (marketplace, catalog, installed) => {
-				assertCurrent?.();
-				const entry = catalog.plugins.find(plugin => plugin.name === target.name);
-				const id = buildPluginId(target.name, marketplace.name);
-				if (
-					!marketplace.enabled ||
-					!entry ||
-					pluginCatalogRevision(entry) !== target.catalogRevision ||
-					JSON.stringify(resolvePluginDependencyPlan(catalog, target.name, target.scope)) !==
-						target.dependencyPlanRevision ||
-					JSON.stringify(installed[id] ?? []) !== target.installedRegistryRevision
-				) {
-					throw new StaleActionReviewError();
-				}
-			},
-		},
+): Promise<InstalledPluginEntry> {
+	return manager.installReviewedPlugin(target.name, target.marketplace, target.scope, target.force, revision => {
+		assertCurrent?.();
+		if (revision !== target.revision) throw new StaleActionReviewError();
 	});
 }
 

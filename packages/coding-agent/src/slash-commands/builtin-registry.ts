@@ -174,24 +174,31 @@ export async function reviewInteractivePluginInstall(
 		return current;
 	};
 	const prepared = await resolve();
+	let installedPath: string | undefined;
 	const outcome = await runReviewedAction(ctx, "plugin installation", {
 		review: prepared.review,
 		onOpen: () => request.onReview?.(prepared.review),
 		resolve,
-		execute: target => executePluginInstall(manager, target, assertCurrent),
+		execute: async target => {
+			installedPath = (await executePluginInstall(manager, target, assertCurrent)).installPath;
+		},
 	});
 	if (outcome === "busy") return "Another reviewed action is already open.";
 	if (outcome === "unresolved") return "Plugin installation remains unresolved; retry from a fresh review.";
 	if (outcome !== "succeeded") return;
 	const installedId = `${name}@${marketplace}`;
 	const installedCopy = (await manager.listInstalledPlugins({ readOnly: true })).find(
-		entry => entry.id === installedId && entry.scope === scope && entry.effectiveEnabled && !entry.shadowedBy,
+		entry => entry.id === installedId && entry.scope === scope,
 	);
+	if (!installedCopy || !installedPath || installedCopy.entries[0]?.installPath !== installedPath) {
+		throw new StaleActionReviewError();
+	}
+	const loadsHere = installedCopy.effectiveEnabled && !installedCopy.shadowedBy;
 	await ctx.refreshSlashCommandState(undefined, {
 		reloadExtensions: true,
-		requiredPluginPath: installedCopy?.entries[0]?.installPath,
+		requiredPluginPath: loadsHere ? installedPath : undefined,
 	});
-	const handles = ctx.session?.extensionRunner?.getAllRegisteredIntegrations() ?? [];
+	const handles = loadsHere ? (ctx.session?.extensionRunner?.getAllRegisteredIntegrations() ?? []) : [];
 	const installed = t("commands.plugin.installed", { name, marketplace });
 	const reviewLines: string[] = [];
 	const setupResult = await executeInstallAuthorizedSetup({
@@ -209,7 +216,7 @@ export async function reviewInteractivePluginInstall(
 	});
 	if (setupResult) {
 		await personProfileService.reconcileFromCollectors(undefined, 0);
-		const dependencies = JSON.parse(prepared.target.dependencyPlanRevision) as Array<{ pluginId: string }>;
+		const dependencies = prepared.target.dependencyPlan;
 		return [
 			installed,
 			...reviewLines,
