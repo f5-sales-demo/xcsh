@@ -75,7 +75,14 @@ countryCodes.set("united states of america", "US");
 
 function latitudeLongitude(site: RegionalEdge): [latitude: number, longitude: number] | undefined {
 	const { latitude, longitude } = site;
-	if (latitude === undefined || longitude === undefined || !Number.isFinite(latitude) || !Number.isFinite(longitude))
+	if (
+		latitude === undefined ||
+		longitude === undefined ||
+		!Number.isFinite(latitude) ||
+		!Number.isFinite(longitude) ||
+		Math.abs(latitude) > 90 ||
+		Math.abs(longitude) > 180
+	)
 		return;
 	return [latitude, longitude];
 }
@@ -146,22 +153,27 @@ export function countryCode(name: string): string | undefined {
 	);
 }
 
-export function countryCamera(name: string, sites: readonly RegionalEdge[]): MapBounds | undefined {
-	const code = countryCode(name);
+export function countryCamera(
+	name: string,
+	sites: readonly RegionalEdge[],
+	territoryBounds?: MapBounds,
+): MapBounds | undefined {
 	const points = siteBounds(sites);
-	// Canada spans far beyond the geography covered by its Regional Edge sites.
-	if (code === "CA" && points) return fitBounds(points);
-	const country = code ? countryBounds[code] : undefined;
-	const contains = Boolean(
-		country &&
+	if (territoryBounds) {
+		const territory = metroCamera(territoryBounds, sites);
+		if (
+			territory &&
 			(!points ||
-				(points[0] >= country[0] - 1 &&
-					points[1] >= country[1] - 1 &&
-					points[2] <= country[2] + 1 &&
-					points[3] <= country[3] + 1)),
-	);
-	const box = contains ? country : points;
-	return box && fitBounds(box);
+				(points[0] >= territory[0] &&
+					points[1] >= territory[1] &&
+					points[2] <= territory[2] &&
+					points[3] <= territory[3]))
+		)
+			return territory;
+	}
+	const code = countryCode(name);
+	const bounds = points ?? (code ? countryBounds[code] : undefined);
+	return bounds && fitBounds(bounds);
 }
 
 export function metroCamera(

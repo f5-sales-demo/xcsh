@@ -14,6 +14,13 @@ import { Settings } from "../src/config/settings";
 import { administrativeLayer, metroBoundary } from "../src/map/regional-edge-boundaries";
 import { collectRegionalEdgeMap, selectRegionalEdges } from "../src/map/regional-edge-data";
 import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
+import {
+	countryCamera,
+	fitMercatorFrame,
+	mapAspect,
+	metroCamera,
+	projectLatitude,
+} from "../src/map/regional-edge-geography";
 import { RegionalEdgeMapImage } from "../src/map/regional-edge-map";
 import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
 import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
@@ -638,6 +645,75 @@ for (const [from, to, arrow, duration] of [
 	});
 }
 
+test("centers Portugal on Lisbon and leaves the Atlantic islands out of the default frame", () => {
+	const lisbon = { name: "ls1-lis", latitude: 38.72, longitude: -9.14 };
+	const [west, south, east, north] = fitMercatorFrame(countryCamera("Portugal", [lisbon])!, mapAspect, false);
+	expect((west + east) / 2).toBeCloseTo(lisbon.longitude, 8);
+	expect((projectLatitude(south) + projectLatitude(north)) / 2).toBeCloseTo(projectLatitude(lisbon.latitude), 8);
+	expect(east - west).toBeCloseTo(7, 8);
+	expect(west).toBeGreaterThan(-16); // Madeira and the Azores lie farther west.
+});
+
+test("preserves the Toronto–Montréal country frame", () => {
+	const [west, south, east, north] = countryCamera("Canada", [matches.mon, matches.tor])!;
+	expect(west).toBeCloseTo(-80, 8);
+	expect(east).toBeCloseTo(-73, 8);
+	expect(projectLatitude(north) - projectLatitude(south)).toBeCloseTo(3, 8);
+	expect((projectLatitude(south) + projectLatitude(north)) / 2).toBeCloseTo(
+		(projectLatitude(matches.mon.latitude) + projectLatitude(matches.tor.latitude)) / 2,
+		8,
+	);
+});
+
+test("pads both axes around widely separated cities", () => {
+	const cities = [
+		{ name: "Seattle", latitude: 47.61, longitude: -122.33 },
+		{ name: "Miami", latitude: 25.76, longitude: -80.19 },
+	];
+	const [west, south, east, north] = countryCamera("United States", cities)!;
+	expect((west + east) / 2).toBeCloseTo((-122.33 - 80.19) / 2, 8);
+	expect(east - west).toBeCloseTo((-80.19 + 122.33) * 1.12, 8);
+	expect((projectLatitude(south) + projectLatitude(north)) / 2).toBeCloseTo(
+		(projectLatitude(47.61) + projectLatitude(25.76)) / 2,
+		8,
+	);
+	expect(projectLatitude(north) - projectLatitude(south)).toBeCloseTo(
+		(projectLatitude(47.61) - projectLatitude(25.76)) * 1.12,
+		8,
+	);
+});
+
+test("uses geographic country bounds when all site coordinates are missing or invalid", () => {
+	const unavailable = [
+		{ name: "missing" },
+		{ name: "partial", latitude: 40 },
+		{ name: "non-finite", latitude: NaN, longitude: Infinity },
+		{ name: "out-of-range latitude", latitude: 91, longitude: 0 },
+		{ name: "out-of-range longitude", latitude: 0, longitude: -181 },
+	];
+	const bounds = countryCamera("Portugal", [])!;
+	expect(bounds[0]).toBeLessThan(-25);
+	expect(countryCamera("Portugal", unavailable)).toEqual(bounds);
+	const lisbon = { name: "Lisbon", latitude: 38.72, longitude: -9.14 };
+	expect(countryCamera("Portugal", [...unavailable, lisbon])).toEqual(countryCamera("Portugal", [lisbon]));
+	expect(countryCamera("Unknown country", unavailable)).toBeUndefined();
+});
+
+test.each([
+	["HK", "Hong Kong", 22.32, 114.17],
+	["SG", "Singapore", 1.34, 103.82],
+])("preserves the detailed %s framing while it contains all territory sites", (code, name, latitude, longitude) => {
+	const limits = metroBoundary(code, name)!.bounds!;
+	const sites = [{ name, latitude, longitude }];
+	expect(countryCamera(name, sites, limits)).toEqual(metroCamera(limits, sites));
+	expect(countryCamera(name, [], limits)).toEqual(metroCamera(limits, []));
+	const outlying = [...sites, { name: "outlying site", latitude, longitude: longitude + 2 }];
+	const fitted = countryCamera(name, outlying, limits)!;
+	expect(fitted).toEqual(countryCamera(name, outlying)!);
+	expect(fitted[0]).toBeLessThan(longitude);
+	expect(fitted[2]).toBeGreaterThan(longitude + 2);
+});
+
 test("keeps in-frame neighboring Regional Edges after selecting Japan", async () => {
 	await initTheme(false, "unicode");
 	const asia = region("as", "Asia", [
@@ -653,10 +729,11 @@ test("keeps in-frame neighboring Regional Edges after selecting Japan", async ()
 		dal: matches.dal,
 	};
 	let data = selectRegionalEdges(fixture, inventory, {});
+	let mapRows = 50;
 	const explorer = new RegionalEdgeExplorer({
 		data: () => data,
 		mapStyle: () => "quadrants",
-		maxRows: () => 50,
+		maxRows: () => mapRows,
 		reducedMotion: () => true,
 		requestRender: () => {},
 	});
@@ -669,17 +746,26 @@ test("keeps in-frame neighboring Regional Edges after selecting Japan", async ()
 		explorer.handleInput("\x1b[C");
 		explorer.handleInput("\x1b[C");
 		explorer.handleInput("\r");
-		expect(header()).toContain("Japan · ● 3 API sites");
+		expect(header()).toContain("Japan · ● 2 API sites");
 
 		explorer.openDropdown(16);
-		expect(header()).toContain("Japan · ● 3 API sites");
+		expect(header()).toContain("Japan · ● 2 API sites");
 		expect(explorer.dropdown?.lines.some(line => line.includes("Japan [current]"))).toBe(true);
 		explorer.handleInput("\x1b");
+		expect(header()).toContain("Japan · ● 2 API sites");
+
+		// Add a northern Japan site so the expanded longitude span can reach Seoul.
+		const sendai = member("sdj", "Sendai, Japan");
+		const widerFixture = [{ ...asia, members: [...asia.members, sendai] }, fixture[1]!];
+		const widerInventory = { ...inventory, sdj: { name: "sdj", latitude: 38.27, longitude: 140.87 } };
+		data = selectRegionalEdges(widerFixture, widerInventory, { query: "Japan" });
 		expect(header()).toContain("Japan · ● 3 API sites");
+		mapRows = 10;
+		expect(header()).toContain("Japan · ● 4 API sites");
 
 		explorer.reset();
-		data = selectRegionalEdges(fixture, inventory, { query: "Japan", componentIds: ["tok", "osk"] });
-		expect(header()).toContain("Japan · ● 2 API sites");
+		data = selectRegionalEdges(widerFixture, widerInventory, { query: "Japan", componentIds: ["tok", "osk", "sdj"] });
+		expect(header()).toContain("Japan · ● 3 API sites");
 	} finally {
 		explorer.unmount();
 		setCellDimensions(cells);
@@ -837,9 +923,19 @@ test("passes through fitted geographic waypoints in both directions", async () =
 
 test("uses Canada's international and subdivision palette at country zoom", async () => {
 	await initTheme(false, "unicode");
-	const europe = region("eu", "Europe", [member("lon", "London, United Kingdom")]);
-	const fixture = [north, europe];
-	const inventory = { ...matches, lon: { name: "lon", latitude: 51.507, longitude: -0.128 } };
+	// Include sites near land boundaries so the clipped country views exercise both layers.
+	const europe = region("eu", "Europe", [
+		member("lon", "London, United Kingdom"),
+		member("bfs", "Belfast, United Kingdom"),
+	]);
+	const northAmerica = region("na", "North America", [...north.members, member("sea", "Seattle, WA, United States")]);
+	const fixture = [northAmerica, europe];
+	const inventory = {
+		...matches,
+		lon: { name: "lon", latitude: 51.507, longitude: -0.128 },
+		bfs: { name: "bfs", latitude: 54.597, longitude: -5.93 },
+		sea: { name: "sea", latitude: 47.61, longitude: -122.33 },
+	};
 	let data = selectRegionalEdges(fixture, inventory, {});
 	const explorer = new RegionalEdgeExplorer({
 		data: () => data,
