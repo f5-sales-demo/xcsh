@@ -372,6 +372,7 @@ export async function reviewAndExecuteIntegrationSetup(
 	if (shouldSkipIntegrationSetup(current.state, options.force)) {
 		if (options.reviewConfiguration) await executeConfigurationSetup(handle, options.reviewConfiguration);
 		else await reviewIntegrationConfiguration(handle);
+		if (handle.setupPlan.profileFields.length) await personProfileService.reconcileFromCollectors();
 		return handle.get();
 	}
 	const plan = handle.prepareSetup ? await handle.prepareSetup(undefined, { force: options.force }) : handle.setupPlan;
@@ -469,6 +470,7 @@ async function handleIntegrationSetup(
 			}
 			const current = await handle.get();
 			if (shouldSkipIntegrationSetup(current.state, flags.force, Boolean(handle.prepareConfiguration))) {
+				if (handle.setupPlan?.profileFields.length) await personProfileService.reconcileFromCollectors();
 				process.stdout.write(`${handle.plugin ?? handle.id}: ready (setup is not required)\n`);
 				if (current.guidance) process.stdout.write(`  ${current.guidance}\n`);
 				return;

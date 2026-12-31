@@ -322,7 +322,14 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 		const accountName = "example-account";
 		const profile = new PersonProfileService(path.join(agentDir, "person-fixture.json"));
 		const profileValue = "TenantSummaryFixture";
-		await profile.update({ givenName: profileValue }, 0);
+		const linkedUsername = "synthetic-tenant-linked-user";
+		await profile.update(
+			{
+				givenName: profileValue,
+				accounts: [{ provider: "github", identifier: "42", username: linkedUsername, principalType: "user" }],
+			},
+			0,
+		);
 		globalThis.fetch = (async input => {
 			const url = new URL(String(input));
 			if (url.hostname === "example.test") {
@@ -684,6 +691,8 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				await agent.prompt("who are you");
 				await agent.prompt("what do you know about me", { renderLocalIdentity });
 				await agent.prompt("what do you know about me");
+				await agent.prompt("Show my linked accounts.", { renderLocalIdentity });
+				await agent.prompt("Show my linked accounts.");
 				await agent.prompt("What is my name?", { renderLocalIdentity });
 				await agent.prompt("Who  am I?", { renderLocalIdentity });
 				const controller = new AbortController();
@@ -708,21 +717,30 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			} finally {
 				unsubscribeIdentity();
 			}
-			expect(renderLocalIdentity.mock.calls).toEqual([[`Name: ${profileValue}`]]);
+			const linkedAccounts = `Linked accounts:\n- github: ${linkedUsername}`;
+			expect(renderLocalIdentity.mock.calls).toEqual([
+				[`Name: ${profileValue}\n${linkedAccounts}`],
+				[linkedAccounts],
+			]);
 			expect(identityAnswers).toEqual([
 				expect.stringContaining("I’m xcsh"),
+				"Person profile lookup completed in the local terminal.",
+				"The person profile is unavailable in this session.",
 				"Person profile lookup completed in the local terminal.",
 				"The person profile is unavailable in this session.",
 				"The person profile is unavailable in this session.",
 				`The connected F5 XC account is ${accountName}.`,
 			]);
-			expect(events.join("\n")).not.toContain(profileValue);
-			expect(fs.readFileSync(journal.getSessionFile()!, "utf8")).not.toContain(profileValue);
+			for (const privateValue of [profileValue, linkedUsername]) {
+				expect(events.join("\n")).not.toContain(privateValue);
+				expect(fs.readFileSync(journal.getSessionFile()!, "utf8")).not.toContain(privateValue);
+			}
 			const exported = await exportSessionToHtml(journal, agent.state, {
 				outputPath: path.join(agentDir, "tenant-identity.html"),
 				themeName: "xcsh-dark",
 			});
 			expect(fs.readFileSync(exported, "utf8")).not.toContain(profileValue);
+			expect(fs.readFileSync(exported, "utf8")).not.toContain(linkedUsername);
 			expect(accountRequests).toEqual([`/managed_tenant/${first.routeName}${WHOAMI_PATH}`]);
 			expect(requests).toHaveLength(1);
 			expect(JSON.stringify(journal.getBranch())).not.toContain(accountName);

@@ -54,6 +54,7 @@ export type IdentitySubject = (typeof subjects)[Field];
 export interface IdentityIntent {
 	readonly field: Field;
 	readonly reason?: true;
+	readonly view?: "accounts";
 }
 
 export function identitySubject(intent: IdentityIntent): IdentitySubject {
@@ -130,10 +131,14 @@ function isLiteralIdentityRequest(question: string): boolean {
 	);
 }
 
+const linkedAccountsRequest =
+	/^(?:(?:show|list) (?:me )?my linked accounts|what accounts are linked to my (?:personal )?profile)$/;
+
 export function exactIdentityIntent(question: string, tenantWorkspace = false): IdentityIntent | undefined {
 	if (!isLiteralIdentityRequest(question)) return;
 	const normalized = normalize(question);
 	if (tenantWorkspace && normalized === "who am i") return { field: "account" };
+	if (linkedAccountsRequest.test(normalized)) return { field: "person", view: "accounts" };
 	const match = exact.find(([pattern]) => pattern.test(normalized));
 	return match && { field: match[1] };
 }
@@ -239,7 +244,26 @@ export function unavailableIdentity(subject: IdentitySubject): LocalAnswer {
 	return { text: `${labels[subject]} is unavailable in this session.`, outcome: "unavailable" };
 }
 
-function personFact(profile: PersonProfile, field: Field): LocalAnswer {
+function linkedAccounts(profile: PersonProfile, limit: number): string | undefined {
+	const accounts = profile.facts.accounts ?? [];
+	const lines = accounts.slice(0, limit).flatMap(account => {
+		const provider = display(account.provider);
+		const principal = display(account.username) ?? display(account.identifier);
+		const kind = account.principalType === "user" ? "" : ` (${account.principalType})`;
+		return provider && principal ? [`- ${provider}: ${principal}${kind}`] : [];
+	});
+	if (!lines.length) return;
+	if (accounts.length > limit) lines.push(`- ${accounts.length - limit} more saved accounts`);
+	return ["Linked accounts:", ...lines].join("\n");
+}
+
+function personFact(profile: PersonProfile, { field, view }: IdentityIntent): LocalAnswer {
+	if (view === "accounts") {
+		const text = linkedAccounts(profile, 20);
+		return text
+			? { text, outcome: "available" }
+			: { text: "I have no saved linked accounts for you.", outcome: "missing" };
+	}
 	const { facts, provenance, observations } = profile;
 	const name = list([facts.givenName, facts.additionalName, facts.familyName]);
 	const location = list(
@@ -283,6 +307,14 @@ function personFact(profile: PersonProfile, field: Field): LocalAnswer {
 		const key = observation.field;
 		if (!Object.hasOwn(observedField, key) || !value || facts[key] !== undefined) continue;
 		supported.push(`${observedField[key as keyof typeof observedField]}: ${value} (${observation.kind})`);
+	}
+	const accounts = linkedAccounts(profile, 5);
+	if (accounts) supported.push(accounts);
+	for (const property of (facts.additionalProperty ?? []).slice(0, 8)) {
+		const name = display(property.name) ?? property.propertyID;
+		const value = typeof property.value === "boolean" ? String(property.value) : display(property.value);
+		const owner = profile.propertyProvenance?.[property.propertyID]?.owner;
+		if (value !== undefined) supported.push(`${name}: ${value}${owner === "user" ? "" : " (observed)"}`);
 	}
 	return supported.length
 		? { text: supported.join("\n"), outcome: "available" }
@@ -359,7 +391,7 @@ export async function readIdentity(
 				return unavailableIdentity(subject);
 			}
 			case "user":
-				return personFact(await resources.getPersonProfile(), intent.field);
+				return personFact(await resources.getPersonProfile(), intent);
 			case "computer": {
 				if (intent.field !== "gpu" && intent.field !== "computer") return computerFact(intent.field);
 				const profile = await resources.getMachineProfile();
