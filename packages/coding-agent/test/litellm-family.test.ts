@@ -612,6 +612,48 @@ test("Anthropic family supports Messages on a unified LiteLLM provider", async (
 	});
 });
 
+test("Anthropic reviews a qualified Opus fallback and keeps that Plan assignment until reapplying", async () => {
+	await withFamilyFixture(async ({ session, registry, available }) => {
+		available.splice(available.indexOf(fablePlan), 1);
+		const fallback = await reviewModelFamily(registry, session.sessionId, anthropicFamily);
+		expect(fallback).toEqual({ models: claude, plan: claude.frontier, fallback: ["plan"] });
+		await session.applyModelFamily(anthropicFamily, fallback, false);
+		await session.setPlanModeState({ enabled: true });
+		await session.applyPlanModeModel();
+		expect(session.resolveRoleModelWithThinking("plan")).toMatchObject({
+			model: claude.frontier,
+			thinkingLevel: "high",
+		});
+		available.push(fablePlan);
+		expect((await reviewModelFamily(registry, session.sessionId, anthropicFamily)).plan).toBe(fablePlan);
+		const answers: Model[] = [];
+		const answer = captureAnswers(answers);
+		session.agent.streamFn = async (model, context, options) => {
+			const auth = await session.authorizeFamilyAnswerRequest(model, context.messages);
+			expect(auth).toMatchObject({ model: claude.frontier, planEffort: "high" });
+			return answer(model, context, options);
+		};
+		await session.prompt("Plan a sample report.");
+		expect(answers).toEqual([claude.frontier]);
+		await session.leavePlanMode();
+		expect(session.model).toBe(claude.balanced);
+		expect((await session.authorizeFamilyAnswerRequest(claude.frontier, [])).planEffort).toBeUndefined();
+	});
+});
+
+test("a committed Fable assignment requires another review when Fable loses access", async () => {
+	await withFamilyFixture(async ({ session, registry, available }) => {
+		await session.applyModelFamily(anthropicFamily, claudeReview, false);
+		await session.setPlanModeState({ enabled: true });
+		available.splice(available.indexOf(fablePlan), 1);
+		expect((await reviewModelFamily(registry, session.sessionId, anthropicFamily)).plan).toBe(claude.frontier);
+		const answers: Model[] = [];
+		session.agent.streamFn = captureAnswers(answers);
+		await expect(session.prompt("Plan a sample report.")).rejects.toThrow("Review and apply the family in /model");
+		expect(answers).toEqual([]);
+	});
+});
+
 test("Anthropic family revalidates previewed routes and rolls back to the preceding family", async () => {
 	await withFamilyFixture(async ({ session, settings, registry, manager, available }) => {
 		await session.applyModelFamily(openaiFamily, { models }, true);

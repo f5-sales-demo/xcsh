@@ -281,7 +281,7 @@ export class ModelFamilySelectorComponent extends Container {
 		) => {
 			const name = tier === "plan" ? "Plan" : (tierLabels?.[tier] ?? tier[0].toUpperCase() + tier.slice(1));
 			const fallback = review.fallback?.includes(tier) ? ` · ${alternativeLabel ?? "Uses default"}` : "";
-			const planEffort = tier === "plan" ? familyPlanEffort(definition, model) : undefined;
+			const planEffort = tier === "plan" ? familyPlanEffort(definition, model, review.models.frontier) : undefined;
 			const effort =
 				tier !== "plan"
 					? tierEfforts?.[tier]

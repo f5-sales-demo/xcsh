@@ -56,7 +56,7 @@ const subscriptionPlan = {
 	effort: Effort.High,
 	lowerEfforts: [Effort.Medium, Effort.Low, Effort.Minimal],
 };
-const liteLLMAnthropicPlan = { id: LITELLM_ANTHROPIC_PLAN_MODEL, effort: Effort.High };
+const liteLLMAnthropicPlan = { id: LITELLM_ANTHROPIC_PLAN_MODEL, effort: Effort.High, fallbackToFrontier: true };
 const subscriptionAssignments = {
 	utility: "openai-codex/latest-luna",
 	balanced: "openai-codex/latest-terra",
@@ -196,16 +196,20 @@ async function reviewAbliterationFamily(
 
 function liteLLMFamily(id: LiteLLMFamilyId, name: string): ModelFamilyDefinition {
 	const planModel = id === "litellm/anthropic" ? liteLLMAnthropicPlan : undefined;
-	const withPlan = (registry: ModelRegistry, review: FamilyReview): FamilyReview => {
+	const preferredPlan = (registry: ModelRegistry) =>
+		planModel && qualifiedLiteLLMFamilyModels(registry, id).find(model => familyPlanEffort({ planModel }, model));
+	const withPlan = (review: FamilyReview, plan?: Model): FamilyReview => {
 		if (!planModel) return review;
-		const plan = qualifiedLiteLLMFamilyModels(registry, id).find(model => familyPlanEffort({ planModel }, model));
 		if (plan) return { ...review, plan };
+		const opus = review.models.frontier;
+		if (opus && !review.unavailable?.includes("frontier") && familyPlanEffort({ planModel }, opus, opus))
+			return { ...review, plan: opus, fallback: ["plan"] };
 		return {
 			...review,
 			unavailable: [...(review.unavailable ?? []), "plan"],
 			error: [
 				review.error,
-				`Plan requires an agent-qualified ${planModel.id} Messages route. Run xcsh models audit --provider litellm --model ${planModel.id}.`,
+				`Plan requires agent-qualified Fable or Opus with High reasoning. Check the LiteLLM catalog and run xcsh models audit --provider litellm.`,
 			]
 				.filter(Boolean)
 				.join(" "),
@@ -220,16 +224,17 @@ function liteLLMFamily(id: LiteLLMFamilyId, name: string): ModelFamilyDefinition
 		provider: registry => liteLLMFamilyProvider(registry, id),
 		available: registry => qualifiedLiteLLMFamilyModels(registry, id),
 		planModel,
-		inspect: registry => withPlan(registry, inspectLiteLLMFamilyModels(registry, id)),
+		alternativeLabel: planModel ? "Fallback" : undefined,
+		inspect: registry => withPlan(inspectLiteLLMFamilyModels(registry, id), preferredPlan(registry)),
 		review: async (registry, sessionId, refresh) => {
-			const review = withPlan(registry, await previewLiteLLMFamilyModels(registry, sessionId, id, refresh));
-			if (!review.plan || review.error || (await registry.getApiKey(review.plan, sessionId).catch(() => undefined)))
-				return review;
-			return {
-				models: review.models,
-				unavailable: ["plan"],
-				error: "LiteLLM could not authorize the Plan assignment. Refresh and review /model.",
-			};
+			const review = await previewLiteLLMFamilyModels(registry, sessionId, id, refresh);
+			const preferred = preferredPlan(registry);
+			return withPlan(
+				review,
+				preferred && (await registry.getApiKey(preferred, sessionId).catch(() => undefined))
+					? preferred
+					: undefined,
+			);
 		},
 	};
 }

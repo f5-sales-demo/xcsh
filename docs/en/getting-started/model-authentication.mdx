@@ -69,11 +69,11 @@ Open **Apply model family** in `/model` to see the exact model and effort used f
 | Family | Plan model | Effort |
 | --- | --- | --- |
 | ChatGPT Plus/Pro | `gpt-6.3-astra` | High, or the highest lower effort available to the signed-in account |
-| Anthropic via LiteLLM | `claude-fable-5-2` | High |
+| Anthropic via LiteLLM | `claude-fable-5-2`, with the agent-qualified Opus assignment as fallback | High |
 | Gemini on Vertex AI | `gemini-4-hydrogen` | XHIGH |
 | Abliteration | `arlen-1` | Max |
 
-For LiteLLM, qualify Fable on the configured Messages route with `xcsh models audit --provider litellm --model claude-fable-5-2`. For Abliteration, use a Global project key that has access to Arlen-1.
+For LiteLLM, qualify Fable on the configured Messages route with `xcsh models audit --provider litellm --model claude-fable-5-2`. When Fable is unavailable during review, xcsh shows the qualified Opus model as the Plan fallback. Reapply the family in `/model` when access changes. For Abliteration, use a Global project key that has access to Arlen-1.
 
 If you resume a conversation that predates these assignments, you can continue working on its approved routes. To enter Plan Mode, review and apply the family in `/model`. Approving a plan returns the conversation to Default routing.
 

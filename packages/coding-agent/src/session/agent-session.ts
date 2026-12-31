@@ -370,7 +370,6 @@ import {
 	authorizeCommittedFamily,
 	authorizeModelFamilyRequest,
 	completeFamilyReview,
-	familyPlanEffort,
 	getModelFamilyDefinition,
 	isModelFamilyId,
 	MODEL_FAMILIES,
@@ -2295,8 +2294,8 @@ export class AgentSession {
 			const definition = this.modelFamily && getModelFamilyDefinition(this.modelFamily);
 			if (
 				this.#planModeState?.enabled &&
-				definition &&
-				definition.planModel?.id === message.model &&
+				definition?.planModel &&
+				this.#committedFamily?.plan === `${message.provider}/${message.model}` &&
 				message.stopReason === "error" &&
 				[401, 403, 404].some(status => status === message.recoveryFailure?.status) &&
 				!message.errorMessage?.includes("/model")
@@ -2912,7 +2911,7 @@ export class AgentSession {
 	getFamilyVisionModel(): Model | undefined {
 		const family = this.#activeModelFamily();
 		if (family && this.#planModeState?.enabled && getModelFamilyDefinition(family.id).planModel) {
-			const plan = resolveCommittedFamilyPlan(this.#modelRegistry, family);
+			const plan = resolveCommittedFamilyPlan(this.#modelRegistry, family)?.model;
 			return plan?.input.includes("image") ? plan : undefined;
 		}
 		const routes = family && resolveCommittedFamily(this.#modelRegistry, family);
@@ -2967,7 +2966,7 @@ export class AgentSession {
 		});
 	}
 
-	async authorizeFamilyRequest(requested: Model) {
+	async authorizeFamilyRequest(requested: Model, planning?: boolean) {
 		const selection = this.#activeModelFamily();
 		if (!selection || !this.#permittedFamilyProvider(selection.id))
 			throw new ModelFamilyRequiredError("Choose a qualified model family with /model.");
@@ -2977,6 +2976,7 @@ export class AgentSession {
 			selection.id === VERTEX_FAMILY_ID ? this.sessionId : (this.agent.sessionId ?? this.sessionId),
 			selection,
 			requested,
+			planning,
 		);
 		if (!current() || this.#activeModelFamily() !== selection)
 			throw new Error("The model family changed before the request started.");
@@ -2986,17 +2986,17 @@ export class AgentSession {
 	/** Recheck the dedicated Plan route and effort on provider continuations. */
 	async authorizeFamilyAnswerRequest(requested: Model, messages: readonly Message[]) {
 		const family = this.#activeModelFamily();
-		const definition = family && getModelFamilyDefinition(family.id);
-		if (!family || definition?.planModel?.id !== requested.id)
+		const policy = family && getModelFamilyDefinition(family.id).planModel;
+		const inPlan = !!this.#planModeState?.enabled;
+		if (!family || !policy || (policy.id !== requested.id && !(inPlan && family.plan === modelSelector(requested))))
 			return { ...(await this.authorizeFamilyRequest(requested)), planEffort: undefined };
-		if (!this.#planModeState?.enabled)
-			throw new ModelFamilyRequiredError("Resume the request with a Default work assignment.");
-		const plan = this.#requiredPlanModel(family);
+		if (!inPlan) throw new ModelFamilyRequiredError("Resume the request with a Default work assignment.");
+		const { model: plan, effort } = this.#requiredPlanModel(family);
 		if (!sameModelRoute(plan, requested))
 			throw new ModelFamilyRequiredError("The Plan assignment changed. Resubmit the Plan Mode request.");
 		this.#assertPlanImageSupport(plan, messages);
 		const authorization = await this.#authorizePlanModel(plan);
-		return { ...authorization, planEffort: familyPlanEffort(definition, authorization.model) };
+		return { ...authorization, planEffort: effort };
 	}
 
 	getSupportSynopsisInputBudget(): number {
@@ -4737,16 +4737,17 @@ export class AgentSession {
 		});
 	}
 
-	#requiredPlanModel(family: ModelFamilySelection): Model {
+	#requiredPlanModel(family: ModelFamilySelection) {
 		const plan = resolveCommittedFamilyPlan(this.#modelRegistry, family);
 		if (plan) return plan;
-		const required = getModelFamilyDefinition(family.id).planModel?.id;
+		const policy = getModelFamilyDefinition(family.id).planModel;
+		const required = policy?.fallbackToFrontier ? "a reviewed Fable or Opus assignment" : policy?.id;
 		throw new ModelFamilyRequiredError(`Plan Mode requires ${required}. Review and apply the family in /model.`);
 	}
 
 	async #authorizePlanModel(plan: Model) {
 		try {
-			return await this.authorizeFamilyRequest(plan);
+			return await this.authorizeFamilyRequest(plan, true);
 		} catch {
 			throw new ModelFamilyRequiredError(
 				`Could not authorize ${modelSelector(plan)} for Plan Mode. Review /model and recheck access.`,
@@ -4770,15 +4771,16 @@ export class AgentSession {
 	}
 
 	async #selectDedicatedPlan(family: ModelFamilySelection, current: () => boolean, message?: AgentMessage) {
-		const plan = this.#requiredPlanModel(family);
+		const { model: plan, effort } = this.#requiredPlanModel(family);
 		if (message && !this.settings.get("images.blockImages"))
 			this.#assertPlanImageSupport(plan, [...this.messages, message]);
 		const { model } = await this.#authorizePlanModel(plan);
 		if (!current()) return;
 		const work = this.model && { model: this.model, thinkingLevel: this.thinkingLevel };
-		await this.#useHolmesModel(model, "plan", current);
+		await this.#useHolmesModel(model, "plan", current, effort);
 		if (!current()) return;
-		if (work && !sameModelRoute(work.model, model) && !this.#planWorkModel) this.#rememberPlanWorkModel(work);
+		if (work && !this.#planWorkModel && (!sameModelRoute(work.model, model) || family.plan === family.tiers.frontier))
+			this.#rememberPlanWorkModel(work);
 		return model;
 	}
 
@@ -10644,7 +10646,12 @@ export class AgentSession {
 		await this.#syncEditToolModeAfterModelChange(previousEditMode);
 	}
 
-	async #useHolmesModel(model: Model, tier: RoutingTier | "plan", current: () => boolean): Promise<void> {
+	async #useHolmesModel(
+		model: Model,
+		tier: RoutingTier | "plan",
+		current: () => boolean,
+		planEffort?: Effort,
+	): Promise<void> {
 		const active = this.model;
 		const definition = this.modelFamily && getModelFamilyDefinition(this.modelFamily);
 		const thinking = this.#resolveTargetThinkingLevel(
@@ -10653,7 +10660,7 @@ export class AgentSession {
 				utility: ThinkingLevel.Low,
 				balanced: definition && definition.balancedEffort === "high" ? ThinkingLevel.High : ThinkingLevel.Medium,
 				frontier: ThinkingLevel.High,
-				plan: definition ? familyPlanEffort(definition, model) : undefined,
+				plan: planEffort,
 			}[tier],
 		);
 		if (!active || !modelsAreEqual(active, model) || active.baseUrl !== model.baseUrl || active.api !== model.api) {
@@ -11905,16 +11912,14 @@ export class AgentSession {
 		const family = this.#activeModelFamily();
 		if (family) {
 			const committed = resolveCommittedFamily(this.#modelRegistry, family);
+			const hasPlanAssignment = !!getModelFamilyDefinition(family.id).planModel;
+			const plan =
+				role === "plan" && hasPlanAssignment ? resolveCommittedFamilyPlan(this.#modelRegistry, family) : undefined;
 			const assignments: Record<string, [Model | undefined, ThinkingLevel]> = {
 				default: [committed?.models.balanced, ThinkingLevel.Medium],
 				smol: [committed?.models.utility, ThinkingLevel.Low],
 				slow: [committed?.models.frontier, ThinkingLevel.High],
-				plan: [
-					getModelFamilyDefinition(family.id).planModel
-						? resolveCommittedFamilyPlan(this.#modelRegistry, family)
-						: committed?.plan,
-					ThinkingLevel.High,
-				],
+				plan: [hasPlanAssignment ? plan?.model : committed?.plan, plan?.effort ?? ThinkingLevel.High],
 			};
 			const assignment = assignments[role];
 			if (assignment) {
@@ -11925,10 +11930,7 @@ export class AgentSession {
 						: undefined;
 				return {
 					model,
-					thinkingLevel: model
-						? (role === "plan" && familyPlanEffort(getModelFamilyDefinition(family.id), model)) ||
-							resolveThinkingLevelForModel(model, effort)
-						: undefined,
+					thinkingLevel: model ? resolveThinkingLevelForModel(model, effort) : undefined,
 					explicitThinkingLevel: !!model,
 					warning: model ? undefined : "The selected family assignment is unavailable.",
 				};
@@ -13988,7 +13990,7 @@ export class AgentSession {
 	#answerRoutes(hasImages: boolean, planMode = !!this.#planModeState?.enabled): Model[] {
 		const family = this.#activeModelFamily();
 		if (family && planMode && getModelFamilyDefinition(family.id).planModel) {
-			const plan = resolveCommittedFamilyPlan(this.#modelRegistry, family);
+			const plan = resolveCommittedFamilyPlan(this.#modelRegistry, family)?.model;
 			return plan && (!hasImages || plan.input.includes("image")) ? [plan] : [];
 		}
 		const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
