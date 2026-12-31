@@ -9,7 +9,9 @@ import {
 	TENANT_SETTINGS_PATH,
 	TENANT_SUPPORT_ACCESS_PATH,
 } from "../src/services/tenant-overview-paths";
+import { XCSHApiClient } from "../src/services/xcsh-api-client";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
+import { formatTenantOverviewReport } from "../src/tools/xcsh-tenant-overview";
 
 const apiToken = "fixture-secret-token";
 const tenantId = "fixture-tenant-id";
@@ -109,6 +111,140 @@ describe("Tenant Overview loopback reads", () => {
 			expect((await view().query(intent.query)).fields).toEqual([{ id: "logStorageRegion", value: "US" }]);
 			gets(requests, [NAMESPACE_PATH, summary]);
 		});
+	});
+
+	test.each([
+		[401, "Access denied"],
+		[403, "Access denied"],
+		[404, "Unavailable"],
+		[204, "Unavailable"],
+		[503, "Unavailable"],
+	] as const)("shows the VIP when the inventory returns HTTP %i", async (status, expected) => {
+		await fixture(
+			async (view, requests) => {
+				const report = await view().query({ mode: "fields", fields: ["ipv4", "publicIps"] });
+				expect(report.fields).toEqual([
+					{ id: "ipv4", value: "192.0.2.1" },
+					{ id: "publicIps", status: expected },
+				]);
+				expect(formatTenantOverviewReport(report)).toContain("Configured Public IP Addresses · " + expected);
+				gets(requests, [NAMESPACE_PATH, summary, publicIps]);
+			},
+			url => (url.pathname === publicIps ? new Response(null, { status }) : undefined),
+		);
+	});
+
+	test.each([
+		["{}", "Unavailable"],
+		['{"items":"invalid"}', "Unavailable"],
+		["{ invalid json", "Unavailable"],
+		['{"items":[]}', "0 configured"],
+		['{"items":[],"next_page":"another-page"}', "Partial inventory · 0 returned"],
+		[
+			'{"items":[{"name":"fixture-ip","namespace":"system"}],"errors":[{"code":"incomplete"}]}',
+			"Partial inventory · 1 returned",
+		],
+	] as const)("formats configured IP inventory from %s", async (body, expected) => {
+		await fixture(
+			async (view, requests) => {
+				const report = await view().query({ mode: "fields", fields: ["ipv4", "publicIps"] });
+				expect(report.fields[0]).toEqual({ id: "ipv4", value: "192.0.2.1" });
+				expect(formatTenantOverviewReport(report)).toContain("Configured Public IP Addresses · " + expected);
+				gets(requests, [NAMESPACE_PATH, summary, publicIps]);
+			},
+			url =>
+				url.pathname === publicIps
+					? new Response(body, { headers: { "content-type": "application/json" } })
+					: undefined,
+		);
+	});
+
+	test.each(["summary", "publicIps"] as const)("publishes %s while the other read is pending", async first => {
+		const firstUpdate = Promise.withResolvers<OverviewUpdate>();
+		const lastUpdate = Promise.withResolvers<OverviewUpdate>();
+		const release = Promise.withResolvers<void>();
+		const heldPath = first === "summary" ? publicIps : summary;
+		const seen: string[] = [];
+		await fixture(
+			async view => {
+				view().load(update => {
+					if (update.section !== "summary" && update.section !== "publicIps") return;
+					seen.push(update.section);
+					if (update.section === first) firstUpdate.resolve(update);
+					else lastUpdate.resolve(update);
+				});
+				try {
+					expect(await firstUpdate.promise).toHaveProperty("result.value");
+					expect(seen).toEqual([first]);
+				} finally {
+					release.resolve();
+				}
+				expect(await lastUpdate.promise).toHaveProperty("result.value");
+				expect(seen).toEqual(first === "summary" ? ["summary", "publicIps"] : ["publicIps", "summary"]);
+			},
+			async url => {
+				if (url.pathname === heldPath) await release.promise;
+			},
+		);
+	});
+
+	test("publishes the VIP before a configured IP inventory times out", async () => {
+		const release = Promise.withResolvers<void>();
+		const vip = Promise.withResolvers<OverviewUpdate>();
+		const inventory = Promise.withResolvers<OverviewUpdate>();
+		await fixture(
+			async view => {
+				view().load(update => {
+					if (update.section === "summary") vip.resolve(update);
+					if (update.section === "publicIps") inventory.resolve(update);
+				});
+				try {
+					expect(await vip.promise).toHaveProperty("result.value", [
+						["Default public IPv4 VIP", "192.0.2.1"],
+						["Default public IPv6 VIP", "2001:db8::1"],
+						["Persistent log storage region", "US"],
+					]);
+					expect(await inventory.promise).toEqual({ section: "publicIps", result: { status: "Unavailable" } });
+				} finally {
+					release.resolve();
+				}
+			},
+			async url => {
+				if (url.pathname === publicIps) await release.promise;
+			},
+		);
+	}, 10_000);
+
+	test("reports an empty summary VIP and a complete configured IP inventory independently", async () => {
+		await fixture(
+			async view => {
+				const report = await view().query({ mode: "fields", fields: ["ipv4", "publicIps"] });
+				expect(report.fields[0]).toEqual({ id: "ipv4", status: "No data returned" });
+				expect(formatTenantOverviewReport(report)).toContain("Configured Public IP Addresses · 1 configured");
+			},
+			url => (url.pathname === summary ? Response.json({ vip: "" }) : undefined),
+		);
+	});
+
+	test.each([false, true])("uses the exact summary and configured IP routes with managed scope %s", async managed => {
+		const apiUrl = "https://fixture.console.ves.volterra.io" + (managed ? "/managed_tenant/managed-fixture" : "");
+		const requests: [string, string | undefined][] = [];
+		const client = new XCSHApiClient({
+			apiUrl,
+			apiToken,
+			delegatedTenant: managed ? { tenantId, routeName: "managed-fixture" } : undefined,
+			fetch: async (input, options) => {
+				requests.push([String(input), options?.method]);
+				return Response.json({});
+			},
+		});
+		const signal = new AbortController().signal;
+		await client.readTenantOverview("summary", signal, tenantId);
+		await client.readTenantOverview("publicIps", signal);
+		expect(requests).toEqual([
+			[apiUrl + summary, "GET"],
+			[apiUrl + publicIps + "?report_fields=get_spec", "GET"],
+		]);
 	});
 
 	test("deduplicates settings and identity while preserving false, zero and typed durations", async () => {
@@ -222,11 +358,15 @@ describe("Tenant Overview loopback reads", () => {
 		await fixture(
 			async view => {
 				const controller = new AbortController();
-				const query = view(controller.signal).query({ mode: "fields", fields: ["idleTimeout"] });
+				const overview = view(controller.signal);
+				const updates: OverviewUpdate[] = [];
+				overview.load(update => updates.push(update));
+				const query = overview.query({ mode: "fields", fields: ["idleTimeout"] });
 				await arrived.promise;
 				controller.abort(new Error("context switched"));
 				released.resolve();
 				await expect(query).rejects.toThrow("context switched");
+				expect(updates.some(update => update.section === "idm")).toBe(false);
 			},
 			async url => {
 				if (url.pathname !== TENANT_IDM_PATH) return;
