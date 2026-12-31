@@ -20,11 +20,11 @@ import { projectConsoleInventory } from "./project-console-inventory";
 import { projectConsoleInventoryNavigation } from "./project-console-inventory-navigation";
 import { sanitizePublicIpv4Examples, sanitizeTenantHosts } from "./sanitize-generated-content";
 
-const revision = "f345e3522b724d6ffca6bec526a4ff7869237e11";
-const release = "catalog-v1.3.0";
+const revision = "31a3482ac750ff91f1d06c29577fcd41d4b8d358";
+const release = "catalog-v1.3.1";
 const digests = {
-	"manifest.json": "f5b0474d0349851d1d488304ecbf1e94b55b9d3f18bada102021c6e13b0d13f7",
-	"catalog.json": "1212eed0b9d56bccbc48696337f08deab22f881c90d92db2616a509382cebc3e",
+	"manifest.json": "7adbd472b8fef721d6ca734fbaeadd62511773454edf3bb4a6f79939a0f96f30",
+	"catalog.json": "17f455f1821941ebff2c79cdef450cad0abd6bfa01b3ce03d23c22c54d453674",
 	"catalog.schema.json": "9912e1c78253525d72d4d096cffa153aa8203ae671826eca13822a83c1188bd7",
 	"workspaces.md": "8a1eeaebe652ecfa2462cc615e4c5c2b3e2b7a8ef237006694ef52f5c346be9a",
 };
