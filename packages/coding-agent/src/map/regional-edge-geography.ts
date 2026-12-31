@@ -199,8 +199,14 @@ export function metroCamera(
 
 export function zoomProgress(elapsed: number, duration: number): number {
 	const t = Math.max(0, Math.min(1, elapsed / duration));
-	// Cubic ease-in-out keeps the camera slow at both ends of the move.
-	return t * t * (3 - 2 * t);
+	const rampDuration = 1 / 3;
+	const fromEndpoint = Math.min(t, 1 - t);
+	const phase = fromEndpoint / rampDuration;
+	// Integrate smoothstep velocity through each ramp, then travel at a constant speed.
+	const distance =
+		fromEndpoint < rampDuration ? rampDuration * phase ** 3 * (1 - phase / 2) : fromEndpoint - rampDuration / 2;
+	const progress = distance / (1 - rampDuration);
+	return t <= 0.5 ? progress : 1 - progress;
 }
 
 export function interpolateCamera(from: MapBounds, to: MapBounds, elapsed: number, duration: number): MapBounds {
