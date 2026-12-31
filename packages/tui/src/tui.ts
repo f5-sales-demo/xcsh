@@ -1456,6 +1456,10 @@ export class TUI extends Container {
 		};
 
 		const viewport = this.#inlineViewport;
+		// The transcript positions controls and cursor rows explicitly. A terminal can
+		// measure Unicode differently, so keep it from wrapping a row during the update.
+		const beginFrame = viewport ? "\x1b[?2026h\x1b[?7l" : "\x1b[?2026h";
+		const endFrame = viewport ? "\x1b[?7h\x1b[?2026l" : "\x1b[?2026l";
 		const { lines, projected } = this.#renderInline(width, height, topOverlay !== undefined);
 		let newLines = lines;
 		const projectionChanged = projected !== this.#viewportProjected;
@@ -1477,7 +1481,7 @@ export class TUI extends Container {
 		// Helper to clear scrollback and viewport and render all new lines
 		const fullRender = (clear: boolean, preserveScrollback = false): void => {
 			this.#fullRedrawCount += 1;
-			let buffer = "\x1b[?2026h"; // Begin synchronized output
+			let buffer = beginFrame;
 			// Skip clearing scrollback (3J) in multiplexers — users actively navigate scrollback history
 			if (clear)
 				buffer += isMultiplexer() || preserveScrollback || viewport ? "\x1b[2J\x1b[H" : "\x1b[2J\x1b[H\x1b[3J";
@@ -1487,7 +1491,7 @@ export class TUI extends Container {
 				const line = newLines[i];
 				buffer += TERMINAL.isImageLine(line) ? line : line + reset;
 			}
-			buffer += "\x1b[?2026l"; // End synchronized output
+			buffer += endFrame;
 			this.terminal.write(this.#retireImageFrames(newLines, height) + buffer);
 			this.#cursorRow = Math.max(0, newLines.length - 1);
 			this.#hardwareCursorRow = this.#cursorRow;
@@ -1594,7 +1598,7 @@ export class TUI extends Container {
 		// All changes are in deleted lines (nothing to render, just clear)
 		if (firstChanged >= newLines.length) {
 			if (this.#previousLines.length > newLines.length) {
-				let buffer = "\x1b[?2026h";
+				let buffer = beginFrame;
 				// Move to end of new content (clamp to 0 for empty content)
 				const targetRow = Math.max(0, newLines.length - 1);
 				const lineDiff = computeLineDiff(targetRow);
@@ -1620,7 +1624,7 @@ export class TUI extends Container {
 				if (moveUp > 0) {
 					buffer += `\x1b[${moveUp}A`;
 				}
-				buffer += "\x1b[?2026l";
+				buffer += endFrame;
 				this.terminal.write(this.#retireImageFrames(newLines, height) + buffer);
 				this.#cursorRow = targetRow;
 				this.#hardwareCursorRow = targetRow;
@@ -1644,7 +1648,7 @@ export class TUI extends Container {
 
 		// Render from first changed line to end
 		// Build buffer with all updates wrapped in synchronized output
-		let buffer = "\x1b[?2026h"; // Begin synchronized output
+		let buffer = beginFrame;
 		const prevViewportBottom = prevViewportTop + height - 1;
 		const moveTargetRow = appendStart ? firstChanged - 1 : firstChanged;
 		if (moveTargetRow > prevViewportBottom) {
@@ -1699,7 +1703,7 @@ export class TUI extends Container {
 			buffer += `\x1b[${extraLines}A`;
 		}
 
-		buffer += "\x1b[?2026l"; // End synchronized output
+		buffer += endFrame;
 
 		if ($flag("PI_TUI_DEBUG")) {
 			const debugDir = "/tmp/tui";

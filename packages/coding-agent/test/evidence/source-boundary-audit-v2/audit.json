@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4566b9e138380c5e02d24afd37fdf23ed672118a",
-  "fingerprint": "f20524bc3a2e98659cb856eb0c89c99e01f25df61173b1ec69ee83feff8b8a51",
+  "revision": "40a63ce2617f4a1f60fb3a3902277a0ac33e638a",
+  "fingerprint": "0939b38f725113c797863deeb1e692e0ea1805fc89709d576e8c3247592ecc9f",
   "counts": {
     "total": 288,
     "components": 134,
@@ -5647,7 +5647,8 @@
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/tools/vim.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",
-        "packages/tui/test/fullscreen-overlay.test.ts"
+        "packages/tui/test/fullscreen-overlay.test.ts",
+        "packages/tui/test/render-regressions.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/footer.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -21799,7 +21800,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6e36ea9fa5684de0e8cc0dbedb19caedb88d0b7977046effec509e9278dc7da0",
+      "sha256": "2e92677d7f9ffa3cdacf1921fa3a5ce881c4ef212acd1708f5f70d86a0803ddc",
       "exports": [
         "CURSOR_MARKER",
         "Component",
