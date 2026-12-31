@@ -1,6 +1,12 @@
 // The browser and the proxy share this initial Console route policy.
 export const HOME = "/web/home";
 export const AUDIT_LOGS = "/web/workspaces/audit-logs-and-alerts/notifications/audit_logs";
+export const surveyFilterValue = "xcsh-catalog-survey";
+export const surveyFilter = encodeURIComponent(
+	JSON.stringify([{ values: [surveyFilterValue], key: "req_id", operator: "In" }]),
+)
+	.replaceAll("%3A", ":")
+	.replaceAll("%2C", ",");
 export const SESSION_COOKIE = "xcsh_console";
 export const ACCESS_LOG_REPORT =
 	"/web/workspaces/distributed-apps/namespaces/default/mesh/service_mesh/default/request";

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
+import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
 	accessLogQueryPaths,
@@ -44,6 +45,7 @@ interface ProxyOptions {
 	siteMapNamespace?: string;
 	accessLogReportReads?: true;
 	waapReport?: { path: string; currentPage: () => string | undefined };
+	auditLogReport?: { path: string; currentPage: () => string | undefined };
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -208,11 +210,16 @@ async function forward(
 	const waapScope = surveyQuery && selected ? waapReportScope(selected.path) : undefined;
 	const reportActive = () => selected?.currentPage() === `${origin}${options.prefix}${selected?.path}`;
 	const waapRead = waapScope && reportActive() ? waapReportReads(options.prefix, waapScope).get(target) : undefined;
-	const request = waapRead
-		? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
-		: graphRead || accessLogRead
-			? consoleRequest(method, target, options.prefix, acceptsHtml)
-			: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
+	const auditReport = options.auditLogReport;
+	const auditScope = surveyQuery && auditReport ? auditLogSurveyScope(auditReport.path) : undefined;
+	const auditActive = () => auditReport?.currentPage() === `${origin}${options.prefix}${auditReport?.path}`;
+	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
+	const request =
+		waapRead || auditRead
+			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
+			: graphRead || accessLogRead
+				? consoleRequest(method, target, options.prefix, acceptsHtml)
+				: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
 	if (request === "method-refused") {
 		const message =
 			options.mode === "survey"
@@ -286,6 +293,12 @@ async function forward(
 					!validWaapDashboardRead(value as Record<string, unknown>, waapRead, waapScope.namespace)
 				)
 					return refuse(res, 400, "WAAP dashboard read does not match the selected namespace or query shape.");
+				if (
+					auditRead &&
+					auditScope &&
+					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
+				)
+					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
 					return refuse(
 						res,
@@ -304,6 +317,8 @@ async function forward(
 	}
 	if (waapRead && !reportActive())
 		return refuse(res, 405, "The selected WAAP report is no longer active.", "method-refused");
+	if (auditRead && !auditActive())
+		return refuse(res, 405, "The selected Audit Logs report is no longer active.", "method-refused");
 	const url = new URL(options.upstream + request.path + request.query);
 	// Bind the observation to the action that issued the browser request.
 	const capture = observer?.(new URL(target, options.upstream), method);

@@ -13,6 +13,7 @@ import {
 	readBrowserScreenshot,
 	settledViewport,
 } from "../src/services/browser-screenshots";
+import { auditLogQueryPaths } from "../src/services/chrome-console/audit-survey";
 import { chromeConsoleRequirements, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import {
 	formatLoadBalancerWalkthrough,
@@ -20,7 +21,13 @@ import {
 } from "../src/services/chrome-console/load-balancer-walkthrough";
 import { observeConsolePreviewReads } from "../src/services/chrome-console/preview-reads";
 import { type ConsoleProxy, startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { AUDIT_LOGS, HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
+import {
+	AUDIT_LOGS,
+	HOME,
+	SESSION_COOKIE,
+	surveyFilter,
+	surveyFilterValue,
+} from "../src/services/chrome-console/routes";
 import { readChromeConsoleEvidence } from "../src/services/chrome-console/session";
 import { consoleContextChangeSignal, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 
@@ -423,6 +430,53 @@ describe("Chrome Console proxy", () => {
 		currentPage = active.origin + scope + "/web/home";
 		expect((await post(scope + stats)).headers["x-xcsh-console-boundary"]).toBe("method-refused");
 		expect(forwarded).toEqual([support + scope + stats, support + scope + waapReads[0]]);
+	});
+
+	test.each(["", prefix])("admits only the selected, validated Audit Log reads (%s)", async scope => {
+		const [query, aggregation] = auditLogQueryPaths(scope);
+		const path = `${AUDIT_LOGS};dateTime=604800;logsFilter=${surveyFilter}`;
+		let currentPage: string | undefined;
+		const forwarded: string[] = [];
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix: scope,
+			token,
+			signal: new AbortController().signal,
+			mode: "survey",
+			bootstrapReads: true,
+			auditLogReport: { path, currentPage: () => currentPage },
+			fetch: (async url => {
+				forwarded.push(String(url));
+				return Response.json({});
+			}) as typeof fetch,
+		});
+		const end = Date.now();
+		const body = {
+			namespace: "system",
+			query: `{req_id="${surveyFilterValue}"}`,
+			aggs: {},
+			sort: "DESCENDING",
+			start_time: new Date(end - 604_800_000).toISOString(),
+			end_time: new Date(end).toISOString(),
+		};
+		const headers = { origin: active.origin, "content-type": "application/json" };
+		const post = (endpoint: string, value: unknown = body) =>
+			local(active!, endpoint, { method: "POST", headers, body: JSON.stringify(value) });
+		expect((await post(query)).status).toBe(405);
+		currentPage = active.origin + scope + path;
+		expect((await post(query)).status).toBe(200);
+		const { sort: _sort, ...agg } = body;
+		expect(
+			(await post(aggregation, { ...agg, aggs: { dateAggregation_auto: { date_aggregation: { step: "auto" } } } }))
+				.status,
+		).toBe(200);
+		expect((await post(query, { ...body, query: "{}" })).status).toBe(400);
+		expect((await post(query, { ...body, end_time: body.start_time })).status).toBe(400);
+		expect((await post(query, { ...body, namespace: "default" })).status).toBe(400);
+		expect((await post(aggregation, { ...agg, aggs: { other: {} } })).status).toBe(400);
+		expect((await post(query + "?next=1")).status).toBe(405);
+		expect((await post("/managed_tenant/foreign/api/data/namespaces/system/audit_logs")).status).toBe(405);
+		expect(forwarded).toEqual([support + query, support + aggregation]);
 	});
 
 	test.each(["malicious-users", "threat-campaigns"])(

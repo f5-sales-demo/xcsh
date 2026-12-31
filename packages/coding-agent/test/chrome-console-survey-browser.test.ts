@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
+import { auditLogQueryPaths } from "../src/services/chrome-console/audit-survey";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { ACCESS_LOG_REPORT, accessLogQueryPaths } from "../src/services/chrome-console/routes";
+import {
+	ACCESS_LOG_REPORT,
+	AUDIT_LOGS,
+	accessLogQueryPaths,
+	surveyFilter,
+	surveyFilterValue,
+} from "../src/services/chrome-console/routes";
 import { maxSurveyPages, type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { surveyResponseLimit } from "../src/services/chrome-console/survey-response";
@@ -1046,6 +1053,86 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				const view = await visit();
 				expect(view.exactWaapReads).toBe(1);
 				expect(view.result.outcome).toBe("page-rendered");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies the filtered Audit Logs view only after both scoped reads and the rendered filter tag",
+	async () => {
+		const controller = new AbortController();
+		const path = `${AUDIT_LOGS};dateTime=604800;logsFilter=${surveyFilter}`;
+		const prefix = "/managed_tenant/example";
+		const [query, aggregation] = auditLogQueryPaths(prefix);
+		let pageUrl = () => "";
+		let showFilter = true;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			auditLogReport: { path, currentPage: () => pageUrl() },
+			fetch: (async url => {
+				const pathname = new URL(String(url)).pathname;
+				if (pathname === query || pathname === aggregation) return Response.json({});
+				if (pathname !== prefix + AUDIT_LOGS) return new Response(null, { status: 404 });
+				const end = Date.now();
+				const body = {
+					namespace: "system",
+					query: `{req_id="${surveyFilterValue}"}`,
+					start_time: new Date(end - 604_800_000).toISOString(),
+					end_time: new Date(end).toISOString(),
+				};
+				return new Response(
+					`<main><ves-audit-log><ves-audit-logs-nav><button>Last 7 days</button>${
+						showFilter
+							? '<vsui-tag class="vsui-label-selection__tag-value"><span class="tag-content">' +
+								surveyFilterValue +
+								"</span></vsui-tag>"
+							: ""
+					}</ves-audit-logs-nav><ves-audit-log-table><p>Audit events</p></ves-audit-log-table></ves-audit-log>
+					<script>for (const [endpoint,body] of ${JSON.stringify([
+						[query, { ...body, sort: "DESCENDING", aggs: {} }],
+						[aggregation, { ...body, aggs: { dateAggregation_auto: { date_aggregation: { step: "auto" } } } }],
+					])}) fetch(endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});</script></main>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				pageUrl = () => browser.page.url();
+				const visit = () =>
+					visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 4500, action: 1000 },
+					});
+				const complete = await visit();
+				expect(complete.exactAuditLogReads).toBe(2);
+				expect(complete.result.outcome).toBe("page-rendered");
+				showFilter = false;
+				await browser.page.goto("about:blank");
+				const missing = await visit();
+				expect(missing.exactAuditLogReads).toBe(2);
+				expect(missing.result.outcome).toBe("inconclusive");
 			} finally {
 				await browser.close();
 			}
