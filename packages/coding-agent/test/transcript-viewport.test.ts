@@ -818,6 +818,67 @@ test("double-clicks a word inside a table cell", async () => {
 });
 
 test.each([
+	[44, true],
+	[120, false],
+] as const)("keeps Tenant Overview at the top while sections load at %i columns", async (width, managed) => {
+	await initTheme(false, "unicode");
+	const viewport = new TranscriptViewport(
+		() => "tenant",
+		() => "",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => {},
+		},
+	);
+	const overview = new TenantOverview(
+		{
+			authority: "context",
+			environment: {
+				XCSH_API_URL: "https://fixture.console.ves.volterra.io",
+				XCSH_API_TOKEN: "fixture-token",
+			},
+			sensitiveKeys: [],
+			delegatedAccess: true,
+			delegatedTenant: managed ? { routeName: "managed-fixture", tenantId: "fixture-id" } : undefined,
+		},
+		AbortSignal.abort(),
+	);
+	const card = new TenantOverviewComponent(overview, () => false, "support@fixture");
+	viewport.addChild(new Text("Previous transcript", 0, 0));
+	viewport.addChild(card);
+	viewport.addChild(new Text("Public IP Addresses table detail", 0, 0));
+	viewport.showFrom(card, 1);
+	const visible = () => viewport.project(viewport.render(width), 12).map(line => Bun.stripANSI(line));
+	const heading = "Tenant Overview · " + overview.tenant;
+	const scope = managed ? "Scope · Managed · support@fixture" : "Scope · Operating";
+	const initially = visible();
+	expect(initially[0]).toBe(heading);
+	expect(initially[1]).toBe(scope);
+	expect(initially.slice(2).join("\n")).toMatch(
+		/Default IPv4 VIP\s+Loading\s+Configured Public IP Addresses\s+Loading/,
+	);
+
+	card.update({ section: "publicIps", result: { status: "Access denied" } });
+	const waiting = visible();
+	expect(waiting[0]).toBe(heading);
+	expect(waiting.slice(2).join("\n")).toMatch(
+		/Default IPv4 VIP\s+Loading\s+Configured Public IP Addresses\s+Access denied/,
+	);
+	card.update({ section: "summary", result: { value: [["Persistent log storage region", "EU"]] } });
+	const settled = visible();
+	expect(settled[0]).toBe(heading);
+	expect(settled.slice(2).join("\n")).toMatch(
+		/Default IPv4 VIP\s+No data returned\s+Configured Public IP Addresses\s+Access denied/,
+	);
+	expect(settled.join("\n")).not.toContain("table detail");
+	for (let page = 0; page < 3 && !visible().join("\n").includes("table detail"); page++) {
+		expect(viewport.navigate("\x1b[6~")).toBe(true);
+	}
+	expect(visible().join("\n")).toContain("Public IP Addresses table detail");
+});
+
+test.each([
 	{ base: "https://fixture.console.ves.volterra.io", delegatedTenant: undefined },
 	{
 		base: "https://operator.console.ves.volterra.io/managed_tenant/fixture",
