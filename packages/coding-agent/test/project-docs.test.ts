@@ -169,6 +169,7 @@ test("the Docs divider grabs the pointer and resizes the split", () => {
 	const pane = new ProjectDocsPane({
 		cwd: () => "/unopened-project",
 		measuredCells: () => false,
+		showStatus: () => {},
 		requestRender: () => {},
 		focus: active => {
 			focused = active;

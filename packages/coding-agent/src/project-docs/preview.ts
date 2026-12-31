@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DOCS_HOMEPAGES, docsHomepage, docsIdentity, snapshotDocs } from "./source";
 
+export const DOCS_BUILDING = "Building project documentation…";
+
 export interface DocsRevision {
 	input: string;
 	root: string;
@@ -88,7 +90,7 @@ export class DocsPreview {
 		if (!this.available) return false;
 		if (this.active) return true;
 		this.active = true;
-		this.message = "Building project documentation…";
+		this.message = DOCS_BUILDING;
 		this.#bindDocs(join(this.#scope!, "docs"));
 		this.#schedule(0);
 		this.options.changed();
@@ -101,7 +103,7 @@ export class DocsPreview {
 		this.#presentation?.resolve({ state: "closed", message: "A newer Docs page was requested." });
 		this.#presentation = Promise.withResolvers<DocsBuildStatus>();
 		this.#preferredPage = page;
-		this.message = "Building project documentation…";
+		this.message = DOCS_BUILDING;
 		this.#schedule(0);
 		this.options.changed();
 		return this.#presentation.promise;
@@ -185,7 +187,7 @@ export class DocsPreview {
 			}
 
 			const staged = { root, input, homepage, page };
-			this.message = "Building project documentation…";
+			this.message = DOCS_BUILDING;
 			this.options.changed();
 			await this.options.build(staged, signal);
 			if (!current()) return;

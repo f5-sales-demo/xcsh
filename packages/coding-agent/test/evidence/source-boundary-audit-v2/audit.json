@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a2796f8222a424f5592370129720f28b90613976",
-  "fingerprint": "a44407cc2d9f68cb18f9e03d4ff1d774222e932a876976551e895df45ff1def9",
+  "revision": "f80826a39eb6195464252c0929066169e56c1792",
+  "fingerprint": "e1180739408278de76c5d02a4278bcb6de57ae24757fcbde2338e5ce90654a7c",
   "counts": {
     "total": 291,
     "components": 135,
@@ -249,6 +249,7 @@
         "packages/coding-agent/test/profile-builder.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/project-docs-authoring.test.ts",
+        "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/provider-context-isolation.test.ts",
@@ -4569,7 +4570,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "144dce33b5a7bc5fd6e0b8d9dcbde6ca95c4036268bd2fa9e30b1628ff94c106",
+      "sha256": "fe314e5fa403bf77662f563e401751ea28ba8c6eb79ce2e538c6741eb6336262",
       "exports": [
         "CommandCenter"
       ],
@@ -7475,7 +7476,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "718ea96b49d1f4a54c6a8568d141f96950aa55cb2162fff5c551bb7a69301bb2",
+      "sha256": "b5510bb8d83bd5d2847e99a444bb61092526f8c6e26f5a38ed28ce7ae4dd0e79",
       "exports": [
         "ProjectDocsPane"
       ],
@@ -7486,6 +7487,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/project-docs-pane.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -9897,7 +9899,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "8ef95a64111b154639391be78210179713b7448dfab78329d4173114072df8a4",
+      "sha256": "7b2db17f99336beee837d23600b8a9041c91be1473f5d1ceddd0f246e8d165f8",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10868,6 +10870,7 @@
         "packages/coding-agent/test/plugin-lifecycle-presentation.test.ts",
         "packages/coding-agent/test/plugin-presentation.test.ts",
         "packages/coding-agent/test/presentation-helpers.test.ts",
+        "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/provider-selector-layout.test.ts",
         "packages/coding-agent/test/python-execution-outcome.test.ts",
         "packages/coding-agent/test/question-transcript.test.ts",
@@ -11459,6 +11462,7 @@
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/commands/office.test.ts",
         "packages/coding-agent/test/context-authority.test.ts",
         "packages/coding-agent/test/e2e/extension-e2e.test.ts",
@@ -12372,6 +12376,7 @@
         "packages/coding-agent/test/browser/extract-references.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cloudstatus-routing.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/context-operations.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/python-executor-owner-cleanup.test.ts",
@@ -16319,6 +16324,7 @@
         "packages/coding-agent/test/plugin-setup-presentation.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/project-docs-authoring.test.ts",
+        "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/provider-connection-preservation.test.ts",
@@ -21689,6 +21695,7 @@
         "packages/coding-agent/test/modes/components/auth-link-presenter.test.ts",
         "packages/coding-agent/test/modes/controllers/event-controller-background.test.ts",
         "packages/coding-agent/test/output-block.test.ts",
+        "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/streaming-output.test.ts",
         "packages/coding-agent/test/tools/bash-renderer.test.ts",
         "packages/coding-agent/test/tools/bash-sixel-render.test.ts",
@@ -21826,6 +21833,7 @@
         "packages/coding-agent/test/output-block.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/python-execution-outcome.test.ts",
         "packages/coding-agent/test/question-transcript.test.ts",
         "packages/coding-agent/test/reconnection-status.test.ts",
@@ -22096,6 +22104,7 @@
         "packages/coding-agent/test/presentation-helpers.test.ts",
         "packages/coding-agent/test/profile-default-location.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
         "packages/coding-agent/test/provider-selector-layout.test.ts",
         "packages/coding-agent/test/python-execution-outcome.test.ts",

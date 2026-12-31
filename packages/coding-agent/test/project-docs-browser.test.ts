@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getCellDimensions, ImageProtocol, setCellDimensions, TERMINAL } from "@f5-sales-demo/pi-tui";
+import { ProjectDocsPane } from "../src/modes/components/project-docs-pane";
+import { initTheme } from "../src/modes/theme/theme";
 import { DocsBrowser } from "../src/project-docs/browser";
 import { buildDocs } from "../src/project-docs/runtime";
 import { docsHomepage, snapshotDocs } from "../src/project-docs/source";
@@ -95,4 +98,62 @@ test.skipIf(!enabled)(
 		}
 	},
 	60_000,
+);
+
+test.skipIf(!enabled)(
+	"places Chromium at the first cell and fills the Docs panel at large and resized dimensions",
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), "xcsh-docs-panel-test-"));
+		const terminal = TERMINAL as { imageProtocol: ImageProtocol | null };
+		const originalProtocol = terminal.imageProtocol;
+		const originalCells = getCellDimensions();
+		await initTheme(false, "unicode");
+		terminal.imageProtocol = ImageProtocol.Kitty;
+		setCellDimensions({ widthPx: 12, heightPx: 30 });
+		const statuses: string[] = [];
+		const pane = new ProjectDocsPane({
+			cwd: () => root,
+			measuredCells: () => true,
+			showStatus: status => statuses.push(status),
+			requestRender: () => {},
+			focus: () => {},
+			openExternal: () => {},
+		});
+		try {
+			await Bun.write(join(root, "docs/en/index.mdx"), "---\ntitle: Panel geometry\n---\n\nPreview fixture.\n");
+			const width = 160;
+			const { rows } = pane.layout(width, 66);
+			expect(rows).toBe(0);
+			const publication = pane.preview.present("en/index.mdx");
+			const large = pane.layout(width, 66).rows;
+			pane.render(width, large);
+			expect(await publication).toEqual({ state: "published" });
+			const initial = pane.render(width, large);
+			expect(initial).toHaveLength(1);
+			expect(initial[0]!.slice(0, 70)).toContain(",c=160,r=43,");
+
+			const narrower = pane.layout(110, 46).rows;
+			let resized: string[] = [];
+			for (let attempts = 0; attempts < 100; attempts++) {
+				resized = pane.render(110, narrower);
+				if (resized[0]?.startsWith("\x1b_G")) break;
+				await Bun.sleep(30);
+			}
+			expect(resized).toHaveLength(1);
+			expect(resized[0]!.slice(0, 70)).toContain(",c=110,r=30,");
+
+			await Bun.write(join(root, "docs/en/invalid.mdx"), "---\ntitle: Invalid fixture\n---\n\n<Unclosed\n");
+			expect((await pane.preview.present("en/index.mdx")).state).toBe("failed");
+			expect(statuses.some(status => status.includes("Docs build failed"))).toBe(true);
+			const retained = pane.render(110, narrower);
+			expect(retained).toHaveLength(1);
+			expect(retained[0]!.slice(0, 70)).toContain(",c=110,r=30,");
+		} finally {
+			await pane.preview.dispose();
+			terminal.imageProtocol = originalProtocol;
+			setCellDimensions(originalCells);
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+	30_000,
 );

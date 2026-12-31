@@ -162,14 +162,14 @@
       "f506f755"
     ],
     "packages/coding-agent/src/modes/components/command-center.ts": [
-      "144dce33",
-      "b5a7bc5f",
-      "d6e0b8d9",
-      "dcbde6ca",
-      "95c40362",
-      "68bd2fa9",
-      "e30b1628",
-      "ff94c106"
+      "fe314e5f",
+      "a403bf77",
+      "662f563e",
+      "401751ea",
+      "28ba8c6e",
+      "b79ce2e5",
+      "38c6741e",
+      "b6336262"
     ],
     "packages/coding-agent/src/modes/components/context-add-wizard.ts": [
       "4fc1bc64",
@@ -370,16 +370,6 @@
       "547a7696",
       "daa77bdd",
       "dec9679d"
-    ],
-    "packages/coding-agent/src/modes/components/project-docs-pane.ts": [
-      "718ea96b",
-      "49d1f4a5",
-      "4c6a8568",
-      "d141f969",
-      "50aa55cb",
-      "2162fff5",
-      "c551bb7a",
-      "69301bb2"
     ],
     "packages/coding-agent/src/modes/components/question-transcript.ts": [
       "60c5331e",
@@ -1315,7 +1305,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/command-center.ts",
-      "line": 97,
+      "line": 98,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -1833,18 +1823,6 @@
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
       "line": 1518,
       "sink": "selectorRow",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/project-docs-pane.ts",
-      "line": 124,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/project-docs-pane.ts",
-      "line": 138,
-      "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {

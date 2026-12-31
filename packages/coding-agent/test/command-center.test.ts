@@ -48,3 +48,41 @@ test("reverses slide motion from the displayed divider and preserves the chosen 
 		clock.mockRestore();
 	}
 });
+
+test("the Docs row opens the browser and its close button closes only Docs", async () => {
+	await initTheme(false, "unicode");
+	let active = false;
+	let opens = 0;
+	let closes = 0;
+	const center = new CommandCenter({
+		focus: () => {},
+		requestRender: () => {},
+		docs: {
+			available: () => true,
+			active: () => active,
+			open: () => {
+				active = true;
+				opens++;
+			},
+			close: () => {
+				active = false;
+				closes++;
+			},
+		},
+	});
+	const click = { button: 0, row: 2, col: 3, motion: false, release: false, leftClick: true, wheel: null };
+	const release = { ...click, release: true, leftClick: false };
+	center.width(120);
+	expect(center.render(36, 20)[2]).not.toContain("×");
+	center.routeMouse(click, 2, 3);
+	center.routeMouse(release, 2, 3);
+	expect(opens).toBe(1);
+	expect(center.render(36, 20)[2]).toContain("×");
+	center.routeMouse(click, 2, 34);
+	center.routeMouse(release, 2, 3);
+	expect(closes).toBe(0);
+	center.routeMouse(click, 2, 34);
+	center.routeMouse(release, 2, 34);
+	expect(closes).toBe(1);
+	expect(center.render(36, 20)[2]).not.toContain("×");
+});

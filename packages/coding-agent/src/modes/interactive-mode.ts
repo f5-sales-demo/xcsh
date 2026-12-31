@@ -375,6 +375,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#projectDocs = new ProjectDocsPane({
 			cwd: () => this.sessionManager.getCwd(),
 			measuredCells: () => this.ui.measuredCellSize,
+			showStatus: message => this.showStatus(message),
 			requestRender: () => this.ui.requestRender(),
 			focus: active => this.ui.focusOverlayOr(active ? this.#projectDocs : this.editor),
 			openExternal: url => void this.#commandController.handlePaintedLink(url),
@@ -386,6 +387,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				available: () => this.#projectDocs.preview.available,
 				active: () => this.#projectDocs.preview.active,
 				open: () => this.#projectDocs.open(),
+				close: () => this.#projectDocs.close(),
 			},
 			requestRender: () => this.ui.requestRender(),
 		});

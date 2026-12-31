@@ -3,16 +3,13 @@ import {
 	getCellDimensions,
 	type InlineTopPane,
 	matchesKey,
-	padding,
 	renderImage,
 	type SgrMouseEvent,
 	TERMINAL,
-	truncateToWidth,
-	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { DocsBrowser, type DocsFrameSize } from "../../project-docs/browser";
-import { DocsPreview } from "../../project-docs/preview";
+import { DOCS_BUILDING, DocsPreview } from "../../project-docs/preview";
 import { buildDocs } from "../../project-docs/runtime";
 import { getCurrentThemeName, isLightTheme, theme } from "../theme/theme";
 
@@ -33,26 +30,25 @@ export class ProjectDocsPane implements InlineTopPane {
 	#docsRows = 0;
 	#totalRows = 0;
 	#split = false;
-	#closeCol = -1;
-	#imageTop = 0;
 	#resizing = false;
 	#dragging = false;
 	#pointerDown = false;
-	#closePressed = false;
 	#browserMessage = "";
+	#reportedStatus = "";
 
 	constructor(
 		private readonly options: {
 			cwd: () => string;
 			measuredCells: () => boolean;
 			requestRender: () => void;
+			showStatus: (message: string) => void;
 			focus: (active: boolean) => void;
 			openExternal: (url: string) => void;
 		},
 	) {
 		this.preview = new DocsPreview({
 			cwd: options.cwd,
-			changed: options.requestRender,
+			changed: () => this.#changed(),
 			build: buildDocs,
 			load: async (revision, signal) => {
 				const browser = await DocsBrowser.open(
@@ -81,6 +77,7 @@ export class ProjectDocsPane implements InlineTopPane {
 				this.#image = undefined;
 				this.#size = undefined;
 				this.#browserMessage = "";
+				this.#reportedStatus = "";
 				this.#resizing = false;
 				this.cancelMouseInteraction();
 				clearTimeout(this.#frameTimer);
@@ -115,45 +112,44 @@ export class ProjectDocsPane implements InlineTopPane {
 		return !isLightTheme(getCurrentThemeName());
 	}
 
+	#changed(): void {
+		const message = this.preview.message;
+		if (!message) this.#reportedStatus = "";
+		else if (this.#browser && message !== DOCS_BUILDING && message !== this.#reportedStatus) {
+			this.#reportedStatus = message;
+			this.options.showStatus(message);
+		}
+		this.options.requestRender();
+	}
+
 	render(width: number, height = this.#docsRows): string[] {
-		const title = theme.fg(this.focused ? "accent" : "text", theme.bold(" Docs"));
-		this.#closeCol = width >= 9 ? width - 2 : -1;
-		const header =
-			this.#closeCol >= 0
-				? title + padding(this.#closeCol - visibleWidth(title)) + theme.fg("muted", "×")
-				: truncateToWidth(title, width);
-		const lines = [header];
 		const requirement = !TERMINAL.imageProtocol
 			? "Docs requires terminal graphics support."
 			: !this.options.measuredCells()
 				? "Docs requires a terminal that reports pixel cell dimensions."
 				: "";
-		for (const message of [requirement, this.#browserMessage || this.preview.message]) {
-			if (message && width > 2) {
-				const status = wrapTextWithAnsi(message, width - 2).slice(0, this.#image ? 1 : 4);
-				lines.push(...status.map(line => ` ${theme.fg("muted", line)}`));
-			}
-		}
-		if (this.#resizing && lines.length < height)
-			lines.push(truncateToWidth(theme.fg("muted", " Up/Down Resize   Enter Done"), width));
-		if (!requirement && height > lines.length) {
-			this.#imageTop = lines.length;
-			const cell = getCellDimensions();
-			const cols = Math.max(1, Math.min(width, Math.floor(1440 / cell.widthPx)));
-			const rows = Math.max(1, Math.min(height - lines.length, Math.floor(960 / cell.heightPx)));
-			this.#size = { width: cols * cell.widthPx, height: rows * cell.heightPx, dark: this.#dark() };
-			this.#scheduleFrame();
-			const image = this.#image;
-			if (image?.size.width === this.#size.width && image.size.height === this.#size.height)
-				lines.push(image.sequence);
-		} else {
+		if (requirement || width <= 0 || height <= 0) {
 			this.#size = undefined;
+			if (width <= 0 || height <= 0) return [];
+			return wrapTextWithAnsi(requirement, width)
+				.slice(0, height)
+				.map(line => theme.fg("muted", line));
 		}
-		return lines.slice(0, height);
+		const cell = getCellDimensions();
+		this.#size = { width: width * cell.widthPx, height: height * cell.heightPx, dark: this.#dark() };
+		this.#scheduleFrame();
+		const image = this.#image;
+		if (image?.size.width === this.#size.width && image.size.height === this.#size.height) return [image.sequence];
+		const message = this.#browserMessage || (!this.#browser ? this.preview.message : "");
+		return message
+			? wrapTextWithAnsi(message, width)
+					.slice(0, height)
+					.map(line => theme.fg("muted", line))
+			: [];
 	}
 
 	#scheduleFrame(): void {
-		if (this.#frameTimer || this.#sampling || !this.#browser) return;
+		if (this.#frameTimer || this.#sampling || !this.#browser || this.#browserMessage) return;
 		this.#frameTimer = setTimeout(() => {
 			this.#frameTimer = undefined;
 			const browser = this.#browser;
@@ -169,7 +165,7 @@ export class ProjectDocsPane implements InlineTopPane {
 				.catch(() => {
 					if (browser !== this.#browser) return;
 					this.#browserMessage = "Docs browser stopped responding. Close and reopen Docs to reconnect.";
-					this.#size = undefined;
+					this.options.showStatus(this.#browserMessage);
 					this.options.requestRender();
 				})
 				.finally(() => {
@@ -208,6 +204,7 @@ export class ProjectDocsPane implements InlineTopPane {
 
 	beginResize(): void {
 		this.#resizing = this.#split;
+		if (this.#resizing) this.options.showStatus("Use Up or Down to resize Docs. Press Enter when done.");
 	}
 
 	handleInput(data: string): void {
@@ -221,12 +218,11 @@ export class ProjectDocsPane implements InlineTopPane {
 	}
 
 	get hasMouseCapture(): boolean {
-		return this.#dragging || this.#closePressed || this.#pointerDown;
+		return this.#dragging || this.#pointerDown;
 	}
 
 	cancelMouseInteraction(): void {
 		this.#dragging = false;
-		this.#closePressed = false;
 		if (this.#pointerDown) {
 			this.#pointerDown = false;
 			this.#send(
@@ -247,31 +243,20 @@ export class ProjectDocsPane implements InlineTopPane {
 	}
 
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
-		const close = row === 0 && col === this.#closeCol;
-		if (this.#closePressed) {
-			if (event.release) {
-				this.#closePressed = false;
-				if (close) this.close();
-			}
-			return;
-		}
 		if (this.#dragging) {
 			if (event.motion || event.release) this.#resize(row);
 			if (event.release) this.#dragging = false;
 			return;
 		}
 		if (!this.#pointerDown && event.leftClick) {
-			if (close) this.#closePressed = true;
-			else {
-				this.options.focus(true);
-				this.#dragging = this.#split && row === this.#docsRows;
-			}
+			this.options.focus(true);
+			this.#dragging = this.#split && row === this.#docsRows;
 		}
 		const size = this.#size;
 		if (!size || this.#image?.size.width !== size.width || this.#image.size.height !== size.height) return;
 		const cell = getCellDimensions();
 		const x = (col + 0.5) * cell.widthPx;
-		const y = (row - this.#imageTop + 0.5) * cell.heightPx;
+		const y = (row + 0.5) * cell.heightPx;
 		const inside = x >= 0 && x < size.width && y >= 0 && y < size.height;
 		if (!inside && !this.#pointerDown) return;
 		const activated = event.release && this.#pointerDown && inside;

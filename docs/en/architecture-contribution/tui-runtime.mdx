@@ -65,9 +65,10 @@ can read the latest revision. Say **Open Docs preview** or **Close Docs** to
 control the pane from chat.
 
 Builds run from a private copy of the project documentation. An unsuccessful
-build leaves the previous site available with a status message. The HTML,
-static assets, and `llms.txt` all come from the same successful build. The
-browser accepts pointer input, scrolling, keyboard input, and bracketed paste.
+build leaves the previous site available and reports the error in chat. The
+browser fills the Docs pane from edge to edge. The HTML, static assets, and
+`llms.txt` all come from the same successful build. The browser accepts pointer
+input, scrolling, keyboard input, and bracketed paste.
 An explicit activation opens HTTP and HTTPS links to other sites.
 
 | Control | Action |
@@ -76,7 +77,7 @@ An explicit activation opens HTTP and HTTPS links to other sites.
 | **Ctrl+X C** | Return to chat |
 | **Ctrl+X R** while Docs has focus | Resize with Up or Down and press Enter to finish |
 | Drag the horizontal divider | Resize Docs and chat |
-| **Ctrl+X D** or the Docs close button | Close Docs |
+| **Ctrl+X D** or the × next to Docs in Command Center | Close Docs |
 
 The preview needs SGR mouse tracking, a terminal that reports pixel cell
 dimensions using CSI 16 t, and a graphics protocol xcsh can use. Kitty and
