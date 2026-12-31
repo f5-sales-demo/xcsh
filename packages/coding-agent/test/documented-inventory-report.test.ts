@@ -140,6 +140,45 @@ test.each(modes)("links the qualified DNS Monitors dashboard and report in %s", 
 	expect(calls).toEqual([base + objectPath, base + objectPath]);
 });
 
+const endpointPolicyCases = [
+	[
+		"route-9415192e8d16153754a6",
+		"route-200c4beaa12c95d32c32",
+		"/web/workspaces/bot-defense/namespaces/test-app/manage/bot-policies/endpoint-policy",
+	],
+	[
+		"route-58ad5864fe91cdf1fc5a",
+		"route-151cfe862bc7fc3fadf3",
+		"/web/workspaces/web-app-and-api-protection/namespaces/test-app/manage/bot-defense-management/bot-policies/endpoint-policy",
+	],
+] as const;
+
+test.each(endpointPolicyCases)(
+	"links Endpoint Policy and its parent %s to the exact scoped collection",
+	(parent, child, path) => {
+		for (const mode of modes) {
+			const base = mode === "direct" ? origin : `${origin}/managed_tenant/example-corp`;
+			const context = { base, mode, namespace: "default" };
+			for (const id of [parent, child]) {
+				const route = consoleInventoryRoute(id)!;
+				expect(route.reader).toMatchObject({
+					kind: "collection",
+					path: "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys",
+					operation: "ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.List",
+					modes,
+				});
+				expect(consoleInventoryLink(context, route, "test-app")).toMatchObject({
+					url: base + path,
+					routeId: child,
+					mode,
+					type: "list",
+					evidence: `xcsh-7135/${child}/${mode}`,
+				});
+			}
+		}
+	},
+);
+
 function safeSchema(schema: Record<string, unknown>) {
 	return (
 		!schema.writeOnly &&
