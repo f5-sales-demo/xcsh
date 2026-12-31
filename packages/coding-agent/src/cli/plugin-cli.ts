@@ -23,7 +23,7 @@ import {
 	MarketplaceManager,
 	resolvePluginDependencyPlan,
 } from "../extensibility/plugins/marketplace/index.js";
-import { readInstalledLifecycle } from "../extensibility/plugins/marketplace/runtime";
+import { resolveScopedMarketplaceIntegration } from "../extensibility/plugins/marketplace/runtime";
 import type { MarketplacePluginLifecycle } from "../extensibility/plugins/marketplace/types";
 import type { ConfigurationReviewer } from "../integrations/setup";
 import {
@@ -299,22 +299,6 @@ export async function withPluginContext<T>(name: string | undefined, run: () => 
 	}
 }
 
-/** A direct scope request must never fall through to the other installed copy. */
-async function resolveScopedIntegration(target: string, scope: "user" | "project") {
-	const manager = await makeMarketplaceManager();
-	const entries = (await manager.listInstalledPlugins()).filter(
-		entry =>
-			entry.scope === scope && (entry.id === target || (!target.includes("@") && entry.id.split("@")[0] === target)),
-	);
-	if (entries.length !== 1)
-		throw new CliUsageError(`Select one installed plugin in ${scope} scope by its full identifier.`);
-	const summary = entries[0];
-	if (summary.shadowedBy || summary.effectiveEnabled === false || !summary.entries[0])
-		throw new CliUsageError(`Plugin ${summary.id} in ${scope} scope is disabled or shadowed. Select an active copy.`);
-	const lifecycle = await readInstalledLifecycle(summary);
-	return { id: summary.id, version: summary.entries[0].version, path: summary.entries[0].installPath, lifecycle };
-}
-
 function writeIntegrationReadiness(target: string, status: Pick<IntegrationStatus, "state" | "reason" | "guidance">) {
 	process.stdout.write(`${target}: ${status.state}${status.reason ? ` (${status.reason})` : ""}\n`);
 	if (status.guidance) process.stdout.write(`  ${status.guidance}\n`);
@@ -326,7 +310,9 @@ async function handleIntegrationStatus(
 ): Promise<void> {
 	if (args.length > 1 || (flags.scope && !args[0]))
 		throw new Error(`Usage: ${APP_NAME} plugin status [plugin] [--context <selector>] [--scope <scope>] [--json]`);
-	const scoped = flags.scope ? await resolveScopedIntegration(args[0], flags.scope) : undefined;
+	const scoped = flags.scope
+		? await resolveScopedMarketplaceIntegration(await makeMarketplaceManager(), args[0], flags.scope)
+		: undefined;
 	const handles = await loadIntegrationHandles(undefined, undefined, scoped?.path);
 	const selected = args[0] ? handles.filter(handle => matchesIntegration(handle, args[0])) : handles;
 	if (args[0] && !selected.length) throw new Error(`No enabled integration is registered for ${args[0]}`);
@@ -432,7 +418,9 @@ async function handleIntegrationSetup(
 	if (!interactive && (!flags.scope || flags.force))
 		throw new CliUsageError("Plugin setup requires an interactive terminal");
 	try {
-		const scoped = flags.scope ? await resolveScopedIntegration(args[0], flags.scope) : undefined;
+		const scoped = flags.scope
+			? await resolveScopedMarketplaceIntegration(await makeMarketplaceManager(), args[0], flags.scope)
+			: undefined;
 		const readiness = scoped?.lifecycle?.readiness;
 		let prerequisiteLifecycle: MarketplacePluginLifecycle | undefined;
 		if (!interactive) {

@@ -510,6 +510,58 @@ describe("interactive marketplace refresh surfaces", () => {
 		60_000,
 	);
 
+	it("runs slash setup only for the selected active Marketplace scope", async () => {
+		const { home, source } = makeEnvironment();
+		const result = await runScript(
+			`${ADD_MARKETPLACE}
+			 import * as path from "node:path";
+			 import { registerLocales } from "@f5-sales-demo/pi-utils";
+			 import { createProjectMarketplaceManager } from "./src/extensibility/plugins/marketplace/project-manager";
+			 import { locales } from "./src/locales/index";
+			 import { executeBuiltinSlashCommand } from "./src/slash-commands/builtin-registry";
+			 registerLocales(locales);
+			 const cwd = path.join(process.env.HOME, "..", "project");
+			 const scoped = await createProjectMarketplaceManager(cwd);
+			 const id = "hello-plugin@test-marketplace";
+			 const user = await scoped.installPlugin("hello-plugin", "test-marketplace", { scope: "user" });
+			 const catalogFile = Bun.file(path.join(process.env.TEST_MARKETPLACE_SOURCE, ".xcsh-plugin", "marketplace.json"));
+			 const catalog = await catalogFile.json();
+			 catalog.plugins[0].version = "2.0.0";
+			 await Bun.write(catalogFile, JSON.stringify(catalog));
+			 await scoped.updateMarketplace("test-marketplace");
+			 const project = await scoped.installPlugin("hello-plugin", "test-marketplace", { scope: "project" });
+			 const probes = [];
+			 const errors = [];
+			 const handle = scope => ({
+			   id: "hello_setup",
+			   plugin: "hello-plugin",
+			   setupPlan: { profileFields: [] },
+			   get: async () => { probes.push(scope); return { state: "ready" }; },
+			 });
+			 const handles = new Map([[user.installPath, handle("user")], [project.installPath, handle("project")]]);
+			 const ctx = {
+			   editor: { setText() {} },
+			   sessionManager: { getCwd: () => cwd },
+			   session: { extensionRunner: { getAllRegisteredIntegrations: root => handles.has(root) ? [handles.get(root)] : [] } },
+			   showStatus() {},
+			   showError: error => errors.push(error),
+			 };
+			 const run = scope => executeBuiltinSlashCommand("/plugins setup " + id + " --scope " + scope, { ctx, handleBackgroundCommand() {} });
+			 await run("user");
+			 if (probes.length || !errors.pop()?.includes("disabled or shadowed")) throw new Error("User setup did not reject a shadowed copy");
+			 await run("project");
+			 await scoped.setPluginEnabled(id, false, "project");
+			 await run("project");
+			 if (!errors.pop()?.includes("disabled or shadowed")) throw new Error("Project setup did not reject a disabled copy");
+			 await run("user");
+			 if (errors.length || JSON.stringify(probes) !== '["project","user"]') throw new Error(JSON.stringify({ probes, errors }));
+			`,
+			home,
+			source,
+		);
+		if (result.code !== 0) throw new Error(result.stderr || result.stdout);
+	}, 60_000);
+
 	it("installed-only CLI operations stay offline", async () => {
 		const { home, source } = makeEnvironment();
 		expect((await runScript(ADD_MARKETPLACE, home, source)).code).toBe(0);

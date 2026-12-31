@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c8b27e027f8f9e67c22397b3bf1cb1b8b256a9d5",
-  "fingerprint": "636ba108ed5865db3e61eb193a26709e33083042edd22581bba631ddd446e685",
+  "revision": "bc2e0dd5688df8a4f255bb74a4e26d3d26ff71a7",
+  "fingerprint": "f74a402f4f266f99e3a74f85c5493dc99cfa206b03b20b86cd3a80c6011c5b63",
   "counts": {
     "total": 290,
     "components": 136,
@@ -12046,7 +12046,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "4324ce35a4566c1c736ce27114e8ac0a39a46555f175dad70a35a759d6b4adb4",
+      "sha256": "aaf5dbd0c1ea82693f33dee1d8b3ffb4d2e40a19206151635521d1111359014f",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import { VERSION } from "@f5-sales-demo/pi-utils";
+import type { MarketplaceManager } from "./manager";
 import type { InstalledPluginSummary, MarketplacePluginLifecycle } from "./types";
 export function assertRuntimeRequirement(
 	plugin: { name: string; minimumRuntimeVersion?: string },
@@ -24,4 +25,27 @@ export async function readInstalledLifecycle(
 	return manifest?.name === summary.id.split("@")[0] && manifest.version === entry.version
 		? manifest.lifecycle
 		: undefined;
+}
+
+/** Resolve the exact installed copy without falling through to another scope. */
+export async function resolveScopedMarketplaceIntegration(
+	manager: MarketplaceManager,
+	target: string,
+	scope: "user" | "project",
+) {
+	const entries = (await manager.listInstalledPlugins({ readOnly: true })).filter(
+		entry =>
+			entry.scope === scope && (entry.id === target || (!target.includes("@") && entry.id.split("@")[0] === target)),
+	);
+	if (entries.length !== 1) throw new Error(`Select one installed plugin in ${scope} scope by its full identifier.`);
+	const summary = entries[0];
+	const entry = summary.entries[0];
+	if (summary.shadowedBy || !summary.effectiveEnabled || !entry)
+		throw new Error(`Plugin ${summary.id} in ${scope} scope is disabled or shadowed. Select an active copy.`);
+	return {
+		id: summary.id,
+		version: entry.version,
+		path: entry.installPath,
+		lifecycle: await readInstalledLifecycle(summary),
+	};
 }
