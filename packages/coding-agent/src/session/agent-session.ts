@@ -390,7 +390,7 @@ import {
 	reviewModelFamily,
 	validateModelFamily,
 } from "../routing/model-families";
-import { ModelFamilyReviewError, sameModelRoute } from "../routing/model-family-registry";
+import { familyTierEffort, ModelFamilyReviewError, sameModelRoute } from "../routing/model-family-registry";
 import { nativeCallNeedsContext, nativeClassificationsForContext } from "../routing/native-classifications";
 import { loadPluginClassifications, ownsPluginCapability } from "../routing/plugin-classifications";
 import { MAP_TOOL_NAME, regionalEdgeMapIntent } from "../routing/regional-edge-intent";
@@ -3070,10 +3070,7 @@ export class AgentSession {
 		const previousEditMode = this.#resolveActiveEditMode();
 		const target = models.balanced;
 		validate?.(target);
-		const thinking = this.#resolveTargetThinkingLevel(
-			target,
-			definition.balancedEffort === "high" ? ThinkingLevel.High : ThinkingLevel.Medium,
-		);
+		const thinking = this.#resolveTargetThinkingLevel(target, familyTierEffort(definition, "balanced"));
 		const state = { modelFamily: selection };
 		let modelChanged = false;
 		try {
@@ -4868,8 +4865,11 @@ export class AgentSession {
 		if (!work) return;
 		const family = this.#activeModelFamily();
 		const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
-		if (committed && !Object.values(committed.models).some(model => modelsAreEqual(model, work?.model))) {
-			work = { model: committed.models.balanced, thinkingLevel: ThinkingLevel.Medium };
+		if (family && committed && !Object.values(committed.models).some(model => modelsAreEqual(model, work?.model))) {
+			work = {
+				model: committed.models.balanced,
+				thinkingLevel: familyTierEffort(getModelFamilyDefinition(family.id), "balanced"),
+			};
 		}
 		if (!modelsAreEqual(this.model, work.model)) await this.setModelTemporary(work.model, work.thinkingLevel);
 		this.setThinkingLevel(work.thinkingLevel);
@@ -10786,12 +10786,7 @@ export class AgentSession {
 		const definition = this.modelFamily && getModelFamilyDefinition(this.modelFamily);
 		const thinking = this.#resolveTargetThinkingLevel(
 			model,
-			{
-				utility: ThinkingLevel.Low,
-				balanced: definition && definition.balancedEffort === "high" ? ThinkingLevel.High : ThinkingLevel.Medium,
-				frontier: ThinkingLevel.High,
-				plan: planEffort,
-			}[tier],
+			tier === "plan" ? planEffort : familyTierEffort(definition || undefined, tier),
 		);
 		if (!active || !modelsAreEqual(active, model) || active.baseUrl !== model.baseUrl || active.api !== model.api) {
 			const previousEditMode = this.#resolveActiveEditMode();
@@ -12042,14 +12037,18 @@ export class AgentSession {
 		const family = this.#activeModelFamily();
 		if (family) {
 			const committed = resolveCommittedFamily(this.#modelRegistry, family);
-			const hasPlanAssignment = !!getModelFamilyDefinition(family.id).planModel;
+			const definition = getModelFamilyDefinition(family.id);
+			const hasPlanAssignment = !!definition.planModel;
 			const plan =
 				role === "plan" && hasPlanAssignment ? resolveCommittedFamilyPlan(this.#modelRegistry, family) : undefined;
 			const assignments: Record<string, [Model | undefined, ThinkingLevel]> = {
-				default: [committed?.models.balanced, ThinkingLevel.Medium],
-				smol: [committed?.models.utility, ThinkingLevel.Low],
-				slow: [committed?.models.frontier, ThinkingLevel.High],
-				plan: [hasPlanAssignment ? plan?.model : committed?.plan, plan?.effort ?? ThinkingLevel.High],
+				default: [committed?.models.balanced, familyTierEffort(definition, "balanced")],
+				smol: [committed?.models.utility, familyTierEffort(definition, "utility")],
+				slow: [committed?.models.frontier, familyTierEffort(definition, "frontier")],
+				plan: [
+					hasPlanAssignment ? plan?.model : committed?.plan,
+					plan?.effort ?? familyTierEffort(definition, "frontier"),
+				],
 			};
 			const assignment = assignments[role];
 			if (assignment) {
