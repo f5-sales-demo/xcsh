@@ -355,6 +355,11 @@ if (action === "screen" && family && values.out) {
 				reviewSamples.length > 0 && reviewSamples.every((sample) => review[blindId(sample)] === true);
 			return {
 				...row,
+				holdoutDisplayedMs: row.displayedMs,
+				displayedMs: distribution(
+					reviewSamples.filter((sample) => sample.text),
+					(sample) => sample.displayedMs,
+				),
 				bounds,
 				blindReviewed,
 				qualified: Boolean(

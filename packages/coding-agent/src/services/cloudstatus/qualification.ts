@@ -1,5 +1,5 @@
-import type { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import type { Model } from "@f5-sales-demo/pi-ai";
+import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import { Effort, type Model } from "@f5-sales-demo/pi-ai";
 import type { ModelFamilyId } from "../../routing/model-families";
 import { type FamilyRoutes, modelSelector } from "../../routing/model-family-registry";
 import type { RoutingTier } from "../../routing/types";
@@ -17,7 +17,44 @@ type Qualification = {
 };
 
 // Entries are added only after the matching family passes the frozen benchmark.
-const qualifications: readonly Qualification[] = [];
+const qualifications: readonly Qualification[] = [
+	{
+		family: "google-vertex/gemini",
+		tier: "utility",
+		selector: "google-vertex/gemini-helium",
+		api: "google-vertex",
+		thinking: ThinkingLevel.Medium,
+		effort: Effort.Medium,
+		seed: "cloudstatus-order-v3",
+	},
+	{
+		family: "openai-codex/openai",
+		tier: "balanced",
+		selector: "openai-codex/gpt-6.1-terra",
+		api: "openai-codex-responses",
+		thinking: ThinkingLevel.Low,
+		effort: Effort.Low,
+		seed: "cloudstatus-order-v3",
+	},
+	{
+		family: "litellm/anthropic",
+		tier: "balanced",
+		selector: "anthropic/claude-sonnet-5-5",
+		api: "anthropic-messages",
+		thinking: ThinkingLevel.Medium,
+		effort: Effort.Medium,
+		seed: "cloudstatus-order-v3",
+	},
+	{
+		family: "litellm/openai",
+		tier: "balanced",
+		selector: "litellm/gpt-5.6-terra",
+		api: "openai-responses",
+		thinking: ThinkingLevel.Low,
+		effort: Effort.Low,
+		seed: "cloudstatus-order-v3",
+	},
+];
 
 export function qualifiedCloudstatusRoute(family: ModelFamilyId, routes: FamilyRoutes) {
 	const qualified = qualifications.find(item => item.family === family && item.seed === CLOUDSTATUS_SEED_REVISION);

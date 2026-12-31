@@ -46,7 +46,7 @@ Run `report` with the same arguments plus `--screen` and `--review`. The report 
 passing candidates and the development quality leader. It uses a one-sided 95% paired bootstrap bound for
 recall and precision, with all repeats clustered by fixture. Qualification requires at least 95% on both
 measures, zero critical errors, both lower bounds at or above −0.05 on each corpus, and a passing blind
-review. Within each family, rank qualifying configurations by p95 displayed latency and then median.
+review. Within each family, rank qualifying configurations by p95 displayed latency pooled across both corpora and then median.
 Record the selector, API, effective effort and seed revision in the qualification table.
 
 The report includes timing from fixture reads to the rendered summary, provider first text, read time,

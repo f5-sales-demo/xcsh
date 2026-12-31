@@ -401,6 +401,67 @@ test("binds all reviewed report routes to the public named GET and verifies thei
 	);
 });
 
+// These schema fields describe a configured value rather than a resource identifier.
+const displayFieldCases = [
+	{
+		id: "route-09656449b9200f9f909e",
+		path: "/api/config/namespaces/system/sites",
+		property: "operating_system_version",
+		label: "Operating system version",
+		value: "9.2024.6",
+		overlong: `9.${"2".repeat(180)}`,
+	},
+	{
+		id: "route-15aff6db3933cc817b44",
+		path: "/api/config/namespaces/system/fleets",
+		property: "operating_system_version",
+		label: "Operating system version",
+		value: "9.2024.6",
+		overlong: `9.${"2".repeat(180)}`,
+	},
+	{
+		id: "route-693ae50e8304c2fb2069",
+		path: "/api/infraprotect/namespaces/system/infraprotect_firewall_rule_groups",
+		property: "firewall_rule_group_name",
+		label: "Rule group name",
+		value: "Example Group",
+		overlong: "A".repeat(181),
+	},
+] as const;
+
+test.each(displayFieldCases.flatMap(fixture => modes.map(mode => [fixture, mode] as const)))(
+	"renders each documented display field from the scoped named GET (%s, %s)",
+	async ({ id, path, property, label, value, overlong }, mode) => {
+		const route = consoleInventoryRoute(id)!;
+		const scope = { namespace: "system", tenant: "example-corp", tenantId: "tenant-id" };
+		const prefix = mode === "managed_support" ? `/managed_tenant/${scope.tenant}` : "";
+		let returned: unknown = value;
+		const client = new XCSHApiClient({
+			apiUrl: origin + prefix,
+			apiToken: secret,
+			...(mode === "managed_support" && {
+				delegatedTenant: { routeName: scope.tenant, tenantId: scope.tenantId },
+			}),
+			fetch: async (input, init) => {
+				expect(init?.method).toBe("GET");
+				expect(new URL(String(input)).pathname).toBe(`${prefix}${path}/${subject}`);
+				return Response.json({
+					metadata: { namespace: scope.namespace, name: subject },
+					tenant: scope.tenant,
+					spec: { [property]: returned },
+				});
+			},
+		});
+		const read = () =>
+			readInventoryResourceDocument(client, route, subject, scope, new Map(), () => {}, AbortSignal.timeout(1000));
+		expect((await read())?.markdown).toContain(`| ${label} | ${value} |`);
+		for (const invalid of ["", "  ", "title\nOther row", "value\u001b[31m", "other|field", overlong, 27]) {
+			returned = invalid;
+			expect((await read())?.markdown).not.toContain(`| ${label} |`);
+		}
+	},
+);
+
 test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] as const)))(
 	"renders documented route %s from its scoped named object",
 	async (id, entry, mode) => {
@@ -561,3 +622,71 @@ test.each(modes)("rejects unverified Alert Policies identities and scope in %s a
 	const collection = consoleInventoryLink(console, route, namespace)?.url;
 	expect([...(mismatchedKind?.consoleLinks ?? [])]).toEqual(collection ? [collection] : []);
 });
+
+const documentedNameCases = [
+	["route-b0956d1e2591934eea7e", "service_policy_rules", `service-policy-rule-${"extended-name-".repeat(5)}example`],
+	["route-99c4e318b07177bda9cc", "ip_prefix_sets", `ip-prefix-set-${"extended-name-".repeat(4)}example`],
+	["route-82bc97f394cea13c050a", "dns_zones", "demo.123.example.test"],
+] as const;
+
+test.each(documentedNameCases.flatMap(entry => modes.map(mode => [entry, mode] as const)))(
+	"reads the exact long or dotted documented object for %s in %s",
+	async ([id, collection, name], mode) => {
+		const route = consoleInventoryRoute(id)!;
+		const namespace = route.scope.kind === "fixed" ? route.scope.namespace : "test-app";
+		const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id" };
+		const prefix = mode === "managed_support" ? `/managed_tenant/${scope.tenant}` : "";
+		const path = `/api/config/${collection === "dns_zones" ? "dns/" : ""}namespaces/${namespace}/${collection}/${name}`;
+		const calls: string[] = [];
+		const client = new XCSHApiClient({
+			apiUrl: origin + prefix,
+			apiToken: secret,
+			...(mode === "managed_support" && {
+				delegatedTenant: { routeName: scope.tenant, tenantId: scope.tenantId },
+			}),
+			fetch: async (input, init) => {
+				expect(init?.method).toBe("GET");
+				calls.push(new URL(String(input)).pathname);
+				const fixture = documentedReportFixture(
+					documentedInventoryReportContract(route)!.fields,
+					namespace,
+					scope.tenant,
+					secret,
+				);
+				return Response.json({ metadata: { name, namespace }, tenant: scope.tenant, ...fixture.object });
+			},
+		});
+		const signal = new AbortController().signal;
+		for (const invalid of [
+			"",
+			".",
+			"..",
+			"a..b",
+			".a",
+			"a.",
+			"a/b",
+			"a\\b",
+			"a%2fb",
+			"a%2eb",
+			"a?b",
+			"a#b",
+			"a\n",
+			" a",
+			"a".repeat(254),
+		]) {
+			expect(inventoryObjectPath(id, namespace, mode, invalid)).toBeUndefined();
+			await expect(client.readConsoleInventoryObject(id, namespace, invalid, signal)).rejects.toThrow(
+				"no verified named reader",
+			);
+		}
+		expect(calls).toEqual([]);
+		expect(inventoryObjectPath(id, namespace, mode, name)).toBe(path);
+		const report = await readInventoryResourceDocument(client, route, name, scope, new Map(), () => {}, signal, {
+			analyze: async analysis => analysis.fallback?.(),
+		});
+		expect(calls).toEqual([prefix + path]);
+		expect(report?.markdown).toContain(name);
+		expect(report?.markdown).toContain("Resource configuration");
+		expect(await report?.analyze?.(signal)).toBeTruthy();
+	},
+);
