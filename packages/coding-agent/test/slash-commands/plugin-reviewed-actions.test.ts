@@ -151,6 +151,88 @@ test("direct install review binds install-scoped setup authorization", async () 
 	expect(prepared.review.consequence).toContain("authorizes its declared setup plan");
 });
 
+test("a package or dependency content change changes the install review identity", async () => {
+	const f = await fixture();
+	const catalogFile = path.join(f.source, ".xcsh-plugin", "marketplace.json");
+	const catalog = await Bun.file(catalogFile).json();
+	const plugin = catalog.plugins[0];
+	catalog.plugins.push({
+		...plugin,
+		name: "test-dependency",
+		source: "./plugins/test-dependency",
+		lifecycle: { ...plugin.lifecycle, pluginDependencies: [] },
+	});
+	plugin.lifecycle.pluginDependencies = ["test-dependency"];
+	await Bun.write(catalogFile, JSON.stringify(catalog));
+	const mainFile = path.join(f.source, "plugins", "hello-plugin", "marker.txt");
+	const dependencyFile = path.join(f.source, "plugins", "test-dependency", "marker.txt");
+	await Bun.write(mainFile, "main package one");
+	await Bun.write(dependencyFile, "dependency one");
+	const manager = f.manager();
+	await manager.addMarketplace(f.source);
+	const registry = Bun.file(path.join(f.root, "config", "marketplaces.json"));
+	const before = await registry.text();
+	const beforeInode = (await registry.stat()).ino;
+	const prepare = () => preparePluginInstall(manager, "hello-plugin", "test-marketplace", "project", false);
+	const initial = await prepare();
+	expect((await prepare()).review).toEqual(initial.review);
+	await Bun.write(mainFile, "main package two");
+	const revised = await prepare();
+	expect(revised.review.revision).not.toBe(initial.review.revision);
+	await Bun.write(dependencyFile, "dependency two");
+	const final = await prepare();
+	expect(final.review.revision).not.toBe(revised.review.revision);
+	for (const stale of [initial, revised]) {
+		await expect(executePluginInstall(manager, stale.target)).rejects.toBeInstanceOf(StaleActionReviewError);
+	}
+	expect(await registry.text()).toBe(before);
+	expect((await registry.stat()).ino).toBe(beforeInode);
+	expect(await manager.listInstalledPlugins({ readOnly: true })).toEqual([]);
+
+	const attempts = await Promise.allSettled([
+		executePluginInstall(manager, final.target),
+		executePluginInstall(f.manager(), final.target),
+	]);
+	expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(1);
+	const rejected = attempts.find(result => result.status === "rejected");
+	expect(rejected?.reason).toBeInstanceOf(StaleActionReviewError);
+	const installed = await manager.listInstalledPlugins({ readOnly: true });
+	expect(installed.map(entry => [entry.id, entry.scope]).sort()).toEqual([
+		["hello-plugin@test-marketplace", "project"],
+		["test-dependency@test-marketplace", "project"],
+	]);
+	for (const [summary, contents] of [
+		["hello-plugin", "main package two"],
+		["test-dependency", "dependency two"],
+	]) {
+		const entry = installed.find(item => item.id === `${summary}@test-marketplace`)!.entries[0]!;
+		expect(await Bun.file(path.join(entry.installPath, "marker.txt")).text()).toBe(contents);
+	}
+});
+
+test.skipIf(process.platform === "win32")(
+	"reviewed packages are self-contained when moved into the cache",
+	async () => {
+		const f = await fixture();
+		const source = path.join(f.source, "plugins", "hello-plugin");
+		await Bun.write(path.join(source, "marker.txt"), "package-local data");
+		await fs.symlink("marker.txt", path.join(source, "relative.txt"));
+		const manager = f.manager();
+		await manager.addMarketplace(f.source);
+		const prepare = () => preparePluginInstall(manager, "hello-plugin", "test-marketplace", "user", false);
+		const reviewed = await prepare();
+		const installed = await executePluginInstall(manager, reviewed.target);
+		expect(await Bun.file(path.join(installed.installPath, "relative.txt")).text()).toBe("package-local data");
+
+		await Bun.write(path.join(f.source, "outside.txt"), "outside the plugin");
+		await fs.symlink("../../outside.txt", path.join(source, "external.txt"));
+		await expect(preparePluginInstall(manager, "hello-plugin", "test-marketplace", "user", true)).rejects.toThrow(
+			"Plugin source link must resolve within the package",
+		);
+		expect((await manager.listInstalledPlugins({ readOnly: true }))[0]?.entries).toEqual([installed]);
+	},
+);
+
 test("catalog drift invalidates an installation review before any plugin registry write", async () => {
 	const f = await fixture();
 	await f.manager().addMarketplace(f.source);

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "6f1a3103a209d977e950fdd1a051dd6a6a499607",
-  "fingerprint": "f2651884ae516e810660726e7dda4494b749600e2f1114ea582e4e996db438fc",
+  "revision": "7d76fecdf2ce5ec9b66df4b2c5354cb6f3c9dcb2",
+  "fingerprint": "b82d227c4d5bd3023c91461a75d3d60057aec647ebbf968257301f8b29e94eda",
   "counts": {
     "total": 289,
     "components": 135,
@@ -7641,6 +7641,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
+        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/reviewed-action-dialog.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
         "packages/coding-agent/test/tenant-quota-report.test.ts"
@@ -11986,7 +11987,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "445e577fe71d0eee7f2a0b217fe4dc931c00ae61a67d0bd44d6ac969ae95cda1",
+      "sha256": "b935f6eb57d2dfab21fb362e9685c4992a9305e80c7b342b2b42586878f7ef86",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -12992,7 +12993,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "settings",
-      "sha256": "2aec29d93c06ea3f10961cdfb92226a1c712063a1be360ffc677b8b18d4ebd22",
+      "sha256": "eadd42646963f1607e68116ef9dc60e3250830fbf1e6f1800f35e46a248df3f4",
       "exports": [
         "PluginScope",
         "PluginSetupResult",
@@ -13023,6 +13024,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
+        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
       ],
@@ -14483,6 +14485,7 @@
         "packages/coding-agent/test/slash-commands/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/slash-commands/exit.test.ts",
         "packages/coding-agent/test/slash-commands/login.test.ts",
+        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
         "packages/coding-agent/test/support-chat-workflow.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -20218,6 +20221,7 @@
         "packages/coding-agent/test/slash-commands/fast.test.ts",
         "packages/coding-agent/test/slash-commands/force.test.ts",
         "packages/coding-agent/test/slash-commands/login.test.ts",
+        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
         "packages/coding-agent/test/slash-commands/reload-plugins.test.ts",
