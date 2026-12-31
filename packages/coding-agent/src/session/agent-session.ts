@@ -61,6 +61,7 @@ import {
 	inventoryCardRowName,
 	inventoryCardRowNamespace,
 	inventoryObjectPath,
+	inventoryResourceRouteId,
 	inventoryResourceType,
 	inventoryTitle,
 	isHealthCheckRoute,
@@ -6244,8 +6245,10 @@ export class AgentSession {
 	supportsInventoryResource(target: InventoryResourceTarget): boolean {
 		const id = this.getInventoryCard(target.report)?.query.routeId;
 		const route = id ? consoleInventoryRoute(id) : undefined;
+		const routeId = inventoryResourceRouteId(route);
 		return (
 			hasInventoryResourceReader(target.resourceType, route) &&
+			(!routeId || target.route === routeId) &&
 			!!target.context &&
 			target.context === this.getInventoryResourceScope()
 		);
@@ -6259,6 +6262,7 @@ export class AgentSession {
 		const client = context?.getActiveApiClient();
 		const status = context?.getStatus();
 		const collectionReport = isInventoryCollectionReport(route);
+		const routeId = inventoryResourceRouteId(route);
 		const boundScope = inventoryScope(status);
 		const columns = card?.query.columns ?? [];
 		const row = card?.rows[target.row];
@@ -6275,8 +6279,8 @@ export class AgentSession {
 			target.context !== boundScope ||
 			target.tenant !== card.tenant ||
 			target.name !== name ||
-			(collectionReport &&
-				(target.route !== route.id || target.rowKey !== (card.rowKeys?.[target.row] ?? undefined))) ||
+			(routeId && target.route !== routeId) ||
+			(collectionReport && target.rowKey !== (card.rowKeys?.[target.row] ?? undefined)) ||
 			target.namespace !== namespace ||
 			!name ||
 			!(collectionReport
