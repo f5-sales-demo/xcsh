@@ -12,6 +12,7 @@ import {
 import { XCSH_API_TOKEN } from "../xcsh-env";
 import { type ConsoleBrowser, type ConsoleDisplay, launchConsoleBrowser } from "./browser";
 import { runLoadBalancerWalkthrough } from "./load-balancer-walkthrough";
+import { observeConsolePreviewReads } from "./preview-reads";
 import { type ConsoleProxy, startConsoleProxy } from "./proxy";
 import { AUDIT_LOGS, type ConsoleMode, consolePageLink, HOME } from "./routes";
 
@@ -30,6 +31,7 @@ export type ChromeConsoleResult = {
 	headings?: string[];
 	timeRange?: string;
 	links?: { id: string; label: string }[];
+	warnings?: string[];
 };
 
 interface BrowserEvidence {
@@ -105,6 +107,7 @@ interface OpenSession {
 	unsubscribe: () => void;
 	proxy?: ConsoleProxy;
 	browser?: ConsoleBrowser;
+	previewReads?: ReturnType<typeof observeConsolePreviewReads>;
 	started?: Promise<void>;
 	prefix: string;
 	mode: ConsoleMode;
@@ -148,13 +151,17 @@ export class ChromeConsoleSession {
 			}
 			const evidence = await this.#inspect(current, signal);
 			if (action.action === "follow") await this.#capture(current, evidence, callId, signal);
-			return evidence;
+			return this.#withPreviewWarnings(current, evidence);
 		} finally {
 			this.#busy = false;
 		}
 	}
 
-	async previewLoadBalancer(callId: string, signal: AbortSignal, onCapture?: () => void): Promise<string | undefined> {
+	async previewLoadBalancer(
+		callId: string,
+		signal: AbortSignal,
+		onCapture?: () => void,
+	): Promise<{ stoppedAt?: string; warnings: string[] }> {
 		const screenshots = this.screenshots;
 		if (!screenshots || this.#session || this.#busy)
 			throw new Error("The walkthrough requires its own Console capture session.");
@@ -172,7 +179,7 @@ export class ChromeConsoleSession {
 			const current = this.#session!;
 			const page = current.browser!.page;
 			const active = AbortSignal.any([signal, current.controller.signal, current.contextSignal]);
-			return await runLoadBalancerWalkthrough(
+			const stoppedAt = await runLoadBalancerWalkthrough(
 				page,
 				new URL(link.url).pathname,
 				async label => {
@@ -182,6 +189,7 @@ export class ChromeConsoleSession {
 				active,
 				() => this.#assertCurrent(current, active),
 			);
+			return { stoppedAt, warnings: current.previewReads?.warnings() ?? [] };
 		} finally {
 			this.#busy = false;
 			await this.close();
@@ -261,6 +269,8 @@ export class ChromeConsoleSession {
 					proxy: current.proxy,
 					onClosed: revoke,
 				});
+				if (current.mode === "preview")
+					current.previewReads = observeConsolePreviewReads(current.browser.page, current.proxy.origin, prefix);
 			})();
 			try {
 				await current.started;
@@ -281,11 +291,21 @@ export class ChromeConsoleSession {
 				(evidence.view === "audit-logs" &&
 					evidence.timeRange?.replace(/^Last /i, "").toLowerCase() === expectedAuditRange);
 			await this.#capture(current, evidence, callId, signal, rangeReady);
-			return evidence;
+			return this.#withPreviewWarnings(
+				current,
+				evidence,
+				rangeReady ? undefined : "The requested Audit Logs time range did not render.",
+			);
 		} catch (error) {
 			await this.close();
 			throw error;
 		}
+	}
+
+	#withPreviewWarnings(session: OpenSession, evidence: ChromeConsoleResult, extra?: string): ChromeConsoleResult {
+		const warnings = session.previewReads?.warnings() ?? [];
+		if (extra) warnings.push(extra);
+		return warnings.length ? { ...evidence, warnings } : evidence;
 	}
 
 	async #capture(
@@ -336,6 +356,7 @@ export class ChromeConsoleSession {
 			throw new Error("Open a Console page in the active context first.");
 		const page = session.browser!.page;
 		session.lastInspection = undefined;
+		session.previewReads?.reset();
 		const response = await page.goto(href, { waitUntil: "domcontentloaded", timeout: 20_000, signal }).catch(() => {
 			this.#assertCurrent(session, signal);
 			throw new Error("Chrome could not load the Console page.");

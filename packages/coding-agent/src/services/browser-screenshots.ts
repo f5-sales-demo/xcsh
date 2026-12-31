@@ -287,7 +287,10 @@ export class BrowserScreenshotRun {
 			const bytes = await getPixels();
 			signal.throwIfAborted();
 			if (bytes.length === 0 || bytes.length > PNG_LIMIT) throw new Error("Invalid screenshot size.");
-			this.#folder ??= this.#createFolder();
+			this.#folder ??= this.#createFolder().catch(error => {
+				this.#folder = undefined;
+				throw error;
+			});
 			const project = await this.#folder;
 			const dir = join(project, "images", this.id);
 			const file = join(project, path);

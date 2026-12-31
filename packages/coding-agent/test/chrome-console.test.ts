@@ -16,6 +16,7 @@ import {
 	formatLoadBalancerWalkthrough,
 	runLoadBalancerWalkthrough,
 } from "../src/services/chrome-console/load-balancer-walkthrough";
+import { observeConsolePreviewReads } from "../src/services/chrome-console/preview-reads";
 import { type ConsoleProxy, startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { AUDIT_LOGS, HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
 import { readChromeConsoleEvidence } from "../src/services/chrome-console/session";
@@ -30,6 +31,12 @@ const waapReads = [
 	"/api/data/namespaces/default/app_security/events/aggregation",
 	"/api/data/namespaces/default/app_security/incidents/aggregation",
 	"/api/ml/data/namespaces/default/api_endpoints/stats",
+];
+const auditedReads = [
+	"/api/data/namespaces/system/audit_logs",
+	"/api/data/namespaces/system/audit_logs/aggregation",
+	"/api/data/namespaces/default/graph/service",
+	"/api/config/namespaces/system/validate_rules",
 ];
 const waapBody = '{ "query": "fixture" }';
 let active: ConsoleProxy | undefined;
@@ -362,6 +369,143 @@ describe("Chrome Console proxy", () => {
 			).status,
 		).toBe(413);
 		expect(received).toHaveLength(6);
+	});
+
+	test.each(["", prefix])("admits audited data and validation POSTs only in preview (%s)", async scope => {
+		const upstreamRequests: Array<{ path: string; method?: string; body: string }> = [];
+		const init = { upstream: support, prefix: scope, token, signal: new AbortController().signal };
+		const upstream = (async (url, options) => {
+			upstreamRequests.push({
+				path: new URL(String(url)).pathname,
+				method: options?.method,
+				body: Buffer.from(options?.body as Uint8Array).toString(),
+			});
+			return Response.json({});
+		}) as typeof fetch;
+		active = await startConsoleProxy({ ...init, mode: "preview", fetch: upstream });
+		const post = {
+			method: "POST",
+			body: waapBody,
+			headers: { origin: active.origin, "content-type": "application/json" },
+		};
+		for (const path of auditedReads) expect((await local(active, scope + path, post)).status).toBe(200);
+		expect(upstreamRequests).toEqual(
+			auditedReads.map(path => ({ path: scope + path, method: "POST", body: waapBody })),
+		);
+		for (const path of [
+			"/api/config/namespaces/default/validate_rules",
+			"/api/data/namespaces/system/audit_logs/scroll",
+			"/api/data/namespaces/default/graph/all_ns_service",
+			"/api/data/namespaces/default/graph/service/node",
+		])
+			expect((await local(active, scope + path, post)).status).toBe(405);
+		active.close();
+		active = await startConsoleProxy({ ...init, mode: "survey", bootstrapReads: true, fetch: upstream });
+		for (const path of auditedReads) {
+			expect(
+				(await local(active, scope + path, { ...post, headers: { ...post.headers, origin: active.origin } }))
+					.status,
+			).toBe(405);
+		}
+		expect(upstreamRequests).toHaveLength(auditedReads.length);
+	});
+
+	test("classifies an upstream deadline and invalid success content without leaking errors", async () => {
+		const init = { upstream: support, prefix, token, mode: "preview" as const, signal: new AbortController().signal };
+		active = await startConsoleProxy({
+			...init,
+			requestTimeoutMs: 40,
+			fetch: ((_url, options) =>
+				new Promise<Response>((_resolve, reject) => {
+					options!.signal!.addEventListener("abort", () => reject(new Error("private timeout detail")), {
+						once: true,
+					});
+				})) as typeof fetch,
+		});
+		const get = await local(active, prefix + HOME);
+		expect(get.status).toBe(504);
+		expect(get.text).toContain("deadline");
+		expect(get.text).not.toContain("private timeout detail");
+		active.close();
+		active = await startConsoleProxy({
+			...init,
+			fetch: (async () => new Response("private unexpected success")) as unknown as typeof fetch,
+		});
+		const bad = await local(active, prefix + auditedReads[0], {
+			method: "POST",
+			body: waapBody,
+			headers: { origin: active.origin, "content-type": "application/json" },
+		});
+		expect(bad.status).toBe(502);
+		expect(bad.text).toContain("unexpected content type");
+		expect(bad.text).not.toContain("private unexpected success");
+	});
+
+	test("bounds an unfinished request body and closes the connection before any upstream call", async () => {
+		let calls = 0;
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			mode: "preview",
+			signal: new AbortController().signal,
+			requestTimeoutMs: 80,
+			fetch: (async () => {
+				calls++;
+				return Response.json({});
+			}) as unknown as typeof fetch,
+		});
+		const proxy = active;
+		const url = new URL(proxy.origin);
+		const received = await new Promise<{ status?: number; connection?: string }>((resolve, reject) => {
+			const req = request(
+				{
+					host: "127.0.0.1",
+					port: url.port,
+					method: "POST",
+					path: prefix + auditedReads[0],
+					headers: {
+						host: url.host,
+						origin: proxy.origin,
+						cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+						"content-type": "application/json",
+						"content-length": "10",
+					},
+				},
+				res => {
+					res.resume();
+					res.on("end", () => resolve({ status: res.statusCode, connection: res.headers.connection }));
+					res.on("error", reject);
+				},
+			);
+			req.on("error", reject);
+			req.setTimeout(2000, () => req.destroy(new Error("The proxy did not release the incomplete upload.")));
+			req.write("{");
+		});
+		expect(received).toEqual({ status: 408, connection: "close" });
+		expect(calls).toBe(0);
+	});
+
+	test("reloads a verified view drawer in interactive Chrome within the active tenant", async () => {
+		const seen: string[] = [];
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			mode: "interactive",
+			signal: new AbortController().signal,
+			fetch: (async url => {
+				seen.push(new URL(String(url)).pathname);
+				return new Response("<h1>Load Balancer</h1>", { headers: { "Content-Type": "text/html" } });
+			}) as typeof fetch,
+		});
+		const path =
+			"/web/workspaces/web-app-and-api-protection/namespaces/default/manage/load_balancers/http_loadbalancers";
+		const overlay =
+			"(overlay:object-editor;mode=view;name=sample;namespace=default;objectType=http_loadbalancer;initialActiveTab=Visualization)";
+		expect((await local(active, prefix + path + overlay)).status).toBe(200);
+		expect((await local(active, "/managed_tenant/foreign" + path + overlay)).status).toBe(403);
+		expect(seen).toEqual([prefix + path]);
 	});
 
 	test("forwards conditional and range headers while retaining private response handling", async () => {
@@ -743,6 +887,28 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	15_000,
 );
 
+test("reports failed walkthrough captures while keeping saved links and catalog steps", () => {
+	const runId = "a".repeat(32);
+	const captures: BrowserScreenshotRecord[] = [
+		{ callId: "walkthrough", runId, order: 1, label: "Open WAAP Workspace", error: "settle" },
+		{ callId: "walkthrough", runId, order: 2, label: "Open WAAP Configuration", error: "save" },
+		{
+			callId: "walkthrough",
+			runId,
+			order: 3,
+			label: "Locate Load Balancers",
+			path: "images/" + runId + "/003.png",
+			project: "fixture",
+			digest: "b".repeat(64),
+		},
+	];
+	const explanation = formatLoadBalancerWalkthrough(captures, "The Console draft opened.");
+	expect(explanation).toContain("Open WAAP Workspace did not settle before capture");
+	expect(explanation).toContain("Open WAAP Configuration could not be saved");
+	expect(explanation).toContain("[Locate Load Balancers](screenshot://" + runId + "/3)");
+	expect(explanation).toContain("The Console draft opened.");
+});
+
 test.each(["New Load Balancer", "Balancer Draft"])("links saved %s captures with the full action caption", label => {
 	const runId = "a".repeat(32);
 	const record = {
@@ -758,6 +924,64 @@ test.each(["New Load Balancer", "Balancer Draft"])("links saved %s captures with
 	expect(explanation).toContain("create an HTTP Load Balancer");
 	expect(explanation).toContain(`[Create New Load Balancer](${browserScreenshotHref(record)})`);
 });
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"reports a partial preview using fixed operation names and clears the report for a new navigation",
+	async () => {
+		const controller = new AbortController();
+		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
+		try {
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				signal: controller.signal,
+				mode: "preview",
+				fetch: (async url => {
+					const path = new URL(String(url)).pathname;
+					if (path === prefix + HOME)
+						return new Response("<h1>Fixture</h1>", { headers: { "content-type": "text/html" } });
+					if (path === prefix + auditedReads[0])
+						return Response.json({ internal: "private error" }, { status: 403 });
+					if (path === prefix + auditedReads[1])
+						return Response.json({}, { status: 429, headers: { "retry-after": "10" } });
+					return Response.json({});
+				}) as typeof fetch,
+			});
+			browser = await launchConsoleBrowser({ proxy: active, signal: controller.signal, headless: true });
+			const page = browser.page;
+			const observation = observeConsolePreviewReads(page, active.origin, prefix);
+			await page.goto(active.origin + prefix + HOME);
+			await page.evaluate(
+				async paths => {
+					await Promise.all(
+						paths.map(path =>
+							fetch(path, {
+								method: "POST",
+								headers: { "content-type": "application/json" },
+								body: "{}",
+							}).then(response => response.text()),
+						),
+					);
+				},
+				auditedReads.map(path => prefix + path),
+			);
+			await page.waitForNetworkIdle({ idleTime: 100, timeout: 3000 });
+			const warnings = observation.warnings();
+			expect(warnings.sort()).toEqual([
+				"Audit Log Aggregation was rate limited (HTTP 429). Wait before reopening the view.",
+				"Audit Log Query failed (HTTP 403). Check the active /context and its API token permissions.",
+			]);
+			observation.reset();
+			await page.goto(active.origin + prefix + HOME);
+			expect(observation.warnings()).toEqual([]);
+		} finally {
+			controller.abort();
+			await browser?.close();
+		}
+	},
+	15_000,
+);
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"walks the WAAP menus and captures the filled load balancer preview without forwarding a write",

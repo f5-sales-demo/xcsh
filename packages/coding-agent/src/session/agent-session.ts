@@ -6069,7 +6069,7 @@ export class AgentSession {
 				throw new Error("The active Console context changed.");
 			if (plugins?.candidates.some(isInstalledChromeConsole)) {
 				try {
-					const stoppedAt = await run.execute(signal, active => {
+					const { stoppedAt, warnings } = await run.execute(signal, active => {
 						const preview = new ChromeConsoleSession(this.settings, run);
 						run.own(() => preview.close());
 						let opened = false;
@@ -6083,11 +6083,10 @@ export class AgentSession {
 							opened = true;
 						});
 					});
-					return stoppedAt
-						? "The live preview stopped at **" +
-								stoppedAt +
-								"**. The steps above include the catalog instructions."
+					const status = stoppedAt
+						? `The live preview stopped at **${stoppedAt}**. The steps above include the catalog instructions.`
 						: "The live preview ended with example values in the form. Nothing was submitted.";
+					return [status, ...warnings].join("\n\n");
 				} catch {
 					run.signal.throwIfAborted();
 					signal?.throwIfAborted();

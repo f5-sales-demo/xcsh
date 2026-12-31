@@ -204,6 +204,24 @@ test("a symlinked images directory cannot redirect screenshot writes", async () 
 	}
 });
 
+test("recovers a screenshot run after the output directory becomes available", async () => {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-screenshot-recovery-"));
+	const records: BrowserScreenshotRecord[] = [];
+	const run = new BrowserScreenshotRun(root, new AbortController().signal, record => records.push(record));
+	try {
+		const output = join(root, "images");
+		await writeFile(output, "fixture occupying the directory");
+		await run.capture("unavailable", async () => new Uint8Array([1]));
+		await rm(output);
+		await run.capture("recovered", async () => new Uint8Array([2]));
+		expect(records[0]).toMatchObject({ callId: "unavailable", error: "save" });
+		expect(records[1]).toMatchObject({ callId: "recovered", path: "images/" + run.id + "/002.png" });
+	} finally {
+		await run.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 test("steering replaces the request and cancellation discards an in-flight capture", async () => {
 	const root = await mkdtemp(join(tmpdir(), "xcsh-screenshot-cancel-"));
 	const owner = {};

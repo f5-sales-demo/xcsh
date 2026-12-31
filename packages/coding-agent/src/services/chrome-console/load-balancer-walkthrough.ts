@@ -58,6 +58,11 @@ export function consoleWalkthroughQuestion(question: string): typeof loadBalance
 }
 
 export function formatLoadBalancerWalkthrough(captures: readonly BrowserScreenshotRecord[], status?: string): string {
+	const unavailable = captures.flatMap(capture => {
+		const label = loadBalancerWalkthroughCaption(capture.label);
+		if (!label || !capture.error) return [];
+		return [`${label} ${capture.error === "settle" ? "did not settle before capture" : "could not be saved"}.`];
+	});
 	return [
 		"Follow these steps to create an HTTP Load Balancer in the F5 Distributed Cloud Console.",
 		...steps.map((step, index) => {
@@ -70,6 +75,7 @@ export function formatLoadBalancerWalkthrough(captures: readonly BrowserScreensh
 		"",
 		"Review the [required fields](xcsh://console/http-load-balancer) and the [create workflow](xcsh://console/http-load-balancer/create) for your configuration.",
 		...(status ? ["", status] : []),
+		...unavailable.flatMap(message => ["", message]),
 	].join("\n");
 }
 

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { untilAborted } from "@f5-sales-demo/pi-utils";
 import { type ConsoleMode, consolePageLink, consoleRequestForMode, SESSION_COOKIE } from "./routes";
 import { isSurveyJson, surveyResponseLimit } from "./survey-response";
 
@@ -27,6 +28,7 @@ interface ProxyOptions {
 	signal: AbortSignal;
 	mode: ConsoleMode;
 	bootstrapReads?: true;
+	requestTimeoutMs?: number;
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -138,7 +140,8 @@ async function forward(
 		return refuse(res, 403, "Console request origin refused.");
 	if (!request) return refuse(res, 403, "Outside the active Console context.");
 	const disconnect = new AbortController();
-	const signal = AbortSignal.any([options.signal, disconnect.signal, AbortSignal.timeout(30_000)]);
+	const deadline = AbortSignal.timeout(options.requestTimeoutMs ?? 30_000);
+	const signal = AbortSignal.any([options.signal, disconnect.signal, deadline]);
 	res.on("close", () => {
 		if (!res.writableFinished) disconnect.abort();
 	});
@@ -152,10 +155,20 @@ async function forward(
 	if (headers.has("range")) headers.set("Accept-Encoding", "identity");
 	let body: Uint8Array | undefined;
 	if (!safeMethod) {
-		if (Number(req.headers["content-length"]) > MAX_BODY)
+		let bytes: Uint8Array | undefined;
+		try {
+			if (Number(req.headers["content-length"] ?? 0) <= MAX_BODY) {
+				bytes = await untilAborted(signal, () => readBody(req, signal));
+			}
+		} catch (error) {
+			if (!deadline.aborted || options.signal.aborted || disconnect.signal.aborted) throw error;
+			res.setHeader("Connection", "close");
+			return refuse(res, 408, "The Console browser did not send the complete request body before the deadline.");
+		}
+		if (!bytes) {
+			res.setHeader("Connection", "close");
 			return refuse(res, 413, "Console API request exceeds the size limit.");
-		const bytes = await readBody(req, signal);
-		if (!bytes) return refuse(res, 413, "Console API request exceeds the size limit.");
+		}
 		const type = req.headers["content-type"];
 		if (request.jsonBody === "required" && !bytes.length)
 			return refuse(res, 400, "Console read requests require a JSON object.");
@@ -176,12 +189,13 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
-	signal.throwIfAborted();
 	const url = new URL(options.upstream + request.path + request.query);
 	// Bind the observation to the action that issued the browser request.
 	const capture = observer?.(new URL(target, options.upstream), method);
-	const upstream = await (options.fetch ?? fetch)(url.href, { method, headers, body, redirect: "manual", signal });
+	let upstream: Response | undefined;
 	try {
+		signal.throwIfAborted();
+		upstream = await (options.fetch ?? fetch)(url.href, { method, headers, body, redirect: "manual", signal });
 		signal.throwIfAborted();
 		if ([401, 403].includes(upstream.status)) {
 			return refuse(
@@ -207,6 +221,10 @@ async function forward(
 		}
 		const upstreamType = upstream.headers.get("content-type");
 		const type = upstreamType ?? "application/octet-stream";
+		const contentType = type.split(";", 1)[0]!.trim().toLowerCase();
+		if (request.jsonBody === "required" && upstream.ok && !isSurveyJson(contentType)) {
+			return refuse(res, 502, "XC returned an unexpected content type for a Console data request.");
+		}
 		if (request.kind !== "page" && /(?:html|svg)/i.test(type) && request.kind !== "asset") {
 			return refuse(res, 502, "Unexpected Console API response.");
 		}
@@ -238,7 +256,6 @@ async function forward(
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		res.setHeader("Referrer-Policy", "no-referrer");
 		res.statusCode = upstream.status;
-		const contentType = type.split(";", 1)[0]!.trim().toLowerCase();
 		if (method === "HEAD" || !upstream.body) res.end();
 		else if (capture && upstream.ok && (contentType === "text/html" || isSurveyJson(contentType))) {
 			// Tap the decoded bytes already on their way to Chrome. Never refetch a
@@ -265,8 +282,18 @@ async function forward(
 				throw error;
 			}
 		} else await pipeline(Readable.fromWeb(upstream.body), res, { signal });
+	} catch (error) {
+		if (
+			!res.headersSent &&
+			!res.destroyed &&
+			deadline.aborted &&
+			!options.signal.aborted &&
+			!disconnect.signal.aborted
+		)
+			return refuse(res, 504, "XC did not respond before the Console request deadline.");
+		throw error;
 	} finally {
-		if (!upstream.bodyUsed) await upstream.body?.cancel().catch(() => {});
+		if (upstream && !upstream.bodyUsed) await upstream.body?.cancel().catch(() => {});
 	}
 }
 
