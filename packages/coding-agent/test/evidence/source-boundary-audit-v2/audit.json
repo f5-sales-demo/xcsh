@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c73476908230c6ee2eb41589c928a33862cb9d21",
-  "fingerprint": "8632ace0dd4a51f3f01240171de7fa1d9051521c217b59172c1250d0b9113d63",
+  "revision": "8b6e067efd66d7c9c41c5c94827dafe92e2ff7c1",
+  "fingerprint": "bd3fcdbc78f7ac4e61663878e6d9875b1be614d7e00a4e264462b7a94518d767",
   "counts": {
     "total": 289,
     "components": 135,
@@ -955,6 +955,7 @@
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -3964,6 +3965,7 @@
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -5030,6 +5032,7 @@
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -5956,6 +5959,7 @@
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -6251,7 +6255,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "50a34dfe4b2a3e6c60e5c7ace0ea81e35ec585965717a922edf3a4b80dcd51e5",
+      "sha256": "c8e9c210333f2ba127b747c688eb30141562bcbc36b8875df5d4343f82a48897",
       "exports": [
         "InventoryCardComponent",
         "InventoryDocumentComponent",
@@ -6264,6 +6268,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
         "packages/coding-agent/test/inventory-row-action.test.ts",
@@ -6615,6 +6620,7 @@
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -8136,6 +8142,7 @@
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -9587,6 +9594,7 @@
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -10109,6 +10117,7 @@
         "external-process"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/rpc-client.start.test.ts",
         "packages/coding-agent/test/rpc-host-tools.test.ts",
         "packages/coding-agent/test/rpc.test.ts"
@@ -10134,6 +10143,7 @@
         "settings-mutation"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/references-event.test.ts",
         "packages/coding-agent/test/rpc-mode-extension-ui.test.ts"
       ],
@@ -10158,6 +10168,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/acp-agent.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/rpc-mode-extension-ui.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/rpc/rpc-types.ts is individually classified as machine-protocol-contract in the protocols domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -10417,6 +10428,7 @@
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -12451,6 +12463,7 @@
       "testCandidates": [
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-creator-inventory.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
@@ -20893,6 +20906,7 @@
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -22592,6 +22606,7 @@
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",

@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
+import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -9,6 +10,7 @@ import {
 	HOME,
 	siteMapGraphPaths,
 	siteMapNamespace,
+	surveyFilterValue,
 	withoutSurveyViewState,
 } from "./routes";
 import {
@@ -59,6 +61,8 @@ type Structure = {
 	refusalToast?: RefusalToast;
 	siteMapVisible: boolean;
 	accessLogsVisible: boolean;
+	auditLogsVisible: boolean;
+	auditFilterRestored: boolean;
 	maliciousUsersVisible: boolean;
 	botPolicyTableVisible: boolean;
 	botDetectionRulesVisible: boolean;
@@ -207,6 +211,7 @@ function inspectDocument(
 	selector: string,
 	subject: Subject | undefined,
 	workspaceLabels: string[],
+	filterValue: string,
 	click: Control | undefined,
 	identify: typeof controlIdentity,
 	locate: typeof locateControl,
@@ -523,7 +528,7 @@ function inspectDocument(
 		),
 		readOnlyDrawerSubject,
 		filterRestored: labels('[role="status"],[data-testid*="chip"],.mat-chip,.filter-chip', main).some(text =>
-			text.includes("xcsh-catalog-survey"),
+			text.includes(filterValue),
 		),
 		homeWorkspaceSection,
 		tableState,
@@ -533,6 +538,12 @@ function inspectDocument(
 		siteMapVisible: Array.from(
 			document.querySelectorAll("vs-stellar-site-map vs-stellar-graph-container vscv-simple-map"),
 		).some(visible),
+		auditLogsVisible: ["ves-audit-log ves-audit-logs-nav", "ves-audit-log ves-audit-log-table"].every(selector =>
+			Array.from(document.querySelectorAll(selector)).some(visible),
+		),
+		auditFilterRestored: labels("ves-audit-log vsui-tag.vsui-label-selection__tag-value .tag-content").includes(
+			filterValue,
+		),
 		accessLogsVisible:
 			tableHeaders.length > 0 &&
 			["ves-access-logs-nav", "ves-logs-agg", "ves-logs-filter", "volterra-table ngx-datatable"].every(selector =>
@@ -649,7 +660,7 @@ async function inspect(
 		worldName: "xcsh-console-survey",
 	});
 	const workspaceLabels = target.catalog.workspaceLabels();
-	const args = [controlSelector, target.subject ?? null, workspaceLabels, click ?? null]
+	const args = [controlSelector, target.subject ?? null, workspaceLabels, surveyFilterValue, click ?? null]
 		.map(item => JSON.stringify(item))
 		.join(",");
 	const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", {
@@ -745,7 +756,9 @@ export async function visitSurveyPage(target: Target) {
 		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
 	const waapScope = waapReportScope(path);
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
-	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths;
+	const auditScope = auditLogSurveyScope(path);
+	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
+	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths;
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -943,6 +956,7 @@ export async function visitSurveyPage(target: Target) {
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
+			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
@@ -1169,9 +1183,11 @@ export async function visitSurveyPage(target: Target) {
 							? "bot-deployment-table-and-list"
 							: waapPaths
 								? "waap-dashboard-and-reads"
-								: botPolicy
-									? "bot-policy-panel-and-list"
-									: "destination-marker",
+								: auditPaths
+									? "audit-log-panel-and-reads"
+									: botPolicy
+										? "bot-policy-panel-and-list"
+										: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
 				if (waapPaths && waapScope) {
@@ -1180,6 +1196,17 @@ export async function visitSurveyPage(target: Target) {
 					if (waapScope.markers.length)
 						return waapScope.markers.every(marker => snapshot.headings.includes(marker));
 					return hasMarker(snapshot, landingTemplate(route), target, exactObjectRead);
+				}
+				if (auditPaths && auditScope) {
+					return (
+						route === path &&
+						snapshot.auditLogsVisible &&
+						inspectedReads.size === auditPaths.length &&
+						snapshot.controls.some(
+							control => control.label.toLowerCase().replace(/^last /, "") === auditScope.range,
+						) &&
+						(!auditScope.filtered || snapshot.auditFilterRestored)
+					);
 				}
 				if (accessLogPaths)
 					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
