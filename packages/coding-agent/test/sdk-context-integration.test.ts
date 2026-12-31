@@ -8,7 +8,7 @@ import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { ContextService } from "../src/services/xcsh-context";
 import { SessionManager } from "../src/session/session-manager";
-import { fixtureContextId, saveContextFixture } from "./context-fixture";
+import { fixtureContextId, saveContextFixture, writeDefaultContextFixture } from "./context-fixture";
 
 describe("createAgentSession context tracking", () => {
 	const tempDirs: string[] = [];
@@ -45,6 +45,39 @@ describe("createAgentSession context tracking", () => {
 		settings = await Settings.init({ cwd, agentDir, inMemory: true });
 
 		ContextService.init(configDir);
+	});
+
+	it("keeps a saved default out of discovery until it is applied", async () => {
+		const service = ContextService.instance;
+		const profile = fixtureContextId("saved-only");
+		await saveContextFixture(service, {
+			name: "saved-only",
+			apiUrl: "https://saved-only.example.invalid",
+			apiToken: "synthetic-token",
+			defaultNamespace: "default",
+		});
+		writeDefaultContextFixture(configDir, profile);
+		const { session } = await createAgentSession({
+			cwd,
+			agentDir,
+			settings,
+			contextService: service,
+			useDefaultContext: false,
+			disableExtensionDiscovery: true,
+			enableLsp: false,
+			toolNames: ["xcsh_api", "xcsh_console", "xcsh_docs", "read"],
+			sessionManager: SessionManager.inMemory(cwd),
+		});
+		try {
+			expect(service.getStatus().activeContextName).toBeNull();
+			expect(session.getRegisteredToolNames()).toContain("xcsh_api");
+			expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(["xcsh_console", "xcsh_docs", "read"]));
+			expect(session.getActiveToolNames()).not.toContain("xcsh_api");
+			expect(session.getDiscoverableTools().map(tool => tool.name)).not.toContain("xcsh_api");
+			expect(await session.activateDiscoveredTools(["xcsh_api"])).toEqual([]);
+		} finally {
+			await session.dispose();
+		}
 	});
 
 	it("keeps different explicitly selected profiles and namespaces in concurrent embedded sessions", async () => {

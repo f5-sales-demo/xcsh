@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Tool as ModelTool } from "@f5-sales-demo/pi-ai";
 import { HerdrClient } from "../herdr/client";
 import { HerdrInteractionBridge } from "../herdr/interactions";
 import {
@@ -342,6 +343,7 @@ import {
 	referencesPreviousResult,
 	tenantReferenceChangedMessage,
 } from "../routing/context-admission";
+import { isTenantOnlyNativeTool, publicNativeTool } from "../routing/context-tool-discovery";
 import { isReportedDocsRequest } from "../routing/docs-intent";
 import {
 	evaluateHolmesIntent,
@@ -462,6 +464,7 @@ import {
 	collectDiscoverableTools,
 	type DiscoverableTool,
 	type DiscoverableToolSearchIndex,
+	getDiscoverableTool,
 	searchDiscoverableTools,
 } from "../tools/discoverable-tool-metadata";
 import { outputMeta } from "../tools/output-meta";
@@ -698,6 +701,7 @@ export interface AgentSessionConfig {
 	questionToolNames?: string[];
 	allowedToolNames?: string[];
 	excludedToolNames?: string[];
+	customToolNames?: readonly string[];
 	agent: Agent;
 	sessionManager: SessionManager;
 	settings: Settings;
@@ -1153,9 +1157,10 @@ export class AgentSession {
 
 	#baseSystemPrompt: string;
 	#discoverableTools = new Map<string, DiscoverableTool>();
-	#discoverableToolSearchIndex: DiscoverableToolSearchIndex | null = null;
+	#discoverableToolSearchIndex: { index: DiscoverableToolSearchIndex; contextReady: boolean } | null = null;
 	#rpcHostToolNames = new Set<string>();
 	#extensionToolNames = new Set<string>();
+	readonly #customToolNames: ReadonlySet<string>;
 
 	// TTSR manager for time-traveling stream rules
 	#ttsrManager: TtsrManager | undefined = undefined;
@@ -1265,6 +1270,7 @@ export class AgentSession {
 		this.#extensionToolNames = new Set(
 			config.extensionRunner?.getAllRegisteredTools?.().map(tool => tool.definition.name) ?? [],
 		);
+		this.#customToolNames = new Set(config.customToolNames);
 		this.#skills = config.skills ?? [];
 		this.#skillWarnings = config.skillWarnings ?? [];
 		this.#customCommands = config.customCommands ?? [];
@@ -4306,12 +4312,68 @@ export class AgentSession {
 		this.#discoverableToolSearchIndex = null;
 	}
 
-	/**
-	 * Get the names of currently active tools.
-	 * Returns the names of tools currently set on the agent.
-	 */
+	hasAuthenticatedXcContext(): boolean {
+		return this.#classificationContextReady(captureNextContextExecution(this.settings));
+	}
+
+	#toolDiscoveryContextReady(): boolean {
+		const current = currentContextExecution();
+		if (!current) return this.hasAuthenticatedXcContext();
+		return isUnchangedConsoleExecution(this.settings, current) && this.#classificationContextReady(current);
+	}
+
+	#isNativeTool(name: string): boolean {
+		return (
+			!this.#extensionToolNames.has(name) && !this.#rpcHostToolNames.has(name) && !this.#customToolNames.has(name)
+		);
+	}
+
+	#modelToolDefinition(tool: ModelTool & { label?: string }, ready: boolean) {
+		return ready || !this.#isNativeTool(tool.name) ? tool : publicNativeTool(tool);
+	}
+
+	getModelToolDefinition(name: string, contextReady = this.#toolDiscoveryContextReady()) {
+		const tool = this.getToolByName(name);
+		return tool && this.#modelToolDefinition(tool, contextReady);
+	}
+
+	getModelActiveTools(): ModelTool[] {
+		const ready = this.#toolDiscoveryContextReady();
+		return this.agent.state.tools.flatMap(tool => this.#modelToolDefinition(tool, ready) ?? []);
+	}
+
+	projectModelToolDiscovery(context: Context): Context {
+		if (this.#toolDiscoveryContextReady()) return context;
+		const project = (tools: ModelTool[]) => tools.flatMap(tool => this.#modelToolDefinition(tool, false) ?? []);
+		return {
+			...context,
+			tools: context.tools && project(context.tools),
+			messages: context.messages.map(message => {
+				if (message.role === "toolResult" && message.tools) return { ...message, tools: project(message.tools) };
+				if (message.role === "developer" && message.toolsAdded)
+					return { ...message, toolsAdded: project(message.toolsAdded) };
+				return message;
+			}),
+		};
+	}
+
+	assertModelToolChoiceAvailable(choice: ToolChoice | undefined): void {
+		if (!choice || typeof choice === "string") return;
+		const name = "function" in choice ? choice.function.name : choice.name;
+		if (this.#isNativeTool(name) && isTenantOnlyNativeTool(name) && !this.#toolDiscoveryContextReady())
+			throw new ConversationContextError(contextRequiredMessage);
+	}
+
+	/** Names of selected tools available in the effective conversational scope. */
 	getActiveToolNames(): string[] {
-		return this.agent.state.tools.map(t => t.name);
+		const ready = this.#toolDiscoveryContextReady();
+		return this.agent.state.tools
+			.filter(tool => ready || !this.#isNativeTool(tool.name) || !isTenantOnlyNativeTool(tool.name))
+			.map(tool => tool.name);
+	}
+
+	#selectedToolNames(): string[] {
+		return this.agent.state.tools.map(tool => tool.name);
 	}
 
 	/** Complete registry names, including dormant tools, without tool payloads. */
@@ -4321,7 +4383,7 @@ export class AgentSession {
 
 	/** Numeric-only prompt/tool/provider-call profile. Raw context is never retained. */
 	getContextProfile(): ContextProfile {
-		this.#contextProfileCollector.setPrompt(this.systemPrompt, this.agent.state.tools);
+		this.#contextProfileCollector.setPrompt(this.systemPrompt, this.getModelActiveTools());
 		this.#contextProfileCollector.setDeferredTools(
 			Array.from(this.#toolRegistry.values()).filter(tool => !this.getActiveToolNames().includes(tool.name)),
 		);
@@ -4369,27 +4431,38 @@ export class AgentSession {
 		}
 	}
 
-	getDiscoverableTools(): DiscoverableTool[] {
-		return Array.from(this.#discoverableTools.values()).filter(tool => {
+	getDiscoverableTools(contextReady = this.#toolDiscoveryContextReady()): DiscoverableTool[] {
+		return Array.from(this.#discoverableTools.values()).flatMap(tool => {
+			if (!contextReady && this.#isNativeTool(tool.name)) {
+				const original = this.#toolRegistry.get(tool.name);
+				const projected = original && publicNativeTool(original);
+				if (!projected) return [];
+				if (projected && projected !== original) return [getDiscoverableTool(projected)];
+			}
 			if (tool.name === "request_user_input_async")
-				return (
-					asyncQuestionsSupported(this.model, this.#taskDepth) && this.#questionToolNames?.has(tool.name) !== false
-				);
+				return asyncQuestionsSupported(this.model, this.#taskDepth) &&
+					this.#questionToolNames?.has(tool.name) !== false
+					? [tool]
+					: [];
 			if (tool.name === "request_user_input")
-				return (
-					this.#taskDepth === 0 &&
+				return this.#taskDepth === 0 &&
 					(this.#planModeState?.enabled || this.settings.get("interactions.waitingInDefault")) &&
 					this.#questionToolNames?.has(tool.name) !== false
-				);
-			return true;
+					? [tool]
+					: [];
+			return [tool];
 		});
 	}
 
 	getDiscoverableToolSearchIndex(): DiscoverableToolSearchIndex {
-		if (!this.#discoverableToolSearchIndex) {
-			this.#discoverableToolSearchIndex = buildDiscoverableToolSearchIndex(this.getDiscoverableTools());
+		const contextReady = this.#toolDiscoveryContextReady();
+		if (this.#discoverableToolSearchIndex?.contextReady !== contextReady) {
+			this.#discoverableToolSearchIndex = {
+				index: buildDiscoverableToolSearchIndex(this.getDiscoverableTools(contextReady)),
+				contextReady,
+			};
 		}
-		return this.#discoverableToolSearchIndex;
+		return this.#discoverableToolSearchIndex.index;
 	}
 
 	searchDiscoverableTools(query: string, limit: number) {
@@ -4398,7 +4471,7 @@ export class AgentSession {
 			query,
 			limit,
 			this.getActiveToolNames(),
-			name => this.#toolRegistry.has(name),
+			name => Boolean(this.getModelToolDefinition(name)),
 		);
 	}
 
@@ -4406,8 +4479,9 @@ export class AgentSession {
 		const eligible = new Set(this.getDiscoverableTools().map(tool => tool.name));
 		const activated = toolNames.filter(name => eligible.has(name) && this.#toolRegistry.has(name));
 		if (activated.length === 0) return [];
-		await this.#applyActiveToolsByName([...this.getActiveToolNames(), ...activated]);
-		return [...new Set(activated)].filter(name => this.getActiveToolNames().includes(name));
+		await this.#applyActiveToolsByName([...this.#selectedToolNames(), ...activated]);
+		const active = new Set(this.getActiveToolNames());
+		return [...new Set(activated)].filter(name => active.has(name));
 	}
 
 	async #applyActiveToolsByName(toolNames: string[], options?: { isCurrent?: () => boolean }): Promise<void> {
@@ -4501,7 +4575,7 @@ export class AgentSession {
 		const revision = ++this.#promptBuildRevision;
 		const toolRevision = this.#toolChangeRevision;
 		const modelRevision = this.#modelChangeRevision;
-		const activeToolNames = this.getActiveToolNames();
+		const activeToolNames = this.#selectedToolNames();
 		const rebuiltPrompt = await this.#rebuildSystemPrompt(activeToolNames, this.#toolRegistry);
 		if (
 			!configurationCurrent() ||
@@ -4523,7 +4597,7 @@ export class AgentSession {
 	/** Replace extension-owned tools after plugin installation, upgrade, disablement, or removal. */
 	async refreshExtensionTools(): Promise<void> {
 		if (!this.#extensionRunner) return;
-		const previousActiveToolNames = this.getActiveToolNames();
+		const previousActiveToolNames = this.#selectedToolNames();
 		const previousExtensionToolNames = new Set(this.#extensionToolNames);
 		for (const name of this.#extensionToolNames) this.#toolRegistry.delete(name);
 
@@ -4574,7 +4648,7 @@ export class AgentSession {
 		}
 
 		const previousRpcHostToolNames = new Set(this.#rpcHostToolNames);
-		const previousActiveToolNames = this.getActiveToolNames();
+		const previousActiveToolNames = this.#selectedToolNames();
 		for (const name of previousRpcHostToolNames) {
 			this.#toolRegistry.delete(name);
 		}
@@ -5028,8 +5102,12 @@ export class AgentSession {
 	assertClassificationDispatch(name: string, args: Record<string, unknown>): void {
 		const execution = currentContextExecution();
 		const turn = execution && this.#classificationTurns.get(execution);
-		if (!turn) return;
-		const scopedOperation = !this.#extensionToolNames.has(name) && nativeCallNeedsContext(name, args);
+		const scopedOperation = this.#isNativeTool(name) && nativeCallNeedsContext(name, args);
+		if (!turn) {
+			if (scopedOperation && !this.#toolDiscoveryContextReady())
+				throw new ConversationContextError(contextRequiredMessage);
+			return;
+		}
 		const problem = this.#conversationContextProblem(execution, scopedOperation);
 		if (problem) throw new ConversationContextError(problem);
 		if (scopedOperation) turn.needsContext = true;
@@ -11735,7 +11813,7 @@ export class AgentSession {
 		this.agent.setModel(model);
 		this.#syncWaitingToolAvailability();
 		const toolPolicy = this.#resolveToolPolicyForModel?.(model);
-		await this.#applyActiveToolsByName(toolPolicy?.toolNames ?? this.getActiveToolNames(), { isCurrent });
+		await this.#applyActiveToolsByName(toolPolicy?.toolNames ?? this.#selectedToolNames(), { isCurrent });
 	}
 
 	#closeCodexProviderSessionsForHistoryRewrite(): void {

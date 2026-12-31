@@ -871,7 +871,11 @@ test("persist and restore a completed WAF report before the first assistant turn
 			rebuildChatFromMessages() {},
 			showError: (message: string) => errors.push(message),
 		} as unknown as InteractiveModeContext;
-		await runSignatureCommand(ctx, "Which CVEs are called ExampleShell?", { query: "ExampleShell", nickname: true });
+		await runSignatureCommand(ctx, "Which CVEs are called ExampleShell?", {
+			query: "ExampleShell",
+			nickname: true,
+			publicOnly: true,
+		});
 		expect(errors).toEqual([]);
 		const restored = await SessionManager.open(manager.getSessionFile()!);
 		try {

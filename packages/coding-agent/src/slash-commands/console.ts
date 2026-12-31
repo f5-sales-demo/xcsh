@@ -46,7 +46,7 @@ export async function handleConsole(args: string, ctx: InteractiveModeContext) {
 	try {
 		query = parseConsoleArgs(args);
 	} catch {
-		ctx.showStatus(usage);
+		ctx.showStatus(ctx.session.hasAuthenticatedXcContext() ? usage : "/console search <text>");
 		return;
 	}
 	const lookup = lookupConsole(consoleContext(captureContextExecution(ctx.settings)), query);

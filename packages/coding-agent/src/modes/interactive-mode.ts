@@ -422,6 +422,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			NamespaceController.for(this),
 			() => this.session.contextService?.getStatus(),
 			() => Boolean(this.session.extensionRunner?.getCommand("chrome-diagnostics")),
+			() => this.session.hasAuthenticatedXcContext(),
 		);
 		const builtinCommandNames = new Set(builtinCommands.map(c => c.name));
 		const extensionCommands: SlashCommandDiscoveryCandidate[] = (

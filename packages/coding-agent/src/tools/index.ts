@@ -1,5 +1,5 @@
 import type { AgentTool } from "@f5-sales-demo/pi-agent-core";
-import type { ToolChoice } from "@f5-sales-demo/pi-ai";
+import type { Tool as ModelTool, ToolChoice } from "@f5-sales-demo/pi-ai";
 import { logger } from "@f5-sales-demo/pi-utils";
 import type { AsyncJobManager } from "../async";
 import type { PromptTemplate } from "../config/prompt-templates";
@@ -257,7 +257,7 @@ export interface ToolSession {
 	/** Names currently advertised to the model. */
 	getActiveTools?: () => string[];
 	/** Trusted registered schema lookup for client tool-search results. */
-	getToolDefinition?: (name: string) => Tool | undefined;
+	getToolDefinition?: (name: string) => ModelTool | undefined;
 	/** The tool-choice queue used to force forthcoming tool invocations and carry invocation handlers. */
 	getToolChoiceQueue?(): ToolChoiceQueue;
 	/** Build a model-provider-specific ToolChoice that targets the named tool, or undefined if unsupported. */

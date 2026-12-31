@@ -249,17 +249,20 @@ export function nativeCallNeedsContext(name: string, args: Record<string, unknow
 		case "xc_configuration_guidance":
 			return !!args.target;
 		case "xcsh_blindfold":
-			return !(args.publicKey && args.policyDocument);
+			return !(
+				(args.operation === "encrypt" || args.operation === "certificate") &&
+				args.publicKey &&
+				args.policyDocument
+			);
 		case "waf_signatures":
-			return (
-				args.operation !== "research" &&
-				(args.operation === "catalog" ||
-					args.operation === "coverage" ||
-					args.operation === "policy" ||
-					args.operation === "observed" ||
-					!!(args.application || args.coverage || args.evidence || args.observed || args.request))
+			return !(
+				args.operation === "research" ||
+				(args.operation === "policy" && args.defaultPolicy && !args.application && !args.previous) ||
+				(!args.operation && args.publicOnly && !args.previous)
 			);
 		case "xcsh_backup":
+			return args.mode !== "verify";
+		case "xcsh_ai_assistant":
 			return true;
 		default:
 			return Object.hasOwn(tenantClassifications, name);
