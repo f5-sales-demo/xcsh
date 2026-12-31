@@ -59,6 +59,7 @@ type Structure = {
 	refusalToast?: RefusalToast;
 	siteMapVisible: boolean;
 	accessLogsVisible: boolean;
+	maliciousUsersVisible: boolean;
 	vsuiListboxCount: number;
 	loading: boolean;
 };
@@ -471,6 +472,15 @@ function inspectDocument(
 		}
 	}
 
+	const maliciousUsers = document.querySelector("volterra-app-and-apis-malicious-users");
+	const maliciousUsersBox = maliciousUsers?.getBoundingClientRect();
+	const maliciousUsersVisible = Boolean(
+		maliciousUsers &&
+			visible(maliciousUsers) &&
+			maliciousUsersBox &&
+			maliciousUsersBox.width > 0 &&
+			maliciousUsersBox.height > 0,
+	);
 	const tableHeaders = labels("th,[role=columnheader]", main);
 	return {
 		title: document.title.trim().slice(0, 180),
@@ -479,6 +489,7 @@ function inspectDocument(
 			'[aria-label*="breadcrumb" i] a,[aria-label*="breadcrumb" i] [aria-current],.breadcrumb-item,vsui-breadcrumbs .breadcrumb-item-title',
 		),
 		tableHeaders,
+		maliciousUsersVisible,
 		fields: fields
 			.map(element => ({
 				label: element.getAttribute("aria-label") || (element.labels?.[0] ? label(element.labels[0]) : ""),
@@ -1131,6 +1142,7 @@ export async function visitSurveyPage(target: Target) {
 				if (terminalView(snapshot) !== undefined) return true;
 				if (waapPaths && waapScope) {
 					if (route !== path || inspectedReads.size !== waapPaths.length) return false;
+					if (waapScope.report === "malicious-users") return snapshot.maliciousUsersVisible;
 					if (waapScope.markers.length)
 						return waapScope.markers.every(marker => snapshot.headings.includes(marker));
 					return hasMarker(snapshot, landingTemplate(route), target, exactObjectRead);
