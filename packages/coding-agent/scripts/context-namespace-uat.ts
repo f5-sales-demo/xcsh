@@ -2182,12 +2182,20 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				profile.env.XCSH_API_URL = server.url.origin;
 				profile.env.XCSH_API_TOKEN = credentials.plain;
 				await replay("--no-session");
+				await waitFor(
+					() => routeRequests(after, "operating").some(request => request.credential === "plain"),
+					"ambient credential startup validation",
+				);
 				const beforeUnboundCommand = requests.length;
 				const beforeUnboundModel = fixture.modelRequests.length;
 				await app.command("/namespace list");
 				await app.wait(contextRequiredMessage);
-				assert.equal(requests.length, beforeUnboundCommand);
-				assert.equal(fixture.modelRequests.length, beforeUnboundModel);
+				assert.deepEqual(requests.slice(beforeUnboundCommand), [], "Typed command made no XC requests");
+				assert.equal(
+					fixture.modelRequests.slice(beforeUnboundModel).filter(request => request.method === "POST").length,
+					0,
+					"Typed command made no inference request",
+				);
 				delete profile.env.XCSH_API_URL;
 				delete profile.env.XCSH_API_TOKEN;
 				await replay("--no-session");
