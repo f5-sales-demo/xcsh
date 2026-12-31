@@ -129,7 +129,7 @@ function viewportContains(view: string, text: string): boolean {
 	// Dialogs put a border on each line, including wrapped text at narrow widths.
 	return view
 		.split("\n")
-		.map(line => line.trim().replace(/^[│|]\s*|\s*[│|]$/g, ""))
+		.map(line => line.trim().replace(/^(?:[│|]|[╰+][─-])\s*|\s*[│|]$/g, ""))
 		.join(" ")
 		.replace(/\s+/g, " ")
 		.includes(text);
@@ -286,9 +286,11 @@ function herdrSession(profile: Profile, command: string) {
 		resize: undefined,
 		async command(text: string) {
 			send(text);
-			await wait(`command in editor: ${text.split(/\s+/).slice(0, 2).join(" ")}`, view =>
-				view.split("\n").some(line => /^[╰+][─-]/.test(line) && line.includes(text.slice(0, 24))),
-			);
+			await wait(`command in editor: ${text.split(/\s+/).slice(0, 2).join(" ")}`, view => {
+				const lines = view.split("\n");
+				const editorTop = lines.findLastIndex(line => /^[╭+][─-]/.test(line));
+				return editorTop >= 0 && viewportContains(lines.slice(editorTop + 1).join("\n"), text.slice(0, 24));
+			});
 			send(enter);
 		},
 		generation: () => {
