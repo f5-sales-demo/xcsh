@@ -43,3 +43,40 @@ themes, and with keyboard focus visible. A component must clip or wrap to the wi
 restore terminal modes after failure, and expose the same durable result to headless clients. When
 an overlay closes, focus returns to the prior owner; when the terminal disconnects, cleanup must
 remain safe to run again.
+
+## Preview project documentation
+
+Open Command Center with **Ctrl+X A** and select **Docs**. xcsh looks in the
+active session's project for `docs/index.md`, `docs/index.mdx`,
+`docs/en/index.md`, then `docs/en/index.mdx`. Locale directories such as
+`docs/fr/` appear in the site language picker when they contain an index.
+Relative media and publication configuration belong inside `docs/`.
+
+Builds run from a private copy of the project documentation. An unsuccessful
+build leaves the previous site available with a status message. The HTML,
+static assets, and `llms.txt` all come from the same successful build. The
+browser accepts pointer input, scrolling, keyboard input, and bracketed paste.
+An explicit activation opens HTTP and HTTPS links to other sites.
+
+| Control | Action |
+| --- | --- |
+| **Ctrl+X A** | Focus Command Center |
+| **Ctrl+X C** | Return to chat |
+| **Ctrl+X R** while Docs has focus | Resize with Up or Down and press Enter to finish |
+| Drag the horizontal divider | Resize Docs and chat |
+| **Ctrl+X D** or the Docs close button | Close Docs |
+
+The preview needs SGR mouse tracking, a terminal that reports pixel cell
+dimensions using CSI 16 t, and a graphics protocol xcsh can use. Kitty and
+Ghostty can provide Kitty graphics on Linux and macOS. iTerm2 can provide its
+inline image protocol on macOS. Windows Terminal can provide SIXEL when the
+installed version advertises support. Multiplexers must preserve graphics
+packets, mouse reports and cell measurements. The Docs pane reports a missing
+capability when the terminal cannot display the browser.
+
+For development, stage the pinned platform companion with
+`bun scripts/stage-docs-runtime.ts <new-directory>` and set `XCSH_DOCS_RUNTIME`
+to its absolute path. Pass an xcsh executable as the second argument to stage
+it alongside the companion for packaged testing. On Linux, the preview uses
+`/usr/bin/bwrap` and requires user namespaces. On macOS, the builder uses the
+system sandbox. Windows requires a native builder isolation implementation.

@@ -1,0 +1,44 @@
+{
+	"builder": {
+		"version": "1.5.1",
+		"source": "02d06d8df452f43e8a600a692d9efcb1bdc4a2ab",
+		"sourceSha256": "5f487bf2cb6a759d07e456631f74b36437c89fa86754333d1fa9bbcd800b8196",
+		"image": "ghcr.io/f5-sales-demo/docs-builder@sha256:028e44347401ab5d4ae3ce782f5da11907e04b3f90ad22723e8fd04f56968d28",
+		"theme": "4.11.3",
+		"themeIntegrity": "sha512-7QOORoeOOfNYj/OVNppKXs5IUtyXYAdcds6+xxKEf6AUxc1VRBlaDmcsPZkBabNQywidTYo0KaakdDW5zT3Krw=="
+	},
+	"node": "24.21.0",
+	"chromium": "159.0.8154.112",
+	"targets": {
+		"linux-x64": {
+			"nodePlatform": "linux-x64",
+			"nodeSha256": "6e1db87ef58b8819e5d5402eff1536491b18edd8eb7bee5ef7897876e88dc5ff",
+			"chromiumPlatform": "linux64",
+			"chromiumSha256": "698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802"
+		},
+		"linux-arm64": {
+			"nodePlatform": "linux-arm64",
+			"nodeSha256": "724282c3b43aec998aa9527380465b45d229e021b58035f5f4f63095eabfe5d5",
+			"chromiumPlatform": "linux-arm64",
+			"chromiumSha256": "c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00"
+		},
+		"darwin-x64": {
+			"nodePlatform": "darwin-x64",
+			"nodeSha256": "1462cb3b3046b815cf8ea436d3da450ec1a9f11dac7e5a46b0ada5305d7e8097",
+			"chromiumPlatform": "mac-x64",
+			"chromiumSha256": "07deeee4d25bd2e561f7c5c215dd777e0d691f2088956f73d473323a8d3075a8"
+		},
+		"darwin-arm64": {
+			"nodePlatform": "darwin-arm64",
+			"nodeSha256": "bed7eea5325e1108f32ce5228ddd6a5f0f08a499ee42aa7442aea583702f6057",
+			"chromiumPlatform": "mac-arm64",
+			"chromiumSha256": "8f64b835cbc04ab0a6f6cf014fcf5b1acd97bc386045e96d5e3d8fddc9714a54"
+		},
+		"win32-x64": {
+			"nodePlatform": "win-x64",
+			"nodeSha256": "158f7685b44de51f6c0df1d153526cbcd3e1bc739a8dfc607721cef75de9e541",
+			"chromiumPlatform": "win64",
+			"chromiumSha256": "7ad3b156ffc0c19e6cb6ecb2767c00b4d97496425d1792688e1a98bed58e8ccd"
+		}
+	}
+}

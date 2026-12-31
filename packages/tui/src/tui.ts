@@ -341,6 +341,15 @@ export interface InlineSidePane extends MouseRoutable {
 	cancelMouseInteraction?(): void;
 }
 
+/** A docked surface above the transcript and composer. */
+export interface InlineTopPane extends Component {
+	routeMouse: MouseRoutable["routeMouse"];
+	suspend?(): void;
+	layout(width: number, height: number): { rows: number; divider: boolean };
+	render(width: number, height?: number): string[];
+	cancelMouseInteraction?(): void;
+}
+
 export interface InlineLeftSidePane extends InlineSidePane {
 	readonly gutterWidth: number;
 	readonly minPrimaryWidth: number;
@@ -360,6 +369,7 @@ interface SideFrame {
 	left?: SideRegion;
 	right?: SideRegion;
 	overlay?: Component;
+	top?: { pane: InlineTopPane; rows: number; divider: boolean };
 }
 
 interface RenderedComponent {
@@ -460,6 +470,8 @@ export class TUI extends Container {
 	#inlineViewport?: { component: InlineViewport; canInteract: () => boolean };
 	#viewportProjected = false;
 	#inlineSidePane?: { pane: InlineSidePane; primary: Component };
+	#topPane?: InlineTopPane;
+	#measuredCellSize = false;
 	#leftSidePane?: { pane: InlineLeftSidePane; primary: Component };
 	#preferredSidePane?: InlineSidePane;
 	#sideFrame?: SideFrame;
@@ -485,6 +497,7 @@ export class TUI extends Container {
 			this.#inlineViewport?.component.cancelInteraction();
 			this.#editorMouseTarget?.component.cancelMouseInteraction?.();
 			this.#leftSidePane?.pane.cancelMouseInteraction?.();
+			this.#topPane?.cancelMouseInteraction?.();
 			this.#inlineSidePane?.pane.cancelMouseInteraction?.();
 			this.requestRender();
 		});
@@ -495,6 +508,14 @@ export class TUI extends Container {
 
 	setInlineViewport(component: InlineViewport, canInteract: () => boolean): void {
 		this.#inlineViewport = { component, canInteract };
+	}
+
+	setInlineTopPane(pane: InlineTopPane): void {
+		this.#topPane = pane;
+	}
+
+	get measuredCellSize(): boolean {
+		return this.#measuredCellSize;
 	}
 
 	focusOverlayOr(component: Component): void {
@@ -775,15 +796,14 @@ export class TUI extends Container {
 		const heightPx = Number(cellSize[1]);
 		const widthPx = Number(cellSize[2]);
 		const previous = getCellDimensions();
-		if (
-			TERMINAL.imageProtocol &&
-			heightPx > 0 &&
-			widthPx > 0 &&
-			(previous.heightPx !== heightPx || previous.widthPx !== widthPx)
-		) {
-			setCellDimensions({ widthPx, heightPx });
-			this.invalidate();
-			this.requestRender();
+		if (TERMINAL.imageProtocol && heightPx > 0 && widthPx > 0) {
+			const changed = !this.#measuredCellSize || previous.heightPx !== heightPx || previous.widthPx !== widthPx;
+			this.#measuredCellSize = true;
+			if (changed) {
+				setCellDimensions({ widthPx, heightPx });
+				this.invalidate();
+				this.requestRender();
+			}
 		}
 		return true;
 	}
@@ -1027,6 +1047,24 @@ export class TUI extends Container {
 				const frame = this.#sideFrame;
 				if (frame && this.#routeSideMouse(event, frame)) return true;
 				const col = event.col - (frame?.primary.col ?? 0);
+				const top = frame?.top;
+				const topCaptured = (event.motion || event.release) && top?.pane.hasMouseCapture;
+				const primaryCaptured =
+					(event.motion || event.release) &&
+					(this.#inlineMouseTarget?.component.hasMouseCapture ||
+						this.#editorMouseTarget?.component.hasMouseCapture);
+				if (
+					top &&
+					(topCaptured ||
+						(!primaryCaptured &&
+							col >= 0 &&
+							col < frame.primary.width &&
+							event.row < top.rows + Number(top.divider)))
+				) {
+					this.#inlineViewport?.component.leaveMouse?.();
+					top.pane.routeMouse(event, event.row, col);
+					return true;
+				}
 				const overlay = frame?.overlay;
 				if (overlay) {
 					if (event.leftClick) this.setFocus(overlay);
@@ -1061,7 +1099,12 @@ export class TUI extends Container {
 						captured || [editor, transcript].find(entry => entry && row >= entry.start && row < entry.end);
 					if (target !== transcript) viewport?.component.leaveMouse?.();
 					const focusedSide = this.#focusedSidePane();
-					if (frame && event.leftClick && focusedSide) this.setFocus(focusedSide.primary);
+					if (frame && event.leftClick) {
+						const primary =
+							focusedSide?.primary ??
+							(frame.top?.pane === this.#focusedComponent ? this.#leftSidePane?.primary : undefined);
+						if (primary) this.setFocus(primary);
+					}
 					if (target && (target.component === this.#focusedComponent || viewport?.canInteract())) {
 						const localRow = row - target.start;
 						target.component.routeMouse?.({ ...event, row: localRow, col }, localRow, col);
@@ -1099,7 +1142,9 @@ export class TUI extends Container {
 		const captured = isContinuation && sides.find(region => region?.pane.hasMouseCapture);
 		const primaryCaptured =
 			isContinuation &&
-			(this.#inlineMouseTarget?.component.hasMouseCapture || this.#editorMouseTarget?.component.hasMouseCapture);
+			(this.#inlineMouseTarget?.component.hasMouseCapture ||
+				this.#editorMouseTarget?.component.hasMouseCapture ||
+				frame.top?.pane.hasMouseCapture);
 		const region =
 			captured ||
 			(!primaryCaptured &&
@@ -1428,6 +1473,7 @@ export class TUI extends Container {
 		const sideFrame = this.#layoutSideFrame(width, height, topOverlay?.component, !!showRight);
 		if (!sideFrame?.left) this.#leftSidePane?.pane.cancelMouseInteraction?.();
 		if (!sideFrame?.right) this.#inlineSidePane?.pane.cancelMouseInteraction?.();
+		if (!sideFrame?.top) this.#topPane?.suspend?.();
 		if (sideFrame) {
 			this.#enterFullscreen(true);
 			this.#sideFrame = sideFrame;
@@ -1757,7 +1803,10 @@ export class TUI extends Container {
 		primary?: Component,
 	): { lines: string[]; projected: boolean } {
 		// Project the transcript using the rows left after rendering the composer and its widgets.
-		const focused = this.#focusedSidePane() ? primary : (this.#focusedComponent ?? primary);
+		const focused =
+			this.#focusedSidePane() || this.#focusedComponent === this.#topPane
+				? primary
+				: (this.#focusedComponent ?? primary);
 		const viewport = this.#inlineViewport;
 		const mouseComponent = !blocked && focused?.inlineMouseTracking && focused.routeMouse ? focused : undefined;
 		const editor = mouseComponent ? { component: mouseComponent, start: 0, end: 0 } : undefined;
@@ -1846,7 +1895,6 @@ export class TUI extends Container {
 			if (this.#preferredSidePane === left) rightWidth = 0;
 			else leftWidth = 0;
 		}
-		if (!leftWidth && !rightWidth) return;
 		if (left && leftWidth === width) {
 			return { width, height, primary: { col: 0, width: 0 }, left: { pane: left, col: 0, width } };
 		}
@@ -1855,10 +1903,15 @@ export class TUI extends Container {
 		}
 		const primaryCol = leftWidth ? leftWidth + gutter : 0;
 		const rightCol = width - rightWidth;
+		const primaryWidth = rightCol - Number(rightWidth > 0) - primaryCol;
+		const pane = overlay ? undefined : this.#topPane;
+		const top = pane?.layout(primaryWidth, height);
+		if (!leftWidth && !rightWidth && !top?.rows) return;
 		return {
 			width,
 			height,
-			primary: { col: primaryCol, width: rightCol - Number(rightWidth > 0) - primaryCol },
+			primary: { col: primaryCol, width: primaryWidth },
+			top: pane && top?.rows ? { pane, ...top } : undefined,
 			left: left && leftWidth ? { pane: left, col: 0, width: leftWidth, divider: leftWidth } : undefined,
 			right:
 				right && rightWidth ? { pane: right, col: rightCol, width: rightWidth, divider: rightCol - 1 } : undefined,
@@ -1866,10 +1919,11 @@ export class TUI extends Container {
 		};
 	}
 
-	#renderSideFrame({ width, height, primary, left, right, overlay }: SideFrame): void {
+	#renderSideFrame({ width, height, primary, left, right, overlay, top }: SideFrame): void {
 		const leftLines = left?.pane.render(left.width, height) ?? [];
 		const rightLines = right?.pane.render(right.width, height) ?? [];
-		if (!primary.width || overlay) {
+		const chatHeight = height - (top ? top.rows + Number(top.divider) : 0);
+		if (!primary.width || overlay || !chatHeight) {
 			this.terminal.setLinkPointer?.(false);
 			this.#inlineViewport?.component.leaveMouse?.();
 			this.#inlineMouseTarget = this.#editorMouseTarget = undefined;
@@ -1880,23 +1934,33 @@ export class TUI extends Container {
 			return;
 		}
 		const primaryComponent =
-			this.#focusedSidePane()?.primary ?? (left ? this.#leftSidePane?.primary : this.#inlineSidePane?.primary);
+			this.#focusedSidePane()?.primary ??
+			(left || top ? this.#leftSidePane?.primary : this.#inlineSidePane?.primary);
 		const lines = overlay
 			? overlay
 					.render(primary.width)
 					.slice(0, height)
 					.map(line => (visibleWidth(line) > primary.width ? sliceByColumn(line, 0, primary.width, true) : line))
-			: this.#renderInline(primary.width, height, false, primaryComponent).lines;
-		const dropped = Math.max(0, lines.length - height);
+			: chatHeight > 0
+				? this.#renderInline(primary.width, chatHeight, false, primaryComponent).lines
+				: [];
+		const topRows = height - chatHeight;
+		const topLines = top?.pane.render(primary.width, top.rows) ?? [];
+		const dropped = Math.max(0, lines.length - chatHeight);
 		for (const target of [this.#inlineMouseTarget, this.#editorMouseTarget]) {
 			if (target) {
-				target.start -= dropped;
-				target.end -= dropped;
+				target.start += topRows - dropped;
+				target.end += topRows - dropped;
 			}
 		}
-		const cursor = this.#extractCursorPosition(lines, height);
+		const cursor = this.#extractCursorPosition(lines, chatHeight);
 		const frame = Array.from({ length: height }, (_, row) => {
-			const line = lines[row + dropped] ?? "";
+			const line =
+				row < topRows
+					? row === top?.rows
+						? "─".repeat(primary.width)
+						: (topLines[row] ?? "")
+					: (lines[row - topRows + dropped] ?? "");
 			let painted = "";
 			if (left) {
 				const text = leftLines[row] ?? "";
@@ -1918,12 +1982,13 @@ export class TUI extends Container {
 		});
 		const imageIds = new Set([
 			...visibleImageIds(leftLines, height),
-			...visibleImageIds(lines, height),
+			...visibleImageIds(lines, chatHeight),
+			...visibleImageIds(topLines, topRows),
 			...visibleImageIds(rightLines, height),
 		]);
 		this.#writeFullscreenFrame(frame, width, height, true, imageIds);
 		if (cursor) {
-			this.terminal.write(`\x1b[${cursor.row - dropped + 1};${primary.col + cursor.col + 1}H`);
+			this.terminal.write(`\x1b[${cursor.row + topRows - dropped + 1};${primary.col + cursor.col + 1}H`);
 			if (this.#showHardwareCursor) this.terminal.showCursor();
 		} else this.terminal.hideCursor();
 	}
