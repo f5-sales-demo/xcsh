@@ -82,11 +82,13 @@ export function describeInteractiveInstallSetupNextAction(
 
 export function describeInstallSetupOutcome(
 	plugin: string,
-	status: Pick<IntegrationSnapshot<unknown>, "state" | "reason">,
+	status: Pick<IntegrationSnapshot<unknown>, "state" | "reason" | "guidance">,
 	dependencyPlan: readonly { readonly pluginId: string }[],
 	handles: readonly Pick<IntegrationHandle<unknown>, "id" | "plugin" | "setupPlan">[] = [],
 ): string {
-	const summary = `${plugin}: ${status.state}${status.reason ? ` (${status.reason})` : ""}`;
+	const summary = [`${plugin}: ${status.state}${status.reason ? ` (${status.reason})` : ""}`, status.guidance]
+		.filter(Boolean)
+		.join("\n");
 	if (status.state === "ready") return summary;
 	const blockingDependency =
 		status.reason === "dependency_missing"

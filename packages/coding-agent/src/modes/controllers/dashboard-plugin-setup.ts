@@ -1,7 +1,8 @@
 import * as path from "node:path";
 import type { IntegrationHandle, IntegrationSetupPlan, SetupStepRunner } from "../../integrations";
 import { createSetupStepRunner, executeReviewedSetup } from "../../integrations";
-import { formatSetupCommand } from "../../integrations/setup";
+import { formatSetupCommand, type SetupStepRunnerOptions } from "../../integrations/setup";
+import { personProfileService } from "../../person-profile/service";
 import { createContextEnv } from "../../services/context-env";
 import { reviewIntegrationConfiguration } from "../components/integration-configuration";
 import type { DashboardPlugin, PluginReadinessStatus } from "../components/plugins/types";
@@ -86,12 +87,12 @@ export function catalogCoversSetup(plugin: DashboardPlugin, plan: IntegrationSet
 
 async function withLoginTerminal(
 	ctx: InteractiveModeContext,
-	signal: AbortSignal,
+	signal: AbortSignal | undefined,
 	execute: (signal: AbortSignal, terminal?: Bun.Terminal) => Promise<number>,
 ): Promise<number> {
 	const interrupt = new AbortController();
 	const abort = () => interrupt.abort();
-	const combined = AbortSignal.any([signal, interrupt.signal]);
+	const combined = signal ? AbortSignal.any([signal, interrupt.signal]) : interrupt.signal;
 	ctx.ui.stop();
 	const input = process.stdin;
 	const output = process.stdout;
@@ -137,6 +138,21 @@ async function withLoginTerminal(
 	}
 }
 
+/** Give login and other foreground setup commands the terminal while the TUI is paused. */
+export function createInteractiveSetupRunner(
+	ctx: InteractiveModeContext,
+	options: Pick<SetupStepRunnerOptions, "nonInteractiveOutput"> = {},
+	runner?: SetupStepRunner,
+): SetupStepRunner {
+	const env = createContextEnv(ctx.settings);
+	const run = (terminal?: Bun.Terminal) =>
+		runner ?? createSetupStepRunner(name => env.get(name) ?? process.env[name], { ...options, terminal });
+	return (step, signal) =>
+		step.kind === "login" || step.stdin
+			? withLoginTerminal(ctx, signal, (combined, terminal) => run(terminal)(step, combined))
+			: run()(step, signal);
+}
+
 export async function runDashboardPluginSetup(
 	ctx: InteractiveModeContext,
 	plugin: DashboardPlugin,
@@ -167,13 +183,7 @@ export async function runDashboardPluginSetup(
 		)
 			return readinessStatus(handle, current);
 		const plan = handle.prepareSetup ? await handle.prepareSetup(signal) : handle.setupPlan!;
-		const env = createContextEnv(ctx.settings);
-		const run = (terminal?: Bun.Terminal) =>
-			runner ??
-			createSetupStepRunner(name => env.get(name) ?? process.env[name], {
-				nonInteractiveOutput: "ignore",
-				terminal,
-			});
+		const run = createInteractiveSetupRunner(ctx, { nonInteractiveOutput: "ignore" }, runner);
 		const assertCurrent = () => {
 			signal.throwIfAborted();
 			if (setupHandle(ctx, plugin) !== handle || handle.setupPlan !== plan)
@@ -182,8 +192,7 @@ export async function runDashboardPluginSetup(
 		const foreground: SetupStepRunner = async (step, abort) => {
 			assertCurrent();
 			progress(`${handle.name} · ${step.kind === "login" ? "signing in" : "installing prerequisites"}…`);
-			if (step.kind !== "login" && !step.stdin) return run()(step, abort);
-			return withLoginTerminal(ctx, abort ?? signal, (combined, terminal) => run(terminal)(step, combined));
+			return run(step, abort ?? signal);
 		};
 		const execute = async (target: IntegrationSetupPlan, abort: AbortSignal) => {
 			assertCurrent();
@@ -193,6 +202,7 @@ export async function runDashboardPluginSetup(
 				current = await handle.verifyAfterSetup(target, abort);
 			} else {
 				current = await executeReviewedSetup(handle, target, foreground, abort);
+				if (!runner) await personProfileService.reconcileFromCollectors(abort, 0);
 			}
 		};
 		if (catalogCoversSetup(plugin, plan)) {
