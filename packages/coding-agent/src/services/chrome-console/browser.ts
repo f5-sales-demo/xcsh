@@ -216,7 +216,8 @@ export async function launchConsoleBrowser(options: {
 		await Promise.all(otherPages.map(other => other.close()));
 		if (!options.diagnostics) {
 			await page.setBypassServiceWorker(true);
-			await page.setCacheEnabled(false);
+			// Only the survey proxy may advertise browser-local freshness for public assets.
+			await page.setCacheEnabled(proxy?.cachePublicAssets === true);
 			await page.setRequestInterception(true);
 			page.on("request", request => {
 				const url = request.url();
