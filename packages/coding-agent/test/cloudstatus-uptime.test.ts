@@ -710,11 +710,18 @@ test("projects boundary paths at their Mercator row and interpolates zoom in pro
 });
 
 test("eases regional camera progress into and out of a zoom", () => {
-	expect(zoomProgress(-1, 550)).toBe(0);
-	expect(zoomProgress(137.5, 550)).toBe(0.15625);
-	expect(zoomProgress(275, 550)).toBe(0.5);
-	expect(zoomProgress(412.5, 550)).toBe(0.84375);
-	expect(zoomProgress(551, 550)).toBe(1);
+	const duration = 550;
+	expect(zoomProgress(-1, duration)).toBe(0);
+	expect(zoomProgress(0, duration)).toBe(0);
+	expect(zoomProgress(55, duration)).toBeCloseTo(0.011475, 8);
+	expect(zoomProgress(duration / 3, duration)).toBeCloseTo(0.25, 8);
+	expect(zoomProgress(220, duration)).toBeCloseTo(0.35, 8);
+	expect(zoomProgress(275, duration)).toBeCloseTo(0.5, 8);
+	expect(zoomProgress(330, duration)).toBeCloseTo(0.65, 8);
+	expect(zoomProgress((2 * duration) / 3, duration)).toBeCloseTo(0.75, 8);
+	expect(zoomProgress(495, duration)).toBeCloseTo(0.988525, 8);
+	expect(zoomProgress(duration, duration)).toBe(1);
+	expect(zoomProgress(551, duration)).toBe(1);
 });
 
 test("fills the transcript width and uses the available height in measured terminal cells", async () => {
