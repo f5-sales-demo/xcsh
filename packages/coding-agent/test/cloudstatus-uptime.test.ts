@@ -44,9 +44,7 @@ import { RegionalEdgeMapImage, regionalEdgeMapSize, renderRegionalEdgeMap } from
 import { regionalEdgeLand } from "../src/map/regional-edge-map-land";
 import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
 import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
-import { ArtifactReader } from "../src/modes/components/artifact-reader";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
-import { CloudstatusPopList } from "../src/modes/components/cloudstatus-pop-list";
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme, theme } from "../src/modes/theme/theme";
@@ -133,7 +131,7 @@ test("loads published 90-day and shorter uptime bands when Service Status is ope
 			.render(126)
 			.map(line => Bun.stripANSI(line))
 			.join("\n"),
-	).not.toContain("Europe · 0");
+	).not.toContain("Europe PoPs · 0");
 	expect(calls).toEqual([]);
 	expanded.delete("cloud:services");
 	card.setExpandedRows(expanded);
@@ -166,7 +164,7 @@ test("loads published 90-day and shorter uptime bands when Service Status is ope
 			.split("\n")
 			.find(line => line.includes("Services ·"))
 			?.trimEnd()
-			.endsWith("[✓]"),
+			.endsWith("Operational"),
 	).toBe(true);
 	expect(view(126)).not.toContain("Services · Operational");
 	expanded.add("cloud:group:servicegroup");
@@ -215,7 +213,7 @@ test("opens Service Status initially and toggles it with the keyboard without a 
 	expect(render()).not.toContain("Services · 4");
 	expect(viewport.navigate("\r", true)).toBe(true);
 	const expanded = render();
-	expect(expanded).toContain("Europe · 0");
+	expect(expanded).toContain("Europe PoPs · 0");
 	expect(expanded).not.toContain("DNS service");
 	expect(expanded).toContain("Current Incidents · None reported");
 	expect(card.rowDisclosures.some(control => control.id === "cloud:incidents")).toBe(false);
@@ -348,16 +346,20 @@ test("keeps public PoP names and adds authenticated metadata to normalized statu
 			.map(line => Bun.stripANSI(line))
 			.join("\n");
 	const collapsed = lines();
-	expect(collapsed).toContain("PoPs · 5");
+	expect(collapsed).toContain("North America PoPs · 4");
+	expect(collapsed).toContain("Oceania PoPs · 1");
 	expect(collapsed).not.toContain("Observed ");
 	expect(collapsed).not.toContain("Toronto");
-	expect(card.rowDisclosures.some(control => control.id === "cloud:pops")).toBe(true);
-	expanded.add("cloud:pops");
+	expect(collapsed).not.toContain("Sydney");
+	expect(card.rowDisclosures.some(control => control.id === "cloud:group:northamerica")).toBe(true);
+	expect(card.rowDisclosures.some(control => control.id === "cloud:group:oceania")).toBe(true);
+	expanded.add("cloud:group:northamerica");
 	card.setExpandedRows(expanded);
-	const authenticated = lines().replace(/ {2,}\[✓\]$/gm, "");
-	expect(authenticated).toContain("    North America · 4\n      Canada, Toronto, tr2-tor");
-	expect(authenticated).toContain("      United States, VA, Ashburn, dc12-ash (?)");
-	expect(authenticated).toContain("      Ashburn (b-dc12), VA, United States");
+	const withoutStatus = (value: string) => value.replace(/ {2,}Operational$/gm, "");
+	const authenticated = withoutStatus(lines());
+	expect(authenticated).toContain("North America PoPs · 4\n    Canada, Toronto, tr2-tor");
+	expect(authenticated).toContain("    United States, VA, Ashburn, dc12-ash (?)");
+	expect(authenticated).toContain("    Ashburn (b-dc12), VA, United States");
 	expect(authenticated).not.toContain("39, -77 · Site state ONLINE");
 	expect(
 		card.rowDisclosures.find(control => control.id === "cloud:info:component:ashburn")?.tooltip?.lines[0]?.text,
@@ -368,109 +370,122 @@ test("keeps public PoP names and adds authenticated metadata to normalized statu
 	expect(rows.find(line => line.includes("Miami, FL, United States (Network)"))).toContain(
 		theme.fg("muted", "Miami, FL, United States (Network)"),
 	);
-	expect(authenticated).toMatch(/^ {4}Oceania · 1/m);
-	expect(authenticated).toContain("      Sydney, Australia");
 	expect(authenticated.indexOf("North America")).toBeLessThan(authenticated.indexOf("Oceania"));
-	expect(authenticated).not.toContain("Status · Operational");
+	expect(authenticated).not.toContain("Sydney, Australia");
 	expect(authenticated).not.toContain("Toronto, Canada Edge PoP");
 	expect(card.rowDisclosures.some(control => control.id === "cloud:component:toronto")).toBe(false);
 	expect(card.rowDisclosures.some(control => control.id === "cloud:component:ashburn")).toBe(false);
-	expect(card.rowDisclosures.some(control => control.id === "cloud:group:northamerica")).toBe(false);
 	expect(lines()).not.toContain("dc12 Ashburn Edge PoP");
+	expanded.add("cloud:group:oceania");
+	expanded.delete("cloud:group:northamerica");
+	expect(lines()).toContain("Sydney, Australia");
+	expect(lines()).not.toContain("Toronto");
+	expanded.add("cloud:group:northamerica");
 	card.report = { ...view, enrichment: undefined };
-	const publicRows = lines().replace(/ {2,}\[✓\]$/gm, "");
+	const publicRows = withoutStatus(lines());
 	expect(publicRows).not.toContain("Regional Edge map");
-	expect(publicRows).toContain(
-		"    North America · 4\n      Ashburn (dc12), VA, United States\n      Toronto, Canada",
-	);
+	expect(publicRows).toContain("North America PoPs · 4\n    Ashburn (dc12), VA, United States\n    Toronto, Canada");
 	expect(publicRows).not.toContain("tr2-tor");
 	card.unmount();
 });
 
-test("opens the saved PoP sidebar without a Map action and exercises standalone Map zoom", async () => {
-	await initTheme(false, "unicode");
-	const tokyo = { id: "tokyo", name: "Tokyo, Japan", status: "operational", description: "" };
-	const phoenix = { id: "phoenix", name: "Phoenix, AZ, United States", status: "operational", description: "" };
-	const view: CloudstatusReport = {
-		...report,
-		operation: "components",
-		briefing: {
-			...report.briefing!,
-			groups: [
-				services,
-				{ ...services, id: "support", name: "Support" },
-				{ ...groups[2]!, members: [tokyo] },
-				{
-					id: "na",
-					name: "North America PoPs",
-					description: "",
-					status: "operational",
-					regional: true,
-					members: [phoenix],
-				},
-			],
-		},
-		enrichment: {
-			matched: {
-				tokyo: { name: "ty8-tky", latitude: 35.67, longitude: 139.65 },
-				phoenix: { name: "phx1-phx", latitude: 33.45, longitude: -112.07 },
+const tokyo = { id: "tokyo", name: "Tokyo, Japan", status: "operational", description: "" };
+const phoenix = { id: "phoenix", name: "Phoenix, AZ, United States", status: "operational", description: "" };
+const regionalReport: CloudstatusReport = {
+	...report,
+	operation: "components",
+	briefing: {
+		...report.briefing!,
+		groups: [
+			services,
+			{ ...services, id: "support", name: "Support" },
+			{ ...groups[2]!, members: [tokyo] },
+			{
+				id: "na",
+				name: "North America PoPs",
+				description: "",
+				status: "operational",
+				regional: true,
+				members: [phoenix],
 			},
-			unmatched: [],
+		],
+	},
+	enrichment: {
+		matched: {
+			tokyo: { name: "ty8-tky", latitude: 35.67, longitude: 139.65 },
+			phoenix: { name: "phx1-phx", latitude: 33.45, longitude: -112.07 },
 		},
+		unmatched: [],
+	},
+};
+
+test("opens and closes individual PoP groups inline with mouse and keyboard", async () => {
+	await initTheme(false, "unicode");
+	const terminal = new VirtualTerminal(100, 24);
+	const ui = new TUI(terminal);
+	const viewport = new TranscriptViewport(
+		() => "cloud",
+		() => "F4",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => ui.requestRender(),
+		},
+	);
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		regionalReport,
+		() => ui.requestRender(),
+		async () => ({}),
+	);
+	ui.addChild(viewport);
+	ui.setInlineViewport(viewport, () => true);
+	viewport.addChild(card);
+	const snapshot = async () => {
+		await new Promise(resolve => setImmediate(resolve));
+		return await terminal.flushAndGetViewport();
 	};
-	const owner = {};
+	const clickAsia = async () => {
+		const row = (await snapshot()).findIndex(line => line.includes("Asia PoPs · 1"));
+		expect(row).toBeGreaterThanOrEqual(0);
+		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;3;${row + 1}${suffix}`);
+	};
+	ui.start();
+	try {
+		const initial = (await snapshot()).join("\n");
+		expect(initial).toContain("Asia PoPs · 1");
+		expect(initial).toContain("North America PoPs · 1");
+		expect(initial).not.toContain("Tokyo");
+		expect(initial).not.toContain("Phoenix");
+		expect(initial).not.toContain("Open map");
+		await clickAsia();
+		expect((await snapshot()).join("\n")).toContain("Japan, Tokyo, ty8-tky");
+		expect((await snapshot()).join("\n")).not.toContain("Phoenix");
+		expect(viewport.focusActivity()).toBe(true);
+		expect(viewport.navigate("\r", true)).toBe(true);
+		ui.requestRender();
+		expect((await snapshot()).join("\n")).toContain("Phoenix, phx1-phx");
+		await clickAsia();
+		const remaining = (await snapshot()).join("\n");
+		expect(remaining).not.toContain("Tokyo");
+		expect(remaining).toContain("Phoenix, phx1-phx");
+	} finally {
+		ui.stop();
+		card.unmount();
+	}
+});
+
+test("zooms the standalone Map for a filtered site selection", async () => {
+	await initTheme(false, "unicode");
 	let reducedMotion = false;
 	let renders = 0;
 	const requestRender = () => {
 		renders++;
 	};
-	const selection = {
-		copyOnRelease: false,
-		copy: async () => ({ ok: true, delivery: "copied" }) as const,
-		requestRender,
-	};
-	const reader = new ArtifactReader({
-		...selection,
-		scope: () => ({ owner, id: "test", cwd: "/tmp" }),
-		readArtifact: async () => undefined,
-		openWeb: () => {
-			throw new Error("PoP zoom should stay in the application");
-		},
-		openDesktop: () => {
-			throw new Error("PoP zoom should not open a desktop application");
-		},
-		showImages: () => false,
-		focus: focus => {
-			reader.focused = focus;
-		},
-	});
-	const saved: CloudstatusReport = JSON.parse(JSON.stringify(view));
-	const card = new CloudstatusCardComponent("cloud", saved, requestRender, async () => ({}));
 	let mapPanel: RegionalEdgePanel | undefined;
 	const closeMap = () => {
 		mapPanel?.dispose();
 		mapPanel = undefined;
-	};
-	const viewport = new TranscriptViewport(
-		() => "test",
-		() => "F4",
-		{
-			...selection,
-			regionalEdgeSidebar: source => ({
-				visible: () => reader.panelVisible(source.id),
-				toggle: () =>
-					reader.togglePanel(source.id, "Regional Edge PoPs", () => new CloudstatusPopList(() => source.report)),
-				close: () => reader.closePanel(source.id),
-			}),
-		},
-	);
-	viewport.addChild(card);
-	const sidebar = () => reader.render(reader.width(120), 30).map(line => Bun.stripANSI(line));
-	const transcript = () => {
-		const width = 120 - (reader.available() ? reader.width(120) + 1 : 0);
-		const source = viewport.render(width);
-		const projected = viewport.project(source, 42, width);
-		return viewport.paint(projected, 0, width, 46).map(line => Bun.stripANSI(line));
 	};
 	const click = (row: number, col: number) => {
 		expect(row).toBeGreaterThanOrEqual(0);
@@ -493,25 +508,9 @@ test("opens the saved PoP sidebar without a Map action and exercises standalone 
 	};
 	const map = () => mapPanel?.render(120).map(line => Bun.stripANSI(line)) ?? [];
 	try {
-		const initial = transcript().join("\n");
-		expect(initial).toContain("Services · 4");
-		expect(initial).toContain("Support · 4");
-		expect(initial).not.toContain("Open map");
-		card.rowDisclosures.find(control => control.id === "cloud:pops")!.activate!();
-		expect(reader.panelVisible("cloud")).toBe(true);
-		expect(reader.width(80)).toBeLessThan(80);
-		expect(transcript().some(line => line.includes("Tokyo"))).toBe(false);
-		expect(sidebar().some(line => line.includes("Tokyo, Japan"))).toBe(true);
-		expect(map()).toEqual([]);
-		expect(transcript().join("\n")).not.toContain("Open map");
-		expect(card.rowDisclosures.some(control => control.id === "cloud:pops:map")).toBe(false);
-		card.rowDisclosures.find(control => control.id === "cloud:pops")!.activate!();
-		expect(reader.panelVisible("cloud")).toBe(false);
-		expect(reader.available()).toBe(false);
-
 		const data = selectRegionalEdges(
-			view.briefing!.groups.filter(group => group.regional),
-			view.enrichment!.matched,
+			regionalReport.briefing!.groups.filter(group => group.regional),
+			regionalReport.enrichment!.matched,
 			{ componentIds: ["tokyo", "phoenix"] },
 		);
 		mapPanel = new RegionalEdgePanel(
@@ -581,23 +580,8 @@ test("opens the saved PoP sidebar without a Map action and exercises standalone 
 		await Bun.sleep(100);
 		expect(renders).toBe(afterClose);
 		expect(map()).toEqual([]);
-
-		card.report = { ...saved, enrichment: undefined };
-		viewport.render(120);
-		card.rowDisclosures.find(control => control.id === "cloud:pops")!.activate!();
-		const publicView = sidebar();
-		expect(publicView.some(line => line.includes("Tokyo, Japan"))).toBe(true);
-		expect(map()).toEqual([]);
-		card.report = {
-			...saved,
-			briefing: { ...saved.briefing!, source: "https://status.example.test/api/v2/summary.json" },
-		};
-		viewport.render(120);
-		expect(card.rowDisclosures.some(row => row.id === "cloud:pops:map")).toBe(false);
 	} finally {
 		closeMap();
-		viewport.clear();
-		reader.reset();
 	}
 });
 

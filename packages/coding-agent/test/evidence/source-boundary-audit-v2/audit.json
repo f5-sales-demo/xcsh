@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a99d11e625c0d5f2f852cb8b8f391727b73c9c10",
-  "fingerprint": "25c1f5ec7b01937b1961b757360ee2e7835bfe0d02f75d6fb030e532613685f3",
+  "revision": "9e142aa25f316c6ddf85581bf144cfc91c7e8172",
+  "fingerprint": "6de4142d3f28948a6c0f7e171ba3f81e482e5e450025c92facc56ce37fbb5a79",
   "counts": {
-    "total": 289,
-    "components": 135,
+    "total": 288,
+    "components": 134,
     "integrations": 154
   },
   "audits": [
@@ -4335,7 +4335,6 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/artifact-reader.test.ts",
-        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/xcsh-support.test.ts"
       ],
@@ -4524,10 +4523,9 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "7ee486db6e2d13f07acb0bff51e54f8cea53efbd20d7601aef5743eae7ce9e81",
+      "sha256": "b5588d7c36bdc00d302b946832f9ea4286c6d7020a29f3d9f534d1c054e81927",
       "exports": [
         "CloudstatusCardComponent",
-        "RegionalEdgeSidebar",
         "TranscriptRowDisclosure",
         "statusNoticeDocument"
       ],
@@ -4540,25 +4538,6 @@
         "packages/coding-agent/test/cloudstatus-uptime.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/cloudstatus-card.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
-    },
-    {
-      "source": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts",
-      "kind": "component",
-      "ownership": "caller-owned-draft",
-      "domain": "core",
-      "sha256": "76d079ef9f93498a41c104db579f21418257a111ae1da67ec6c1f50cf506f755",
-      "exports": [
-        "CloudstatusPopList"
-      ],
-      "interactionSignals": [
-        "render",
-        "keyboard-input"
-      ],
-      "persistenceSignals": [],
-      "testCandidates": [
-        "packages/coding-agent/test/cloudstatus-uptime.test.ts"
-      ],
-      "classification": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/command-center.ts",
@@ -8987,7 +8966,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "d26a11e7f43c5c4c926ff03ea8bee930a43d2e3e4c4aeb5aa532dc2dd34e1d1a",
+      "sha256": "56810643bd78936fe9fbab0861f106e1be57d98c4073560e1027a3cfbb512e5a",
       "exports": [
         "TranscriptViewport"
       ],
@@ -9887,7 +9866,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "8f583c84334ea1436a37e64c0f8732beee096c877f814aabb27fa3c84337dfb8",
+      "sha256": "0813583242cd222957635ce2147085a563c9909916d83d3a465ed011d2e42147",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"

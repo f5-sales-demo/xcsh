@@ -13,7 +13,7 @@ import type { SupportTicketSelection } from "../../services/xcsh-support";
 import { consoleLinkForeground, theme } from "../theme/theme";
 import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
-import { CloudstatusCardComponent, type RegionalEdgeSidebar } from "./cloudstatus-card";
+import { CloudstatusCardComponent } from "./cloudstatus-card";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import {
 	InventoryCardComponent,
@@ -145,7 +145,6 @@ export class TranscriptViewport extends DisposableContainer {
 		private readonly options: TranscriptSelectionOptions & {
 			openLink?(url: string): void;
 			openStatusNotice?(notice: RelatedStatusNotice): void;
-			regionalEdgeSidebar?(card: CloudstatusCardComponent): RegionalEdgeSidebar;
 			openResource?(target: InventoryResourceTarget): void;
 			openSupportTicket?(selection: SupportTicketSelection): boolean;
 		},
@@ -202,8 +201,6 @@ export class TranscriptViewport extends DisposableContainer {
 				inventory ?? (component instanceof CloudstatusCardComponent ? component : card?.cloudstatusCard);
 			try {
 				rowCard?.setExpandedRows(this.#expanded);
-				if (rowCard instanceof CloudstatusCardComponent && this.options.regionalEdgeSidebar)
-					rowCard.setRegionalEdgeSidebar(this.options.regionalEdgeSidebar(rowCard));
 				const id = card?.disclosureId;
 				if (card && id)
 					card.setDisclosure(this.#expanded.has(id) || id === this.#searchCard, this.#focused === id, shortcut);

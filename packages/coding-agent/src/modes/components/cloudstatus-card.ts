@@ -11,7 +11,7 @@ import {
 import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/statuspage/uptime";
 import { safeRecoveryUrl, verifiedWebHyperlink } from "../../tui/hyperlink";
 import { theme } from "../theme/theme";
-import { statusColor, statusGlyph } from "./service-status-symbols";
+import { statusColor } from "./service-status-symbols";
 import { safeToolText } from "./tool-evidence";
 import type { TranscriptTooltip } from "./transcript-tooltip";
 
@@ -26,12 +26,6 @@ export interface TranscriptRowDisclosure {
 	tooltip?: TranscriptTooltip;
 	activate?: () => void;
 	open?: boolean;
-}
-
-export interface RegionalEdgeSidebar {
-	visible(): boolean;
-	toggle(): void;
-	close(): void;
 }
 
 const uptimeDateFormat = new Intl.DateTimeFormat("en-GB", {
@@ -155,7 +149,6 @@ export class CloudstatusCardComponent implements Component {
 	#uptime?: UptimeTimelines;
 	#fetching?: AbortController;
 	#uptimeError = false;
-	#regionalEdgeSidebar?: RegionalEdgeSidebar;
 
 	constructor(
 		readonly id: string,
@@ -164,10 +157,6 @@ export class CloudstatusCardComponent implements Component {
 		private readonly loadUptime: StatuspageClient["uptime"] = (groups, signal) =>
 			new StatuspageClient().uptime(groups, signal),
 	) {}
-
-	setRegionalEdgeSidebar(sidebar: RegionalEdgeSidebar): void {
-		this.#regionalEdgeSidebar = sidebar;
-	}
 
 	setExpandedRows(expanded: ReadonlySet<string>): void {
 		this.#expanded = expanded;
@@ -203,7 +192,6 @@ export class CloudstatusCardComponent implements Component {
 	unmount(): void {
 		this.#fetching?.abort();
 		this.#fetching = undefined;
-		this.#regionalEdgeSidebar?.close();
 	}
 
 	invalidate(): void {}
@@ -244,11 +232,10 @@ export class CloudstatusCardComponent implements Component {
 		const row = (title: string, depth: number, { status = "", muted, href, wrap, info }: RowOptions, marker = "") => {
 			const pad = indent(depth);
 			const available = width - pad.length;
-			const glyph = status ? statusGlyph(status) : "";
-			const statusWidth = visibleWidth(glyph);
+			const statusText = safeToolText(statusLabel(status));
+			const statusWidth = visibleWidth(statusText);
 			const showStatus = statusWidth > 0 && available >= statusWidth + 6;
-			const note = status && status !== "operational" && status !== "unknown" ? ` · ${statusLabel(status)}` : "";
-			const label = safeToolText(marker + title + note);
+			const label = safeToolText(marker + title);
 			const headingWidth = available - (showStatus ? statusWidth + 2 : 0);
 			const showInfo = headingWidth >= 6 ? info : undefined;
 			const infoWidth = showInfo ? 4 : 0;
@@ -258,15 +245,12 @@ export class CloudstatusCardComponent implements Component {
 				: [truncateToWidth(label, headingWidth - infoWidth)];
 			const headingEnd = pad.length + visibleWidth(heading);
 			const gap = showStatus ? " ".repeat(available - visibleWidth(heading) - infoWidth - statusWidth) : "";
-			const glyphColor = statusColor(status);
-			const outlined = glyph === "[✓]" || glyph === "[+]";
-			const badge = showStatus
-				? gap +
-					(outlined
-						? theme.fg("muted", "[") + theme.fg(glyphColor, glyph[1]!) + theme.fg("muted", "]")
-						: theme.fg(glyphColor, glyph))
-				: "";
-			const control = { row: lines.length, start: pad.length, end: headingEnd + infoWidth + visibleWidth(badge) };
+			const rightStatus = showStatus ? gap + theme.fg(statusColor(status), statusText) : "";
+			const control = {
+				row: lines.length,
+				start: pad.length,
+				end: headingEnd + infoWidth + visibleWidth(rightStatus),
+			};
 			const painted = (href && link(href, heading)) || theme.fg(muted ? "muted" : "text", heading);
 			if (showInfo)
 				disclosures.push({
@@ -276,8 +260,10 @@ export class CloudstatusCardComponent implements Component {
 					end: headingEnd + infoWidth,
 					tooltip: { above: true, lines: [{ text: showInfo.text }] },
 				});
-			lines.push(pad + painted + (showInfo ? theme.fg("muted", " (?)") : "") + badge);
+			lines.push(pad + painted + (showInfo ? theme.fg("muted", " (?)") : "") + rightStatus);
 			for (const part of rest) lines.push(pad + " ".repeat(continuation) + theme.fg(muted ? "muted" : "text", part));
+			if (statusText && !showStatus && status !== "operational" && status !== "unknown")
+				write(statusText, depth + 1, statusColor(status));
 			return control;
 		};
 		const fold = (
@@ -285,10 +271,15 @@ export class CloudstatusCardComponent implements Component {
 			title: string,
 			depth: number,
 			contents: () => void,
-			options: RowOptions & { initiallyOpen?: boolean; preview?: () => void; minimumLines?: number } = {},
+			options: RowOptions & {
+				initiallyOpen?: boolean;
+				preview?: () => void;
+				minimumLines?: number;
+				collapsible?: boolean;
+			} = {},
 		) => {
 			let body: { lines: string[]; disclosures: TranscriptRowDisclosure[] } | undefined;
-			if ((options.minimumLines ?? 0) <= 3) {
+			if (!options.collapsible && (options.minimumLines ?? 0) <= 3) {
 				const parent = { lines, disclosures };
 				lines = [];
 				disclosures = [];
@@ -405,7 +396,15 @@ export class CloudstatusCardComponent implements Component {
 			}
 			return { style: "uptime-day", lines };
 		};
-		const drawComponent = (component: StatusComponent, depth: number, title = component.name, muted = false) => {
+		const drawComponent = (
+			component: StatusComponent,
+			depth: number,
+			{
+				title = component.name,
+				muted = false,
+				wrap = false,
+			}: { title?: string; muted?: boolean; wrap?: boolean } = {},
+		) => {
 			const edge = this.report.enrichment?.matched[component.id];
 			const description = [distinctDescription(component), edge && regionalEdgeLabel(edge, false)]
 				.filter(Boolean)
@@ -413,7 +412,7 @@ export class CloudstatusCardComponent implements Component {
 			row(safeToolText(title), depth, {
 				status: component.status,
 				muted,
-				wrap: depth === 3,
+				wrap,
 				info: description ? { key: `info:component:${component.id}`, text: description } : undefined,
 			});
 			drawUptime(component, depth);
@@ -547,7 +546,7 @@ export class CloudstatusCardComponent implements Component {
 				const f5 = briefing.source.startsWith(`${F5_STATUSPAGE}/api/v2/`);
 				const services = briefing.groups.filter(group => !group.regional);
 				const regions = briefing.groups.filter(group => group.regional);
-				const groupCount = services.length + Number(regions.length > 0);
+				const groupCount = briefing.groups.length;
 				fold(
 					"services",
 					`Service Status · ${groupCount} ${groupCount === 1 ? "group" : "groups"}`,
@@ -572,45 +571,33 @@ export class CloudstatusCardComponent implements Component {
 							);
 							if (closed) drawUptime(group, 1);
 						}
-						if (regions.length) {
-							const metros = regions.flatMap(region => region.members);
-							const sidebar = this.#regionalEdgeSidebar;
-							if (sidebar) {
-								const open = sidebar.visible();
-								const arrow = open ? theme.nav.collapse : theme.nav.expand;
-								const control: TranscriptRowDisclosure = {
-									id: this.#key("pops"),
-									...row(groupLabel("PoPs", metros), 1, {}, `${arrow} `),
-									activate: () => sidebar.toggle(),
-									open,
-								};
-								disclosures.push(control);
-							} else
-								fold(
-									"pops",
-									groupLabel("PoPs", metros),
-									1,
-									() => {
-										for (const region of regions.toSorted((a, b) => placeOrder.compare(a.name, b.name))) {
-											row(
-												groupLabel(region.name.replace(/\s+PoPs$/i, ""), region.members),
-												2,
-												groupOptions(region, f5),
-											);
-											drawUptime(region, 2);
-											const locations = region.members.map(component => {
-												const { country, state, metro, networkOnly } = regionalEdgeLocation(component.name);
-												const site = enrichment?.matched[component.id];
-												const order = [country, state, metro, site?.name].filter(Boolean).join(", ");
-												return { component, order, title: site ? order : component.name, networkOnly };
-											});
-											if (enrichment) locations.sort((a, b) => placeOrder.compare(a.order, b.order));
-											for (const { component, title, networkOnly } of locations)
-												drawComponent(component, 3, title, networkOnly);
-										}
-									},
-									{ minimumLines: regions.length + metros.length },
-								);
+						for (const region of regions) {
+							const title = groupLabel(region.name, region.members);
+							const options = groupOptions(region, f5);
+							if (!region.members.length) {
+								row(title, 1, options);
+								drawUptime(region, 1);
+								continue;
+							}
+							const closed = fold(
+								`group:${region.id}`,
+								title,
+								1,
+								() => {
+									drawUptime(region, 2);
+									const locations = region.members.map(component => {
+										const { country, state, metro, networkOnly } = regionalEdgeLocation(component.name);
+										const site = enrichment?.matched[component.id];
+										const order = [country, state, metro, site?.name].filter(Boolean).join(", ");
+										return { component, order, title: site ? order : component.name, networkOnly };
+									});
+									if (enrichment) locations.sort((a, b) => placeOrder.compare(a.order, b.order));
+									for (const { component, title, networkOnly } of locations)
+										drawComponent(component, 2, { title, muted: networkOnly, wrap: true });
+								},
+								{ ...options, collapsible: true },
+							);
+							if (closed) drawUptime(region, 1);
 						}
 						if (enrichment?.unmatched.length)
 							fold(
@@ -644,8 +631,6 @@ export class CloudstatusCardComponent implements Component {
 		}
 		if (enrichmentPending) write("Reading Regional Edge metadata…", 0, "muted");
 		for (const warning of warnings) write(warning, 0, "warning");
-		if (this.#regionalEdgeSidebar?.visible() && !disclosures.some(item => item.id === this.#key("pops")))
-			this.#regionalEdgeSidebar.close();
 		return lines;
 	}
 }

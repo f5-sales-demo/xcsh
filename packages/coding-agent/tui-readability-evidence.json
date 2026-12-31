@@ -142,24 +142,14 @@
       "85a6a935"
     ],
     "packages/coding-agent/src/modes/components/cloudstatus-card.ts": [
-      "7ee486db",
-      "6e2d13f0",
-      "7acb0bff",
-      "51e54f8c",
-      "ea53efbd",
-      "20d7601a",
-      "ef5743ea",
-      "e7ce9e81"
-    ],
-    "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts": [
-      "76d079ef",
-      "9f93498a",
-      "41c104db",
-      "579f2141",
-      "8257a111",
-      "ae1da67e",
-      "c6c1f50c",
-      "f506f755"
+      "b5588d7c",
+      "36bdc00d",
+      "302b9468",
+      "32f9ea42",
+      "86c6d702",
+      "0a29f3d9",
+      "f534d1c0",
+      "54e81927"
     ],
     "packages/coding-agent/src/modes/components/command-center.ts": [
       "fb677c75",
@@ -572,14 +562,14 @@
       "027a1a93"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "d26a11e7",
-      "f43c5c4c",
-      "926ff03e",
-      "a8bee930",
-      "a43d2e3e",
-      "4c4aeb5a",
-      "a532dc2d",
-      "d34e1d1a"
+      "56810643",
+      "bd78936f",
+      "e9fbab08",
+      "61f106e1",
+      "be57d98c",
+      "4073560e",
+      "1027a3cf",
+      "bb512e5a"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -1281,25 +1271,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 233,
+      "line": 221,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 258,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts",
-      "line": 26,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts",
-      "line": 32,
+      "line": 245,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2385,7 +2363,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 540,
+      "line": 537,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
