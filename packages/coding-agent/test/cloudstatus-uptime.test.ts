@@ -294,7 +294,7 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		const rendered = card.render(120);
 		expect(rendered[first!.row]).toContain(theme.fg("warning", "▆▆"));
 		expect(rendered[first!.row]).toContain(theme.fg("success", "▆▆"));
-		expect(rendered.at(-1)).toBe("");
+		expect(rendered.slice(-2)).toEqual(["", ""]);
 		expect(chart).toBeGreaterThanOrEqual(0);
 		terminal.sendInput(`\x1b[<35;${first!.start + 1};${chart + 1}M`);
 		expect(await waitFor("Partial outage · 2 components")).toContain("1 Oct 2026");
