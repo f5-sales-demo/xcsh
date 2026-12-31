@@ -142,14 +142,14 @@
       "85a6a935"
     ],
     "packages/coding-agent/src/modes/components/cloudstatus-card.ts": [
-      "57305b00",
-      "0a27f632",
-      "aa315abc",
-      "c0a31777",
-      "b06353dd",
-      "401f4eba",
-      "47f3123f",
-      "f421e75e"
+      "95832d38",
+      "6543e845",
+      "ba717cf3",
+      "90fa1b28",
+      "d4f81857",
+      "78b68340",
+      "653b1b4b",
+      "76a19940"
     ],
     "packages/coding-agent/src/modes/components/command-center.ts": [
       "fb677c75",
@@ -1271,25 +1271,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 287,
+      "line": 286,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 307,
+      "line": 306,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 483,
+      "line": 482,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 631,
+      "line": 568,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
+      "line": 622,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

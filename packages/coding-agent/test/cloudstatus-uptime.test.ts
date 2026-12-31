@@ -288,6 +288,10 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		await clickText("Uptime");
 		const wide = await waitFor("October 2026");
 		expect(wide).toMatch(/October 2026 · 99\.99% +November 2026 · 100% +December 2026 · 100%/);
+		const toolbar = wide.split("\n").find(line => / Services {3,}< Older - Newer >$/.test(line));
+		expect(toolbar).toBeDefined();
+		expect(visibleWidth(toolbar!)).toBe(120);
+		expect(wide).not.toContain("Oct 2026 – Dec 2026");
 		const first = card.rowDisclosures.find(row => row.id.endsWith("servicegroup:1:2026-10-01"));
 		const chart = (await snapshot()).findIndex(line => line.includes("▆▆ ▆▆"));
 		expect(first).toBeDefined();
@@ -303,10 +307,10 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		terminal.sendInput(`\x1b[<35;${healthy!.start + 1};${chart + 1}M`);
 		expect((await snapshot()).join("\n")).toBe(wide);
 		await clickText("< Older");
-		expect(await waitFor("July 2026")).toContain("Jul 2026 – Sep 2026");
+		expect(await waitFor("July 2026")).toContain("September 2026");
 
 		const closed = await snapshot();
-		const selectorRow = closed.findIndex(line => line.trimEnd().endsWith(" Services"));
+		const selectorRow = closed.findIndex(line => / Services {3,}< Older - Newer >$/.test(line));
 		const calendarRow = closed.findIndex(line => line.includes("September 2026 ·"));
 		expect(selectorRow).toBeGreaterThanOrEqual(0);
 		expect(calendarRow).toBeGreaterThan(selectorRow);
@@ -349,6 +353,9 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		expect((await snapshot()).join("\n")).not.toContain("30 Dec 2026");
 		const narrow = card.render(34).map(line => Bun.stripANSI(line));
 		expect(narrow.every(line => visibleWidth(line) <= 34)).toBe(true);
+		const narrowToolbar = narrow.find(line => / DNS {3,}< Older - Newer >$/.test(line));
+		expect(narrowToolbar).toBeDefined();
+		expect(visibleWidth(narrowToolbar!)).toBe(34);
 		expect(narrow.findIndex(line => line.includes("November 2026"))).toBeGreaterThan(
 			narrow.findIndex(line => line.includes("October 2026")),
 		);

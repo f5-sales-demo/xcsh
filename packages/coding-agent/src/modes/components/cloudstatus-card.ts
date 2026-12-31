@@ -51,7 +51,6 @@ const uptimeDateFormat = new Intl.DateTimeFormat("en-GB", {
 	year: "numeric",
 });
 const calendarMonth = new Intl.DateTimeFormat("en", { timeZone: "UTC", month: "long", year: "numeric" });
-const calendarRangeMonth = new Intl.DateTimeFormat("en", { timeZone: "UTC", month: "short", year: "numeric" });
 const calendarWeekdays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 function hasCalendarId(component: StatusComponent): boolean {
@@ -547,7 +546,7 @@ export class CloudstatusCardComponent implements Component {
 				return;
 			}
 			const selector = "calendar:component";
-			const range = "calendar:days";
+			const days = this.#key("calendar:days");
 			const action = (key: string, title: string, depth: number, activate: TranscriptRowDisclosure["activate"]) => {
 				disclosures.push({ id: this.#key(key), ...row(title, depth, {}), activate });
 			};
@@ -557,9 +556,22 @@ export class CloudstatusCardComponent implements Component {
 				0,
 				() => {
 					this.#requestCalendar(selected.id);
+					const pad = indent(1);
+					const available = width - pad.length;
+					const previous = "< Older";
+					const separator = " - ";
+					const next = "Newer >";
+					const minimumGap = 3;
+					const pagerWidth = previous.length + separator.length + next.length;
+					const inline = available >= pagerWidth + minimumGap + 4;
+					const selectorWidth = inline ? available - pagerWidth - minimumGap : available;
+					const title = truncateToWidth(safeToolText(`${theme.nav.collapse} ${selected.name}`), selectorWidth);
+					let controls = pad + theme.fg("text", title);
 					disclosures.push({
 						id: this.#key(selector),
-						...row(selected.name, 1, {}, `${theme.nav.collapse} `),
+						row: lines.length,
+						start: pad.length,
+						end: visibleWidth(controls),
 						selector: {
 							items: choices.flatMap(({ group, members, hasGroup }) => [
 								...(hasGroup
@@ -578,22 +590,12 @@ export class CloudstatusCardComponent implements Component {
 							},
 						},
 					});
-					const calendar = this.#calendar?.data;
-					const label = calendar
-						? [calendar.months[0]!, calendar.months.at(-1)!]
-								.map(month => calendarRangeMonth.format(new Date(month.start)))
-								.join(" – ")
-						: this.#calendarRequest
-							? "Loading uptime calendar…"
-							: "Uptime calendar unavailable";
-					const pad = indent(1);
-					const previous = "< Older";
-					const next = "Newer >";
-					const rangeWidth = visibleWidth(label);
-					const inline = pad.length + previous.length + rangeWidth + next.length + 6 <= width;
-					if (!inline)
-						disclosures.push({ id: this.#key(range), ...row(label, 1, { muted: true }), keyboardOnly: true });
-					let controls = pad;
+					if (!inline) {
+						lines.push(controls);
+						controls = pad;
+					}
+					controls += " ".repeat(Math.max(0, width - pagerWidth - visibleWidth(controls)));
+
 					const pageButton = (title: string, step: number) => {
 						const start = visibleWidth(controls);
 						const page = this.#calendarPage + step;
@@ -602,39 +604,42 @@ export class CloudstatusCardComponent implements Component {
 							return;
 						}
 						controls += title;
-						disclosures.push({
-							id: this.#key(`calendar:page:${step}`),
-							row: lines.length,
-							start,
-							end: visibleWidth(controls),
-							activate: () => {
-								this.#calendarPage = page;
-								return { focus: this.#key(range) };
-							},
-						});
+						if (start < width)
+							disclosures.push({
+								id: this.#key(`calendar:page:${step}`),
+								row: lines.length,
+								start,
+								end: Math.min(width, visibleWidth(controls)),
+								activate: () => {
+									this.#calendarPage = page;
+									return { focus: days };
+								},
+							});
 					};
 					pageButton(previous, 1);
-					if (inline) {
-						controls += "   ";
-						const start = visibleWidth(controls);
-						controls += label;
-						disclosures.push({
-							id: this.#key(range),
-							row: lines.length,
-							start,
-							end: visibleWidth(controls),
-							keyboardOnly: true,
-						});
-						controls += "   ";
-					} else controls += "   ";
+					controls += separator;
 					pageButton(next, -1);
 					lines.push(truncateToWidth(controls, width));
-					if (calendar) drawCalendar(calendar, this.#key(range), 1);
-					else if (!this.#calendarRequest)
-						action("calendar:retry", "Retry uptime calendar", 1, () => {
+
+					const calendar = this.#calendar?.data;
+					const headingRow = lines.length;
+					if (calendar) drawCalendar(calendar, days, 1);
+					else if (this.#calendarRequest) write("Loading uptime calendar…", 1, "muted");
+					else
+						action("calendar:retry", "Uptime calendar unavailable · Retry", 1, () => {
 							this.#calendar = undefined;
-							return { focus: this.#key(range) };
+							return { focus: days };
 						});
+					const heading = lines[headingRow];
+					if (heading !== undefined && (calendar || this.#calendarRequest)) {
+						disclosures.push({
+							id: days,
+							row: headingRow,
+							start: pad.length,
+							end: visibleWidth(heading),
+							keyboardOnly: true,
+						});
+					}
 				},
 				{ collapsible: true, initiallyOpen: this.report.operation === "uptime" },
 			);

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b7e2f71ddbf6176bc0e0654cb410570b1cff16ed",
-  "fingerprint": "419bc0da09df6d353fb9ed11d8eaa467fa8d4da60561a240fe7bf00aae0a5281",
+  "revision": "770d92cdfb2eed07aef8f16a0c01a70f975c22a0",
+  "fingerprint": "08d41ac3e36c0f583c8f0c9464a02e5bc8431a95b5c2cae928385e07f5c19aa1",
   "counts": {
     "total": 288,
     "components": 134,
@@ -4523,7 +4523,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "57305b000a27f632aa315abcc0a31777b06353dd401f4eba47f3123ff421e75e",
+      "sha256": "95832d386543e845ba717cf390fa1b28d4f8185778b68340653b1b4b76a19940",
       "exports": [
         "CloudstatusCardComponent",
         "TranscriptRowDisclosure",
