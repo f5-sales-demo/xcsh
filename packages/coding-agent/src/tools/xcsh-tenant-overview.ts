@@ -9,7 +9,12 @@ import {
 	contextExecutionScope,
 	isUnchangedConsoleExecution,
 } from "../services/context-execution";
-import { TenantOverview, type TenantOverviewQuery, type TenantOverviewReport } from "../services/tenant-overview";
+import {
+	formatConfiguredPublicIpCount,
+	TenantOverview,
+	type TenantOverviewQuery,
+	type TenantOverviewReport,
+} from "../services/tenant-overview";
 import { formatOverviewScalar, tenantOverviewFieldIds, tenantOverviewFields } from "../services/tenant-overview-fields";
 import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME } from "../services/xcsh-env";
 import type { ToolSession } from "./index";
@@ -66,9 +71,8 @@ export function formatTenantOverviewReport(report: TenantOverviewReport): string
 				if (site) values.push("Virtual site " + markdownValue(site));
 				return "- " + [markdownValue(namespace + "/" + name), ...values].join(" · ");
 			});
-			rows.push(label + " · " + (addresses.length ? addresses.length + " returned" : "No addresses returned"));
+			rows.push(`${label} · ${formatConfiguredPublicIpCount(addresses.length, incomplete)}`);
 			if (entries.length) rows.push(entries.join("\n"));
-			if (incomplete) rows.push("XC returned an incomplete inventory.");
 		} else {
 			rows.push(label + " · " + markdownValue(formatOverviewScalar(field.value)));
 		}

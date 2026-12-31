@@ -36,6 +36,7 @@ import { filePathsFromPaste, imagePathsFromPaste } from "../components/image-fil
 import { ImageInspector, type InspectableImage } from "../components/image-inspector";
 import { InspectorFiles } from "../components/image-inspector-files";
 import { resolveRetainedImageSource } from "../components/image-source-records";
+import { TranscriptViewport } from "../components/transcript-viewport";
 
 let clipboardRead: ReturnType<typeof readImageFromClipboard> | undefined;
 
@@ -376,6 +377,9 @@ export class InputController {
 				}
 
 				if (!text && !originalDraft?.attachments.length) return;
+				if (this.ctx.chatContainer instanceof TranscriptViewport) {
+					this.ctx.chatContainer.leaveTenantOverviewPosition();
+				}
 
 				// Continue shortcuts: "." or "c" sends empty message (agent continues, no visible message)
 				if (!originalDraft?.attachments.length && (text === "." || text === "c")) {

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "693dbcd332b075d86320333d89ff36c45676c89f",
-  "fingerprint": "fd18a9bac1f68acd95addf9e51530f6c31cba3aeae85974918f0d5c9f63a9b6d",
+  "revision": "c6c5944853293521bdd03baddc7bd8096be551f9",
+  "fingerprint": "c3e36e13bbc04484943e6fb25040b0465e6883ea38e023504e1ff99804dce6a6",
   "counts": {
     "total": 289,
     "components": 135,
@@ -8732,7 +8732,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "6b86ef1cf9db2d2f8775c75bd1c85ec9c064d641ff24cc3c633a1eb604a7e2f7",
+      "sha256": "4798481023e73f61f022e66d5f1a7865682fbcd28185ab2b907564f3336b6e95",
       "exports": [
         "TenantOverviewComponent"
       ],
@@ -8979,7 +8979,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "0785ea7775a1400b1d072e7bed43ebc9c09aa7f400d5d676deaf837f65482b64",
+      "sha256": "d26a11e7f43c5c4c926ff03ea8bee930a43d2e3e4c4aeb5aa532dc2dd34e1d1a",
       "exports": [
         "TranscriptViewport"
       ],
@@ -9362,7 +9362,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "2e626d24a7a33f2ace4f80306a180253692cccc5c682713c196f05d95a1bca14",
+      "sha256": "28a800a9bbfc0e6cb1101fba47bead1c714bc8a54eb78ea9b24c4afafcaa5ad0",
       "exports": [
         "InputController"
       ],
@@ -9878,7 +9878,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "189c91c703d2a356a8ed9f6586b4ec7aa3eb6cf9ee3f7e3b1d70d9d4be0f2531",
+      "sha256": "d6d3896571248ae7cf9295154db3faa4fbd1648973250b805997de33e4a38f64",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -12169,6 +12169,7 @@
         "packages/coding-agent/test/sweep/runner-provider-injection.test.ts",
         "packages/coding-agent/test/system-prompt-templates.test.ts",
         "packages/coding-agent/test/tcp-load-balancer-resource.test.ts",
+        "packages/coding-agent/test/tenant-overview-reads.test.ts",
         "packages/coding-agent/test/tenant-quota-browsing.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/tools/browser-connect.test.ts",
@@ -12434,6 +12435,7 @@
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
         "packages/coding-agent/test/system-prompt-api-spec.test.ts",
         "packages/coding-agent/test/tcp-load-balancer-resource.test.ts",
+        "packages/coding-agent/test/tenant-overview-reads.test.ts",
         "packages/coding-agent/test/tenant-quota-browsing.test.ts",
         "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
@@ -12446,6 +12448,7 @@
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-disclosure.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
         "packages/coding-agent/test/udp-load-balancer-resource.test.ts",
         "packages/coding-agent/test/waap-inventory.test.ts",
@@ -16892,7 +16895,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "9264b791facda20e1e8573fc19b9bf172b127c62973323ac3d92b648834c47f2",
+      "sha256": "a6645e1fdfa2330738f97e1068a634e1b8e09376324d51b1537b535f9f418148",
       "exports": [
         "XcshTenantOverviewTool",
         "formatTenantOverviewReport",
@@ -16902,7 +16905,9 @@
       ],
       "interactionSignals": [],
       "persistenceSignals": [],
-      "testCandidates": [],
+      "testCandidates": [
+        "packages/coding-agent/test/tenant-overview-reads.test.ts"
+      ],
       "classification": "packages/coding-agent/src/tools/xcsh-tenant-overview.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
@@ -18946,6 +18951,7 @@
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
         "packages/coding-agent/test/task/executor-subagent-reminders.test.ts",
         "packages/coding-agent/test/tcp-load-balancer-resource.test.ts",
+        "packages/coding-agent/test/tenant-overview-reads.test.ts",
         "packages/coding-agent/test/tenant-quota-browsing.test.ts",
         "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
