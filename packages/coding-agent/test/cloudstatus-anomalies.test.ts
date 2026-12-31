@@ -5,11 +5,12 @@ import { developmentCases } from "../bench/cloudstatus-fixtures";
 import { replayCloudstatusFixture } from "../src/commands/cloudstatus-benchmark";
 import { cloudstatusIntent, cloudstatusSummaryTopics } from "../src/routing/cloudstatus-intent";
 import { isDocsQuestion } from "../src/routing/docs-intent";
-import type { CloudstatusEvidence } from "../src/services/cloudstatus/anomalies";
+import { type CloudstatusEvidence, selectCloudstatusEvidence } from "../src/services/cloudstatus/anomalies";
 import {
 	type CloudstatusSummaryRoute,
 	summarizeCloudstatusEvidence,
 } from "../src/services/cloudstatus/anomaly-summary";
+import { briefingFromSummary, F5_STATUSPAGE } from "../src/services/statuspage/statuspage";
 
 test.each(developmentCases)("replays $id through public ingestion and rendering", async fixture => {
 	const result = await replayCloudstatusFixture(fixture, new AbortController().signal);
@@ -171,4 +172,58 @@ test("cancels a pending response when its turn is superseded", async () => {
 	await started.promise;
 	controller.abort();
 	await expect(result).rejects.toThrow();
+});
+
+test("an outage question sends only currently affected services to the summary model", async () => {
+	const question = "Are there any active F5 DNS outages right now?";
+	const now = Date.parse("2026-12-31T20:00:00Z");
+	const dns = { id: "dns", name: "DNS", status: "partial_outage" };
+	const cdn = { id: "cdn", name: "CDN", status: "major_outage" };
+	const waf = { id: "waf", name: "WAF", status: "degraded_performance" };
+	const change = { id: "change", name: "Informational: Capacity Expansion", status: "monitoring" };
+	const body = {
+		page: { name: "F5" },
+		status: { description: "Partial outage", indicator: "major" },
+		components: [dns, cdn, waf],
+		incidents: [
+			{ id: "mixed", name: "Elevated network errors", status: "identified", components: [dns, waf] },
+			{ id: "cdn-outage", name: "CDN outage", status: "investigating", components: [cdn] },
+			{ id: "slow", name: "WAF degradation", status: "investigating", components: [waf] },
+			change,
+		],
+		scheduled_maintenances: [{ id: "future", name: "Future DNS maintenance", status: "scheduled" }],
+	};
+	const topics = cloudstatusSummaryTopics(question)!;
+	const brief = briefingFromSummary(body, F5_STATUSPAGE, now, true);
+	const scoped = selectCloudstatusEvidence(brief, {}, topics, "", question);
+	const route = testRoute('{"findings":["notice:mixed"]}');
+	const signal = new AbortController().signal;
+	const result = await summarizeCloudstatusEvidence(scoped, signal, route);
+	expect(result.model?.failure).toBeUndefined();
+	expect(route.sent).toHaveLength(1);
+	const input = JSON.parse(JSON.parse(route.sent[0]!).messages[0].content);
+	expect(input.count).toBe(1);
+	expect(input.findings).toEqual([
+		expect.objectContaining({ id: "notice:mixed", scope: "DNS", title: "Elevated network errors" }),
+	]);
+	expect(route.sent[0]).not.toContain(question);
+
+	const quiet = briefingFromSummary(
+		{
+			...body,
+			status: { description: "Degraded performance", indicator: "minor" },
+			components: [{ ...dns, status: "operational" }, waf],
+			incidents: [body.incidents[2], change],
+		},
+		F5_STATUSPAGE,
+		now,
+		true,
+	);
+	const outcome = await summarizeCloudstatusEvidence(
+		selectCloudstatusEvidence(quiet, {}, topics, "", question),
+		signal,
+		route,
+	);
+	expect(outcome.text).toBe("");
+	expect(route.sent).toHaveLength(1);
 });

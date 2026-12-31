@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ade6b1ff7c2c7b43bdbdb62d0ac5be9ffa0e239b",
-  "fingerprint": "b816a74f5d86d72b267959b92cceeffefd02bb9ba1cb2fd87faca5f8ef08c60b",
+  "revision": "4e4661e5957f21e4704945998dd83518e69528f5",
+  "fingerprint": "bd3fcdbc78f7ac4e61663878e6d9875b1be614d7e00a4e264462b7a94518d767",
   "counts": {
     "total": 289,
     "components": 135,
@@ -4361,7 +4361,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "2d9c715a6966f9b63b3410588463b10606f369d59e162adcb33fd8b2de3ca331",
+      "sha256": "39eefd6de6c7c785a0a3f3f3aeb723a724b1dcbc4ecc33f81415b2f1d2c80c6e",
       "exports": [
         "AssistantMessageComponent",
         "shouldHideThinkingBlock"
@@ -4371,6 +4371,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
@@ -4539,7 +4540,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "56a9c1c0897a43dace72f478d2b4c80fbefda997dd252334671d85116b501378",
+      "sha256": "9284751be29d671d6537ccd3c24be980da9c9751a0a6eb1caf111d1a12033c39",
       "exports": [
         "CloudstatusCardComponent",
         "TranscriptRowDisclosure",
@@ -5697,6 +5698,7 @@
       "testCandidates": [
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/event-controller-warning-outcome.test.ts",
         "packages/coding-agent/test/gutter-block.test.ts",
         "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
@@ -9022,7 +9024,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "c05a7c05977803c731293645ed13f59a72d5d0d2e1c916ff54fe1c575192c56b",
+      "sha256": "f1b7c471094a6e88e6c450f99f0294d8b03d9c7d5c8f1937ece8b8df5d7af87c",
       "exports": [
         "TranscriptViewport"
       ],
@@ -11510,6 +11512,7 @@
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/commit-agentic-attribution.test.ts",

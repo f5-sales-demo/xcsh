@@ -14,6 +14,7 @@ import {
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import chalk from "chalk";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
+import { Settings } from "../src/config/settings";
 import {
 	administrativeLayer,
 	metroBoundary,
@@ -44,7 +45,9 @@ import { RegionalEdgeMapImage, regionalEdgeMapSize, renderRegionalEdgeMap } from
 import { regionalEdgeLand } from "../src/map/regional-edge-map-land";
 import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
 import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
+import { AssistantMessageComponent } from "../src/modes/components/assistant-message";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
+import { createTextGutter } from "../src/modes/components/gutter-block";
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
@@ -55,6 +58,7 @@ import {
 	type StatusNotice,
 	StatuspageClient,
 } from "../src/services/statuspage/statuspage";
+import { assistantMsg } from "./utilities";
 
 function popMarkerInk(): string {
 	return Bun.color("#96ff6c", theme.getColorMode() === "truecolor" ? "ansi-16m" : "ansi-256")!;
@@ -323,7 +327,9 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		const rendered = card.render(120);
 		expect(rendered[first!.row]).toContain(theme.fg("warning", "▆▆"));
 		expect(rendered[first!.row]).toContain(theme.fg("success", "▆▆"));
-		expect(rendered.slice(-2)).toEqual(["", ""]);
+		const transcript = viewport.render(120);
+		expect(transcript.at(-2)).toContain("▆▆");
+		expect(transcript.at(-1)).toBe("");
 		expect(chart).toBeGreaterThanOrEqual(0);
 		terminal.sendInput(`\x1b[<35;${first!.start + 1};${chart + 1}M`);
 		expect(await waitFor("Partial outage · 2 components")).toContain("1 Oct 2026");
@@ -429,6 +435,47 @@ test("opens Service Status initially and toggles it with the keyboard without a 
 	expect(expanded).toContain("Current Incidents · None reported");
 	expect(card.rowDisclosures.some(control => control.id === "cloud:incidents")).toBe(false);
 	card.unmount();
+});
+
+test.each([42, 74])("leaves one blank line around the Cloudstatus summary at %i columns", async width => {
+	await initTheme(false);
+	await Settings.init({ inMemory: true, cwd: process.cwd() });
+	const ui = new TUI(new VirtualTerminal(width, 40));
+	const viewport = new TranscriptViewport(
+		() => "spacing",
+		() => "Ctrl+O",
+		{
+			copyOnRelease: true,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender() {},
+		},
+	);
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		report,
+		() => {},
+		async () => ({}),
+	);
+	const summary = new AssistantMessageComponent({
+		...assistantMsg("- **Operational change** · Capacity expansion.\n- **Maintenance** · Ends at midnight UTC."),
+		preparedAnswerFor: "xcsh_cloudstatus",
+	});
+	const render = () => viewport.render(width).map(line => Bun.stripANSI(line).trim());
+	viewport.addChild(card);
+	try {
+		const cardRows = render();
+		expect(cardRows.at(-2)).toContain("Uptime");
+		expect(cardRows.at(-1)).toBe("");
+		viewport.addChild(createTextGutter(ui, summary));
+		const rows = render();
+		const uptime = rows.findIndex(row => row.includes("Uptime") && !row.includes("uptime"));
+		expect(rows[uptime + 1]).toBe("");
+		expect(rows[uptime + 2]).toContain("Operational change");
+		expect(rows.at(-2)).toContain("UTC.");
+		expect(rows.at(-1)).toBe("");
+	} finally {
+		card.unmount();
+	}
 });
 
 test("mouse expands only the selected Cloudstatus group", async () => {
