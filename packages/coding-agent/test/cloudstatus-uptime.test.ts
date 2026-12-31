@@ -249,7 +249,29 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 	});
 	const card = new CloudstatusCardComponent(
 		"cloud",
-		report,
+		{
+			...report,
+			briefing: {
+				...report.briefing!,
+				groups: groups.map(group =>
+					group.id === services.id
+						? {
+								...group,
+								members: [
+									...group.members,
+									{
+										id: "zc2nqn005v06",
+										name: "App Stack",
+										description: "",
+										status: "operational",
+										showcase: true,
+									},
+								],
+							}
+						: group,
+				),
+			},
+		},
 		() => ui.requestRender(),
 		async () => ({}),
 		(id, page, signal) => client.uptimeCalendar(id, page, signal),
@@ -287,6 +309,8 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		expect(calls).toEqual([]);
 		await clickText("Uptime");
 		const wide = await waitFor("October 2026");
+		expect(wide).toContain("Services · 4");
+		expect(wide).not.toContain("Services · 5");
 		expect(wide).toMatch(/October 2026 · 99\.99% +November 2026 · 100% +December 2026 · 100%/);
 		const toolbar = wide.split("\n").find(line => / Services {3,}< Older - Newer >$/.test(line));
 		expect(toolbar).toBeDefined();

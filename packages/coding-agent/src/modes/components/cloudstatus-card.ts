@@ -9,6 +9,7 @@ import type { CloudstatusReport } from "../../services/cloudstatus/briefing";
 import { type RegionalEdge, regionalEdgeLocation } from "../../services/regional-edges";
 import {
 	F5_STATUSPAGE,
+	filterF5StatusGroups,
 	type StatusComponent,
 	type StatusGroup,
 	type StatusNotice,
@@ -173,6 +174,12 @@ function outageDuration(seconds: number): string {
 	return seconds < 60 ? "less than a minute" : `${Math.floor(seconds / 60)} min`;
 }
 
+function filterCloudstatusReport(report: CloudstatusReport): CloudstatusReport {
+	const { briefing } = report;
+	if (!briefing?.source.startsWith(`${F5_STATUSPAGE}/api/v2/`)) return report;
+	return { ...report, briefing: { ...briefing, groups: filterF5StatusGroups(briefing.groups) } };
+}
+
 export class CloudstatusCardComponent implements Component {
 	readonly rowDisclosures: TranscriptRowDisclosure[] = [];
 	#expanded: ReadonlySet<string> = new Set();
@@ -184,16 +191,27 @@ export class CloudstatusCardComponent implements Component {
 	#calendarPage = 1;
 	#calendar?: { key: string; data?: UptimeCalendar };
 	#calendarRequest?: AbortController;
+	#report: CloudstatusReport;
 
 	constructor(
 		readonly id: string,
-		public report: CloudstatusReport,
+		report: CloudstatusReport,
 		private readonly refresh: () => void,
 		private readonly loadUptime: StatuspageClient["uptime"] = (groups, signal) =>
 			new StatuspageClient().uptime(groups, signal),
 		private readonly loadCalendar: StatuspageClient["uptimeCalendar"] = (component, page, signal) =>
 			new StatuspageClient().uptimeCalendar(component, page, signal),
-	) {}
+	) {
+		this.#report = filterCloudstatusReport(report);
+	}
+
+	get report(): CloudstatusReport {
+		return this.#report;
+	}
+
+	set report(report: CloudstatusReport) {
+		this.#report = filterCloudstatusReport(report);
+	}
 
 	setExpandedRows(expanded: ReadonlySet<string>): void {
 		this.#expanded = expanded;

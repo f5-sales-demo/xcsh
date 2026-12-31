@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "8f110fbbb63ffc1c346d9a70d7993f61d7c39286",
-  "fingerprint": "49d9d495f3c1406de81ea7a10d13d965df9d8362ba282ae94f8eff5899d41c43",
+  "revision": "c42e138d7b7f042368f838cd3b4c9f8c943bb995",
+  "fingerprint": "da02882d553a59fe10eb6b43f79119504d24e5c2c323fddaa8e60b42c5086e71",
   "counts": {
     "total": 288,
     "components": 134,
@@ -4523,7 +4523,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "a6ea1c205096ebae4a76e08968e97df7cd8b3c68742449c76220cd9612436cec",
+      "sha256": "27b74a40e25527586674cfa2488513a5fffedd0a065417f211c34d972394933e",
       "exports": [
         "CloudstatusCardComponent",
         "TranscriptRowDisclosure",
@@ -13109,6 +13109,7 @@
         "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/cloudstatus.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/core/python-executor.test.ts",
         "packages/coding-agent/test/debug/log-viewer.test.ts",
