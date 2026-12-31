@@ -1,9 +1,15 @@
 import { readStreamCappedText } from "@f5-sales-demo/pi-utils";
 import type { FetchFn } from "../xcsh-api-client";
-import { parseUptime } from "./uptime";
+import { parseUptime, parseUptimeCalendar, uptimeCalendarPages } from "./uptime";
 
 export const F5_STATUSPAGE = "https://www.f5cloudstatus.com";
-const legacy = new Set(["Silverline - Legacy", "Bot and Risk Mgt - Legacy"]);
+// Public Statuspage IDs for groups and components outside the Cloudstatus view.
+const excludedF5ComponentIds = new Set([
+	"8y7jmcrw2j49", // Silverline
+	"jdk3t8pzpxb5", // Legacy Bot and Risk Management
+	"zc2nqn005v06", // App Stack
+]);
+const f5LifecycleSuffix = /(?:\s+[-–—]\s+|\s+\()(?:legacy|deprecated|retired|decommissioned)\)?$/i;
 const incidentStates = new Set(["resolved", "postmortem", "completed"]);
 const timeoutMs = 15_000;
 const maxBytes = 8 * 1024 * 1024;
@@ -44,6 +50,22 @@ export interface StatusComponent {
 export interface StatusGroup extends StatusComponent {
 	members: StatusComponent[];
 	regional: boolean;
+}
+
+function excludeF5Component(component: Pick<StatusComponent, "id" | "name">): boolean {
+	const name = component.name.trim();
+	return (
+		excludedF5ComponentIds.has(component.id) || name.toLowerCase() === "app stack" || f5LifecycleSuffix.test(name)
+	);
+}
+
+export function filterF5StatusGroups(groups: readonly StatusGroup[]): StatusGroup[] {
+	return groups
+		.filter(group => !excludeF5Component(group))
+		.map(group => ({
+			...group,
+			members: group.members.filter(member => !excludeF5Component(member)),
+		}));
 }
 
 export type NoticeKind = "incident" | "maintenance";
@@ -90,7 +112,8 @@ function groupComponents(raw: unknown[], f5: boolean): StatusGroup[] {
 	const groups: StatusGroup[] = [];
 	const byId = new Map<string, StatusGroup>();
 	const memberIds = new Map<string, string[]>();
-	const skipped = new Set<string>();
+	const excludedGroups = new Set(f5 ? excludedF5ComponentIds : []);
+	const excludedListedMembers = new Set<string>();
 	const ungrouped: StatusGroup = {
 		id: "",
 		name: "Other services",
@@ -103,8 +126,9 @@ function groupComponents(raw: unknown[], f5: boolean): StatusGroup[] {
 		const data = object(item);
 		const info = component(data);
 		if (!info.id || !info.name || data.group !== true) continue;
-		if (f5 && legacy.has(info.name)) {
-			skipped.add(info.id);
+		if (f5 && excludeF5Component(info)) {
+			excludedGroups.add(info.id);
+			for (const id of list(data.components).map(text)) excludedListedMembers.add(id);
 			continue;
 		}
 		const group = { ...info, members: [], regional: f5 && /\bPoPs$/i.test(info.name) };
@@ -115,8 +139,14 @@ function groupComponents(raw: unknown[], f5: boolean): StatusGroup[] {
 	for (const item of raw) {
 		const data = object(item);
 		const info = component(data);
-		if (!info.id || !info.name || data.group === true || skipped.has(text(data.group_id))) continue;
-		const group = byId.get(text(data.group_id)) ?? ungrouped;
+		if (!info.id || !info.name || data.group === true) continue;
+		const parent = text(data.group_id);
+		if (
+			f5 &&
+			(excludeF5Component(info) || excludedGroups.has(parent) || (!parent && excludedListedMembers.has(info.id)))
+		)
+			continue;
+		const group = byId.get(parent) ?? ungrouped;
 		group.members.push(info);
 	}
 	for (const group of groups) {
@@ -264,7 +294,9 @@ export class StatuspageClient {
 	async uptime(groups: readonly StatusGroup[], signal?: AbortSignal) {
 		if (!isF5Statuspage(this)) return {};
 		// The site derives group availability from its showcased children.
-		const eligible = groups.filter(group => group.showcase || group.members.some(member => member.showcase));
+		const eligible = filterF5StatusGroups(groups).filter(
+			group => group.showcase || group.members.some(member => member.showcase),
+		);
 		const ids = eligible
 			.flatMap(group =>
 				group.id ? [group.id] : group.members.filter(member => member.showcase).map(member => member.id),
@@ -285,6 +317,21 @@ export class StatuspageClient {
 				timeline.startDate ??= component.startDate;
 		}
 		return timelines;
+	}
+
+	async uptimeCalendar(componentId: string, page: number, signal?: AbortSignal) {
+		if (
+			!isF5Statuspage(this) ||
+			!/^[a-z0-9]{1,40}$/.test(componentId) ||
+			excludedF5ComponentIds.has(componentId) ||
+			!Number.isInteger(page) ||
+			page < 1 ||
+			page > uptimeCalendarPages
+		)
+			throw new Error("Invalid F5 uptime calendar selection.");
+		const url = new URL(`/uptime/${componentId}`, this.base);
+		if (page > 1) url.searchParams.set("page", String(page));
+		return parseUptimeCalendar(await this.#read(url.href, signal), componentId);
 	}
 
 	async feed(kind: NoticeKind, feed: string, signal?: AbortSignal): Promise<StatusNotice[]> {

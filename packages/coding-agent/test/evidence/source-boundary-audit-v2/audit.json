@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "346281db6ad4603f6e6bd5b573172ba1f3512486",
-  "fingerprint": "98f4eefa2297eb70669f22daf1bc3375d5cfaf34fb6ffa9371bb2dd2f16ec21c",
+  "revision": "2548878058d30ff86473a545f0251ec0309a0241",
+  "fingerprint": "2a30994455fd65e1b49dbd040c22916f09fe42a076a1abc1f97d7afb4c04255b",
   "counts": {
-    "total": 290,
-    "components": 136,
+    "total": 289,
+    "components": 135,
     "integrations": 154
   },
   "audits": [
@@ -4345,7 +4345,6 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/artifact-reader.test.ts",
-        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/xcsh-support.test.ts"
       ],
@@ -4534,10 +4533,9 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "b85c8b5dc6d2c786bf820d0b2ee19d8e6162637980c0882ab0bbe7cad739087f",
+      "sha256": "56a9c1c0897a43dace72f478d2b4c80fbefda997dd252334671d85116b501378",
       "exports": [
         "CloudstatusCardComponent",
-        "RegionalEdgeSidebar",
         "TranscriptRowDisclosure",
         "statusNoticeDocument"
       ],
@@ -4550,25 +4548,6 @@
         "packages/coding-agent/test/cloudstatus-uptime.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/cloudstatus-card.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
-    },
-    {
-      "source": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts",
-      "kind": "component",
-      "ownership": "caller-owned-draft",
-      "domain": "core",
-      "sha256": "8dbcf8481977369ca35a55d93a752f6ab061ceb547533f91e9c56fc9d785ee4c",
-      "exports": [
-        "CloudstatusPopList"
-      ],
-      "interactionSignals": [
-        "render",
-        "keyboard-input"
-      ],
-      "persistenceSignals": [],
-      "testCandidates": [
-        "packages/coding-agent/test/cloudstatus-uptime.test.ts"
-      ],
-      "classification": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/command-center.ts",
@@ -5681,7 +5660,8 @@
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/tools/vim.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",
-        "packages/tui/test/fullscreen-overlay.test.ts"
+        "packages/tui/test/fullscreen-overlay.test.ts",
+        "packages/tui/test/render-regressions.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/footer.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -7753,6 +7733,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/modes/components/auth-link-presenter.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
@@ -9010,7 +8991,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "6f4d8ee2070d5e2f96a67572204da8254b938066e8c5967270e1337a027a1a93",
+      "sha256": "0857bb5142a43dc4a8f051416893fb68ebeab222256860a3ca96728cb5074c46",
       "exports": [
         "PaintedTooltip",
         "RelatedStatusNotice",
@@ -9030,13 +9011,15 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "dad2c7c1d5c8083964c01e6a03e0911d88025e75646b517a9f6437062d6fe280",
+      "sha256": "c05a7c05977803c731293645ed13f59a72d5d0d2e1c916ff54fe1c575192c56b",
       "exports": [
         "TranscriptViewport"
       ],
       "interactionSignals": [
         "render",
         "keyboard-input",
+        "selection-callback",
+        "cancellation-callback",
         "async-progress",
         "terminal-control"
       ],
@@ -9931,7 +9914,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "29a93db5ecb14ea9c63711d24b7e159f72be1e1d85afbe97a1b42d4115d6cad7",
+      "sha256": "b2105f88c0fdbbd35de8ba59c8a348f16d756b8bb86917c2628f351b0e189723",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -13181,6 +13164,7 @@
         "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/cloudstatus.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/core/python-executor.test.ts",
         "packages/coding-agent/test/debug/log-viewer.test.ts",
@@ -21540,6 +21524,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/highlight-languages.test.ts",
@@ -21907,7 +21892,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6e36ea9fa5684de0e8cc0dbedb19caedb88d0b7977046effec509e9278dc7da0",
+      "sha256": "2e92677d7f9ffa3cdacf1921fa3a5ce881c4ef212acd1708f5f70d86a0803ddc",
       "exports": [
         "CURSOR_MARKER",
         "Component",

@@ -1,17 +1,29 @@
-import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
-import type { CloudstatusReport } from "../../services/cloudstatus/briefing";
+import {
+	type Component,
+	type SelectItem,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
+import { type CloudstatusReport, cloudstatusNoticeSections } from "../../services/cloudstatus/briefing";
 import { type RegionalEdge, regionalEdgeLocation } from "../../services/regional-edges";
 import {
 	F5_STATUSPAGE,
+	filterF5StatusGroups,
 	type StatusComponent,
 	type StatusGroup,
 	type StatusNotice,
 	StatuspageClient,
 } from "../../services/statuspage/statuspage";
-import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/statuspage/uptime";
+import {
+	type UptimeCalendar,
+	type UptimeDay,
+	type UptimeTimelines,
+	uptimeCalendarPages,
+} from "../../services/statuspage/uptime";
 import { safeRecoveryUrl, verifiedWebHyperlink } from "../../tui/hyperlink";
 import { theme } from "../theme/theme";
-import { statusColor, statusGlyph } from "./service-status-symbols";
+import { statusColor } from "./service-status-symbols";
 import { safeToolText } from "./tool-evidence";
 import type { TranscriptTooltip } from "./transcript-tooltip";
 
@@ -23,16 +35,15 @@ export interface TranscriptRowDisclosure {
 	detailEnd?: number;
 	selectionGroup?: string;
 	keyboardOnly?: true;
+	highlightOnHover?: false;
 	tooltip?: TranscriptTooltip;
-	activate?: () => void;
+	activate?: () => { focus: string };
+	selector?: {
+		items: readonly SelectItem[];
+		selected: string;
+		select(value: string): void;
+	};
 	open?: boolean;
-}
-
-export interface RegionalEdgeSidebar {
-	visible(): boolean;
-	openMap?(componentIds: readonly string[]): void;
-	toggle(): void;
-	close(): void;
 }
 
 const uptimeDateFormat = new Intl.DateTimeFormat("en-GB", {
@@ -41,6 +52,17 @@ const uptimeDateFormat = new Intl.DateTimeFormat("en-GB", {
 	month: "short",
 	year: "numeric",
 });
+const calendarMonth = new Intl.DateTimeFormat("en", { timeZone: "UTC", month: "long", year: "numeric" });
+const calendarWeekdays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+function hasCalendarId(component: StatusComponent): boolean {
+	return /^[a-z0-9]{1,40}$/.test(component.id);
+}
+
+function hasCalendarHistory(component: StatusComponent): boolean {
+	return component.showcase === true && hasCalendarId(component);
+}
+
 const placeOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 function utc(value: string): string {
@@ -55,6 +77,10 @@ function utc(value: string): string {
 
 function statusLabel(value: string): string {
 	return value.replaceAll("_", " ").replace(/^./, first => first.toUpperCase());
+}
+
+function hasServiceProblem(status: string): boolean {
+	return status === "degraded_performance" || status.endsWith("_outage") || status === "critical";
 }
 
 export function statusNoticeDocument(notice: StatusNotice): string {
@@ -149,6 +175,12 @@ function outageDuration(seconds: number): string {
 	return seconds < 60 ? "less than a minute" : `${Math.floor(seconds / 60)} min`;
 }
 
+function filterCloudstatusReport(report: CloudstatusReport): CloudstatusReport {
+	const { briefing } = report;
+	if (!briefing?.source.startsWith(`${F5_STATUSPAGE}/api/v2/`)) return report;
+	return { ...report, briefing: { ...briefing, groups: filterF5StatusGroups(briefing.groups) } };
+}
+
 export class CloudstatusCardComponent implements Component {
 	readonly rowDisclosures: TranscriptRowDisclosure[] = [];
 	#expanded: ReadonlySet<string> = new Set();
@@ -156,18 +188,30 @@ export class CloudstatusCardComponent implements Component {
 	#uptime?: UptimeTimelines;
 	#fetching?: AbortController;
 	#uptimeError = false;
-	#regionalEdgeSidebar?: RegionalEdgeSidebar;
+	#calendarComponent?: string;
+	#calendarPage = 1;
+	#calendar?: { key: string; data?: UptimeCalendar };
+	#calendarRequest?: AbortController;
+	#report: CloudstatusReport;
 
 	constructor(
 		readonly id: string,
-		public report: CloudstatusReport,
+		report: CloudstatusReport,
 		private readonly refresh: () => void,
 		private readonly loadUptime: StatuspageClient["uptime"] = (groups, signal) =>
 			new StatuspageClient().uptime(groups, signal),
-	) {}
+		private readonly loadCalendar: StatuspageClient["uptimeCalendar"] = (component, page, signal) =>
+			new StatuspageClient().uptimeCalendar(component, page, signal),
+	) {
+		this.#report = filterCloudstatusReport(report);
+	}
 
-	setRegionalEdgeSidebar(sidebar: RegionalEdgeSidebar): void {
-		this.#regionalEdgeSidebar = sidebar;
+	get report(): CloudstatusReport {
+		return this.#report;
+	}
+
+	set report(report: CloudstatusReport) {
+		this.#report = filterCloudstatusReport(report);
 	}
 
 	setExpandedRows(expanded: ReadonlySet<string>): void {
@@ -177,7 +221,7 @@ export class CloudstatusCardComponent implements Component {
 			!briefing?.source.startsWith(`${F5_STATUSPAGE}/api/v2/`) ||
 			["incidents", "maintenance"].includes(this.report.operation) ||
 			!briefing.groups.some(group => group.showcase || group.members.some(member => member.showcase)) ||
-			!this.#open("services", this.report.operation === "uptime" || briefing.groups.length <= 3) ||
+			!this.#open("services", true) ||
 			this.#fetching ||
 			this.#uptime ||
 			this.#uptimeError
@@ -204,7 +248,34 @@ export class CloudstatusCardComponent implements Component {
 	unmount(): void {
 		this.#fetching?.abort();
 		this.#fetching = undefined;
-		this.#regionalEdgeSidebar?.close();
+		if (this.#calendarRequest) {
+			this.#calendarRequest.abort();
+			this.#calendarRequest = undefined;
+			this.#calendar = undefined;
+		}
+	}
+
+	#requestCalendar(component: string): void {
+		const key = `${component}:${this.#calendarPage}`;
+		if (this.#calendar?.key === key) return;
+		this.#calendarRequest?.abort();
+		const request = new AbortController();
+		this.#calendarRequest = request;
+		this.#calendar = { key };
+		void this.loadCalendar(component, this.#calendarPage, request.signal)
+			.then(
+				data => {
+					if (this.#calendarRequest === request) this.#calendar = { key, data };
+				},
+				() => {
+					// Keep the selected window so it can be retried in place.
+				},
+			)
+			.finally(() => {
+				if (this.#calendarRequest !== request) return;
+				this.#calendarRequest = undefined;
+				this.refresh();
+			});
 	}
 
 	invalidate(): void {}
@@ -236,39 +307,26 @@ export class CloudstatusCardComponent implements Component {
 			if (destination) lines.push(pad + destination);
 		};
 		type RowOptions = {
-			status?: string;
+			problem?: boolean;
 			muted?: boolean;
 			href?: string;
 			wrap?: boolean;
 			info?: { key: string; text: string };
 		};
-		const row = (title: string, depth: number, { status = "", muted, href, wrap, info }: RowOptions, marker = "") => {
+		const row = (title: string, depth: number, { problem, muted, href, wrap, info }: RowOptions, marker = "") => {
 			const pad = indent(depth);
 			const available = width - pad.length;
-			const glyph = status ? statusGlyph(status) : "";
-			const statusWidth = visibleWidth(glyph);
-			const showStatus = statusWidth > 0 && available >= statusWidth + 6;
-			const note = status && status !== "operational" && status !== "unknown" ? ` · ${statusLabel(status)}` : "";
-			const label = safeToolText(marker + title + note);
-			const headingWidth = available - (showStatus ? statusWidth + 2 : 0);
-			const showInfo = headingWidth >= 6 ? info : undefined;
+			const label = safeToolText(marker + title);
+			const showInfo = available >= 6 ? info : undefined;
 			const infoWidth = showInfo ? 4 : 0;
-			const continuation = wrap ? Math.min(visibleWidth(marker), Math.max(0, headingWidth - infoWidth - 1)) : 0;
+			const continuation = wrap ? Math.min(visibleWidth(marker), Math.max(0, available - infoWidth - 1)) : 0;
 			const [heading = "", ...rest] = wrap
-				? wrapTextWithAnsi(label, headingWidth - infoWidth - continuation)
-				: [truncateToWidth(label, headingWidth - infoWidth)];
+				? wrapTextWithAnsi(label, available - infoWidth - continuation)
+				: [truncateToWidth(label, available - infoWidth)];
 			const headingEnd = pad.length + visibleWidth(heading);
-			const gap = showStatus ? " ".repeat(available - visibleWidth(heading) - infoWidth - statusWidth) : "";
-			const glyphColor = statusColor(status);
-			const outlined = glyph === "[✓]" || glyph === "[+]";
-			const badge = showStatus
-				? gap +
-					(outlined
-						? theme.fg("muted", "[") + theme.fg(glyphColor, glyph[1]!) + theme.fg("muted", "]")
-						: theme.fg(glyphColor, glyph))
-				: "";
-			const control = { row: lines.length, start: pad.length, end: headingEnd + infoWidth + visibleWidth(badge) };
-			const painted = (href && link(href, heading)) || theme.fg(muted ? "muted" : "text", heading);
+			const control = { row: lines.length, start: pad.length, end: headingEnd + infoWidth };
+			const tone = problem ? "error" : muted ? "muted" : "text";
+			const painted = (href && link(href, heading)) || theme.fg(tone, heading);
 			if (showInfo)
 				disclosures.push({
 					id: this.#key(showInfo.key),
@@ -277,8 +335,8 @@ export class CloudstatusCardComponent implements Component {
 					end: headingEnd + infoWidth,
 					tooltip: { above: true, lines: [{ text: showInfo.text }] },
 				});
-			lines.push(pad + painted + (showInfo ? theme.fg("muted", " (?)") : "") + badge);
-			for (const part of rest) lines.push(pad + " ".repeat(continuation) + theme.fg(muted ? "muted" : "text", part));
+			lines.push(pad + painted + (showInfo ? theme.fg("muted", " (?)") : ""));
+			for (const part of rest) lines.push(pad + " ".repeat(continuation) + theme.fg(tone, part));
 			return control;
 		};
 		const fold = (
@@ -286,10 +344,15 @@ export class CloudstatusCardComponent implements Component {
 			title: string,
 			depth: number,
 			contents: () => void,
-			options: RowOptions & { initiallyOpen?: boolean; preview?: () => void; minimumLines?: number } = {},
+			options: RowOptions & {
+				initiallyOpen?: boolean;
+				preview?: () => void;
+				minimumLines?: number;
+				collapsible?: boolean;
+			} = {},
 		) => {
 			let body: { lines: string[]; disclosures: TranscriptRowDisclosure[] } | undefined;
-			if ((options.minimumLines ?? 0) <= 3) {
+			if (!options.collapsible && (options.minimumLines ?? 0) <= 3) {
 				const parent = { lines, disclosures };
 				lines = [];
 				disclosures = [];
@@ -312,7 +375,11 @@ export class CloudstatusCardComponent implements Component {
 			const open = !expandable || this.#open(key, options.initiallyOpen);
 			const arrow = open ? theme.nav.collapse : theme.nav.expand;
 			const marker = expandable ? `${arrow} ` : "";
-			const control: TranscriptRowDisclosure = { id: this.#key(key), ...row(title, depth, options, marker) };
+			const control: TranscriptRowDisclosure = {
+				id: this.#key(key),
+				...row(title, depth, options, marker),
+				highlightOnHover: false,
+			};
 			if (expandable) disclosures.push(control);
 			options.preview?.();
 			if (!open) return true;
@@ -364,7 +431,7 @@ export class CloudstatusCardComponent implements Component {
 						start: pad.length + start,
 						end: pad.length + end,
 						selectionGroup: group,
-						tooltip: dayTooltip(day, timeline),
+						tooltip: dayTooltip(day, !!unknown),
 					});
 				}
 				lines.push(pad + bars.trimEnd());
@@ -379,13 +446,14 @@ export class CloudstatusCardComponent implements Component {
 			const legend = window !== 30 && room >= 2 ? `${left}  ${line}  ${center}  ${line}  ${right}` : label;
 			disclosures.push({ id: group, ...row(legend, depth, { muted: true }), keyboardOnly: true });
 		};
-		const dayTooltip = (day: UptimeDay, timeline: UptimeTimeline): TranscriptTooltip => {
-			const unknown = timeline.startDate && day.date < timeline.startDate;
+		const dayTooltip = (day: UptimeDay, unknown: boolean, grouped = false): TranscriptTooltip => {
+			const impact = (value: number) =>
+				grouped ? `${value} component${value === 1 ? "" : "s"}` : outageDuration(value);
 			const summary = unknown
 				? "No data exists for this day."
 				: [
-						day.major && `Major outage · ${outageDuration(day.major)}`,
-						day.partial && `Partial outage · ${outageDuration(day.partial)}`,
+						day.major && `Major outage · ${impact(day.major)}`,
+						day.partial && `Partial outage · ${impact(day.partial)}`,
 					]
 						.filter(Boolean)
 						.join(" · ") || "No downtime recorded on this day.";
@@ -404,17 +472,234 @@ export class CloudstatusCardComponent implements Component {
 					});
 				}
 			}
-			return { style: "uptime-day", lines };
+			return { style: "uptime-day", showOnHover: unknown || day.major > 0 || day.partial > 0, lines };
 		};
-		const drawComponent = (component: StatusComponent, depth: number, title = component.name, muted = false) => {
+		const renderCalendar = (calendar: UptimeCalendar | undefined, group: string, depth: number) => {
+			const lines: string[] = [];
+			const disclosures: TranscriptRowDisclosure[] = [];
+			const pad = indent(depth);
+			const available = width - pad.length;
+			const columns = available >= 84 ? 3 : 1;
+			const monthWidth = Math.min(26, available);
+			const cell = monthWidth >= 20 ? 3 : monthWidth >= 13 ? 2 : 1;
+			const tileWidth = cell === 3 ? 2 : 1;
+			const weekday = calendarWeekdays
+				.map(label => label.slice(0, tileWidth).padEnd(cell))
+				.join("")
+				.trimEnd();
+			const monthGap = 3;
+			const right = Math.min(width, pad.length + (columns - 1) * (monthWidth + monthGap) + visibleWidth(weekday));
+			if (!calendar || available < 7) return { lines, disclosures, right };
+			const ascii = theme.getSymbolPreset() === "ascii";
+			const dayKey = `${group}:${this.#calendar?.key}`;
+			const days = calendar.months.flatMap(month => month.days);
+			const selected = this.#expanded.has(group)
+				? (days.find(day => this.#expanded.has(`${dayKey}:${day.date}`)) ?? days.at(-1))
+				: undefined;
+			// The lower three-quarter block leaves a gap between calendar weeks.
+			const marks = ascii
+				? { muted: ".", error: "X", warning: "!", success: "#" }
+				: { muted: "·", error: "▆", warning: "▆", success: "▆" };
+			for (let index = 0; index < calendar.months.length; index += columns) {
+				const months = calendar.months.slice(index, index + columns);
+				const blocks = months.map((month, column) => {
+					const start = new Date(month.start);
+					const title = calendarMonth.format(start);
+					const percent = month.percentage === undefined ? "" : ` · ${month.percentage}%`;
+					const block = [truncateToWidth(title + percent, monthWidth), theme.fg("muted", weekday)];
+					const offset = start.getUTCDay();
+					const left = pad.length + column * (monthWidth + monthGap);
+					for (let first = 0; first < offset + month.days.length; first += 7) {
+						let week = "";
+						for (let col = 0; col < 7; col++) {
+							const day = month.days[first + col - offset];
+							if (!day) {
+								week += " ".repeat(cell);
+								continue;
+							}
+							const tone = day.missing ? "muted" : day.major ? "error" : day.partial ? "warning" : "success";
+							const mark = marks[tone].repeat(tileWidth);
+							week +=
+								theme.fg(tone, day === selected ? theme.underline(mark) : mark) + " ".repeat(cell - tileWidth);
+							const colStart = left + col * cell;
+							disclosures.push({
+								id: `${dayKey}:${day.date}`,
+								row: lines.length + block.length,
+								start: colStart,
+								end: colStart + tileWidth,
+								selectionGroup: group,
+								tooltip: dayTooltip(day, day.missing, calendar.grouped),
+							});
+						}
+						block.push(week.trimEnd());
+					}
+					return block;
+				});
+				const height = Math.max(...blocks.map(block => block.length));
+				for (let i = 0; i < height; i++) {
+					const line = blocks
+						.map((block, column) => {
+							const text = block[i] ?? "";
+							return column === blocks.length - 1
+								? text
+								: text + " ".repeat(monthWidth + monthGap - visibleWidth(text));
+						})
+						.join("");
+					lines.push(pad + line.trimEnd());
+				}
+				if (index + columns < calendar.months.length) lines.push("");
+			}
+			return { lines, disclosures, right: lines.reduce((edge, line) => Math.max(edge, visibleWidth(line)), right) };
+		};
+		const drawUptimeSection = (groups: readonly StatusGroup[], query: string) => {
+			const choices = groups.flatMap(group => {
+				const members = group.members.filter(hasCalendarHistory);
+				const hasGroup = hasCalendarId(group) && (group.showcase === true || members.length > 0);
+				return hasGroup || members.length ? [{ group, members, hasGroup }] : [];
+			});
+			const options = choices.flatMap(({ group, members, hasGroup }) => (hasGroup ? [group, ...members] : members));
+			const onlyGroup = groups.length === 1 ? groups[0] : undefined;
+			const matchedMember =
+				query && onlyGroup?.members.length === 1 && !onlyGroup.name.toLowerCase().includes(query.toLowerCase())
+					? onlyGroup.members[0]
+					: undefined;
+			const selected =
+				options.find(item => item.id === this.#calendarComponent) ??
+				options.find(item => item === matchedMember) ??
+				options.find(item => item.name === "Services") ??
+				options[0];
+			if (!selected) {
+				if (this.report.operation === "uptime")
+					write("Uptime history unavailable for the matching components", 0, "muted");
+				return;
+			}
+			const selector = "calendar:component";
+			const days = this.#key("calendar:days");
+			const action = (key: string, title: string, depth: number, activate: TranscriptRowDisclosure["activate"]) => {
+				disclosures.push({ id: this.#key(key), ...row(title, depth, {}), activate });
+			};
+			fold(
+				"calendar",
+				"Uptime",
+				0,
+				() => {
+					this.#requestCalendar(selected.id);
+					const calendar = this.#calendar?.data;
+					const calendarFrame = renderCalendar(calendar, days, 1);
+					const pad = indent(1);
+					const available = width - pad.length;
+					const previous = "< Older";
+					const separator = " - ";
+					const next = "Newer >";
+					const minimumGap = 3;
+					const pagerWidth = previous.length + separator.length + next.length;
+					const selectorLabel = safeToolText(`${theme.nav.collapse} ${selected.name}`);
+					// A stacked month can be narrower than the two controls together.
+					const minimumSelectorWidth = Math.min(10, visibleWidth(selectorLabel));
+					const toolbarRight = Math.min(
+						width,
+						Math.max(calendarFrame.right, pad.length + minimumSelectorWidth + minimumGap + pagerWidth),
+					);
+					const inline = toolbarRight - pad.length >= pagerWidth + minimumGap + minimumSelectorWidth;
+					const selectorWidth = inline ? toolbarRight - pad.length - pagerWidth - minimumGap : available;
+					const title = truncateToWidth(selectorLabel, selectorWidth);
+					let controls = pad + theme.fg("text", title);
+					disclosures.push({
+						id: this.#key(selector),
+						row: lines.length,
+						start: pad.length,
+						end: visibleWidth(controls),
+						selector: {
+							items: choices.flatMap(({ group, members, hasGroup }) => [
+								...(hasGroup
+									? [
+											{
+												value: group.id,
+												label: safeToolText(members.length ? `All ${group.name}` : group.name),
+											},
+										]
+									: []),
+								...members.map(member => ({ value: member.id, label: safeToolText(member.name) })),
+							]),
+							selected: selected.id,
+							select: value => {
+								this.#calendarComponent = value;
+							},
+						},
+					});
+					if (!inline) {
+						lines.push(controls);
+						controls = pad;
+					}
+					controls += " ".repeat(Math.max(0, toolbarRight - pagerWidth - visibleWidth(controls)));
+
+					const pageButton = (title: string, step: number) => {
+						const start = visibleWidth(controls);
+						const page = this.#calendarPage + step;
+						if (page < 1 || page > uptimeCalendarPages) {
+							controls += theme.fg("muted", title);
+							return;
+						}
+						controls += title;
+						if (start < width)
+							disclosures.push({
+								id: this.#key(`calendar:page:${step}`),
+								row: lines.length,
+								start,
+								end: Math.min(width, visibleWidth(controls)),
+								activate: () => {
+									this.#calendarPage = page;
+									return { focus: days };
+								},
+							});
+					};
+					pageButton(previous, 1);
+					controls += separator;
+					pageButton(next, -1);
+					lines.push(truncateToWidth(controls, width));
+
+					const headingRow = lines.length;
+					if (calendar) {
+						lines.push(...calendarFrame.lines);
+						for (const day of calendarFrame.disclosures) disclosures.push({ ...day, row: headingRow + day.row });
+					} else if (this.#calendarRequest) write("Loading uptime calendar…", 1, "muted");
+					else
+						action("calendar:retry", "Uptime calendar unavailable · Retry", 1, () => {
+							this.#calendar = undefined;
+							return { focus: days };
+						});
+					const heading = lines[headingRow];
+					if (heading !== undefined && (calendar || this.#calendarRequest)) {
+						disclosures.push({
+							id: days,
+							row: headingRow,
+							start: pad.length,
+							end: visibleWidth(heading),
+							keyboardOnly: true,
+						});
+					}
+				},
+				{ collapsible: true, initiallyOpen: this.report.operation === "uptime" },
+			);
+		};
+
+		const drawComponent = (
+			component: StatusComponent,
+			depth: number,
+			{
+				title = component.name,
+				muted = false,
+				wrap = false,
+			}: { title?: string; muted?: boolean; wrap?: boolean } = {},
+		) => {
 			const edge = this.report.enrichment?.matched[component.id];
 			const description = [distinctDescription(component), edge && regionalEdgeLabel(edge, false)]
 				.filter(Boolean)
 				.join(" · ");
 			row(safeToolText(title), depth, {
-				status: component.status,
+				problem: hasServiceProblem(component.status),
 				muted,
-				wrap: depth === 3,
+				wrap,
 				info: description ? { key: `info:component:${component.id}`, text: description } : undefined,
 			});
 			drawUptime(component, depth);
@@ -426,7 +711,7 @@ export class CloudstatusCardComponent implements Component {
 		const groupOptions = (group: StatusGroup, f5: boolean): RowOptions => {
 			const description = f5 && group.name === "Services" ? "" : distinctDescription(group);
 			return {
-				status: group.status,
+				problem: hasServiceProblem(group.status) || group.members.some(member => hasServiceProblem(member.status)),
 				info: description ? { key: `info:group:${group.id}`, text: description } : undefined,
 			};
 		};
@@ -539,16 +824,17 @@ export class CloudstatusCardComponent implements Component {
 			);
 		};
 
-		const { briefing, history, operation, enrichment, enrichmentPending, warnings } = this.report;
+		const { briefing, history, operation, query, enrichment, enrichmentPending, warnings } = this.report;
 		if (briefing) {
 			write(`${briefing.page} · ${briefing.status}`, 0, statusColor(briefing.indicator));
-			if (!["incidents", "maintenance"].includes(operation) && !briefing.groups.length) {
+			const f5 = briefing.source.startsWith(`${F5_STATUSPAGE}/api/v2/`);
+			const showServices = !["incidents", "maintenance"].includes(operation);
+			if (showServices && !briefing.groups.length) {
 				row("Service Status · No matching components", 0, {});
-			} else if (!["incidents", "maintenance"].includes(operation)) {
-				const f5 = briefing.source.startsWith(`${F5_STATUSPAGE}/api/v2/`);
+			} else if (showServices) {
 				const services = briefing.groups.filter(group => !group.regional);
 				const regions = briefing.groups.filter(group => group.regional);
-				const groupCount = services.length + Number(regions.length > 0);
+				const groupCount = briefing.groups.length;
 				fold(
 					"services",
 					`Service Status · ${groupCount} ${groupCount === 1 ? "group" : "groups"}`,
@@ -573,57 +859,33 @@ export class CloudstatusCardComponent implements Component {
 							);
 							if (closed) drawUptime(group, 1);
 						}
-						if (regions.length) {
-							const metros = regions.flatMap(region => region.members);
-							const sidebar = this.#regionalEdgeSidebar;
-							const openMap = f5 && metros.length ? sidebar?.openMap : undefined;
-							const drawOpenMap = () => {
-								if (!openMap) return;
-								const control = row("Open map", 2, {});
-								lines[control.row] = theme.underline(lines[control.row]!);
-								disclosures.push({
-									id: this.#key("pops:map"),
-									...control,
-									activate: () => openMap(metros.map(component => component.id)),
-								});
-							};
-							if (sidebar) {
-								const open = sidebar.visible();
-								const arrow = open ? theme.nav.collapse : theme.nav.expand;
-								const control: TranscriptRowDisclosure = {
-									id: this.#key("pops"),
-									...row(groupLabel("PoPs", metros), 1, {}, `${arrow} `),
-									activate: () => sidebar.toggle(),
-									open,
-								};
-								disclosures.push(control);
-								drawOpenMap();
-							} else
-								fold(
-									"pops",
-									groupLabel("PoPs", metros),
-									1,
-									() => {
-										for (const region of regions.toSorted((a, b) => placeOrder.compare(a.name, b.name))) {
-											row(
-												groupLabel(region.name.replace(/\s+PoPs$/i, ""), region.members),
-												2,
-												groupOptions(region, f5),
-											);
-											drawUptime(region, 2);
-											const locations = region.members.map(component => {
-												const { country, state, metro, networkOnly } = regionalEdgeLocation(component.name);
-												const site = enrichment?.matched[component.id];
-												const order = [country, state, metro, site?.name].filter(Boolean).join(", ");
-												return { component, order, title: site ? order : component.name, networkOnly };
-											});
-											if (enrichment) locations.sort((a, b) => placeOrder.compare(a.order, b.order));
-											for (const { component, title, networkOnly } of locations)
-												drawComponent(component, 3, title, networkOnly);
-										}
-									},
-									{ minimumLines: regions.length + metros.length },
-								);
+						for (const region of regions) {
+							const title = groupLabel(region.name, region.members);
+							const options = groupOptions(region, f5);
+							if (!region.members.length) {
+								row(title, 1, options);
+								drawUptime(region, 1);
+								continue;
+							}
+							const closed = fold(
+								`group:${region.id}`,
+								title,
+								1,
+								() => {
+									drawUptime(region, 2);
+									const locations = region.members.map(component => {
+										const { country, state, metro, networkOnly } = regionalEdgeLocation(component.name);
+										const site = enrichment?.matched[component.id];
+										const order = [country, state, metro, site?.name].filter(Boolean).join(", ");
+										return { component, order, title: site ? order : component.name, networkOnly };
+									});
+									if (enrichment) locations.sort((a, b) => placeOrder.compare(a.order, b.order));
+									for (const { component, title, networkOnly } of locations)
+										drawComponent(component, 2, { title, muted: networkOnly, wrap: true });
+								},
+								{ ...options, collapsible: true },
+							);
+							if (closed) drawUptime(region, 1);
 						}
 						if (enrichment?.unmatched.length)
 							fold(
@@ -637,15 +899,15 @@ export class CloudstatusCardComponent implements Component {
 							);
 					},
 					{
-						initiallyOpen: operation === "uptime" || briefing.groups.length <= 3,
+						initiallyOpen: true,
 						minimumLines: groupCount,
 					},
 				);
 			}
-			if (["briefing", "status", "incidents", "search"].includes(operation))
-				notices("incidents", "Current Incidents", briefing.incidents);
-			if (["briefing", "status", "maintenance", "search"].includes(operation))
-				notices("maintenance", "Scheduled Maintenance", briefing.maintenance);
+			for (const { key, label, items } of cloudstatusNoticeSections(briefing, operation)) {
+				notices(key, label, items);
+			}
+			if (f5 && showServices && briefing.groups.length) drawUptimeSection(briefing.groups, query);
 		}
 		if (history) {
 			notices("history", "Recent History", history);
@@ -657,8 +919,7 @@ export class CloudstatusCardComponent implements Component {
 		}
 		if (enrichmentPending) write("Reading Regional Edge metadata…", 0, "muted");
 		for (const warning of warnings) write(warning, 0, "warning");
-		if (this.#regionalEdgeSidebar?.visible() && !disclosures.some(item => item.id === this.#key("pops")))
-			this.#regionalEdgeSidebar.close();
+		if (lines.length) lines.push("", "");
 		return lines;
 	}
 }
