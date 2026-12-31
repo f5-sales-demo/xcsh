@@ -602,7 +602,7 @@ for (const [from, to, arrow, duration] of [
 			requestRender: () => renderRequests++,
 		});
 		const render = () => explorer.render(100).slice(1, -1).join("\n");
-		let now = performance.now();
+		let now = Math.floor(performance.now());
 		const clock = spyOn(performance, "now").mockImplementation(() => now);
 		const advance = async (milliseconds: number) => {
 			for (let elapsed = 0; elapsed < milliseconds; elapsed += 50) {
@@ -653,7 +653,7 @@ test("passes through fitted geographic waypoints in both directions", async () =
 		requestRender: () => renderRequests++,
 	});
 	const image = spyOn(RegionalEdgeMapImage.prototype, "render").mockReturnValue(undefined);
-	let now = performance.now();
+	let now = Math.floor(performance.now());
 	const clock = spyOn(performance, "now").mockImplementation(() => now);
 	setTerminalImageProtocol(ImageProtocol.Kitty);
 
@@ -674,10 +674,12 @@ test("passes through fitted geographic waypoints in both directions", async () =
 		explorer.handleInput("\r");
 	};
 	const advance = async (milliseconds: number) => {
-		for (let elapsed = 0; elapsed < milliseconds; elapsed += 50) {
+		for (let elapsed = 0; elapsed < milliseconds; ) {
 			const before = renderRequests;
 			const deadline = Date.now() + 500;
-			now += 50;
+			const step = Math.min(50, milliseconds - elapsed);
+			now += step;
+			elapsed += step;
 			while (renderRequests === before && Date.now() < deadline) await Bun.sleep(5);
 			expect(renderRequests).toBeGreaterThan(before);
 		}
@@ -736,9 +738,32 @@ test("passes through fitted geographic waypoints in both directions", async () =
 			startAt(from);
 			select(to);
 			expectBounds(fitted.get(from)!);
+			const directMetroRoute = (from === "World" && to === "Montreal") || (from === "Montreal" && to === "World");
+			const logWidth = () => {
+				const [west, , east] = bounds();
+				return Math.log(east - west);
+			};
+			let elapsed = 0;
 			for (const [waypoint, duration] of stops) {
-				await advance(duration);
-				expectBounds(fitted.get(waypoint)!);
+				if (directMetroRoute && waypoint !== to) {
+					const interval = 25;
+					await advance(duration - elapsed - interval);
+					const before = logWidth();
+					await advance(interval);
+					expectBounds(fitted.get(waypoint)!);
+					const scale = logWidth();
+					await advance(interval);
+					const incoming = (scale - before) / interval;
+					const outgoing = (logWidth() - scale) / interval;
+					expect(Math.abs(incoming)).toBeGreaterThan(0.00005);
+					expect(Math.abs(outgoing)).toBeGreaterThan(0.00005);
+					expect(Math.sign(outgoing)).toBe(Math.sign(incoming));
+					expect(Math.abs(outgoing / incoming - 1)).toBeLessThan(0.25);
+					elapsed = interval;
+				} else {
+					await advance(duration - elapsed);
+					expectBounds(fitted.get(waypoint)!);
+				}
 			}
 		}
 		startAt("World");

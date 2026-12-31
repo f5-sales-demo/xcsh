@@ -244,3 +244,93 @@ export function interpolateCamera(
 	const ry = (fromHeight * heightRatio ** scaleProgress) / 2;
 	return [cx - rx, unprojectLatitude(cy - ry), cx + rx, unprojectLatitude(cy + ry)];
 }
+
+export interface CameraLeg {
+	from: MapBounds;
+	to: MapBounds;
+	duration: number;
+	metroReframe: boolean;
+}
+
+function cameraCoordinates([west, south, east, north]: MapBounds): readonly number[] {
+	const bottom = projectLatitude(south);
+	const top = projectLatitude(north);
+	return [(west + east) / 2, (bottom + top) / 2, Math.log(east - west), Math.log(top - bottom)];
+}
+
+function waypointVelocity(before: number, after: number, beforeTime: number, afterTime: number): number {
+	if (before * after <= 0) return 0;
+	const beforeWeight = 2 * afterTime + beforeTime;
+	const afterWeight = afterTime + 2 * beforeTime;
+	const velocity = (beforeWeight + afterWeight) / (beforeWeight / before + afterWeight / after);
+	// Bound the quintic Bézier handles so they stay ordered on each axis.
+	const limit = 1.25 * Math.min(Math.abs(before), Math.abs(after));
+	return Math.sign(velocity) * Math.min(Math.abs(velocity), limit);
+}
+
+export function createCameraPath(legs: readonly [CameraLeg, ...CameraLeg[]]): (elapsed: number) => MapBounds {
+	const first = legs[0];
+	if (legs.length === 1) {
+		return elapsed => interpolateCamera(first.from, first.to, elapsed, first.duration, first.metroReframe);
+	}
+
+	const knots: { time: number; bounds: MapBounds; coordinates: readonly number[] }[] = [];
+	const add = (time: number, bounds: MapBounds) =>
+		knots.push({ time, bounds, coordinates: cameraCoordinates(bounds) });
+	add(0, first.from);
+	let duration = 0;
+	for (const [index, leg] of legs.entries()) {
+		const sample = (fraction: number) => {
+			const elapsed = leg.duration * fraction;
+			add(duration + elapsed, interpolateCamera(leg.from, leg.to, elapsed, leg.duration, leg.metroReframe));
+		};
+		// Keep the gentle endpoints and the approved midpoint split between pan and magnification.
+		if (index === 0) sample(0.2);
+		sample(0.5);
+		if (index === legs.length - 1) sample(0.8);
+		duration += leg.duration;
+		add(duration, leg.to);
+	}
+
+	const velocities = knots.map((knot, index) => {
+		const previous = knots[index - 1];
+		const next = knots[index + 1];
+		if (!previous || !next) return [0, 0, 0, 0];
+		const beforeTime = knot.time - previous.time;
+		const afterTime = next.time - knot.time;
+		return knot.coordinates.map((value, axis) =>
+			waypointVelocity(
+				(value - previous.coordinates[axis]!) / beforeTime,
+				(next.coordinates[axis]! - value) / afterTime,
+				beforeTime,
+				afterTime,
+			),
+		);
+	});
+
+	return elapsed => {
+		if (elapsed <= 0) return first.from;
+		if (elapsed >= duration) return knots.at(-1)!.bounds;
+		const index = knots.findIndex(knot => knot.time > elapsed);
+		const from = knots[index - 1]!;
+		const to = knots[index]!;
+		if (from.time === elapsed) return from.bounds;
+		const span = to.time - from.time;
+		const t = (elapsed - from.time) / span;
+		const t3 = t ** 3;
+		const blend = t3 * (10 - 15 * t + 6 * t * t);
+		const beforeVelocity = span * t * (1 - t) ** 3 * (1 + 3 * t);
+		const afterVelocity = -span * t3 * (1 - t) * (4 - 3 * t);
+		// Quintic Hermite interpolation shares velocity and zero acceleration at the joins.
+		const coordinate = (axis: number) =>
+			from.coordinates[axis]! +
+			blend * (to.coordinates[axis]! - from.coordinates[axis]!) +
+			beforeVelocity * velocities[index - 1]![axis]! +
+			afterVelocity * velocities[index]![axis]!;
+		const cx = coordinate(0);
+		const cy = coordinate(1);
+		const rx = Math.exp(coordinate(2)) / 2;
+		const ry = Math.exp(coordinate(3)) / 2;
+		return [cx - rx, unprojectLatitude(cy - ry), cx + rx, unprojectLatitude(cy + ry)];
+	};
+}
