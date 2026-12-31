@@ -32,6 +32,8 @@ export interface ConsoleInventoryRoute {
 	aliases: string[];
 	scope: InventoryRouteScope;
 	consoleLinks: Record<ConsoleAccess, string | null>;
+	/** Verified alternate destination for the inventory list link. */
+	consoleListRoute?: string;
 	reader?: ConsoleInventoryReader;
 	/** Object drawers are reached by selecting an inventory row. */
 	detailRoute?: string;
