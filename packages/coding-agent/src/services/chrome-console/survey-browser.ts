@@ -76,6 +76,18 @@ const noAction =
 	/^(?:add|create|edit|new|delete|remove|clone|duplicate|import|apply|submit|save|reset|log out|sign out|update|deploy|enable|disable|rotate|revoke|approve|publish)\b/i;
 const controlSelector =
 	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next],vsui-overlay [role=option]";
+const botDeploymentStatusRoute =
+	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
+const botDeploymentStatusHeaders = [
+	"Date",
+	"Bot Infrastructure",
+	"Policies / Rule",
+	"Traffic Channel",
+	"Status",
+	"Modified By",
+	"Note",
+	"Actions",
+];
 const controlLimit = 40;
 const requestLogLimit = 2000;
 const pageLimit = 12;
@@ -620,6 +632,10 @@ export async function visitSurveyPage(target: Target) {
 	const accessLogPaths =
 		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
 	const readPaths = graphPaths ?? accessLogPaths;
+	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
+	const botDeploymentListPath = botDeploymentNamespace
+		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
+		: undefined;
 	const inspectedReads = new Set<string>();
 	let navigationId = 0;
 	const cdp = await page.createCDPSession();
@@ -740,11 +756,11 @@ export async function visitSurveyPage(target: Target) {
 					if (!collecting) return;
 					if (
 						navigation === navigationId &&
-						method === "POST" &&
 						!source.search &&
 						reply.status === 200 &&
 						reply.jsonReferences &&
-						readPaths?.includes(source.pathname)
+						((method === "POST" && readPaths?.includes(source.pathname)) ||
+							(method === "GET" && source.pathname === botDeploymentListPath))
 					) {
 						inspectedReads.add(source.pathname);
 					}
@@ -791,6 +807,7 @@ export async function visitSurveyPage(target: Target) {
 			exactObjectRead,
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
+			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			responses,
 			readiness,
 			...(finalUrl?.origin === proxy.origin ? { privateLandingPath: finalUrl.pathname } : {}),
@@ -941,18 +958,28 @@ export async function visitSurveyPage(target: Target) {
 					? "site-map-panel-and-reads"
 					: accessLogPaths
 						? "access-log-panel-and-reads"
-						: "destination-marker",
-			(snapshot, route) =>
-				terminalView(snapshot) !== undefined ||
-				(accessLogPaths
-					? route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length
-					: hasMarker(
-							snapshot,
-							landingTemplate(route),
-							target,
-							exactObjectRead,
-							graphPaths ? inspectedReads.size === graphPaths.length : undefined,
-						)),
+						: botDeploymentListPath
+							? "bot-deployment-table-and-list"
+							: "destination-marker",
+			(snapshot, route) => {
+				if (terminalView(snapshot) !== undefined) return true;
+				if (accessLogPaths)
+					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
+				if (botDeploymentListPath)
+					return (
+						route === path &&
+						inspectedReads.has(botDeploymentListPath) &&
+						snapshot.tableHeaders.length === botDeploymentStatusHeaders.length &&
+						botDeploymentStatusHeaders.every((label, index) => snapshot.tableHeaders[index] === label)
+					);
+				return hasMarker(
+					snapshot,
+					landingTemplate(route),
+					target,
+					exactObjectRead,
+					graphPaths ? inspectedReads.size === graphPaths.length : undefined,
+				);
+			},
 		);
 		const finalPath = landing();
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
