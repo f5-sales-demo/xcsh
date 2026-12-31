@@ -15,33 +15,20 @@ import type {
 	ConsoleSearchEntry,
 } from "../src/internal-urls/console-link-types";
 import { type ConsoleSearchIndex, normalizeConsoleTerm as normalize } from "../src/internal-urls/console-link-types";
+import { fetchLatestConsoleRelease } from "../src/internal-urls/console-release";
 
 import { projectConsoleInventory } from "./project-console-inventory";
 import { projectConsoleInventoryNavigation } from "./project-console-inventory-navigation";
 import { sanitizePublicIpv4Examples, sanitizeTenantHosts } from "./sanitize-generated-content";
 
-const revision = "31a3482ac750ff91f1d06c29577fcd41d4b8d358";
-const release = "catalog-v1.3.1";
-const digests = {
-	"manifest.json": "7adbd472b8fef721d6ca734fbaeadd62511773454edf3bb4a6f79939a0f96f30",
-	"catalog.json": "17f455f1821941ebff2c79cdef450cad0abd6bfa01b3ce03d23c22c54d453674",
-	"catalog.schema.json": "9912e1c78253525d72d4d096cffa153aa8203ae671826eca13822a83c1188bd7",
-	"workspaces.md": "8a1eeaebe652ecfa2462cc615e4c5c2b3e2b7a8ef237006694ef52f5c346be9a",
-};
 const modes = ["direct", "managed_support"] as const;
 const directory = process.env.XCSH_CONSOLE_RELEASE_DIR;
 const output = join(import.meta.dir, "../src/internal-urls");
-
-async function asset(filename: keyof typeof digests) {
-	const file = directory ? Bun.file(join(directory, filename)) : undefined;
-	const url = `https://github.com/f5-sales-demo/console/releases/download/${release}/${filename}`;
-	const response = file ? undefined : await fetch(url, { signal: AbortSignal.timeout(60_000) });
-	if (response && !response.ok) throw new Error(`Console asset ${filename} returned HTTP ${response.status}`);
-	const bytes = Buffer.from(await (file ?? response!).arrayBuffer());
-	if (createHash("sha256").update(bytes).digest("hex") !== digests[filename])
-		throw new Error(`Console asset digest mismatch for ${filename}`);
-	return bytes;
-}
+const { release: publication, download: asset } = await fetchLatestConsoleRelease(
+	AbortSignal.timeout(60_000),
+	directory ? async name => Buffer.from(await Bun.file(join(directory, name)).arrayBuffer()) : undefined,
+);
+const release = publication.tag_name;
 
 type Evidence = { status: string; observation_ids: string[] };
 type Route = {
@@ -111,22 +98,27 @@ type Catalog = {
 	bindings: { resource_id: string; definition: { sections: Record<string, Record<string, string>> } }[];
 };
 
-const manifest = JSON.parse((await asset("manifest.json")).toString());
+const manifestBytes = await asset("manifest.json");
+const manifest = JSON.parse(manifestBytes.toString());
+const revision: unknown = manifest.console_source?.revision;
 if (
 	manifest.version !== "1.1.0" ||
 	manifest.console_source?.repository !== "f5-sales-demo/console" ||
-	manifest.console_source.revision !== revision
+	typeof revision !== "string" ||
+	!/^[a-f0-9]{40}$/.test(revision)
 )
 	throw new Error("Unexpected Console release identity");
 const sources = ["catalog.json", "catalog.schema.json", "workspaces.md"] as const;
-const [catalogBytes, schemaBytes] = await Promise.all(
-	sources.map(async name => {
-		const bytes = await asset(name);
-		if (manifest.files?.[name]?.sha256 !== digests[name] || manifest.files[name].bytes !== bytes.length)
-			throw new Error(`Console manifest mismatch for ${name}`);
-		return bytes;
-	}),
-);
+const digests: Record<string, string> = { "manifest.json": createHash("sha256").update(manifestBytes).digest("hex") };
+const sourceBytes = await Promise.all(sources.map(name => asset(name)));
+for (const [index, name] of sources.entries()) {
+	const bytes = sourceBytes[index]!;
+	const digest = createHash("sha256").update(bytes).digest("hex");
+	if (manifest.files?.[name]?.sha256 !== digest || manifest.files[name].bytes !== bytes.length)
+		throw new Error(`Console manifest mismatch for ${name}`);
+	digests[name] = digest;
+}
+const [catalogBytes, schemaBytes] = sourceBytes;
 const document: unknown = JSON.parse(catalogBytes!.toString());
 const ajv = new Ajv({ strict: false, formats: { date: /^\d{4}-\d{2}-\d{2}$/ } });
 const validate = ajv.compile(JSON.parse(schemaBytes!.toString()));

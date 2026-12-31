@@ -113,12 +113,16 @@ export function surveyConsoleRequest(
 
 // Read operations documented in the XC virtual, observability, telemetry_and_insights,
 // and tenant_and_identity OpenAPI specs.
-const previewPostReads = new Map([
+export const waapPostReads = [
 	["config/application_inventory", "Application inventory"],
 	["data/app_firewall/metrics", "App Firewall metrics"],
 	["data/app_security/events/aggregation", "Security event aggregation"],
 	["data/app_security/incidents/aggregation", "Security incident aggregation"],
 	["ml/data/api_endpoints/stats", "API endpoint stats"],
+] as const;
+
+const previewPostReads = new Map<string, string>([
+	...waapPostReads,
 	["data/audit_logs", "Audit Log Query"],
 	["data/audit_logs/aggregation", "Audit Log Aggregation"],
 	["data/graph/service", "Service Graph Query"],

@@ -1,9 +1,10 @@
 import { type IncomingHttpHeaders, request } from "node:http";
 import { finished } from "node:stream/promises";
 import parser, { type Token } from "stream-json/parser.js";
-import type { ConsoleProxy } from "./proxy";
+import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import { consolePageLink, SESSION_COOKIE, surveyConsoleRequest } from "./routes";
 import { digest, retryAfterMs, type SurveyCatalog, type SurveyResult } from "./survey-queue";
+import { SurveySessionExpired } from "./survey-session";
 
 type Document = { status: number; headers: IncomingHttpHeaders; body?: Buffer };
 type Reference = { template: string; scoped: boolean; catalogued: boolean };
@@ -195,7 +196,11 @@ export async function visitSurveyResponse({
 	signal: AbortSignal;
 }) {
 	const target = prefix + path;
-	const finish = (result: SurveyResult, response?: { status: number; contentType: string }, bodyDigest?: string) => ({
+	const finish = (
+		result: SurveyResult,
+		response?: { status: number; contentType: string; boundary?: string | string[] },
+		bodyDigest?: string,
+	) => ({
 		result,
 		response,
 		bodyDigest,
@@ -205,10 +210,14 @@ export async function visitSurveyResponse({
 	if (surveyConsoleRequest("GET", target, prefix, true)?.kind !== "page") return finish({ outcome: "policy-blocked" });
 	const document = await readDocument(proxy, target, signal);
 	signal.throwIfAborted();
+	const boundary = document?.headers[consoleBoundaryHeader];
+	if (boundary === "session-expired" || (!document && Date.now() >= proxy.expires * 1000))
+		throw new SurveySessionExpired();
 	if (!document) return finish({ outcome: "inconclusive" });
 	const { status } = document;
 	const contentType = (document.headers["content-type"] ?? "").split(";", 1)[0]!.toLowerCase();
-	const response = { status, contentType };
+	const response = { status, contentType, boundary };
+	if (boundary === "scope-refused") return finish({ outcome: "policy-blocked" }, response);
 	if (status === 429) {
 		return finish(
 			{ outcome: "rate-limited", retryAfterMs: retryAfterMs(document.headers["retry-after"], 0) },

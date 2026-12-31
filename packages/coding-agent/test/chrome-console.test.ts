@@ -374,6 +374,57 @@ describe("Chrome Console proxy", () => {
 		expect(received).toHaveLength(6);
 	});
 
+	test.each(["", prefix])("scopes survey WAAP reads to the selected dashboard and body (%s)", async scope => {
+		const dashboard = "/web/workspaces/web-app-and-api-protection/namespaces/default/overview/security/dashboard";
+		const forwarded: string[] = [];
+		let currentPage: string | undefined;
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix: scope,
+			token,
+			signal: new AbortController().signal,
+			mode: "survey",
+			bootstrapReads: true,
+			waapDashboard: { path: dashboard, currentPage: () => currentPage },
+			fetch: (async url => {
+				forwarded.push(String(url));
+				return Response.json({});
+			}) as typeof fetch,
+		});
+		const headers = { origin: active.origin, "content-type": "application/json" };
+		const stats = "/api/ml/data/namespaces/default/api_endpoints/stats";
+		const body = {
+			namespace: "default",
+			include_per_vhost_stats: true,
+			vhosts_filter: [],
+			vhosts_types_filter: [],
+		};
+		const post = (path: string, value: unknown = body, method = "POST") =>
+			local(active!, path, { method, headers, body: JSON.stringify(value) });
+		expect((await post(scope + stats)).status).toBe(405);
+		currentPage = active.origin + scope + dashboard;
+		expect((await post(scope + stats)).status).toBe(200);
+		expect((await post(scope + waapReads[0]!, {})).status).toBe(200);
+		for (const value of [
+			{ ...body, namespace: "foreign" },
+			{ ...body, tenant_id: "foreign" },
+			{ ...body, vhosts_filter: [{}] },
+			{ namespace: "default" },
+		])
+			expect((await post(scope + stats, value)).status).toBe(400);
+		for (const path of [
+			scope + stats.replace("/default/", "/foreign/"),
+			"/managed_tenant/foreign" + stats,
+			scope + stats + "?extra=1",
+			scope + "/api/config/namespaces/default/http_loadbalancers",
+		])
+			expect((await post(path)).status).toBe(405);
+		expect((await post(scope + stats, body, "PUT")).status).toBe(405);
+		currentPage = active.origin + scope + "/web/home";
+		expect((await post(scope + stats)).headers["x-xcsh-console-boundary"]).toBe("method-refused");
+		expect(forwarded).toEqual([support + scope + stats, support + scope + waapReads[0]]);
+	});
+
 	test.each(["", prefix])("admits audited data and validation POSTs only in preview (%s)", async scope => {
 		const upstreamRequests: Array<{ path: string; method?: string; body: string }> = [];
 		const init = { upstream: support, prefix: scope, token, signal: new AbortController().signal };
