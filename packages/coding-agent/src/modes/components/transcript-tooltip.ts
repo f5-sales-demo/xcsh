@@ -9,6 +9,7 @@ export interface RelatedStatusNotice {
 export interface TranscriptTooltip {
 	above?: boolean;
 	style?: "uptime-day";
+	showOnHover?: boolean;
 	lines: { text: string; tone?: ThemeColor; notice?: RelatedStatusNotice; heading?: true; spaceBefore?: true }[];
 }
 

@@ -61,6 +61,48 @@ describe("native Cloudstatus", () => {
 		expect(f5.maintenance.map(item => item.id)).toEqual(["ongoing", "future"]);
 	});
 
+	test("filters lifecycle-labeled F5 groups and components before component and uptime selection", async () => {
+		const retired = {
+			...summary,
+			components: [
+				...summary.components,
+				component("zc2nqn005v06", "App Stack", { group_id: "g2", showcase: true }),
+				component("appalias", " app stack ", { group_id: "g2" }),
+				component("archive", "Archived Service — Retired", { group_id: "g2" }),
+				component("active", "Bot Defense", { group_id: "g2", showcase: true }),
+				component("support", "App Stack Support", { group_id: "g2" }),
+				component("retiredgroup", "Archived Cloud (Deprecated)", { group: true, components: ["orphan"] }),
+				component("orphan", "Former Service"),
+				component("child", "Former Dashboard", { group_id: "retiredgroup" }),
+			],
+		};
+		const calls: string[] = [];
+		const client = new StatuspageClient(undefined, {
+			fetch: async input => {
+				const url = String(input);
+				calls.push(url);
+				return url.includes("uptime_showcase")
+					? Response.json({ timelines: {}, values: [] })
+					: Response.json(retired);
+			},
+		});
+		const f5 = await client.briefing(true);
+		expect(f5.groups.map(group => [group.name, group.members.map(member => member.id)])).toEqual([
+			["Europe PoPs", ["p2", "p1"]],
+			["Services", ["service", "active", "support"]],
+		]);
+		const generic = await client.briefing(false);
+		expect(generic.groups.flatMap(group => group.members.map(member => member.id))).toContain("zc2nqn005v06");
+		expect(generic.groups.some(group => group.id === "retiredgroup")).toBe(true);
+		await client.uptime(f5.groups);
+		await expect(client.uptimeCalendar("zc2nqn005v06", 1)).rejects.toThrow("Invalid F5 uptime calendar selection");
+		expect(calls).toEqual([
+			client.url("summary.json"),
+			client.url("summary.json"),
+			`${client.base}/uptime_showcase?components=g2`,
+		]);
+	});
+
 	test("joins only unique site codes and never exposes unapproved tenant fields", () => {
 		const sites = parseRegionalEdges({
 			items: [
