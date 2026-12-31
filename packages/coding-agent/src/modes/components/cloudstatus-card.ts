@@ -439,7 +439,7 @@ export class CloudstatusCardComponent implements Component {
 					});
 				}
 			}
-			return { style: "uptime-day", lines };
+			return { style: "uptime-day", showOnHover: unknown || day.major > 0 || day.partial > 0, lines };
 		};
 		const drawCalendar = (calendar: UptimeCalendar, group: string, depth: number) => {
 			const pad = indent(depth);

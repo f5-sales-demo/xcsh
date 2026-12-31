@@ -298,7 +298,10 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		expect(chart).toBeGreaterThanOrEqual(0);
 		terminal.sendInput(`\x1b[<35;${first!.start + 1};${chart + 1}M`);
 		expect(await waitFor("Partial outage · 2 components")).toContain("1 Oct 2026");
-		terminal.sendInput(`\x1b[<35;1;${chart + 1}M`);
+		const healthy = card.rowDisclosures.find(row => row.id.endsWith("servicegroup:1:2026-10-02"));
+		expect(healthy).toBeDefined();
+		terminal.sendInput(`\x1b[<35;${healthy!.start + 1};${chart + 1}M`);
+		expect((await snapshot()).join("\n")).toBe(wide);
 		await clickText("< Older");
 		expect(await waitFor("July 2026")).toContain("Jul 2026 – Sep 2026");
 		const selectorRow = (await snapshot()).findIndex(line => line.trimEnd().endsWith(" Services"));
@@ -2218,6 +2221,12 @@ test("uptime day inspection supports keyboard browsing and opens related notices
 		expect(hovered.join("\n")).toContain("Partial outage · 6 min");
 		expect(hovered.join("\n")).toContain("A related incident");
 		expect(hovered[chart]).toBe(before[chart]);
+		const healthy = card.rowDisclosures.find(row => row.id === "cloud:uptime:servicegroup:2026-10-02");
+		expect(healthy).toBeDefined();
+		terminal.sendInput(`\x1b[<35;${healthy!.start + 1};${chart + 1}M`);
+		expect(await snapshot()).toEqual(before);
+		terminal.sendInput(`\x1b[<35;${day!.start + 1};${chart + 1}M`);
+		expect((await snapshot()).join("\n")).toContain("A related incident");
 		const linkRow = hovered.findIndex(line => line.includes("A related incident"));
 		const linkCol = hovered[linkRow]!.indexOf("A related incident");
 		terminal.sendInput(`\x1b[<35;${linkCol + 1};${linkRow + 1}M`);

@@ -960,7 +960,11 @@ export class TranscriptViewport extends DisposableContainer {
 		const hit = this.#hit(row, col);
 		if (event.motion) {
 			this.#hoverPoint = (event.button & 3) === 3 ? { row, col } : undefined;
-			this.#hover = this.#hoverPoint ? (this.#tipAt(row, col)?.id ?? hit?.id) : undefined;
+			const hovered = this.#tipAt(row, col)?.id ?? hit?.id;
+			this.#hover =
+				this.#hoverPoint && hovered && this.#layout.headers.get(hovered)?.tooltip?.showOnHover !== false
+					? hovered
+					: undefined;
 		}
 		if (event.leftClick && event.button === 16 && hit?.resource) {
 			this.#stopSelection();

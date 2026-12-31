@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "338ad34a7a3812a1acdb284ad3aa4d8fc02b87cc",
-  "fingerprint": "ffd618361a7ae9332928383a275a24be3e1316058fa0cc2c942ce2f78b5c0741",
+  "revision": "4566b9e138380c5e02d24afd37fdf23ed672118a",
+  "fingerprint": "f20524bc3a2e98659cb856eb0c89c99e01f25df61173b1ec69ee83feff8b8a51",
   "counts": {
     "total": 288,
     "components": 134,
@@ -4523,7 +4523,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "7193b27f06952c88cefbffcd4c1cbc4a4702d213e093c02b2627c01c2ca60b50",
+      "sha256": "b53cc5bac604fc42f360dd28e4a4a91da16abbbd415985350bd736190d7c2f65",
       "exports": [
         "CloudstatusCardComponent",
         "TranscriptRowDisclosure",
@@ -8947,7 +8947,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "6f4d8ee2070d5e2f96a67572204da8254b938066e8c5967270e1337a027a1a93",
+      "sha256": "0857bb5142a43dc4a8f051416893fb68ebeab222256860a3ca96728cb5074c46",
       "exports": [
         "PaintedTooltip",
         "RelatedStatusNotice",
@@ -8967,7 +8967,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "02206228f5d07a73de72fc60b17a137521f6bbc7da2f5154b10f784f50b7278c",
+      "sha256": "ed8265f2507708b04cb6bfa20d80994881b4541fe68bf532d61142e3526ad7ce",
       "exports": [
         "TranscriptViewport"
       ],
