@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { type Component, TUI } from "@f5-sales-demo/pi-tui";
+import { type Component, TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { useStandaloneTerminalEnvironment, VirtualTerminal } from "./virtual-terminal";
 
 useStandaloneTerminalEnvironment();
@@ -88,6 +88,47 @@ describe("TUI terminal-state regressions", () => {
 				expect(after[2]?.trim()).toBe("XXX");
 				expect(after[3]).toBe(before[3]);
 				expect(after[4]).toBe(before[4]);
+			} finally {
+				tui.stop();
+			}
+		});
+
+		it("keeps inline rows aligned when the terminal wraps a translated link wider than measured", async () => {
+			const term = new VirtualTerminal(24, 6);
+			const tui = new TUI(term);
+			let transcript = ["F5 Cloudstatus", "Language help", "Loading status"];
+			const viewport = {
+				render: () => transcript,
+				project: (lines: string[], height: number) => lines.slice(-height),
+				paint: (lines: string[]) => lines,
+				routeMouse() {},
+				hasMouseCapture: false,
+				cancelInteraction() {},
+				invalidate() {},
+			};
+			const footer = new MutableLinesComponent(["Asia PoPs", "Oceania PoPs", "Uptime"]);
+			tui.addChild(viewport);
+			tui.addChild(footer);
+			tui.setInlineViewport(viewport, () => true);
+
+			try {
+				tui.start();
+				await settle(term);
+				const link = "हिन्दी";
+				const paddedLink = link + " ".repeat(term.columns - visibleWidth(link) - 1);
+				transcript = ["F5 Cloudstatus", paddedLink, "Service Status"];
+				tui.requestRender();
+				await settle(term);
+				const expected = ["F5 Cloudstatus", link, "Service Status", "Asia PoPs", "Oceania PoPs", "Uptime"];
+				expect(visible(term)).toEqual(expected);
+
+				tui.requestRender(true);
+				await settle(term);
+				expect(visible(term)).toEqual(expected);
+
+				term.write("\x1b[1;24Hxy");
+				await term.flush();
+				expect(term.getCursorPosition()).toEqual({ row: 1, column: 1 });
 			} finally {
 				tui.stop();
 			}
