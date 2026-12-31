@@ -51,6 +51,7 @@ const order = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 interface Entry {
 	id: string;
+	parent?: Entry;
 	title: string;
 	depth: number;
 	status?: string;
@@ -75,7 +76,20 @@ interface ExplorerOptions {
 	requestRender(): void;
 }
 
-function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: RegionalEdge[] } {
+function pathToWorld(entry: Entry): Entry[] {
+	const path = [entry];
+	for (let parent = entry.parent; parent; parent = parent.parent) path.push(parent);
+	return path;
+}
+
+function zoomStops(from: Entry, to: Entry): Entry[] {
+	const source = pathToWorld(from);
+	const destination = pathToWorld(to);
+	const ancestor = source.findIndex(entry => destination.includes(entry));
+	return [...source.slice(1, ancestor + 1), ...destination.slice(0, destination.indexOf(source[ancestor]!)).reverse()];
+}
+
+function regionalEntries(data: RegionalEdgeMapData, world: Entry): { entries: Entry[]; sites: RegionalEdge[] } {
 	const regions = data.groups.toSorted((a, b) => order.compare(a.name, b.name));
 	const matched = data.matched;
 	const national = matched && administrativeLayer();
@@ -87,8 +101,9 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 		const regionSites = region.members.flatMap(member => matched?.[member.id] ?? []);
 		const affected = region.members.filter(member => member.status !== "operational").length;
 		const count = affected ? `${affected} of ${region.members.length} affected` : region.members.length;
-		entries.push({
+		const continent: Entry = {
 			id: `region:${region.id}`,
+			parent: world,
 			title: `${title} · ${count}`,
 			depth: 0,
 			status: region.status,
@@ -97,7 +112,8 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 			boundaries: countryBorders,
 			sites: regionSites,
 			mapLabel: title,
-		});
+		};
+		entries.push(continent);
 		sites.push(...regionSites);
 		const countries = Map.groupBy(
 			region.members.map(member => ({
@@ -115,8 +131,9 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 			const cities = Map.groupBy(locations, location => location.metro);
 			// City-territories share the detailed shoreline and outline with their metro view.
 			const territory = matched && code && cities.has(country) ? metroBoundary(code, country) : undefined;
-			entries.push({
+			const countryEntry: Entry = {
 				id: `country:${region.id}:${country}`,
+				parent: continent,
 				title: country,
 				depth: 1,
 				bounds: territory?.bounds
@@ -134,7 +151,8 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 				water: territory && code ? () => metroWater(code, country) : detail && (() => detail.water),
 				sites: countrySites,
 				mapLabel: country,
-			});
+			};
+			entries.push(countryEntry);
 			locations.sort((a, b) =>
 				order.compare(
 					[a.state, a.metro, matched?.[a.member.id]?.name].join(", "),
@@ -149,6 +167,7 @@ function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: 
 				const label = limits?.label ?? metro;
 				entries.push({
 					id: `pop:${member.id}`,
+					parent: countryEntry,
 					title: site
 						? [metro + (networkOnly ? " (Network)" : ""), state, site.name].filter(Boolean).join(", ")
 						: member.name,
@@ -185,6 +204,9 @@ export class RegionalEdgeExplorer implements Component {
 	#selected: Entry = this.#world;
 	#aspect = mapAspect;
 	#motion?: {
+		origin: Entry;
+		target: Entry;
+		remaining: Entry[];
 		from: MapBounds;
 		to: MapBounds;
 		frame: MapBounds;
@@ -277,7 +299,9 @@ export class RegionalEdgeExplorer implements Component {
 				// A pending raster can outlast the timeline. Resume with a bounded camera step.
 				motion.elapsed += Math.min(now - motion.lastTick, maxZoomAdvance);
 				motion.lastTick = now;
-				if (this.options.reducedMotion() || motion.elapsed >= motion.duration) this.#settle();
+				if (this.options.reducedMotion()) this.#settle();
+				else if (motion.elapsed >= motion.duration)
+					this.#beginLeg(motion.target, motion.to, motion.remaining, now, motion.elapsed - motion.duration);
 				else
 					motion.frame = interpolateCamera(
 						motion.from,
@@ -299,42 +323,64 @@ export class RegionalEdgeExplorer implements Component {
 			: fitMercatorFrame(entry.bounds, this.#aspect, entry.keepCenter === true);
 	}
 
+	#beginLeg(origin: Entry, from: MapBounds, remaining: Entry[], now: number, elapsed = 0): void {
+		for (let target = remaining.shift(); target; target = remaining.shift()) {
+			if (!target.bounds) continue;
+			const to = this.#fit(target);
+			if (from.every((value, axis) => value === to[axis])) {
+				origin = target;
+				continue;
+			}
+			const previous = this.#motion;
+			const fromMetro = origin.depth === 2;
+			const toMetro = target.depth === 2;
+			const retained = previous && previous.elapsed < previous.duration ? previous.retainedLand : undefined;
+			this.#motion = {
+				origin,
+				target,
+				remaining,
+				from,
+				to,
+				frame: from,
+				lastTick: now,
+				elapsed,
+				duration: fromMetro || toMetro ? metroZoomDuration : zoomDuration,
+				metroReframe: fromMetro !== toMetro,
+				retainedLand: toMetro ? undefined : (retained ?? (fromMetro ? origin.land : undefined)),
+				boundaries: this.#boundaryFrames().filter(frame => frame.opacity > 0),
+				water: this.#waterFrame(),
+			};
+			return;
+		}
+		this.#settle();
+	}
+
 	#select(entry: Entry): void {
 		this.#focus = this.#userSelection = entry.id;
 		this.dismissDropdown();
 		if (entry.id === this.#selected.id) return;
-		const boundaries = this.#boundaryFrames().filter(frame => frame.opacity > 0);
-		const water = this.#waterFrame();
-		const from = this.#motion?.frame ?? this.#fit(this.#selected);
-		const to = this.#fit(entry);
-		const fromMetro = this.#selected.depth === 2;
-		const toMetro = entry.depth === 2;
-		const retainedLand = toMetro
-			? undefined
-			: (this.#motion?.retainedLand ?? (fromMetro ? this.#selected.land : undefined));
-		this.#selected = entry;
-		if (!this.#hasCoordinates || this.options.reducedMotion() || from.every((value, i) => value === to[i])) {
+		const motion = this.#motion;
+		if (!this.#hasCoordinates || !entry.bounds || this.options.reducedMotion()) {
 			this.#settle();
 		} else {
-			this.#motion = {
-				from,
-				to,
-				frame: from,
-				lastTick: performance.now(),
-				elapsed: 0,
-				duration: fromMetro || toMetro ? metroZoomDuration : zoomDuration,
-				metroReframe: fromMetro !== toMetro,
-				retainedLand,
-				boundaries,
-				water,
-			};
-			this.#schedule();
+			const origin = motion
+				? motion.elapsed < motion.duration / 2
+					? motion.origin
+					: motion.target
+				: this.#selected;
+			const stops = zoomStops(origin, entry);
+			if (!stops.length) stops.push(entry);
+			if (this.#timer !== undefined) clearTimeout(this.#timer);
+			this.#timer = undefined;
+			this.#beginLeg(origin, motion?.frame ?? this.#fit(origin), stops, performance.now());
 		}
+		this.#selected = entry;
 		this.options.requestRender();
+		this.#schedule();
 	}
 
 	#boundaryFrames(): BoundaryFrame[] {
-		const active = this.#selected.boundaries ?? [];
+		const active = (this.#motion?.target ?? this.#selected).boundaries ?? [];
 		if (!this.#motion) return active.map(layer => ({ layer, opacity: 1 }));
 		const progress = zoomProgress(this.#motion.elapsed, this.#motion.duration);
 		const previous = new Map(this.#motion.boundaries.map(frame => [frame.layer.id, frame]));
@@ -355,7 +401,7 @@ export class RegionalEdgeExplorer implements Component {
 	}
 
 	#waterFrame(): WaterFrame | undefined {
-		const active = this.#selected.water?.();
+		const active = (this.#motion?.target ?? this.#selected).water?.();
 		if (!this.#motion) return active && { data: active, opacity: 1 };
 		const progress = zoomProgress(this.#motion.elapsed, this.#motion.duration);
 		return transitionWaterFrame(this.#motion.water, active, progress);
@@ -370,7 +416,7 @@ export class RegionalEdgeExplorer implements Component {
 		const data = this.options.data();
 		if (this.#data === data) return;
 		this.#data = data;
-		const { entries, sites } = regionalEntries(data);
+		const { entries, sites } = regionalEntries(data, this.#world);
 		this.#entries = [this.#world, ...entries];
 		this.#sites = sites;
 		this.#world.bounds = worldBounds(sites);
@@ -381,6 +427,7 @@ export class RegionalEdgeExplorer implements Component {
 			data.queryMatches?.length && !focus
 				? {
 						id: "matches",
+						parent: this.#world,
 						title: "Matching Regional Edges",
 						depth: 0,
 						bounds: matchingSitesCamera(matches ?? []),
@@ -541,7 +588,7 @@ export class RegionalEdgeExplorer implements Component {
 				framed,
 				boundaries: this.#boundaryFrames(),
 				moving: this.#motion !== undefined,
-				land: this.#motion?.retainedLand ?? this.#selected.land,
+				land: this.#motion?.retainedLand ?? (this.#motion?.target ?? this.#selected).land,
 				water: this.#waterFrame(),
 			},
 		);
