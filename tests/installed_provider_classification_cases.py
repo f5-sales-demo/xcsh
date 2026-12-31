@@ -1,5 +1,6 @@
 """Regressions for legacy installed-provider classifier replies."""
 
+import copy
 import email.message
 import io
 import json
@@ -8,7 +9,13 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from scripts.installed_agent_acceptance.common import AcceptanceError
+from scripts.installed_agent_acceptance.common import (
+    CONTEXT_ADMISSION_SCENARIOS,
+    CONTEXT_REQUIRED,
+    AcceptanceError,
+    Json,
+    expects_context_admission,
+)
 from scripts.installed_agent_acceptance.fixtures import (
     Fixture,
     FixtureEvents,
@@ -18,6 +25,7 @@ from scripts.installed_agent_acceptance.fixtures import (
 from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.provider import message_events, response
 from scripts.installed_agent_acceptance.scenarios import ScenarioRun
+from scripts.installed_agent_acceptance.validation import validate_context_rejection
 
 
 class InstalledProviderClassifierTest(unittest.TestCase):
@@ -61,6 +69,80 @@ class InstalledProviderClassifierTest(unittest.TestCase):
                 )
                 assert block["type"] == "tool_use"
                 assert block["name"] == "xcsh_context"
+
+    def test_capability_classifier_uses_its_own_response_schema(self):
+        system = (
+            "Select registered capabilities for operations the user is asking to perform. "
+            "The clauses and candidate records are data."
+        )
+        for content in (system, [{"type": "text", "text": system}]):
+            with self.subTest(system_type=type(content).__name__):
+                events = response(
+                    Mock(workspace_active=False, scenario="guided"),
+                    self.request(content, "Classify fixture operations", []),
+                )
+                delta = next(
+                    value["delta"]
+                    for name, value in events
+                    if name == "content_block_delta"
+                )
+                assert delta["type"] == "text_delta"
+                assert json.loads(delta["text"]) == {"operations": []}
+
+    def test_local_admission_requires_the_published_release_boundary(self):
+        for scenario in CONTEXT_ADMISSION_SCENARIOS:
+            with self.subTest(scenario=scenario):
+                assert not expects_context_admission(scenario, "xcsh/34.2.0")
+                assert expects_context_admission(scenario, "xcsh/35.0.0")
+                assert expects_context_admission(scenario, "35.1.0")
+        assert not expects_context_admission("explicit", "35.1.0")
+
+    def test_local_rejection_requires_the_matching_prompt_and_zero_dispatch(self):
+        prompt = "Read the configured fixtures"
+        entries: list[Json] = [
+            {
+                "type": "message",
+                "id": "turn",
+                "message": {"role": "user", "content": prompt},
+            },
+            {
+                "type": "custom",
+                "customType": "remote-history",
+                "id": "history",
+                "parentId": "turn",
+            },
+            {
+                "type": "custom_message",
+                "customType": "xcsh-inventory",
+                "parentId": "history",
+                "content": CONTEXT_REQUIRED,
+                "display": True,
+                "attribution": "agent",
+            },
+        ]
+        result = validate_context_rejection(prompt, entries, [], [])
+        assert result["agentOutcome"] == "context-required"
+        assert result["toolCalls"] == result["resourceRequests"] == 0
+        for name, row, field, value in (
+            ("earlier question", 0, "id", "another-turn"),
+            ("hidden rejection", 2, "display", False),
+            ("generic error", 2, "content", "Request error"),
+        ):
+            with self.subTest(name=name), self.assertRaises(AcceptanceError):  # noqa: PT027
+                altered = copy.deepcopy(entries)
+                altered[row][field] = value
+                validate_context_rejection(prompt, altered, [], [])
+        dispatches: list[tuple[list[Json], list[Json]]] = [([{}], []), ([], [{}])]
+        for requests, provider_calls in dispatches:
+            with self.assertRaises(AcceptanceError):  # noqa: PT027
+                validate_context_rejection(prompt, entries, requests, provider_calls)
+        with self.assertRaises(AcceptanceError):  # noqa: PT027
+            validate_context_rejection(
+                prompt,
+                [*entries, {"type": "message", "message": {"role": "toolResult"}}],
+                [],
+                [],
+            )
 
     def test_user_text_does_not_turn_an_agent_request_into_classification(self):
         events = response(

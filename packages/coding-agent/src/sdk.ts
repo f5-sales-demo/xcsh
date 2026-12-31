@@ -59,6 +59,7 @@ import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "./routing/vertex-famil
 import { isRemoteAsk, registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
 import { cloudstatusLocationAnswer } from "./services/cloudstatus/location";
 import {
+	assertCurrentConversationContext,
 	captureNextContextExecution,
 	connectedAccountForExecution,
 	currentContextExecution,
@@ -110,6 +111,8 @@ import { disposeAllKernelSessions, disposeKernelSessionsByOwner } from "./ipy/ex
 import { buildMemoryToolDeveloperInstructions, getMemoryRoot, startMemoryStartupTask } from "./memories";
 import asyncResultTemplate from "./prompts/tools/async-result.md" with { type: "text" };
 import quotaAssessmentPrompt from "./prompts/tools/quota-assessment.md" with { type: "text" };
+import { authenticatedClassificationContext } from "./routing/context-admission";
+import { publicNativeTool } from "./routing/context-tool-discovery";
 import { containmentStatus } from "./sandbox/containment";
 import { evaluateToolCall } from "./sandbox/enforce";
 import { resolveSessionFence, type SessionFenceExtras } from "./sandbox/session-fence";
@@ -1279,7 +1282,7 @@ async function createAgentSessionInternal(
 			getTodoPhases: () => session.getTodoPhases(),
 			setTodoPhases: phases => session.setTodoPhases(phases),
 			getActiveTools: () => session.getActiveToolNames(),
-			getToolDefinition: name => session.getToolByName(name),
+			getToolDefinition: name => session.getModelToolDefinition(name),
 			getDiscoverableTools: () => session.getDiscoverableTools(),
 			getDiscoverableToolSearchIndex: () => session.getDiscoverableToolSearchIndex(),
 			activateDiscoveredTools: toolNames => session.activateDiscoveredTools(toolNames),
@@ -1762,12 +1765,31 @@ async function createAgentSessionInternal(
 			contextFiles.splice(0, contextFiles.length, ...preparedSystemPromptInputs.contextFiles);
 			return preparedSystemPromptInputs;
 		};
+		const extensionToolNames = new Set(wrappedExtensionTools.map(tool => tool.name));
 		const rebuildSystemPrompt = async (toolNames: string[], tools: Map<string, AgentTool>): Promise<string> => {
 			toolContextStore.setToolNames(toolNames);
+			const contextReady = authenticatedClassificationContext(
+				contextServiceRef.getStatus(),
+				captureNextContextExecution(settings),
+			);
+			const promptTools = buildSystemPromptToolMetadata(tools);
+			if (!contextReady) {
+				for (const [name, tool] of tools) {
+					const available = session
+						? session.getModelToolDefinition(name, contextReady)
+						: extensionToolNames.has(name)
+							? tool
+							: publicNativeTool(tool);
+					if (!available) promptTools.delete(name);
+					else if (available !== tool)
+						promptTools.set(name, { label: tool.label, description: available.description });
+				}
+				toolNames = toolNames.filter(name => promptTools.has(name));
+			}
 			const discoverableTools = session
-				? session.getDiscoverableTools()
+				? session.getDiscoverableTools(contextReady)
 				: collectDiscoverableTools(tools.values()).filter(tool => {
-						if (["search_tool_bm25", "resolve"].includes(tool.name)) return false;
+						if (["search_tool_bm25", "resolve"].includes(tool.name) || !promptTools.has(tool.name)) return false;
 						if (tool.name === "request_user_input_async")
 							return (
 								asyncQuestionsSupported(model, taskDepth) &&
@@ -1781,11 +1803,8 @@ async function createAgentSessionInternal(
 							);
 						return true;
 					});
-			const promptTools = buildSystemPromptToolMetadata(tools, {
-				search_tool_bm25: {
-					description: renderSearchToolBm25Description(discoverableTools),
-				},
-			});
+			const discovery = promptTools.get("search_tool_bm25");
+			if (discovery) discovery.description = renderSearchToolBm25Description(discoverableTools);
 			const currentCwd = getEffectivePromptCwd();
 			if (rulesCwd !== path.resolve(currentCwd)) {
 				await loadWorkspaceRules(currentCwd, sessionManager.buildSessionContext().injectedTtsrRules);
@@ -2074,6 +2093,7 @@ async function createAgentSessionInternal(
 			extensionRunner || watchOutcomeTrace
 				? async (payload: unknown, _model?: Model) => {
 						const replacement = await extensionRunner?.emitBeforeProviderRequest(payload);
+						assertCurrentConversationContext();
 						if (watchOutcomeTrace) {
 							const serialized = JSON.stringify(replacement ?? payload);
 							const count = serialized ? serialized.split(BACKGROUND_WATCH_OUTCOME_MARKER).length - 1 : 0;
@@ -2148,11 +2168,15 @@ async function createAgentSessionInternal(
 				let vertexProject: string | undefined;
 				if (familyOnly || session?.modelFamily) {
 					if (!session) throw new Error("Select a qualified model family before starting a request.");
-					const authorized = await session.authorizeFamilyRequest(requestModel);
+					const authorized = await session.authorizeFamilyAnswerRequest(requestModel, context.messages);
 					requestOptions?.signal?.throwIfAborted();
 					requestModel = authorized.model;
 					vertexProject = authorized.project;
-					requestOptions = { ...requestOptions, apiKey: authorized.apiKey };
+					requestOptions = {
+						...requestOptions,
+						apiKey: authorized.apiKey,
+						reasoning: authorized.planEffort ?? requestOptions?.reasoning,
+					};
 				}
 				if (
 					workspace &&
@@ -2161,6 +2185,9 @@ async function createAgentSessionInternal(
 					throw new Error("The selected XC context does not own this tenant session.");
 				}
 				requestOptions?.signal?.throwIfAborted();
+				assertCurrentConversationContext();
+				session?.assertModelToolChoiceAvailable(requestOptions?.toolChoice);
+				context = session?.projectModelToolDiscovery(context) ?? context;
 				const outcomes = session?.takeBackgroundOutcomes();
 				const providerContext = obfuscateProviderContext(
 					obfuscator,
@@ -2192,7 +2219,7 @@ async function createAgentSessionInternal(
 				);
 			},
 			cursorExecHandlers: workspace ? undefined : cursorExecHandlers,
-			transformToolCallArguments: (args, _toolName) => {
+			transformToolCallArguments: (args, toolName) => {
 				let result = args;
 				const maxTimeout = settings.get("tools.maxTimeout");
 				if (maxTimeout > 0 && typeof result.timeout === "number") {
@@ -2201,6 +2228,7 @@ async function createAgentSessionInternal(
 				if (obfuscator?.hasSecrets()) {
 					result = obfuscator.deobfuscateObject(result);
 				}
+				session?.assertClassificationDispatch(toolName, result);
 				return result;
 			},
 			intentTracing: !!intentField,
@@ -2299,6 +2327,7 @@ async function createAgentSessionInternal(
 			questionToolNames: options.toolNames,
 			allowedToolNames: options.toolNames,
 			excludedToolNames: options.excludedToolNames,
+			customToolNames: options.customTools?.map(tool => tool.name),
 			agent,
 			thinkingLevel,
 			modelResolutionSource: options.modelResolutionSource,
@@ -2410,7 +2439,12 @@ async function createAgentSessionInternal(
 								: undefined;
 						return;
 					}
-					if (!currentName || !currentTenant) return;
+					if (!currentName || !currentTenant) {
+						if (lastEmittedContext && !session.isStreaming && !session.isRetrying)
+							void session.refreshBaseSystemPrompt();
+						lastEmittedContext = undefined;
+						return;
+					}
 					const currentNamespace = currentStatus.activeContextNamespace ?? "default";
 
 					const changed =

@@ -3,8 +3,17 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
-import { type ConsoleMode, consolePageLink, consoleRequestForMode, SESSION_COOKIE } from "./routes";
-import { isSurveyJson, surveyResponseLimit } from "./survey-response";
+import {
+	ACCESS_LOG_NAMESPACE,
+	accessLogQueryPaths,
+	type ConsoleMode,
+	consolePageLink,
+	consoleRequest,
+	consoleRequestForMode,
+	SESSION_COOKIE,
+	siteMapGraphPaths,
+} from "./routes";
+import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
 
 const MAX_BODY = 1024 * 1024;
 const ttlSeconds = 60 * 60;
@@ -29,14 +38,17 @@ interface ProxyOptions {
 	mode: ConsoleMode;
 	bootstrapReads?: true;
 	requestTimeoutMs?: number;
+	siteMapNamespace?: string;
+	accessLogReportReads?: true;
 	fetch?: typeof globalThis.fetch;
 }
 
 export type ConsoleReadResponse = {
 	status: number;
 	contentType: string;
-	gap?: "truncated" | "stream-failed";
+	gap?: "truncated" | "stream-failed" | "parse-failed";
 	body?: Buffer;
+	jsonReferences?: string[];
 	location?: string;
 };
 
@@ -77,6 +89,50 @@ async function readBody(req: IncomingMessage, signal: AbortSignal): Promise<Uint
 		chunks.push(chunk);
 	}
 	return Buffer.concat(chunks);
+}
+
+const graphFieldTypes = {
+	field_selector: "object",
+	start_time: "string",
+	end_time: "string",
+	step: "string",
+	group_by: "array",
+	label_filter: "array",
+	namespace: "string",
+} as const;
+
+function validSiteMapQuery(value: Record<string, unknown>, namespace: string): boolean {
+	if (value.namespace !== undefined && value.namespace !== namespace) return false;
+	for (const [key, field] of Object.entries(value)) {
+		if (!Object.hasOwn(graphFieldTypes, key) || field === null) return false;
+		const actual = Array.isArray(field) ? "array" : typeof field;
+		if (actual !== graphFieldTypes[key as keyof typeof graphFieldTypes]) return false;
+	}
+	return Object.hasOwn(value, "field_selector");
+}
+
+function validAccessLogQuery(value: Record<string, unknown>): boolean {
+	const { namespace, query, aggs, start_time: start, end_time: end } = value;
+	if (
+		Object.keys(value).length !== 5 ||
+		namespace !== ACCESS_LOG_NAMESPACE ||
+		typeof query !== "string" ||
+		!aggs ||
+		typeof aggs !== "object" ||
+		Array.isArray(aggs) ||
+		typeof start !== "string" ||
+		typeof end !== "string"
+	) {
+		return false;
+	}
+	// The observed report requests an explicit one-hour window.
+	const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+	return (
+		timestamp.test(start) &&
+		timestamp.test(end) &&
+		Date.parse(end) - Date.parse(start) === 3_600_000 &&
+		Date.parse(end) <= Date.now() + 120_000
+	);
 }
 
 function redirectLocation(
@@ -137,15 +193,23 @@ async function forward(
 	const safeMethod = method === "GET" || method === "HEAD";
 	const target = req.url ?? "";
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
-	const request = consoleRequestForMode(
-		method,
-		target,
-		options.prefix,
-		acceptsHtml,
-		options.mode,
-		options.bootstrapReads,
-	);
-	if (request === "method-refused") return refuse(res, 405, "Console read-only request method refused.");
+	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
+	const graphNamespace = options.siteMapNamespace;
+	const graphRead =
+		surveyQuery && graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
+	const accessLogRead =
+		surveyQuery && options.accessLogReportReads && accessLogQueryPaths(options.prefix).includes(target);
+	const request =
+		graphRead || accessLogRead
+			? consoleRequest(method, target, options.prefix, acceptsHtml)
+			: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
+	if (request === "method-refused") {
+		const message =
+			options.mode === "survey"
+				? "Console survey request method refused."
+				: "Console read-only request method refused.";
+		return refuse(res, 405, message);
+	}
 	if (
 		(req.headers.origin !== undefined && req.headers.origin !== origin) ||
 		(!safeMethod && req.headers.origin !== origin) ||
@@ -193,15 +257,25 @@ async function forward(
 			return refuse(res, 413, "Console API request exceeds the size limit.");
 		}
 		const type = req.headers["content-type"];
+		if (graphRead && !bytes.length) return refuse(res, 400, "Site Map graph reads require a JSON object.");
+		if (accessLogRead && !bytes.length) return refuse(res, 400, "Access Logs reads require a JSON query.");
 		if (request.jsonBody === "required" && !bytes.length)
 			return refuse(res, 400, "Console read requests require a JSON object.");
-		if (request.jsonBody && bytes.length) {
+		if ((request.jsonBody || graphRead || accessLogRead) && bytes.length) {
 			if (type?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json")
 				return refuse(res, 415, "Console read requests require JSON.");
 			try {
 				const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 				if (!value || typeof value !== "object" || Array.isArray(value))
 					return refuse(res, 400, "Console read requests require a JSON object.");
+				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
+					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
+				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
+					return refuse(
+						res,
+						400,
+						"Access Logs read does not match the selected namespace or one-hour query shape.",
+					);
 			} catch {
 				return refuse(res, 400, "Console read requests require a JSON object.");
 			}
@@ -281,28 +355,35 @@ async function forward(
 		res.statusCode = upstream.status;
 		if (method === "HEAD" || !upstream.body) res.end();
 		else if (capture && upstream.ok && (contentType === "text/html" || isSurveyJson(contentType))) {
-			// Tap the decoded bytes already on their way to Chrome. Never refetch a
-			// response or buffer more than the extraction limit.
+			// Inspect the same decoded bytes Chrome receives. JSON needs only the
+			// validated reference strings, while HTML keeps its bounded body capture.
+			const json = isSurveyJson(contentType) ? inspectSurveyJson(url) : undefined;
 			const chunks: Buffer[] = [];
 			let size = 0;
 			const tap = new TransformStream<Uint8Array, Uint8Array>({
-				transform(chunk, controller) {
-					size += chunk.byteLength;
-					if (size <= surveyResponseLimit) chunks.push(Buffer.from(chunk));
-					else chunks.length = 0;
+				async transform(chunk, controller) {
+					if (json) await json.write(chunk);
+					else {
+						size += chunk.byteLength;
+						if (size <= surveyResponseLimit) chunks.push(Buffer.from(chunk));
+						else chunks.length = 0;
+					}
 					controller.enqueue(chunk);
 				},
 			});
 			try {
 				await pipeline(Readable.fromWeb(upstream.body.pipeThrough(tap)), res, { signal });
-				capture(
-					size <= surveyResponseLimit
-						? { status: upstream.status, contentType, body: Buffer.concat(chunks) }
-						: { status: upstream.status, contentType, gap: "truncated" },
-				);
+				const evidence = json
+					? await json.finish()
+					: size <= surveyResponseLimit
+						? { body: Buffer.concat(chunks) }
+						: { gap: "truncated" as const };
+				capture({ status: upstream.status, contentType, ...evidence });
 			} catch (error) {
 				capture({ status: upstream.status, contentType, gap: "stream-failed" });
 				throw error;
+			} finally {
+				json?.close();
 			}
 		} else await pipeline(Readable.fromWeb(upstream.body), res, { signal });
 	} catch (error) {

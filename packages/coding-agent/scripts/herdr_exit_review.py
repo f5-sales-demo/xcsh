@@ -337,7 +337,7 @@ class Fixture:
         (self.agent / "models.yml").write_text(
             json.dumps(
                 {
-                    "configVersion": 2,
+                    "configVersion": 14,
                     "providers": {
                         "litellm": {
                             "baseUrl": base,
@@ -398,7 +398,7 @@ class Fixture:
                     "Fixture auth store is populated",
                 )
                 for name, secret in (
-                    ("anthropic", "synthetic-anthropic-key"),
+                    ("openai-codex", "synthetic-openai-key"),
                     ("litellm", key),
                 ):
                     db.execute(
@@ -563,24 +563,20 @@ def review_custom(
     pane.wait("Resumed session herdr-review-original")
     record("resume_on_picker_enter")
 
-    expected = ["anthropic", "litellm"]
+    expected = ["litellm", "openai-codex"]
     require(fixture.credential_providers() == expected, "Unexpected initial providers")
-    pane.submit("/logout")
-    pane.wait("Disconnect a provider")
+    pane.submit("/model remove openai")
+    pane.wait("Remove connection")
     pane.key("esc")
     pane.wait_ready()
     require(fixture.credential_providers() == expected, "Escape changed credentials")
-    pane.submit("/logout")
-    pane.wait("Disconnect a provider")
-    pane.type("anthropic")
-    pane.wait("Search providers: anthropic")
-    pane.key("enter")
-    pane.wait("Successfully logged out of anthropic")
+    pane.submit("/model remove openai --confirm")
+    pane.wait("Removed the saved ChatGPT")
     require(
         fixture.credential_providers() == ["litellm"],
-        "Logout changed the wrong credential scope",
+        "Removal changed the wrong credential scope",
     )
-    record("logout_cancel_and_selected_provider", remaining_providers=["litellm"])
+    record("model_remove_cancel_and_confirm", remaining_providers=["litellm"])
 
     before = set(fixture.sessions())
     pane.submit("/new")

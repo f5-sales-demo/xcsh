@@ -9,6 +9,7 @@ import {
 	generateModelsYml,
 	hasLiteLLMEnv,
 	inspectLiteLLMConnection,
+	OBSOLETE_LITELLM_CONFIG_GUIDANCE,
 	probeLiteLLMConnection,
 	readLiteLLMConfig,
 	removeLiteLLMConnection,
@@ -114,10 +115,15 @@ export class ModelProviderOperations {
 			}
 			const saved = this.#storedIds(id).length > 0 || !!gateway?.managed;
 			const configured =
-				saved || unreadable || access.some(state => state.configured) || !!gateway?.preserved.length;
+				saved ||
+				unreadable ||
+				!!gateway?.obsolete ||
+				access.some(state => state.configured) ||
+				!!gateway?.preserved.length;
 			const enabled = !this.#disabled(id);
 			const families = MODEL_FAMILY_PROVIDERS.find(entry => entry.id === group)!.families;
 			return {
+				guidance: gateway?.obsolete ? OBSOLETE_LITELLM_CONFIG_GUIDANCE : undefined,
 				id,
 				label: modelProviderLabel(id),
 				saved,
@@ -190,7 +196,9 @@ export class ModelProviderOperations {
 						url.hash
 					)
 						throw new Error("Enter an HTTP(S) gateway URL without credentials, query, or fragment.");
-					return probeLiteLLMConnection(credentials.baseUrl, credentials.apiKey);
+					return probeLiteLLMConnection(credentials.baseUrl, credentials.apiKey, {
+						signal: interaction.oauth?.signal,
+					});
 				},
 				commit: async ({ credentials, probe }) => {
 					if (!probe?.reachable)
@@ -351,12 +359,16 @@ export class ModelProviderOperations {
 			if (provider === "litellm") {
 				try {
 					const prior = inspectLiteLLMConnection(this.#modelsPath);
-					const preserved = await removeLiteLLMConnection(this.#modelsPath);
-					connectionRemoved = prior.managed;
-					if (preserved.length)
-						issues.push(
-							`Preserved manually configured or ambiguous routes in models.yml (${preserved.join(", ")}).`,
-						);
+					if (prior.obsolete) {
+						issues.push(OBSOLETE_LITELLM_CONFIG_GUIDANCE);
+					} else {
+						const preserved = await removeLiteLLMConnection(this.#modelsPath);
+						connectionRemoved = prior.managed;
+						if (preserved.length)
+							issues.push(
+								`Preserved manually configured or ambiguous routes in models.yml (${preserved.join(", ")}).`,
+							);
+					}
 				} catch {
 					issues.push("Could not verify removal of the LiteLLM routes from models.yml.");
 				}
@@ -410,7 +422,10 @@ export class ModelProviderOperations {
 
 export function formatModelProviderList(list: ReturnType<ModelProviderOperations["list"]>): string {
 	return [
-		...list.connections.map(row => `${row.id}  ${row.status}  ${row.families.join(", ")}`),
+		...list.connections.flatMap(row => [
+			`${row.id}  ${row.status}  ${row.families.join(", ")}`,
+			...(row.guidance ? [row.guidance] : []),
+		]),
 		`Saved default: ${list.savedFamily ?? "none"}`,
 	].join("\n");
 }

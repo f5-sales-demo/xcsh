@@ -26,6 +26,7 @@ const execution = new AsyncLocalStorage<ContextExecutionSnapshot>();
 const contextRevisions = new WeakMap<object, number>();
 const consoleContextChanges = new WeakMap<object, AbortController>();
 const snapshotRevisions = new WeakMap<ContextExecutionSnapshot, number>();
+const conversationChecks = new WeakMap<ContextExecutionSnapshot, () => void>();
 const settingsAliases = new WeakMap<object, object>();
 const scimBindings = new WeakMap<object, string>();
 const delegatedTenants = new WeakMap<object, { tenant: DelegatedTenant; apiBase: string }>();
@@ -150,6 +151,17 @@ export function captureContextExecution(settings: {
 	)
 		admittedAccounts.set(snapshot, account);
 	return snapshot;
+}
+
+/** Register the saved-scope check for requests made during an admitted conversation. */
+export function bindConversationContext(snapshot: ContextExecutionSnapshot, check: () => void): void {
+	conversationChecks.set(snapshot, check);
+}
+
+/** Explicit CLI and SDK calls have no conversation binding and use their own credential contract. */
+export function assertCurrentConversationContext(): void {
+	const admitted = currentContextExecution();
+	if (admitted) conversationChecks.get(admitted)?.();
 }
 
 export function runWithContextExecution<T>(snapshot: ContextExecutionSnapshot, action: () => T): T {

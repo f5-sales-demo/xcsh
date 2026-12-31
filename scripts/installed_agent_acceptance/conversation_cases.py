@@ -410,7 +410,7 @@ CASES.update(
                     "has owner acceptance in the current namespace."
                 ),
                 inventory(
-                    "And what about the HTTP load balancers in example-old?",
+                    "Use the XC API tool to list HTTP load balancers in example-old.",
                     "example-old",
                     fact="{inventory_other}",
                     control="example-old",

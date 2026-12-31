@@ -142,6 +142,7 @@ it("loads saved Abliteration credentials and discovers the requested search rout
 							"abliterated-model-large-flash",
 							"abliterated-model-large-flash-v2",
 							"abliterated-model-large-v2",
+							"arlen-1",
 						].map(id => ({
 							id,
 							display_name: id,
@@ -154,6 +155,7 @@ it("loads saved Abliteration credentials and discovers the requested search rout
 					});
 				}
 				expect(url.pathname).toBe("/v1/chat/completions");
+				expect(JSON.parse(String(init?.body)).model).toBe("abliterated-model-large-flash-v2");
 				expect(headers.get("authorization")).toBe("Bearer fixture-project-key");
 				return Response.json({
 					id: "search_fixture",

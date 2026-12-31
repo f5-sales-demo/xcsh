@@ -1,4 +1,5 @@
 import type { AgentTool } from "@f5-sales-demo/pi-agent-core";
+import type { Tool } from "@f5-sales-demo/pi-ai";
 import blindfoldAliases from "../prompts/tools/xcsh-blindfold-discovery.md" with { type: "text" };
 
 export interface DiscoverableTool {
@@ -98,8 +99,8 @@ function buildSearchDocument(tool: DiscoverableTool): DiscoverableToolSearchDocu
 }
 
 /** Build safe search metadata for any registered tool source. */
-export function getDiscoverableTool(tool: AgentTool): DiscoverableTool {
-	const toolRecord = tool as AgentTool & {
+export function getDiscoverableTool(tool: Tool & { label?: string }): DiscoverableTool {
+	const toolRecord = tool as Tool & {
 		label?: string;
 		description?: string;
 		parameters?: unknown;

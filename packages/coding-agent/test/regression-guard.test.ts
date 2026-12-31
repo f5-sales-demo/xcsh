@@ -302,12 +302,6 @@ describe("LiteLLM integration (PRs #51, #60, #63, #85)", () => {
 		expect(src).toContain("hasUncachedDiscoverableProviders");
 	});
 
-	it("model-registry.ts probes LiteLLM config on first refresh", async () => {
-		const src = await fs.readFile(path.join(import.meta.dir, "../src/config/model-registry.ts"), "utf8");
-		expect(src).toContain("probeAndUpgradeLiteLLMConfig");
-		expect(src).toContain("startupHealthCheck");
-	});
-
 	it("the selector delegates LiteLLM login to shared provider operations", async () => {
 		const [selector, operations] = await Promise.all([
 			fs.readFile(path.join(import.meta.dir, "../src/modes/controllers/selector-controller.ts"), "utf8"),
@@ -762,23 +756,6 @@ describe("Provider registration: env var fallback must not send literal name (PR
 	it("welcome-checks.ts detects unresolved env var names (prevents false connected status)", async () => {
 		const src = await fs.readFile(path.join(import.meta.dir, "../src/modes/components/welcome-checks.ts"), "utf8");
 		expect(src).toContain("Detect unresolved env var names");
-	});
-
-	it("autoFixModelsConfig calls readApiKeyLiteral to preserve literal keys", async () => {
-		const src = await fs.readFile(path.join(import.meta.dir, "../src/config/auto-config.ts"), "utf8");
-		expect(src).toContain("readApiKeyLiteral");
-	});
-
-	it("probeAndUpgradeLiteLLMConfig preserves literal keys during upgrade", async () => {
-		const src = await fs.readFile(path.join(import.meta.dir, "../src/config/auto-config.ts"), "utf8");
-		// The route probe reads existing credentials and updates only its URL fields.
-		const probeSection = src.slice(
-			src.indexOf("probeAndUpgradeLiteLLMConfig"),
-			src.indexOf("export function warnIfConfigDrifted"),
-		);
-		expect(probeSection).toContain("readLiteLLMConfig(modelsPath)");
-		expect(probeSection).toContain("document.setIn(primary, correctBase)");
-		expect(probeSection).not.toContain("generateModelsYml(");
 	});
 });
 

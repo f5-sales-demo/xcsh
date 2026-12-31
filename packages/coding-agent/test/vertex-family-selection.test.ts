@@ -1,7 +1,8 @@
 import { beforeAll, expect, test, vi } from "bun:test";
 import { join } from "node:path";
-import { Agent, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import { getBundledModel } from "@f5-sales-demo/pi-ai";
+import { Agent, type AgentTool, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import { type AssistantMessage, getBundledModel } from "@f5-sales-demo/pi-ai";
+import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { TempDir } from "@f5-sales-demo/pi-utils";
 import { ModelRegistry } from "../src/config/model-registry";
@@ -9,10 +10,11 @@ import { Settings } from "../src/config/settings";
 import { SelectorController } from "../src/modes/controllers/selector-controller";
 import { initTheme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
-import { inspectModelFamilyPicker, reviewModelFamily } from "../src/routing/model-families";
+import { inspectModelFamilyPicker, type ModelFamilySelection, reviewModelFamily } from "../src/routing/model-families";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
+import { RequestUserInputTool } from "../src/tools/request-user-input";
 
 beforeAll(() => initTheme());
 
@@ -22,6 +24,7 @@ const routes = {
 	utility: "google-vertex/gemini-helium",
 	balanced: "google-vertex/gemini-4-neon",
 	frontier: "google-vertex/gemini-4-argon",
+	plan: "google-vertex/gemini-4-hydrogen",
 };
 const startingModel = getBundledModel("openai-codex", "gpt-6.1-terra")!;
 
@@ -64,12 +67,14 @@ async function harness() {
 		.mockImplementation(Object.assign(vertexFetch, { preconnect: fetch.preconnect }));
 
 	const manager = SessionManager.create(cwd, join(cwd, "sessions"));
+	const toolRegistry = new Map<string, AgentTool<any>>();
 	const createSession = (sessionManager: SessionManager, modelRegistry: ModelRegistry) =>
 		new AgentSession({
 			agent: new Agent({ initialState: { model: startingModel, tools: [], messages: [] } }),
 			sessionManager,
 			modelRegistry,
 			settings,
+			toolRegistry,
 		});
 	const session = createSession(manager, modelRegistry);
 	let active: Component;
@@ -103,6 +108,19 @@ async function harness() {
 		requests,
 		session,
 		settings,
+		installQuestionTool: () =>
+			toolRegistry.set(
+				"request_user_input",
+				new RequestUserInputTool({
+					cwd,
+					hasUI: true,
+					settings,
+					getSessionFile: () => null,
+					getSessionSpawns: () => null,
+					getPlanModeState: () => session.getPlanModeState(),
+					getUserInteractions: () => session.userInteractions,
+				}),
+			),
 		changeProject: () => {
 			project = "other-fixture-project";
 		},
@@ -150,14 +168,15 @@ test("reviews, applies and resumes the production Gemini assignments through the
 		expect(details).toContain(`Utility · ${routes.utility} · Low`);
 		expect(details).toContain(`Balanced · ${routes.balanced} · Medium`);
 		expect(details).toContain(`Frontier · ${routes.frontier} · High`);
-		expect(details).toContain(`Plan · ${routes.frontier} · High`);
+		expect(details).toContain(`Plan · ${routes.plan} · XHIGH`);
 		expect(details).toContain("Enter: select");
-		expect(details).not.toMatch(/Carbon|Hydrogen|Alternative/i);
+		expect(details).not.toMatch(/Carbon|Alternative/i);
 		expect(h.requests).toEqual(
 			expect.arrayContaining([
 				{ model: "gemini-helium", effort: "LOW" },
 				{ model: "gemini-4-neon", effort: "MEDIUM" },
 				{ model: "gemini-4-argon", effort: "HIGH" },
+				{ model: "gemini-4-hydrogen", effort: "XHIGH" },
 			]),
 		);
 		h.cancel();
@@ -181,13 +200,159 @@ test("reviews, applies and resumes the production Gemini assignments through the
 				model: { id: "gemini-helium" },
 				thinkingLevel: ThinkingLevel.Low,
 			});
-			for (const role of ["slow", "plan"]) {
-				expect(resumed.resolveRoleModelWithThinking(role)).toMatchObject({
-					model: { id: "gemini-4-argon" },
-					thinkingLevel: ThinkingLevel.High,
-				});
-			}
+			expect(resumed.resolveRoleModelWithThinking("slow")).toMatchObject({
+				model: { id: "gemini-4-argon" },
+				thinkingLevel: ThinkingLevel.High,
+			});
+			expect(resumed.resolveRoleModelWithThinking("plan")).toMatchObject({
+				model: { id: "gemini-4-hydrogen" },
+				thinkingLevel: ThinkingLevel.XHigh,
+			});
 			expect(resumed.thinkingLevel).toBe(ThinkingLevel.Medium);
+		} finally {
+			await resumed.dispose();
+		}
+	} finally {
+		await h.close();
+	}
+});
+
+test("a Plan question, picker answer and image-bearing revision use Hydrogen before Default implementation", async () => {
+	const h = await harness();
+	try {
+		const { session } = h;
+		await session.applyModelFamily(family, await h.review(), false);
+		h.installQuestionTool();
+		await session.setPlanModeState({ enabled: true });
+		const requests: Array<{ model: string; effort?: string }> = [];
+		const proposal = (text: string): AssistantMessage["content"] => [
+			{ type: "text", text: `<proposed_plan>\n${text}\n</proposed_plan>` },
+		];
+		session.userInteractions.setQuestionPresenter(async questions => {
+			expect(questions[0]?.id).toBe("format");
+			return { answers: { format: { answers: ["Compact"] } } };
+		});
+		session.agent.streamFn = async (model, context, options) => {
+			const auth = await session.authorizeFamilyAnswerRequest(model, context.messages);
+			requests.push({ model: model.id, effort: auth.planEffort ?? options?.reasoning });
+			let content: AssistantMessage["content"];
+			switch (requests.length) {
+				case 1:
+					content = [
+						{
+							type: "toolCall",
+							id: "question",
+							name: "request_user_input",
+							arguments: {
+								questions: [
+									{
+										id: "format",
+										header: "Format",
+										question: "Which format?",
+										options: [
+											{ label: "Compact", description: "Summary only." },
+											{ label: "Detailed", description: "Include an appendix." },
+										],
+									},
+								],
+							},
+						},
+					];
+					break;
+				case 2:
+					expect(context.messages).toContainEqual(
+						expect.objectContaining({
+							role: "toolResult",
+							content: [{ type: "text", text: expect.stringContaining("Compact") }],
+						}),
+					);
+					content = proposal("Use the compact format.");
+					break;
+				case 3:
+					expect(context.messages).toContainEqual(
+						expect.objectContaining({
+							role: "user",
+							content: expect.arrayContaining([expect.objectContaining({ type: "image" })]),
+						}),
+					);
+					content = proposal("Use the revised compact format.");
+					break;
+				default:
+					content = [{ type: "text", text: "Implementation fixture complete." }];
+			}
+			const reason = requests.length === 1 ? "toolUse" : "stop";
+			const stream = new AssistantMessageEventStream();
+			stream.push({
+				type: "done",
+				reason,
+				message: {
+					role: "assistant",
+					model: model.id,
+					api: model.api,
+					provider: model.provider,
+					content,
+					stopReason: reason,
+					timestamp: Date.now(),
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+				},
+			});
+			return stream;
+		};
+		await session.prompt("Plan a sample report.");
+		await session.waitForIdle();
+		expect(session.conversationPlans.current?.markdown).toBe("Use the compact format.");
+		await session.prompt("Revise the plan using the image.", {
+			images: [{ type: "image", mimeType: "image/png", data: "aW1hZ2U=" }],
+		});
+		await session.waitForIdle();
+		expect(session.conversationPlans.current?.markdown).toBe("Use the revised compact format.");
+		expect(await session.decidePlan(session.conversationPlans.current!.id, "implement")).toEqual({ accepted: true });
+		await session.waitForIdle();
+		expect(requests).toEqual([
+			{ model: "gemini-4-hydrogen", effort: "xhigh" },
+			{ model: "gemini-4-hydrogen", effort: "xhigh" },
+			{ model: "gemini-4-hydrogen", effort: "xhigh" },
+			{ model: "gemini-4-neon", effort: "medium" },
+		]);
+		expect(session.getPlanModeState()).toBeUndefined();
+	} finally {
+		await h.close();
+	}
+});
+
+test("a legacy journal keeps its working routes and requires review before it can plan", async () => {
+	const h = await harness();
+	try {
+		await h.session.applyModelFamily(family, await h.review(), false);
+		const event = h.manager
+			.getBranch()
+			.find(entry => entry.type === "custom" && entry.customType === "routing_event");
+		if (event?.type !== "custom") throw new Error("Missing family entry");
+		const { modelFamily } = (event.data as { state: { modelFamily: ModelFamilySelection } }).state;
+		h.manager.appendCustomEntry("routing_event", {
+			type: "routing_family_state",
+			state: { modelFamily: { ...modelFamily, plan: routes.frontier, planRouteBinding: undefined } },
+		});
+		await h.manager.flush();
+		const resumed = await h.resume();
+		try {
+			await resumed.initializeModelFamily();
+			expect(resumed.model?.id).toBe("gemini-4-neon");
+			expect(await resumed.authorizeFamilyRequest(resumed.model!)).toMatchObject({ apiKey: "fixture-token" });
+			await resumed.setPlanModeState({ enabled: true });
+			await expect(resumed.applyPlanModeModel()).rejects.toThrow("Review and apply the family in /model");
+			await expect(resumed.prompt("Make a plan")).rejects.toThrow("gemini-4-hydrogen");
+			await resumed.applyModelFamily(family, await h.review(), false);
+			await resumed.applyPlanModeModel();
+			expect(resumed.model?.id).toBe("gemini-4-hydrogen");
+			expect(resumed.thinkingLevel).toBe(ThinkingLevel.XHigh);
 		} finally {
 			await resumed.dispose();
 		}

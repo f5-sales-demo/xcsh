@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test";
+import { CombinedAutocompleteProvider } from "@f5-sales-demo/pi-tui";
+import { Settings } from "../src/config/settings";
 import { getBuiltinSlashCommandDiscoveryCandidates } from "../src/extensibility/slash-commands";
 import {
 	inferSlashCommandScope,
@@ -6,6 +8,7 @@ import {
 	type SlashCommandDiscoveryCandidate,
 } from "../src/modes/slash-command-discovery";
 import type { InteractiveModeContext } from "../src/modes/types";
+import { contextRequiredMessage } from "../src/routing/context-admission";
 import { executeBuiltinSlashCommand } from "../src/slash-commands/builtin-registry";
 
 function candidate(
@@ -102,6 +105,7 @@ describe("slash command discovery", () => {
 		const errors: string[] = [];
 		const runtime = {
 			ctx: {
+				session: { hasAuthenticatedXcContext: () => true },
 				editor: { addToHistory() {}, setText() {} },
 				showError: (message: string) => errors.push(message),
 			} as unknown as InteractiveModeContext,
@@ -125,5 +129,42 @@ describe("slash command discovery", () => {
 		expect(inferSlashCommandScope("/work/project/.xcsh/ext.ts", "/work/project", "/home/me")).toBe("project");
 		expect(inferSlashCommandScope("/home/me/.xcsh/ext.ts", "/work/project", "/home/me")).toBe("user");
 		expect(inferSlashCommandScope("/opt/xcsh/ext.ts", "/work/project", "/home/me")).toBe("path");
+	});
+});
+
+it("keeps unbound inventory out of completion and rejects typed picker input before dispatch", async () => {
+	let ready = false;
+	const provider = new CombinedAutocompleteProvider(
+		getBuiltinSlashCommandDiscoveryCandidates(undefined, undefined, undefined, undefined, () => ready),
+	);
+	const candidates = provider.getSlashNameSuggestions("/inven");
+	expect(await provider.getSuggestions(["/inventory "], 0, 11)).toBeNull();
+	expect(provider.getInlineHint(["/inventory "], 0, 11)).toBeNull();
+	expect(provider.getInlineHint(["/console "], 0, 9)).toBe("search <text>");
+	expect(provider.getSlashNameSuggestions("/docs")?.items[0]?.label).toBe("/docs");
+	ready = true;
+	expect(provider.getSlashNameSuggestions("/inven")?.items[0]?.label).toBe("/inventory");
+	ready = false;
+	const warnings: string[] = [];
+	const dispatched: string[] = [];
+	const ctx = {
+		session: { hasAuthenticatedXcContext: () => ready },
+		settings: Settings.isolated(),
+		editor: { addToHistory() {}, setText() {} },
+		showWarning: (message: string) => warnings.push(message),
+	} as unknown as InteractiveModeContext;
+	for (const command of ["/INVENTORY", "/get origin_pool", "/console link origin-pool", "/backup full"]) {
+		expect(
+			await executeBuiltinSlashCommand(command, {
+				ctx,
+				onAccepted: name => dispatched.push(name),
+				handleBackgroundCommand() {},
+			}),
+		).toBe(true);
+	}
+	expect({ candidates, warnings, dispatched }).toEqual({
+		candidates: null,
+		warnings: Array(4).fill(contextRequiredMessage),
+		dispatched: [],
 	});
 });

@@ -17,6 +17,8 @@ export interface InventoryResourceTarget {
 	context?: string;
 	tenant?: string;
 	resourceType?: string;
+	route?: string;
+	rowKey?: string;
 	resourceLabel: string;
 	namespace?: string | null;
 	name: string;

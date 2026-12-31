@@ -7,18 +7,24 @@ import * as ai from "@f5-sales-demo/pi-ai";
 import {
 	ABLITERATION_ROUTES,
 	type AssistantMessage,
+	createThinkingConfig,
+	Effort,
 	getBundledModel,
 	type Model,
 	type ToolResultMessage,
 } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import type { TUI } from "@f5-sales-demo/pi-tui";
+import contextRegression from "../bench/capability-routing/context-regression.json";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { createProjectMarketplaceManager } from "../src/extensibility/plugins/marketplace/project-manager";
+import { EMBEDDED_TERRAFORM_DOCUMENTATION } from "../src/internal-urls/terraform-documentation-assets.generated";
 import type { ArtifactConversation } from "../src/modes/components/artifact-reader";
+import { runPrintMode } from "../src/modes/print-mode";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
+import { canReadFreshHttpInventory } from "../src/routing/context-admission";
 import {
 	evaluateHolmesIntent,
 	holmesAnswerTier,
@@ -29,12 +35,37 @@ import {
 import { ABLITERATION_FAMILY_ID } from "../src/routing/model-families";
 import { createAgentSession } from "../src/sdk";
 import { browserScreenshotHref, readBrowserScreenshot } from "../src/services/browser-screenshots";
-import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
+import {
+	captureNextContextExecution,
+	contextExecutionScope,
+	setContextExecutionDelegatedTenant,
+} from "../src/services/context-execution";
+import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { ContextService } from "../src/services/xcsh-context";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { handleSupport } from "../src/slash-commands/support";
-import { fixtureContextId, saveContextFixture } from "./context-fixture";
+import { authenticatedFixtureStatus, fixtureContextId, saveContextFixture } from "./context-fixture";
+
+function applySavedFixture(
+	session: Awaited<ReturnType<typeof createAgentSession>>["session"],
+	origin: string,
+	token: string,
+	namespace = "demo",
+) {
+	const tenant = new URL(origin).hostname.split(".")[0];
+	session.settings.override("xcsh.contextAuthority", "context");
+	session.settings.override("bash.environment", {
+		XCSH_API_URL: origin,
+		XCSH_API_TOKEN: token,
+		XCSH_CONTEXT_NAME: "fixture",
+		XCSH_TENANT: tenant,
+		XCSH_NAMESPACE: namespace,
+	});
+	vi.spyOn(session.contextService!, "getStatus").mockReturnValue(
+		authenticatedFixtureStatus("fixture", tenant, namespace),
+	);
+}
 
 const question = "What differs between origin pool iris and origin pool orchid in namespace demo?";
 const proposal = {
@@ -49,13 +80,24 @@ const execution = {
 	sensitiveKeys: [],
 };
 const familyIds = {
-	"litellm/anthropic": { utility: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", frontier: "claude-opus-5-5" },
+	"litellm/anthropic": {
+		utility: "claude-haiku-5-5",
+		balanced: "claude-sonnet-5-5",
+		frontier: "claude-opus-5-5",
+		plan: "claude-fable-5-2",
+	},
 	"litellm/openai": { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6.2-sol" },
-	"openai-codex/openai": { utility: "gpt-6-luna", balanced: "gpt-6.1-terra", frontier: "gpt-6.1-terra" },
+	"openai-codex/openai": {
+		utility: "gpt-6-luna",
+		balanced: "gpt-6.1-terra",
+		frontier: "gpt-6.1-terra",
+		plan: "gpt-6.3-astra",
+	},
 	[ABLITERATION_FAMILY_ID]: {
 		utility: "abliterated-model-large-flash",
 		balanced: "abliterated-model-large-flash-v2",
 		frontier: "abliterated-model-large-v2",
+		plan: "arlen-1",
 	},
 };
 type FixtureFamilyId = keyof typeof familyIds;
@@ -93,6 +135,9 @@ function enableFamily(
 				baseUrl,
 				api,
 				id,
+				...(tier === "plan" && {
+					thinking: createThinkingConfig([Effort.High, Effort.Max], "effort", Effort.High),
+				}),
 				...(provider === "abliteration" && { input: tier === "frontier" ? ["text"] : ["text", "image"] }),
 				litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 3_600_000 },
 			} satisfies Model,
@@ -118,6 +163,7 @@ function enableFamily(
 	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
 	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...Object.values(tiers)]);
 	vi.spyOn(registry, "getApiKey").mockResolvedValue("synthetic-key");
+	vi.spyOn(registry, "getApiKeyForProvider").mockResolvedValue("synthetic-key");
 	vi.spyOn(registry, "getAbliterationCatalogBinding").mockResolvedValue("synthetic-binding");
 	vi.spyOn(registry, "getProviderDiscoveryState").mockReturnValue({
 		provider,
@@ -418,6 +464,7 @@ test("requires review before a model can change an XC resource", async () => {
 			toolNames: ["xcsh_api"],
 		}));
 
+		applySavedFixture(session, server.url.origin, "synthetic");
 		let next: Record<string, unknown> | undefined;
 		session.agent.streamFn = (model, context) => {
 			const content: AssistantMessage["content"] = [];
@@ -922,6 +969,11 @@ describe("Holmes initial intent", () => {
 					})
 				).session;
 			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
+			expect(session.resolveRoleModelWithThinking("default")).toMatchObject({
+				model: tiers.balanced,
+				thinkingLevel: family === ABLITERATION_FAMILY_ID ? Effort.High : Effort.Medium,
+			});
+			applySavedFixture(session, server.url.origin, "synthetic");
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			const classifiers: string[] = [];
@@ -1088,6 +1140,7 @@ describe("Holmes initial intent", () => {
 			if (!file) throw new Error("Expected a saved session");
 			await session.dispose();
 			session = await open(await SessionManager.open(file));
+			applySavedFixture(session, server.url.origin, "synthetic");
 			session.agent.streamFn = streamAnswer;
 			await session.prompt("Say hello after reopening.");
 			expectHistoricalReceipts(packets.at(-1)!);
@@ -1271,6 +1324,7 @@ describe("Holmes initial intent", () => {
 				slashCommands: [],
 				toolNames: ["xcsh_api"],
 			}));
+			applySavedFixture(session, server.url.origin, "initial-token");
 			const packets: Parameters<StreamFn>[1][] = [];
 			session.agent.streamFn = (model, context) => {
 				packets.push(context);
@@ -1425,11 +1479,8 @@ for (const family of Object.keys(familyIds) as FixtureFamilyId[]) {
 			}));
 			const context = {
 				getStatus: () => ({
-					credentialSource: "context",
+					...authenticatedFixtureStatus("fixture", "fixture", namespace),
 					activeContextRestoreIdentity: "https://fixture.console.ves.volterra.io",
-					activeContextName: "fixture",
-					activeContextTenant: "fixture",
-					activeContextNamespace: namespace,
 					contextRevision: 1,
 				}),
 				getActiveApiClient: () => ({
@@ -1469,6 +1520,7 @@ for (const family of Object.keys(familyIds) as FixtureFamilyId[]) {
 				XCSH_API_URL: origin,
 				XCSH_API_TOKEN: "fixture-context-token",
 				XCSH_CONTEXT_NAME: "fixture",
+				XCSH_TENANT: "fixture",
 				XCSH_NAMESPACE: namespace,
 			});
 			setContextExecutionDelegatedTenant(session.settings, origin, undefined, true);
@@ -1685,8 +1737,7 @@ test.each([
 	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false, ["xcsh_support"]);
 	const { session, tiers } = fixture;
 	const origin = "https://support-fixture.console.ves.volterra.io";
-	session.settings.set("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "synthetic-support-token" });
-	session.settings.set("xcsh.contextAuthority", "context");
+	applySavedFixture(session, origin, "synthetic-support-token");
 	const requests: string[] = [];
 	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
 		Object.assign(
@@ -1740,8 +1791,7 @@ test("summarizes filtered Support cases inline and resolves follow-up ticket ref
 		subject: "Quota review",
 		description: "Request to increase the quota.",
 	};
-	session.settings.set("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "synthetic-support-token" });
-	session.settings.set("xcsh.contextAuthority", "context");
+	applySavedFixture(session, origin, "synthetic-support-token");
 	const requests: string[] = [];
 	const calls: string[] = [];
 	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
@@ -1841,7 +1891,7 @@ test("summarizes filtered Support cases inline and resolves follow-up ticket ref
 		expect(last()).toMatchObject({ details: { action: "summarize", case: { caseId } } });
 		expect(requests).toHaveLength(9);
 
-		session.settings.set("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "changed-synthetic-token" });
+		applySavedFixture(session, origin, "changed-synthetic-token");
 		await session.prompt("Summarize that ticket");
 		expect(last()).toMatchObject({
 			details: { action: "summarize", synopsis: expect.stringContaining("Enter its ticket number") },
@@ -1963,9 +2013,30 @@ test("context usage deduplicates shared answer assignments and follows Plan Mode
 
 		await session.setPlanModeState({ enabled: true });
 		const plan = session.getContextUsage();
-		expect(plan?.routes?.map(route => route.model)).toEqual([tiers.balanced.id]);
+		expect(plan?.routes?.map(route => route.model)).toEqual(["gpt-6.3-astra"]);
 		expect(plan?.limitingRoute?.contextWindow).toBe(48_000);
 		expect(plan?.percent).toBeLessThan(100);
+	} finally {
+		await fixture.close();
+	}
+});
+
+test("a dedicated Plan answer that exceeds capacity never falls back to a working route", async () => {
+	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false);
+	try {
+		const { session } = fixture;
+		await session.setPlanModeState({ enabled: true });
+		const plan = session.resolveRoleModel("plan")!;
+		plan.contextWindow = 1_024;
+		const send = vi.fn((model: Model) => fixtureStream(fixtureReply(model, [{ type: "text", text: "Unexpected" }])));
+		session.agent.streamFn = send;
+		await session.prompt("Plan a sample report.");
+		expect(send).not.toHaveBeenCalled();
+		expect(session.messages.findLast(message => message.role === "assistant")).toMatchObject({
+			model: "gpt-6.3-astra",
+			stopReason: "error",
+			errorMessage: expect.stringContaining("Shorten the input, use /compact"),
+		});
 	} finally {
 		await fixture.close();
 	}
@@ -2440,6 +2511,7 @@ test.each([false, true])(
 		);
 		try {
 			const { session } = fixture;
+			applySavedFixture(session, "https://synthetic.console.ves.volterra.io", "synthetic-token");
 			let phase: "combined" | "range" | "guidance" | "link" | "paraphrase" = "combined";
 			const classifierCalls: string[] = [];
 			const chromeCalls: string[] = [];
@@ -2628,6 +2700,73 @@ test("answers the catalog part when a compound turn has no verified documentatio
 	}
 });
 
+test("ordered context regression observes tool dispatch, scope, and visible results", async () => {
+	const { conversation } = contextRegression;
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, conversation.tools);
+	const { session, manager } = fixture;
+	const calls: string[] = [];
+	const transport: { method: string; path: string }[] = [];
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const request = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+				const url = new URL(input instanceof Request ? input.url : input);
+				expect(url.origin).toBe(origin);
+				if (init?.method !== "HEAD") transport.push({ method: init?.method ?? "GET", path: url.pathname });
+				return Response.json({ items: [] });
+			},
+			{ preconnect() {} },
+		),
+	);
+	const unsubscribe = session.subscribe(event => {
+		if (event.type === "tool_execution_start") calls.push(event.toolName);
+	});
+	session.agent.streamFn = (model, context) => {
+		expect(context.tools?.some(tool => tool.name === "bash")).not.toBe(true);
+		return fixtureStream(fixtureReply(model, [{ type: "text", text: "fixture answer" }]));
+	};
+	try {
+		let current = "none";
+		for (const step of conversation.steps) {
+			if (current !== step.context) {
+				current = step.context;
+				if (current === "none") {
+					session.settings.override("xcsh.contextAuthority", "environment");
+					session.settings.override("bash.environment", {});
+				} else {
+					const namespace = current === "staging" ? "staging" : "demo";
+					applySavedFixture(session, origin, "synthetic-token", namespace);
+					const status = authenticatedFixtureStatus("fixture", "synthetic", namespace);
+					if (current === "expired") status.tokenHealth = "expired";
+					if (current === "rejected") status.authStatus = "auth_error";
+					vi.spyOn(session.contextService!, "getStatus").mockReturnValue(status);
+					manager.appendContextChange("fixture", "synthetic", namespace);
+				}
+			}
+			calls.length = 0;
+			transport.length = 0;
+			await session.prompt(step.prompt);
+			expect(calls, step.prompt).toEqual(step.calls);
+			const outcome = EMBEDDED_TERRAFORM_DOCUMENTATION
+				? step.outcome
+				: (step.outcomeWithoutTerraformCorpus ?? step.outcome);
+			expect(JSON.stringify(session.messages.at(-1)), step.prompt).toContain(JSON.stringify(outcome).slice(1, -1));
+			if (step.scope) {
+				expect(session.contextService!.getStatus().activeContextScope).toBe(step.scope);
+				expect(transport).toEqual([
+					{ method: "POST", path: "/api/config/namespaces/system/all_application_inventory" },
+				]);
+			} else {
+				expect(transport, step.prompt).toEqual([]);
+			}
+		}
+	} finally {
+		unsubscribe();
+		request.mockRestore();
+		await fixture.close();
+	}
+});
+
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([false, true])(
 	"dispatches screenshot and non-screenshot tools with the Chrome plugin installed = %s",
 	async installed => {
@@ -2807,3 +2946,366 @@ test.each(["?", "? Do not take screenshots."])(
 		}
 	},
 );
+
+test.each([
+	"And what about the HTTP load balancers in example-old?",
+	"Now how about load balancers in namespace example-old?",
+])("recognizes a complete inventory follow-up in the verified active namespace: %s", question => {
+	const manager = SessionManager.inMemory(process.cwd());
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const binding = createTenantSessionBinding(manager.getCwd(), "fixture", origin, { kind: "operating" });
+	manager.appendContextChange("fixture", "synthetic", "demo", origin, { owner: binding });
+	const result = manager.appendMessage(
+		fixtureReply(getBundledModel("anthropic", "claude-sonnet-4-5")!, [{ type: "text", text: "Previous inventory." }]),
+	);
+	manager.appendContextChange("fixture", "synthetic", "example-old", origin, { owner: binding });
+	const branch = manager.getBranch();
+	const index = branch.findIndex(entry => entry.id === result);
+	expect(canReadFreshHttpInventory(question, "example-old", binding, branch, index)).toBe(true);
+	const other = createTenantSessionBinding(manager.getCwd(), "other-fixture", origin, { kind: "operating" });
+	expect(canReadFreshHttpInventory(question, "example-old", other, branch, index)).toBe(false);
+});
+
+test.each([
+	["pointer-only follow-up", "And what about them in example-old?", "synthetic"],
+	["different namespace", "And what about the HTTP load balancers in demo?", "synthetic"],
+	["ambiguous namespace list", "And what about the HTTP load balancers in example-old and demo?", "synthetic"],
+	["prior tenant", "And what about the HTTP load balancers in example-old?", "other-tenant"],
+] as const)("blocks a stale inventory %s before any model or XC read", async (_label, followUp, priorTenant) => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_api"]);
+	const { session, manager } = fixture;
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const priorOrigin = `https://${priorTenant}.console.ves.volterra.io`;
+	const priorBinding = createTenantSessionBinding(manager.getCwd(), "fixture", priorOrigin, { kind: "operating" });
+	const binding = createTenantSessionBinding(manager.getCwd(), "fixture", origin, { kind: "operating" });
+	manager.appendContextChange("fixture", priorTenant, "demo", priorOrigin, { owner: priorBinding });
+	manager.appendMessage(
+		fixtureReply(
+			getBundledModel("anthropic", "claude-sonnet-4-5")!,
+			[
+				{
+					type: "toolCall",
+					id: "inventory_fixture",
+					name: "xcsh_api",
+					arguments: { method: "GET", path: "/api/config/namespaces/demo/http_loadbalancers" },
+				},
+			],
+			"toolUse",
+		),
+	);
+	applySavedFixture(session, origin, "synthetic-token", "example-old");
+	vi.spyOn(session.contextService!, "getStatus").mockReturnValue({
+		...authenticatedFixtureStatus("fixture", "synthetic", "example-old"),
+		activeContextBinding: binding,
+	});
+	manager.appendContextChange("fixture", "synthetic", "example-old", origin, { owner: binding });
+	const model = vi.fn(() => {
+		throw new Error("The stale inventory reference reached a model.");
+	});
+	session.agent.streamFn = model;
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async () => {
+				throw new Error("The stale inventory reference reached XC.");
+			},
+			{ preconnect() {} },
+		),
+	);
+	try {
+		await session.prompt(followUp);
+		expect(JSON.stringify(session.messages.at(-1))).toContain(
+			"The previous result belongs to a different F5 XC scope.",
+		);
+		expect(model).not.toHaveBeenCalled();
+		expect(fetch).not.toHaveBeenCalled();
+	} finally {
+		fetch.mockRestore();
+		await fixture.close();
+	}
+});
+
+const scopeChanges = ["tenant", "namespace", "away and back", "removed", "expired"] as const;
+type ScopeChange = (typeof scopeChanges)[number];
+
+function changeFixtureScope(
+	session: Awaited<ReturnType<typeof createAgentSession>>["session"],
+	origin: string,
+	change: ScopeChange,
+): void {
+	if (change === "tenant") {
+		applySavedFixture(session, "https://different.console.ves.volterra.io", "synthetic-token");
+	} else if (change === "namespace" || change === "away and back") {
+		applySavedFixture(session, origin, "synthetic-token", "staging");
+		setContextExecutionDelegatedTenant(session.settings, origin);
+		if (change === "away and back") {
+			applySavedFixture(session, origin, "synthetic-token", "demo");
+			setContextExecutionDelegatedTenant(session.settings, origin);
+		}
+	} else {
+		const status = authenticatedFixtureStatus("fixture", "synthetic", "demo");
+		vi.spyOn(session.contextService!, "getStatus").mockReturnValue(
+			change === "expired"
+				? { ...status, tokenHealth: "expired" }
+				: { ...status, credentialSource: "none", authStatus: "unknown", activeContextName: null },
+		);
+	}
+}
+
+function scopeChangeGuidance(change: ScopeChange): string {
+	return change === "removed" || change === "expired"
+		? "Select an authenticated F5 XC context"
+		: "active F5 XC context or namespace changed";
+}
+
+test.each(scopeChanges)("a scoped turn stops before fallback inference after its context becomes %s", async change => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_api"]);
+	const { session, manager } = fixture;
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const send = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async () => {
+				throw new Error("Unexpected fixture transport");
+			},
+			{ preconnect() {} },
+		),
+	);
+	try {
+		applySavedFixture(session, origin, "synthetic-token");
+		const packets: string[] = [];
+		session.agent.streamFn = (model, packet) => {
+			const classifier = packet.systemPrompt?.startsWith("Classify the question.");
+			packets.push(classifier ? "classifier" : "fallback");
+			if (classifier) changeFixtureScope(session, origin, change);
+			return fixtureStream(fixtureReply(model, [{ type: "text", text: "fixture declined to produce a plan" }]));
+		};
+		const entries = manager.getBranch().length;
+		await session.prompt(question);
+		const turn = manager.getBranch().slice(entries);
+		expect(turn.filter(entry => entry.type === "message" && entry.message.role === "user")).toHaveLength(1);
+		expect(turn.filter(entry => entry.type === "custom_message")).toHaveLength(1);
+		expect(packets).toEqual(["classifier"]);
+		expect(send).not.toHaveBeenCalled();
+		expect(JSON.stringify(session.messages.at(-1))).toContain(scopeChangeGuidance(change));
+	} finally {
+		send.mockRestore();
+		await fixture.close();
+	}
+});
+
+test.each(scopeChanges)("%s context transition between prepared calls stops tenant dispatch", async change => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_docs", "xcsh_api"]);
+	const { session } = fixture;
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const calls: string[] = [];
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async () => {
+				throw new Error("Unexpected network request");
+			},
+			{ preconnect() {} },
+		),
+	);
+	applySavedFixture(session, origin, "synthetic-token", "demo");
+	const unsubscribe = session.subscribe(event => {
+		if (event.type === "tool_execution_start") calls.push(event.toolName);
+		if (event.type === "tool_execution_end" && event.toolName === "xcsh_docs") {
+			changeFixtureScope(session, origin, change);
+		}
+	});
+	try {
+		await session.prompt(contextRegression.conversation.steps.find(step => step.scope)!.prompt);
+		expect(calls).toEqual(["xcsh_docs"]);
+		expect(fetch).not.toHaveBeenCalled();
+		expect(JSON.stringify(session.messages.at(-1))).toContain(scopeChangeGuidance(change));
+	} finally {
+		unsubscribe();
+		fetch.mockRestore();
+		await fixture.close();
+	}
+});
+
+test.each([
+	["SDK", "direct"],
+	["SDK", "support operating"],
+	["SDK", "managed"],
+	["print", "direct"],
+	["print", "support operating"],
+	["print", "managed"],
+] as const)(
+	"%s %s reads reach the admitted namespace and stop if it changes during a retry",
+	async (surface, scope) => {
+		const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_api"]);
+		const { session, manager } = fixture;
+		const operating = scope === "direct" ? "synthetic" : "support-fixture";
+		const origin = "https://" + operating + ".console.ves.volterra.io";
+		const delegated =
+			scope === "managed" ? { routeName: "customer-fixture", tenantId: "customer-fixture-id" } : undefined;
+		const apiBase = delegated ? origin + "/managed_tenant/" + delegated.routeName : origin;
+		const apply = (namespace: string) => {
+			applySavedFixture(session, origin, "synthetic-token", namespace);
+			setContextExecutionDelegatedTenant(
+				session.settings,
+				apiBase,
+				delegated,
+				scope === "direct" ? undefined : true,
+			);
+			vi.spyOn(session.contextService!, "getStatus").mockReturnValue({
+				...authenticatedFixtureStatus("fixture", operating, namespace),
+				activeManagedTenant: delegated?.routeName,
+				activeContextScope: contextExecutionScope(captureNextContextExecution(session.settings)),
+			});
+		};
+		const path = "/api/config/namespaces/demo/origin_pools/iris";
+		const requests: string[] = [];
+		let invalidating = false;
+		const send = vi.spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(
+				async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+					const url = new URL(input instanceof Request ? input.url : input);
+					requests.push([init?.method ?? "GET", url.href].join(" "));
+					if (!invalidating) return Response.json({ metadata: { name: "iris", namespace: "demo" } });
+					apply("staging");
+					return Response.json({}, { status: 429, headers: { "Retry-After": "1" } });
+				},
+				{ preconnect() {} },
+			),
+		);
+		const packets: string[] = [];
+		const modelStream = vi.spyOn(ai, "streamSimple").mockImplementation((model, packet) => {
+			const last = packet.messages.at(-1);
+			if (last?.role === "toolResult") {
+				packets.push("follow-up");
+				return fixtureStream(fixtureReply(model, [{ type: "text", text: "Fixture read completed." }]));
+			}
+			packets.push("initial");
+			return fixtureStream(
+				fixtureReply(
+					model,
+					[
+						{
+							type: "toolCall",
+							name: "xcsh_api",
+							id: crypto.randomUUID(),
+							arguments: { method: "GET", path, fresh: true },
+						},
+					],
+					"toolUse",
+				),
+			);
+		});
+		const submit = async () => {
+			const initialMessage = "Use xcsh_api to GET " + path;
+			if (surface === "SDK") await session.prompt(initialMessage);
+			else await runPrintMode(session, { mode: "text", initialMessage });
+		};
+		try {
+			apply("demo");
+			await manager.setSessionName("XC scope fixture", "user");
+			await submit();
+			expect(requests).toEqual(["GET " + apiBase + path]);
+			expect(packets).toEqual(["initial", "follow-up"]);
+			expect(JSON.stringify(session.messages.at(-1))).toContain("Fixture read completed.");
+
+			requests.length = 0;
+			packets.length = 0;
+			invalidating = true;
+			const start = manager.getBranch().length;
+			await submit();
+			expect(requests).toEqual(["GET " + apiBase + path]);
+			expect(packets).toEqual(["initial"]);
+			expect(JSON.stringify(manager.getBranch().slice(start))).toContain(scopeChangeGuidance("namespace"));
+		} finally {
+			modelStream.mockRestore();
+			send.mockRestore();
+			await fixture.close();
+		}
+	},
+);
+
+test("conversation discovers scoped tools only in an authenticated applied context", async () => {
+	const scoped = ["xcsh_api", "xcsh_quotas", "xcsh_tenant-overview"];
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, [
+		...scoped,
+		"xcsh_console",
+		"xcsh_docs",
+		"read",
+	]);
+	const { session, manager } = fixture;
+	const packets: import("@f5-sales-demo/pi-ai").Context[] = [];
+	const stream = vi.spyOn(ai, "streamSimple").mockImplementation((model, packet) => {
+		packets.push(packet);
+		return fixtureStream(fixtureReply(model, [{ type: "text", text: "Synthetic greeting." }]));
+	});
+	const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected external request"));
+	const origin = "https://fixture.console.ves.volterra.io";
+	const status = vi.spyOn(session.contextService!, "getStatus");
+	const initialStatus = session.contextService!.getStatus();
+	const publicTools = ["xcsh_console", "xcsh_docs", "read"];
+	const indexedNames = () => session.getDiscoverableToolSearchIndex().documents.map(({ tool }) => tool.name);
+	async function check(name: string, ready: boolean) {
+		const visible = ready ? scoped : [];
+		expect(
+			session
+				.getDiscoverableTools()
+				.map(tool => tool.name)
+				.filter(tool => scoped.includes(tool)),
+		).toEqual(visible);
+		expect(indexedNames().filter(tool => scoped.includes(tool))).toEqual(visible);
+		expect(session.getActiveToolNames().filter(tool => scoped.includes(tool))).toEqual(visible);
+		expect(await session.activateDiscoveredTools(scoped)).toEqual(visible);
+		await session.prompt(`Say hello. Use ${name} as the greeting.`);
+		const packet = packets.pop();
+		expect(packets).toHaveLength(0);
+		expect(packet?.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining([...visible, ...publicTools]));
+		expect(packet?.tools?.filter(tool => scoped.includes(tool.name)).map(tool => tool.name)).toEqual(visible);
+		const console = packet?.tools?.find(tool => tool.name === "xcsh_console");
+		if (ready) {
+			expect(console?.parameters.properties.action.anyOf.map((action: { const: string }) => action.const)).toEqual([
+				"search",
+				"link",
+				"navigate",
+				"walkthrough",
+				"inventory",
+			]);
+		} else {
+			expect(console?.parameters.properties.action.const).toBe("search");
+			expect(console?.parameters.properties).not.toHaveProperty("namespace");
+		}
+	}
+	try {
+		await manager.setSessionName("XC discovery fixture", "user");
+		await check("fresh", false);
+		session.settings.override("bash.environment", { XCSH_API_URL: origin, XCSH_API_TOKEN: "synthetic" });
+		status.mockReturnValue({ ...initialStatus, credentialSource: "environment", authStatus: "connected" });
+		await check("ambient", false);
+
+		applySavedFixture(session, origin, "synthetic");
+		const connected = session.contextService!.getStatus();
+		status.mockReturnValue({ ...connected, authStatus: "auth_error" });
+		await check("invalid", false);
+		status.mockReturnValue(connected);
+		await check("direct", true);
+		status.mockReturnValue({ ...connected, tokenHealth: "expired" });
+		await check("expired", false);
+
+		const delegated = { routeName: "managed", tenantId: "managed-id" };
+		setContextExecutionDelegatedTenant(session.settings, `${origin}/managed_tenant/managed`, delegated, true);
+		status.mockReturnValue({
+			...connected,
+			activeManagedTenant: delegated.routeName,
+			activeContextScope: contextExecutionScope(captureNextContextExecution(session.settings)),
+		});
+		await check("delegated", true);
+
+		session.settings.override("xcsh.contextAuthority", "environment");
+		session.settings.override("bash.environment", {});
+		status.mockReturnValue(initialStatus);
+		await check("removed", false);
+		expect(fetch).not.toHaveBeenCalled();
+	} finally {
+		status.mockRestore();
+		fetch.mockRestore();
+		stream.mockRestore();
+		await fixture.close();
+	}
+});

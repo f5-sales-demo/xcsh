@@ -53,11 +53,15 @@ export class AgentStorage {
 			);
 		}
 
-		this.#initializeSchema();
-		this.#hardenPermissions(dbPath);
-
-		// Create AuthCredentialStore with our open database
-		this.#authStore = new AuthCredentialStore(this.#db);
+		try {
+			// Validate the credential schema before changing the shared database.
+			this.#authStore = new AuthCredentialStore(this.#db);
+			this.#initializeSchema();
+			this.#hardenPermissions(dbPath);
+		} catch (error) {
+			this.#db.close();
+			throw error;
+		}
 
 		this.#listSettingsStmt = this.#db.prepare("SELECT key, value FROM settings");
 		this.#upsertModelUsageStmt = this.#db.prepare(
@@ -98,7 +102,7 @@ CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);
 
 		if (!hasSettingsTable) {
 			this.#db.run(`
-CREATE TABLE settings (
+CREATE TABLE IF NOT EXISTS settings (
 	key TEXT PRIMARY KEY,
 	value TEXT NOT NULL,
 	updated_at INTEGER NOT NULL DEFAULT (${SQLITE_NOW_EPOCH})
@@ -163,10 +167,6 @@ CREATE TABLE settings (
 	}
 
 	#migrateSchema(fromVersion: number): void {
-		if (fromVersion < 4) {
-			// v3 → v4: Add disabled column to auth_credentials (handled by AuthCredentialStore)
-			// Nothing to do here - AuthCredentialStore will handle this migration
-		}
 		if (fromVersion < 5) {
 			this.#migrateSchemaV4ToV5();
 		}
@@ -444,13 +444,6 @@ FROM model_usage_legacy
 			fs.chmodSync(dir, 0o700);
 		} catch (error) {
 			logger.warn("AgentStorage failed to chmod agent dir", { path: dir, error: String(error) });
-		}
-
-		if (!fs.existsSync(dbPath)) return;
-		try {
-			fs.chmodSync(dbPath, 0o600);
-		} catch (error) {
-			logger.warn("AgentStorage failed to chmod db file", { path: dbPath, error: String(error) });
 		}
 	}
 }

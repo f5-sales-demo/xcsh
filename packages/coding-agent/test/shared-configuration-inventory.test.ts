@@ -3,6 +3,7 @@ import { Agent, type AgentTool } from "@f5-sales-demo/pi-agent-core";
 import { type AssistantMessage, getBundledModel } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { Type } from "@sinclair/typebox";
+import { remainingSharedReportFixtures } from "../scripts/shared-report-fixtures";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import type { ConsoleRoute } from "../src/internal-urls/console-link-types";
@@ -29,6 +30,8 @@ import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";
 import { XcshConsoleTool } from "../src/tools/xcsh-console";
+
+import { authenticatedFixtureStatus } from "./context-fixture";
 
 const workspace = "shared-configuration";
 const tenant = "example-corp";
@@ -322,7 +325,17 @@ test.each([
 	const auth = await AuthStorage.create(":memory:");
 	auth.setRuntimeApiKey(model.provider, "test-key");
 	const journal = SessionManager.inMemory();
-	const settings = Settings.isolated({ "compaction.enabled": false });
+	const settings = Settings.isolated({
+		"compaction.enabled": false,
+		"xcsh.contextAuthority": "context",
+		"bash.environment": {
+			XCSH_API_TOKEN: secret,
+			XCSH_API_URL: origin,
+			XCSH_CONTEXT_NAME: tenant,
+			XCSH_TENANT: tenant,
+			XCSH_NAMESPACE: namespace,
+		},
+	});
 	const reads: { routeId: string | undefined; namespace: string | undefined }[] = [];
 	let session: AgentSession | undefined;
 	const consoleTool = new XcshConsoleTool({
@@ -387,6 +400,7 @@ test.each([
 		settings,
 		modelRegistry: new ModelRegistry(auth),
 		toolRegistry: new Map<string, AgentTool>(tools.map(tool => [tool.name, tool])),
+		contextService: { getStatus: () => authenticatedFixtureStatus(tenant, tenant, namespace) } as ContextService,
 	});
 	try {
 		await session.prompt(question);
@@ -415,6 +429,7 @@ test.each(["denied", "context change", "matching tool checkpoint", "unrelated to
 				XCSH_API_TOKEN: secret,
 				XCSH_API_URL: origin,
 				XCSH_CONTEXT_NAME: tenant,
+				XCSH_TENANT: tenant,
 				XCSH_NAMESPACE: "active",
 			},
 		});
@@ -446,11 +461,8 @@ test.each(["denied", "context change", "matching tool checkpoint", "unrelated to
 		});
 		const context = {
 			getStatus: () => ({
-				activeContextName: tenant,
-				activeContextTenant: tenant,
-				activeContextNamespace: "active",
+				...authenticatedFixtureStatus(tenant, tenant, "active"),
 				activeContextRestoreIdentity: "restore-binding",
-				credentialSource: "context",
 				contextRevision: revision,
 			}),
 			getActiveApiClient: () => wrappedClient,
@@ -579,5 +591,379 @@ test.each(["denied", "context change", "matching tool checkpoint", "unrelated to
 			await session.dispose();
 			auth.close();
 		}
+	},
+);
+
+test.each([
+	[
+		"Certificates",
+		{ manual: {}, infos: [{ issuer: "Example CA", public_key_algorithm: "RSA" }], private_key: secret },
+		["Manual", "Example CA", "RSA"],
+	],
+	[
+		"Public IP Addresses",
+		{
+			ip: "192.0.2.4",
+			virtual_sites: [
+				{ name: "edge-site", namespace },
+				{ name: "foreign-site", tenant: "other" },
+			],
+		},
+		["192.0.2.4", "shared/edge-site", "Unavailable"],
+	],
+	[
+		"Routes",
+		{ routes: [{ match: [{}], route_redirect: {} }, { route_direct_response: { response_body_encoded: secret } }] },
+		["Ordered routes", "| Redirect | 1 |", "| Direct response |"],
+	],
+	[
+		"Virtual Sites",
+		{ site_type: "CUSTOMER_EDGE", site_selector: { expressions: ["region=west"] } },
+		["CUSTOMER\\_EDGE", "region=west"],
+	],
+	[
+		"Workload Flavors",
+		{ vcpus: 2, memory: "1536", ephemeral_storage: "3072" },
+		["| Memory (MiB) | 1536 |", "| Ephemeral Storage (MiB) | 3072 |"],
+	],
+	[
+		"App Types",
+		{ features: [{ type: "BUSINESS_LOGIC_MARKUP" }], business_logic_markup_setting: { enable: {} } },
+		["BUSINESS\\_LOGIC\\_MARKUP", "| API Discovery | Enabled |"],
+	],
+	[
+		"Secret Policies",
+		{ rule_list: { rules: [{ metadata: { name: "permit-worker" }, spec: { action: "ALLOW" } }] }, allow_f5xc: false },
+		["permit-worker", "ALLOW", "| F5 XC decryption access | Disabled |"],
+	],
+	[
+		"Service Policies",
+		{ rule_list: { rules: [{ metadata: { name: "first-rule" }, spec: { action: "DENY" } }] }, any_server: {} },
+		["first-rule", "DENY", "| Server match | Any server |"],
+	],
+	[
+		"Malicious User Mitigation",
+		{ mitigation_type: { rules: [{ threat_level: { medium: {} }, mitigation_action: { captcha_challenge: {} } }] } },
+		["| Medium | CAPTCHA challenge |", "| Mitigation rules | 1 |"],
+	],
+] as const)("renders the named %s API fields with a bounded Summary", async (label, spec, markers) => {
+	const route = routeFor(label);
+	const document = await readInventoryResourceDocument(
+		responseFor({ ...item, spec }),
+		route,
+		item.name,
+		subject,
+		new Map(),
+		() => {},
+		signal,
+		{
+			console: context,
+			analyze: async analysis => {
+				const input = JSON.stringify(analysis.prepare());
+				for (const excluded of [secret, "foreign-site", "edge-site", "Example CA", "region=west", "first-rule"])
+					expect(input).not.toContain(excluded);
+				return analysis.render('{"order":["setting1"]}');
+			},
+		},
+	);
+	for (const marker of markers) expect(document?.markdown).toContain(marker);
+	expect(document?.markdown).not.toContain(secret);
+	expect(document?.markdown).not.toContain("foreign-site");
+	expect(document?.consoleLinks?.size).toBe(1);
+	expect(await document?.analyze?.(signal)).toContain("named object");
+});
+
+test("keeps the verified workload report when the model fails and rejects an expired scope", async () => {
+	const route = routeFor("Workload Flavors");
+	const abort = new AbortController();
+	const document = await readInventoryResourceDocument(
+		responseFor({ ...item, spec: { vcpus: 3, memory: "512" } }),
+		route,
+		item.name,
+		subject,
+		new Map(),
+		() => abort.signal.throwIfAborted(),
+		signal,
+		{
+			analyze: async () => {
+				throw new Error("Fixture model unavailable");
+			},
+		},
+	);
+	expect(document?.markdown).toContain("| Memory (MiB) | 512 |");
+	expect(await document?.analyze?.(signal)).toContain("Memory (MiB) · 512");
+	abort.abort();
+	await expect(document!.analyze!(signal)).rejects.toThrow();
+});
+
+test("preserves the resource heading and coverage on a named response without configuration", async () => {
+	const document = await readInventoryResourceDocument(
+		responseFor({ ...item, spec: {} }),
+		routeFor("Virtual Sites"),
+		item.name,
+		subject,
+		new Map(),
+		() => {},
+		signal,
+		{
+			analyze: async () => {
+				throw new Error("No usable settings");
+			},
+		},
+	);
+	expect(document?.markdown).toContain("XC returned no verified settings");
+	expect(document?.analyze).toBeUndefined();
+});
+
+test.each([
+	[
+		"ACME Issuers",
+		{
+			server: `https://user:${secret}@issuer.example.test/directory?account=${secret}#private`,
+			email: ["operator@example.test"],
+			external_account_binding: { key_id: secret, hmac_key_secret_ref: { name: secret } },
+			fallback_issuer_ref: [
+				{ name: "alternate-ca", namespace },
+				{ name: "foreign-ca", tenant: "other" },
+			],
+		},
+		[
+			"https://issuer.example.test",
+			"| Account contacts | 1 |",
+			"| External account binding | Configured |",
+			"shared/alternate-ca",
+		],
+	],
+	[
+		"Intermediate Certificate Chains",
+		{
+			infos: [{ common_name: "Example Intermediate CA", issuer: "Example Root CA", expiry: "2030-01-02T03:04:05Z" }],
+			certificate_url: secret,
+		},
+		["Example Intermediate CA", "Example Root CA", "2030-01-02T03:04:05Z"],
+	],
+	[
+		"Root CA Certificates",
+		{ infos: [{ common_name: "Example Root CA", public_key_algorithm: "RSA" }], trusted_ca_url: secret },
+		["Example Root CA", "RSA", "| Reported certificates | 1 |"],
+	],
+] as const)("renders safe named %s metadata and summary evidence", async (label, spec, markers) => {
+	const document = await readInventoryResourceDocument(
+		responseFor({ ...item, spec }),
+		routeFor(label),
+		item.name,
+		subject,
+		new Map(),
+		() => {},
+		signal,
+		{
+			console: context,
+			analyze: async analysis => {
+				const evidence = JSON.stringify(analysis.prepare());
+				expect(evidence).not.toContain("issuer.example.test");
+				expect(evidence).not.toContain("Example Root CA");
+				expect(evidence).not.toContain("alternate-ca");
+				expect(evidence).not.toContain(secret);
+				return analysis.render('{"order":["setting1"]}');
+			},
+		},
+	);
+	for (const marker of markers) expect(document?.markdown).toContain(marker);
+	for (const forbidden of [secret, "operator@example.test", "/directory", "foreign-ca"])
+		expect(document?.markdown).not.toContain(forbidden);
+	expect(document?.consoleLinks?.size).toBe(1);
+	expect(await document?.analyze?.(signal)).toContain("named object");
+});
+
+test.each([
+	[
+		"Container Registries",
+		{
+			registry: `https://credential:${secret}@registry.example.test/team?key=${secret}`,
+			user_name: "operator",
+			email: "operator@example.test",
+		},
+		["| Registry host | registry.example.test |", "| Username | Configured |", "| Contact | Configured |"],
+	],
+	[
+		"Global Log Receiver",
+		{
+			http_receiver: {
+				url: `https://sink.example.test/api?key=${secret}`,
+				headers: [{ name: "authorization", value: secret }],
+			},
+			ns_current: {},
+			request_logs: {},
+			dns_logs: {},
+		},
+		[
+			"| Receiver type | HTTP |",
+			"| Namespace selection | Current namespace |",
+			"| Configured streams | DNS, Requests |",
+		],
+	],
+] as const)("reports verified %s fields without transport credentials", async (label, spec, markers) => {
+	const document = await readInventoryResourceDocument(
+		responseFor({ ...item, spec }),
+		routeFor(label),
+		item.name,
+		subject,
+		new Map(),
+		() => {},
+		signal,
+		{
+			console: context,
+			analyze: async analysis => {
+				const input = JSON.stringify(analysis.prepare());
+				for (const value of ["registry.example.test", "sink.example.test", "operator", secret])
+					expect(input).not.toContain(value);
+				return analysis.render('{"order":["setting1"]}');
+			},
+		},
+	);
+	for (const marker of markers) expect(document?.markdown).toContain(marker);
+	for (const value of ["sink.example.test", "operator", "credential:", "/team", secret])
+		expect(document?.markdown).not.toContain(value);
+	expect(await document?.analyze?.(signal)).toContain("named object");
+	expect(document?.consoleLinks?.size).toBe(1);
+});
+
+const transportValue = "fixture-private-transport-value";
+const reportFixtures = remainingSharedReportFixtures(namespace, tenant, transportValue);
+const firstFacts: Readonly<Record<string, string>> = {
+	advertise_policy: "Protocol · TCP",
+	alert_policy: "Receivers · 1",
+	alert_receiver: "Delivery channel · Slack",
+	api_definition: "Schema coverage · Strict",
+	cdn_cache_rule: "Cache action · Eligible",
+	report_config: "Report type · WAAP",
+	ticket_tracking_system: "Ticket system · Jira",
+	forward_proxy_policy: "Policy action · Ordered rules",
+	authorization_server: "Last JWKS fetch status · STATUS_SUCCEEDED",
+	kms_key: "Sensitivity · SENSITIVITY_HIGH",
+	kms_policy: "Policy rules · 2",
+	kms_policy_rule: "Action · NEXT_POLICY",
+	bgp_asn_set: "ASN entries · 2",
+	ip_prefix_set: "IPv4 prefix entries · 1",
+	rate_limiter: "Configured limits · 1",
+	user_identification: "Identification rules · 2",
+	waf_exclusion_policy: "Exclusion rules · 1",
+};
+
+const kmsReportRows: Readonly<Record<string, readonly string[]>> = {
+	kms_key: ["| Policies | 2 |", "shared/fixture-kms-policy", "Unavailable"],
+	kms_policy: ["| Policy rules | 2 |", "Unavailable"],
+	kms_policy_rule: [
+		"| Operations | OperSign, OperGet |",
+		"| Named client condition | Configured |",
+		"| Exact client matches | 1 |",
+		"| Client regular expressions | 1 |",
+		"| Selector expressions | 1 |",
+		"| Label match keys | 1 |",
+	],
+};
+
+test.each(Object.entries(reportFixtures))(
+	"loads the %s named report, Console link and Summary",
+	async (kind, fixture) => {
+		const route = routes.find(
+			route => route.reader?.kind === "collection" && route.reader.detail?.objectKind === kind,
+		);
+		if (!route || route.reader?.kind !== "collection")
+			throw new Error(`Missing Shared Configuration route for ${kind}`);
+
+		const catalog = require("../src/internal-urls/console-links.generated.json") as ConsoleRoute[];
+		const drawer = catalog.find(entry => entry[0] === route.detailRoute);
+		const page = drawer?.[6][0] ? drawer : catalog.find(entry => entry[0] === route.id);
+		expect(page).toBeDefined();
+		const expectedUrl = origin + page![1].replace("{name}", item.name);
+		const requestPath = `${route.reader.path.replace("{namespace}", namespace)}/${item.name}`;
+		const client = new XCSHApiClient({
+			apiUrl: origin,
+			apiToken: secret,
+			fetch: async (input, init) => {
+				expect(new URL(String(input)).pathname).toBe(requestPath);
+				expect(init?.method).toBe("GET");
+				return Response.json({ ...item, spec: fixture.spec });
+			},
+		});
+
+		let summaryInput: string | undefined;
+		const document = await readInventoryResourceDocument(
+			client,
+			route,
+			item.name,
+			subject,
+			new Map(),
+			() => {},
+			signal,
+			{
+				console: context,
+				analyze: async analysis => {
+					summaryInput = JSON.stringify(analysis.prepare());
+					return analysis.render('{"order":["setting1"]}');
+				},
+			},
+		);
+		const markdown = document?.markdown.replaceAll("\\", "");
+		for (const marker of [...fixture.markers, ...(kmsReportRows[kind] ?? [])]) expect(markdown).toContain(marker);
+		expect(document?.markdown).toContain(`(<${expectedUrl}>)`);
+		expect(document?.consoleLinks).toEqual(new Set([expectedUrl]));
+		const summary = await document?.analyze?.(signal);
+		expect(summary?.replaceAll("\\", "")).toContain(firstFacts[kind]!);
+		expect(summaryInput).toBeDefined();
+		for (const excluded of [secret, transportValue, "foreign-kms-reference"]) {
+			expect(document?.markdown).not.toContain(excluded);
+			expect(summary).not.toContain(excluded);
+		}
+		for (const excluded of [
+			secret,
+			transportValue,
+			"fixture-target",
+			"fixture-api",
+			"fixture-rule",
+			"fixture-kms-policy",
+			"fixture-kms-rule",
+			"foreign-kms-reference",
+			"tickets.example.test",
+			"auth.example.test",
+			item.name,
+		])
+			expect(summaryInput).not.toContain(excluded);
+	},
+);
+
+test.each(["KMS Keys", "KMS Policies", "KMS Policy Rules"])(
+	"preserves named %s scope, denied, missing and cancelled behavior",
+	async label => {
+		const route = routeFor(label);
+		const managedBase = `${origin}/managed_tenant/${tenant}`;
+		let called = false;
+		const blocked = new XCSHApiClient({
+			apiUrl: managedBase,
+			apiToken: secret,
+			delegatedTenant: { routeName: tenant, tenantId: "fixture-id" },
+			fetch: async () => {
+				called = true;
+				throw new Error("Coverage admitted a request");
+			},
+		});
+		const read = (client: XCSHApiClient, cancellation = signal) =>
+			readInventoryResourceDocument(client, route, item.name, subject, new Map(), () => {}, cancellation);
+		expect(inventoryObjectPath(route.id, namespace, "managed_support", item.name)).toBeUndefined();
+		await expect(read(blocked)).rejects.toThrow("no verified named reader");
+		await expect(read(blocked, AbortSignal.abort())).rejects.toThrow();
+		expect(called).toBe(false);
+		await expect(read(responseFor({}, 403))).rejects.toThrow("denied");
+		const missing = await read(responseFor({}, 404));
+		expect(missing?.markdown).toContain("could not find this resource");
+		expect(missing?.analyze).toBeUndefined();
+		for (const payload of [
+			{ ...item, spec: [] },
+			{ ...item, spec: {}, tenant: "foreign-tenant" },
+			{ ...item, spec: {}, metadata: { ...item.metadata, namespace: "other" } },
+			{ ...item, spec: {}, metadata: { ...item.metadata, kind: "policer" } },
+		])
+			await expect(read(responseFor(payload))).rejects.toThrow("mismatched named inventory object");
 	},
 );

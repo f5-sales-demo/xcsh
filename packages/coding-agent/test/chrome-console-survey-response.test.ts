@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
-import { collectConsoleResponseReferences, visitSurveyResponse } from "../src/services/chrome-console/survey-response";
+import {
+	collectConsoleResponseReferences,
+	inspectSurveyJson,
+	visitSurveyResponse,
+} from "../src/services/chrome-console/survey-response";
 
 const upstream = "https://fixture.example.test";
 const prefix = "/managed_tenant/example";
@@ -81,5 +85,43 @@ test("records identical HTTP 200 shells separately from rendered routes and foll
 	} finally {
 		controller.abort();
 		proxy.close();
+	}
+});
+
+test("streams split JSON references without retaining the body", async () => {
+	const source = new URL("https://fixture.example.test/api/web/items");
+	const input = Buffer.from(
+		JSON.stringify({
+			"/web/not-a-value": "ignored",
+			routes: ["/web/workspaces/café", "https://outside.example.test/web/workspaces/other"],
+			payload: "x".repeat(6 * 1024 * 1024),
+		}),
+	);
+	const reader = inspectSurveyJson(source);
+	try {
+		const split = input.indexOf(Buffer.from("é")) + 1;
+		await reader.write(input.subarray(0, split));
+		for (let offset = split; offset < input.length; offset += 4_097) {
+			await reader.write(input.subarray(offset, offset + 4_097));
+		}
+		expect(await reader.finish()).toEqual({ jsonReferences: ["/web/workspaces/café"] });
+	} finally {
+		reader.close();
+	}
+});
+
+test("reports invalid JSON and overlong candidate references as gaps", async () => {
+	const source = new URL("https://fixture.example.test/api/web/items");
+	for (const [body, gap] of [
+		['["/web/workspaces/unfinished"', "parse-failed"],
+		[JSON.stringify(`/web/${"x".repeat(16 * 1024)}`), "truncated"],
+	] as const) {
+		const reader = inspectSurveyJson(source);
+		try {
+			await reader.write(Buffer.from(body));
+			expect(await reader.finish()).toEqual({ gap });
+		} finally {
+			reader.close();
+		}
 	}
 });

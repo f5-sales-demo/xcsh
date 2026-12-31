@@ -2311,6 +2311,16 @@
             "candidate-cli"
           ],
           "legacyConceptIds": [],
+          "purpose": "List dedicated Plan models and efforts, and explain how to update resumed conversations.",
+          "readerQuestion": "Which model does my family use for Plan Mode?",
+          "text": "Plan Mode assignments"
+        },
+        {
+          "evidence": [
+            "source-authority",
+            "candidate-cli"
+          ],
+          "legacyConceptIds": [],
           "purpose": "Describe Google OAuth, project confirmation, tier assignments, and reconnection.",
           "readerQuestion": "How do I connect Gemini on Vertex AI?",
           "text": "Connect Gemini on Vertex AI"

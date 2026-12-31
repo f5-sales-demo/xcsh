@@ -1,7 +1,8 @@
 import { expect, test, vi } from "bun:test";
 import { join } from "node:path";
 import { Agent, type StreamFn } from "@f5-sales-demo/pi-agent-core";
-import { type AssistantMessage, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
+import { type AssistantMessage, createThinkingConfig, Effort, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
+import { transformRequestBody } from "@f5-sales-demo/pi-ai/providers/openai-codex/request-transformer";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { getAgentDir, setAgentDir, TempDir } from "@f5-sales-demo/pi-utils";
@@ -54,6 +55,11 @@ const claude = {
 };
 const anthropicFamily = "litellm/anthropic";
 const openaiFamily = "litellm/openai";
+const fablePlan = {
+	...gatewayClaude("claude-fable-5-2"),
+	thinking: createThinkingConfig([Effort.Low, Effort.Medium, Effort.High], "anthropic-adaptive", Effort.High),
+};
+const claudeReview = { models: claude, plan: fablePlan };
 
 function gatewayClaude(id: string): Model {
 	return { ...gatewayModel(id, "anthropic-messages"), provider: "anthropic", baseUrl: `${baseUrl}/anthropic` };
@@ -114,7 +120,7 @@ async function withFamilyFixture(
 `,
 	);
 	await registry.refresh("offline");
-	const available = [base, ...Object.values(models), ...Object.values(claude), gatewayModel("gpt-6.1-sol")];
+	const available = [base, ...Object.values(models), ...Object.values(claude), fablePlan, gatewayModel("gpt-6.1-sol")];
 	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
 	vi.spyOn(registry, "getAvailable").mockImplementation(() => available);
 	vi.spyOn(registry, "getProviderDiscoveryState").mockImplementation(
@@ -451,7 +457,7 @@ test("the controller shows the committed family and saved default across answer-
 				selectable: true,
 			};
 		});
-		await session.applyModelFamily(anthropicFamily, { models: claude }, true);
+		await session.applyModelFamily(anthropicFamily, claudeReview, true);
 		settings.set("routing.defaultModelFamily", openaiFamily);
 		let active: Component;
 		const setHookStatus = vi.fn((_key: string, message: string) => {
@@ -606,12 +612,54 @@ test("Anthropic family supports Messages on a unified LiteLLM provider", async (
 	});
 });
 
+test("Anthropic reviews a qualified Opus fallback and keeps that Plan assignment until reapplying", async () => {
+	await withFamilyFixture(async ({ session, registry, available }) => {
+		available.splice(available.indexOf(fablePlan), 1);
+		const fallback = await reviewModelFamily(registry, session.sessionId, anthropicFamily);
+		expect(fallback).toEqual({ models: claude, plan: claude.frontier, fallback: ["plan"] });
+		await session.applyModelFamily(anthropicFamily, fallback, false);
+		await session.setPlanModeState({ enabled: true });
+		await session.applyPlanModeModel();
+		expect(session.resolveRoleModelWithThinking("plan")).toMatchObject({
+			model: claude.frontier,
+			thinkingLevel: "high",
+		});
+		available.push(fablePlan);
+		expect((await reviewModelFamily(registry, session.sessionId, anthropicFamily)).plan).toBe(fablePlan);
+		const answers: Model[] = [];
+		const answer = captureAnswers(answers);
+		session.agent.streamFn = async (model, context, options) => {
+			const auth = await session.authorizeFamilyAnswerRequest(model, context.messages);
+			expect(auth).toMatchObject({ model: claude.frontier, planEffort: "high" });
+			return answer(model, context, options);
+		};
+		await session.prompt("Plan a sample report.");
+		expect(answers).toEqual([claude.frontier]);
+		await session.leavePlanMode();
+		expect(session.model).toBe(claude.balanced);
+		expect((await session.authorizeFamilyAnswerRequest(claude.frontier, [])).planEffort).toBeUndefined();
+	});
+});
+
+test("a committed Fable assignment requires another review when Fable loses access", async () => {
+	await withFamilyFixture(async ({ session, registry, available }) => {
+		await session.applyModelFamily(anthropicFamily, claudeReview, false);
+		await session.setPlanModeState({ enabled: true });
+		available.splice(available.indexOf(fablePlan), 1);
+		expect((await reviewModelFamily(registry, session.sessionId, anthropicFamily)).plan).toBe(claude.frontier);
+		const answers: Model[] = [];
+		session.agent.streamFn = captureAnswers(answers);
+		await expect(session.prompt("Plan a sample report.")).rejects.toThrow("Review and apply the family in /model");
+		expect(answers).toEqual([]);
+	});
+});
+
 test("Anthropic family revalidates previewed routes and rolls back to the preceding family", async () => {
 	await withFamilyFixture(async ({ session, settings, registry, manager, available }) => {
 		await session.applyModelFamily(openaiFamily, { models }, true);
-		const preview = await discoverLiteLLMFamilyModels(registry, session.sessionId, anthropicFamily);
+		const preview = await reviewModelFamily(registry, session.sessionId, anthropicFamily);
 		available.splice(available.indexOf(claude.frontier), 1);
-		await expect(session.applyModelFamily(anthropicFamily, { models: preview }, true)).rejects.toThrow("Opus");
+		await expect(session.applyModelFamily(anthropicFamily, preview, true)).rejects.toThrow("Opus");
 		available.push(claude.frontier);
 		const committing = Promise.withResolvers<void>();
 		const fail = Promise.withResolvers<void>();
@@ -623,7 +671,7 @@ test("Anthropic family revalidates previewed routes and rolls back to the preced
 		});
 		const rejection = expect(
 			session.scheduleModelSelection(
-				() => session.applyModelFamily(anthropicFamily, { models: preview }, true),
+				() => session.applyModelFamily(anthropicFamily, preview, true),
 				undefined,
 				onApplied,
 			),
@@ -654,7 +702,7 @@ test("Anthropic family revalidates previewed routes and rolls back to the preced
 
 test("saved Anthropic defaults pick current tiers for a fresh conversation and resume exact journaled tiers", async () => {
 	await withFamilyFixture(async ({ session, settings, registry, manager, available, cwd }) => {
-		await session.applyModelFamily(anthropicFamily, { models: claude }, true);
+		await session.applyModelFamily(anthropicFamily, claudeReview, true);
 		const newer = gatewayClaude("claude-sonnet-5-10");
 		available.push(newer);
 		const makeSession = (sessionManager: SessionManager) =>
@@ -710,6 +758,10 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 		const sol = codex("gpt-6.2-sol");
 		const terra = codex("gpt-6.1-terra");
 		const luna = codex("gpt-6-luna");
+		const astra: Model = {
+			...codex("gpt-6.3-astra"),
+			thinking: createThinkingConfig([Effort.Low, Effort.Medium, Effort.XHigh], "effort", Effort.Medium),
+		};
 		const access = registry.getProviderAccessState.bind(registry);
 		vi.spyOn(registry, "getProviderAccessState").mockImplementation(provider =>
 			provider === "openai-codex"
@@ -733,6 +785,8 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 						.map(model => model.id),
 				}) satisfies ProviderDiscoveryState,
 		);
+		expect((await reviewModelFamily(registry, session.sessionId, family)).unavailable).toEqual(["plan"]);
+		available.push(astra);
 		const limited = await reviewModelFamily(registry, session.sessionId, family);
 		expect(limited.fallback).toEqual(["utility"]);
 		expect(limited.models).toEqual({ utility: terra, balanced: terra, frontier: sol });
@@ -748,7 +802,15 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 		await session.applyModelFamily(family, review, true);
 		expect(session.getModelPickerStatus()).toMatchObject({ family });
 		expect(session.resolveRoleModel("smol")).toBe(luna);
-		expect(session.resolveRoleModel("plan")).toBe(sol);
+		expect(session.resolveRoleModelWithThinking("plan")).toMatchObject({ model: astra, thinkingLevel: "medium" });
+		await session.setPlanModeState({ enabled: true });
+		await session.applyPlanModeModel();
+		const authorized = await session.authorizeFamilyAnswerRequest(astra, []);
+		const body = await transformRequestBody({ model: astra.id }, authorized.model, {
+			reasoningEffort: authorized.planEffort,
+		});
+		expect(body).toMatchObject({ model: astra.id, reasoning: { effort: "medium" } });
+		await session.leavePlanMode();
 		const answered: Model[] = [];
 		session.agent.streamFn = captureAnswers(answered);
 		await session.prompt("Define DNS TTL.");
@@ -773,9 +835,9 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 				await resumed.initializeModelFamily();
 				await fresh.initializeModelFamily();
 				expect(resumed.model).toBe(terra);
-				expect(resumed.resolveRoleModel("plan")).toBe(sol);
+				expect(resumed.resolveRoleModel("plan")).toBe(astra);
 				expect(fresh.model?.id).toBe("gpt-6.11-terra");
-				expect(fresh.resolveRoleModel("plan")?.id).toBe("gpt-7-sol");
+				expect(fresh.resolveRoleModel("plan")).toBe(astra);
 			} finally {
 				await resumed.dispose();
 				await fresh.dispose();
@@ -803,9 +865,7 @@ test("a queued follow-up chooses its own tier after the deferred family save", a
 			await entered.promise;
 			await session.followUp("Define DNS TTL.");
 			expect(
-				await session.scheduleModelSelection(() =>
-					session.applyModelFamily(anthropicFamily, { models: claude }, true),
-				),
+				await session.scheduleModelSelection(() => session.applyModelFamily(anthropicFamily, claudeReview, true)),
 			).toBe("pending");
 			expect(session.getModelPickerStatus().family).toBe(openaiFamily);
 		} finally {

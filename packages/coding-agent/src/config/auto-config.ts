@@ -1,26 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-/**
- * Auto-configuration and self-healing for LiteLLM proxy.
- *
- * Runs on every startup to ensure xcsh has a working configuration:
- *
- * 1. Missing config → auto-generate from LITELLM env vars
- * 2. Corrupt config → backup and regenerate
- * 3. Empty config → regenerate
- * 4. Drifted config → detect and auto-fix (URL changed in env)
- * 5. Incomplete config → fill missing fields
- * 6. Outdated config → detect missing/old configVersion, backup and regenerate
- *
- * All fixes create .bak backups before overwriting.
- * All operations are idempotent and safe to run repeatedly.
- */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { $env, $envExact, isEnoent, logger, readProviderFromModelsYml } from "@f5-sales-demo/pi-utils";
-import { type Document, isMap, isSeq, parseDocument } from "yaml";
-import { hardenAgentConfigFileSync, writeAgentConfigFileSync } from "./agent-config-file";
+import { $env, $envExact, isEnoent } from "@f5-sales-demo/pi-utils";
+import { type Document, isMap, isScalar, parseDocument } from "yaml";
 import { withFileLock } from "./file-lock";
-import { DEFAULT_MODEL_ROLE } from "./settings-schema";
 
 /** Current config schema version. Bump when the generated format changes. */
 export const CURRENT_CONFIG_VERSION = 14;
@@ -41,13 +24,6 @@ export function hasLiteLLMEnv(): boolean {
 	const baseUrl = $env.LITELLM_BASE_URL?.trim();
 	const apiKey = $env.LITELLM_API_KEY?.trim();
 	return !!baseUrl && !!apiKey && (baseUrl.startsWith("http://") || baseUrl.startsWith("https://"));
-}
-
-/** Get the LiteLLM base URL from env, normalized (no trailing slash). */
-function getLiteLLMBaseUrl(): string | undefined {
-	const raw = $env.LITELLM_BASE_URL?.trim();
-	if (!raw) return undefined;
-	return raw.replace(/\/+$/, "");
 }
 
 // ---------------------------------------------------------------------------
@@ -100,65 +76,6 @@ export function generateModelsYml(baseUrl: string, options?: GenerateModelsYmlOp
 	].join("\n");
 }
 
-const LEGACY_OPENAI_MODELS = {
-	"gpt-6-luna": "GPT-6 Luna",
-	"gpt-5.6-terra": "GPT-5.6 Terra",
-	"gpt-6.1-sol": "GPT-6.1 Sol",
-	"gpt-6-sol": "GPT-6 Sol",
-	"gpt-6-astra": "GPT-6 Astra",
-	"gpt-5.6-luna": "GPT-5.6 Luna",
-	"gpt-5.6-sol": "GPT-5.6 Sol",
-	"gpt-5.5": "GPT-5.5",
-};
-const LEGACY_CLAUDE_IDS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
-
-/** Replace generated v13 defaults in place, retaining user-authored fields and YAML comments. */
-function upgradeGeneratedV13Models(content: string): string | undefined {
-	const document = parseDocument(content);
-	if (document.errors.length > 0 || document.get("configVersion") !== 13) return undefined;
-
-	const primary = document.getIn(["providers", "litellm", "baseUrl"]);
-	const anthropicBase = document.getIn(["providers", "anthropic", "baseUrl"]);
-	if (typeof primary !== "string" || typeof anthropicBase !== "string") return undefined;
-	const catalogBase = `${anthropicBase.replace(/\/anthropic\/?$/, "")}/openai/v1`;
-
-	for (const [provider, family, oldIds] of [
-		["litellm", "gpt", Object.keys(LEGACY_OPENAI_MODELS)],
-		["anthropic", "claude", LEGACY_CLAUDE_IDS],
-	] as const) {
-		const prefix = ["providers", provider];
-		const allowlist = document.getIn([...prefix, "modelAllowlist"], true);
-		const ids = isSeq(allowlist) ? allowlist.toJSON() : undefined;
-		if (ids?.length === oldIds.length && oldIds.every(id => ids.includes(id))) {
-			document.deleteIn([...prefix, "modelAllowlist"]);
-		}
-		const discovery = [...prefix, "discovery"];
-		if (document.getIn([...discovery, "type"]) !== "openai-compat") continue;
-		document.setIn([...discovery, "modelFamily"], family);
-		if (!document.hasIn([...discovery, "baseUrl"])) document.setIn([...discovery, "baseUrl"], catalogBase);
-		if (family === "claude") document.setIn([...discovery, "fallbackBaseUrl"], primary);
-	}
-
-	const modelsPath = ["providers", "litellm", "models"];
-	const models = document.getIn(modelsPath, true);
-	if (isSeq(models)) {
-		models.items = models.items.filter(item => {
-			const model = isMap(item) ? item.toJSON() : undefined;
-			return !(
-				model &&
-				Object.keys(model).length === 4 &&
-				Object.hasOwn(LEGACY_OPENAI_MODELS, model.id) &&
-				LEGACY_OPENAI_MODELS[model.id as keyof typeof LEGACY_OPENAI_MODELS] === model.name &&
-				model.api === "openai-responses" &&
-				model.baseUrl === catalogBase
-			);
-		});
-		if (models.items.length === 0) document.deleteIn(modelsPath);
-	}
-	document.set("configVersion", CURRENT_CONFIG_VERSION);
-	return String(document);
-}
-
 export function isLiteLLMMessagesConfig(
 	primary: { baseUrl?: string } | undefined,
 	messages: { baseUrl?: string; api?: string; discovery?: { type?: string; modelFamily?: string } } | undefined,
@@ -176,7 +93,7 @@ export function isLiteLLMMessagesConfig(
 }
 
 /** Persist a complete models.yml with owner-only permissions. */
-export async function writeLiteLLMModelsYml(filePath: string, content: string): Promise<void> {
+async function writeLiteLLMModelsYml(filePath: string, content: string): Promise<void> {
 	await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: LITELLM_CONFIG_DIR_MODE });
 	const temporary = `${filePath}.${randomUUID()}.tmp`;
 	try {
@@ -217,27 +134,16 @@ function routeValue(document: Document, id: GatewayRoute) {
 	return isMap(route) ? route.toJSON() : undefined;
 }
 
-function inspectGatewayRoutes(document: Document, content: string, comments: Set<string>) {
+function inspectGatewayRoutes(document: Document, comments: Set<string>) {
 	const primary = routeValue(document, "litellm");
 	const messages = routeValue(document, "anthropic");
 	const ownership = new Map<GatewayRoute, string>();
 	if (comments.has(managedLiteLLMHeader)) {
 		for (const id of gatewayRoutes) {
-			const stamp = routeFingerprint(routeValue(document, id));
+			const route = routeValue(document, id);
+			if (!route) continue;
+			const stamp = routeFingerprint(route);
 			if (comments.has(`xcsh LiteLLM ${id} ${stamp}`)) ownership.set(id, stamp);
-		}
-	} else if (isGeneratedLiteLLMConfig(content) && typeof primary?.baseUrl === "string") {
-		const apiBasePath = [...API_BASE_PATHS, "/openai/v1"]
-			.sort((a, b) => b.length - a.length)
-			.find(route => primary.baseUrl.endsWith(route));
-		if (apiBasePath && typeof primary.apiKey === "string" && primary.apiKey.trim()) {
-			const root = primary.baseUrl.slice(0, -apiBasePath.length);
-			const expected = parseDocument(generateModelsYml(root, { apiBasePath, apiKeyLiteral: primary.apiKey }));
-			for (const id of gatewayRoutes) {
-				const actual = routeValue(document, id);
-				const stamp = routeFingerprint(actual);
-				if (actual && stamp === routeFingerprint(routeValue(expected, id))) ownership.set(id, stamp);
-			}
 		}
 	}
 	return {
@@ -253,6 +159,25 @@ function inspectGatewayRoutes(document: Document, content: string, comments: Set
 							document.hasIn(["providers", id]))),
 		),
 	};
+}
+
+export const OBSOLETE_LITELLM_CONFIG_GUIDANCE =
+	"Move the obsolete generated models.yml out of this profile, then reconnect LiteLLM through /model or xcsh models.";
+
+export function hasObsoleteLiteLLMConfig(filePath: string): boolean {
+	try {
+		return isObsoleteLiteLLMConfig(fs.readFileSync(filePath, "utf-8"));
+	} catch (error) {
+		if (isEnoent(error)) return false;
+		throw error;
+	}
+}
+
+function isObsoleteLiteLLMConfig(content: string, document = parseDocument(content)): boolean {
+	return (
+		(isGeneratedLiteLLMConfig(content) || content.split(/\r?\n/).includes(`# ${managedLiteLLMHeader}`)) &&
+		document.get("configVersion") !== CURRENT_CONFIG_VERSION
+	);
 }
 
 function readGatewayRoutes(filePath: string) {
@@ -272,7 +197,8 @@ function readGatewayRoutes(filePath: string) {
 	});
 	const document = parseDocument(body.join("\n"));
 	if (document.errors.length) throw new Error("The existing models.yml cannot be read.");
-	return { document, ...inspectGatewayRoutes(document, content, comments) };
+	const obsolete = isObsoleteLiteLLMConfig(content, document);
+	return { document, obsolete, ...inspectGatewayRoutes(document, comments) };
 }
 
 function stampGatewayRoutes(
@@ -297,6 +223,7 @@ export async function updateLiteLLMConnection(
 	await withFileLock(filePath, async () => {
 		assertCurrent();
 		const existing = readGatewayRoutes(filePath);
+		if (existing?.obsolete) throw new Error(OBSOLETE_LITELLM_CONFIG_GUIDANCE);
 		const document = existing?.document ?? parseDocument("providers: {}");
 		const incoming = parseDocument(generated);
 		const ownership = existing?.ownership ?? new Map<GatewayRoute, string>();
@@ -307,14 +234,14 @@ export async function updateLiteLLMConnection(
 			document.setIn(["providers", id], gatewayRoute(incoming, id));
 			ownership.set(id, routeFingerprint(routeValue(document, id)));
 		}
-		if (!document.has("configVersion")) document.set("configVersion", CURRENT_CONFIG_VERSION);
+		document.set("configVersion", CURRENT_CONFIG_VERSION);
 		await writeLiteLLMModelsYml(filePath, stampGatewayRoutes(document, ownership, existing?.preserved));
 	});
 }
 
-export function inspectLiteLLMConnection(filePath: string): { managed: boolean; preserved: readonly GatewayRoute[] } {
+export function inspectLiteLLMConnection(filePath: string) {
 	const routes = readGatewayRoutes(filePath);
-	return { managed: !!routes?.ownership.size, preserved: routes?.preserved ?? [] };
+	return { managed: !!routes?.ownership.size, preserved: routes?.preserved ?? [], obsolete: !!routes?.obsolete };
 }
 
 export async function removeLiteLLMConnection(filePath: string): Promise<readonly GatewayRoute[]> {
@@ -322,6 +249,7 @@ export async function removeLiteLLMConnection(filePath: string): Promise<readonl
 	return withFileLock(filePath, async () => {
 		const routes = readGatewayRoutes(filePath);
 		if (!routes) return [];
+		if (routes.obsolete) throw new Error(OBSOLETE_LITELLM_CONFIG_GUIDANCE);
 		const { document, ownership, preserved } = routes;
 		if (ownership.size) {
 			for (const id of ownership.keys()) document.deleteIn(["providers", id]);
@@ -337,191 +265,25 @@ export async function removeLiteLLMConnection(filePath: string): Promise<readonl
 export interface LiteLLMConfig {
 	baseUrl: string;
 	apiKey: string;
-	apiBasePath?: string;
 }
 
-/**
- * Read the stored LiteLLM gateway URL and credential, including legacy split routes.
- *
- * - baseUrl: strips `/anthropic` suffix to recover the root proxy URL
- * - apiKey: env var name → process.env lookup; shell-backed → fall back to env;
- *   otherwise literal
- * - Falls back to getLiteLLMBaseUrl() and $env.LITELLM_API_KEY when the file is
- *   missing or the anthropic block is incomplete
- */
+/** Read the saved primary route for reconnection. */
 export function readLiteLLMConfig(modelsPath: string): LiteLLMConfig | undefined {
-	if (!fs.existsSync(modelsPath)) return undefined;
-
-	const block = readProviderFromModelsYml("anthropic", modelsPath);
-	const litellmBlock = readProviderFromModelsYml("litellm", modelsPath);
-
-	const legacyBase = block?.baseUrl?.replace(/\/anthropic\/?$/, "");
-	const resolvedBaseUrl =
-		litellmBlock?.baseUrl?.replace(/\/(?:api\/v1|openai\/v1|v1|api)\/?$/, "") ?? legacyBase ?? getLiteLLMBaseUrl();
-
-	const resolveKey = (key: NonNullable<typeof litellmBlock>["apiKey"]) => {
-		if (key?.kind === "envVar") return $envExact(key.name);
-		if (key?.kind === "literal") return key.value;
-	};
-	const resolvedApiKey =
-		resolveKey(litellmBlock?.apiKey) ??
-		(resolvedBaseUrl === legacyBase ? resolveKey(block?.apiKey) : undefined) ??
-		$env.LITELLM_API_KEY;
-
-	if (!resolvedBaseUrl || !resolvedApiKey) return undefined;
-
-	const apiBasePath = litellmBlock?.baseUrl?.startsWith(resolvedBaseUrl)
-		? litellmBlock.baseUrl.slice(resolvedBaseUrl.length) || undefined
-		: undefined;
-
-	return { baseUrl: resolvedBaseUrl, apiKey: resolvedApiKey, apiBasePath };
-}
-
-/**
- * The default model role is baked into the binary (settings-schema `modelRoles`
- * default) so a fresh install needs NO config.yml. Re-exported here for the
- * healer and tests; there is a single source of truth in settings-schema.
- */
-export const DEFAULT_MODEL_ROLE_VALUE = DEFAULT_MODEL_ROLE;
-
-/**
- * Generate config.yml for the LiteLLM proxy.
- *
- * The default model role is NOT written here — it ships in the binary
- * (settings-schema), so we never persist a model id that can go stale (the
- * failure mode behind the invalid-model / catalog-walk bugs). This only carries
- * settings that differ from the built-in schema defaults.
- */
-export function generateConfigYml(): string {
-	return [
-		GENERATED_LITELLM_MARKER,
-		"# The default model role ships in the binary — none is written here.",
-		"providers:",
-		"  image: openai",
-		"  webSearch: auto",
-		"",
-	].join("\n");
-}
-
-/**
- * Provider prefixes that are never valid as a persisted runtime default.
- * `bench-instant` is the TTFT benchmark stand-in provider — it only registers
- * when XCSH_BENCH_EXTENSION is set, so a `bench-instant/*` default in a normal
- * worker is unresolvable and drops xcsh into the "first available model"
- * fallback (which can pick a model the F5 proxy can't serve).
- */
-const UNRESOLVABLE_DEFAULT_PROVIDER_PREFIXES = ["bench-instant/"];
-
-/**
- * Repair a config.yml whose `modelRoles.default` can never resolve at runtime
- * (e.g. `bench-instant/bench-instant` leaked from a benchmark run) by rewriting
- * it to the binary default. Left unhealed, such a default triggers the
- * catalog-wide fallback that surfaced as the AWS-SSO / invalid-model errors.
- *
- * A config.yml with NO `modelRoles:` needs no healing — the binary provides the
- * default. We deliberately do not add one, to avoid persisting a stale id.
- */
-export function healConfigYmlModelRoles(configPath: string): void {
-	try {
-		hardenAgentConfigFileSync(configPath);
-		const content = fs.readFileSync(configPath, "utf-8");
-		if (!content.includes("modelRoles:")) return; // binary default applies
-		const defaultLine = /^(\s*)default:\s*(\S+)\s*$/m;
-		const match = content.match(defaultLine);
-		if (match) {
-			const [, indent, value] = match;
-			if (UNRESOLVABLE_DEFAULT_PROVIDER_PREFIXES.some(prefix => value.startsWith(prefix))) {
-				const healed = content.replace(defaultLine, `${indent}default: ${DEFAULT_MODEL_ROLE_VALUE}`);
-				writeAgentConfigFileSync(configPath, healed);
-				logger.debug("Healed config.yml: replaced unresolvable default modelRole", {
-					configPath,
-					previous: value,
-					replacement: DEFAULT_MODEL_ROLE_VALUE,
-				});
-			}
-		}
-	} catch {
-		// Best-effort — don't block startup
+	const routes = readGatewayRoutes(modelsPath);
+	if (!routes) return undefined;
+	if (routes.obsolete) throw new Error(OBSOLETE_LITELLM_CONFIG_GUIDANCE);
+	if (routes.preserved.includes("litellm")) {
+		throw new Error("The LiteLLM route in models.yml is manually configured. Edit that route to update it.");
 	}
-}
+	if (!routes.ownership.has("litellm")) return undefined;
 
-// ---------------------------------------------------------------------------
-// Backup
-// ---------------------------------------------------------------------------
-
-/**
- * Extract a double-quoted literal API key from an existing models.yml file.
- * Checks the anthropic and litellm provider blocks; returns undefined if
- * neither has a literal (e.g., both use env var references) or the file is
- * missing.
- */
-export function readApiKeyLiteral(modelsPath: string): string | undefined {
-	for (const name of ["anthropic", "litellm"]) {
-		const block = readProviderFromModelsYml(name, modelsPath);
-		if (block?.apiKey?.kind === "literal" && block.apiKey.wasQuoted) {
-			return block.apiKey.value;
-		}
-	}
-	return undefined;
-}
-
-/** Create an owner-only .bak backup of models.yml. Returns true if backed up. */
-function backupModelsConfigIfExists(filePath: string): boolean {
-	const backupPath = `${filePath}.bak`;
-	try {
-		return safeWriteModelsConfig(backupPath, fs.readFileSync(filePath));
-	} catch (err) {
-		if (!isEnoent(err)) logger.warn("Failed to create backup", { filePath, err });
-	}
-	return false;
-}
-
-/** Safely write a file, creating parent directories. */
-function safeWrite(filePath: string, content: string): boolean {
-	try {
-		writeAgentConfigFileSync(filePath, content);
-		return true;
-	} catch (err) {
-		logger.warn("Failed to write config file", { filePath, err });
-		return false;
-	}
-}
-
-/** Write models.yml content without ever exposing it through group/world-readable permissions. */
-function safeWriteModelsConfig(filePath: string, content: string | Uint8Array): boolean {
-	try {
-		fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: LITELLM_CONFIG_DIR_MODE });
-		try {
-			fs.chmodSync(filePath, LITELLM_MODELS_FILE_MODE);
-		} catch (err) {
-			if (!isEnoent(err)) throw err;
-		}
-		fs.writeFileSync(filePath, content, { encoding: "utf-8", mode: LITELLM_MODELS_FILE_MODE });
-		return true;
-	} catch (err) {
-		logger.warn("Failed to write LiteLLM models config", { filePath, err });
-		return false;
-	}
-}
-
-/** Remove the model cache database so discovery re-runs fresh. */
-function clearModelCache(modelsPath: string): void {
-	const cacheDbPath = path.join(path.dirname(modelsPath), "models.db");
-	try {
-		if (fs.existsSync(cacheDbPath)) {
-			fs.unlinkSync(cacheDbPath);
-			logger.debug("Cleared stale model cache", { cacheDbPath });
-		}
-		// Also remove WAL/SHM files if present
-		for (const suffix of ["-wal", "-shm"]) {
-			const walPath = `${cacheDbPath}${suffix}`;
-			if (fs.existsSync(walPath)) {
-				fs.unlinkSync(walPath);
-			}
-		}
-	} catch {
-		// Best-effort — don't block config repair
-	}
+	const baseUrl = routeValue(routes.document, "litellm")?.baseUrl?.replace(/\/(?:api\/v1|openai\/v1|v1|api)\/?$/, "");
+	const key = routes.document.getIn(["providers", "litellm", "apiKey"], true);
+	if (!isScalar(key) || typeof key.value !== "string") return undefined;
+	const apiKey =
+		key.type === "PLAIN" && /^[A-Z][A-Z0-9]*_[A-Z0-9_]*$/.test(key.value) ? $envExact(key.value) : key.value;
+	if (!baseUrl || !apiKey) return undefined;
+	return { baseUrl, apiKey };
 }
 
 // ---------------------------------------------------------------------------
@@ -569,6 +331,7 @@ export async function probeLiteLLMConnection(
 	let lastError = "";
 
 	for (const apiBasePath of API_BASE_PATHS) {
+		options?.signal?.throwIfAborted();
 		const modelsUrl = `${normalizedUrl}${apiBasePath}/models`;
 		let response: Response;
 		try {
@@ -645,389 +408,4 @@ export async function probeLiteLLMConnection(
 	}
 
 	return { reachable: false, models: [], error: lastError };
-}
-
-// ---------------------------------------------------------------------------
-// Auto-config on startup (handles missing file)
-// ---------------------------------------------------------------------------
-
-/**
- * Try to auto-generate models.yml and config.yml for LiteLLM.
- * Called when models.yml is not found and LITELLM env vars are set.
- * Returns true if config was generated.
- */
-export function tryAutoConfigLiteLLM(modelsPath: string): boolean {
-	if (!hasLiteLLMEnv()) return false;
-
-	const baseUrl = getLiteLLMBaseUrl();
-	if (!baseUrl) return false;
-
-	if (!safeWriteModelsConfig(modelsPath, generateModelsYml(baseUrl))) return false;
-	logger.debug("Auto-configured LiteLLM proxy", { modelsPath, baseUrl });
-
-	// Write config.yml if it doesn't exist, or heal it if it's missing modelRoles
-	const configPath = path.join(path.dirname(modelsPath), "config.yml");
-	if (!fs.existsSync(configPath)) {
-		safeWrite(configPath, generateConfigYml());
-		logger.debug("Auto-generated default config", { configPath });
-	} else {
-		healConfigYmlModelRoles(configPath);
-	}
-
-	return true;
-}
-
-// ---------------------------------------------------------------------------
-// Validation
-// ---------------------------------------------------------------------------
-
-export interface ValidationResult {
-	valid: boolean;
-	errors: string[];
-	warnings: string[];
-	fixable: boolean;
-}
-
-/**
- * Validate existing models.yml against environment.
- *
- * Checks:
- * - File exists and is readable
- * - File is not empty or whitespace-only
- * - Contains expected providers section
- * - configVersion matches CURRENT_CONFIG_VERSION
- * - Anthropic baseUrl matches LITELLM_BASE_URL env var
- * - apiKey env var reference resolves to a set variable
- */
-export function validateModelsConfig(modelsPath: string): ValidationResult {
-	const result: ValidationResult = { valid: true, errors: [], warnings: [], fixable: false };
-
-	// Check file exists
-	if (!fs.existsSync(modelsPath)) {
-		result.valid = false;
-		result.errors.push("models.yml not found");
-		result.fixable = hasLiteLLMEnv();
-		return result;
-	}
-
-	// Check file is readable
-	let content: string;
-	try {
-		content = fs.readFileSync(modelsPath, "utf-8");
-	} catch {
-		result.valid = false;
-		result.errors.push("models.yml is not readable");
-		return result;
-	}
-
-	// Check not empty
-	if (content.trim().length === 0) {
-		result.valid = false;
-		result.errors.push("models.yml is empty");
-		result.fixable = hasLiteLLMEnv();
-		return result;
-	}
-
-	// Check for providers section (basic structural check)
-	if (!content.includes("providers:")) {
-		result.valid = false;
-		result.errors.push("models.yml missing 'providers:' section");
-		result.fixable = hasLiteLLMEnv();
-		return result;
-	}
-
-	// Check config version
-	if (!content.includes(`configVersion: ${CURRENT_CONFIG_VERSION}`)) {
-		result.warnings.push(
-			`models.yml missing or outdated configVersion (expected ${CURRENT_CONFIG_VERSION}). Run 'xcsh setup litellm' to upgrade.`,
-		);
-		result.fixable = true;
-	}
-
-	// Check env var alignment
-	const envBaseUrl = getLiteLLMBaseUrl();
-	if (envBaseUrl) {
-		const expectedAnthropicUrl = `${envBaseUrl}/anthropic`;
-		if (!content.includes(expectedAnthropicUrl)) {
-			result.warnings.push(
-				`Anthropic baseUrl in models.yml does not match LITELLM_BASE_URL. Expected: ${expectedAnthropicUrl}`,
-			);
-			result.fixable = true;
-		}
-	}
-
-	// Check apiKey references a set env var
-	if (content.includes("apiKey: LITELLM_API_KEY") && !$env.LITELLM_API_KEY) {
-		result.warnings.push("models.yml references LITELLM_API_KEY but the env var is not set");
-	}
-
-	return result;
-}
-
-// ---------------------------------------------------------------------------
-// Auto-fix (handles corrupt, drifted, incomplete configs)
-// ---------------------------------------------------------------------------
-
-export interface FixResult {
-	fixed: boolean;
-	changes: string[];
-}
-
-/**
- * Auto-fix models.yml issues.
- *
- * Handles:
- * - Corrupt YAML → backup and regenerate
- * - Empty file → regenerate
- * - URL drift → backup and regenerate with new URL
- * - Missing providers section → regenerate
- *
- * Always creates .bak backup before overwriting.
- */
-export function autoFixModelsConfig(modelsPath: string): FixResult {
-	if (fs.existsSync(modelsPath)) {
-		try {
-			const content = fs.readFileSync(modelsPath, "utf-8");
-			if (!isGeneratedLiteLLMConfig(content)) {
-				return { fixed: false, changes: ["Skipped custom models.yml; only xcsh-generated files are upgraded"] };
-			}
-			const upgraded = upgradeGeneratedV13Models(content);
-			if (upgraded) {
-				const fixed = safeWrite(modelsPath, upgraded);
-				return { fixed, changes: [fixed ? "Upgraded generated LiteLLM discovery" : "Could not write models.yml"] };
-			}
-		} catch {
-			return { fixed: false, changes: ["Cannot inspect existing models.yml safely"] };
-		}
-	}
-	const existing = readLiteLLMConfig(modelsPath);
-	const baseUrl = getLiteLLMBaseUrl() ?? existing?.baseUrl;
-	const existingLiteralKey = readApiKeyLiteral(modelsPath);
-	if (!baseUrl || (!hasLiteLLMEnv() && !existingLiteralKey)) {
-		return {
-			fixed: false,
-			changes: ["Cannot fix: no usable LiteLLM base URL and API key in models.yml or the environment"],
-		};
-	}
-
-	backupModelsConfigIfExists(modelsPath);
-
-	if (
-		!safeWriteModelsConfig(
-			modelsPath,
-			generateModelsYml(baseUrl, {
-				...(existing?.apiBasePath ? { apiBasePath: existing.apiBasePath } : {}),
-				...(existingLiteralKey ? { apiKeyLiteral: existingLiteralKey } : {}),
-			}),
-		)
-	) {
-		return { fixed: false, changes: [`Write failed: could not write to ${modelsPath}`] };
-	}
-
-	// Clear stale model cache so discovery re-runs with the new config
-	clearModelCache(modelsPath);
-
-	logger.debug("Auto-fixed LiteLLM config", { modelsPath, baseUrl });
-	return { fixed: true, changes: [`Regenerated models.yml with baseUrl: ${baseUrl}/anthropic`] };
-}
-
-// ---------------------------------------------------------------------------
-// Startup self-healing (called from ModelRegistry on every load)
-// ---------------------------------------------------------------------------
-
-/**
- * Comprehensive startup health check for models.yml.
- *
- * Called from ModelRegistry.#loadCustomModels() on every startup.
- * Handles all error conditions:
- *
- * - "not-found" → tryAutoConfigLiteLLM (generate from env)
- * - "error" (corrupt/invalid) → autoFixModelsConfig (backup + regenerate)
- * - "ok" but drifted → autoFixModelsConfig (backup + update URL)
- * - "ok" but outdated configVersion → autoFixModelsConfig (backup + upgrade)
- *
- * Returns true if any repair was performed (caller should invalidate cache and reload).
- */
-export function startupHealthCheck(
-	status: "ok" | "not-found" | "error",
-	modelsPath: string,
-	loadedProviders?: Record<string, { baseUrl?: string }>,
-): boolean {
-	// Case 1: No config file — generate from env
-	if (status === "not-found") {
-		return tryAutoConfigLiteLLM(modelsPath);
-	}
-
-	// Case 2: Config file exists but failed to parse — backup and regenerate
-	if (status === "error") {
-		if (!hasLiteLLMEnv()) return false;
-		const fix = autoFixModelsConfig(modelsPath);
-		return fix.fixed;
-	}
-
-	// Case 3: Config loaded OK — repair generated structure even when credentials are
-	// stored only as literals in models.yml and no LiteLLM environment variables exist.
-	if (status === "ok" && loadedProviders) {
-		try {
-			const content = fs.readFileSync(modelsPath, "utf-8");
-			const isAutoGenerated = isGeneratedLiteLLMConfig(content);
-			const version = /^configVersion:\s*(\d+)/m.exec(content)?.[1];
-			if (isAutoGenerated && (!version || Number(version) < CURRENT_CONFIG_VERSION)) {
-				logger.debug("Upgrading generated models.yml structure", { version: CURRENT_CONFIG_VERSION });
-				return autoFixModelsConfig(modelsPath).fixed;
-			}
-		} catch {
-			// File read failed — skip structural checks, don't block startup.
-		}
-
-		// Environment credentials, when present, remain authoritative for URL drift.
-		const envBaseUrl = getLiteLLMBaseUrl();
-		const anthropicConfig = loadedProviders.anthropic;
-		const expectedUrl = envBaseUrl ? `${envBaseUrl}/anthropic` : undefined;
-		if (expectedUrl && anthropicConfig?.baseUrl && anthropicConfig.baseUrl !== expectedUrl) {
-			// Only auto-fix configs that were generated by xcsh. User-written configs
-			// with a custom proxy URL must never be silently overwritten.
-			// Recognize both env-var-ref configs and literal-key configs as auto-generated.
-			let isAutoGenerated = false;
-			try {
-				const content = fs.readFileSync(modelsPath, "utf-8");
-				isAutoGenerated = isGeneratedLiteLLMConfig(content);
-			} catch {
-				// File unreadable — skip, don't block startup
-			}
-			if (!isAutoGenerated) return false;
-
-			logger.warn("LiteLLM config drift detected — auto-fixing", {
-				configured: anthropicConfig.baseUrl,
-				expected: expectedUrl,
-			});
-			const fix = autoFixModelsConfig(modelsPath);
-			return fix.fixed;
-		}
-	}
-
-	// Always heal config.yml model roles (regardless of models.yml state)
-	if (hasLiteLLMEnv()) {
-		const configPath = path.join(path.dirname(modelsPath), "config.yml");
-		if (fs.existsSync(configPath)) {
-			healConfigYmlModelRoles(configPath);
-		}
-	}
-
-	return false;
-}
-
-// ---------------------------------------------------------------------------
-// Async probe-and-upgrade (called from ModelRegistry.refresh on first run)
-// ---------------------------------------------------------------------------
-
-/**
- * Probe the LiteLLM proxy and upgrade config with the correct API base path.
- *
- * This is an async operation that runs during the first ModelRegistry.refresh().
- * It validates proxy connectivity and, if successful, ensures the config uses
- * the correct API base path (e.g. /api/v1 for Open WebUI deployments).
- *
- * Returns true if the config was upgraded (caller should reload).
- */
-export async function probeAndUpgradeLiteLLMConfig(
-	modelsPath: string,
-	options?: { fetch?: typeof globalThis.fetch },
-): Promise<boolean> {
-	// Try env vars first; fall back to literal key stored in the config
-	let baseUrl = getLiteLLMBaseUrl();
-	let apiKey = $env.LITELLM_API_KEY?.trim();
-
-	if (!baseUrl || !apiKey) {
-		const existing = readLiteLLMConfig(modelsPath);
-		if (existing) {
-			baseUrl = baseUrl || existing.baseUrl;
-			apiKey = apiKey || existing.apiKey;
-		}
-	}
-
-	if (!baseUrl || !apiKey) return false;
-
-	let content: string;
-	try {
-		content = fs.readFileSync(modelsPath, "utf-8");
-	} catch {
-		// File doesn't exist or is unreadable — nothing to upgrade
-		return false;
-	}
-
-	// Only upgrade configs that were auto-generated by xcsh. User-written configs
-	// with custom proxy URLs must never be silently overwritten by LiteLLM probing.
-	// Recognize both env-var-ref configs and literal-key configs as auto-generated.
-	if (!isGeneratedLiteLLMConfig(content)) {
-		return false;
-	}
-
-	// Probe the proxy to find the working API base path
-	const probe = await probeLiteLLMConnection(baseUrl, apiKey, { fetch: options?.fetch });
-	if (!probe.reachable) {
-		logger.warn("LiteLLM proxy unreachable during upgrade probe — keeping existing config", {
-			baseUrl,
-			error: probe.error,
-		});
-		return false;
-	}
-
-	if (probe.models.length === 0) {
-		logger.warn("LiteLLM proxy returned no models — keeping existing config", { baseUrl });
-		return false;
-	}
-
-	// Update only the generated route. Preserve independent keys, selectors and provider edits.
-	try {
-		if (fs.readFileSync(modelsPath, "utf-8") !== content) return false;
-	} catch {
-		return false;
-	}
-	const document = parseDocument(content);
-	if (document.errors.length > 0) return false;
-	const primary = ["providers", "litellm", "baseUrl"];
-	if (!document.hasIn(["providers", "litellm", "discovery"])) {
-		return autoFixModelsConfig(modelsPath).fixed;
-	}
-	const existingBase = document.getIn(primary);
-	const correctBase = `${baseUrl}${probe.apiBasePath}`;
-	if (existingBase === correctBase || !API_BASE_PATHS.some(route => existingBase === `${baseUrl}${route}`))
-		return false;
-	document.setIn(primary, correctBase);
-	const fallback = ["providers", "anthropic", "discovery", "fallbackBaseUrl"];
-	if (document.getIn(fallback) === existingBase) document.setIn(fallback, correctBase);
-	backupModelsConfigIfExists(modelsPath);
-	if (!safeWrite(modelsPath, String(document))) return false;
-
-	logger.debug("Upgraded LiteLLM config", {
-		modelsPath,
-		baseUrl,
-		apiBasePath: probe.apiBasePath,
-		models: probe.models.length,
-	});
-	return true;
-}
-
-/**
- * Validate config against env and warn if drifted.
- * Informational only — does not fix. Use startupHealthCheck for auto-fix.
- */
-export function warnIfConfigDrifted(providers: Record<string, { baseUrl?: string }> | undefined): void {
-	if (!providers) return;
-
-	const envBaseUrl = getLiteLLMBaseUrl();
-	if (!envBaseUrl) return;
-
-	const anthropicConfig = providers.anthropic;
-	if (!anthropicConfig?.baseUrl) return;
-
-	const expectedUrl = `${envBaseUrl}/anthropic`;
-	if (anthropicConfig.baseUrl !== expectedUrl) {
-		logger.warn("LiteLLM config drift detected", {
-			configured: anthropicConfig.baseUrl,
-			expected: expectedUrl,
-			hint: "Run 'xcsh setup litellm' to update",
-		});
-	}
 }

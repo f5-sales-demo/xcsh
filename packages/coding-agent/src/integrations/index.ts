@@ -3,6 +3,7 @@ export type { SetupStepRunner } from "./setup";
 export {
 	createSetupStepRunner,
 	describeSetupPlan,
+	executeCatalogPrerequisites,
 	executeConfigurationSetup,
 	executeInstallAuthorizedSetup,
 	executeReviewedSetup,

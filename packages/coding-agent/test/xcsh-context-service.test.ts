@@ -1478,6 +1478,27 @@ describe("ContextService", () => {
 			expect(Number.isInteger(status.authCheckedAt)).toBe(true);
 		});
 
+		it("adopts the credentials verified for a prepared tenant context when it commits", async () => {
+			writeContext(xcshContextsDir, TEST_CONTEXT);
+			globalThis.fetch = makeMockResponse(200);
+			const service = ContextService.init(xcshConfigDir);
+			const prepared = await service.prepareTenantContext(
+				{ name: TEST_CONTEXT.name },
+				{ kind: "operating" },
+				projectDir,
+			);
+			expect(service.getStatus()).toMatchObject({ activeContextName: null, authStatus: "unknown" });
+
+			prepared.commit({ namespace: "demo" });
+
+			expect(service.getStatus()).toMatchObject({
+				activeContextName: TEST_CONTEXT.name,
+				activeContextNamespace: "demo",
+				authStatus: "connected",
+				authCheckedAt: expect.any(Number),
+			});
+		});
+
 		it("invalidates the auth-freshness cache on context switch", async () => {
 			// Arrange: two contexts, activate the first, run a successful validateToken to populate the cache.
 			writeContext(xcshContextsDir, TEST_CONTEXT);

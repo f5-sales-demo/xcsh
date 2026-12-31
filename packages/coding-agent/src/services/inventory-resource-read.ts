@@ -3,15 +3,21 @@ import type { ConsoleContext } from "../internal-urls/console-links";
 import type { InventoryResourceDocument } from "../modes/components/artifact-destination";
 import {
 	consoleInventoryColumns,
+	consoleInventoryLink,
 	type InventorySubject,
 	inventoryCollectionRows,
+	inventoryResourceType,
+	isInventoryCollectionReport,
 	isSharedInventory,
 	namedInventoryItem,
 	newConsoleInventoryQuery,
 	projectConsoleRows,
 } from "./console-inventory";
 import { checkedSharedInventoryObject } from "./console-inventory-read";
+import { documentedInventoryReportContract } from "./documented-inventory-contract";
+import { readDocumentedInventoryReport } from "./documented-inventory-report";
 import {
+	fallbackHealthCheckAnalysis,
 	type HealthCheckAnalysisEvidence,
 	prepareHealthCheckAnalysis,
 	renderHealthCheckAnalysis,
@@ -31,12 +37,13 @@ import { readHealthCheckLocalStatus, readReportingSiteLocalStatus } from "./heal
 import { readHealthCheckUsage } from "./health-check-usage";
 import { HTTP_LOAD_BALANCER_ROUTE } from "./http-load-balancer-fields";
 import { readHttpLoadBalancerResource } from "./http-load-balancer-resource";
-import type { AnalyzeInventory } from "./inventory-analysis";
+import { type AnalyzeInventory, analyzeInventoryFacts } from "./inventory-analysis";
 import { renderInventoryDependencies } from "./inventory-dependency-presentation";
 import { readInventoryDependencyChain } from "./inventory-resource-dependencies";
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
 import { readOriginPoolChildren } from "./origin-pool-children";
 import { ORIGIN_POOL_COLLECTION_PATH, TCP_LOAD_BALANCER_COLLECTION_PATH } from "./origin-pool-inventory";
+import { sharedInventoryReport } from "./shared-inventory-report";
 import {
 	readTransportLoadBalancerResource,
 	UDP_LOAD_BALANCER_COLLECTION_PATH,
@@ -47,6 +54,7 @@ import type { XCSHApiClient } from "./xcsh-api-client";
 
 export function hasInventoryResourceReader(path: string | undefined, route?: ConsoleInventoryRoute): boolean {
 	return (
+		(isInventoryCollectionReport(route) && path === inventoryResourceType(route)) ||
 		(route?.reader?.kind === "http-load-balancers" && path === HTTP_LOAD_BALANCER_ROUTE) ||
 		path === ORIGIN_POOL_COLLECTION_PATH ||
 		path === HEALTH_CHECK_COLLECTION_PATH ||
@@ -54,6 +62,9 @@ export function hasInventoryResourceReader(path: string | undefined, route?: Con
 		path === UDP_LOAD_BALANCER_COLLECTION_PATH ||
 		path === OPENAPI_FILES_PATH ||
 		isWaapProfilePath(path) ||
+		(route?.reader?.kind === "collection" &&
+			route.reader.path === path &&
+			!!documentedInventoryReportContract(route)) ||
 		(isSharedInventory(route) &&
 			route?.reader?.kind === "collection" &&
 			route.reader.path === path &&
@@ -89,7 +100,7 @@ export async function readInventoryResourceDocument(
 		route.reader?.kind === "openapi-files" ||
 		(route.reader?.kind === "collection" && isWaapProfilePath(route.reader.path))
 	)
-		return readWaapResourceDocument(client, route, name, scope, checkCurrent, signal, console);
+		return readWaapResourceDocument(client, route, name, scope, checkCurrent, signal, console, analyze);
 	if (route.reader?.kind !== "collection") return;
 	const { path } = route.reader;
 	if (path === TCP_LOAD_BALANCER_COLLECTION_PATH || path === UDP_LOAD_BALANCER_COLLECTION_PATH)
@@ -117,7 +128,18 @@ export async function readInventoryResourceDocument(
 			analyze,
 		);
 	if (path !== HEALTH_CHECK_COLLECTION_PATH) {
-		if (!isSharedInventory(route) || !route.reader.detail) return;
+		if (!isSharedInventory(route) || !route.reader.detail)
+			return readDocumentedInventoryReport(
+				client,
+				route,
+				name,
+				scope,
+				title,
+				checkCurrent,
+				signal,
+				console,
+				analyze,
+			);
 		const { text, link, consoleLinks } = inventoryResourceDocument(scope.secrets ?? [], console);
 		checkCurrent();
 		signal.throwIfAborted();
@@ -135,12 +157,33 @@ export async function readInventoryResourceDocument(
 			const value = projected.rows[0]?.[index];
 			return [field.label, field.id === "disabled" && value === "false" ? undefined : text(value)] as const;
 		});
+		const report = sharedInventoryReport(route.reader.detail.objectKind, object.spec, scope, text);
+		const configured = new Set(report?.values.filter(([, value]) => value).map(([label]) => label));
+		const heading = link(title, response.path, response.body, route.detailRoute);
+		const collection =
+			report && !consoleLinks.size ? consoleInventoryLink(console, route, scope.namespace)?.url : undefined;
+		if (collection && !(scope.secrets ?? []).some(secret => secret && collection.includes(secret)))
+			consoleLinks.add(collection);
 		return {
 			markdown: joinInventorySections([
-				`## ${link(title, response.path, response.body, route.detailRoute)}`,
-				inventoryValuesTable(values),
+				`## ${collection && consoleLinks.has(collection) ? `[${text(title)}](<${collection}>)` : heading}`,
+				inventoryValuesTable(values.filter(([label]) => !configured.has(label))),
+				...(report ? [inventoryValuesTable(report.values), ...report.sections, report.coverage] : []),
 			]),
 			consoleLinks,
+			...(analyze &&
+				report &&
+				Object.keys(report.facts).length > 0 && {
+					analyze: analysisSignal =>
+						analyzeInventoryFacts(
+							route.label,
+							report.facts,
+							report.coverage,
+							analyze,
+							checkCurrent,
+							analysisSignal,
+						),
+				}),
 		};
 	}
 	const { text, link, consoleLinks } = inventoryResourceDocument(scope.secrets ?? [], console);
@@ -242,7 +285,7 @@ export async function readInventoryResourceDocument(
 		markdown,
 		consoleLinks,
 		...(analyze && {
-			analyze: (signal: AbortSignal) => {
+			analyze: async (signal: AbortSignal) => {
 				const evidence: HealthCheckAnalysisEvidence = {
 					dependencies: usedBy?.evidence,
 					probeReports: siteReport.summary?.probeReports,
@@ -252,14 +295,21 @@ export async function readInventoryResourceDocument(
 					>,
 					localStatusSites: siteReport.local.coverage,
 				};
-				return analyze(
+				const fallback = () => fallbackHealthCheckAnalysis(markdown, scope.secrets ?? [], evidence);
+				checkCurrent();
+				signal.throwIfAborted();
+				const summary = await analyze(
 					{
 						resourceLabel: "Health Check",
 						prepare: () => prepareHealthCheckAnalysis(markdown, evidence),
 						render: output => renderHealthCheckAnalysis(output, scope.secrets ?? [], evidence),
+						fallback,
 					},
 					signal,
-				);
+				).catch(() => undefined);
+				checkCurrent();
+				signal.throwIfAborted();
+				return summary ?? fallback();
 			},
 		}),
 	};

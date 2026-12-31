@@ -6,9 +6,11 @@ import {
 	type ConsoleRow,
 	checkInventoryResponse,
 	healthCheckSpecRequired,
+	INVENTORY_CREDENTIALS_PATH,
 	type InventoryResponse,
 	type InventorySubject,
 	inventoryCollectionRows,
+	inventoryRowKey,
 	inventoryTenantMatches,
 	isHealthCheckRoute,
 	isOriginPoolRoute,
@@ -74,6 +76,13 @@ export async function readConsoleInventoryRoute(
 				const response = await client.readConsoleInventory(route.id, query.namespace, signal);
 				return readInventoryLabels(response, route.reader.arrayField, query, subject, signal);
 			}
+			if (route.reader.path === INVENTORY_CREDENTIALS_PATH)
+				return readCredentialInventory(
+					await client.readConsoleInventory(route.id, query.namespace, signal),
+					query,
+					subject,
+					signal,
+				);
 			const healthCheck = isHealthCheckRoute(route);
 			const name = query.filters.exactName;
 			if (healthCheck && isInventoryObjectName(name)) {
@@ -123,7 +132,12 @@ export async function readConsoleInventoryRoute(
 			if (!("report" in result)) throw new ConsoleInventoryError("failed", "Quota usage is unavailable.");
 			const { report } = result;
 			checkInventoryResponse(report.usage.status);
-			const rows = report.rows.map(row => ({ ...row, name: row.key, usage: row.used }));
+			const rows = report.rows.map(row => ({
+				...row,
+				name: row.key,
+				usage: row.used,
+				[inventoryRowKey]: JSON.stringify([row.category, row.key]),
+			}));
 			return projectConsoleRows(
 				rows,
 				query,
@@ -185,16 +199,17 @@ export function checkedSharedInventoryObject(
 	if (response.status === 404) return;
 	checkInventoryResponse(response.status);
 	const object = scopedInventoryItem(response.body, subject);
+	const spec = apiFields(object?.item.spec);
 	if (
 		response.invalidBody ||
 		!object ||
 		object.name !== name ||
 		object.metadata?.namespace !== subject.namespace ||
 		[object.item.kind, object.metadata?.kind].some(value => value != null && value !== kind) ||
-		!apiFields(object.item.spec)
+		!spec
 	)
 		throw new ConsoleInventoryError("failed", "XC returned an invalid or mismatched named inventory object.");
-	return object;
+	return { ...object, spec };
 }
 
 function checkedArrayBody(response: InventoryResponse, subject: InventorySubject, signal: AbortSignal) {
@@ -217,6 +232,42 @@ function arrayReadIncomplete(body: Record<string, unknown>) {
 		body.partial === true ||
 		body.has_more === true ||
 		(body.errors != null && (!Array.isArray(body.errors) || body.errors.length > 0))
+	);
+}
+
+function readCredentialInventory(
+	response: InventoryResponse,
+	query: InventoryQuery,
+	subject: InventorySubject,
+	signal: AbortSignal,
+) {
+	const body = checkedArrayBody(response, subject, signal);
+	if (!Array.isArray(body.items))
+		throw new ConsoleInventoryError("failed", "XC returned an invalid Credentials response.");
+	const rows: ConsoleRow[] = [];
+	for (const item of body.items) {
+		const entry = scopedInventoryItem(item, subject);
+		if (!entry) continue;
+		const raw = entry.item;
+		const timestamp = (value: unknown) =>
+			typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value))
+				? value
+				: undefined;
+		rows.push({
+			name: entry.name,
+			namespace: entry.namespace,
+			type: raw.type,
+			userEmail: raw.user_email,
+			createdAt: timestamp(raw.create_timestamp),
+			expiryAt: timestamp(raw.expiry_timestamp),
+			active: typeof raw.active === "boolean" ? raw.active : undefined,
+		});
+	}
+	return projectConsoleRows(
+		rows,
+		query,
+		arrayReadIncomplete(body) || rows.length !== body.items.length,
+		subject.secrets,
 	);
 }
 
@@ -254,6 +305,7 @@ function readInventoryLabels(
 			labelKey: key,
 			labelValue: value,
 			description: row?.description,
+			[inventoryRowKey]: id,
 		};
 		if (rows.has(id)) {
 			incomplete ||= rows.get(id)?.description !== projected.description;
@@ -349,7 +401,7 @@ export async function readInventoryAcrossNamespaces(
 			for (const [rowIndex, row] of inventory.rows.entries()) {
 				const namespace = inventory.rowNamespaces?.[rowIndex] || names[offset + index]!;
 				const file = inventory.rowNames?.[rowIndex];
-				if (file !== undefined) {
+				if (file != null) {
 					result.rowNames ??= [];
 					const key = namespace + "/" + file;
 					const previous = verifiedFiles.get(key);

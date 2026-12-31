@@ -72,14 +72,14 @@
       "2bbda348"
     ],
     "packages/coding-agent/src/map/regional-edge-explorer.ts": [
-      "e835c980",
-      "211135cb",
-      "ebd80d54",
-      "bd6b194f",
-      "56cb93cb",
-      "d1a7d6e0",
-      "86cef66b",
-      "9a97da12"
+      "adac8fe6",
+      "5fadf135",
+      "34f948cc",
+      "4100aab3",
+      "b8c44acd",
+      "f172e755",
+      "38e9f648",
+      "f9288666"
     ],
     "packages/coding-agent/src/modes/components/agent-dashboard.ts": [
       "8f6b8437",
@@ -92,24 +92,24 @@
       "00f94da2"
     ],
     "packages/coding-agent/src/modes/components/artifact-destination.ts": [
-      "c9d9b60d",
-      "6d5f7491",
-      "4316516a",
-      "940bd7d0",
-      "4cc2637c",
-      "756ca407",
-      "25dff1ae",
-      "3160fd9c"
+      "2cff4a6c",
+      "f0050b07",
+      "46e32e9f",
+      "920ffbdb",
+      "9a3d800a",
+      "2bf0781f",
+      "cebba732",
+      "651c3df5"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "f93cb26a",
-      "3f5313d5",
-      "2a4624ea",
-      "e66d45c4",
-      "8e69f9f9",
-      "af726a6c",
-      "1c2a49eb",
-      "a1ee2c5f"
+      "e04665ea",
+      "662fb416",
+      "3aff1b8d",
+      "fb65ade0",
+      "2732418a",
+      "6c0573f8",
+      "d0f97f88",
+      "9e66fd8b"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -312,14 +312,14 @@
       "82697f1e"
     ],
     "packages/coding-agent/src/modes/components/model-family-selector.ts": [
-      "3447e61f",
-      "c9c5d9b8",
-      "4fecc476",
-      "7b79e0fa",
-      "175f37e6",
-      "8146c33c",
-      "3b6df329",
-      "cb0fd8e1"
+      "058e6202",
+      "ca58c769",
+      "87506af1",
+      "b0b8adcc",
+      "01064351",
+      "4b676589",
+      "ef8d2c65",
+      "92307d29"
     ],
     "packages/coding-agent/src/modes/components/namespace-picker.ts": [
       "bc6d55a8",
@@ -362,14 +362,14 @@
       "b4071fa8"
     ],
     "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts": [
-      "67d796cc",
-      "4d7a41e9",
-      "d8d5e537",
-      "f5f8aac6",
-      "ce389035",
-      "547a7696",
-      "daa77bdd",
-      "dec9679d"
+      "7d64591b",
+      "36efa09b",
+      "73bd7457",
+      "ef077ec0",
+      "a87f7115",
+      "e71259a9",
+      "cff995e8",
+      "b76ab632"
     ],
     "packages/coding-agent/src/modes/components/question-transcript.ts": [
       "60c5331e",
@@ -582,14 +582,14 @@
       "027a1a93"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "9043fb5e",
-      "867f0217",
-      "123a9010",
-      "b2b45beb",
-      "251fbbc3",
-      "86ff3bcd",
-      "53afa497",
-      "6b5ea826"
+      "dad2c7c1",
+      "d5c80839",
+      "64c01e6a",
+      "03e0911d",
+      "88025e75",
+      "646b517a",
+      "9f643706",
+      "2d6fe280"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -1081,49 +1081,49 @@
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 422,
+      "line": 508,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 424,
+      "line": 510,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 439,
+      "line": 525,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 440,
+      "line": 526,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 470,
+      "line": 556,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 476,
+      "line": 562,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 489,
+      "line": 575,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 564,
+      "line": 650,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
@@ -1189,7 +1189,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-destination.ts",
-      "line": 98,
+      "line": 100,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -1669,49 +1669,49 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 147,
+      "line": 149,
       "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 154,
+      "line": 156,
       "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 189,
+      "line": 191,
       "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 206,
+      "line": 208,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 214,
+      "line": 216,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 220,
+      "line": 222,
       "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 241,
+      "line": 243,
       "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 268,
+      "line": 270,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
@@ -1771,73 +1771,73 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 190,
+      "line": 191,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1268,
+      "line": 1274,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1296,
+      "line": 1302,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1346,
+      "line": 1352,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1399,
+      "line": 1405,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1401,
+      "line": 1407,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1437,
-      "sink": "selectorFrame",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1463,
+      "line": 1443,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
       "line": 1469,
-      "sink": "selectorRow",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1487,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1512,
+      "line": 1475,
+      "sink": "selectorRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
+      "line": 1493,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
       "line": 1518,
+      "sink": "selectorFrame",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
+      "line": 1524,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },

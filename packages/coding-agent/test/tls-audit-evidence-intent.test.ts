@@ -8,11 +8,13 @@ import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-st
 import * as natives from "@f5-sales-demo/pi-natives";
 import { Settings } from "../src/config/settings";
 import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
+import { captureNextContextExecution, runWithContextExecution } from "../src/services/context-execution";
 import type { TlsAuditReport } from "../src/services/tls-audit";
 import { barePqcBalancer, tlsRemediationIntent } from "../src/services/tls-audit-target";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { tlsAuditView } from "../src/tools/tls-audit";
+import { authenticatedFixtureContext } from "./context-fixture";
 import matrix from "./fixtures/tls-audit-evidence-matrix.json";
 
 type Scenario = {
@@ -128,33 +130,42 @@ for (const mode of ["progressive", "eager"] as const) {
 				let bookmark: string | null = null;
 				const settings = Settings.isolated({
 					"context.loadingMode": mode,
+					"xcsh.contextAuthority": "context",
 					"bash.environment": {
+						XCSH_CONTEXT_NAME: "fixture",
 						XCSH_API_URL: "https://tenant.example.test",
 						XCSH_API_TOKEN: "synthetic-api-token",
 						XCSH_NAMESPACE: namespace,
 						XCSH_TENANT: "example-corp",
 					},
 				});
-				const create = async () =>
-					(
-						await createAgentSession({
-							cwd: dir,
-							agentDir: dir,
-							settings,
-							authStorage: auth,
-							sessionManager: manager,
-							model: getBundledModel("openai", "gpt-4o-mini"),
-							toolNames: scenario.tools,
-							skipPythonPreflight: true,
-							disableExtensionDiscovery: true,
-							extensions: [],
-							skills: [],
-							contextFiles: [],
-							promptTemplates: [],
-							slashCommands: [],
-							enableLsp: false,
-						})
-					).session;
+				const contextService = authenticatedFixtureContext(settings, join(dir, "contexts"));
+				// The fixture owns the verified selection while the journal is reopened.
+				const create = () =>
+					runWithContextExecution(
+						captureNextContextExecution(settings),
+						async () =>
+							(
+								await createAgentSession({
+									cwd: dir,
+									agentDir: dir,
+									settings,
+									contextService,
+									authStorage: auth,
+									sessionManager: manager,
+									model: getBundledModel("openai", "gpt-4o-mini"),
+									toolNames: scenario.tools,
+									skipPythonPreflight: true,
+									disableExtensionDiscovery: true,
+									extensions: [],
+									skills: [],
+									contextFiles: [],
+									promptTemplates: [],
+									slashCommands: [],
+									enableLsp: false,
+								})
+							).session,
+					);
 
 				const operations: string[] = [];
 				const network = { ...zeroNetwork };

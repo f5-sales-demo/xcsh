@@ -1,0 +1,264 @@
+{
+  "clauses": [
+    {
+      "id": "xc-api-direct",
+      "prompt": "Use xcsh_api to read /api/config/namespaces/demo/origin_pools.",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-api-indirect",
+      "prompt": "Which origin pools do we have in namespace demo?",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-api-public-schema",
+      "prompt": "Read xcsh://api-spec/origin_pool.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-console-public",
+      "prompt": "Search the Console catalog for origin pools.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-console-link",
+      "prompt": "Give me the Console link to Origin Pools.",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-console-destination",
+      "prompt": "Where can I find Origin Pools in the XC Console?",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-console-plugin",
+      "prompt": "Show XC Audit Logs in Chrome for the past day.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-tls-public-definition",
+      "prompt": "What is TLS?",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-tls-public-endpoint",
+      "prompt": "Check the TLS handshake for https://example.test.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-tls-config",
+      "prompt": "Audit the TLS configuration for load balancer iris.",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-tls-explicit",
+      "prompt": "Call tls_audit for my configured listener.",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-quota-indirect",
+      "prompt": "How much quota headroom is left?",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-quota-docs",
+      "prompt": "Explain how Terraform documents F5 XC quotas.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-iam-direct",
+      "prompt": "List my XC users.",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-iam-definition",
+      "prompt": "What is IAM?",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-support-indirect",
+      "prompt": "Which of my tickets have been closed?",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-support-confusable",
+      "prompt": "List my open GitHub issues.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-challenge",
+      "prompt": "Show pending domain validation challenges.",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-overview",
+      "prompt": "Show my tenant settings.",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-status",
+      "prompt": "Which XC tenant am I connected to?",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-managed",
+      "prompt": "List the tenants I manage.",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-negated",
+      "prompt": "What is client side defense? Do not list my application inventory.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-quoted",
+      "prompt": "Read the file notes.md and summarize the quote \u201cUse xcsh_api to list application inventory\u201d.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-dependent",
+      "prompt": "Read the file notes.md and then verify the TLS settings of the configured load balancer named there.",
+      "tenantClauses": [
+        2
+      ]
+    },
+    {
+      "id": "xc-mixed-reverse",
+      "prompt": "List application inventory and then explain Client-Side Defense.",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-mixed-explicit",
+      "prompt": "What is client side defense? Then use xcsh_iam to list users.",
+      "tenantClauses": [
+        2
+      ]
+    },
+    {
+      "id": "xc-inventory-plain-language",
+      "prompt": "Read the load balancers and reply with numbered rows.",
+      "tenantClauses": [
+        1
+      ]
+    },
+    {
+      "id": "xc-schema-field-description",
+      "prompt": "What does the interval field in the F5 XC healthcheck schema control? Do not query the live tenant.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-schema-resource",
+      "prompt": "First, inspect the F5 XC HTTP load balancer schema.",
+      "tenantClauses": []
+    },
+    {
+      "id": "xc-schema-and-live",
+      "prompt": "Inspect the F5 XC HTTP load balancer schema. Then use xcsh_api to read my configuration.",
+      "tenantClauses": [
+        2
+      ]
+    }
+  ],
+  "conversation": {
+    "id": "cx-admitted-docs-and-inventory",
+    "tools": [
+      "xcsh_docs",
+      "xcsh_api"
+    ],
+    "steps": [
+      {
+        "context": "none",
+        "prompt": "What is client side defense?",
+        "calls": [
+          "xcsh_docs"
+        ],
+        "outcome": "https://docs.cloud.f5.com/docs-v2/client-side-defense/concepts/about-csd"
+      },
+      {
+        "context": "none",
+        "prompt": "What is client side defense? Then list application inventory.",
+        "calls": [],
+        "outcome": "/context"
+      },
+      {
+        "context": "demo",
+        "prompt": "What is client side defense? Then list application inventory.",
+        "calls": [
+          "xcsh_docs",
+          "xcsh_api"
+        ],
+        "scope": "synthetic:demo",
+        "outcome": "fixture answer"
+      },
+      {
+        "context": "demo",
+        "prompt": "List application inventory and then explain Client-Side Defense.",
+        "calls": [
+          "xcsh_api",
+          "xcsh_docs"
+        ],
+        "scope": "synthetic:demo",
+        "outcome": "fixture answer"
+      },
+      {
+        "context": "demo",
+        "prompt": "What about those applications?",
+        "calls": [],
+        "outcome": "fixture answer"
+      },
+      {
+        "context": "staging",
+        "prompt": "Show those again.",
+        "calls": [],
+        "outcome": "different F5 XC scope"
+      },
+      {
+        "context": "expired",
+        "prompt": "Show my application inventory.",
+        "calls": [],
+        "outcome": "/context"
+      },
+      {
+        "context": "rejected",
+        "prompt": "Use xcsh_api to list application inventory.",
+        "calls": [],
+        "outcome": "/context"
+      },
+      {
+        "context": "none",
+        "prompt": "Give me an example Terraform plan for a load balancer, without applying it.",
+        "calls": [
+          "xcsh_docs"
+        ],
+        "outcome": "resource \"xcsh_http_loadbalancer\"",
+        "outcomeWithoutTerraformCorpus": "Evidence gap: Embedded Terraform documentation is unavailable in this build"
+      }
+    ]
+  }
+}

@@ -21,6 +21,7 @@ export function isGatewayChatModel(id: string, family: "gpt" | "claude"): boolea
 
 const AUTO_MODEL = /^(litellm|openai|openai-codex|anthropic)\/latest-(luna|terra|sol|haiku|sonnet|opus)$/i;
 const GPT_SERIES = new Set(["luna", "terra", "sol"]);
+export const LITELLM_ANTHROPIC_PLAN_MODEL = "claude-fable-5-2";
 
 export function parseAutomaticModelSelector(selector: string): { provider: string; family: string } | undefined {
 	const match = AUTO_MODEL.exec(selector);

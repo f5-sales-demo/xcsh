@@ -2,7 +2,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import type { ConsoleProxy } from "./proxy";
-import { consolePageLink, HOME, withoutSurveyViewState } from "./routes";
+import {
+	ACCESS_LOG_REPORT,
+	accessLogQueryPaths,
+	consolePageLink,
+	HOME,
+	siteMapGraphPaths,
+	siteMapNamespace,
+	withoutSurveyViewState,
+} from "./routes";
 import {
 	retryAfterMs,
 	type SurveyCatalog,
@@ -40,6 +48,10 @@ type Structure = {
 	tableState: number;
 	pageRange?: { first: number; last: number; total: number };
 	notificationsOpen: boolean;
+	refusalToast?: RefusalToast;
+	siteMapVisible: boolean;
+	accessLogsVisible: boolean;
+	vsuiListboxCount: number;
 	loading: boolean;
 };
 type RequestStatus = { method: string; resource: string; status?: number; retryAfter?: string; refusedPath?: string };
@@ -54,6 +66,7 @@ type Target = {
 	subject?: Subject;
 	signal: AbortSignal;
 	discover?: boolean;
+	maxPages?: number;
 	progress?: SurveyProgress;
 	onProgress?: (progress: SurveyProgress, discovered: SurveyJob[]) => Promise<void>;
 	// A shorter budget can be supplied by the Chrome fixtures.
@@ -63,11 +76,39 @@ type Target = {
 const noAction =
 	/^(?:add|create|edit|new|delete|remove|clone|duplicate|import|apply|submit|save|reset|log out|sign out|update|deploy|enable|disable|rotate|revoke|approve|publish)\b/i;
 const controlSelector =
-	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next]";
+	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next],vsui-overlay [role=option]";
+const botDeploymentStatusRoute =
+	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
+const botDeploymentStatusHeaders = [
+	"Date",
+	"Bot Infrastructure",
+	"Policies / Rule",
+	"Traffic Channel",
+	"Status",
+	"Modified By",
+	"Note",
+	"Actions",
+];
 const controlLimit = 40;
+const requestLogLimit = 2000;
 const pageLimit = 12;
-type ControlPoint = { x: number; y: number; control: Control };
-type BlockedControl = { blocked: "missing" | "ambiguous" | "changed-action" | "occluded" };
+export const maxSurveyPages = 1024;
+type HitPoint = { x: number; y: number };
+type ControlPoint = HitPoint & { control: Control };
+type RefusalToast = { ids: number[]; close?: HitPoint & { id: number } };
+type ToastRecovery = {
+	action: string;
+	phase: "readiness" | "control";
+	dismissAttempts: number;
+	verifiedDismissals: number;
+	remaining: number;
+	cleared: boolean;
+};
+type BlockedControl = {
+	blocked: "missing" | "ambiguous" | "changed-action" | "occluded" | "survey-refusal-toast";
+	refusalToast?: RefusalToast;
+	dismissToast?: HitPoint;
+};
 type ObservedControl = Omit<Control, "href" | "action" | "open" | "panelVisible" | "panel" | "notificationToggle"> & {
 	destination?: string;
 };
@@ -237,6 +278,14 @@ function inspectDocument(
 			const name = parent.getAttribute("aria-label") || (namedBy ? label(namedBy) : "");
 			if (name) hierarchy.unshift(name.trim().slice(0, 180));
 		}
+		const widget = role === "tab" ? element.closest("udd-widget") : null;
+		if (widget) {
+			const headings = Array.from(widget.querySelectorAll(".widget-header-layout h3"))
+				.filter(heading => heading.closest("udd-widget") === widget && visible(heading))
+				.map(label)
+				.filter(Boolean);
+			if (headings.length === 1) hierarchy.push(headings[0]!);
+		}
 		const control: Control = {
 			role,
 			label: text,
@@ -254,7 +303,67 @@ function inspectDocument(
 		};
 		return [{ element, control }];
 	});
+	const point = (candidate: BrowserElement, onMiss?: (hit: BrowserElement | null) => void): HitPoint | undefined => {
+		const rect = candidate.getBoundingClientRect();
+		const left = Math.max(0, rect.left);
+		const right = Math.min(innerWidth, rect.left + rect.width);
+		const top = Math.max(0, rect.top);
+		const bottom = Math.min(innerHeight, rect.top + rect.height);
+		if (right <= left || bottom <= top) return undefined;
+		for (const vertical of [0.5, 0.25, 0.75]) {
+			for (const horizontal of [0.5, 0.25, 0.75]) {
+				const x = left + (right - left) * horizontal;
+				const y = top + (bottom - top) * vertical;
+				const hit = document.elementFromPoint(x, y);
+				if (candidate.contains(hit)) return { x, y };
+				onMiss?.(hit);
+			}
+		}
+		return undefined;
+	};
+	const toastClose = (toast: BrowserElement) => {
+		const buttons = Array.from(toast.querySelectorAll("button.close-notification")).filter(
+			button =>
+				button.closest("vsui-toast-notification") === toast &&
+				visible(button) &&
+				!button.closest('[hidden],[inert],[aria-hidden="true"]') &&
+				!button.matches(':disabled,[aria-disabled="true"],[type="submit"]') &&
+				(button.getAttribute("type") === "button" || !button.closest("form")) &&
+				button.querySelector(".close-notification-icon.vsi-close_xs"),
+		);
+		return buttons.length === 1 ? point(buttons[0]!) : undefined;
+	};
+	const refusals = Array.from(
+		document.querySelectorAll("vs-stellar-error-notification vsui-toast-notification"),
+	).filter(toast => {
+		if (!visible(toast) || toast.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
+		// biome-ignore lint/performance/useDomNodeTextContent: Rendered line breaks separate the status and message.
+		const text = (toast.innerText ?? toast.textContent ?? "").replace(/\s+/g, " ");
+		return /\b405 Method Not Allowed\b/i.test(text) && text.includes("Console survey request method refused.");
+	});
+	let refusalToast: RefusalToast | undefined;
+	if (refusals.length) {
+		// This world is isolated from page JavaScript. Keep identities local to it.
+		const world = globalThis as typeof globalThis & {
+			surveyToastIdentity?: { ids: WeakMap<BrowserElement, number>; next: number };
+		};
+		world.surveyToastIdentity ??= { ids: new WeakMap(), next: 0 };
+		const identity = world.surveyToastIdentity;
+		const ids = refusals.map(toast => {
+			const id = identity.ids.get(toast) ?? ++identity.next;
+			identity.ids.set(toast, id);
+			return id;
+		});
+		const close = refusals
+			.flatMap((toast, index) => {
+				const hit = toast.closest(".ng-animating") ? undefined : toastClose(toast);
+				return hit ? [{ ...hit, id: ids[index]! }] : [];
+			})
+			.at(0);
+		refusalToast = { ids, close };
+	}
 	if (click) {
+		if (refusalToast) return { blocked: "survey-refusal-toast", refusalToast };
 		const controls = candidates.map(({ control }) => control);
 		const control = locate(controls, click, identify);
 		if (!control)
@@ -264,30 +373,21 @@ function inspectDocument(
 		if (control.action !== click.action) return { blocked: "changed-action" };
 		const element = candidates[controls.indexOf(control)]!.element;
 		element.scrollIntoView({ block: "nearest", inline: "nearest" });
-		const point = () => {
-			const rect = element.getBoundingClientRect();
-			const left = Math.max(0, rect.left);
-			const right = Math.min(innerWidth, rect.left + rect.width);
-			const top = Math.max(0, rect.top);
-			const bottom = Math.min(innerHeight, rect.top + rect.height);
-			if (right <= left || bottom <= top) return undefined;
-			for (const vertical of [0.5, 0.25, 0.75]) {
-				for (const horizontal of [0.5, 0.25, 0.75]) {
-					const x = left + (right - left) * horizontal;
-					const y = top + (bottom - top) * vertical;
-					if (element.contains(document.elementFromPoint(x, y))) return { x, y, control };
-				}
-			}
-			return undefined;
-		};
-		const visiblePoint = point();
-		if (visiblePoint) return visiblePoint;
+		let blockingToast: BrowserElement | undefined;
+		const findPoint = () =>
+			point(element, hit => {
+				if (control.action === "page") blockingToast ??= hit?.closest("vsui-toast-notification") ?? undefined;
+			});
+		const visiblePoint = findPoint();
+		if (visiblePoint) return { ...visiblePoint, control };
 		if (control.action !== "hover") {
 			element.scrollIntoView({ block: "center", inline: "nearest" });
-			const centeredPoint = point();
-			if (centeredPoint) return centeredPoint;
+			blockingToast = undefined;
+			const centeredPoint = findPoint();
+			if (centeredPoint) return { ...centeredPoint, control };
 		}
-		return { blocked: "occluded" };
+		// Only the close button on the toast covering this pager is eligible.
+		return { blocked: "occluded", dismissToast: blockingToast && toastClose(blockingToast) };
 	}
 	const controls = candidates.map(({ control }) => control);
 	const mainElement = document.querySelector("main,[role=main]");
@@ -354,13 +454,14 @@ function inspectDocument(
 		}
 	}
 
+	const tableHeaders = labels("th,[role=columnheader]", main);
 	return {
 		title: document.title.trim().slice(0, 180),
 		headings: labels("h1,h2,h3,[role=heading]", main),
 		breadcrumbs: labels(
 			'[aria-label*="breadcrumb" i] a,[aria-label*="breadcrumb" i] [aria-current],.breadcrumb-item,vsui-breadcrumbs .breadcrumb-item-title',
 		),
-		tableHeaders: labels("th,[role=columnheader]", main),
+		tableHeaders,
 		fields: fields
 			.map(element => ({
 				label: element.getAttribute("aria-label") || (element.labels?.[0] ? label(element.labels[0]) : ""),
@@ -386,6 +487,18 @@ function inspectDocument(
 		tableState,
 		pageRange,
 		notificationsOpen,
+		...(refusalToast ? { refusalToast } : {}),
+		siteMapVisible: Array.from(
+			document.querySelectorAll("vs-stellar-site-map vs-stellar-graph-container vscv-simple-map"),
+		).some(visible),
+		accessLogsVisible:
+			tableHeaders.length > 0 &&
+			["ves-access-logs-nav", "ves-logs-agg", "ves-logs-filter", "volterra-table ngx-datatable"].every(selector =>
+				Array.from(main.querySelectorAll(selector)).some(visible),
+			),
+		vsuiListboxCount: Array.from(document.querySelectorAll('vsui-overlay [role="listbox"]')).filter(
+			listbox => visible(listbox) && !listbox.closest('[hidden],[inert],[aria-hidden="true"]'),
+		).length,
 		loading:
 			document.readyState === "loading" ||
 			mainElement?.getAttribute("aria-busy") === "true" ||
@@ -431,12 +544,21 @@ async function subjectReads(target: Target): Promise<Set<string>> {
 	);
 }
 
-function hasMarker(structure: Structure, template: string, target: Target, exactObjectRead: boolean): boolean {
+function hasMarker(
+	structure: Structure,
+	template: string,
+	target: Target,
+	exactObjectRead: boolean,
+	siteMapReadsComplete?: boolean,
+): boolean {
 	if (structure.loading) return false;
 	if (template === target.template && target.subject) {
 		if (target.path.includes("(overlay:object-editor;mode=view;"))
 			return exactObjectRead && (structure.subjectVerified || structure.readOnlyDrawerSubject);
 		return structure.subjectVerified;
+	}
+	if (template === target.template && siteMapReadsComplete !== undefined) {
+		return siteMapReadsComplete && structure.siteMapVisible;
 	}
 	if (template === HOME) return Boolean(structure.homeWorkspaceSection?.length);
 	const tail = template.split(/[;(]/, 1)[0]!.split("/").filter(Boolean).at(-1);
@@ -529,6 +651,14 @@ function actionSignal(choice: Control, before: Structure, after: Structure): boo
 		);
 	if (choice.action === "select") return Boolean(control?.selected && (!choice.panel || control.panelVisible));
 	if (choice.notificationToggle) return !before.notificationsOpen && after.notificationsOpen;
+	// The VSUI portal replaces the declared panel with a listbox that has another ID.
+	if (
+		choice.panel?.startsWith("vsui-overlay") &&
+		control?.open &&
+		before.vsuiListboxCount === 0 &&
+		after.vsuiListboxCount === 1
+	)
+		return true;
 	// A flyout's expanded attribute can flip before a portal renders its contents.
 	const newChildren = after.controls.some(candidate => {
 		const inGroup =
@@ -546,10 +676,22 @@ function isHeartbeat(path: string, prefix: string): boolean {
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
+	const siteNamespace = siteMapNamespace(path);
+	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
+	const accessLogPaths =
+		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
+	const readPaths = graphPaths ?? accessLogPaths;
+	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
+	const botDeploymentListPath = botDeploymentNamespace
+		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
+		: undefined;
+	const inspectedReads = new Set<string>();
+	let navigationId = 0;
 	const cdp = await page.createCDPSession();
 	const requests: RequestStatus[] = [];
 	const responses: ResponseEvidence[] = [];
 	const readiness: Readiness[] = [];
+	const toastRecoveries: ToastRecovery[] = [];
 	const discovered = new Map<string, SurveyJob>();
 	const progress = structuredClone(target.progress ?? { pending: [], done: [], controls: [] });
 	const observationKey = (control: ObservedControl) => JSON.stringify({ ...control, selected: undefined });
@@ -559,7 +701,10 @@ export async function visitSurveyPage(target: Target) {
 	const captures = new Set<Promise<void>>();
 	let activity = performance.now();
 	let exactObjectRead = false;
+	const requestSummary = new Map<string, RequestStatus & { count: number }>();
 	let requestsTruncated = false;
+	let requestSummaryTruncated = false;
+	let firstRateLimit: RequestStatus | undefined;
 	let collecting = true;
 	let action = "navigation";
 	const responseGaps = new Set(progress.responseGaps);
@@ -572,8 +717,14 @@ export async function visitSurveyPage(target: Target) {
 		return url.origin === proxy.origin ? url.pathname : undefined;
 	};
 	const record = (entry: RequestStatus) => {
-		if (requests.length < 2000) requests.push(entry);
+		if (entry.status === 429) firstRateLimit ??= entry;
+		if (requests.length < requestLogLimit) requests.push(entry);
 		else requestsTruncated = true;
+		const key = JSON.stringify(entry);
+		const previous = requestSummary.get(key);
+		if (previous) previous.count++;
+		else if (requestSummary.size < requestLogLimit) requestSummary.set(key, { ...entry, count: 1 });
+		else requestSummaryTruncated = true;
 	};
 	const track = (request: HTTPRequest) => {
 		const path = privatePath(request);
@@ -622,6 +773,7 @@ export async function visitSurveyPage(target: Target) {
 		);
 		if (request) attributed.add(request);
 		const issuedBy = action;
+		const navigation = navigationId;
 		const issuedKey = responseEvidenceKey;
 		const category = source.pathname.slice(prefix.length).split("/", 2)[1] ?? "";
 		return reply => {
@@ -649,8 +801,19 @@ export async function visitSurveyPage(target: Target) {
 						reply.contentType,
 						{ source, prefix, catalog },
 						reply.location,
+						reply.jsonReferences,
 					);
 					if (!collecting) return;
+					if (
+						navigation === navigationId &&
+						!source.search &&
+						reply.status === 200 &&
+						reply.jsonReferences &&
+						((method === "POST" && readPaths?.includes(source.pathname)) ||
+							(method === "GET" && source.pathname === botDeploymentListPath))
+					) {
+						inspectedReads.add(source.pathname);
+					}
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
 				} catch {
@@ -665,7 +828,7 @@ export async function visitSurveyPage(target: Target) {
 	});
 	const landing = () => routePath(page.url(), target);
 	const landingTemplate = (route: string) => (route === path ? template : catalog.normalize(route));
-	const rateLimit = () => requests.find(request => request.status === 429);
+	const rateLimit = () => firstRateLimit;
 	const finish = (result: SurveyResult, interactions: "complete" | "pending" | "unavailable" = "unavailable") => {
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
@@ -677,10 +840,11 @@ export async function visitSurveyPage(target: Target) {
 				responses:
 					!proxy.observeResponses ||
 					responseGaps.size ||
-					requestsTruncated ||
+					requestSummaryTruncated ||
 					captures.size ||
 					pending.size ||
-					readiness.some(step => !step.settled)
+					readiness.some(step => !step.settled) ||
+					toastRecoveries.some(toast => !toast.cleared)
 						? ("gap" as const)
 						: ("complete" as const),
 			},
@@ -690,9 +854,14 @@ export async function visitSurveyPage(target: Target) {
 			structure,
 			requests,
 			requestsTruncated,
+			...(requestsTruncated ? { requestSummary: [...requestSummary.values()], requestSummaryTruncated } : {}),
 			exactObjectRead,
+			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
+			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
+			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			responses,
 			readiness,
+			...(toastRecoveries.length ? { toastRecoveries } : {}),
 			...(finalUrl?.origin === proxy.origin ? { privateLandingPath: finalUrl.pathname } : {}),
 			landingScope: !finalUrl
 				? "invalid"
@@ -706,7 +875,7 @@ export async function visitSurveyPage(target: Target) {
 		};
 	};
 	const collect = (current: Structure, trail: Branch, before?: Structure) => {
-		const { controls: candidates, tableState: _tableState, ...details } = current;
+		const { controls: candidates, tableState: _tableState, refusalToast: _refusalToast, ...details } = current;
 		structure.push(details);
 		for (const candidate of candidates) {
 			const prior = before && locateControl(before.controls, candidate, controlIdentity);
@@ -742,6 +911,61 @@ export async function visitSurveyPage(target: Target) {
 		}
 	};
 
+	const poll = (until: number) => delay(Math.min(150, Math.max(0, until - performance.now())), undefined, { signal });
+	const recoverRefusalToast = (phase: ToastRecovery["phase"]) => {
+		let receipt: ToastRecovery | undefined;
+		let observedAddress: string | undefined;
+		let pendingDismissal: number | undefined;
+		let candidate: RefusalToast["close"];
+		let stableSamples = 0;
+		return async (toast: RefusalToast | undefined, address: string) => {
+			const remaining = toast?.ids ?? [];
+			if (toast && (observedAddress !== address || !receipt || receipt.cleared)) {
+				receipt = {
+					action,
+					phase,
+					dismissAttempts: 0,
+					verifiedDismissals: 0,
+					remaining: remaining.length,
+					cleared: false,
+				};
+				toastRecoveries.push(receipt);
+				observedAddress = address;
+				pendingDismissal = undefined;
+				candidate = undefined;
+				stableSamples = 0;
+			}
+			if (receipt && observedAddress === address) {
+				receipt.remaining = remaining.length;
+				receipt.cleared = !toast;
+				if (pendingDismissal !== undefined && !remaining.includes(pendingDismissal)) {
+					receipt.verifiedDismissals++;
+					pendingDismissal = undefined;
+				}
+			}
+			const close = toast?.close;
+			stableSamples =
+				close && candidate?.id === close.id && candidate.x === close.x && candidate.y === close.y
+					? stableSamples + 1
+					: 1;
+			candidate = close;
+			if (
+				receipt &&
+				close &&
+				stableSamples >= 4 &&
+				pendingDismissal === undefined &&
+				page.url() === address &&
+				!rateLimit()
+			) {
+				signal.throwIfAborted();
+				pendingDismissal = close.id;
+				receipt.dismissAttempts++;
+				await page.mouse.click(close.x, close.y);
+			}
+			return Boolean(toast);
+		};
+	};
+
 	const waitFor = async (
 		started: number,
 		budget: number,
@@ -756,6 +980,7 @@ export async function visitSurveyPage(target: Target) {
 		let current: Structure | undefined;
 		let observed: Readiness["observed"];
 		let controlState: Readiness["controlState"];
+		const recoverToast = recoverRefusalToast("readiness");
 		while (performance.now() < started + budget) {
 			signal.throwIfAborted();
 			if (rateLimit()) break;
@@ -766,6 +991,12 @@ export async function visitSurveyPage(target: Target) {
 				const snapshot = (await inspect(cdp, target)) as Structure;
 				if (page.url() !== address) {
 					prior = undefined;
+					continue;
+				}
+				if (await recoverToast(snapshot.refusalToast, address)) {
+					reached = false;
+					prior = undefined;
+					await poll(started + budget);
 					continue;
 				}
 				const { headings, breadcrumbs, tableHeaders, loading } = snapshot;
@@ -801,7 +1032,7 @@ export async function visitSurveyPage(target: Target) {
 				if (!/context|frame|navigat/i.test(String(error))) throw error;
 				prior = undefined;
 			}
-			await delay(Math.min(150, Math.max(0, started + budget - performance.now())), undefined, { signal });
+			await poll(started + budget);
 		}
 		readiness.push({
 			action,
@@ -820,6 +1051,8 @@ export async function visitSurveyPage(target: Target) {
 		responseEvidenceKey = action;
 		currentResponseGap = false;
 		exactObjectRead = false;
+		navigationId++;
+		inspectedReads.clear();
 		const started = performance.now();
 		const reply = await page.goto(proxy.origin + prefix + path, {
 			waitUntil: "domcontentloaded",
@@ -833,10 +1066,34 @@ export async function visitSurveyPage(target: Target) {
 		const current = await waitFor(
 			started,
 			target.timeout?.navigation ?? 30_000,
-			target.subject ? "verified-subject" : "destination-marker",
-			(snapshot, route) =>
-				terminalView(snapshot) !== undefined ||
-				hasMarker(snapshot, landingTemplate(route), target, exactObjectRead),
+			target.subject
+				? "verified-subject"
+				: graphPaths
+					? "site-map-panel-and-reads"
+					: accessLogPaths
+						? "access-log-panel-and-reads"
+						: botDeploymentListPath
+							? "bot-deployment-table-and-list"
+							: "destination-marker",
+			(snapshot, route) => {
+				if (terminalView(snapshot) !== undefined) return true;
+				if (accessLogPaths)
+					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
+				if (botDeploymentListPath)
+					return (
+						route === path &&
+						inspectedReads.has(botDeploymentListPath) &&
+						snapshot.tableHeaders.length === botDeploymentStatusHeaders.length &&
+						botDeploymentStatusHeaders.every((label, index) => snapshot.tableHeaders[index] === label)
+					);
+				return hasMarker(
+					snapshot,
+					landingTemplate(route),
+					target,
+					exactObjectRead,
+					graphPaths ? inspectedReads.size === graphPaths.length : undefined,
+				);
+			},
 		);
 		const finalPath = landing();
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
@@ -864,12 +1121,24 @@ export async function visitSurveyPage(target: Target) {
 		const locateUntil = started + Math.min(actionBudget / 2, 5_000);
 		let point: ControlPoint | undefined;
 		let blockedControl: BlockedControl["blocked"] | undefined;
+		let dismissedToast = false;
+		const recoverToast = recoverRefusalToast("control");
 		do {
 			signal.throwIfAborted();
 			if (landing() !== from || rateLimit()) break;
 			try {
+				const address = page.url();
 				const activated = await inspect(cdp, target, choice);
-				if ("blocked" in activated) blockedControl = activated.blocked;
+				if (page.url() !== address || rateLimit()) break;
+				await recoverToast("blocked" in activated ? activated.refusalToast : undefined, address);
+				if ("blocked" in activated) {
+					blockedControl = activated.blocked;
+					if (activated.dismissToast && !dismissedToast && landing() === from && !rateLimit()) {
+						signal.throwIfAborted();
+						dismissedToast = true;
+						await page.mouse.click(activated.dismissToast.x, activated.dismissToast.y);
+					}
+				}
 				if ("x" in activated) {
 					point = activated;
 					break;
@@ -877,7 +1146,7 @@ export async function visitSurveyPage(target: Target) {
 			} catch (error) {
 				if (!/context|frame|navigat/i.test(String(error))) throw error;
 			}
-			await delay(Math.min(150, Math.max(0, locateUntil - performance.now())), undefined, { signal });
+			await poll(locateUntil);
 		} while (performance.now() < locateUntil);
 		if (!point) {
 			readiness.push({
@@ -974,15 +1243,17 @@ export async function visitSurveyPage(target: Target) {
 		let trail: Branch = [];
 		let steps = 0;
 		let pages = 0;
+		const pagingBudget = target.maxPages ?? pageLimit;
+		const controlBudget = controlLimit + Math.max(0, pagingBudget - pageLimit);
 		let needsRestore = false;
 		const deferred: Branch[] = [];
 		enqueue(current, trail);
 		await saveProgress();
-		while (progress.pending.length && steps < controlLimit && !rateLimit()) {
+		while (progress.pending.length && steps < controlBudget && !rateLimit()) {
 			const branch = progress.pending[0]!;
 			const step = branch.at(-1)!;
 			const parents = branch.slice(0, -1);
-			if (pages >= pageLimit && branch.some(item => item.control.action === "page")) {
+			if (pages >= pagingBudget && branch.some(item => item.control.action === "page")) {
 				deferred.push(progress.pending.shift()!);
 				continue;
 			}

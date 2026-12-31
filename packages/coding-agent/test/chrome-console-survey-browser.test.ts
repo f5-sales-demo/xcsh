@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
+import { ACCESS_LOG_REPORT, accessLogQueryPaths } from "../src/services/chrome-console/routes";
+import { maxSurveyPages, type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { surveyResponseLimit } from "../src/services/chrome-console/survey-response";
 
@@ -45,7 +46,11 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				if (path === "/api/web/namespaces/system/heartbeat") return Response.json({});
 				if (path === "/api/web/malformed")
 					return new Response("{", { headers: { "content-type": "application/json" } });
-				if (path === "/api/web/large") return Response.json({ payload: "x".repeat(surveyResponseLimit) });
+				if (path === "/api/web/large")
+					return Response.json({
+						payload: "x".repeat(surveyResponseLimit),
+						destination: "/web/workspaces/large-json",
+					});
 				if (path === late)
 					return new Response(
 						'<main><vsui-breadcrumbs><span class="breadcrumb-item-title">Late JSON</span></vsui-breadcrumbs></main><script>' +
@@ -208,9 +213,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				const responseGaps = await visit(late);
 				expect(responseGaps.result.outcome).toBe("page-rendered");
 				expect(responseGaps.coverage.responses).toBe("gap");
-				expect(responseGaps.responses.map(reply => reply.outcome)).toEqual(
-					expect.arrayContaining(["truncated", "parse-failed"]),
-				);
+				expect(responseGaps.responses.some(reply => reply.outcome === "parse-failed")).toBeTrue();
+				expect(responseGaps.responses.some(reply => reply.outcome === "truncated")).toBeFalse();
+				expect(responseGaps.discovered).toContainEqual({
+					template: "/web/workspaces/large-json",
+					path: "/web/workspaces/large-json",
+				});
 				expect(result.controls).toContainEqual(
 					expect.objectContaining({ role: "tab", label: "Items Items", selected: true }),
 				);
@@ -271,7 +279,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		try {
 			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
 			try {
-				const visit = (progress?: SurveyProgress) =>
+				const visit = (progress?: SurveyProgress, maxPages?: number) =>
 					visitSurveyPage({
 						page: browser.page,
 						proxy,
@@ -282,6 +290,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						mode: "direct",
 						signal: controller.signal,
 						progress,
+						maxPages,
 						timeout: { navigation: 5_000, action: 4_000 },
 					});
 				const first = await visit();
@@ -292,6 +301,11 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				expect(resumed.structure.at(-1)?.pageRange).toEqual({ first: 14, last: 14, total: 14 });
 				expect(resumed.coverage).toEqual({ interactions: "complete", responses: "complete" });
 				expect(resumed.progress.pending).toEqual([]);
+
+				await browser.page.goto("about:blank");
+				const complete = await visit(undefined, maxSurveyPages);
+				expect(complete.structure.at(-1)?.pageRange).toEqual({ first: 14, last: 14, total: 14 });
+				expect(complete.coverage).toEqual({ interactions: "complete", responses: "complete" });
 			} finally {
 				await browser.close();
 			}
@@ -300,7 +314,370 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			proxy.close();
 		}
 	},
-	45_000,
+	70_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"dismisses only a Console notification toast covering the native pager",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/pagination";
+		let overlayTag = "vsui-toast-notification";
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				if (new URL(String(url)).pathname !== path) return new Response(null, { status: 404 });
+				return new Response(
+					`<style>
+						footer { position: fixed; bottom: 0; left: 0; }
+						#overlay { display: block; position: fixed; bottom: 0; left: 0; width: 100vw; height: 100px; z-index: 2; background: white; }
+					</style>
+					<main><h1>Pagination</h1><table><tbody><tr><td id="row">Page 1</td></tr></tbody></table>
+					<footer><span class="pager-caption" id="caption">1–1 / 2</span>
+					<volterra-table-pager><div class="pager-buttons">
+					<button id="nextPage" class="pager-btn"><i class="vsi-angle-right_s"></i></button>
+					</div></volterra-table-pager></footer></main>
+					<${overlayTag} id="overlay"><button class="close-notification" id="closeOverlay" type="button">
+					<i class="close-notification-icon vsi-close_xs" aria-hidden="true">×</i>
+					</button></${overlayTag}>
+					<script>
+						closeOverlay.onclick = () => overlay.remove();
+						nextPage.onclick = () => {
+							row.textContent = "Page 2";
+							caption.textContent = "2–2 / 2";
+							nextPage.disabled = true;
+						};
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = () =>
+					visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 5_000, action: 4_000 },
+					});
+				const recovered = await visit();
+				expect(recovered.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(recovered.structure.at(-1)?.pageRange).toEqual({ first: 2, last: 2, total: 2 });
+
+				overlayTag = "div";
+				await browser.page.goto("about:blank");
+				const blocked = await visit();
+				expect(blocked.coverage.interactions).toBe("pending");
+				expect(blocked.readiness).toContainEqual(
+					expect.objectContaining({ blockedControl: "occluded", settled: false }),
+				);
+				expect(blocked.structure.at(-1)?.pageRange).toEqual({ first: 1, last: 1, total: 2 });
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"keeps repeated segmented tabs in their own dashboard widgets",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/widgets";
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				const target = new URL(String(url)).pathname;
+				if (target === "/api/web/widget-proof") return new Response(null, { status: 204 });
+				if (target !== path) return new Response(null, { status: 404 });
+				const widgets = ["Requests", "Errors"].map(
+					title => `<udd-widget><div class="widget-header-layout"><h3>${title}</h3></div>
+						<div role="tablist"><button role="tab" aria-selected="true">Chart</button>
+						<button role="tab" aria-selected="false">Table</button></div></udd-widget>`,
+				);
+				return new Response(
+					`<main aria-busy="true"><h1>Widgets</h1>${widgets.join("")}</main><script>
+						async function load() {
+							for (let offset = 0; offset < 2050; offset += 50) {
+								await Promise.all(Array.from({length: 50}, (_, i) => fetch("/api/web/widget-proof?i=" + (offset + i))));
+							}
+							document.querySelector("main").removeAttribute("aria-busy");
+						}
+						load();
+						for (const group of document.querySelectorAll('[role="tablist"]')) {
+							for (const tab of group.querySelectorAll('[role="tab"]')) {
+								tab.onclick = () => {
+									for (const peer of group.querySelectorAll('[role="tab"]')) {
+										peer.setAttribute("aria-selected", String(peer === tab));
+									}
+								};
+							}
+						}
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const result = await visitSurveyPage({
+					page: browser.page,
+					proxy,
+					prefix: "",
+					path,
+					template: path,
+					catalog,
+					mode: "direct",
+					signal: controller.signal,
+					timeout: { navigation: 15_000, action: 4_000 },
+				});
+				expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(result.requestsTruncated).toBeTrue();
+				expect(result.requestSummaryTruncated).toBeFalse();
+				const documents = result.requestSummary?.find(
+					entry => entry.resource === "document" && entry.status === 200,
+				);
+				expect(documents?.count).toBeGreaterThan(0);
+				expect(result.requestSummary).toContainEqual({
+					method: "GET",
+					status: 204,
+					resource: "fetch",
+					count: (documents?.count ?? 0) * 2050,
+				});
+				expect(result.readiness.filter(entry => entry.settled && entry.signal === "selected-panel")).toHaveLength(
+					4,
+				);
+				expect(
+					result.controls.filter(control => control.label === "Table").map(control => control.hierarchy),
+				).toEqual([["Requests"], ["Errors"]]);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies the Site Map from its visible panel and both scoped graph reads",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/distributed-apps/namespaces/default/sites/site_map";
+		const site = "/api/data/namespaces/default/graph/site";
+		const service = "/api/data/namespaces/default/graph/service";
+		let panel = true;
+		let serviceAvailable = true;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			siteMapNamespace: "default",
+			fetch: (async url => {
+				const target = new URL(String(url)).pathname;
+				if (target === site) return Response.json({});
+				if (target === service) return Response.json({}, { status: serviceAvailable ? 200 : 404 });
+				if (target !== path) return new Response(null, { status: 404 });
+				const map = panel
+					? "<vs-stellar-site-map><vs-stellar-graph-container><vscv-simple-map>Map controls</vscv-simple-map></vs-stellar-graph-container></vs-stellar-site-map>"
+					: "";
+				return new Response(
+					`<main><h1>Distributed Apps</h1>${map}</main><script>
+						for (const endpoint of ${JSON.stringify([site, service])}) {
+							fetch(endpoint, {method:"POST", headers:{"Content-Type":"application/json"},
+								body:JSON.stringify({field_selector:{}, step:"60s"})}).then(response => response.json());
+						}
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 3_500, action: 4_000 },
+					});
+				};
+				const completed = await visit();
+				expect(completed.result.outcome).toBe("page-rendered");
+				expect(completed.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(completed.exactSiteMapReads).toBe(2);
+
+				panel = false;
+				const shell = await visit();
+				expect(shell.result.outcome).toBe("inconclusive");
+				expect(shell.exactSiteMapReads).toBe(2);
+				panel = true;
+				serviceAvailable = false;
+				const partial = await visit();
+				expect(partial.result.outcome).toBe("inconclusive");
+				expect(partial.exactSiteMapReads).toBe(1);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies the selected Access Logs report from its panel and both freshly inspected reads",
+	async () => {
+		const controller = new AbortController();
+		const [query, aggregation] = accessLogQueryPaths("");
+		let panel = true;
+		let aggregationValid = true;
+		let showListbox = true;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			accessLogReportReads: true,
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname;
+				if (path === query) return Response.json({});
+				if (path === aggregation) {
+					return aggregationValid
+						? Response.json({})
+						: new Response("{", { headers: { "content-type": "application/json" } });
+				}
+				if (path !== ACCESS_LOG_REPORT) return new Response(null, { status: 404 });
+				const logComponents = panel
+					? "<ves-access-logs-nav>Access Logs navigation</ves-access-logs-nav><ves-logs-agg>Breakdown</ves-logs-agg>" +
+						"<ves-logs-filter>Filters</ves-logs-filter><volterra-table><ngx-datatable><table><thead><tr><th>Time</th></tr></thead></table></ngx-datatable></volterra-table>"
+					: "<table><thead><tr><th>Time</th></tr></thead></table>";
+				const body = JSON.stringify({
+					namespace: "default",
+					query: "{}",
+					aggs: {},
+					start_time: "2024-01-01T00:00:00Z",
+					end_time: "2024-01-01T01:00:00Z",
+				});
+				return new Response(
+					`<main><h1>Distributed Apps</h1>${logComponents}
+						<div id="mesh-selector" aria-haspopup="listbox" aria-expanded="false" aria-controls="vsui-overlay-fixture">
+							Service Mesh: default
+						</div>
+						<div id="vsui-overlay-fixture" hidden></div>
+					</main><script>
+						document.querySelector("#mesh-selector").addEventListener("click", event => {
+							event.currentTarget.setAttribute("aria-expanded", "true");
+							document.querySelector("#vsui-overlay-fixture").remove();
+							if (${showListbox}) setTimeout(() => {
+								document.body.insertAdjacentHTML("beforeend",
+									'<vsui-overlay><div id="portal-listbox" role="listbox">' +
+									'<vsui-option role="option">Fixture mesh</vsui-option></div></vsui-overlay>');
+							}, 400);
+						});
+						for (const endpoint of ${JSON.stringify([query, aggregation])})
+							fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
+								body: ${JSON.stringify(body)} }).then(reply => reply.text());
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path: ACCESS_LOG_REPORT,
+						template: ACCESS_LOG_REPORT,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 3_500, action: 4_000 },
+					});
+				};
+				const complete = await visit();
+				expect(complete.result.outcome).toBe("page-rendered");
+				expect(complete.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(complete.exactAccessLogReads).toBe(2);
+				expect(complete.readiness).toContainEqual(
+					expect.objectContaining({ signal: "access-log-panel-and-reads", settled: true }),
+				);
+
+				expect(complete.readiness).toContainEqual(
+					expect.objectContaining({ signal: "open-flyout", settled: true }),
+				);
+				expect(complete.controls).toContainEqual(
+					expect.objectContaining({ label: "Fixture mesh", role: "option", hierarchy: ["Service Mesh: default"] }),
+				);
+
+				showListbox = false;
+				const expanded = await visit();
+				expect(expanded.result.outcome).toBe("page-rendered");
+				expect(expanded.coverage).toEqual({ interactions: "pending", responses: "gap" });
+				expect(expanded.readiness).toContainEqual(
+					expect.objectContaining({ signal: "open-flyout", settled: false }),
+				);
+
+				panel = false;
+				const shell = await visit();
+				expect(shell.result.outcome).toBe("inconclusive");
+				expect(shell.exactAccessLogReads).toBe(2);
+
+				panel = true;
+				aggregationValid = false;
+				const partial = await visit();
+				expect(partial.result.outcome).toBe("inconclusive");
+				expect(partial.exactAccessLogReads).toBe(1);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	25_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
@@ -372,6 +749,233 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				expect(mismatch.exactObjectRead).toBeTrue();
 				expect(mismatch.result.outcome).toBe("subject-unconfirmed");
 				expect(mismatch.readiness.at(-1)).toMatchObject({ signal: "verified-subject", settled: false });
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies Bot Deployment Status only from the stable deployment table and its scoped list read",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/demo";
+		const template = "/web/workspaces/bot-defense/namespaces/{ns}/manage/bot-policies/bot-deployment-status";
+		const path = template.replace("{ns}", "default");
+		const neighbor = "/web/workspaces/bot-defense/namespaces/default/manage/saved_filters";
+		const endpoint = "/api/shape/bot/custom/namespaces/default/bot_deployments";
+		const otherNamespace = endpoint.replace("/default/", "/system/");
+		const headers = [
+			"Date",
+			"Bot Infrastructure",
+			"Policies / Rule",
+			"Traffic Channel",
+			"Status",
+			"Modified By",
+			"Note",
+			"Actions",
+		];
+		const cases = [
+			{ name: "table and complete GET", path, headers, read: endpoint, valid: true, inspected: true },
+			{ name: "shell only", path, headers: [], read: "", valid: true, inspected: false },
+			{ name: "response only", path, headers: [], read: endpoint, valid: true, inspected: true },
+			{ name: "table only", path, headers, read: "", valid: true, inspected: false },
+			{ name: "different namespace", path, headers, read: otherNamespace, valid: true, inspected: false },
+			{ name: "invalid JSON", path, headers, read: endpoint, valid: false, inspected: false },
+			{
+				name: "different columns",
+				path,
+				headers: headers.map(h => (h === "Traffic Channel" ? "Channel" : h)),
+				read: endpoint,
+				valid: true,
+				inspected: true,
+			},
+			{ name: "neighboring route", path: neighbor, headers, read: endpoint, valid: true, inspected: undefined },
+		];
+		let current = cases[0]!;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				const pathname = new URL(String(url)).pathname;
+				if (pathname === prefix + endpoint || pathname === prefix + otherNamespace) {
+					return current.valid
+						? Response.json({ items: [] })
+						: new Response("{", { headers: { "content-type": "application/json" } });
+				}
+				if (pathname !== prefix + current.path) return new Response(null, { status: 404 });
+				const table = current.headers.length
+					? `<table><thead><tr>${current.headers.map(header => `<th>${header}</th>`).join("")}</tr></thead></table>`
+					: "";
+				const fetchList = current.read
+					? `fetch(${JSON.stringify(prefix + current.read)}).then(reply => reply.text());`
+					: "";
+				return new Response(`<main><h1>Bot Defense</h1>${table}</main><script>${fetchList}</script>`, {
+					headers: { "content-type": "text/html" },
+				});
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				for (const item of cases) {
+					current = item;
+					await browser.page.goto("about:blank");
+					const result = await visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: item.path,
+						template: item.path === path ? template : neighbor,
+						catalog,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2_500, action: 3_000 },
+					});
+					const ready = item === cases[0];
+					expect(result.result.outcome, item.name).toBe(ready ? "page-rendered" : "inconclusive");
+					expect(result.botDeploymentListInspected, item.name).toBe(item.inspected);
+					if (ready) expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				}
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"records and verifies dismissal of the survey 405 notification before continuing",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/security-dashboard";
+		const methodRefusal = "/api/web/survey-refusal-fixture";
+		let behavior = "delayed";
+		const forwarded: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async (url, init) => {
+				const target = new URL(String(url)).pathname;
+				forwarded.push(`${init?.method} ${target}`);
+				if (target !== path) return new Response(null, { status: 404 });
+				return new Response(
+					`<style>
+						vs-stellar-error-notification { position: fixed; right: 16px; bottom: 16px; display: block; }
+						vsui-toast-notification { display: block; background: white; }
+					</style>
+					<main aria-busy="true"><h1>Security Dashboard</h1>
+						<button id="details" role="tab" aria-selected="false" aria-controls="panel">Details</button>
+						<div id="panel" role="tabpanel" hidden>Dashboard details</div>
+					</main>
+					<script>
+						const behavior = ${JSON.stringify(behavior)};
+						fetch(${JSON.stringify(methodRefusal)}, { method: "POST" }).then(async reply => {
+							const notification = document.createElement("vs-stellar-error-notification");
+							notification.className = "ng-animating";
+							notification.innerHTML = '<vsui-toast-notification><strong></strong><p></p>' +
+								'<button type="button" class="close-notification">' +
+								'<i class="close-notification-icon vsi-close_xs">×</i></button>' +
+								'<button type="button">More</button><button type="button">Copy</button></vsui-toast-notification>';
+							notification.querySelector("strong").textContent = ` +
+						`"Http failure response: " + reply.status + " Method Not Allowed";` +
+						`
+							notification.querySelector("p").textContent = behavior === "unrelated" ? "Another error." : await reply.text();
+							notification.querySelector(".close-notification").onclick = () => {
+								if (notification.classList.contains("ng-animating") || behavior === "stuck") return;
+								setTimeout(() => notification.remove(), 350);
+							};
+							document.body.append(notification);
+							document.querySelector("main").removeAttribute("aria-busy");
+							setTimeout(() => notification.classList.remove("ng-animating"), 450);
+						});
+						details.onclick = () => {
+							if (behavior === "delayed" && document.querySelector("vsui-toast-notification")) return;
+							details.setAttribute("aria-selected", "true");
+							panel.hidden = false;
+						};
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 4_000, action: 4_000 },
+					});
+				};
+				const recovered = await visit();
+				expect(recovered.toastRecoveries).toEqual([
+					{
+						action: "navigation",
+						phase: "readiness",
+						dismissAttempts: 1,
+						verifiedDismissals: 1,
+						remaining: 0,
+						cleared: true,
+					},
+				]);
+				expect(recovered.requests).toContainEqual(
+					expect.objectContaining({ method: "POST", status: 405, refusedPath: methodRefusal }),
+				);
+				expect(recovered.readiness).toContainEqual(
+					expect.objectContaining({ signal: "selected-panel", settled: true }),
+				);
+				expect(recovered.coverage).toEqual({ interactions: "complete", responses: "complete" });
+
+				behavior = "unrelated";
+				const ignored = await visit();
+				expect(ignored.toastRecoveries).toBeUndefined();
+				expect(await browser.page.evaluate('Boolean(document.querySelector("vsui-toast-notification"))')).toBe(
+					true,
+				);
+				expect(ignored.coverage.interactions).toBe("complete");
+
+				behavior = "stuck";
+				const unresolved = await visit();
+				expect(unresolved.toastRecoveries).toEqual([
+					{
+						action: "navigation",
+						phase: "readiness",
+						dismissAttempts: 1,
+						verifiedDismissals: 0,
+						remaining: 1,
+						cleared: false,
+					},
+				]);
+				expect(unresolved.coverage.responses).toBe("gap");
+				expect(unresolved.readiness.some(step => step.signal === "selected-panel")).toBe(false);
+				expect(forwarded.some(request => request === `GET ${path}`)).toBe(true);
+				expect(forwarded.every(request => request.startsWith("GET ") && !request.endsWith(methodRefusal))).toBe(
+					true,
+				);
 			} finally {
 				await browser.close();
 			}

@@ -197,25 +197,140 @@ export function metroCamera(
 	return fitBounds([west, south, east, north], 0.16, 0.1);
 }
 
+const peakZoomSpeed = 1.5; // Relative to the average speed over the move.
+// Size the two ramps so the total distance stays one at this peak speed.
+const zoomRampOffset = (1 - 1 / peakZoomSpeed) / 2;
+const zoomRampDuration = zoomRampOffset / (1 - Math.log1p(3) / 3);
+
 export function zoomProgress(elapsed: number, duration: number): number {
 	const t = Math.max(0, Math.min(1, elapsed / duration));
-	// Quintic easing, as used for the Codex TUI blossom morph and focus fade.
-	return t * t * t * (t * (t * 6 - 15) + 10);
+	const fromEndpoint = Math.min(t, 1 - t);
+	const phase = fromEndpoint / zoomRampDuration;
+	// The logarithmic ramp meets the steady middle at matching speed and zero acceleration.
+	const distance =
+		fromEndpoint < zoomRampDuration
+			? (zoomRampDuration * Math.log1p(3 * phase ** 4)) / 3
+			: fromEndpoint - zoomRampOffset;
+	const progress = distance * peakZoomSpeed;
+	return t <= 0.5 ? progress : 1 - progress;
 }
 
-export function interpolateCamera(from: MapBounds, to: MapBounds, elapsed: number, duration: number): MapBounds {
+export function interpolateCamera(
+	from: MapBounds,
+	to: MapBounds,
+	elapsed: number,
+	duration: number,
+	metroReframe = false,
+): MapBounds {
 	const ease = zoomProgress(elapsed, duration);
 	if (ease === 0) return from;
 	if (ease === 1) return to;
-	const mix = (a: number, b: number) => a + (b - a) * ease;
-	const scale = (a: number, b: number) => a * (b / a) ** ease;
-	const cx = mix((from[0] + from[2]) / 2, (to[0] + to[2]) / 2);
 	const fromSouth = projectLatitude(from[1]);
 	const fromNorth = projectLatitude(from[3]);
 	const toSouth = projectLatitude(to[1]);
 	const toNorth = projectLatitude(to[3]);
+	const fromWidth = from[2] - from[0];
+	const fromHeight = fromNorth - fromSouth;
+	const widthRatio = (to[2] - to[0]) / fromWidth;
+	const heightRatio = (toNorth - toSouth) / fromHeight;
+	// Shift scaling toward the wider view. On a metro move, shift centering the other way.
+	const scaleBias = Math.sign(widthRatio * heightRatio - 1) * ease * (1 - ease);
+	const scaleProgress = ease + scaleBias;
+	const centerProgress = metroReframe ? ease - scaleBias : ease;
+	const mix = (a: number, b: number) => a + (b - a) * centerProgress;
+	const cx = mix((from[0] + from[2]) / 2, (to[0] + to[2]) / 2);
 	const cy = mix((fromSouth + fromNorth) / 2, (toSouth + toNorth) / 2);
-	const rx = scale(from[2] - from[0], to[2] - to[0]) / 2;
-	const ry = scale(fromNorth - fromSouth, toNorth - toSouth) / 2;
+	const rx = (fromWidth * widthRatio ** scaleProgress) / 2;
+	const ry = (fromHeight * heightRatio ** scaleProgress) / 2;
 	return [cx - rx, unprojectLatitude(cy - ry), cx + rx, unprojectLatitude(cy + ry)];
+}
+
+export interface CameraLeg {
+	from: MapBounds;
+	to: MapBounds;
+	duration: number;
+	metroReframe: boolean;
+}
+
+function cameraCoordinates([west, south, east, north]: MapBounds): readonly number[] {
+	const bottom = projectLatitude(south);
+	const top = projectLatitude(north);
+	return [(west + east) / 2, (bottom + top) / 2, Math.log(east - west), Math.log(top - bottom)];
+}
+
+function waypointVelocity(before: number, after: number, beforeTime: number, afterTime: number): number {
+	if (before * after <= 0) return 0;
+	const beforeWeight = 2 * afterTime + beforeTime;
+	const afterWeight = afterTime + 2 * beforeTime;
+	const velocity = (beforeWeight + afterWeight) / (beforeWeight / before + afterWeight / after);
+	// Bound the quintic Bézier handles so they stay ordered on each axis.
+	const limit = 1.25 * Math.min(Math.abs(before), Math.abs(after));
+	return Math.sign(velocity) * Math.min(Math.abs(velocity), limit);
+}
+
+export function createCameraPath(legs: readonly [CameraLeg, ...CameraLeg[]]): (elapsed: number) => MapBounds {
+	const first = legs[0];
+	if (legs.length === 1) {
+		return elapsed => interpolateCamera(first.from, first.to, elapsed, first.duration, first.metroReframe);
+	}
+
+	const knots: { time: number; bounds: MapBounds; coordinates: readonly number[] }[] = [];
+	const add = (time: number, bounds: MapBounds) =>
+		knots.push({ time, bounds, coordinates: cameraCoordinates(bounds) });
+	add(0, first.from);
+	let duration = 0;
+	for (const [index, leg] of legs.entries()) {
+		const sample = (fraction: number) => {
+			const elapsed = leg.duration * fraction;
+			add(duration + elapsed, interpolateCamera(leg.from, leg.to, elapsed, leg.duration, leg.metroReframe));
+		};
+		// Keep the gentle endpoints and the approved midpoint split between pan and magnification.
+		if (index === 0) sample(0.2);
+		sample(0.5);
+		if (index === legs.length - 1) sample(0.8);
+		duration += leg.duration;
+		add(duration, leg.to);
+	}
+
+	const velocities = knots.map((knot, index) => {
+		const previous = knots[index - 1];
+		const next = knots[index + 1];
+		if (!previous || !next) return [0, 0, 0, 0];
+		const beforeTime = knot.time - previous.time;
+		const afterTime = next.time - knot.time;
+		return knot.coordinates.map((value, axis) =>
+			waypointVelocity(
+				(value - previous.coordinates[axis]!) / beforeTime,
+				(next.coordinates[axis]! - value) / afterTime,
+				beforeTime,
+				afterTime,
+			),
+		);
+	});
+
+	return elapsed => {
+		if (elapsed <= 0) return first.from;
+		if (elapsed >= duration) return knots.at(-1)!.bounds;
+		const index = knots.findIndex(knot => knot.time > elapsed);
+		const from = knots[index - 1]!;
+		const to = knots[index]!;
+		if (from.time === elapsed) return from.bounds;
+		const span = to.time - from.time;
+		const t = (elapsed - from.time) / span;
+		const t3 = t ** 3;
+		const blend = t3 * (10 - 15 * t + 6 * t * t);
+		const beforeVelocity = span * t * (1 - t) ** 3 * (1 + 3 * t);
+		const afterVelocity = -span * t3 * (1 - t) * (4 - 3 * t);
+		// Quintic Hermite interpolation shares velocity and zero acceleration at the joins.
+		const coordinate = (axis: number) =>
+			from.coordinates[axis]! +
+			blend * (to.coordinates[axis]! - from.coordinates[axis]!) +
+			beforeVelocity * velocities[index - 1]![axis]! +
+			afterVelocity * velocities[index]![axis]!;
+		const cx = coordinate(0);
+		const cy = coordinate(1);
+		const rx = Math.exp(coordinate(2)) / 2;
+		const ry = Math.exp(coordinate(3)) / 2;
+		return [cx - rx, unprojectLatitude(cy - ry), cx + rx, unprojectLatitude(cy + ry)];
+	};
 }

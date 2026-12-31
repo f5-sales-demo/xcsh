@@ -34,6 +34,7 @@ import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { SecretObfuscator } from "../secrets";
 import { type ContextEnv, createContextEnv } from "../services/context-env";
 import {
+	assertCurrentConversationContext,
 	type ContextExecutionSnapshot,
 	captureContextExecution,
 	captureXcshToolExecution,
@@ -688,6 +689,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	}
 
 	#fetch(apiBase: string, url: string, init: RequestInit): Promise<Response> {
+		assertCurrentConversationContext();
+		init.signal?.throwIfAborted();
 		if (this.#readScope) return this.#readScope.fetch(url, init);
 		return currentContextExecution()?.delegatedTenant ? delegatedFetch(apiBase, url, init) : fetch(url, init);
 	}

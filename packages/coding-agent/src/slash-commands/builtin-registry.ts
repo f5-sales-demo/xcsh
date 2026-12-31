@@ -10,7 +10,6 @@ import { formatMarketplaceRefreshWarning, type MarketplaceManager } from "../ext
 import { parseMarketplaceCatalog } from "../extensibility/plugins/marketplace/fetcher";
 import { createProjectMarketplaceManager } from "../extensibility/plugins/marketplace/project-manager";
 import {
-	createSetupStepRunner,
 	describeInstallSetupOutcome,
 	describeInteractiveInstallSetupNextAction,
 	describeSetupPlan,
@@ -23,10 +22,13 @@ import { contextProfileRows } from "../modes/components/context-profile-display"
 import { reviewIntegrationConfiguration } from "../modes/components/integration-configuration";
 import { type ActionReview, StaleActionReviewError } from "../modes/components/reviewed-action";
 import { runReviewedAction } from "../modes/components/reviewed-action-dialog";
+import { createInteractiveSetupRunner } from "../modes/controllers/dashboard-plugin-setup";
 import { theme } from "../modes/theme/theme";
 import type { InteractiveModeContext } from "../modes/types";
 import { personProfileService } from "../person-profile/service";
 import { resolveRemoteThreadId } from "../remote-control/thread-identity";
+import { builtinCommandNeedsContext } from "../routing/builtin-command-classifications";
+import { contextRequiredMessage } from "../routing/context-admission";
 import { MODEL_FAMILY_IDS } from "../routing/model-families";
 import { MODEL_PROVIDER_IDS, modelProviderActions, modelProviderOptions } from "../routing/model-provider-command";
 import { createContextEnv } from "../services/context-env";
@@ -174,25 +176,31 @@ export async function reviewInteractivePluginInstall(
 		return current;
 	};
 	const prepared = await resolve();
+	let installedPath: string | undefined;
 	const outcome = await runReviewedAction(ctx, "plugin installation", {
 		review: prepared.review,
 		onOpen: () => request.onReview?.(prepared.review),
 		resolve,
-		execute: target => executePluginInstall(manager, target, assertCurrent),
+		execute: async target => {
+			installedPath = (await executePluginInstall(manager, target, assertCurrent)).installPath;
+		},
 	});
 	if (outcome === "busy") return "Another reviewed action is already open.";
 	if (outcome === "unresolved") return "Plugin installation remains unresolved; retry from a fresh review.";
 	if (outcome !== "succeeded") return;
 	const installedId = `${name}@${marketplace}`;
 	const installedCopy = (await manager.listInstalledPlugins({ readOnly: true })).find(
-		entry => entry.id === installedId && entry.scope === scope && entry.effectiveEnabled && !entry.shadowedBy,
+		entry => entry.id === installedId && entry.scope === scope,
 	);
+	if (!installedCopy || !installedPath || installedCopy.entries[0]?.installPath !== installedPath) {
+		throw new StaleActionReviewError();
+	}
+	const loadsHere = installedCopy.effectiveEnabled && !installedCopy.shadowedBy;
 	await ctx.refreshSlashCommandState(undefined, {
 		reloadExtensions: true,
-		requiredPluginPath: installedCopy?.entries[0]?.installPath,
+		requiredPluginPath: loadsHere ? installedPath : undefined,
 	});
-	const handles = ctx.session?.extensionRunner?.getAllRegisteredIntegrations() ?? [];
-	const contextEnv = createContextEnv(ctx.settings);
+	const handles = loadsHere ? (ctx.session?.extensionRunner?.getAllRegisteredIntegrations() ?? []) : [];
 	const installed = t("commands.plugin.installed", { name, marketplace });
 	const reviewLines: string[] = [];
 	const setupResult = await executeInstallAuthorizedSetup({
@@ -200,7 +208,7 @@ export async function reviewInteractivePluginInstall(
 		lifecycle: prepared.target,
 		trigger: "direct-install",
 		handles,
-		run: createSetupStepRunner(key => contextEnv.get(key) ?? process.env[key]),
+		run: createInteractiveSetupRunner(ctx),
 		review: async handle => {
 			if (request.isScopeCurrent && !request.isScopeCurrent()) throw new StaleActionReviewError();
 			const plan = describeSetupPlan(handle);
@@ -210,7 +218,7 @@ export async function reviewInteractivePluginInstall(
 	});
 	if (setupResult) {
 		await personProfileService.reconcileFromCollectors(undefined, 0);
-		const dependencies = JSON.parse(prepared.target.dependencyPlanRevision) as Array<{ pluginId: string }>;
+		const dependencies = prepared.target.dependencyPlan;
 		return [
 			installed,
 			...reviewLines,
@@ -221,11 +229,6 @@ export async function reviewInteractivePluginInstall(
 	const nextAction = describeInteractiveInstallSetupNextAction(name, prepared.target);
 	const result = nextAction ? `${installed}\nnext: ${nextAction}` : installed;
 	return catalogRevision === undefined ? result : `${result}\nResubmit your original request to retry.`;
-}
-
-function activeContextSetupRunner(runtime: BuiltinSlashCommandRuntime) {
-	const contextEnv = createContextEnv(runtime.ctx.settings);
-	return createSetupStepRunner(name => contextEnv.get(name) ?? process.env[name]);
 }
 
 function activeContextSatisfiesSetup(runtime: BuiltinSlashCommandRuntime, plan: IntegrationSetupPlan): boolean {
@@ -1627,7 +1630,11 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						}
 						if (current.state === "ready") {
 							await reviewIntegrationConfiguration(runtime.ctx, handle);
-							showPluginStatus(`${handle.plugin ?? handle.id}: ready (setup is not required)`);
+							showPluginStatus(
+								[`${handle.plugin ?? handle.id}: ready (setup is not required)`, current.guidance]
+									.filter(Boolean)
+									.join("\n"),
+							);
 							break;
 						}
 						if (handle.prepareSetup) plan = await handle.prepareSetup();
@@ -1668,7 +1675,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 								result = await executeReviewedSetup(
 									target.handle,
 									target.plan,
-									activeContextSetupRunner(runtime),
+									createInteractiveSetupRunner(runtime.ctx),
 								);
 								await personProfileService.reconcileFromCollectors(undefined, 0);
 							},
@@ -1679,7 +1686,12 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						else if (outcome === "succeeded" && result) {
 							if (result.state === "ready") await reviewIntegrationConfiguration(runtime.ctx, handle);
 							showPluginStatus(
-								`${handle.plugin ?? handle.id}: ${result.state}${result.reason ? ` (${result.reason})` : ""}`,
+								[
+									`${handle.plugin ?? handle.id}: ${result.state}${result.reason ? ` (${result.reason})` : ""}`,
+									result.guidance,
+								]
+									.filter(Boolean)
+									.join("\n"),
 							);
 						}
 						break;
@@ -2268,6 +2280,10 @@ export async function executeBuiltinSlashCommand(
 	parsed.name = parsed.name.toLowerCase();
 	const command = BUILTIN_SLASH_COMMAND_LOOKUP.get(parsed.name);
 	if (!command) return false;
+	if (builtinCommandNeedsContext(parsed.name, parsed.args) && !runtime.ctx.session?.hasAuthenticatedXcContext?.()) {
+		runtime.ctx.showWarning(contextRequiredMessage);
+		return true;
+	}
 	if (parsed.args.length > 0 && !command.allowArgs) {
 		runtime.ctx.showWarning(`Usage: /${command.name}`);
 		return true;

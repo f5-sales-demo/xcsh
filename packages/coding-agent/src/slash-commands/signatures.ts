@@ -1,4 +1,6 @@
 import type { InteractiveModeContext } from "../modes/types";
+import { contextRequiredMessage } from "../routing/context-admission";
+import { nativeCallNeedsContext } from "../routing/native-classifications";
 import { assertAIAssistantOperationScope } from "../services/ai-assistant-operations";
 import { captureContextExecution, runWithContextExecution } from "../services/context-execution";
 import type { SignatureRequest } from "../services/waf-signatures";
@@ -11,6 +13,10 @@ export async function runSignatureCommand(
 	historyCwd?: string,
 ): Promise<void> {
 	const session = ctx.session;
+	if (nativeCallNeedsContext(WAF_SIGNATURE_TOOL_NAME, { ...request }) && !session.hasAuthenticatedXcContext()) {
+		ctx.showWarning(contextRequiredMessage);
+		return;
+	}
 	const sessionId = session.sessionId;
 	const binding = captureContextExecution(ctx.settings);
 	ctx.editor.addToHistory(text, historyCwd);

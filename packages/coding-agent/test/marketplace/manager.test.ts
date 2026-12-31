@@ -132,7 +132,7 @@ describe("MarketplaceManager", () => {
 				version: "3.2.4",
 				minimumRuntimeVersion: "25.2.0",
 			});
-			expect(BUILTIN_MARKETPLACE_PROVENANCE.commit).toBe("bb0e161d5386df61667269bc00fbcf244c39ad77");
+			expect(BUILTIN_MARKETPLACE_PROVENANCE.commit).toBe("92f317cbccfa0fe2bbccf52e0f5fa1d4ee8c2ff6");
 			const discontinuedPrefix = ["F5", "XC_"].join("");
 			expect(JSON.stringify(embeddedCatalog)).not.toContain(discontinuedPrefix);
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "kvm")).toMatchObject({
@@ -143,7 +143,7 @@ describe("MarketplaceManager", () => {
 				version: "6.2.4",
 			});
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "github")).toMatchObject({
-				version: "3.3.6",
+				version: "3.4.1",
 			});
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "cloudstatus")).toMatchObject({
 				version: "1.9.4",
@@ -174,7 +174,7 @@ describe("MarketplaceManager", () => {
 				},
 			});
 			expect(BUILTIN_MARKETPLACE_PROVENANCE.sha256).toBe(
-				"4bbc33e9b8c0b124e8720f3ea39624f0e4572837c7491d386de5e8869f1d76c2",
+				"0c04e32b6820f4b90d64a2f0a4fa10b710e1c95a04f58d83db37a4c7d59e89dc",
 			);
 			expect(JSON.parse(fs.readFileSync(path.join(root, "marketplaces.json"), "utf8")).version).toBe(2);
 		} finally {

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { inflateSync } from "node:zlib";
 import { getCellDimensions, parseSgrMouse, setCellDimensions, Text, TUI } from "@f5-sales-demo/pi-tui";
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
@@ -11,8 +11,11 @@ import {
 import chalk from "chalk";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { Settings } from "../src/config/settings";
+import { metroBoundary } from "../src/map/regional-edge-boundaries";
 import { collectRegionalEdgeMap, selectRegionalEdges } from "../src/map/regional-edge-data";
 import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
+import { RegionalEdgeMapImage } from "../src/map/regional-edge-map";
+import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
 import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
 import { initTheme, setThemeInstance, theme } from "../src/modes/theme/theme";
 import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
@@ -375,6 +378,538 @@ test("the fullscreen map receives mouse input and returns to the conversation on
 		panel.dispose();
 		ui.stop();
 		setTerminalImageProtocol(protocol);
+	}
+});
+
+test("keeps a Kitty map placed through mouse selection and the final zoom frame", async () => {
+	await initTheme(false, "unicode");
+	const protocol = TERMINAL.imageProtocol;
+	const cells = getCellDimensions();
+	const writes: string[] = [];
+	const terminal = new (class extends VirtualTerminal {
+		override write(data: string): void {
+			writes.push(data);
+			super.write(data);
+		}
+	})(100, 32);
+	const ui = new TUI(terminal);
+	const data = selectRegionalEdges(groups, matches, { query: "Canada" });
+	let reducedMotion = false;
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "auto",
+		maxRows: () => 27,
+		reducedMotion: () => reducedMotion,
+		showImages: () => true,
+		requestRender: () => ui.requestRender(),
+	});
+	const panel = new RegionalEdgePanel(
+		explorer,
+		() => terminal.rows,
+		() => overlay.hide(),
+	);
+	const marker = /\x1b\]777;xcsh-image-frame;(\d+);\d+;(\d+);(\d+);(\d+)\x07/u;
+	const graphic = () => writes.findLast(write => marker.test(write))?.match(marker) ?? undefined;
+	const waitFor = async <T>(read: () => T | undefined | false): Promise<T> => {
+		const deadline = Date.now() + 2500;
+		do {
+			const found = read();
+			if (found) return found;
+			await Bun.sleep(5);
+		} while (Date.now() < deadline);
+		throw new Error("Timed out waiting for a fullscreen map frame");
+	};
+	const click = (row: number) => {
+		expect(row).toBeGreaterThanOrEqual(0);
+		terminal.sendInput(`\x1b[<0;6;${row + 1}M`);
+		terminal.sendInput(`\x1b[<0;6;${row + 1}m`);
+	};
+	const pause = () => ({ entered: false, release: Promise.withResolvers<void>() });
+	let pending: ReturnType<typeof pause> | undefined;
+	const pauses = [pause(), pause(), pause()];
+	const encode = RegionalEdgeMapRaster.prototype.png;
+	const encoder = spyOn(RegionalEdgeMapRaster.prototype, "png").mockImplementation(async function (
+		this: RegionalEdgeMapRaster,
+		cutout,
+	) {
+		const holding = pending;
+		pending = undefined;
+		if (holding) {
+			holding.entered = true;
+			await holding.release.promise;
+		}
+		return encode.call(this, cutout);
+	});
+	setCellDimensions({ widthPx: 16, heightPx: 33 });
+	setTerminalImageProtocol(ImageProtocol.Kitty);
+	ui.start();
+	const overlay = ui.showOverlay(panel, { fullscreen: true });
+	let now = performance.now();
+	const clock = spyOn(performance, "now").mockImplementation(() => now);
+	try {
+		const initial = await waitFor(graphic);
+		const opening = writes.length;
+		pending = pauses[0]!;
+		click(0);
+		await waitFor(() => pauses[0]!.entered);
+		const whileOpening = writes.slice(opening).join("");
+		pauses[0]!.release.resolve();
+		await waitFor(() => graphic()?.[1] !== initial[1] && graphic());
+		const viewport = await terminal.flushAndGetViewport();
+		const montreal = viewport.findIndex(line => line.includes("Montreal"));
+		pending = pauses[1]!;
+		click(montreal);
+		await waitFor(() => pauses[1]!.entered);
+		const whileStarting = await waitFor(graphic);
+		now += 200;
+		pauses[1]!.release.resolve();
+		const moving = await waitFor(() => graphic()?.[1] !== whileStarting[1] && graphic());
+
+		pending = pauses[2]!;
+		reducedMotion = true;
+		ui.requestRender();
+		await waitFor(() => pauses[2]!.entered);
+		const settling = graphic()!;
+		pauses[2]!.release.resolve();
+		const final = await waitFor(() => graphic()?.[1] !== settling[1] && graphic());
+		expect(moving.slice(2)).toEqual(["27", "1600", "891"]);
+		expect(final.slice(2)).toEqual(["27", "1600", "891"]);
+
+		const placed = new Set<string>();
+		for (const write of writes) {
+			const replacement = write.match(marker);
+			if (replacement) placed.add(replacement[1]!);
+			for (const retirement of write.matchAll(/\x1b_Ga=d,d=I,i=(\d+),q=2;/gu)) {
+				if (!placed.has(retirement[1]!)) continue;
+				expect(replacement).toBeDefined();
+				expect(retirement.index!).toBeGreaterThan(replacement!.index!);
+				expect(retirement.index!).toBeLessThan(write.indexOf("\x1b[?2026l"));
+				placed.delete(retirement[1]!);
+			}
+		}
+		expect([...placed]).toEqual([final[1]!]);
+		expect(whileOpening).toContain("Regional Edges ▴");
+		expect(whileOpening).not.toContain("\x1b_Ga=T");
+
+		const closing = writes.length;
+		overlay.hide();
+		const restored = await waitFor(() => writes.slice(closing).find(write => write.includes("\x1b[?1049l")));
+		expect(restored).toContain(`\x1b[?1049l\x1b_Ga=d,d=I,i=${final[1]},q=2;`);
+	} finally {
+		clock.mockRestore();
+		for (const paused of pauses) paused.release.resolve();
+		encoder.mockRestore();
+		overlay.hide();
+		ui.stop();
+		setTerminalImageProtocol(protocol);
+		setCellDimensions(cells);
+	}
+});
+
+test("keeps controls responsive and renders only the latest native canvas behind a slow encoder", async () => {
+	await initTheme(false, "unicode");
+	const protocol = TERMINAL.imageProtocol;
+	const cells = getCellDimensions();
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const started: number[] = [];
+	const encode = RegionalEdgeMapRaster.prototype.png;
+	const pending = spyOn(RegionalEdgeMapRaster.prototype, "png").mockImplementation(function (
+		this: RegionalEdgeMapRaster,
+		cutout,
+	) {
+		started.push(this.width);
+		if (started.length === 1) {
+			entered.resolve();
+			return release.promise.then(() => encode.call(this, cutout));
+		}
+		return encode.call(this, cutout);
+	});
+	const data = selectRegionalEdges(groups, matches, { query: "Canada" });
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "auto",
+		maxRows: () => 45,
+		reducedMotion: () => false,
+		showImages: () => true,
+		requestRender() {},
+	});
+	let closed = false;
+	const panel = new RegionalEdgePanel(
+		explorer,
+		() => 52,
+		() => {
+			closed = true;
+			panel.dispose();
+		},
+	);
+	setCellDimensions({ widthPx: 16, heightPx: 33 });
+	setTerminalImageProtocol(ImageProtocol.Kitty);
+	try {
+		panel.render(100);
+		await entered.promise;
+		expect(started).toEqual([1600]);
+		panel.handleInput("\t");
+		expect(Bun.stripANSI(panel.render(128)[0]!)).toContain(`${theme.nav.cursor} Close`);
+		panel.render(164);
+		await Bun.sleep(0);
+		expect(started).toEqual([1600]);
+		release.resolve();
+
+		const deadline = performance.now() + 2000;
+		let image: string | undefined;
+		while (performance.now() < deadline) {
+			image = panel.render(164).find(line => TERMINAL.isImageLine(line));
+			if (image) break;
+			await Bun.sleep(5);
+		}
+		expect(started).toEqual([1600, 2624]);
+		expect(image).toContain(";45;2624;1485\x07");
+
+		panel.render(140);
+		const { closeStart } = explorer.bar;
+		for (const suffix of ["M", "m"]) {
+			const event = parseSgrMouse(`\x1b[<0;${closeStart + 1};1${suffix}`)!;
+			panel.routeMouse(event, event.row, event.col);
+		}
+		expect(closed).toBe(true);
+		await Bun.sleep(0);
+		expect(started).toEqual([1600, 2624]);
+	} finally {
+		release.resolve();
+		panel.dispose();
+		pending.mockRestore();
+		setTerminalImageProtocol(protocol);
+		setCellDimensions(cells);
+	}
+});
+
+for (const [from, to, arrow, duration] of [
+	["North America", "Canada", "C", 1200],
+	["Canada", "Montreal", "C", 1500],
+	["Montreal", "Canada", "D", 1500],
+] as const) {
+	test(`keeps the ${from} to ${to} camera moving and settles by ${duration} ms`, async () => {
+		await initTheme(false, "unicode");
+		const origin = selectRegionalEdges(groups, matches, { query: from });
+		let data = selectRegionalEdges(groups, matches, { query: to });
+		let renderRequests = 0;
+		const explorer = new RegionalEdgeExplorer({
+			data: () => data,
+			mapStyle: () => "braille",
+			maxRows: () => 27,
+			reducedMotion: () => false,
+			requestRender: () => renderRequests++,
+		});
+		const render = () => explorer.render(100).slice(1, -1).join("\n");
+		let now = Math.floor(performance.now());
+		const clock = spyOn(performance, "now").mockImplementation(() => now);
+		const advance = async (milliseconds: number) => {
+			for (let elapsed = 0; elapsed < milliseconds; elapsed += 50) {
+				const previousRequests = renderRequests;
+				const deadline = Date.now() + 500;
+				now += 50;
+				while (renderRequests === previousRequests && Date.now() < deadline) await Bun.sleep(5);
+				expect(renderRequests).toBeGreaterThan(previousRequests);
+			}
+		};
+		try {
+			const destination = render();
+			data = origin;
+			explorer.reset();
+			const initial = render();
+			explorer.openDropdown(16);
+			explorer.handleInput(`\x1b[${arrow}`);
+			explorer.handleInput("\r");
+			await advance(600);
+			const moving = render();
+			expect(moving === initial).toBe(false);
+			expect(moving === destination).toBe(false);
+			await advance(600);
+			if (duration > 1200) {
+				expect(render() === destination).toBe(false);
+				await advance(duration - 1200);
+			}
+			expect(render() === destination).toBe(true);
+		} finally {
+			explorer.unmount();
+			clock.mockRestore();
+		}
+	});
+}
+
+test("passes through fitted geographic waypoints in both directions", async () => {
+	await initTheme(false, "unicode");
+	const previousProtocol = TERMINAL.imageProtocol;
+	let data = selectRegionalEdges(groups, matches, {});
+	let renderRequests = 0;
+	let reducedMotion = false;
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "auto",
+		maxRows: () => 27,
+		reducedMotion: () => reducedMotion,
+		showImages: () => true,
+		requestRender: () => renderRequests++,
+	});
+	const image = spyOn(RegionalEdgeMapImage.prototype, "render").mockReturnValue(undefined);
+	let now = Math.floor(performance.now());
+	const clock = spyOn(performance, "now").mockImplementation(() => now);
+	setTerminalImageProtocol(ImageProtocol.Kitty);
+
+	const bounds = () => {
+		explorer.render(100);
+		return image.mock.lastCall![0].bounds;
+	};
+	const startAt = (query: string) => {
+		data = selectRegionalEdges(groups, matches, { query });
+		explorer.reset();
+		return bounds();
+	};
+	const entries = ["World", "North America", "Canada", "Montreal", "Toronto", "United States", "Dallas"];
+	const select = (name: string) => {
+		explorer.openDropdown(16);
+		explorer.handleInput("\x1b[H");
+		for (let i = 0; i < entries.indexOf(name); i++) explorer.handleInput("\x1b[B");
+		explorer.handleInput("\r");
+	};
+	const advance = async (milliseconds: number) => {
+		for (let elapsed = 0; elapsed < milliseconds; ) {
+			const before = renderRequests;
+			const deadline = Date.now() + 500;
+			const step = Math.min(50, milliseconds - elapsed);
+			now += step;
+			elapsed += step;
+			while (renderRequests === before && Date.now() < deadline) await Bun.sleep(5);
+			expect(renderRequests).toBeGreaterThan(before);
+		}
+	};
+	const expectBounds = (expected: ReturnType<typeof bounds>) => {
+		for (const [axis, value] of bounds().entries()) expect(value).toBeCloseTo(expected[axis]!, 8);
+	};
+	try {
+		const fitted = new Map(entries.map(name => [name, startAt(name)] as const));
+		for (const [from, to, stops] of [
+			[
+				"World",
+				"Montreal",
+				[
+					["North America", 1200],
+					["Canada", 1200],
+					["Montreal", 1500],
+				],
+			],
+			[
+				"Montreal",
+				"World",
+				[
+					["Canada", 1500],
+					["North America", 1200],
+					["World", 1200],
+				],
+			],
+			[
+				"World",
+				"Canada",
+				[
+					["North America", 1200],
+					["Canada", 1200],
+				],
+			],
+			[
+				"North America",
+				"Montreal",
+				[
+					["Canada", 1200],
+					["Montreal", 1500],
+				],
+			],
+			[
+				"Toronto",
+				"Dallas",
+				[
+					["Canada", 1500],
+					["North America", 1200],
+					["United States", 1200],
+					["Dallas", 1500],
+				],
+			],
+		] as const) {
+			startAt(from);
+			select(to);
+			expectBounds(fitted.get(from)!);
+			const directMetroRoute = (from === "World" && to === "Montreal") || (from === "Montreal" && to === "World");
+			const logWidth = () => {
+				const [west, , east] = bounds();
+				return Math.log(east - west);
+			};
+			let elapsed = 0;
+			for (const [waypoint, duration] of stops) {
+				if (directMetroRoute && waypoint !== to) {
+					const interval = 25;
+					await advance(duration - elapsed - interval);
+					const before = logWidth();
+					await advance(interval);
+					expectBounds(fitted.get(waypoint)!);
+					const scale = logWidth();
+					await advance(interval);
+					const incoming = (scale - before) / interval;
+					const outgoing = (logWidth() - scale) / interval;
+					expect(Math.abs(incoming)).toBeGreaterThan(0.00005);
+					expect(Math.abs(outgoing)).toBeGreaterThan(0.00005);
+					expect(Math.sign(outgoing)).toBe(Math.sign(incoming));
+					expect(Math.abs(outgoing / incoming - 1)).toBeLessThan(0.25);
+					elapsed = interval;
+				} else {
+					await advance(duration - elapsed);
+					expectBounds(fitted.get(waypoint)!);
+				}
+			}
+		}
+		startAt("World");
+		select("Montreal");
+		await advance(650);
+		const moving = bounds();
+		select("Canada");
+		expectBounds(moving);
+		await advance(1200);
+		expectBounds(fitted.get("Canada")!);
+
+		startAt("World");
+		reducedMotion = true;
+		select("Montreal");
+		expectBounds(fitted.get("Montreal")!);
+	} finally {
+		explorer.unmount();
+		clock.mockRestore();
+		image.mockRestore();
+		setTerminalImageProtocol(previousProtocol);
+	}
+}, 20_000);
+
+test("keeps the detailed metro land at the start of a zoom out", async () => {
+	await initTheme(false, "unicode");
+	const protocol = TERMINAL.imageProtocol;
+	const sites = { bom: { name: "bom1", latitude: 19.09, longitude: 72.87 } };
+	const data = selectRegionalEdges([region("asia", "Asia", [member("bom", "Mumbai, India")])], sites, {
+		query: "Mumbai",
+	});
+	const detail = metroBoundary("IN", "Mumbai")?.land;
+	expect(detail).toBeDefined();
+	let reducedMotion = false;
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "auto",
+		maxRows: () => 27,
+		reducedMotion: () => reducedMotion,
+		showImages: () => true,
+		requestRender() {},
+	});
+	const image = spyOn(RegionalEdgeMapImage.prototype, "render").mockReturnValue(undefined);
+	setTerminalImageProtocol(ImageProtocol.Kitty);
+	try {
+		explorer.render(100);
+		expect(image.mock.lastCall?.[0].land).toBe(detail);
+		explorer.openDropdown(16);
+		explorer.handleInput("\x1b[H");
+		explorer.handleInput("\r");
+		explorer.render(100);
+		expect(image.mock.lastCall?.[0].land).toBe(detail);
+		reducedMotion = true;
+		explorer.render(100);
+		expect(image.mock.lastCall?.[0].land).not.toBe(detail);
+	} finally {
+		explorer.unmount();
+		image.mockRestore();
+		setTerminalImageProtocol(protocol);
+	}
+});
+
+test("still renders intermediate native frames when the first render outlasts the zoom", async () => {
+	await initTheme(false, "unicode");
+	const protocol = TERMINAL.imageProtocol;
+	const cells = getCellDimensions();
+	const canada = selectRegionalEdges(groups, matches, { query: "Canada" });
+	let data = selectRegionalEdges(groups, matches, { query: "Montreal" });
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "auto",
+		maxRows: () => 27,
+		reducedMotion: () => false,
+		showImages: () => true,
+		requestRender() {},
+	});
+	setCellDimensions({ widthPx: 16, heightPx: 33 });
+	setTerminalImageProtocol(ImageProtocol.Kitty);
+
+	const paint = () => {
+		const rows = explorer.render(100);
+		const marker = rows.find(line => TERMINAL.isImageLine(line))?.match(/\x1b\]777;xcsh-image-frame;(\d+);/u);
+		return marker && inspectionImages().find(image => image.id === Number(marker[1]));
+	};
+	const nextFrame = async () => {
+		const deadline = Date.now() + 2000;
+		while (Date.now() < deadline) {
+			const image = paint();
+			if (image) {
+				expect(getImageDimensions(image.data, image.mimeType)).toEqual({ widthPx: 1600, heightPx: 891 });
+				return image.data;
+			}
+			await Bun.sleep(5);
+		}
+		throw new Error("Timed out waiting for the next native map frame");
+	};
+	try {
+		const direct = await nextFrame();
+		data = canada;
+		explorer.reset();
+		const initial = await nextFrame();
+		let now = performance.now();
+		const clock = spyOn(performance, "now").mockImplementation(() => now);
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const encode = RegionalEdgeMapRaster.prototype.png;
+		const encoder = spyOn(RegionalEdgeMapRaster.prototype, "png").mockImplementationOnce(async function (
+			this: RegionalEdgeMapRaster,
+			cutout,
+		) {
+			started.resolve();
+			await release.promise;
+			return encode.call(this, cutout);
+		});
+		try {
+			explorer.openDropdown(16);
+			explorer.handleInput("\x1b[C");
+			explorer.handleInput("\r");
+			paint();
+			now += 16;
+			await started.promise;
+			now += 1700;
+			release.resolve();
+
+			const intermediate = new Set<string>();
+			const deadline = Date.now() + 2000;
+			let image = paint();
+			while (image?.data !== direct && Date.now() < deadline) {
+				if (image && image.data !== initial) {
+					expect(getImageDimensions(image.data, image.mimeType)).toEqual({ widthPx: 1600, heightPx: 891 });
+					intermediate.add(image.data);
+				}
+				now += 16;
+				await Bun.sleep(10);
+				image = paint();
+			}
+			expect(image?.data === direct).toBe(true);
+			expect(intermediate.size).toBeGreaterThanOrEqual(3);
+		} finally {
+			release.resolve();
+			encoder.mockRestore();
+			clock.mockRestore();
+		}
+	} finally {
+		explorer.unmount();
+		setTerminalImageProtocol(protocol);
+		setCellDimensions(cells);
 	}
 });
 

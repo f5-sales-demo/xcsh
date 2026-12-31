@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import type { Model } from "@f5-sales-demo/pi-ai";
+import { Effort, getSupportedEfforts, type Model } from "@f5-sales-demo/pi-ai";
 import type { ModelRegistry } from "../config/model-registry";
 import type { RoutingTier } from "./types";
 
 export const MODEL_FAMILY_TIERS = ["utility", "balanced", "frontier"] as const;
 export type FamilyModels = Record<RoutingTier, Model>;
+type FamilyAssignment = RoutingTier | "plan";
 
 export class ModelFamilyReviewError extends Error {}
 
@@ -16,8 +17,8 @@ export interface FamilyReview {
 	credentialBinding?: string;
 	error?: string;
 	recovery?: FamilyRecoveryKind;
-	unavailable?: readonly RoutingTier[];
-	fallback?: readonly (RoutingTier | "plan")[];
+	unavailable?: readonly FamilyAssignment[];
+	fallback?: readonly FamilyAssignment[];
 }
 
 export interface FamilySelection<Id extends string> {
@@ -25,6 +26,7 @@ export interface FamilySelection<Id extends string> {
 	tiers: Record<RoutingTier, string>;
 	plan?: string;
 	routeBinding?: string;
+	planRouteBinding?: string;
 	credentialBinding?: string;
 }
 
@@ -57,14 +59,40 @@ export interface ModelFamilyDefinition {
 	): Promise<(FamilyRequestAuth & { binding: string }) | undefined>;
 	bindCredential?(registry: ModelRegistry, sessionId: string, routes: FamilyRoutes): Promise<string | undefined>;
 	explicitSetup?: boolean;
-	tierEfforts?: Readonly<Record<RoutingTier | "plan", string>>;
+	planModel?: { id: string; effort: Effort; lowerEfforts?: readonly Effort[]; fallbackToFrontier?: boolean };
+	tierEfforts?: Readonly<Partial<Record<RoutingTier, Effort>>>;
 	alternativeLabel?: string;
-	balancedEffort?: "medium" | "high";
 	retainImageHistory?: boolean;
 }
 
 export function isCompleteFamilyReview(review: FamilyReview): review is FamilyReview & { models: FamilyModels } {
 	return !review.error && MODEL_FAMILY_TIERS.every(tier => !!review.models[tier]);
+}
+
+const DEFAULT_TIER_EFFORTS: Readonly<Record<RoutingTier, Effort>> = {
+	utility: Effort.Low,
+	balanced: Effort.Medium,
+	frontier: Effort.High,
+};
+
+export function familyTierEffort(definition: ModelFamilyDefinition | undefined, tier: RoutingTier): Effort {
+	return definition?.tierEfforts?.[tier] ?? DEFAULT_TIER_EFFORTS[tier];
+}
+
+export function familyPlanEffort(
+	definition: Pick<ModelFamilyDefinition, "planModel">,
+	model: Model,
+	frontier?: Model,
+): Effort | undefined {
+	const plan = definition.planModel;
+	if (
+		!plan ||
+		!model.thinking ||
+		(plan.id !== model.id && !(plan.fallbackToFrontier && sameModelRoute(model, frontier)))
+	)
+		return;
+	const supported = getSupportedEfforts(model);
+	return [plan.effort, ...(plan.lowerEfforts ?? [])].find(effort => supported.includes(effort));
 }
 
 export function modelSelector(model: Model): string {
@@ -77,18 +105,15 @@ export function sameModelRoute(a: Model | undefined, b: Model | undefined): bool
 	);
 }
 
-function bindRoutes({ models, plan }: FamilyRoutes): string {
+function bindRoutes({ models, plan }: FamilyRoutes, planEffort?: Effort): string {
+	const routes = [...MODEL_FAMILY_TIERS.map(tier => models[tier]), plan].map(model => [
+		modelSelector(model),
+		model.api,
+		model.baseUrl,
+		model.litellmAudit?.credential,
+	]);
 	return createHash("sha256")
-		.update(
-			JSON.stringify(
-				[...MODEL_FAMILY_TIERS.map(tier => models[tier]), plan].map(model => [
-					modelSelector(model),
-					model.api,
-					model.baseUrl,
-					model.litellmAudit?.credential,
-				]),
-			),
-		)
+		.update(JSON.stringify(planEffort ? [routes, planEffort] : routes))
 		.digest("hex");
 }
 
@@ -102,7 +127,11 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 	const review = (registry: ModelRegistry, sessionId: string, id: Id, refresh = true) =>
 		definitions[id].review(registry, sessionId, refresh);
 
-	const resolve = (registry: ModelRegistry, selection: FamilySelection<Id>): FamilyRoutes | undefined => {
+	const resolve = (
+		registry: ModelRegistry,
+		selection: FamilySelection<Id>,
+		planning = false,
+	): FamilyRoutes | undefined => {
 		if (!has(selection.id)) return;
 		const definition = definitions[selection.id];
 		const candidates = definition.available(registry);
@@ -111,12 +140,25 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		const utility = find(tiers.utility);
 		const balanced = find(tiers.balanced);
 		const frontier = find(tiers.frontier);
-		const plan = find(selection.plan ?? tiers.frontier);
+		const dedicated = definition.planModel;
+		// Working routes keep the original binding format so pre-upgrade journals can resume.
+		const plan = find(dedicated && !planning ? tiers.frontier : (selection.plan ?? tiers.frontier));
 		if (!utility || !balanced || !frontier || !plan) return;
+		const planEffort = dedicated && planning ? familyPlanEffort(definition, plan, frontier) : undefined;
+		if (dedicated && planning && !planEffort) return;
 		const routes = { models: { utility, balanced, frontier }, plan };
 		if (definition.checkAssignments?.(routes, registry) === false) return;
-		if (selection.routeBinding && selection.routeBinding !== bindRoutes(routes)) return;
+		const binding = dedicated && planning ? selection.planRouteBinding : selection.routeBinding;
+		if (binding && binding !== bindRoutes(routes, planEffort)) return;
 		return routes;
+	};
+
+	const resolvePlan = (registry: ModelRegistry, selection: FamilySelection<Id>) => {
+		if (!selection.planRouteBinding) return;
+		const routes = resolve(registry, selection, true);
+		if (!routes) return;
+		const effort = familyPlanEffort(definitions[selection.id], routes.plan, routes.models.frontier);
+		if (effort) return { model: routes.plan, effort };
 	};
 
 	const bindCredential = async (
@@ -149,9 +191,14 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		const checked = await review(registry, sessionId, id, refresh);
 		if (!isCompleteFamilyReview(checked))
 			throw new ModelFamilyReviewError(checked.error ?? "The family review is incomplete.");
+		const definition = definitions[id];
+		const planEffort = checked.plan && familyPlanEffort(definition, checked.plan, checked.models.frontier);
+		if (definition.planModel && !planEffort)
+			throw new ModelFamilyReviewError(`The Plan assignment (${definition.planModel.id}) is unavailable.`);
 		if (
 			!MODEL_FAMILY_TIERS.every(tier => sameModelRoute(reviewed.models[tier], checked.models[tier])) ||
 			!sameModelRoute(reviewed.plan, checked.plan) ||
+			(reviewed.plan && familyPlanEffort(definition, reviewed.plan, reviewed.models.frontier)) !== planEffort ||
 			reviewed.credentialBinding !== checked.credentialBinding ||
 			String(reviewed.fallback) !== String(checked.fallback)
 		)
@@ -166,15 +213,17 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 			},
 			...(checked.plan && { plan: modelSelector(checked.plan) }),
 		};
-		const routes = resolve(registry, selection);
-		if (!routes) throw new Error("A reviewed family route is unavailable.");
+		const routes = resolve(registry, selection, true);
+		const work = resolve(registry, selection);
+		if (!routes || !work) throw new Error("A reviewed family route is unavailable.");
 		if (
 			![...Object.values(routes.models), routes.plan].every(route =>
 				[...Object.values(models), checked.plan ?? models.frontier].some(model => sameModelRoute(route, model)),
 			)
 		)
 			throw new Error("The reviewed family transport changed.");
-		selection.routeBinding = bindRoutes(routes);
+		selection.routeBinding = bindRoutes(work);
+		if (planEffort) selection.planRouteBinding = bindRoutes(routes, planEffort);
 		const credentialBinding = await bindCredential(registry, sessionId, selection, routes);
 		if (credentialBinding) {
 			if (checked.credentialBinding && credentialBinding.binding !== checked.credentialBinding)
@@ -216,12 +265,15 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		sessionId: string,
 		selection: FamilySelection<Id>,
 		requested: Model,
+		planning = definitions[selection.id].planModel?.id === requested.id,
 	) => {
-		const routes = resolve(registry, selection);
+		const routes = resolve(registry, selection, planning);
 		const model =
 			routes &&
-			[...Object.values(routes.models), routes.plan].find(candidate => sameModelRoute(candidate, requested));
-		if (!selection.routeBinding || !routes || !model)
+			(planning ? [routes.plan] : [...Object.values(routes.models), routes.plan]).find(candidate =>
+				sameModelRoute(candidate, requested),
+			);
+		if (!selection.routeBinding || (planning && !selection.planRouteBinding) || !routes || !model)
 			throw new Error("The requested model is outside the committed family. Review /model.");
 		const credential = await bindCredential(registry, sessionId, selection, routes);
 		const authorize = definitions[selection.id].authorizeCredential;
@@ -234,10 +286,10 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 			const apiKey = await registry.getApiKey(model, sessionId);
 			if (apiKey) auth = { apiKey };
 		}
-		if (!auth || !resolve(registry, selection))
+		if (!auth || !resolve(registry, selection, planning))
 			throw new Error("The committed family route could not be authorized. Review /model.");
 		return { model, ...auth };
 	};
 
-	return { ids, has, review, validate, resolve, authorizeRoutes, authorizeRequest };
+	return { ids, has, review, validate, resolve, resolvePlan, authorizeRoutes, authorizeRequest };
 }

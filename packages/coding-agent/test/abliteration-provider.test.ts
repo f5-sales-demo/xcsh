@@ -316,7 +316,8 @@ test("the Abliteration family requires exact entitled models on its built-in rou
 	const flash = { ...catalogModel, id: "abliterated-model-large-flash" };
 	const balanced = { ...catalogModel, id: "abliterated-model-large-flash-v2" };
 	const frontier = { ...catalogModel, input_modalities: ["text"] };
-	const entitled = [base, flash, balanced, frontier, { ...frontier, id: "abliterated-model-large" }];
+	const plan = { ...frontier, id: "arlen-1" };
+	const entitled = [base, flash, balanced, frontier, plan, { ...frontier, id: "abliterated-model-large" }];
 	let catalog = entitled;
 	let status = 200;
 	let calls = 0;
@@ -342,7 +343,7 @@ test("the Abliteration family requires exact entitled models on its built-in rou
 			frontier: { provider: "abliteration", api: "openai-completions", id: frontier.id },
 		});
 		expect(new Set(Object.values(review.models).map(model => model.id)).size).toBe(3);
-		expect(review.plan).toBe(review.models.frontier);
+		expect(review.plan).toMatchObject({ id: plan.id, api: "openai-completions" });
 		expect(calls).toBe(1);
 		const { selection } = await validateModelFamily(registry, "current", family, review, true);
 		expect(calls).toBe(2);
@@ -354,7 +355,13 @@ test("the Abliteration family requires exact entitled models on its built-in rou
 				tiers: { ...selection.tiers, utility: selection.tiers.balanced },
 			}),
 		).toBeUndefined();
+		catalog = entitled.filter(item => item !== plan);
+		const noPlan = await reviewModelFamily(registry, "current", family);
+		expect(noPlan.unavailable).toEqual(["plan"]);
+		expect(completeFamilyReview(noPlan)).toBe(false);
+		expect(resolveCommittedFamily(registry, selection)?.models.balanced.id).toBe(balanced.id);
 
+		catalog = entitled;
 		await auth.set("abliteration", { type: "api_key", key: rotatedKey });
 		await expect(validateModelFamily(registry, "current", family, review, true)).rejects.toThrow("routes changed");
 		catalog = entitled.filter(item => item !== balanced);

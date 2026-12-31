@@ -20,13 +20,13 @@ import { projectConsoleInventory } from "./project-console-inventory";
 import { projectConsoleInventoryNavigation } from "./project-console-inventory-navigation";
 import { sanitizePublicIpv4Examples, sanitizeTenantHosts } from "./sanitize-generated-content";
 
-const revision = "a6a2f832ee1a4ad5b0b6b7b6c75aa6df333a0b87";
-const release = "catalog-v1.2.0";
+const revision = "31a3482ac750ff91f1d06c29577fcd41d4b8d358";
+const release = "catalog-v1.3.1";
 const digests = {
-	"manifest.json": "cc609243bf6b2b6e9505ddd106349997e6c91811dc9ae4f58aa2fe283a0fbd4a",
-	"catalog.json": "ea1744d741510ec6588867439735b09d8da1cca116d21c02c3a1b17e48daa8e1",
-	"catalog.schema.json": "4ee6bdc784c5da7faac204805fbfda62a05c35ed63e1b9d37542cda1aeb49845",
-	"workspaces.md": "ee8913176f326624cdefffff66416433a8904bdcccefb2c222c225a2e2db714d",
+	"manifest.json": "7adbd472b8fef721d6ca734fbaeadd62511773454edf3bb4a6f79939a0f96f30",
+	"catalog.json": "17f455f1821941ebff2c79cdef450cad0abd6bfa01b3ce03d23c22c54d453674",
+	"catalog.schema.json": "9912e1c78253525d72d4d096cffa153aa8203ae671826eca13822a83c1188bd7",
+	"workspaces.md": "8a1eeaebe652ecfa2462cc615e4c5c2b3e2b7a8ef237006694ef52f5c346be9a",
 };
 const modes = ["direct", "managed_support"] as const;
 const directory = process.env.XCSH_CONSOLE_RELEASE_DIR;
@@ -146,9 +146,208 @@ const directDiscoveryPages = new Map([
 	["route-d2707b74697eb2d4bcf0", "consul"],
 	["route-d11e34edc091477f8465", "third-party"],
 ]);
+// Scoped browser replays with the exact collection GET in xcsh#7107.
+const requalifiedLists = [
+	[
+		"route-a427fd78edca6eb6cc32",
+		"direct",
+		"/web/workspaces/multi-cloud-app-connect/namespaces/{ns}/security/shared_objects/rate_limiters",
+		"/api/config/namespaces/{namespace}/rate_limiters",
+		"rate_limiter",
+		"redirect",
+	],
+	[
+		"route-2514be06324748b0f0c0",
+		"managed_support",
+		"/web/workspaces/multi-cloud-app-connect/namespaces/{ns}/manage/certificate_management/tls_certificate",
+		"/api/config/namespaces/{namespace}/certificates",
+		"certificate",
+		"redirect",
+	],
+	[
+		"route-3ff9e3db0433a2e3d49e",
+		"managed_support",
+		"/web/workspaces/multi-cloud-network-connect/manage/alert_config/alert_policies",
+		"/api/config/namespaces/{namespace}/alert_policys",
+		"alert_policy",
+		"redirect",
+	],
+	[
+		"route-729fe605277276b36cc9",
+		"managed_support",
+		"/web/workspaces/multi-cloud-network-connect/manage/firewall/policers",
+		"/api/config/namespaces/{namespace}/policers",
+		"policer",
+		"redirect",
+	],
+	[
+		"route-fe44833974320759563b",
+		"managed_support",
+		"/web/workspaces/multi-cloud-network-connect/manage/nfv_services",
+		"/api/config/namespaces/{namespace}/nfv_services",
+		"nfv_service",
+		"conflicting",
+	],
+	[
+		"route-5d0585ccbc9457fe6666",
+		"managed_support",
+		"/web/workspaces/web-app-and-api-protection/namespaces/{ns}/manage/certificate_management/intermediate_certificate_chains",
+		"/api/config/namespaces/{namespace}/certificate_chains",
+		"certificate_chain",
+		"redirect",
+	],
+] as const satisfies readonly (readonly [
+	id: string,
+	mode: ConsoleAccess,
+	template: string,
+	listPath: string,
+	kind: string,
+	priorStatus: string,
+])[];
+// Scoped NUC Chrome replays for the six InfraProtect collections in xcsh#7140.
+const infraProtectCollections = [
+	[
+		"route-c0b27e132125d99b3510",
+		"firewall_rules/infraprotect_firewall_rule",
+		"infraprotect_firewall_rule",
+		"infraprotect_firewall_rules",
+	],
+	[
+		"route-693ae50e8304c2fb2069",
+		"firewall_rules/infraprotect_firewall_rule_group",
+		"infraprotect_firewall_rule_group",
+		"infraprotect_firewall_rule_groups",
+	],
+	[
+		"route-9bdab2c6b0b2446dc63a",
+		"firewall_rules/infraprotect_firewall_ruleset",
+		"infraprotect_firewall_ruleset",
+		"infraprotect_firewall_rulesets",
+	],
+	["route-3e4fbcbb7796f5748336", "infraprotect_asn", "infraprotect_asn", "infraprotect_asns"],
+	[
+		"route-00c3c4d005cd389a7262",
+		"infraprotect_deny_list_rule",
+		"infraprotect_deny_list_rule",
+		"infraprotect_deny_list_rules",
+	],
+	["route-c427d107f92262ae4f18", "infraprotect_tunnel", "infraprotect_tunnel", "infraprotect_tunnels"],
+] as const;
+const scopedInfraProtectList = "/api/infraprotect/namespaces/{namespace}/";
+const scopedRequalifiedLists = [
+	...requalifiedLists.map(binding => [...binding, "xcsh-7107"] as const),
+	...infraProtectCollections.flatMap(([id, page, kind, collection]) => {
+		const route = byId.get(id);
+		if (route?.workspace !== "ddos-and-transit-services" || route.bindings.page_namespace.type !== "absent")
+			throw new Error(`InfraProtect collection no longer matches its pinned workspace for ${id}`);
+		return modes.map(
+			mode =>
+				[
+					id,
+					mode,
+					`/web/workspaces/ddos-and-transit-services/manage/${page}`,
+					scopedInfraProtectList + collection,
+					kind,
+					"redirect",
+					"xcsh-7140",
+				] as const,
+		);
+	}),
+];
+const requalifiedListEvidence = new Map<string, string>();
+for (const [id, mode, template, listPath, kind, priorStatus, source] of scopedRequalifiedLists) {
+	const route = byId.get(id);
+	const key = `${id}/${mode}`;
+	if (
+		!route ||
+		route.template !== template ||
+		route.object_view ||
+		!route.page_types.includes("list") ||
+		!route.kinds.includes(kind) ||
+		route.evidence[mode].status !== priorStatus ||
+		!catalog.corrected_rows.some(row => row.route_id === id && row.kind === kind && row.list_path === listPath) ||
+		requalifiedListEvidence.has(key)
+	)
+		throw new Error(`Requalified Console collection no longer matches the pinned route ${key}`);
+	requalifiedListEvidence.set(key, `${source}/${key}`);
+}
+// NUC Chrome verified each Endpoint Policy collection and the same-workspace
+// redirect from its Bot & Risk Policies parent in both access modes (xcsh#7135).
+const endpointPolicyBindings = [
+	{
+		parent: "route-9415192e8d16153754a6",
+		child: "route-200c4beaa12c95d32c32",
+		workspace: "bot-defense",
+		template: "/web/workspaces/bot-defense/namespaces/{ns}/manage/bot-policies",
+	},
+	{
+		parent: "route-58ad5864fe91cdf1fc5a",
+		child: "route-151cfe862bc7fc3fadf3",
+		workspace: "web-app-and-api-protection",
+		template: "/web/workspaces/web-app-and-api-protection/namespaces/{ns}/manage/bot-defense-management/bot-policies",
+	},
+] as const;
+const endpointPolicyListPath = "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys";
+const endpointPolicyListOperation = "ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.List";
+const endpointPolicyRedirects = new Map<string, string>();
+function matchesScopedList(
+	route: Route | undefined,
+	workspace: string,
+	template: string,
+	kind: string,
+	listPath: string,
+): route is Route {
+	return (
+		!!route &&
+		route.workspace === workspace &&
+		route.template === template &&
+		route.bindings.page_namespace.type === "parameter" &&
+		!route.object_view &&
+		route.page_types.includes("list") &&
+		route.kinds.length === 1 &&
+		route.kinds[0] === kind &&
+		catalog.corrected_rows.some(row => row.route_id === route.id && row.kind === kind && row.list_path === listPath)
+	);
+}
+for (const { parent, child, workspace, template } of endpointPolicyBindings) {
+	const parentPage = byId.get(parent);
+	const childPage = byId.get(child);
+	if (
+		!matchesScopedList(parentPage, workspace, template, "bot_endpoint_policy", endpointPolicyListPath) ||
+		!matchesScopedList(
+			childPage,
+			workspace,
+			`${template}/endpoint-policy`,
+			"bot_endpoint_policy",
+			endpointPolicyListPath,
+		)
+	)
+		throw new Error(`Endpoint Policy no longer matches the pinned collection paths for ${workspace}`);
+	for (const mode of modes) {
+		const parentKey = `${parent}/${mode}`;
+		const childKey = `${child}/${mode}`;
+		if (
+			parentPage.evidence[mode].status !== "unavailable" ||
+			childPage.evidence[mode].status !== "unavailable" ||
+			catalog.relationships.some(
+				edge =>
+					edge.from === parent &&
+					(edge.type === "redirect" || edge.type === "fallback-list") &&
+					(!edge.mode || edge.mode === mode),
+			) ||
+			requalifiedListEvidence.has(childKey) ||
+			endpointPolicyRedirects.has(parentKey)
+		)
+			throw new Error(`Endpoint Policy no longer matches the pinned access evidence for ${parentKey}`);
+		requalifiedListEvidence.set(childKey, `xcsh-7135/${childKey}`);
+		endpointPolicyRedirects.set(parentKey, child);
+	}
+}
 const projection: ConsoleRoute[] = catalog.routes.map(route => {
 	const evidence = modes.map(mode => {
 		const expected = route.object_view ? "subject-verified" : "page-rendered";
+		const requalified = requalifiedListEvidence.get(`${route.id}/${mode}`);
+		if (requalified) return requalified;
 		const summary = route.evidence[mode];
 		if (summary.status !== expected) {
 			const discovery = directDiscoveryPages.get(route.id);
@@ -190,7 +389,12 @@ const projection: ConsoleRoute[] = catalog.routes.map(route => {
 	});
 	const redirects: [string | null, string | null] = [null, null];
 	for (const [index, mode] of modes.entries()) {
-		if (route.object_view || route.evidence[mode].status !== "redirect") continue;
+		const endpointPolicyChild = endpointPolicyRedirects.get(`${route.id}/${mode}`);
+		if (endpointPolicyChild) {
+			redirects[index] = endpointPolicyChild;
+			continue;
+		}
+		if (evidence[index] || route.object_view || route.evidence[mode].status !== "redirect") continue;
 		const destinations = new Set(
 			catalog.relationships
 				.filter(edge => edge.type === "redirect" && edge.mode === mode && edge.from === route.id)
@@ -462,6 +666,180 @@ const inventory = projectConsoleInventory(
 	[...mappings.values()],
 	Object.values(API_CATALOG_DATA).flatMap(category => category.operations),
 );
+for (const { parent, child } of endpointPolicyBindings) {
+	const parentRow = inventory.find(entry => entry.id === parent);
+	const childRow = inventory.find(entry => entry.id === child);
+	if (
+		!parentRow ||
+		!childRow ||
+		![parentRow, childRow].every(
+			row =>
+				row.scope.kind === "namespace" &&
+				row.reader?.kind === "collection" &&
+				row.reader.path === endpointPolicyListPath &&
+				row.reader.operation === endpointPolicyListOperation &&
+				modes.every(mode => row.reader?.modes.includes(mode)),
+		)
+	)
+		throw new Error(`Endpoint Policy has no matching documented inventory list reader for ${parent}`);
+	for (const mode of modes) {
+		const receipt = requalifiedListEvidence.get(`${child}/${mode}`);
+		if (!receipt || childRow.consoleLinks[mode] !== receipt || parentRow.consoleLinks[mode] !== null)
+			throw new Error(`Endpoint Policy redirect has no verified list destination for ${parent}/${mode}`);
+		parentRow.consoleLinks[mode] = receipt;
+	}
+}
+for (const [id, , kind, collection] of infraProtectCollections) {
+	const row = inventory.find(entry => entry.id === id);
+	if (
+		row?.scope.kind !== "fixed" ||
+		row.scope.namespace !== "system" ||
+		row.reader?.kind !== "collection" ||
+		row.reader.path !== scopedInfraProtectList + collection ||
+		row.reader.operation !== `ves.io.schema.${kind}.API.List`
+	)
+		throw new Error(`InfraProtect collection has no matching documented system List for ${id}`);
+}
+for (const [id, mode, , listPath] of scopedRequalifiedLists) {
+	const row = inventory.find(entry => entry.id === id);
+	if (
+		row?.reader?.kind !== "collection" ||
+		row.reader.path !== listPath ||
+		!row.reader.modes.includes(mode) ||
+		row.consoleLinks[mode] !== requalifiedListEvidence.get(`${id}/${mode}`)
+	)
+		throw new Error(`Requalified Console list has no matching inventory reader for ${id}/${mode}`);
+}
+// Chrome reached each exact dashboard and rendered the same scoped collection from both entry points
+// in direct and managed scopes. See xcsh#7131 and xcsh#7142.
+const monitorDashboards = [
+	{
+		label: "DNS Monitors",
+		routeId: "route-1e703bbadefbd82617cb",
+		dashboardId: "route-7cd2d491392644985b7a",
+		segment: "dns-monitors",
+		kind: "v1_dns_monitor",
+	},
+	{
+		label: "HTTP Monitors",
+		routeId: "route-eca3a51a40e460a9cea3",
+		dashboardId: "route-5b45f9e2333ee464fcb0",
+		segment: "http-monitors",
+		kind: "v1_http_monitor",
+	},
+] as const;
+for (const { label, routeId, dashboardId, segment, kind } of monitorDashboards) {
+	const template = `/web/workspaces/observability/namespaces/{ns}/synthetic-monitors/${segment}`;
+	const parent = projection.find(route => route[0] === routeId);
+	const dashboard = projection.find(route => route[0] === dashboardId);
+	const row = inventory.find(route => route.id === routeId);
+	if (
+		parent?.[1] !== template ||
+		parent[5] !== "list" ||
+		!parent[4].includes(kind) ||
+		dashboard?.[1] !== `${template}/dashboard` ||
+		dashboard[5] !== "page" ||
+		parent[2] !== "observability" ||
+		dashboard[2] !== parent[2] ||
+		row?.scope.kind !== "namespace" ||
+		row.reader?.kind !== "collection" ||
+		row.reader.path !== `/api/observability/synthetic_monitor/namespaces/{namespace}/${kind}s` ||
+		row.reader.operation !== `ves.io.schema.observability.synthetic_monitor.${kind}.API.List`
+	)
+		throw new Error(`${label} no longer matches the qualified parent, dashboard, and inventory reader.`);
+	for (const [index, mode] of modes.entries()) {
+		const dashboardEvidence = dashboard[6][index];
+		if (
+			parent[6][index] ||
+			parent[8]?.[index] !== dashboardId ||
+			!dashboardEvidence ||
+			row.consoleLinks[mode] ||
+			!row.reader.modes.includes(mode)
+		)
+			throw new Error(`${label} dashboard no longer matches the qualified ${mode} redirect.`);
+		row.consoleLinks[mode] = dashboardEvidence;
+	}
+}
+// These Zero Trust inventory aliases share the documented List with the
+// independently verified WAAP collection in both modes (xcsh#7148).
+const zeroTrustInventoryListRoutes = [
+	[
+		"route-40ec5721f60f2b50f04b",
+		"route-a7579d8ae73a890c71a7",
+		"alert_config/alert_policies",
+		"alert_policy",
+		"alert_policys",
+	],
+	[
+		"route-8c54f9130f59d3bbabcf",
+		"route-454501161d1f8c57b181",
+		"alert_config/alert_receivers",
+		"alert_receiver",
+		"alert_receivers",
+	],
+	[
+		"route-765c6dd17314499b2f6a",
+		"route-5d0585ccbc9457fe6666",
+		"certificate_management/intermediate_certificate_chains",
+		"certificate_chain",
+		"certificate_chains",
+	],
+	[
+		"route-7440c6c016b0f49ea3f1",
+		"route-43310be5cba7b62eb272",
+		"certificate_management/root_ca_certificate",
+		"trusted_ca_list",
+		"trusted_ca_lists",
+	],
+] as const;
+for (const [id, targetId, page, kind, collection] of zeroTrustInventoryListRoutes) {
+	const listPath = `/api/config/namespaces/{namespace}/${collection}`;
+	const operation = `ves.io.schema.${kind}.API.List`;
+	const sourcePage = byId.get(id);
+	const targetPage = byId.get(targetId);
+	const row = inventory.find(entry => entry.id === id);
+	const targetRow = inventory.find(entry => entry.id === targetId);
+	const targetProjection = projection.find(entry => entry[0] === targetId);
+	if (
+		!matchesScopedList(
+			sourcePage,
+			"zero-trust-access",
+			`/web/workspaces/zero-trust-access/namespaces/{ns}/administration/${page}`,
+			kind,
+			listPath,
+		) ||
+		!matchesScopedList(
+			targetPage,
+			"web-app-and-api-protection",
+			`/web/workspaces/web-app-and-api-protection/namespaces/{ns}/manage/${page}`,
+			kind,
+			listPath,
+		) ||
+		!row ||
+		!targetRow ||
+		![row, targetRow].every(
+			entry =>
+				entry.scope.kind === "namespace" &&
+				entry.reader?.kind === "collection" &&
+				entry.reader.path === listPath &&
+				entry.reader.operation === operation &&
+				modes.every(mode => entry.reader?.modes.includes(mode)),
+		)
+	)
+		throw new Error(`Zero Trust alias has no matching scoped WAAP List for ${id}`);
+	for (const [index, mode] of modes.entries()) {
+		const receipt = targetProjection?.[6][index];
+		if (
+			!receipt ||
+			targetRow.consoleLinks[mode] !== receipt ||
+			row.consoleLinks[mode] !== null ||
+			sourcePage.evidence[mode].status !== "untested"
+		)
+			throw new Error(`Zero Trust alias has no verified collection receipt for ${id}/${mode}`);
+		row.consoleLinks[mode] = receipt;
+	}
+	row.consoleListRoute = targetId;
+}
 await emit("inventory", inventory);
 await emit("inventory-navigation", projectConsoleInventoryNavigation(catalog, inventory));
 await emit("navigation", buildSearchIndex(navigation));

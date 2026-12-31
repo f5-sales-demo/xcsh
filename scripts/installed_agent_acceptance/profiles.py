@@ -45,25 +45,20 @@ def session_files(profile: pathlib.Path) -> list[pathlib.Path]:
 
 def messages_in(profile: pathlib.Path) -> list[Json]:
     """Read complete persisted messages while a session writer may still be active."""
-    records = []
-    for file in session_files(profile):
-        data = file.read_bytes()
-        # A partial writer record is not completion evidence. Retry until its newline appears.
-        for line in data.splitlines(keepends=True):
-            if not line.endswith(b"\n"):
-                continue
-            record = json.loads(line)
-            if record.get("type") == "message":
-                records.append(record["message"])
-    return records
+    return [
+        entry["message"]
+        for entry in persisted_entries(profile)
+        if entry.get("type") == "message"
+    ]
 
 
 def persisted_entries(profile: pathlib.Path) -> list[Json]:
-    """Read all persisted session entries after a completed message."""
+    """Read complete journal records while a session writer may still be active."""
     return [
         json.loads(line)
         for file in session_files(profile)
-        for line in file.read_text().splitlines()
+        for line in file.read_bytes().splitlines(keepends=True)
+        if line.endswith(b"\n")
     ]
 
 
@@ -259,7 +254,9 @@ def qualify_scripted_family(
     """Configure the loopback Messages catalog and its synthetic qualification receipts."""
     agent = profile / "config/agent"
     base = fixture.provider_url
-    catalog = base + "/v1"
+    primary = base + "/v1"
+    catalog = base + "/openai/v1"
+    messages = base + "/anthropic"
     key = "synthetic-provider-key"
     transport_by_model = dict.fromkeys(SCRIPTED_ANTHROPIC_TIERS, "anthropic-messages")
     if select_family:
@@ -281,22 +278,27 @@ def qualify_scripted_family(
     write_json(
         agent / "models.yml",
         {
-            "configVersion": 2,
+            "configVersion": 14,
             "providers": {
                 "litellm": {
-                    "baseUrl": catalog,
+                    "baseUrl": primary,
                     "apiKey": key,
                     "api": "openai-completions",
-                    "discovery": {"type": "openai-compat", "baseUrl": catalog},
+                    "discovery": {
+                        "type": "openai-compat",
+                        "baseUrl": catalog,
+                        "modelFamily": "gpt",
+                    },
                 },
                 "anthropic": {
-                    "baseUrl": base,
+                    "baseUrl": messages,
                     "apiKey": key,
                     "api": "anthropic-messages",
                     "discovery": {
                         "type": "openai-compat",
                         "baseUrl": catalog,
                         "modelFamily": "claude",
+                        "fallbackBaseUrl": primary,
                     },
                 },
             },
@@ -307,7 +309,7 @@ def qualify_scripted_family(
         value = json.dumps(parts, separators=(",", ":")).encode()
         return hashlib.sha256(value).hexdigest()
 
-    receipts = agent / "litellm-audit" / binding(catalog, catalog, base, key)
+    receipts = agent / "litellm-audit" / binding(primary, catalog, messages, key)
     receipts.mkdir(parents=True, mode=0o700, exist_ok=True)
     for model, transport in transport_by_model.items():
         write_json(

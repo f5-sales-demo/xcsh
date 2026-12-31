@@ -15,6 +15,7 @@ import { TLS_AUDIT_STATUS } from "../src/services/tls-audit-target";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { tlsAuditView } from "../src/tools/tls-audit";
+import { authenticatedFixtureContext } from "./context-fixture";
 import matrix from "./fixtures/tls-audit-inventory-matrix.json";
 
 const apiOrigin = "https://tenant.example.test";
@@ -127,9 +128,16 @@ for (const mode of ["progressive", "eager"] as const) {
 				const environment = {
 					XCSH_API_URL: apiOrigin,
 					XCSH_API_TOKEN: "synthetic-token",
+					XCSH_CONTEXT_NAME: "fixture",
+					XCSH_TENANT: "tenant",
 					XCSH_NAMESPACE: namespace,
 				};
-				const settings = Settings.isolated({ "context.loadingMode": mode, "bash.environment": environment });
+				const settings = Settings.isolated({
+					"context.loadingMode": mode,
+					"xcsh.contextAuthority": "context",
+					"bash.environment": environment,
+				});
+				const contextService = authenticatedFixtureContext(settings, join(dir, "contexts"));
 				const resourceLists = fixture(scenario.fixture);
 				const approved = join(dir, "approvals.json");
 				await writeFile(
@@ -278,6 +286,7 @@ for (const mode of ["progressive", "eager"] as const) {
 							cwd: dir,
 							agentDir: dir,
 							settings,
+							contextService,
 							authStorage: auth,
 							sessionManager: manager,
 							model: getBundledModel("openai", "gpt-4o-mini"),

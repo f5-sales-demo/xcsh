@@ -9,7 +9,7 @@ const question =
 	/^(?:what|which|where|when|why|how|does|is|are|explain|describe|compare|find|show|read|summarize|look up|tell me)\b/i;
 const documentation = /\b(?:docs?|documentation|guide|walkthrough|reference|documented|write-up|published example)\b/i;
 const subject =
-	/\b(?:F5(?: XC| Distributed Cloud)?|xcsh|Canada topology|Canadian traffic path|Terraform|HCL|provider schema|sales demo|Regional Edges?|Client-Side Defense|CDN simulator|origin server)\b/i;
+	/\b(?:F5(?: XC| Distributed Cloud)?|xcsh|Canada topology|Canadian traffic path|Terraform|HCL|provider schema|sales demo|Regional Edges?|Client[- ]Side Defense|CDN simulator|origin server)\b/i;
 const live =
 	/\b(?:my|our|current|selected|live)\s+(?:F5 XC\s+|XC\s+)?(?:tenant|namespace|inventory|case|ticket|configuration|deployment|workspace)\b/i;
 

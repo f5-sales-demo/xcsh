@@ -1,0 +1,681 @@
+{
+	"route-c127e56f47858d5a69fd": {
+		"path": "/api/config/namespaces/{namespace}/public_ips/{name}",
+		"operation": "ves.io.schema.public_ip.API.Get"
+	},
+	"route-40cf5117558a2d2635ad": {
+		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",
+		"operation": "ves.io.schema.alert_policy.API.Get"
+	},
+	"route-cab6e8f8c1dfe3a9765f": {
+		"path": "/api/config/namespaces/{namespace}/alert_receivers/{name}",
+		"operation": "ves.io.schema.alert_receiver.API.Get"
+	},
+	"route-135846b2ff360e3251e6": {
+		"path": "/api/shape/bot/namespaces/{namespace}/protected_applications/{name}",
+		"operation": "ves.io.schema.shape.bot_defense.protected_application.API.Get"
+	},
+	"route-9415192e8d16153754a6": {
+		"path": "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys/{name}",
+		"operation": "ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.Get"
+	},
+	"route-200c4beaa12c95d32c32": {
+		"path": "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys/{name}",
+		"operation": "ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.Get"
+	},
+	"route-4aa2017ef791146472f4": {
+		"path": "/api/mobile/security/namespaces/{namespace}/mobile_base_configs/{name}",
+		"operation": "ves.io.schema.shape.bot_defense.mobile_base_config.API.Get"
+	},
+	"route-2a3e7a84bfbbea070317": {
+		"path": "/api/shape/bot/namespaces/{namespace}/bot_detection_rules/{name}",
+		"operation": "ves.io.schema.shape.bot_defense.threat_intelligence.bot_detection_rule.API.Get"
+	},
+	"route-2b23119be1faf3b25527": {
+		"path": "/api/report/namespaces/{namespace}/report_configs/{name}",
+		"operation": "ves.io.schema.report_config.API.Get"
+	},
+	"route-e5c5b75ea77c09c43cfa": {
+		"path": "/api/shape/bot/namespaces/{namespace}/protected_applications/{name}",
+		"operation": "ves.io.schema.shape.bot_defense.protected_application.API.Get"
+	},
+	"route-7422bb67ebf4e317b8c1": {
+		"path": "/api/shape/csd/namespaces/{namespace}/protected_domains/{name}",
+		"operation": "ves.io.schema.shape.client_side_defense.protected_domain.API.Get"
+	},
+	"route-3a5dde3011efc56f3773": {
+		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",
+		"operation": "ves.io.schema.alert_policy.API.Get"
+	},
+	"route-6ed1b8c17c5be38be492": {
+		"path": "/api/config/namespaces/{namespace}/alert_receivers/{name}",
+		"operation": "ves.io.schema.alert_receiver.API.Get"
+	},
+	"route-2a0796454ef2b950d03a": {
+		"path": "/api/config/namespaces/{namespace}/cdn_cache_rules/{name}",
+		"operation": "ves.io.schema.cdn_cache_rule.API.Get"
+	},
+	"route-101d5e863309f727da9a": {
+		"path": "/api/config/namespaces/{namespace}/cdn_loadbalancers/{name}",
+		"operation": "ves.io.schema.views.cdn_loadbalancer.API.Get"
+	},
+	"route-c0b27e132125d99b3510": {
+		"path": "/api/infraprotect/namespaces/{namespace}/infraprotect_firewall_rules/{name}",
+		"operation": "ves.io.schema.infraprotect_firewall_rule.API.Get"
+	},
+	"route-693ae50e8304c2fb2069": {
+		"path": "/api/infraprotect/namespaces/{namespace}/infraprotect_firewall_rule_groups/{name}",
+		"operation": "ves.io.schema.infraprotect_firewall_rule_group.API.Get"
+	},
+	"route-9bdab2c6b0b2446dc63a": {
+		"path": "/api/infraprotect/namespaces/{namespace}/infraprotect_firewall_rulesets/{name}",
+		"operation": "ves.io.schema.infraprotect_firewall_ruleset.API.Get"
+	},
+	"route-3e4fbcbb7796f5748336": {
+		"path": "/api/infraprotect/namespaces/{namespace}/infraprotect_asns/{name}",
+		"operation": "ves.io.schema.infraprotect_asn.API.Get"
+	},
+	"route-52a706f1ebde3ba25148": {
+		"path": "/api/infraprotect/namespaces/{namespace}/infraprotect_asn_prefixs/{name}",
+		"operation": "ves.io.schema.infraprotect_asn_prefix.API.Get"
+	},
+	"route-00c3c4d005cd389a7262": {
+		"path": "/api/infraprotect/namespaces/{namespace}/infraprotect_deny_list_rules/{name}",
+		"operation": "ves.io.schema.infraprotect_deny_list_rule.API.Get"
+	},
+	"route-c427d107f92262ae4f18": {
+		"path": "/api/infraprotect/namespaces/{namespace}/infraprotect_tunnels/{name}",
+		"operation": "ves.io.schema.infraprotect_tunnel.API.Get"
+	},
+	"route-8ef72b9109ff3f73a453": {
+		"path": "/api/web/namespaces/{namespace}/managed_tenants/{name}",
+		"operation": "ves.io.schema.tenant_management.managed_tenant.API.Get"
+	},
+	"route-09656449b9200f9f909e": {
+		"path": "/api/config/namespaces/{namespace}/sites/{name}",
+		"operation": "ves.io.schema.site.API.Get"
+	},
+	"route-cbfb071b9963dc009cb2": {
+		"path": "/api/config/namespaces/{namespace}/container_registrys/{name}",
+		"operation": "ves.io.schema.container_registry.API.Get"
+	},
+	"route-5466224ef517286d64c5": {
+		"path": "/api/config/namespaces/{namespace}/virtual_k8ss/{name}",
+		"operation": "ves.io.schema.virtual_k8s.API.Get"
+	},
+	"route-93c60040941790e6b5df": {
+		"path": "/api/config/namespaces/{namespace}/virtual_sites/{name}",
+		"operation": "ves.io.schema.virtual_site.API.Get"
+	},
+	"route-eb8a297769ed6a77e0ff": {
+		"path": "/api/config/namespaces/{namespace}/app_settings/{name}",
+		"operation": "ves.io.schema.app_setting.API.Get"
+	},
+	"route-a44c65cf07e22fbc4119": {
+		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",
+		"operation": "ves.io.schema.alert_policy.API.Get"
+	},
+	"route-ce4e5dc7374ba5243a6c": {
+		"path": "/api/config/namespaces/{namespace}/alert_receivers/{name}",
+		"operation": "ves.io.schema.alert_receiver.API.Get"
+	},
+	"route-c7cd47af17f803e31ab3": {
+		"path": "/api/config/namespaces/{namespace}/certificate_chains/{name}",
+		"operation": "ves.io.schema.certificate_chain.API.Get"
+	},
+	"route-78a01068e98b78296159": {
+		"path": "/api/config/namespaces/{namespace}/trusted_ca_lists/{name}",
+		"operation": "ves.io.schema.trusted_ca_list.API.Get"
+	},
+	"route-63ef187df15b16bf241d": {
+		"path": "/api/config/namespaces/{namespace}/certificates/{name}",
+		"operation": "ves.io.schema.certificate.API.Get"
+	},
+	"route-a7fce2ba7aa444a2c357": {
+		"path": "/api/config/namespaces/{namespace}/network_policys/{name}",
+		"operation": "ves.io.schema.network_policy.API.Get"
+	},
+	"route-53621407fe9e1b43e890": {
+		"path": "/api/config/namespaces/{namespace}/network_policy_rules/{name}",
+		"operation": "ves.io.schema.network_policy_rule.API.Get"
+	},
+	"route-ccb6ab951019d37cf205": {
+		"path": "/api/secret_management/namespaces/{namespace}/secret_policys/{name}",
+		"operation": "ves.io.schema.secret_policy.API.Get"
+	},
+	"route-7b6c63e8fbcb504bfcd1": {
+		"path": "/api/secret_management/namespaces/{namespace}/secret_policy_rules/{name}",
+		"operation": "ves.io.schema.secret_policy_rule.API.Get"
+	},
+	"route-913e3af7a9b1ce3f9ad4": {
+		"path": "/api/config/namespaces/{namespace}/service_policys/{name}",
+		"operation": "ves.io.schema.service_policy.API.Get"
+	},
+	"route-b0956d1e2591934eea7e": {
+		"path": "/api/config/namespaces/{namespace}/service_policy_rules/{name}",
+		"operation": "ves.io.schema.service_policy_rule.API.Get"
+	},
+	"route-9f59f4a470a6b8cb1417": {
+		"path": "/api/config/namespaces/{namespace}/bgp_asn_sets/{name}",
+		"operation": "ves.io.schema.bgp_asn_set.API.Get"
+	},
+	"route-99c4e318b07177bda9cc": {
+		"path": "/api/config/namespaces/{namespace}/ip_prefix_sets/{name}",
+		"operation": "ves.io.schema.ip_prefix_set.API.Get"
+	},
+	"route-8143025b900a0113aafa": {
+		"path": "/api/config/namespaces/{namespace}/malicious_user_mitigations/{name}",
+		"operation": "ves.io.schema.malicious_user_mitigation.API.Get"
+	},
+	"route-99289f9f02a1e0f4a6c4": {
+		"path": "/api/config/namespaces/{namespace}/rate_limiters/{name}",
+		"operation": "ves.io.schema.rate_limiter.API.Get"
+	},
+	"route-f9f09bc109570dcacbfa": {
+		"path": "/api/config/namespaces/{namespace}/user_identifications/{name}",
+		"operation": "ves.io.schema.user_identification.API.Get"
+	},
+	"route-be4c01359ffddfd8dd8a": {
+		"path": "/api/config/namespaces/{namespace}/waf_exclusion_policys/{name}",
+		"operation": "ves.io.schema.waf_exclusion_policy.API.Get"
+	},
+	"route-89e5d17d474e3d7cf72e": {
+		"path": "/api/config/namespaces/{namespace}/k8s_clusters/{name}",
+		"operation": "ves.io.schema.k8s_cluster.API.Get"
+	},
+	"route-da7495a0610588409823": {
+		"path": "/api/config/namespaces/{namespace}/virtual_sites/{name}",
+		"operation": "ves.io.schema.virtual_site.API.Get"
+	},
+	"route-eeb202f57ff1140b4ceb": {
+		"path": "/api/config/namespaces/{namespace}/dns_domains/{name}",
+		"operation": "ves.io.schema.dns_domain.API.Get"
+	},
+	"route-bb2d7dcb364c6a514452": {
+		"path": "/api/config/dns/namespaces/{namespace}/dns_lb_health_checks/{name}",
+		"operation": "ves.io.schema.dns_lb_health_check.API.Get"
+	},
+	"route-385eddbfe3a431651f44": {
+		"path": "/api/config/dns/namespaces/{namespace}/dns_lb_pools/{name}",
+		"operation": "ves.io.schema.dns_lb_pool.API.Get"
+	},
+	"route-2ab3c93d85fe7729294d": {
+		"path": "/api/config/dns/namespaces/{namespace}/dns_load_balancers/{name}",
+		"operation": "ves.io.schema.dns_load_balancer.API.Get"
+	},
+	"route-ef6261ce693fdc94b89d": {
+		"path": "/api/config/dns/namespaces/{namespace}/geo_location_sets/{name}",
+		"operation": "ves.io.schema.geo_location_set.API.Get"
+	},
+	"route-82bc97f394cea13c050a": {
+		"path": "/api/config/dns/namespaces/{namespace}/dns_zones/{name}",
+		"operation": "ves.io.schema.dns_zone.API.Get"
+	},
+	"route-2f4c78236ffeec47f1bd": {
+		"path": "/api/web/namespaces/{namespace}/child_tenant_managers/{name}",
+		"operation": "ves.io.schema.tenant_management.child_tenant_manager.API.Get"
+	},
+	"route-28227db617d38452197c": {
+		"path": "/api/web/namespaces/{namespace}/child_tenants/{name}",
+		"operation": "ves.io.schema.tenant_management.child_tenant.API.Get"
+	},
+	"route-c9e3bd83f13c5e5a65a2": {
+		"path": "/api/web/namespaces/{namespace}/tenant_profiles/{name}",
+		"operation": "ves.io.schema.tenant_management.tenant_profile.API.Get"
+	},
+	"route-793ccc0b706cfd795c06": {
+		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",
+		"operation": "ves.io.schema.alert_policy.API.Get"
+	},
+	"route-9da00098fa3e08b4c235": {
+		"path": "/api/config/namespaces/{namespace}/alert_receivers/{name}",
+		"operation": "ves.io.schema.alert_receiver.API.Get"
+	},
+	"route-e787a4ee3b6392515beb": {
+		"path": "/api/config/namespaces/{namespace}/certificate_chains/{name}",
+		"operation": "ves.io.schema.certificate_chain.API.Get"
+	},
+	"route-304218d8457b63748692": {
+		"path": "/api/config/namespaces/{namespace}/trusted_ca_lists/{name}",
+		"operation": "ves.io.schema.trusted_ca_list.API.Get"
+	},
+	"route-2514be06324748b0f0c0": {
+		"path": "/api/config/namespaces/{namespace}/certificates/{name}",
+		"operation": "ves.io.schema.certificate.API.Get"
+	},
+	"route-6fc9e1ccca1a4558e519": {
+		"path": "/api/config/namespaces/{namespace}/crls/{name}",
+		"operation": "ves.io.schema.crl.API.Get"
+	},
+	"route-af07a56f2471ee5c0d1b": {
+		"path": "/api/config/namespaces/{namespace}/proxys/{name}",
+		"operation": "ves.io.schema.views.proxy.API.Get"
+	},
+	"route-c36a2c4f4e8b6250369d": {
+		"path": "/api/config/namespaces/{namespace}/public_ips/{name}",
+		"operation": "ves.io.schema.public_ip.API.Get"
+	},
+	"route-77850cf9b23cb0791135": {
+		"path": "/api/config/namespaces/{namespace}/advertise_policys/{name}",
+		"operation": "ves.io.schema.advertise_policy.API.Get"
+	},
+	"route-2180711c1d29e1683a35": {
+		"path": "/api/config/namespaces/{namespace}/clusters/{name}",
+		"operation": "ves.io.schema.cluster.API.Get"
+	},
+	"route-8b7e0328ef2ffd464954": {
+		"path": "/api/config/namespaces/{namespace}/endpoints/{name}",
+		"operation": "ves.io.schema.endpoint.API.Get"
+	},
+	"route-2f9f0bb3a8c6b7b3df6c": {
+		"path": "/api/config/namespaces/{namespace}/routes/{name}",
+		"operation": "ves.io.schema.route.API.Get"
+	},
+	"route-6f3a4a5752094aceb123": {
+		"path": "/api/config/namespaces/{namespace}/virtual_hosts/{name}",
+		"operation": "ves.io.schema.virtual_host.API.Get"
+	},
+	"route-5fec7535385febff4749": {
+		"path": "/api/config/namespaces/{namespace}/virtual_sites/{name}",
+		"operation": "ves.io.schema.virtual_site.API.Get"
+	},
+	"route-decb55567bb856bfadc3": {
+		"path": "/api/config/namespaces/{namespace}/app_settings/{name}",
+		"operation": "ves.io.schema.app_setting.API.Get"
+	},
+	"route-ad99d1360e2ea60865f9": {
+		"path": "/api/config/namespaces/{namespace}/forward_proxy_policys/{name}",
+		"operation": "ves.io.schema.views.forward_proxy_policy.API.Get"
+	},
+	"route-39b8d10f13822fcf3f21": {
+		"path": "/api/secret_management/namespaces/{namespace}/secret_policys/{name}",
+		"operation": "ves.io.schema.secret_policy.API.Get"
+	},
+	"route-0a853e3870c93987647d": {
+		"path": "/api/secret_management/namespaces/{namespace}/secret_policy_rules/{name}",
+		"operation": "ves.io.schema.secret_policy_rule.API.Get"
+	},
+	"route-fd8b7effca778d27afc1": {
+		"path": "/api/config/namespaces/{namespace}/service_policys/{name}",
+		"operation": "ves.io.schema.service_policy.API.Get"
+	},
+	"route-f27b7795d63575a695b4": {
+		"path": "/api/config/namespaces/{namespace}/service_policy_rules/{name}",
+		"operation": "ves.io.schema.service_policy_rule.API.Get"
+	},
+	"route-7ce7960d1996a2fc1bf0": {
+		"path": "/api/config/namespaces/{namespace}/bgp_asn_sets/{name}",
+		"operation": "ves.io.schema.bgp_asn_set.API.Get"
+	},
+	"route-a10a9e282a27fb754849": {
+		"path": "/api/config/namespaces/{namespace}/ip_prefix_sets/{name}",
+		"operation": "ves.io.schema.ip_prefix_set.API.Get"
+	},
+	"route-16d9288a41de7d760321": {
+		"path": "/api/config/namespaces/{namespace}/malicious_user_mitigations/{name}",
+		"operation": "ves.io.schema.malicious_user_mitigation.API.Get"
+	},
+	"route-a427fd78edca6eb6cc32": {
+		"path": "/api/config/namespaces/{namespace}/rate_limiters/{name}",
+		"operation": "ves.io.schema.rate_limiter.API.Get"
+	},
+	"route-5a91db1aa19843eb68db": {
+		"path": "/api/config/namespaces/{namespace}/user_identifications/{name}",
+		"operation": "ves.io.schema.user_identification.API.Get"
+	},
+	"route-86de2a7d7cc81853a840": {
+		"path": "/api/config/namespaces/{namespace}/waf_exclusion_policys/{name}",
+		"operation": "ves.io.schema.waf_exclusion_policy.API.Get"
+	},
+	"route-3ff9e3db0433a2e3d49e": {
+		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",
+		"operation": "ves.io.schema.alert_policy.API.Get",
+		"consoleDetailRoutes": {
+			"managed_support": "route-8732773b7aae8bfaf71e"
+		}
+	},
+	"route-e060db89037b468fdf06": {
+		"path": "/api/config/namespaces/{namespace}/alert_receivers/{name}",
+		"operation": "ves.io.schema.alert_receiver.API.Get"
+	},
+	"route-1540fa1601d5f4482f00": {
+		"path": "/api/config/namespaces/{namespace}/cloud_user_accounts/{name}",
+		"operation": "ves.io.schema.cloud_user_account.API.Get"
+	},
+	"route-f67542d1d630dd1a70d0": {
+		"path": "/api/config/namespaces/{namespace}/bgp_asn_sets/{name}",
+		"operation": "ves.io.schema.bgp_asn_set.API.Get"
+	},
+	"route-213c7d1383e0ac080d21": {
+		"path": "/api/config/namespaces/{namespace}/enhanced_firewall_policys/{name}",
+		"operation": "ves.io.schema.enhanced_firewall_policy.API.Get"
+	},
+	"route-6b439566a63a072e129e": {
+		"path": "/api/config/namespaces/{namespace}/fast_acls/{name}",
+		"operation": "ves.io.schema.fast_acl.API.Get"
+	},
+	"route-a0b626b9ae64fc23d8ef": {
+		"path": "/api/config/namespaces/{namespace}/forward_proxy_policys/{name}",
+		"operation": "ves.io.schema.views.forward_proxy_policy.API.Get"
+	},
+	"route-3f976749c4731f5573e4": {
+		"path": "/api/config/namespaces/{namespace}/ip_prefix_sets/{name}",
+		"operation": "ves.io.schema.ip_prefix_set.API.Get"
+	},
+	"route-f1e2b7ef57a0c1b61383": {
+		"path": "/api/config/namespaces/{namespace}/network_firewalls/{name}",
+		"operation": "ves.io.schema.network_firewall.API.Get"
+	},
+	"route-69b0169ed1d556658d74": {
+		"path": "/api/config/namespaces/{namespace}/network_policys/{name}",
+		"operation": "ves.io.schema.network_policy.API.Get"
+	},
+	"route-729fe605277276b36cc9": {
+		"path": "/api/config/namespaces/{namespace}/policers/{name}",
+		"operation": "ves.io.schema.policer.API.Get"
+	},
+	"route-2f3c1b4da9524d05417d": {
+		"path": "/api/config/namespaces/{namespace}/protocol_policers/{name}",
+		"operation": "ves.io.schema.protocol_policer.API.Get"
+	},
+	"route-adda657f12e4a178ad2e": {
+		"path": "/api/config/namespaces/{namespace}/service_policys/{name}",
+		"operation": "ves.io.schema.service_policy.API.Get"
+	},
+	"route-1973e3f8800b6c8090fd": {
+		"path": "/api/config/namespaces/{namespace}/global_log_receivers/{name}",
+		"operation": "ves.io.schema.global_log_receiver.API.Get"
+	},
+	"route-2cfc58dc1dc94535ce5a": {
+		"path": "/api/config/namespaces/{namespace}/log_receivers/{name}",
+		"operation": "ves.io.schema.log_receiver.API.Get"
+	},
+	"route-6d5b754eef647394a546": {
+		"path": "/api/config/namespaces/{namespace}/cloud_links/{name}",
+		"operation": "ves.io.schema.cloud_link.API.Get"
+	},
+	"route-e2484694e78b2c81421d": {
+		"path": "/api/config/namespaces/{namespace}/external_connectors/{name}",
+		"operation": "ves.io.schema.views.external_connector.API.Get"
+	},
+	"route-a0c347a87d6cabe37763": {
+		"path": "/api/config/namespaces/{namespace}/address_allocators/{name}",
+		"operation": "ves.io.schema.address_allocator.API.Get"
+	},
+	"route-f22945418e2b38260c03": {
+		"path": "/api/config/namespaces/{namespace}/network_connectors/{name}",
+		"operation": "ves.io.schema.network_connector.API.Get"
+	},
+	"route-4a36a4b482435da124e5": {
+		"path": "/api/config/namespaces/{namespace}/network_interfaces/{name}",
+		"operation": "ves.io.schema.network_interface.API.Get"
+	},
+	"route-eaf6c75e2f08119dedeb": {
+		"path": "/api/config/namespaces/{namespace}/subnets/{name}",
+		"operation": "ves.io.schema.subnet.API.Get"
+	},
+	"route-1c5d4d4740db98d7d227": {
+		"path": "/api/config/namespaces/{namespace}/tunnels/{name}",
+		"operation": "ves.io.schema.tunnel.API.Get"
+	},
+	"route-33744eea4798414086df": {
+		"path": "/api/config/namespaces/{namespace}/virtual_networks/{name}",
+		"operation": "ves.io.schema.virtual_network.API.Get"
+	},
+	"route-fbd7d5bf55a2a83ff75c": {
+		"path": "/api/config/namespaces/{namespace}/cloud_elastic_ips/{name}",
+		"operation": "ves.io.schema.cloud_elastic_ip.API.Get"
+	},
+	"route-733a05ffb8ff4dcca0cc": {
+		"path": "/api/config/namespaces/{namespace}/nat_policys/{name}",
+		"operation": "ves.io.schema.nat_policy.API.Get"
+	},
+	"route-bb98f41de49f44c8cfb2": {
+		"path": "/api/config/namespaces/{namespace}/segments/{name}",
+		"operation": "ves.io.schema.segment.API.Get"
+	},
+	"route-c11674f4bd2611b301e9": {
+		"path": "/api/config/namespaces/{namespace}/segment_connections/{name}",
+		"operation": "ves.io.schema.segment_connection.API.Get"
+	},
+	"route-55adf97c938a14d861e6": {
+		"path": "/api/config/namespaces/{namespace}/dc_cluster_groups/{name}",
+		"operation": "ves.io.schema.dc_cluster_group.API.Get"
+	},
+	"route-e6c7b607d63f56532ab8": {
+		"path": "/api/config/namespaces/{namespace}/site_mesh_groups/{name}",
+		"operation": "ves.io.schema.site_mesh_group.API.Get"
+	},
+	"route-fe44833974320759563b": {
+		"path": "/api/config/namespaces/{namespace}/nfv_services/{name}",
+		"operation": "ves.io.schema.nfv_service.API.Get"
+	},
+	"route-4976dc62e674aa39c0bf": {
+		"path": "/api/secret_management/namespaces/{namespace}/secret_policys/{name}",
+		"operation": "ves.io.schema.secret_policy.API.Get"
+	},
+	"route-92be36695f6a84908911": {
+		"path": "/api/secret_management/namespaces/{namespace}/secret_policy_rules/{name}",
+		"operation": "ves.io.schema.secret_policy_rule.API.Get"
+	},
+	"route-c14b86bd9e3036009dda": {
+		"path": "/api/config/namespaces/{namespace}/secret_management_accesss/{name}",
+		"operation": "ves.io.schema.secret_management_access.API.Get"
+	},
+	"route-0c2dc8ee6a52edab07e7": {
+		"path": "/api/config/namespaces/{namespace}/securemesh_site_v2s/{name}",
+		"operation": "ves.io.schema.views.securemesh_site_v2.API.Get"
+	},
+	"route-5300cfe72c58843c8c41": {
+		"path": "/api/config/namespaces/{namespace}/aws_tgw_sites/{name}",
+		"operation": "ves.io.schema.views.aws_tgw_site.API.Get"
+	},
+	"route-15aff6db3933cc817b44": {
+		"path": "/api/config/namespaces/{namespace}/fleets/{name}",
+		"operation": "ves.io.schema.fleet.API.Get"
+	},
+	"route-ded5c5b1f175d65796c2": {
+		"path": "/api/config/namespaces/{namespace}/certified_hardwares/{name}",
+		"operation": "ves.io.schema.certified_hardware.API.Get"
+	},
+	"route-3dda0b5da09a5576a642": {
+		"path": "/api/config/namespaces/{namespace}/cloud_credentialss/{name}",
+		"operation": "ves.io.schema.cloud_credentials.API.Get"
+	},
+	"route-9dab129e2f8a0dd3b94b": {
+		"path": "/api/register/namespaces/{namespace}/registrations/{name}",
+		"operation": "ves.io.schema.registration.CustomAPI.Get"
+	},
+	"route-25cc614a76c921dc97e3": {
+		"path": "/api/register/namespaces/{namespace}/tokens/{name}",
+		"operation": "ves.io.schema.token.API.Get"
+	},
+	"route-5d9e37ed9df1e8e26139": {
+		"path": "/api/config/namespaces/{namespace}/usb_policys/{name}",
+		"operation": "ves.io.schema.usb_policy.API.Get"
+	},
+	"route-59525ff97a087e00f57e": {
+		"path": "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_dns_monitors/{name}",
+		"operation": "ves.io.schema.observability.synthetic_monitor.v1_dns_monitor.API.Get"
+	},
+	"route-e90c49c974da1ee539f8": {
+		"path": "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors/{name}",
+		"operation": "ves.io.schema.observability.synthetic_monitor.v1_http_monitor.API.Get"
+	},
+	"route-759f6e00aa6c70e74334": {
+		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",
+		"operation": "ves.io.schema.alert_policy.API.Get"
+	},
+	"route-6aac5719a8dfb7e40816": {
+		"path": "/api/config/namespaces/{namespace}/alert_receivers/{name}",
+		"operation": "ves.io.schema.alert_receiver.API.Get"
+	},
+	"route-e4b92341a243c3cec6a0": {
+		"path": "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_dns_monitors/{name}",
+		"operation": "ves.io.schema.observability.synthetic_monitor.v1_dns_monitor.API.Get"
+	},
+	"route-9278dbe2a545de39ca0b": {
+		"path": "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors/{name}",
+		"operation": "ves.io.schema.observability.synthetic_monitor.v1_http_monitor.API.Get"
+	},
+	"route-1e703bbadefbd82617cb": {
+		"path": "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_dns_monitors/{name}",
+		"operation": "ves.io.schema.observability.synthetic_monitor.v1_dns_monitor.API.Get"
+	},
+	"route-eca3a51a40e460a9cea3": {
+		"path": "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors/{name}",
+		"operation": "ves.io.schema.observability.synthetic_monitor.v1_http_monitor.API.Get"
+	},
+	"route-3b09f8d046cd73aafcda": {
+		"path": "/api/config/namespaces/{namespace}/discoverys/{name}",
+		"operation": "ves.io.schema.discovery.API.Get"
+	},
+	"route-55f8ea7400b1c61d2f95": {
+		"path": "/api/web/namespaces/{namespace}/quotas/{name}",
+		"operation": "ves.io.schema.quota.API.Get"
+	},
+	"route-d5ae65fb92a5d238a3b2": {
+		"path": "/api/secret_management/namespaces/{namespace}/voltshare_admin_policys/{name}",
+		"operation": "ves.io.schema.voltshare_admin_policy.API.Get"
+	},
+	"route-df1e6c0a39dbd3fc989d": {
+		"path": "/api/config/namespaces/{namespace}/app_settings/{name}",
+		"operation": "ves.io.schema.app_setting.API.Get"
+	},
+	"route-a7579d8ae73a890c71a7": {
+		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",
+		"operation": "ves.io.schema.alert_policy.API.Get"
+	},
+	"route-454501161d1f8c57b181": {
+		"path": "/api/config/namespaces/{namespace}/alert_receivers/{name}",
+		"operation": "ves.io.schema.alert_receiver.API.Get"
+	},
+	"route-355ce173f606d1956419": {
+		"path": "/api/config/namespaces/{namespace}/api_definitions/{name}",
+		"operation": "ves.io.schema.views.api_definition.API.Get"
+	},
+	"route-4d7c1ba98ae5ef4bd40c": {
+		"path": "/api/config/namespaces/{namespace}/api_discoverys/{name}",
+		"operation": "ves.io.schema.api_sec.api_discovery.API.Get"
+	},
+	"route-06f947394d67c7bed8c6": {
+		"path": "/api/config/namespaces/{namespace}/app_api_groups/{name}",
+		"operation": "ves.io.schema.views.app_api_group.API.Get"
+	},
+	"route-f848023cfcc2e075c0b2": {
+		"path": "/api/config/namespaces/{namespace}/code_base_integrations/{name}",
+		"operation": "ves.io.schema.api_sec.code_base_integration.API.Get"
+	},
+	"route-191762bfd1307addbfeb": {
+		"path": "/api/config/namespaces/{namespace}/data_types/{name}",
+		"operation": "ves.io.schema.data_type.API.Get"
+	},
+	"route-21f390ccec5eb61aa0c4": {
+		"path": "/api/config/namespaces/{namespace}/sensitive_data_policys/{name}",
+		"operation": "ves.io.schema.sensitive_data_policy.API.Get"
+	},
+	"route-5855d5b1a92003262ed6": {
+		"path": "/api/config/namespaces/{namespace}/bigip_virtual_servers/{name}",
+		"operation": "ves.io.schema.views.bigip_virtual_server.API.Get"
+	},
+	"route-58ad5864fe91cdf1fc5a": {
+		"path": "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys/{name}",
+		"operation": "ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.Get"
+	},
+	"route-151cfe862bc7fc3fadf3": {
+		"path": "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys/{name}",
+		"operation": "ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.Get"
+	},
+	"route-6f925e90bc5ba448ad02": {
+		"path": "/api/mobile/security/namespaces/{namespace}/mobile_base_configs/{name}",
+		"operation": "ves.io.schema.shape.bot_defense.mobile_base_config.API.Get"
+	},
+	"route-1aaf5a09f3d836757df4": {
+		"path": "/api/config/namespaces/{namespace}/cdn_cache_rules/{name}",
+		"operation": "ves.io.schema.cdn_cache_rule.API.Get"
+	},
+	"route-2b69a7a3c7e783697741": {
+		"path": "/api/config/namespaces/{namespace}/cdn_loadbalancers/{name}",
+		"operation": "ves.io.schema.views.cdn_loadbalancer.API.Get"
+	},
+	"route-5d0585ccbc9457fe6666": {
+		"path": "/api/config/namespaces/{namespace}/certificate_chains/{name}",
+		"operation": "ves.io.schema.certificate_chain.API.Get"
+	},
+	"route-43310be5cba7b62eb272": {
+		"path": "/api/config/namespaces/{namespace}/trusted_ca_lists/{name}",
+		"operation": "ves.io.schema.trusted_ca_list.API.Get"
+	},
+	"route-408652084b8d4c0a6b95": {
+		"path": "/api/config/namespaces/{namespace}/certificates/{name}",
+		"operation": "ves.io.schema.certificate.API.Get"
+	},
+	"route-3e29adf3f6eaed11bb65": {
+		"path": "/api/config/namespaces/{namespace}/public_ips/{name}",
+		"operation": "ves.io.schema.public_ip.API.Get"
+	},
+	"route-44d4fde41216f80851d4": {
+		"path": "/api/report/namespaces/{namespace}/report_configs/{name}",
+		"operation": "ves.io.schema.report_config.API.Get"
+	},
+	"route-866951ca671a9df22a81": {
+		"path": "/api/config/namespaces/{namespace}/service_policys/{name}",
+		"operation": "ves.io.schema.service_policy.API.Get"
+	},
+	"route-cd2e9463c7a5bf43c5d0": {
+		"path": "/api/config/namespaces/{namespace}/service_policy_rules/{name}",
+		"operation": "ves.io.schema.service_policy_rule.API.Get"
+	},
+	"route-d43656a75afd78c06b0a": {
+		"path": "/api/config/namespaces/{namespace}/authorization_servers/{name}",
+		"operation": "ves.io.schema.authorization_server.API.Get"
+	},
+	"route-635a0ba7c1014ae2c1dd": {
+		"path": "/api/config/namespaces/{namespace}/bgp_asn_sets/{name}",
+		"operation": "ves.io.schema.bgp_asn_set.API.Get"
+	},
+	"route-24070118df1da06e357f": {
+		"path": "/api/config/namespaces/{namespace}/ip_prefix_sets/{name}",
+		"operation": "ves.io.schema.ip_prefix_set.API.Get"
+	},
+	"route-491d833911e80ef524ab": {
+		"path": "/api/config/namespaces/{namespace}/malicious_user_mitigations/{name}",
+		"operation": "ves.io.schema.malicious_user_mitigation.API.Get"
+	},
+	"route-5a72c61319ae57819e2a": {
+		"path": "/api/config/namespaces/{namespace}/rate_limiters/{name}",
+		"operation": "ves.io.schema.rate_limiter.API.Get"
+	},
+	"route-e8446dd0d25821773628": {
+		"path": "/api/config/namespaces/{namespace}/user_identifications/{name}",
+		"operation": "ves.io.schema.user_identification.API.Get"
+	},
+	"route-46eb01a51575cb74b11a": {
+		"path": "/api/config/namespaces/{namespace}/waf_exclusion_policys/{name}",
+		"operation": "ves.io.schema.waf_exclusion_policy.API.Get"
+	},
+	"route-ec0de5b5d9d685600d52": {
+		"path": "/api/config/namespaces/{namespace}/third_party_applications/{name}",
+		"operation": "ves.io.schema.views.third_party_application.API.Get"
+	},
+	"route-40ec5721f60f2b50f04b": {
+		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",
+		"operation": "ves.io.schema.alert_policy.API.Get"
+	},
+	"route-8c54f9130f59d3bbabcf": {
+		"path": "/api/config/namespaces/{namespace}/alert_receivers/{name}",
+		"operation": "ves.io.schema.alert_receiver.API.Get"
+	},
+	"route-765c6dd17314499b2f6a": {
+		"path": "/api/config/namespaces/{namespace}/certificate_chains/{name}",
+		"operation": "ves.io.schema.certificate_chain.API.Get"
+	},
+	"route-7440c6c016b0f49ea3f1": {
+		"path": "/api/config/namespaces/{namespace}/trusted_ca_lists/{name}",
+		"operation": "ves.io.schema.trusted_ca_list.API.Get"
+	},
+	"route-211e9585eae89aba2455": {
+		"path": "/api/config/namespaces/{namespace}/certificates/{name}",
+		"operation": "ves.io.schema.certificate.API.Get"
+	}
+}

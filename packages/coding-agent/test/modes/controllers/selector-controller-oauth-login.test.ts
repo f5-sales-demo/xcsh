@@ -2,11 +2,17 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getBundledModel, type Model, type OAuthLoginCallbacks } from "@f5-sales-demo/pi-ai";
+import {
+	createThinkingConfig,
+	Effort,
+	getBundledModel,
+	type Model,
+	type OAuthLoginCallbacks,
+} from "@f5-sales-demo/pi-ai";
 import { Container } from "@f5-sales-demo/pi-tui";
 import { getAgentDir, setAgentDir } from "@f5-sales-demo/pi-utils";
 import { parse } from "yaml";
-import { generateModelsYml } from "../../../src/config/auto-config";
+import { generateModelsYml, updateLiteLLMConnection } from "../../../src/config/auto-config";
 import type { ProviderAccessState } from "../../../src/config/model-registry";
 import { Settings } from "../../../src/config/settings";
 import { SelectorController } from "../../../src/modes/controllers/selector-controller";
@@ -27,6 +33,15 @@ const codexModel = {
 	provider: "openai-codex",
 	api: "openai-codex-responses",
 } satisfies Model;
+const codexCatalog = [
+	codexModel,
+	{
+		...codexModel,
+		id: "gpt-6.3-astra",
+		reasoning: true,
+		thinking: createThinkingConfig([Effort.High], "effort", Effort.High),
+	},
+];
 
 beforeAll(() => initTheme());
 let agentDir: string;
@@ -119,12 +134,16 @@ function harness(initialConnections: string[] = []) {
 				refresh,
 				refreshProvider,
 				getConfiguredProviderIds: () => new Set<string>(),
-				getAvailable: () => (stored.has("openai-codex") ? [codexModel] : []),
+				getAvailable: () => (stored.has("openai-codex") ? codexCatalog : []),
 				getAutomaticModelCandidates: (provider: string, models: Model[]) =>
 					models.filter(model => model.provider === provider),
 				getApiKey: async () => "synthetic-entitlement",
 				getLiteLLMAnthropicMessagesRoute: () => undefined,
-				getProviderDiscoveryState: () => ({ status: "ok", stale: false, models: [codexModel.id] }),
+				getProviderDiscoveryState: () => ({
+					status: "ok",
+					stale: false,
+					models: codexCatalog.map(model => model.id),
+				}),
 				getProviderAccessState: (provider: string): ProviderAccessState => ({
 					provider,
 					configured: stored.has(provider),
@@ -351,7 +370,7 @@ it("confirms the Vertex project and saves the single qualified Gemini family aft
 	h.key(enter);
 	await h.until(() => h.applyModelFamily.mock.calls.length === 1);
 	expect(h.login).toHaveBeenCalledWith("google-vertex", expect.anything());
-	expect(h.vertexProbe).toHaveBeenCalledTimes(3);
+	expect(h.vertexProbe).toHaveBeenCalledTimes(4);
 	expect(h.refreshProvider).not.toHaveBeenCalled();
 	expect(h.applyModelFamily).toHaveBeenCalledTimes(1);
 	expect(h.ctx.settings.get("routing.defaultModelFamily")).toBe("google-vertex/gemini");
@@ -420,10 +439,10 @@ it("returns to provider selection on Escape while a ChatGPT request is still pen
 it("removes a config-only managed LiteLLM gateway and preserves unrelated routes", async () => {
 	const h = harness();
 	const models = join(agentDir, "models.yml");
-	await writeFile(
+	await writeFile(models, "providers:\n  unrelated:\n    apiKey: UNRELATED_API_KEY\n");
+	await updateLiteLLMConnection(
 		models,
-		generateModelsYml("https://gateway.example.test", { apiKeyLiteral: "fixture-gateway-key" }) +
-			"  unrelated:\n    apiKey: UNRELATED_API_KEY\n",
+		generateModelsYml("https://gateway.example.test", { apiKeyLiteral: "fixture-gateway-key" }),
 	);
 	await h.controller.handleModelCommand("remove litellm --confirm");
 	expect(h.logout).not.toHaveBeenCalled();

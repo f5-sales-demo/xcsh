@@ -1,0 +1,3846 @@
+{
+  "ves.io.schema.address_allocator.API.Get": [
+    {
+      "path": "spec.mode",
+      "label": "Allocation mode",
+      "format": "enum",
+      "values": [
+        "LOCAL",
+        "GLOBAL_PER_SITE_NODE"
+      ]
+    },
+    {
+      "path": "spec.address_pool",
+      "label": "Address pool entries",
+      "format": "count"
+    },
+    {
+      "path": "spec.address_allocation_scheme.local_interface_address_offset",
+      "label": "Local interface address offset",
+      "format": "number"
+    },
+    {
+      "path": "spec.address_allocation_scheme.allocation_unit",
+      "label": "Allocated subnet prefix length",
+      "format": "number"
+    }
+  ],
+  "ves.io.schema.advertise_policy.API.Get": [
+    {
+      "path": "spec.protocol",
+      "label": "Transport protocol",
+      "format": "enum",
+      "values": [
+        "TCP",
+        "UDP"
+      ]
+    },
+    {
+      "path": "spec.port",
+      "label": "Published port",
+      "format": "number"
+    },
+    {
+      "path": "spec.address",
+      "label": "Published address",
+      "format": "ip"
+    },
+    {
+      "path": "spec.public_ip",
+      "label": "Public IP references",
+      "format": "references"
+    },
+    {
+      "path": "spec.where.site",
+      "label": "Site placement",
+      "format": "presence"
+    },
+    {
+      "path": "spec.where.virtual_site",
+      "label": "Virtual Site placement",
+      "format": "presence"
+    },
+    {
+      "path": "spec.where.virtual_network",
+      "label": "Virtual Network placement",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.alert_policy.API.Get": [
+    {
+      "path": "spec.receivers",
+      "label": "Notification receivers",
+      "format": "references"
+    },
+    {
+      "path": "spec.routes",
+      "label": "Alert routes",
+      "format": "count"
+    },
+    {
+      "path": "spec.notification_parameters.group_interval",
+      "label": "Group notification interval",
+      "format": "duration"
+    },
+    {
+      "path": "spec.notification_parameters.group_wait",
+      "label": "Initial group wait",
+      "format": "duration"
+    },
+    {
+      "path": "spec.notification_parameters.repeat_interval",
+      "label": "Repeat notification interval",
+      "format": "duration"
+    },
+    {
+      "path": "spec.notification_parameters.individual",
+      "label": "Individual alerts",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.alert_receiver.API.Get": [
+    {
+      "path": "spec.email",
+      "label": "Email",
+      "format": "presence"
+    },
+    {
+      "path": "spec.opsgenie",
+      "label": "Opsgenie",
+      "format": "presence"
+    },
+    {
+      "path": "spec.pagerduty",
+      "label": "PagerDuty",
+      "format": "presence"
+    },
+    {
+      "path": "spec.slack",
+      "label": "Slack",
+      "format": "presence"
+    },
+    {
+      "path": "spec.sms",
+      "label": "SMS",
+      "format": "presence"
+    },
+    {
+      "path": "spec.webhook",
+      "label": "Webhook",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.views.api_definition.API.Get": [
+    {
+      "path": "spec.api_groups",
+      "label": "API Groups",
+      "format": "count"
+    },
+    {
+      "path": "spec.swagger_specs",
+      "label": "OpenAPI specifications",
+      "format": "count"
+    },
+    {
+      "path": "spec.api_inventory_inclusion_list",
+      "label": "Inventory inclusions",
+      "format": "count"
+    },
+    {
+      "path": "spec.api_inventory_exclusion_list",
+      "label": "Inventory exclusions",
+      "format": "count"
+    },
+    {
+      "path": "spec.strict_schema_origin",
+      "label": "Strict schema origin",
+      "format": "presence"
+    },
+    {
+      "path": "spec.mixed_schema_origin",
+      "label": "Mixed schema origin",
+      "format": "presence"
+    },
+    {
+      "path": "spec.non_api_endpoints",
+      "label": "Non-API endpoint entries",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.api_sec.api_discovery.API.Get": [
+    {
+      "path": "spec.custom_auth_types",
+      "label": "Custom authentication types",
+      "format": "count"
+    },
+    {
+      "path": "spec.user_defined_api_discovery_policy.discovery_rules",
+      "label": "Discovery rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.user_defined_api_discovery_policy.inclusive",
+      "label": "Inclusive discovery",
+      "format": "presence"
+    },
+    {
+      "path": "spec.user_defined_api_discovery_policy.exclusive",
+      "label": "Exclusive discovery",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.views.app_api_group.API.Get": [
+    {
+      "path": "spec.api_endpoints_count",
+      "label": "API endpoints",
+      "format": "number"
+    },
+    {
+      "path": "spec.elements",
+      "label": "Elements",
+      "format": "count"
+    },
+    {
+      "path": "spec.http_loadbalancer.http_loadbalancer",
+      "label": "HTTP Load Balancer",
+      "format": "reference"
+    },
+    {
+      "path": "spec.cdn_loadbalancer.cdn_loadbalancer",
+      "label": "CDN distribution",
+      "format": "reference"
+    },
+    {
+      "path": "spec.bigip_virtual_server.bigip_virtual_server",
+      "label": "BIG-IP virtual server",
+      "format": "reference"
+    }
+  ],
+  "ves.io.schema.app_setting.API.Get": [
+    {
+      "path": "spec.app_type_settings",
+      "label": "App type settings",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.authorization_server.API.Get": [
+    {
+      "path": "spec.last_fetch_status",
+      "label": "Last JWKS fetch status",
+      "format": "enum",
+      "values": [
+        "STATUS_UNKNOWN",
+        "STATUS_SUCCEEDED",
+        "STATUS_FAILED",
+        "STATUS_SUCCEEDED_WITH_ERROR"
+      ]
+    },
+    {
+      "path": "spec.last_successful_fetch",
+      "label": "Last successful JWKS fetch",
+      "format": "timestamp"
+    },
+    {
+      "path": "spec.issuer_disable",
+      "label": "Issuer validation disabled",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.views.aws_tgw_site.API.Get": [
+    {
+      "path": "spec.site_state",
+      "label": "Site state",
+      "format": "enum",
+      "values": [
+        "ONLINE",
+        "PROVISIONING",
+        "UPGRADING",
+        "STANDBY",
+        "FAILED",
+        "REREGISTRATION",
+        "WAITINGNODES",
+        "DECOMMISSIONING",
+        "WAITING_FOR_REGISTRATION",
+        "ORCHESTRATION_IN_PROGRESS",
+        "ORCHESTRATION_COMPLETE",
+        "ERROR_IN_ORCHESTRATION",
+        "DELETING_CLOUD_RESOURCES",
+        "DELETED_CLOUD_RESOURCES",
+        "ERROR_DELETING_CLOUD_RESOURCES",
+        "VALIDATION_IN_PROGRESS",
+        "VALIDATION_SUCCESS",
+        "VALIDATION_FAILED",
+        "FAILED_INACTIVE",
+        "UPDATING_CLOUD_RESOURCES",
+        "ERROR_UPDATING_CLOUD_RESOURCES",
+        "ORCHESTRATION_QUEUED",
+        "UPDATE_QUEUED",
+        "DELETE_QUEUED"
+      ]
+    },
+    {
+      "path": "spec.validation_state",
+      "label": "Validation state",
+      "format": "enum",
+      "values": [
+        "VALIDATION_STATE_NONE",
+        "VALIDATION_IN_PROGRESS",
+        "VALIDATION_FAILED",
+        "VALIDATION_SUCCEEDED"
+      ]
+    },
+    {
+      "path": "spec.tunnel_type",
+      "label": "Tunnel type",
+      "format": "enum",
+      "values": [
+        "TUNNEL_IPSEC",
+        "TUNNEL_GRE"
+      ]
+    },
+    {
+      "path": "spec.aws_parameters.aws_region",
+      "label": "AWS region",
+      "format": "name"
+    },
+    {
+      "path": "spec.aws_parameters.total_nodes",
+      "label": "Configured nodes",
+      "format": "number"
+    },
+    {
+      "path": "spec.direct_connect_enabled",
+      "label": "Direct Connect enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.vpc_attachments.vpc_list",
+      "label": "VPC attachments",
+      "format": "count"
+    },
+    {
+      "path": "spec.site_errors",
+      "label": "Reported errors",
+      "format": "count"
+    },
+    {
+      "path": "spec.log_receiver",
+      "label": "Log Receiver",
+      "format": "reference"
+    }
+  ],
+  "ves.io.schema.bgp_asn_set.API.Get": [
+    {
+      "path": "spec.as_numbers",
+      "label": "Autonomous systems",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.views.bigip_virtual_server.API.Get": [
+    {
+      "path": "spec.type",
+      "label": "Virtual server type",
+      "format": "enum",
+      "values": [
+        "INVALID_VIRTUAL_SERVER",
+        "BIGIP_VIRTUAL_SERVER"
+      ]
+    },
+    {
+      "path": "spec.bigip_hostname",
+      "label": "BIG-IP host",
+      "format": "hostname"
+    },
+    {
+      "path": "spec.enable_api_discovery",
+      "label": "API discovery enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.disable_api_discovery",
+      "label": "API discovery disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.service_discovery",
+      "label": "Service Discovery",
+      "format": "reference"
+    },
+    {
+      "path": "spec.api_specification.api_definition",
+      "label": "API Definition",
+      "format": "reference"
+    }
+  ],
+  "ves.io.schema.shape.bot_defense.threat_intelligence.bot_detection_rule.API.Get": [
+    {
+      "path": "spec.rule_type",
+      "label": "Rule type",
+      "format": "enum",
+      "values": [
+        "BOT_DETECTION_RULE_TYPE_UNKNOWN",
+        "BOT_DETECTION_RULE_TYPE_ENFORCED_BLOCKING",
+        "BOT_DETECTION_RULE_TYPE_CONTROL_BLOCKING"
+      ]
+    },
+    {
+      "path": "spec.traffic_type",
+      "label": "Traffic type",
+      "format": "enum",
+      "values": [
+        "WEB",
+        "MOBILE"
+      ]
+    },
+    {
+      "path": "spec.version",
+      "label": "Rule version",
+      "format": "number"
+    },
+    {
+      "path": "spec.created_at",
+      "label": "Created",
+      "format": "timestamp"
+    },
+    {
+      "path": "spec.last_modified_at",
+      "label": "Last modified",
+      "format": "timestamp"
+    },
+    {
+      "path": "spec.cluster_groups",
+      "label": "Cluster groups",
+      "format": "count"
+    },
+    {
+      "path": "spec.classification",
+      "label": "Classifications",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.Get": [
+    {
+      "path": "spec.deployment_mode",
+      "label": "Deployment mode",
+      "format": "enum",
+      "values": [
+        "REVERSE_PROXY",
+        "API_MODE"
+      ]
+    },
+    {
+      "path": "spec.endpoint_policy_content.protected_web_endpoints.protected_web_endpoints",
+      "label": "Protected web endpoints",
+      "format": "count"
+    },
+    {
+      "path": "spec.endpoint_policy_content.protected_mobile_endpoints.protected_mobile_endpoints",
+      "label": "Protected mobile endpoints",
+      "format": "count"
+    },
+    {
+      "path": "spec.endpoint_policy_content.mobile_config_fetch_paths",
+      "label": "Mobile configuration paths",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.cdn_cache_rule.API.Get": [
+    {
+      "path": "spec.cache_rules.rule_expression_list",
+      "label": "Rule expressions",
+      "format": "count"
+    },
+    {
+      "path": "spec.cache_rules.cache_bypass",
+      "label": "Cache bypass",
+      "format": "presence"
+    },
+    {
+      "path": "spec.cache_rules.eligible_for_cache",
+      "label": "Eligible for cache",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.views.cdn_loadbalancer.API.Get": [
+    {
+      "path": "spec.state",
+      "label": "Deployment state",
+      "format": "enum",
+      "values": [
+        "VIRTUAL_HOST_READY",
+        "VIRTUAL_HOST_PENDING_VERIFICATION",
+        "VIRTUAL_HOST_VERIFICATION_FAILED",
+        "VIRTUAL_HOST_PENDING_DNS_DELEGATION",
+        "VIRTUAL_HOST_PENDING_A_RECORD",
+        "VIRTUAL_HOST_DNS_A_RECORD_ADDED",
+        "VIRTUAL_HOST_INTERNET_NLB_PENDING_CREATION",
+        "VIRTUAL_HOST_INTERNET_NLB_CREATION_FAILED",
+        "VIRTUAL_HOST_PENDING_AAAA_RECORD",
+        "VIRTUAL_HOST_DNS_AAAA_RECORD_ADDED",
+        "VIRTUAL_HOST_PENDING_DUALSTACK_RECORDS",
+        "VIRTUAL_HOST_DNS_DUALSTACK_RECORDS_ADDED"
+      ]
+    },
+    {
+      "path": "spec.cert_state",
+      "label": "Certificate state",
+      "format": "enum",
+      "values": [
+        "AutoCertDisabled",
+        "DnsDomainVerification",
+        "AutoCertStarted",
+        "DomainChallengePending",
+        "DomainChallengeVerified",
+        "AutoCertFinalize",
+        "CertificateInvalid",
+        "CertificateValid",
+        "AutoCertNotApplicable",
+        "AutoCertRateLimited",
+        "AutoCertGenerationRetry",
+        "AutoCertError",
+        "PreDomainChallengePending",
+        "DomainChallengeStarted",
+        "AutoCertInitialize",
+        "AutoCertAccountRateLimited",
+        "AutoCertDomainRateLimited",
+        "CertificateExpired"
+      ]
+    },
+    {
+      "path": "spec.domains",
+      "label": "Configured domains",
+      "format": "count"
+    },
+    {
+      "path": "spec.http.port",
+      "label": "HTTP listener port",
+      "format": "number"
+    },
+    {
+      "path": "spec.https",
+      "label": "HTTPS listener",
+      "format": "presence"
+    },
+    {
+      "path": "spec.https_auto_cert",
+      "label": "Automatic certificate",
+      "format": "presence"
+    },
+    {
+      "path": "spec.origin_pool.origin_servers",
+      "label": "Origin servers",
+      "format": "count"
+    },
+    {
+      "path": "spec.active_service_policies.policies",
+      "label": "Service Policies",
+      "format": "references"
+    },
+    {
+      "path": "spec.app_firewall",
+      "label": "App Firewall",
+      "format": "reference"
+    },
+    {
+      "path": "spec.default_cache_action.cache_disabled",
+      "label": "Default caching disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.custom_cache_rule.cdn_cache_rules",
+      "label": "CDN Cache Rules",
+      "format": "references"
+    }
+  ],
+  "ves.io.schema.certificate.API.Get": [
+    {
+      "path": "spec.infos",
+      "label": "Reported certificates",
+      "format": "count"
+    },
+    {
+      "path": "spec.manual",
+      "label": "Manual certificate",
+      "format": "presence"
+    },
+    {
+      "path": "spec.auto_cert",
+      "label": "Automatic certificate",
+      "format": "presence"
+    },
+    {
+      "path": "spec.auto_cert.domains",
+      "label": "Automatic certificate domains",
+      "format": "count"
+    },
+    {
+      "path": "spec.auto_cert.renew_before_days",
+      "label": "Renewal lead time in days",
+      "format": "number"
+    },
+    {
+      "path": "spec.certificate_chain",
+      "label": "Certificate chain",
+      "format": "reference"
+    },
+    {
+      "path": "spec.http_loadbalancers",
+      "label": "HTTP Load Balancers",
+      "format": "references"
+    },
+    {
+      "path": "spec.tcp_loadbalancers",
+      "label": "TCP Load Balancers",
+      "format": "references"
+    }
+  ],
+  "ves.io.schema.certificate_chain.API.Get": [
+    {
+      "path": "spec.infos",
+      "label": "Reported intermediate certificates",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.certified_hardware.API.Get": [
+    {
+      "path": "spec.certified_hardware_type",
+      "label": "Deployment type",
+      "format": "enum",
+      "values": [
+        "VOLTMESH",
+        "VOLTSTACK_COMBO",
+        "CLOUD_MARKET_PLACE"
+      ]
+    },
+    {
+      "path": "spec.devices",
+      "label": "Devices",
+      "format": "count"
+    },
+    {
+      "path": "spec.image_list",
+      "label": "Images",
+      "format": "count"
+    },
+    {
+      "path": "spec.vendor_model_list",
+      "label": "Vendor models",
+      "format": "count"
+    },
+    {
+      "path": "spec.numa_nodes",
+      "label": "NUMA nodes",
+      "format": "number"
+    },
+    {
+      "path": "spec.mem_page_size",
+      "label": "Memory page size",
+      "format": "enum",
+      "values": [
+        "HARDWARE_MEM_PAGE_SIZE_INVALID",
+        "HARDWARE_MEM_PAGE_SIZE_4KB",
+        "HARDWARE_MEM_PAGE_SIZE_2MB",
+        "HARDWARE_MEM_PAGE_SIZE_1GB"
+      ]
+    },
+    {
+      "path": "spec.mem_page_number",
+      "label": "Memory page count",
+      "format": "number"
+    }
+  ],
+  "ves.io.schema.tenant_management.child_tenant.API.Get": [
+    {
+      "path": "spec.status",
+      "label": "Provisioning state",
+      "format": "enum",
+      "values": [
+        "StateInitializing",
+        "StateCreating",
+        "StateCreateFailed",
+        "StateInactive",
+        "StateActive",
+        "StateConfiguring",
+        "StateConfiguringFailed",
+        "StateDeleteInProgress",
+        "StateDeleteFailed"
+      ]
+    },
+    {
+      "path": "spec.child_tenant_manager",
+      "label": "Child Tenant Manager",
+      "format": "reference"
+    },
+    {
+      "path": "spec.tenant_profile",
+      "label": "Tenant Profile",
+      "format": "reference"
+    },
+    {
+      "path": "spec.domain",
+      "label": "Tenant domain",
+      "format": "hostname"
+    }
+  ],
+  "ves.io.schema.tenant_management.child_tenant_manager.API.Get": [
+    {
+      "path": "spec.group_assignments",
+      "label": "Group assignments",
+      "format": "count"
+    },
+    {
+      "path": "spec.tenant_owner_group",
+      "label": "Tenant owner group",
+      "format": "reference"
+    },
+    {
+      "path": "spec.banner_message",
+      "label": "Banner configured",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.cloud_credentials.API.Get": [
+    {
+      "path": "spec.aws_assume_role",
+      "label": "AWS assume role",
+      "format": "presence"
+    },
+    {
+      "path": "spec.aws_secret_key",
+      "label": "AWS access key authentication",
+      "format": "presence"
+    },
+    {
+      "path": "spec.azure_pfx_certificate",
+      "label": "Azure PFX certificate",
+      "format": "presence"
+    },
+    {
+      "path": "spec.azure_client_secret",
+      "label": "Azure client secret authentication",
+      "format": "presence"
+    },
+    {
+      "path": "spec.gcp_cred_file",
+      "label": "Google Cloud credential file",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.cloud_elastic_ip.API.Get": [
+    {
+      "path": "spec.count",
+      "label": "Requested Elastic IPs",
+      "format": "number"
+    },
+    {
+      "path": "spec.site_ref",
+      "label": "Attached sites",
+      "format": "references"
+    }
+  ],
+  "ves.io.schema.cloud_link.API.Get": [
+    {
+      "path": "spec.cloud_link_state",
+      "label": "Connection state",
+      "format": "enum",
+      "values": [
+        "UP",
+        "DOWN",
+        "DEGRADED",
+        "NOT_APPLICABLE"
+      ]
+    },
+    {
+      "path": "spec.status",
+      "label": "Deployment status",
+      "format": "enum",
+      "values": [
+        "IN_PROGRESS",
+        "ERROR",
+        "READY",
+        "DELETING",
+        "CUSTOMER_DEPLOYED",
+        "NOT_APPLICABLE"
+      ]
+    },
+    {
+      "path": "spec.sites",
+      "label": "Connected sites",
+      "format": "number"
+    },
+    {
+      "path": "spec.aws",
+      "label": "Amazon Web Services",
+      "format": "presence"
+    },
+    {
+      "path": "spec.gcp",
+      "label": "Google Cloud",
+      "format": "presence"
+    },
+    {
+      "path": "spec.disabled",
+      "label": "Link disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.enabled",
+      "label": "Link enabled",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.cloud_user_account.API.Get": [
+    {
+      "path": "spec.aws_provider",
+      "label": "Amazon Web Services provider",
+      "format": "presence"
+    },
+    {
+      "path": "spec.aws_provider.aws_assume_role",
+      "label": "AWS assume role",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.cluster.API.Get": [
+    {
+      "path": "spec.loadbalancer_algorithm",
+      "label": "Load-balancer algorithm",
+      "format": "enum",
+      "values": [
+        "ROUND_ROBIN",
+        "LEAST_REQUEST",
+        "RING_HASH",
+        "RANDOM",
+        "LB_OVERRIDE"
+      ]
+    },
+    {
+      "path": "spec.endpoint_selection",
+      "label": "Endpoint selection",
+      "format": "enum",
+      "values": [
+        "DISTRIBUTED",
+        "LOCAL_ONLY",
+        "LOCAL_PREFERRED"
+      ]
+    },
+    {
+      "path": "spec.fallback_policy",
+      "label": "Fallback policy",
+      "format": "enum",
+      "values": [
+        "NO_FALLBACK",
+        "ANY_ENDPOINT",
+        "DEFAULT_SUBSET"
+      ]
+    },
+    {
+      "path": "spec.endpoints",
+      "label": "Endpoints",
+      "format": "references"
+    },
+    {
+      "path": "spec.health_checks",
+      "label": "Health Checks",
+      "format": "references"
+    },
+    {
+      "path": "spec.endpoint_subsets",
+      "label": "Endpoint subsets",
+      "format": "count"
+    },
+    {
+      "path": "spec.connection_timeout",
+      "label": "Connect timeout",
+      "format": "number"
+    },
+    {
+      "path": "spec.http_idle_timeout",
+      "label": "HTTP idle timeout",
+      "format": "number"
+    },
+    {
+      "path": "spec.http2_options.enabled",
+      "label": "HTTP/2 enabled",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.circuit_breaker.connection_limit",
+      "label": "Circuit breaker connection limit",
+      "format": "number"
+    }
+  ],
+  "ves.io.schema.api_sec.code_base_integration.API.Get": [
+    {
+      "path": "spec.integration_health.health_status",
+      "label": "Integration health",
+      "format": "enum",
+      "values": [
+        "INITIALIZING",
+        "CONNECTED",
+        "DISCONNECTED",
+        "AUTHENTICATION_ERROR",
+        "CODE_BASE_ERROR",
+        "REPO_NOT_FOUND",
+        "REPO_NO_API_FOUND",
+        "GENERAL_ERROR",
+        "SCAN_ERROR"
+      ]
+    },
+    {
+      "path": "spec.number_of_repos",
+      "label": "Repositories",
+      "format": "number"
+    },
+    {
+      "path": "spec.number_of_api_repos",
+      "label": "API repositories",
+      "format": "number"
+    },
+    {
+      "path": "spec.updated_at",
+      "label": "Last updated",
+      "format": "timestamp"
+    },
+    {
+      "path": "spec.code_base_integration.github",
+      "label": "GitHub",
+      "format": "presence"
+    },
+    {
+      "path": "spec.code_base_integration.github_enterprise",
+      "label": "GitHub Enterprise",
+      "format": "presence"
+    },
+    {
+      "path": "spec.code_base_integration.gitlab",
+      "label": "GitLab",
+      "format": "presence"
+    },
+    {
+      "path": "spec.code_base_integration.gitlab_enterprise",
+      "label": "GitLab Enterprise",
+      "format": "presence"
+    },
+    {
+      "path": "spec.code_base_integration.azure_repos",
+      "label": "Azure Repos",
+      "format": "presence"
+    },
+    {
+      "path": "spec.code_base_integration.bitbucket",
+      "label": "Bitbucket",
+      "format": "presence"
+    },
+    {
+      "path": "spec.code_base_integration.bitbucket_server",
+      "label": "Bitbucket Server",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.container_registry.API.Get": [
+    {
+      "path": "spec.registry",
+      "label": "Registry hostname",
+      "format": "hostname"
+    }
+  ],
+  "ves.io.schema.crl.API.Get": [
+    {
+      "path": "spec.server_address",
+      "label": "Revocation list server",
+      "format": "hostname"
+    },
+    {
+      "path": "spec.server_port",
+      "label": "Server port",
+      "format": "number"
+    },
+    {
+      "path": "spec.refresh_interval",
+      "label": "Refresh interval",
+      "format": "number"
+    },
+    {
+      "path": "spec.timeout",
+      "label": "Request timeout",
+      "format": "number"
+    },
+    {
+      "path": "spec.http_access",
+      "label": "HTTP access",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.data_type.API.Get": [
+    {
+      "path": "spec.is_pii",
+      "label": "Personally identifiable data",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.is_sensitive_data",
+      "label": "Sensitive data",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.compliances",
+      "label": "Compliance categories",
+      "format": "count"
+    },
+    {
+      "path": "spec.rules",
+      "label": "Matching rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.type.custom",
+      "label": "Custom data type",
+      "format": "presence"
+    },
+    {
+      "path": "spec.type.predefined",
+      "label": "Predefined data type",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.dc_cluster_group.API.Get": [
+    {
+      "path": "spec.type.control_and_data_plane_mesh",
+      "label": "Control and data plane mesh",
+      "format": "presence"
+    },
+    {
+      "path": "spec.type.data_plane_mesh",
+      "label": "Data plane mesh",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.discovery.API.Get": [
+    {
+      "path": "spec.discovery_consul",
+      "label": "Consul discovery",
+      "format": "presence"
+    },
+    {
+      "path": "spec.discovery_k8s",
+      "label": "Kubernetes discovery",
+      "format": "presence"
+    },
+    {
+      "path": "spec.discovery_k8s.namespace_mapping.items",
+      "label": "Kubernetes namespace mappings",
+      "format": "count"
+    },
+    {
+      "path": "spec.where.site",
+      "label": "Site placement",
+      "format": "presence"
+    },
+    {
+      "path": "spec.where.virtual_site",
+      "label": "Virtual Site placement",
+      "format": "presence"
+    },
+    {
+      "path": "spec.where.virtual_network",
+      "label": "Virtual Network placement",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.dns_domain.API.Get": [
+    {
+      "path": "spec.domain",
+      "label": "DNS domain",
+      "format": "hostname"
+    },
+    {
+      "path": "spec.dnssec_mode",
+      "label": "DNSSEC mode",
+      "format": "enum",
+      "values": [
+        "DNSSEC_DISABLE",
+        "DNSSEC_ENABLE"
+      ]
+    },
+    {
+      "path": "spec.volterra_managed",
+      "label": "XC-managed domain",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.dns_lb_health_check.API.Get": [
+    {
+      "path": "spec.dns_lb_pools",
+      "label": "DNS Load Balancer Pools",
+      "format": "references"
+    },
+    {
+      "path": "spec.http_health_check",
+      "label": "HTTP probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.http_health_check.health_check_port",
+      "label": "HTTP probe port",
+      "format": "number"
+    },
+    {
+      "path": "spec.https_health_check",
+      "label": "HTTPS probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.https_health_check.health_check_port",
+      "label": "HTTPS probe port",
+      "format": "number"
+    },
+    {
+      "path": "spec.icmp_health_check",
+      "label": "ICMP probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.tcp_health_check",
+      "label": "TCP probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.tcp_health_check.health_check_port",
+      "label": "TCP probe port",
+      "format": "number"
+    },
+    {
+      "path": "spec.tcp_hex_health_check",
+      "label": "TCP hex probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.udp_health_check",
+      "label": "UDP probe",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.dns_lb_pool.API.Get": [
+    {
+      "path": "spec.load_balancing_mode",
+      "label": "Load-balancing mode",
+      "format": "enum",
+      "values": [
+        "ROUND_ROBIN",
+        "RATIO_MEMBER",
+        "STATIC_PERSIST",
+        "PRIORITY"
+      ]
+    },
+    {
+      "path": "spec.ttl",
+      "label": "TTL in seconds",
+      "format": "number"
+    },
+    {
+      "path": "spec.use_rrset_ttl",
+      "label": "Inherit record-set TTL",
+      "format": "presence"
+    },
+    {
+      "path": "spec.a_pool.members",
+      "label": "A members",
+      "format": "count"
+    },
+    {
+      "path": "spec.aaaa_pool.members",
+      "label": "AAAA members",
+      "format": "count"
+    },
+    {
+      "path": "spec.cname_pool.members",
+      "label": "CNAME members",
+      "format": "count"
+    },
+    {
+      "path": "spec.mx_pool.members",
+      "label": "MX members",
+      "format": "count"
+    },
+    {
+      "path": "spec.srv_pool.members",
+      "label": "SRV members",
+      "format": "count"
+    },
+    {
+      "path": "spec.dns_load_balancers",
+      "label": "DNS Load Balancers",
+      "format": "references"
+    }
+  ],
+  "ves.io.schema.dns_load_balancer.API.Get": [
+    {
+      "path": "spec.record_type",
+      "label": "DNS record type",
+      "format": "enum",
+      "values": [
+        "A",
+        "AAAA",
+        "MX",
+        "CNAME",
+        "SRV"
+      ]
+    },
+    {
+      "path": "spec.dns_zones",
+      "label": "DNS zones",
+      "format": "references"
+    },
+    {
+      "path": "spec.fallback_pool",
+      "label": "Fallback pool",
+      "format": "reference"
+    },
+    {
+      "path": "spec.rule_list.rules",
+      "label": "Routing rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.response_cache.default_response_cache_parameters",
+      "label": "Default cache settings",
+      "format": "presence"
+    },
+    {
+      "path": "spec.response_cache.disable",
+      "label": "Response caching disabled",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.dns_zone.API.Get": [
+    {
+      "path": "spec.domain",
+      "label": "DNS zone",
+      "format": "hostname"
+    },
+    {
+      "path": "spec.num_of_dns_records",
+      "label": "DNS records",
+      "format": "number"
+    },
+    {
+      "path": "spec.primary",
+      "label": "Primary zone",
+      "format": "presence"
+    },
+    {
+      "path": "spec.secondary",
+      "label": "Secondary zone",
+      "format": "presence"
+    },
+    {
+      "path": "spec.primary.serial",
+      "label": "Zone serial",
+      "format": "number"
+    },
+    {
+      "path": "spec.primary.dnssec_mode.enable",
+      "label": "DNSSEC enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.primary.dnssec_mode.disable",
+      "label": "DNSSEC disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.secondary.primary_servers",
+      "label": "Primary servers",
+      "format": "count"
+    },
+    {
+      "path": "spec.secondary.last_axfr_timestamp",
+      "label": "Last AXFR",
+      "format": "timestamp"
+    }
+  ],
+  "ves.io.schema.endpoint.API.Get": [
+    {
+      "path": "spec.protocol",
+      "label": "Transport protocol",
+      "format": "enum",
+      "values": [
+        "TCP",
+        "UDP"
+      ]
+    },
+    {
+      "path": "spec.port",
+      "label": "Endpoint port",
+      "format": "number"
+    },
+    {
+      "path": "spec.health_check_port",
+      "label": "Health Check port",
+      "format": "number"
+    },
+    {
+      "path": "spec.ip",
+      "label": "Endpoint IP",
+      "format": "ip"
+    },
+    {
+      "path": "spec.dns_name",
+      "label": "Endpoint DNS name",
+      "format": "hostname"
+    },
+    {
+      "path": "spec.dns_name_advanced.name",
+      "label": "Advanced DNS name",
+      "format": "hostname"
+    },
+    {
+      "path": "spec.dns_name_advanced.refresh_interval",
+      "label": "DNS refresh interval",
+      "format": "number"
+    },
+    {
+      "path": "spec.where.site",
+      "label": "Site placement",
+      "format": "presence"
+    },
+    {
+      "path": "spec.where.virtual_site",
+      "label": "Virtual Site placement",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.enhanced_firewall_policy.API.Get": [
+    {
+      "path": "spec.rule_list.rules",
+      "label": "Firewall rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.allow_all",
+      "label": "Allow all",
+      "format": "presence"
+    },
+    {
+      "path": "spec.deny_all",
+      "label": "Deny all",
+      "format": "presence"
+    },
+    {
+      "path": "spec.allowed_sources.prefix",
+      "label": "Allowed source prefixes",
+      "format": "count"
+    },
+    {
+      "path": "spec.denied_sources.prefix",
+      "label": "Denied source prefixes",
+      "format": "count"
+    },
+    {
+      "path": "spec.allowed_destinations.prefix",
+      "label": "Allowed destination prefixes",
+      "format": "count"
+    },
+    {
+      "path": "spec.denied_destinations.prefix",
+      "label": "Denied destination prefixes",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.views.external_connector.API.Get": [
+    {
+      "path": "spec.ce_site_reference",
+      "label": "Customer Edge Site",
+      "format": "reference"
+    },
+    {
+      "path": "spec.ipsec",
+      "label": "IPsec connection",
+      "format": "presence"
+    },
+    {
+      "path": "spec.ipsec.ipsec_tunnel_parameters.tunnel_eps",
+      "label": "Tunnel endpoint entries",
+      "format": "count"
+    },
+    {
+      "path": "spec.ipsec.ipsec_tunnel_parameters.tunnel_mtu",
+      "label": "Tunnel MTU",
+      "format": "number"
+    }
+  ],
+  "ves.io.schema.fast_acl.API.Get": [
+    {
+      "path": "spec.protocol_policer",
+      "label": "Protocol Policer",
+      "format": "reference"
+    },
+    {
+      "path": "spec.re_acl.fast_acl_rules",
+      "label": "Regional Edge ACL rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.site_acl.fast_acl_rules",
+      "label": "Site ACL rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.site_acl.inside_network",
+      "label": "Inside network",
+      "format": "presence"
+    },
+    {
+      "path": "spec.site_acl.outside_network",
+      "label": "Outside network",
+      "format": "presence"
+    },
+    {
+      "path": "spec.re_acl.all_public_vips",
+      "label": "All public VIPs",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.fleet.API.Get": [
+    {
+      "path": "spec.volterra_software_version",
+      "label": "XC software version",
+      "format": "name"
+    },
+    {
+      "path": "spec.operating_system_version",
+      "label": "Operating system version",
+      "format": "name"
+    },
+    {
+      "path": "spec.dc_cluster_group",
+      "label": "DC Cluster Group",
+      "format": "reference"
+    },
+    {
+      "path": "spec.log_receiver",
+      "label": "Log Receiver",
+      "format": "reference"
+    },
+    {
+      "path": "spec.usb_policy",
+      "label": "USB Policy",
+      "format": "reference"
+    },
+    {
+      "path": "spec.network_connectors",
+      "label": "Network Connectors",
+      "format": "references"
+    },
+    {
+      "path": "spec.network_firewall",
+      "label": "Network Firewalls",
+      "format": "references"
+    },
+    {
+      "path": "spec.device_list.devices",
+      "label": "Devices",
+      "format": "count"
+    },
+    {
+      "path": "spec.inside_virtual_network",
+      "label": "Inside Virtual Networks",
+      "format": "references"
+    },
+    {
+      "path": "spec.outside_virtual_network",
+      "label": "Outside Virtual Networks",
+      "format": "references"
+    },
+    {
+      "path": "spec.logs_streaming_disabled",
+      "label": "Log streaming disabled",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.views.forward_proxy_policy.API.Get": [
+    {
+      "path": "spec.rule_list.rules",
+      "label": "Proxy rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.allow_all",
+      "label": "Allow all",
+      "format": "presence"
+    },
+    {
+      "path": "spec.allow_list",
+      "label": "Allow list",
+      "format": "presence"
+    },
+    {
+      "path": "spec.deny_list",
+      "label": "Deny list",
+      "format": "presence"
+    },
+    {
+      "path": "spec.network_connector",
+      "label": "Network Connector",
+      "format": "reference"
+    },
+    {
+      "path": "spec.proxy_label_selector.expressions",
+      "label": "Proxy selector expressions",
+      "format": "count"
+    },
+    {
+      "path": "spec.drp_http_connect",
+      "label": "HTTP CONNECT",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.geo_location_set.API.Get": [
+    {
+      "path": "spec.global",
+      "label": "Global location matching",
+      "format": "presence"
+    },
+    {
+      "path": "spec.custom_geo_location_selector.expressions",
+      "label": "Location selector expressions",
+      "format": "count"
+    },
+    {
+      "path": "spec.dns_load_balancers",
+      "label": "DNS Load Balancers",
+      "format": "references"
+    }
+  ],
+  "ves.io.schema.global_log_receiver.API.Get": [
+    {
+      "path": "spec.ns_all",
+      "label": "All namespaces",
+      "format": "presence"
+    },
+    {
+      "path": "spec.ns_current",
+      "label": "Current namespace",
+      "format": "presence"
+    },
+    {
+      "path": "spec.ns_list.namespaces",
+      "label": "Selected namespaces",
+      "format": "count"
+    },
+    {
+      "path": "spec.audit_logs",
+      "label": "Audit logs",
+      "format": "presence"
+    },
+    {
+      "path": "spec.dns_logs",
+      "label": "DNS logs",
+      "format": "presence"
+    },
+    {
+      "path": "spec.request_logs",
+      "label": "Request logs",
+      "format": "presence"
+    },
+    {
+      "path": "spec.security_events",
+      "label": "Security events",
+      "format": "presence"
+    },
+    {
+      "path": "spec.http_receiver",
+      "label": "HTTP destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.kafka_receiver",
+      "label": "Kafka destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.splunk_receiver",
+      "label": "Splunk destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.s3_receiver",
+      "label": "Amazon S3 destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.aws_cloud_watch_receiver",
+      "label": "AWS CloudWatch destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.azure_receiver",
+      "label": "Azure destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.azure_event_hubs_receiver",
+      "label": "Azure Event Hubs destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.datadog_receiver",
+      "label": "Datadog destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.gcp_bucket_receiver",
+      "label": "Google Cloud Storage destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.new_relic_receiver",
+      "label": "New Relic destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.qradar_receiver",
+      "label": "QRadar destination",
+      "format": "presence"
+    },
+    {
+      "path": "spec.sumo_logic_receiver",
+      "label": "Sumo Logic destination",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.infraprotect_asn.API.Get": [
+    {
+      "path": "spec.asn",
+      "label": "Autonomous system number",
+      "format": "number"
+    },
+    {
+      "path": "spec.bgp_session_enabled",
+      "label": "BGP session enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.bgp_session_disabled",
+      "label": "BGP session disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.review_type_pending",
+      "label": "Review pending",
+      "format": "presence"
+    },
+    {
+      "path": "spec.review_type_approved",
+      "label": "Review approved",
+      "format": "presence"
+    },
+    {
+      "path": "spec.review_type_rejected",
+      "label": "Review rejected",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.infraprotect_asn_prefix.API.Get": [
+    {
+      "path": "spec.customer_asn",
+      "label": "Customer ASN",
+      "format": "number"
+    },
+    {
+      "path": "spec.asn",
+      "label": "ASN resource",
+      "format": "reference"
+    },
+    {
+      "path": "spec.prefix",
+      "label": "Announced prefix",
+      "format": "cidr"
+    },
+    {
+      "path": "spec.review_type_pending",
+      "label": "Review pending",
+      "format": "presence"
+    },
+    {
+      "path": "spec.review_type_approved",
+      "label": "Review approved",
+      "format": "presence"
+    },
+    {
+      "path": "spec.review_type_rejected",
+      "label": "Review rejected",
+      "format": "presence"
+    },
+    {
+      "path": "spec.review_type_grace",
+      "label": "Review grace period",
+      "format": "presence"
+    },
+    {
+      "path": "spec.rpki_status_valid",
+      "label": "RPKI valid",
+      "format": "presence"
+    },
+    {
+      "path": "spec.rpki_status_invalid",
+      "label": "RPKI invalid",
+      "format": "presence"
+    },
+    {
+      "path": "spec.rpki_status_unknown",
+      "label": "RPKI unknown",
+      "format": "presence"
+    },
+    {
+      "path": "spec.rpki_status_unverified",
+      "label": "RPKI unverified",
+      "format": "presence"
+    },
+    {
+      "path": "spec.irr_status_valid",
+      "label": "IRR valid",
+      "format": "presence"
+    },
+    {
+      "path": "spec.irr_status_missing",
+      "label": "IRR missing",
+      "format": "presence"
+    },
+    {
+      "path": "spec.irr_status_unverified",
+      "label": "IRR unverified",
+      "format": "presence"
+    },
+    {
+      "path": "spec.state_change_timestamp",
+      "label": "Last state change",
+      "format": "timestamp"
+    }
+  ],
+  "ves.io.schema.infraprotect_deny_list_rule.API.Get": [
+    {
+      "path": "spec.prefix",
+      "label": "Denied prefix",
+      "format": "cidr"
+    },
+    {
+      "path": "spec.expiration_timestamp",
+      "label": "Expires",
+      "format": "timestamp"
+    },
+    {
+      "path": "spec.expiration_never",
+      "label": "Permanent entry",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.infraprotect_firewall_rule.API.Get": [
+    {
+      "path": "spec.state_on",
+      "label": "Rule enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.state_off",
+      "label": "Rule disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.action_allow",
+      "label": "Allow action",
+      "format": "presence"
+    },
+    {
+      "path": "spec.action_deny",
+      "label": "Deny action",
+      "format": "presence"
+    },
+    {
+      "path": "spec.version_ipv4",
+      "label": "IPv4 rule",
+      "format": "presence"
+    },
+    {
+      "path": "spec.version_ipv6",
+      "label": "IPv6 rule",
+      "format": "presence"
+    },
+    {
+      "path": "spec.protocol_all",
+      "label": "All protocols",
+      "format": "presence"
+    },
+    {
+      "path": "spec.protocol_tcp",
+      "label": "TCP",
+      "format": "presence"
+    },
+    {
+      "path": "spec.protocol_udp",
+      "label": "UDP",
+      "format": "presence"
+    },
+    {
+      "path": "spec.protocol_icmp",
+      "label": "ICMP",
+      "format": "presence"
+    },
+    {
+      "path": "spec.protocol_icmp6",
+      "label": "ICMPv6",
+      "format": "presence"
+    },
+    {
+      "path": "spec.protocol_ah",
+      "label": "AH",
+      "format": "presence"
+    },
+    {
+      "path": "spec.protocol_esp",
+      "label": "ESP",
+      "format": "presence"
+    },
+    {
+      "path": "spec.protocol_gre",
+      "label": "GRE",
+      "format": "presence"
+    },
+    {
+      "path": "spec.protocol_ipv6",
+      "label": "IPv6 protocol",
+      "format": "presence"
+    },
+    {
+      "path": "spec.source_prefix_single",
+      "label": "Source prefix",
+      "format": "cidr"
+    },
+    {
+      "path": "spec.destination_prefix_single",
+      "label": "Destination prefix",
+      "format": "cidr"
+    },
+    {
+      "path": "spec.source_prefix_all",
+      "label": "All sources",
+      "format": "presence"
+    },
+    {
+      "path": "spec.destination_prefix_all",
+      "label": "All destinations",
+      "format": "presence"
+    },
+    {
+      "path": "spec.fragments_allow",
+      "label": "Allow fragments",
+      "format": "presence"
+    },
+    {
+      "path": "spec.fragments_deny",
+      "label": "Deny fragments",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.infraprotect_firewall_rule_group.API.Get": [
+    {
+      "path": "spec.firewall_rule_group_name",
+      "label": "Rule group name",
+      "format": "name"
+    },
+    {
+      "path": "spec.firewall_ruleset",
+      "label": "Attached rulesets",
+      "format": "references"
+    }
+  ],
+  "ves.io.schema.infraprotect_firewall_ruleset.API.Get": [
+    {
+      "path": "spec.version_ipv4",
+      "label": "IPv4 ruleset",
+      "format": "presence"
+    },
+    {
+      "path": "spec.version_ipv6",
+      "label": "IPv6 ruleset",
+      "format": "presence"
+    },
+    {
+      "path": "spec.firewall_rule",
+      "label": "Ordered firewall rules",
+      "format": "references"
+    }
+  ],
+  "ves.io.schema.infraprotect_tunnel.API.Get": [
+    {
+      "path": "spec.tunnel_status",
+      "label": "Tunnel status",
+      "format": "enum",
+      "values": [
+        "TUNNEL_STATUS_INACTIVE",
+        "TUNNEL_STATUS_DOWN",
+        "TUNNEL_STATUS_ACTIVE",
+        "TUNNEL_STATUS_ACTIVATION_PENDING",
+        "TUNNEL_STATUS_ACTIVATION_ERROR",
+        "TUNNEL_STATUS_ACTIVATION_INITIALIZING",
+        "TUNNEL_STATUS_UPDATE_INITIALIZING",
+        "TUNNEL_STATUS_UPDATE_PENDING",
+        "TUNNEL_STATUS_UPDATE_ERROR"
+      ]
+    },
+    {
+      "path": "spec.customer_asn",
+      "label": "Customer ASN",
+      "format": "number"
+    },
+    {
+      "path": "spec.f5_peer_asn",
+      "label": "F5 peer ASN",
+      "format": "number"
+    },
+    {
+      "path": "spec.bandwidth.bandwidth_max_mb",
+      "label": "Bandwidth limit",
+      "format": "number"
+    },
+    {
+      "path": "spec.bgp_information.holddown_timer_seconds",
+      "label": "BGP hold-down in seconds",
+      "format": "number"
+    },
+    {
+      "path": "spec.firewall_rule_group",
+      "label": "Firewall Rule Group",
+      "format": "reference"
+    },
+    {
+      "path": "spec.gre_ipv4",
+      "label": "GRE over IPv4",
+      "format": "presence"
+    },
+    {
+      "path": "spec.gre_ipv6",
+      "label": "GRE over IPv6",
+      "format": "presence"
+    },
+    {
+      "path": "spec.ip_in_ip",
+      "label": "IP-in-IP",
+      "format": "presence"
+    },
+    {
+      "path": "spec.ipv6_to_ipv6",
+      "label": "IPv6-in-IPv6",
+      "format": "presence"
+    },
+    {
+      "path": "spec.l2_direct_connect",
+      "label": "Layer 2 Direct Connect",
+      "format": "presence"
+    },
+    {
+      "path": "spec.l2_equinix",
+      "label": "Layer 2 Equinix",
+      "format": "presence"
+    },
+    {
+      "path": "spec.l2_megaport",
+      "label": "Layer 2 Megaport",
+      "format": "presence"
+    },
+    {
+      "path": "spec.l2_packet_fabric",
+      "label": "Layer 2 PacketFabric",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.ip_prefix_set.API.Get": [
+    {
+      "path": "spec.ipv4_prefixes",
+      "label": "IPv4 prefixes",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.k8s_cluster.API.Get": [
+    {
+      "path": "spec.global_access_enable",
+      "label": "Global access enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.no_global_access",
+      "label": "Global access disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.local_access_config",
+      "label": "Local access configured",
+      "format": "presence"
+    },
+    {
+      "path": "spec.local_access_config.port",
+      "label": "Local access port",
+      "format": "number"
+    },
+    {
+      "path": "spec.no_local_access",
+      "label": "Local access disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.cluster_wide_app_list.cluster_wide_apps",
+      "label": "Cluster-wide apps",
+      "format": "count"
+    },
+    {
+      "path": "spec.insecure_registry_list.insecure_registries",
+      "label": "Insecure registry entries",
+      "format": "count"
+    },
+    {
+      "path": "spec.use_custom_cluster_role_list.cluster_roles",
+      "label": "Custom cluster roles",
+      "format": "count"
+    },
+    {
+      "path": "spec.use_custom_cluster_role_bindings.cluster_role_bindings",
+      "label": "Custom role bindings",
+      "format": "count"
+    },
+    {
+      "path": "spec.cluster_scoped_access_deny",
+      "label": "Cluster-scoped access denied",
+      "format": "presence"
+    },
+    {
+      "path": "spec.cluster_scoped_access_permit",
+      "label": "Cluster-scoped access permitted",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.log_receiver.API.Get": [
+    {
+      "path": "spec.site_local",
+      "label": "Site-local receiver",
+      "format": "presence"
+    },
+    {
+      "path": "spec.syslog",
+      "label": "Syslog receiver",
+      "format": "presence"
+    },
+    {
+      "path": "spec.syslog.tcp_server",
+      "label": "TCP transport",
+      "format": "presence"
+    },
+    {
+      "path": "spec.syslog.tls_server",
+      "label": "TLS transport",
+      "format": "presence"
+    },
+    {
+      "path": "spec.syslog.udp_server",
+      "label": "UDP transport",
+      "format": "presence"
+    },
+    {
+      "path": "spec.syslog.syslog_rfc5424",
+      "label": "RFC 5424 maximum message size",
+      "format": "number"
+    }
+  ],
+  "ves.io.schema.malicious_user_mitigation.API.Get": [
+    {
+      "path": "spec.mitigation_type.rules",
+      "label": "Mitigation rules",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.tenant_management.managed_tenant.API.Get": [
+    {
+      "path": "spec.status",
+      "label": "Delegated access status",
+      "format": "enum",
+      "values": [
+        "UNKNOWN",
+        "NOT_APPLICABLE",
+        "PENDING",
+        "ACTIVE",
+        "MANAGED_TENANT_DISABLED",
+        "ORIGINAL_TENANT_DISABLED"
+      ]
+    },
+    {
+      "path": "spec.groups",
+      "label": "Delegated group mappings",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.shape.bot_defense.mobile_base_config.API.Get": [
+    {
+      "path": "spec.os",
+      "label": "Mobile operating system",
+      "format": "enum",
+      "values": [
+        "MOBILE_OS_UNDEFINED",
+        "ANDROID",
+        "IOS"
+      ]
+    },
+    {
+      "path": "spec.fqdn",
+      "label": "Application hostname",
+      "format": "hostname"
+    }
+  ],
+  "ves.io.schema.nat_policy.API.Get": [
+    {
+      "path": "spec.rules",
+      "label": "Ordered NAT rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.site.refs",
+      "label": "Sites",
+      "format": "references"
+    }
+  ],
+  "ves.io.schema.network_connector.API.Get": [
+    {
+      "path": "spec.disable_forward_proxy",
+      "label": "Forward proxy disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.enable_forward_proxy",
+      "label": "Forward proxy enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.enable_forward_proxy.connection_timeout",
+      "label": "Proxy connection timeout",
+      "format": "number"
+    },
+    {
+      "path": "spec.enable_forward_proxy.max_connect_attempts",
+      "label": "Maximum connect attempts",
+      "format": "number"
+    },
+    {
+      "path": "spec.enable_forward_proxy.white_listed_ports",
+      "label": "Allowlisted proxy ports",
+      "format": "count"
+    },
+    {
+      "path": "spec.sli_to_global_dr",
+      "label": "Inside to global direct routing",
+      "format": "presence"
+    },
+    {
+      "path": "spec.sli_to_slo_snat",
+      "label": "Inside to outside source NAT",
+      "format": "presence"
+    },
+    {
+      "path": "spec.slo_to_global_dr",
+      "label": "Outside to global direct routing",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.network_firewall.API.Get": [
+    {
+      "path": "spec.active_enhanced_firewall_policies.enhanced_firewall_policies",
+      "label": "Enhanced Firewall Policies",
+      "format": "references"
+    },
+    {
+      "path": "spec.active_fast_acls.fast_acls",
+      "label": "Fast ACLs",
+      "format": "references"
+    },
+    {
+      "path": "spec.active_forward_proxy_policies.forward_proxy_policies",
+      "label": "Forward Proxy Policies",
+      "format": "references"
+    },
+    {
+      "path": "spec.active_network_policies.network_policies",
+      "label": "Network Policies",
+      "format": "references"
+    },
+    {
+      "path": "spec.disable_fast_acl",
+      "label": "Fast ACLs disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.disable_forward_proxy_policy",
+      "label": "Forward Proxy Policies disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.disable_network_policy",
+      "label": "Network Policies disabled",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.network_interface.API.Get": [
+    {
+      "path": "spec.type",
+      "label": "Interface type",
+      "format": "enum",
+      "values": [
+        "NETWORK_INTERFACE_ETHERNET",
+        "NETWORK_INTERFACE_VLAN_INTERFACE",
+        "NETWORK_INTERFACE_LACP_INTERFACE",
+        "NETWORK_INTERFACE_TUNNEL_INTERFACE",
+        "NETWORK_INTERFACE_LOOPBACK_INTERFACE",
+        "NETWORK_INTERFACE_LAYER2_INTERFACE"
+      ]
+    },
+    {
+      "path": "spec.device_name",
+      "label": "Device",
+      "format": "name"
+    },
+    {
+      "path": "spec.is_primary",
+      "label": "Primary interface",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.mtu",
+      "label": "MTU",
+      "format": "number"
+    },
+    {
+      "path": "spec.priority",
+      "label": "Priority",
+      "format": "number"
+    },
+    {
+      "path": "spec.vlan_tag",
+      "label": "VLAN tag",
+      "format": "number"
+    },
+    {
+      "path": "spec.vlan_tagging",
+      "label": "VLAN tagging",
+      "format": "enum",
+      "values": [
+        "NETWORK_INTERFACE_VLAN_TAGGING_DISABLE",
+        "NETWORK_INTERFACE_VLAN_TAGGING_ENABLE"
+      ]
+    },
+    {
+      "path": "spec.DHCP_server",
+      "label": "DHCP server mode",
+      "format": "enum",
+      "values": [
+        "NETWORK_INTERFACE_DHCP_SERVER_DISABLE",
+        "NETWORK_INTERFACE_DHCP_SERVER_ENABLE",
+        "NETWORK_INTERFACE_ENHANCED_DHCP_SERVER_ENABLE"
+      ]
+    },
+    {
+      "path": "spec.dhcp_address",
+      "label": "DHCP address mode",
+      "format": "enum",
+      "values": [
+        "NETWORK_INTERFACE_DHCP_DISABLE",
+        "NETWORK_INTERFACE_DHCP_ENABLE"
+      ]
+    },
+    {
+      "path": "spec.static_addresses",
+      "label": "Static addresses",
+      "format": "count"
+    },
+    {
+      "path": "spec.virtual_network",
+      "label": "Virtual Networks",
+      "format": "references"
+    },
+    {
+      "path": "spec.ethernet_interface.vlan_id",
+      "label": "Ethernet VLAN ID",
+      "format": "number"
+    }
+  ],
+  "ves.io.schema.network_policy.API.Get": [
+    {
+      "path": "spec.rules.ingress_rules",
+      "label": "Ingress rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.rules.egress_rules",
+      "label": "Egress rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.endpoint.any",
+      "label": "Any endpoint",
+      "format": "presence"
+    },
+    {
+      "path": "spec.endpoint.inside_endpoints",
+      "label": "Inside endpoints",
+      "format": "presence"
+    },
+    {
+      "path": "spec.endpoint.outside_endpoints",
+      "label": "Outside endpoints",
+      "format": "presence"
+    },
+    {
+      "path": "spec.endpoint.label_selector",
+      "label": "Endpoint label selector",
+      "format": "presence"
+    },
+    {
+      "path": "spec.endpoint.prefix_list",
+      "label": "Endpoint prefix list",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.network_policy_rule.API.Get": [
+    {
+      "path": "spec.action",
+      "label": "Rule action",
+      "format": "enum",
+      "values": [
+        "DENY",
+        "ALLOW"
+      ]
+    },
+    {
+      "path": "spec.protocol",
+      "label": "Transport protocol",
+      "format": "enum",
+      "values": [
+        "ALL",
+        "TCP",
+        "UDP",
+        "ICMP"
+      ]
+    },
+    {
+      "path": "spec.ports",
+      "label": "Port entries",
+      "format": "count"
+    },
+    {
+      "path": "spec.ip_prefix_set.ref",
+      "label": "IP Prefix Sets",
+      "format": "references"
+    },
+    {
+      "path": "spec.prefix.prefix",
+      "label": "IP prefixes",
+      "format": "count"
+    },
+    {
+      "path": "spec.prefix_selector.expressions",
+      "label": "Prefix selector expressions",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.nfv_service.API.Get": [
+    {
+      "path": "spec.f5_big_ip_aws_service",
+      "label": "BIG-IP on AWS",
+      "format": "presence"
+    },
+    {
+      "path": "spec.palo_alto_fw_service",
+      "label": "Palo Alto firewall",
+      "format": "presence"
+    },
+    {
+      "path": "spec.forwarding_service",
+      "label": "Forwarding service",
+      "format": "presence"
+    },
+    {
+      "path": "spec.transparent_service",
+      "label": "Transparent service",
+      "format": "presence"
+    },
+    {
+      "path": "spec.node_info",
+      "label": "Service nodes",
+      "format": "count"
+    },
+    {
+      "path": "spec.endpoint_service",
+      "label": "Endpoint service",
+      "format": "presence"
+    },
+    {
+      "path": "spec.endpoint_service.http_port",
+      "label": "HTTP service port",
+      "format": "presence"
+    },
+    {
+      "path": "spec.endpoint_service.https_port",
+      "label": "HTTPS service port",
+      "format": "presence"
+    },
+    {
+      "path": "spec.https_management",
+      "label": "HTTPS management",
+      "format": "presence"
+    },
+    {
+      "path": "spec.disable_https_management",
+      "label": "HTTPS management disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.enabled_ssh_access",
+      "label": "SSH access enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.disable_ssh_access",
+      "label": "SSH access disabled",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.policer.API.Get": [
+    {
+      "path": "spec.policer_type",
+      "label": "Policer type",
+      "format": "enum",
+      "values": [
+        "POLICER_SINGLE_RATE_TWO_COLOR"
+      ]
+    },
+    {
+      "path": "spec.policer_mode",
+      "label": "Sharing mode",
+      "format": "enum",
+      "values": [
+        "POLICER_MODE_NOT_SHARED",
+        "POLICER_MODE_SHARED"
+      ]
+    },
+    {
+      "path": "spec.committed_information_rate",
+      "label": "Committed information rate",
+      "format": "number"
+    },
+    {
+      "path": "spec.burst_size",
+      "label": "Burst size",
+      "format": "number"
+    }
+  ],
+  "ves.io.schema.shape.bot_defense.protected_application.API.Get": [
+    {
+      "path": "spec.region",
+      "label": "Deployment region",
+      "format": "enum",
+      "values": [
+        "US",
+        "EU",
+        "ASIA",
+        "CA"
+      ]
+    },
+    {
+      "path": "spec.xc_mesh",
+      "label": "XC connector",
+      "format": "presence"
+    },
+    {
+      "path": "spec.xc_mesh.http_load_balancer",
+      "label": "HTTP Load Balancer",
+      "format": "reference"
+    },
+    {
+      "path": "spec.f5_big_ip",
+      "label": "F5 BIG-IP connector",
+      "format": "presence"
+    },
+    {
+      "path": "spec.cloudflare",
+      "label": "Cloudflare connector",
+      "format": "presence"
+    },
+    {
+      "path": "spec.cloudfront",
+      "label": "CloudFront connector",
+      "format": "presence"
+    },
+    {
+      "path": "spec.custom_connector",
+      "label": "Custom connector",
+      "format": "presence"
+    },
+    {
+      "path": "spec.big_ip_iapp",
+      "label": "BIG-IP iApp connector",
+      "format": "presence"
+    },
+    {
+      "path": "spec.adobe_commerce_connector",
+      "label": "Adobe Commerce connector",
+      "format": "presence"
+    },
+    {
+      "path": "spec.salesforce_commerce_connector",
+      "label": "Salesforce Commerce connector",
+      "format": "presence"
+    },
+    {
+      "path": "spec.not_applicable_connector",
+      "label": "Connector not applicable",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.shape.client_side_defense.protected_domain.API.Get": [
+    {
+      "path": "spec.protected_domain",
+      "label": "Protected domain",
+      "format": "hostname"
+    },
+    {
+      "path": "spec.date_added",
+      "label": "Date added",
+      "format": "timestamp"
+    }
+  ],
+  "ves.io.schema.protocol_policer.API.Get": [
+    {
+      "path": "spec.protocol_policer",
+      "label": "Protocol policers",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.views.proxy.API.Get": [
+    {
+      "path": "spec.connection_timeout",
+      "label": "Connect timeout",
+      "format": "number"
+    },
+    {
+      "path": "spec.active_forward_proxy_policies.forward_proxy_policies",
+      "label": "Forward Proxy Policies",
+      "format": "references"
+    },
+    {
+      "path": "spec.no_forward_proxy_policy",
+      "label": "No Forward Proxy Policies",
+      "format": "presence"
+    },
+    {
+      "path": "spec.dynamic_proxy",
+      "label": "Dynamic proxy",
+      "format": "presence"
+    },
+    {
+      "path": "spec.http_proxy",
+      "label": "HTTP proxy",
+      "format": "presence"
+    },
+    {
+      "path": "spec.tls_intercept",
+      "label": "TLS interception",
+      "format": "presence"
+    },
+    {
+      "path": "spec.no_interception",
+      "label": "Interception disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.site_virtual_sites",
+      "label": "Virtual Site placement",
+      "format": "presence"
+    },
+    {
+      "path": "spec.site_local_inside_network",
+      "label": "Site-local inside placement",
+      "format": "presence"
+    },
+    {
+      "path": "spec.site_local_network",
+      "label": "Site-local placement",
+      "format": "presence"
+    },
+    {
+      "path": "spec.do_not_advertise",
+      "label": "Advertising disabled",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.public_ip.API.Get": [
+    {
+      "path": "spec.ip",
+      "label": "IPv4 address",
+      "format": "ip"
+    },
+    {
+      "path": "spec.ipv6",
+      "label": "IPv6 address",
+      "format": "ip"
+    },
+    {
+      "path": "spec.virtual_sites",
+      "label": "Virtual Sites",
+      "format": "references"
+    }
+  ],
+  "ves.io.schema.quota.API.Get": [
+    {
+      "path": "spec.api_limits",
+      "label": "API limits",
+      "format": "map-count"
+    },
+    {
+      "path": "spec.object_limits",
+      "label": "Object limits",
+      "format": "map-count"
+    },
+    {
+      "path": "spec.resource_limits",
+      "label": "Resource limits",
+      "format": "map-count"
+    }
+  ],
+  "ves.io.schema.rate_limiter.API.Get": [
+    {
+      "path": "spec.limits",
+      "label": "Rate-limit entries",
+      "format": "count"
+    },
+    {
+      "path": "spec.user_identification",
+      "label": "User Identifications",
+      "format": "references"
+    }
+  ],
+  "ves.io.schema.registration.CustomAPI.Get": [
+    {
+      "path": "spec.passport.cluster_name",
+      "label": "Requested site name",
+      "format": "name"
+    },
+    {
+      "path": "spec.passport.cluster_size",
+      "label": "Requested cluster size",
+      "format": "number"
+    },
+    {
+      "path": "spec.passport.cluster_type",
+      "label": "Requested cluster type",
+      "format": "name"
+    },
+    {
+      "path": "spec.infra.provider",
+      "label": "Infrastructure provider",
+      "format": "enum",
+      "values": [
+        "UNKNOWN",
+        "AWS",
+        "GOOGLE",
+        "AZURE",
+        "VMWARE",
+        "KVM",
+        "OTHER",
+        "VOLTERRA",
+        "IBMCLOUD",
+        "UNKNOWN_K8S",
+        "AWS_K8S",
+        "GCP_K8S",
+        "AZURE_K8S",
+        "VMWARE_K8S",
+        "KVM_K8S",
+        "OTHER_K8S",
+        "VOLTERRA_K8S",
+        "IBMCLOUD_K8S",
+        "F5OS",
+        "RSERIES",
+        "OCI",
+        "NUTANIX",
+        "OPENSTACK",
+        "EQUINIX",
+        "OPENSHIFT_VIRTUALIZATION",
+        "KUBERNETES",
+        "HYPERV",
+        "GKE_K8S",
+        "EKS_K8S",
+        "AKS_K8S",
+        "OCI_K8S"
+      ]
+    },
+    {
+      "path": "spec.infra.certified_hw",
+      "label": "Certified Hardware",
+      "format": "name"
+    },
+    {
+      "path": "spec.infra.interfaces",
+      "label": "Interface configuration received",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.report_config.API.Get": [
+    {
+      "path": "spec.report_recipients.user_groups",
+      "label": "Recipient groups",
+      "format": "references"
+    },
+    {
+      "path": "spec.waap.current_namespace",
+      "label": "Current namespace scope",
+      "format": "presence"
+    },
+    {
+      "path": "spec.waap.namespaces.namespaces",
+      "label": "Selected namespaces",
+      "format": "count"
+    },
+    {
+      "path": "spec.waap.daily",
+      "label": "Daily schedule",
+      "format": "presence"
+    },
+    {
+      "path": "spec.waap.weekly",
+      "label": "Weekly schedule",
+      "format": "presence"
+    },
+    {
+      "path": "spec.waap.monthly",
+      "label": "Monthly schedule",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.route.API.Get": [
+    {
+      "path": "spec.routes",
+      "label": "Ordered routes",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.secret_management_access.API.Get": [
+    {
+      "path": "spec.provider_name",
+      "label": "Provider name",
+      "format": "name"
+    },
+    {
+      "path": "spec.access_info.scheme",
+      "label": "Access scheme",
+      "format": "enum",
+      "values": [
+        "HTTP",
+        "HTTPS"
+      ]
+    },
+    {
+      "path": "spec.access_info.tls_config",
+      "label": "TLS configured",
+      "format": "presence"
+    },
+    {
+      "path": "spec.where.site",
+      "label": "Site placement",
+      "format": "presence"
+    },
+    {
+      "path": "spec.where.virtual_site",
+      "label": "Virtual Site placement",
+      "format": "presence"
+    },
+    {
+      "path": "spec.where.virtual_network",
+      "label": "Virtual Network placement",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.secret_policy.API.Get": [
+    {
+      "path": "spec.rule_list.rules",
+      "label": "Ordered rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.allow_f5xc",
+      "label": "F5 XC decryption access",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.deletion_time",
+      "label": "Deletion time",
+      "format": "timestamp"
+    },
+    {
+      "path": "spec.marked_for_delete",
+      "label": "Scheduled for deletion",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.decrypt_cache_timeout",
+      "label": "Decrypt cache timeout",
+      "format": "duration"
+    }
+  ],
+  "ves.io.schema.secret_policy_rule.API.Get": [
+    {
+      "path": "spec.action",
+      "label": "Rule action",
+      "format": "enum",
+      "values": [
+        "DENY",
+        "ALLOW",
+        "NEXT_POLICY"
+      ]
+    },
+    {
+      "path": "spec.client_selector.expressions",
+      "label": "Client selector expressions",
+      "format": "count"
+    },
+    {
+      "path": "spec.client_name_matcher.exact_values",
+      "label": "Exact client matches",
+      "format": "count"
+    },
+    {
+      "path": "spec.client_name_matcher.regex_values",
+      "label": "Client regular expressions",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.views.securemesh_site_v2.API.Get": [
+    {
+      "path": "spec.site_state",
+      "label": "Site state",
+      "format": "enum",
+      "values": [
+        "ONLINE",
+        "PROVISIONING",
+        "UPGRADING",
+        "STANDBY",
+        "FAILED",
+        "REREGISTRATION",
+        "WAITINGNODES",
+        "DECOMMISSIONING",
+        "WAITING_FOR_REGISTRATION",
+        "ORCHESTRATION_IN_PROGRESS",
+        "ORCHESTRATION_COMPLETE",
+        "ERROR_IN_ORCHESTRATION",
+        "DELETING_CLOUD_RESOURCES",
+        "DELETED_CLOUD_RESOURCES",
+        "ERROR_DELETING_CLOUD_RESOURCES",
+        "VALIDATION_IN_PROGRESS",
+        "VALIDATION_SUCCESS",
+        "VALIDATION_FAILED",
+        "FAILED_INACTIVE",
+        "UPDATING_CLOUD_RESOURCES",
+        "ERROR_UPDATING_CLOUD_RESOURCES",
+        "ORCHESTRATION_QUEUED",
+        "UPDATE_QUEUED",
+        "DELETE_QUEUED"
+      ]
+    },
+    {
+      "path": "spec.tunnel_type",
+      "label": "Tunnel type",
+      "format": "enum",
+      "values": [
+        "SITE_TO_SITE_TUNNEL_IPSEC_OR_SSL",
+        "SITE_TO_SITE_TUNNEL_IPSEC",
+        "SITE_TO_SITE_TUNNEL_SSL"
+      ]
+    },
+    {
+      "path": "spec.volterra_software_version",
+      "label": "XC software version",
+      "format": "name"
+    },
+    {
+      "path": "spec.enable_ha",
+      "label": "High availability enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.disable_ha",
+      "label": "High availability disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.aws",
+      "label": "AWS deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.azure",
+      "label": "Azure deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.gcp",
+      "label": "Google Cloud deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.baremetal",
+      "label": "Bare-metal deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.vmware",
+      "label": "VMware deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.kvm",
+      "label": "KVM deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.nutanix",
+      "label": "Nutanix deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.openstack",
+      "label": "OpenStack deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.hyper_v",
+      "label": "Hyper-V deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.equinix",
+      "label": "Equinix deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.oci",
+      "label": "OCI deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.aks_k8s",
+      "label": "AKS deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.eks_k8s",
+      "label": "EKS deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.gke_k8s",
+      "label": "GKE deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.oci_k8s",
+      "label": "OCI Kubernetes deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.openshift_virtualization",
+      "label": "OpenShift virtualization deployment",
+      "format": "presence"
+    },
+    {
+      "path": "spec.segment_vrf",
+      "label": "Segment VRFs",
+      "format": "count"
+    },
+    {
+      "path": "spec.site_errors",
+      "label": "Reported errors",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.segment.API.Get": [
+    {
+      "path": "spec.enable",
+      "label": "Segment enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.disable",
+      "label": "Segment disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.attachments",
+      "label": "Attachments",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.segment_connection.API.Get": [
+    {
+      "path": "spec.connections",
+      "label": "Segment connections",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.sensitive_data_policy.API.Get": [
+    {
+      "path": "spec.compliances",
+      "label": "Compliance categories",
+      "format": "count"
+    },
+    {
+      "path": "spec.custom_data_types",
+      "label": "Custom data types",
+      "format": "count"
+    },
+    {
+      "path": "spec.disabled_predefined_data_types",
+      "label": "Disabled predefined data types",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.service_policy.API.Get": [
+    {
+      "path": "spec.rule_list.rules",
+      "label": "Ordered rules",
+      "format": "count"
+    },
+    {
+      "path": "spec.allow_all_requests",
+      "label": "Allow all requests",
+      "format": "presence"
+    },
+    {
+      "path": "spec.deny_all_requests",
+      "label": "Deny all requests",
+      "format": "presence"
+    },
+    {
+      "path": "spec.allow_list",
+      "label": "Allow-list matching",
+      "format": "presence"
+    },
+    {
+      "path": "spec.deny_list",
+      "label": "Deny-list matching",
+      "format": "presence"
+    },
+    {
+      "path": "spec.any_server",
+      "label": "Any server",
+      "format": "presence"
+    },
+    {
+      "path": "spec.server_selector.expressions",
+      "label": "Server selector expressions",
+      "format": "count"
+    },
+    {
+      "path": "spec.server_name_matcher.exact_values",
+      "label": "Exact server matches",
+      "format": "count"
+    },
+    {
+      "path": "spec.server_name_matcher.regex_values",
+      "label": "Server regular expressions",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.service_policy_rule.API.Get": [
+    {
+      "path": "spec.action",
+      "label": "Rule action",
+      "format": "enum",
+      "values": [
+        "DENY",
+        "ALLOW",
+        "NEXT_POLICY"
+      ]
+    },
+    {
+      "path": "spec.log_rule_evaluation",
+      "label": "Rule evaluation logging",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.expiration_timestamp",
+      "label": "Expires",
+      "format": "timestamp"
+    },
+    {
+      "path": "spec.any_client",
+      "label": "Any client",
+      "format": "presence"
+    },
+    {
+      "path": "spec.any_ip",
+      "label": "Any client IP",
+      "format": "presence"
+    },
+    {
+      "path": "spec.client_selector.expressions",
+      "label": "Client selector expressions",
+      "format": "count"
+    },
+    {
+      "path": "spec.http_method.methods",
+      "label": "HTTP method entries",
+      "format": "count"
+    },
+    {
+      "path": "spec.path",
+      "label": "Path matcher",
+      "format": "presence"
+    },
+    {
+      "path": "spec.port_matcher.ports",
+      "label": "Port entries",
+      "format": "count"
+    },
+    {
+      "path": "spec.headers",
+      "label": "Header matchers",
+      "format": "count"
+    },
+    {
+      "path": "spec.query_params",
+      "label": "Query parameter matchers",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.site.API.Get": [
+    {
+      "path": "spec.site_state",
+      "label": "Site state",
+      "format": "enum",
+      "values": [
+        "ONLINE",
+        "PROVISIONING",
+        "UPGRADING",
+        "STANDBY",
+        "FAILED",
+        "REREGISTRATION",
+        "WAITINGNODES",
+        "DECOMMISSIONING",
+        "WAITING_FOR_REGISTRATION",
+        "ORCHESTRATION_IN_PROGRESS",
+        "ORCHESTRATION_COMPLETE",
+        "ERROR_IN_ORCHESTRATION",
+        "DELETING_CLOUD_RESOURCES",
+        "DELETED_CLOUD_RESOURCES",
+        "ERROR_DELETING_CLOUD_RESOURCES",
+        "VALIDATION_IN_PROGRESS",
+        "VALIDATION_SUCCESS",
+        "VALIDATION_FAILED",
+        "FAILED_INACTIVE",
+        "UPDATING_CLOUD_RESOURCES",
+        "ERROR_UPDATING_CLOUD_RESOURCES",
+        "ORCHESTRATION_QUEUED",
+        "UPDATE_QUEUED",
+        "DELETE_QUEUED"
+      ]
+    },
+    {
+      "path": "spec.site_type",
+      "label": "Site type",
+      "format": "enum",
+      "values": [
+        "INVALID",
+        "REGIONAL_EDGE",
+        "CUSTOMER_EDGE",
+        "NGINX_ONE"
+      ]
+    },
+    {
+      "path": "spec.site_subtype",
+      "label": "Site subtype",
+      "format": "enum",
+      "values": [
+        "NO_SUBTYPE",
+        "VES_IO_USE_RE",
+        "VES_IO_CE_IN_K8S",
+        "VES_IO_HIDDEN_RE"
+      ]
+    },
+    {
+      "path": "spec.ce_site_mode",
+      "label": "Customer Edge mode",
+      "format": "enum",
+      "values": [
+        "CE_SITE_MODE_INGRESS_EGRESS_GW",
+        "CE_SITE_MODE_INGRESS_GW",
+        "CE_SITE_MODE_EGRESS_GW",
+        "CE_SITE_MODE_DC_CLOUD_GW",
+        "CE_SITE_MODE_CPE"
+      ]
+    },
+    {
+      "path": "spec.tunnel_type",
+      "label": "Tunnel type",
+      "format": "enum",
+      "values": [
+        "SITE_TO_SITE_TUNNEL_IPSEC_OR_SSL",
+        "SITE_TO_SITE_TUNNEL_IPSEC",
+        "SITE_TO_SITE_TUNNEL_SSL"
+      ]
+    },
+    {
+      "path": "spec.volterra_software_version",
+      "label": "XC software version",
+      "format": "name"
+    },
+    {
+      "path": "spec.operating_system_version",
+      "label": "Operating system version",
+      "format": "name"
+    },
+    {
+      "path": "spec.main_nodes",
+      "label": "Configured nodes",
+      "format": "count"
+    },
+    {
+      "path": "spec.connected_re",
+      "label": "Connected Regional Edges",
+      "format": "count"
+    },
+    {
+      "path": "spec.local_k8s_access_enabled",
+      "label": "Local Kubernetes access",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.global_access_k8s_enabled",
+      "label": "Global Kubernetes access",
+      "format": "boolean"
+    }
+  ],
+  "ves.io.schema.site_mesh_group.API.Get": [
+    {
+      "path": "spec.full_mesh",
+      "label": "Full-mesh topology",
+      "format": "presence"
+    },
+    {
+      "path": "spec.hub_mesh",
+      "label": "Hub topology",
+      "format": "presence"
+    },
+    {
+      "path": "spec.spoke_mesh",
+      "label": "Spoke topology",
+      "format": "presence"
+    },
+    {
+      "path": "spec.spoke_mesh.hub_mesh_group",
+      "label": "Hub Site Mesh Group",
+      "format": "reference"
+    },
+    {
+      "path": "spec.virtual_site",
+      "label": "Virtual Sites",
+      "format": "references"
+    },
+    {
+      "path": "spec.bfd_enabled",
+      "label": "BFD enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.bfd_disabled",
+      "label": "BFD disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.bfd_enabled.multiplier",
+      "label": "BFD multiplier",
+      "format": "number"
+    },
+    {
+      "path": "spec.enable_re_fallback",
+      "label": "Regional Edge fallback enabled",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.subnet.API.Get": [
+    {
+      "path": "spec.connect_to_layer2",
+      "label": "Layer 2 connection",
+      "format": "presence"
+    },
+    {
+      "path": "spec.connect_to_layer2.layer2_intf_ref",
+      "label": "Layer 2 interface",
+      "format": "reference"
+    },
+    {
+      "path": "spec.connect_to_slo",
+      "label": "Site Local Outside connection",
+      "format": "presence"
+    },
+    {
+      "path": "spec.isolated_nw",
+      "label": "Isolated network",
+      "format": "presence"
+    },
+    {
+      "path": "spec.site_subnet_params",
+      "label": "Site-specific subnet entries",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.tenant_management.tenant_profile.API.Get": [
+    {
+      "path": "spec.enable_support_access",
+      "label": "Support access enabled",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.ct_groups",
+      "label": "Child tenant groups",
+      "format": "count"
+    },
+    {
+      "path": "spec.plan",
+      "label": "Plan",
+      "format": "reference"
+    }
+  ],
+  "ves.io.schema.views.third_party_application.API.Get": [
+    {
+      "path": "spec.api_specification.api_definition",
+      "label": "API Definition",
+      "format": "reference"
+    },
+    {
+      "path": "spec.enable_api_discovery",
+      "label": "API discovery enabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.disable_api_discovery",
+      "label": "API discovery disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.disable_api_definition",
+      "label": "API definition disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.sensitive_data_policy.sensitive_data_policy_ref",
+      "label": "Sensitive Data Policy",
+      "format": "reference"
+    },
+    {
+      "path": "spec.default_sensitive_data_policy",
+      "label": "Default Sensitive Data Policy",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.token.API.Get": [
+    {
+      "path": "spec.state",
+      "label": "Token state",
+      "format": "enum",
+      "values": [
+        "UNKNOWN",
+        "VALID",
+        "EXPIRED"
+      ]
+    },
+    {
+      "path": "spec.type",
+      "label": "Token type code",
+      "format": "number"
+    },
+    {
+      "path": "spec.site_name",
+      "label": "Site name",
+      "format": "name"
+    }
+  ],
+  "ves.io.schema.trusted_ca_list.API.Get": [
+    {
+      "path": "spec.infos",
+      "label": "Reported Root CA certificates",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.tunnel.API.Get": [
+    {
+      "path": "spec.tunnel_type",
+      "label": "Tunnel type",
+      "format": "enum",
+      "values": [
+        "IPSEC_PSK",
+        "GRE"
+      ]
+    },
+    {
+      "path": "spec.local_ip.ip_address.auto",
+      "label": "Automatic local address",
+      "format": "presence"
+    },
+    {
+      "path": "spec.local_ip.ip_address.ip_address",
+      "label": "Configured local address",
+      "format": "presence"
+    },
+    {
+      "path": "spec.local_ip.intf",
+      "label": "Local interface",
+      "format": "presence"
+    },
+    {
+      "path": "spec.remote_ip.ip.ipv4",
+      "label": "IPv4 remote endpoint",
+      "format": "presence"
+    },
+    {
+      "path": "spec.remote_ip.ip.ipv6",
+      "label": "IPv6 remote endpoint",
+      "format": "presence"
+    },
+    {
+      "path": "spec.remote_ip.ip.dual_stack",
+      "label": "Dual-stack remote endpoint",
+      "format": "presence"
+    },
+    {
+      "path": "spec.remote_ip.endpoints.endpoints",
+      "label": "Remote endpoint mappings",
+      "format": "map-count"
+    }
+  ],
+  "ves.io.schema.usb_policy.API.Get": [
+    {
+      "path": "spec.allowed_devices",
+      "label": "Allowed device entries",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.user_identification.API.Get": [
+    {
+      "path": "spec.rules",
+      "label": "Identification rules",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.observability.synthetic_monitor.v1_dns_monitor.API.Get": [
+    {
+      "path": "spec.domain",
+      "label": "Monitored DNS domain",
+      "format": "hostname"
+    },
+    {
+      "path": "spec.protocol",
+      "label": "DNS transport",
+      "format": "enum",
+      "values": [
+        "UDP",
+        "TCP"
+      ]
+    },
+    {
+      "path": "spec.record_type",
+      "label": "DNS record type",
+      "format": "enum",
+      "values": [
+        "A",
+        "AAAA",
+        "CNAME",
+        "MX",
+        "NS",
+        "PTR",
+        "TXT",
+        "SOA",
+        "SRV"
+      ]
+    },
+    {
+      "path": "spec.lookup_timeout",
+      "label": "Lookup timeout",
+      "format": "number"
+    },
+    {
+      "path": "spec.name_servers",
+      "label": "Name servers",
+      "format": "count"
+    },
+    {
+      "path": "spec.external_sources",
+      "label": "Monitoring sources",
+      "format": "count"
+    },
+    {
+      "path": "spec.on_failure_count",
+      "label": "Failure threshold",
+      "format": "number"
+    },
+    {
+      "path": "spec.interval_30_secs",
+      "label": "30-second interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_1_min",
+      "label": "1-minute interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_5_mins",
+      "label": "5-minute interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_15_mins",
+      "label": "15-minute interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_30_mins",
+      "label": "30-minute interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_1_hour",
+      "label": "1-hour interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_6_hours",
+      "label": "6-hour interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_12_hours",
+      "label": "12-hour interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_1_day",
+      "label": "1-day interval",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.observability.synthetic_monitor.v1_http_monitor.API.Get": [
+    {
+      "path": "spec.get",
+      "label": "GET probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.head",
+      "label": "HEAD probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.options",
+      "label": "OPTIONS probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.post",
+      "label": "POST probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.put",
+      "label": "PUT probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.patch",
+      "label": "PATCH probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.delete",
+      "label": "DELETE probe",
+      "format": "presence"
+    },
+    {
+      "path": "spec.response_timeout",
+      "label": "Response timeout",
+      "format": "number"
+    },
+    {
+      "path": "spec.response_codes",
+      "label": "Expected response codes",
+      "format": "count"
+    },
+    {
+      "path": "spec.follow_redirects",
+      "label": "Follow redirects",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.ignore_cert_errors",
+      "label": "Ignore certificate errors",
+      "format": "boolean"
+    },
+    {
+      "path": "spec.sni_host",
+      "label": "TLS SNI host",
+      "format": "hostname"
+    },
+    {
+      "path": "spec.external_sources",
+      "label": "Monitoring sources",
+      "format": "count"
+    },
+    {
+      "path": "spec.on_failure_count",
+      "label": "Failure threshold",
+      "format": "number"
+    },
+    {
+      "path": "spec.interval_30_secs",
+      "label": "30-second interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_1_min",
+      "label": "1-minute interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_5_mins",
+      "label": "5-minute interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_15_mins",
+      "label": "15-minute interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_30_mins",
+      "label": "30-minute interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_1_hour",
+      "label": "1-hour interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_6_hours",
+      "label": "6-hour interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_12_hours",
+      "label": "12-hour interval",
+      "format": "presence"
+    },
+    {
+      "path": "spec.interval_1_day",
+      "label": "1-day interval",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.virtual_host.API.Get": [
+    {
+      "path": "spec.state",
+      "label": "Deployment state",
+      "format": "enum",
+      "values": [
+        "VIRTUAL_HOST_READY",
+        "VIRTUAL_HOST_PENDING_VERIFICATION",
+        "VIRTUAL_HOST_VERIFICATION_FAILED",
+        "VIRTUAL_HOST_PENDING_DNS_DELEGATION",
+        "VIRTUAL_HOST_PENDING_A_RECORD",
+        "VIRTUAL_HOST_DNS_A_RECORD_ADDED",
+        "VIRTUAL_HOST_INTERNET_NLB_PENDING_CREATION",
+        "VIRTUAL_HOST_INTERNET_NLB_CREATION_FAILED",
+        "VIRTUAL_HOST_PENDING_AAAA_RECORD",
+        "VIRTUAL_HOST_DNS_AAAA_RECORD_ADDED",
+        "VIRTUAL_HOST_PENDING_DUALSTACK_RECORDS",
+        "VIRTUAL_HOST_DNS_DUALSTACK_RECORDS_ADDED"
+      ]
+    },
+    {
+      "path": "spec.type",
+      "label": "Virtual Host type",
+      "format": "enum",
+      "values": [
+        "VIRTUAL_SERVICE",
+        "HTTP_LOAD_BALANCER",
+        "API_GATEWAY",
+        "TCP_LOAD_BALANCER",
+        "PROXY",
+        "CDN_LOAD_BALANCER",
+        "NGINX_SERVER",
+        "UDP_LOAD_BALANCER"
+      ]
+    },
+    {
+      "path": "spec.proxy",
+      "label": "Proxy type",
+      "format": "enum",
+      "values": [
+        "UDP_PROXY",
+        "SMA_PROXY",
+        "DNS_PROXY",
+        "ZTNA_PROXY",
+        "UZTNA_PROXY",
+        "TMM_HTTP_PROXY",
+        "TMM_HTTPS_PROXY",
+        "TMM_TCP_PROXY",
+        "TMM_UDP_PROXY",
+        "TMM_QUIC_PROXY"
+      ]
+    },
+    {
+      "path": "spec.domains",
+      "label": "Configured domains",
+      "format": "count"
+    },
+    {
+      "path": "spec.routes",
+      "label": "Routes",
+      "format": "references"
+    },
+    {
+      "path": "spec.advertise_policies",
+      "label": "Advertise Policies",
+      "format": "references"
+    },
+    {
+      "path": "spec.idle_timeout",
+      "label": "Idle timeout",
+      "format": "number"
+    },
+    {
+      "path": "spec.connection_idle_timeout",
+      "label": "Connection idle timeout",
+      "format": "number"
+    },
+    {
+      "path": "spec.max_requests_per_connection",
+      "label": "Maximum requests per connection",
+      "format": "number"
+    },
+    {
+      "path": "spec.auto_cert_info.auto_cert_expiry",
+      "label": "Automatic certificate expiry",
+      "format": "timestamp"
+    }
+  ],
+  "ves.io.schema.virtual_k8s.API.Get": [
+    {
+      "path": "spec.default_flavor_ref",
+      "label": "Default Workload Flavor",
+      "format": "reference"
+    },
+    {
+      "path": "spec.vsite_refs",
+      "label": "Virtual Sites",
+      "format": "references"
+    },
+    {
+      "path": "spec.disabled",
+      "label": "Virtual Kubernetes disabled",
+      "format": "presence"
+    },
+    {
+      "path": "spec.isolated",
+      "label": "Isolation configured",
+      "format": "presence"
+    }
+  ],
+  "ves.io.schema.virtual_network.API.Get": [
+    {
+      "path": "spec.global_network",
+      "label": "Global network",
+      "format": "presence"
+    },
+    {
+      "path": "spec.site_local_network",
+      "label": "Site-local network",
+      "format": "presence"
+    },
+    {
+      "path": "spec.site_local_inside_network",
+      "label": "Site-local inside network",
+      "format": "presence"
+    },
+    {
+      "path": "spec.static_routes",
+      "label": "IPv4 static routes",
+      "format": "count"
+    },
+    {
+      "path": "spec.static_v6_routes",
+      "label": "IPv6 static routes",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.virtual_site.API.Get": [
+    {
+      "path": "spec.site_type",
+      "label": "Site type",
+      "format": "enum",
+      "values": [
+        "INVALID",
+        "REGIONAL_EDGE",
+        "CUSTOMER_EDGE",
+        "NGINX_ONE"
+      ]
+    },
+    {
+      "path": "spec.site_selector.expressions",
+      "label": "Selector expressions",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.voltshare_admin_policy.API.Get": [
+    {
+      "path": "spec.author_restrictions.allow_all",
+      "label": "Allow all authors",
+      "format": "presence"
+    },
+    {
+      "path": "spec.max_validity_duration",
+      "label": "Maximum validity duration",
+      "format": "duration"
+    },
+    {
+      "path": "spec.author_restrictions.allow_list",
+      "label": "Author allow list",
+      "format": "presence"
+    },
+    {
+      "path": "spec.author_restrictions.deny_all",
+      "label": "Deny all authors",
+      "format": "presence"
+    },
+    {
+      "path": "spec.author_restrictions.deny_list",
+      "label": "Author deny list",
+      "format": "presence"
+    },
+    {
+      "path": "spec.user_restrictions",
+      "label": "User restrictions",
+      "format": "count"
+    }
+  ],
+  "ves.io.schema.waf_exclusion_policy.API.Get": [
+    {
+      "path": "spec.waf_exclusion_rules",
+      "label": "WAF exclusion rules",
+      "format": "count"
+    }
+  ]
+}

@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import contextRegression from "../bench/capability-routing/context-regression.json";
 import development from "../bench/capability-routing/development.json";
 import { MarketplaceManager } from "../src/extensibility/plugins/marketplace";
 import consoleDocuments from "../src/internal-urls/console-release-documents.generated.json";
+import { builtinCommandClassifications } from "../src/routing/builtin-command-classifications";
 import {
 	analyzeCapabilityRequest,
 	type CapabilityCandidate,
@@ -14,8 +16,14 @@ import {
 	retrieveCapabilities as retrieve,
 	validateCapabilitySelection,
 } from "../src/routing/capability-classification";
-import { nativeClassifications } from "../src/routing/native-classifications";
+import { contextRequiredClauses, referencesPreviousResult } from "../src/routing/context-admission";
+import {
+	baseClassifications,
+	nativeClassifications,
+	tenantClassifications,
+} from "../src/routing/native-classifications";
 import { loadPluginClassifications } from "../src/routing/plugin-classifications";
+import { BUILTIN_SLASH_COMMAND_DEFS } from "../src/slash-commands/builtin-registry";
 import { BUILTIN_TOOLS, HIDDEN_TOOLS } from "../src/tools";
 
 function plugin(name: string, anchors: string[], marketplace = "first-party"): CapabilityCandidate {
@@ -48,6 +56,17 @@ describe("shared capability classification", () => {
 			Object.keys({ ...BUILTIN_TOOLS, ...HIDDEN_TOOLS }).sort(),
 		);
 		for (const name of Object.keys(HIDDEN_TOOLS)) expect(nativeClassifications[name]).toBeNull();
+	});
+
+	test("audits every built-in slash command and keeps only mixed operations in both catalogs", () => {
+		expect(Object.keys(builtinCommandClassifications).sort()).toEqual(
+			BUILTIN_SLASH_COMMAND_DEFS.map(({ name }) => name).sort(),
+		);
+		expect(
+			Object.keys(tenantClassifications)
+				.filter(name => name in baseClassifications)
+				.sort(),
+		).toEqual(["tls_audit", "waf_signatures", "xc_configuration_guidance", "xcsh_blindfold", "xcsh_console"]);
 	});
 
 	test("retrieves and validates the native Support capability for plain ticket questions", () => {
@@ -537,13 +556,13 @@ describe("conversational Console guidance", () => {
 	test("grounded follow-ups keep their prior destination and recheck Chrome availability", () => {
 		const followUp = "What about in Multi-Cloud App Connect?";
 		const context = { consoleNavigation: { query: "rate limiting" }, previousChromeView: "audit-logs" };
-		const request = analyzeCapabilityRequest(followUp, false, context);
+		const request = analyzeCapabilityRequest(followUp, false, false, context);
 		expect(request.clauses[0]?.consoleNavigation).toEqual({
 			query: "rate limiting",
 			workspace: "multi-cloud-app-connect",
 		});
 		expect(retrieve(request, [navigation, chromeConsole]).candidates).toEqual([navigation]);
-		const range = analyzeCapabilityRequest("Can you show me the last 24 hours instead?", false, context);
+		const range = analyzeCapabilityRequest("Can you show me the last 24 hours instead?", false, false, context);
 		expect(retrieve(range, [navigation, chromeConsole]).candidates).toEqual([chromeConsole]);
 		expect(retrieve(range, [navigation, ...chromeNeighbors]).candidates).toEqual([]);
 		expect(
@@ -644,7 +663,7 @@ describe("catalog-backed Console paraphrases", () => {
 		const question = "Which tab is that under?";
 		expect(analyzeCapabilityRequest(question).clauses.some(clause => clause.consoleNavigation)).toBe(false);
 		expect(
-			analyzeCapabilityRequest(question, false, {
+			analyzeCapabilityRequest(question, false, false, {
 				consoleNavigation: { query: "dns-zone", namespace: "demo" },
 			}).clauses[0]?.consoleNavigation,
 		).toEqual({ query: "dns-zone", namespace: "demo" });
@@ -736,4 +755,24 @@ test("routes a create load balancer how-to to guidance without classifying a mut
 		'Someone said "How can I create a load balancer?"',
 	])
 		expect(analyzeCapabilityRequest(question).clauses.some(clause => clause.consoleWalkthrough)).toBeFalse();
+});
+
+test.each([
+	"And what about the HTTP load balancers in example-old?",
+	"Now how about load balancers in namespace example-old?",
+])("requires an authenticated context for a named inventory follow-up: %s", prompt => {
+	expect(contextRequiredClauses(prompt)).toEqual([1]);
+	expect(referencesPreviousResult(prompt)).toBe(true);
+});
+
+test.each([
+	"Show those again.",
+	"And what about those in example-old?",
+	"And what about the HTTP load balancers in example-old with the same owner?",
+])("keeps dependent follow-ups tied to the previous result: %s", prompt => {
+	expect(referencesPreviousResult(prompt)).toBe(true);
+});
+
+test.each(contextRegression.clauses)("$id marks only positive tenant clauses", ({ prompt, tenantClauses }) => {
+	expect(contextRequiredClauses(prompt)).toEqual(tenantClauses);
 });

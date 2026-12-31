@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+	fallbackHealthCheckAnalysis,
 	type HealthCheckAnalysisEvidence,
 	prepareHealthCheckAnalysis,
 	renderHealthCheckAnalysis,
@@ -108,4 +109,27 @@ test("renders the deployment footprint alongside probe and Local Status findings
 	expect(markdown).not.toMatch(/Utility model|example-test-credential/);
 	expect(renderHealthCheckAnalysis('{"summary":"Fixture","usedBy":null}', secrets, {})).toBe("Fixture");
 	expect(renderHealthCheckAnalysis("unstructured response", secrets, {})).toBeUndefined();
+});
+
+test("grounds a provider-independent fallback in each verified evidence population", () => {
+	const report = fallbackHealthCheckAnalysis("## Health Check", ["hidden-token"], {
+		probeReports: { partial: true, siteCounts: { passing: 2, failing: 1 }, failureReasons: ["timeout"] },
+		probeSettings: { Probe: "HTTP GET /ready", Interval: "5 seconds", "Host header": "hidden-token" },
+		localStatusSites: {
+			reportingSites: 4,
+			checkedSites: 1,
+			unavailableSites: 3,
+			conditionSiteCounts: [{ condition: "Operational", result: "Ready", sites: 1 }],
+		},
+	});
+	expect(report).toContain("Reporting sites included 2 passing and 1 failing.");
+	expect(report).toContain("Probe coverage is partial.");
+	expect(report).toContain("Local Status checked 1 of 4 reporting sites.");
+	expect(report).toContain("Probe: HTTP GET /ready");
+	expect(report).toContain("\\[Redacted\\]");
+	expect(report).not.toContain("hidden-token");
+});
+
+test("labels missing site-level outcomes as unavailable", () => {
+	expect(fallbackHealthCheckAnalysis("## Health Check", [], {})).toBe("Site-level probe outcomes are unavailable.");
 });

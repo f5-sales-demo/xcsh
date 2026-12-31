@@ -83,6 +83,7 @@ describe("AI Assistant entry points", () => {
 			ctx: {
 				sessionManager: f.owner,
 				session: {
+					hasAuthenticatedXcContext: () => true,
 					promptAIAssistant: (question: string) => getAIAssistantConversation(f.owner).ask(f.context, question),
 				},
 				editor,

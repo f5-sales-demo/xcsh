@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Tool as ModelTool } from "@f5-sales-demo/pi-ai";
 import { HerdrClient } from "../herdr/client";
 import { HerdrInteractionBridge } from "../herdr/interactions";
 import {
@@ -63,6 +64,7 @@ import {
 	inventoryResourceType,
 	inventoryTitle,
 	isHealthCheckRoute,
+	isInventoryCollectionReport,
 	isOriginPoolRoute,
 	isSharedInventory,
 	newConsoleInventoryQuery,
@@ -75,6 +77,8 @@ import {
 	readInventoryAcrossNamespaces,
 } from "../services/console-inventory-read";
 import {
+	assertCurrentConversationContext,
+	bindConversationContext,
 	type ContextExecutionSnapshot,
 	captureContextExecution,
 	captureNextContextExecution,
@@ -110,6 +114,7 @@ import {
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
 import type { InventoryAnalysis } from "../services/inventory-analysis";
+import { readInventoryCollectionReport } from "../services/inventory-collection-report";
 import { hasInventoryResourceReader, readInventoryResourceDocument } from "../services/inventory-resource-read";
 import {
 	mayClassifyOriginPools,
@@ -329,15 +334,30 @@ import {
 	type CapabilityReference,
 	type CapabilityRequest,
 	type CapabilitySelection,
+	clientSideDefenseDefinitionUri,
 	isChromeConsoleOperation,
 	isInstalledChromeConsole,
 	isRestrictedCapabilityRequest,
 	prepareCapabilityNativeCall,
+	prepareGroundedDocumentationCall,
 	prepareSchemaDocumentationCall,
 	retrieveCapabilities,
+	terraformLoadBalancerExampleUri,
 	validateCapabilitySelection,
 } from "../routing/capability-classification";
 import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "../routing/cloudstatus-intent";
+import {
+	authenticatedClassificationContext,
+	ConversationContextError,
+	canReadFreshHttpInventory,
+	contextAdmissionProblem,
+	contextChangedMessage,
+	contextRequiredClauses,
+	contextRequiredMessage,
+	referencesPreviousResult,
+	tenantReferenceChangedMessage,
+} from "../routing/context-admission";
+import { isTenantOnlyNativeTool, publicNativeTool } from "../routing/context-tool-discovery";
 import { isReportedDocsRequest } from "../routing/docs-intent";
 import {
 	evaluateHolmesIntent,
@@ -380,11 +400,12 @@ import {
 	modelFamilyProvider,
 	modelSelector,
 	resolveCommittedFamily,
+	resolveCommittedFamilyPlan,
 	reviewModelFamily,
 	validateModelFamily,
 } from "../routing/model-families";
-import { ModelFamilyReviewError } from "../routing/model-family-registry";
-import { nativeClassifications } from "../routing/native-classifications";
+import { familyTierEffort, ModelFamilyReviewError, sameModelRoute } from "../routing/model-family-registry";
+import { nativeCallNeedsContext, nativeClassificationsForContext } from "../routing/native-classifications";
 import { loadPluginClassifications, ownsPluginCapability } from "../routing/plugin-classifications";
 import { MAP_TOOL_NAME, regionalEdgeMapIntent } from "../routing/regional-edge-intent";
 import {
@@ -417,7 +438,7 @@ import {
 } from "../routing/xc-context-classification";
 import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
-import { requestedDocsLocale } from "../services/docs";
+import { type DocsResult, formatClientSideDefenseDefinition, requestedDocsLocale } from "../services/docs";
 import { isTenantOverviewFieldId, type TenantOverviewFieldId } from "../services/tenant-overview-fields";
 import { ADMIN_LOGIN_OPTIONS_ROUTE } from "../services/tenant-overview-paths";
 import { quotaRequestHasWrite, type TenantQuotaIntent } from "../services/tenant-quota-intent";
@@ -457,6 +478,7 @@ import {
 	collectDiscoverableTools,
 	type DiscoverableTool,
 	type DiscoverableToolSearchIndex,
+	getDiscoverableTool,
 	searchDiscoverableTools,
 } from "../tools/discoverable-tool-metadata";
 import { outputMeta } from "../tools/output-meta";
@@ -702,6 +724,7 @@ export interface AgentSessionConfig {
 	questionToolNames?: string[];
 	allowedToolNames?: string[];
 	excludedToolNames?: string[];
+	customToolNames?: readonly string[];
 	agent: Agent;
 	sessionManager: SessionManager;
 	settings: Settings;
@@ -958,6 +981,14 @@ export function powerAssertionOptions(mode: "off" | "idle" | "display" | "system
 	};
 }
 
+type PreparedCapabilityRoute = {
+	isCurrent: () => boolean;
+	hints?: CapabilityReference[];
+	message?: string;
+	prepared?: { name: string; arguments: Record<string, unknown> }[];
+	continueWithTools?: boolean;
+};
+
 interface PendingCapabilityChoice {
 	isCurrent: () => boolean;
 	userTimestamp: number;
@@ -1050,6 +1081,7 @@ export class AgentSession {
 	#disposeCall?: Promise<void>;
 	#realtimeContext = new RealtimeContext();
 	#executionSnapshot: ContextExecutionSnapshot | undefined;
+	#classificationTurns = new WeakMap<ContextExecutionSnapshot, { needsContext: boolean; ready: boolean }>();
 
 	/** Tracks pending steering messages for UI display. Removed when delivered. */
 	#steeringMessages: string[] = [];
@@ -1148,9 +1180,10 @@ export class AgentSession {
 
 	#baseSystemPrompt: string;
 	#discoverableTools = new Map<string, DiscoverableTool>();
-	#discoverableToolSearchIndex: DiscoverableToolSearchIndex | null = null;
+	#discoverableToolSearchIndex: { index: DiscoverableToolSearchIndex; contextReady: boolean } | null = null;
 	#rpcHostToolNames = new Set<string>();
 	#extensionToolNames = new Set<string>();
+	readonly #customToolNames: ReadonlySet<string>;
 
 	// TTSR manager for time-traveling stream rules
 	#ttsrManager: TtsrManager | undefined = undefined;
@@ -1261,6 +1294,7 @@ export class AgentSession {
 		this.#extensionToolNames = new Set(
 			config.extensionRunner?.getAllRegisteredTools?.().map(tool => tool.definition.name) ?? [],
 		);
+		this.#customToolNames = new Set(config.customToolNames);
 		this.#skills = config.skills ?? [];
 		this.#skillWarnings = config.skillWarnings ?? [];
 		this.#customCommands = config.customCommands ?? [];
@@ -1453,6 +1487,13 @@ export class AgentSession {
 		this.agent.setConversationTurnScope?.(async (action, followUp) => {
 			if (followUp) this.#executionSnapshot = captureNextContextExecution(this.settings);
 			const snapshot = this.#executionSnapshot ?? captureContextExecution(this.settings);
+			if (followUp && this.#activeHumanQuestion && !/^\s*[/!]/.test(this.#activeHumanQuestion)) {
+				this.#recordConversationContext(
+					snapshot,
+					this.#contextForQuestion(this.#activeHumanQuestion).needsContext,
+					this.#classificationContextReady(snapshot),
+				);
+			}
 			return runWithContextExecution(snapshot, async () => {
 				if (followUp) await this.refreshBaseSystemPrompt();
 				return action();
@@ -2291,7 +2332,18 @@ export class AgentSession {
 			this.#turnPhase.endTool(event.toolCallId);
 		}
 		if (event.type === "message_end" && event.message.role === "assistant" && event.message.usage) {
-			this.#contextProfileCollector.recordProviderUsage(this.agent.state.model, event.message.usage);
+			const message = event.message;
+			this.#contextProfileCollector.recordProviderUsage(this.agent.state.model, message.usage);
+			const definition = this.modelFamily && getModelFamilyDefinition(this.modelFamily);
+			if (
+				this.#planModeState?.enabled &&
+				definition?.planModel &&
+				this.#committedFamily?.plan === `${message.provider}/${message.model}` &&
+				message.stopReason === "error" &&
+				[401, 403, 404].some(status => status === message.recoveryFailure?.status) &&
+				!message.errorMessage?.includes("/model")
+			)
+				message.errorMessage = `${message.errorMessage ?? "Plan assignment access failed."} Recheck access in /model.`;
 		}
 		// When a user message starts, check if it's from either queue and remove it BEFORE emitting
 		// This ensures the UI sees the updated queue state
@@ -2918,6 +2970,10 @@ export class AgentSession {
 
 	getFamilyVisionModel(): Model | undefined {
 		const family = this.#activeModelFamily();
+		if (family && this.#planModeState?.enabled && getModelFamilyDefinition(family.id).planModel) {
+			const plan = resolveCommittedFamilyPlan(this.#modelRegistry, family)?.model;
+			return plan?.input.includes("image") ? plan : undefined;
+		}
 		const routes = family && resolveCommittedFamily(this.#modelRegistry, family);
 		if (!routes) return;
 		return [this.model, routes.models.balanced, routes.models.frontier, routes.models.utility, routes.plan].find(
@@ -2970,7 +3026,7 @@ export class AgentSession {
 		});
 	}
 
-	async authorizeFamilyRequest(requested: Model) {
+	async authorizeFamilyRequest(requested: Model, planning?: boolean) {
 		const selection = this.#activeModelFamily();
 		if (!selection || !this.#permittedFamilyProvider(selection.id))
 			throw new ModelFamilyRequiredError("Choose a qualified model family with /model.");
@@ -2980,10 +3036,27 @@ export class AgentSession {
 			selection.id === VERTEX_FAMILY_ID ? this.sessionId : (this.agent.sessionId ?? this.sessionId),
 			selection,
 			requested,
+			planning,
 		);
 		if (!current() || this.#activeModelFamily() !== selection)
 			throw new Error("The model family changed before the request started.");
 		return authorized;
+	}
+
+	/** Recheck the dedicated Plan route and effort on provider continuations. */
+	async authorizeFamilyAnswerRequest(requested: Model, messages: readonly Message[]) {
+		const family = this.#activeModelFamily();
+		const policy = family && getModelFamilyDefinition(family.id).planModel;
+		const inPlan = !!this.#planModeState?.enabled;
+		if (!family || !policy || (policy.id !== requested.id && !(inPlan && family.plan === modelSelector(requested))))
+			return { ...(await this.authorizeFamilyRequest(requested)), planEffort: undefined };
+		if (!inPlan) throw new ModelFamilyRequiredError("Resume the request with a Default work assignment.");
+		const { model: plan, effort } = this.#requiredPlanModel(family);
+		if (!sameModelRoute(plan, requested))
+			throw new ModelFamilyRequiredError("The Plan assignment changed. Resubmit the Plan Mode request.");
+		this.#assertPlanImageSupport(plan, messages);
+		const authorization = await this.#authorizePlanModel(plan);
+		return { ...authorization, planEffort: effort };
 	}
 
 	getSupportSynopsisInputBudget(): number {
@@ -3046,10 +3119,7 @@ export class AgentSession {
 		const previousEditMode = this.#resolveActiveEditMode();
 		const target = models.balanced;
 		validate?.(target);
-		const thinking = this.#resolveTargetThinkingLevel(
-			target,
-			definition.balancedEffort === "high" ? ThinkingLevel.High : ThinkingLevel.Medium,
-		);
+		const thinking = this.#resolveTargetThinkingLevel(target, familyTierEffort(definition, "balanced"));
 		const state = { modelFamily: selection };
 		let modelChanged = false;
 		try {
@@ -4288,12 +4358,68 @@ export class AgentSession {
 		this.#discoverableToolSearchIndex = null;
 	}
 
-	/**
-	 * Get the names of currently active tools.
-	 * Returns the names of tools currently set on the agent.
-	 */
+	hasAuthenticatedXcContext(): boolean {
+		return this.#classificationContextReady(captureNextContextExecution(this.settings));
+	}
+
+	#toolDiscoveryContextReady(): boolean {
+		const current = currentContextExecution();
+		if (!current) return this.hasAuthenticatedXcContext();
+		return isUnchangedConsoleExecution(this.settings, current) && this.#classificationContextReady(current);
+	}
+
+	#isNativeTool(name: string): boolean {
+		return (
+			!this.#extensionToolNames.has(name) && !this.#rpcHostToolNames.has(name) && !this.#customToolNames.has(name)
+		);
+	}
+
+	#modelToolDefinition(tool: ModelTool & { label?: string }, ready: boolean) {
+		return ready || !this.#isNativeTool(tool.name) ? tool : publicNativeTool(tool);
+	}
+
+	getModelToolDefinition(name: string, contextReady = this.#toolDiscoveryContextReady()) {
+		const tool = this.getToolByName(name);
+		return tool && this.#modelToolDefinition(tool, contextReady);
+	}
+
+	getModelActiveTools(): ModelTool[] {
+		const ready = this.#toolDiscoveryContextReady();
+		return this.agent.state.tools.flatMap(tool => this.#modelToolDefinition(tool, ready) ?? []);
+	}
+
+	projectModelToolDiscovery(context: Context): Context {
+		if (this.#toolDiscoveryContextReady()) return context;
+		const project = (tools: ModelTool[]) => tools.flatMap(tool => this.#modelToolDefinition(tool, false) ?? []);
+		return {
+			...context,
+			tools: context.tools && project(context.tools),
+			messages: context.messages.map(message => {
+				if (message.role === "toolResult" && message.tools) return { ...message, tools: project(message.tools) };
+				if (message.role === "developer" && message.toolsAdded)
+					return { ...message, toolsAdded: project(message.toolsAdded) };
+				return message;
+			}),
+		};
+	}
+
+	assertModelToolChoiceAvailable(choice: ToolChoice | undefined): void {
+		if (!choice || typeof choice === "string") return;
+		const name = "function" in choice ? choice.function.name : choice.name;
+		if (this.#isNativeTool(name) && isTenantOnlyNativeTool(name) && !this.#toolDiscoveryContextReady())
+			throw new ConversationContextError(contextRequiredMessage);
+	}
+
+	/** Names of selected tools available in the effective conversational scope. */
 	getActiveToolNames(): string[] {
-		return this.agent.state.tools.map(t => t.name);
+		const ready = this.#toolDiscoveryContextReady();
+		return this.agent.state.tools
+			.filter(tool => ready || !this.#isNativeTool(tool.name) || !isTenantOnlyNativeTool(tool.name))
+			.map(tool => tool.name);
+	}
+
+	#selectedToolNames(): string[] {
+		return this.agent.state.tools.map(tool => tool.name);
 	}
 
 	/** Complete registry names, including dormant tools, without tool payloads. */
@@ -4303,7 +4429,7 @@ export class AgentSession {
 
 	/** Numeric-only prompt/tool/provider-call profile. Raw context is never retained. */
 	getContextProfile(): ContextProfile {
-		this.#contextProfileCollector.setPrompt(this.systemPrompt, this.agent.state.tools);
+		this.#contextProfileCollector.setPrompt(this.systemPrompt, this.getModelActiveTools());
 		this.#contextProfileCollector.setDeferredTools(
 			Array.from(this.#toolRegistry.values()).filter(tool => !this.getActiveToolNames().includes(tool.name)),
 		);
@@ -4351,27 +4477,38 @@ export class AgentSession {
 		}
 	}
 
-	getDiscoverableTools(): DiscoverableTool[] {
-		return Array.from(this.#discoverableTools.values()).filter(tool => {
+	getDiscoverableTools(contextReady = this.#toolDiscoveryContextReady()): DiscoverableTool[] {
+		return Array.from(this.#discoverableTools.values()).flatMap(tool => {
+			if (!contextReady && this.#isNativeTool(tool.name)) {
+				const original = this.#toolRegistry.get(tool.name);
+				const projected = original && publicNativeTool(original);
+				if (!projected) return [];
+				if (projected && projected !== original) return [getDiscoverableTool(projected)];
+			}
 			if (tool.name === "request_user_input_async")
-				return (
-					asyncQuestionsSupported(this.model, this.#taskDepth) && this.#questionToolNames?.has(tool.name) !== false
-				);
+				return asyncQuestionsSupported(this.model, this.#taskDepth) &&
+					this.#questionToolNames?.has(tool.name) !== false
+					? [tool]
+					: [];
 			if (tool.name === "request_user_input")
-				return (
-					this.#taskDepth === 0 &&
+				return this.#taskDepth === 0 &&
 					(this.#planModeState?.enabled || this.settings.get("interactions.waitingInDefault")) &&
 					this.#questionToolNames?.has(tool.name) !== false
-				);
-			return true;
+					? [tool]
+					: [];
+			return [tool];
 		});
 	}
 
 	getDiscoverableToolSearchIndex(): DiscoverableToolSearchIndex {
-		if (!this.#discoverableToolSearchIndex) {
-			this.#discoverableToolSearchIndex = buildDiscoverableToolSearchIndex(this.getDiscoverableTools());
+		const contextReady = this.#toolDiscoveryContextReady();
+		if (this.#discoverableToolSearchIndex?.contextReady !== contextReady) {
+			this.#discoverableToolSearchIndex = {
+				index: buildDiscoverableToolSearchIndex(this.getDiscoverableTools(contextReady)),
+				contextReady,
+			};
 		}
-		return this.#discoverableToolSearchIndex;
+		return this.#discoverableToolSearchIndex.index;
 	}
 
 	searchDiscoverableTools(query: string, limit: number) {
@@ -4380,7 +4517,7 @@ export class AgentSession {
 			query,
 			limit,
 			this.getActiveToolNames(),
-			name => this.#toolRegistry.has(name),
+			name => Boolean(this.getModelToolDefinition(name)),
 		);
 	}
 
@@ -4388,8 +4525,9 @@ export class AgentSession {
 		const eligible = new Set(this.getDiscoverableTools().map(tool => tool.name));
 		const activated = toolNames.filter(name => eligible.has(name) && this.#toolRegistry.has(name));
 		if (activated.length === 0) return [];
-		await this.#applyActiveToolsByName([...this.getActiveToolNames(), ...activated]);
-		return [...new Set(activated)].filter(name => this.getActiveToolNames().includes(name));
+		await this.#applyActiveToolsByName([...this.#selectedToolNames(), ...activated]);
+		const active = new Set(this.getActiveToolNames());
+		return [...new Set(activated)].filter(name => active.has(name));
 	}
 
 	async #applyActiveToolsByName(toolNames: string[], options?: { isCurrent?: () => boolean }): Promise<void> {
@@ -4483,7 +4621,7 @@ export class AgentSession {
 		const revision = ++this.#promptBuildRevision;
 		const toolRevision = this.#toolChangeRevision;
 		const modelRevision = this.#modelChangeRevision;
-		const activeToolNames = this.getActiveToolNames();
+		const activeToolNames = this.#selectedToolNames();
 		const rebuiltPrompt = await this.#rebuildSystemPrompt(activeToolNames, this.#toolRegistry);
 		if (
 			!configurationCurrent() ||
@@ -4505,7 +4643,7 @@ export class AgentSession {
 	/** Replace extension-owned tools after plugin installation, upgrade, disablement, or removal. */
 	async refreshExtensionTools(): Promise<void> {
 		if (!this.#extensionRunner) return;
-		const previousActiveToolNames = this.getActiveToolNames();
+		const previousActiveToolNames = this.#selectedToolNames();
 		const previousExtensionToolNames = new Set(this.#extensionToolNames);
 		for (const name of this.#extensionToolNames) this.#toolRegistry.delete(name);
 
@@ -4556,7 +4694,7 @@ export class AgentSession {
 		}
 
 		const previousRpcHostToolNames = new Set(this.#rpcHostToolNames);
-		const previousActiveToolNames = this.getActiveToolNames();
+		const previousActiveToolNames = this.#selectedToolNames();
 		for (const name of previousRpcHostToolNames) {
 			this.#toolRegistry.delete(name);
 		}
@@ -4699,6 +4837,12 @@ export class AgentSession {
 	}
 
 	async applyPlanModeModel(): Promise<void> {
+		const family = this.#committedFamily;
+		if (family && getModelFamilyDefinition(family.id).planModel) {
+			await this.#assertModelFamilyReady();
+			await this.#selectDedicatedPlan(family, this.#modelChangeGuard(true));
+			return;
+		}
 		if (this.#planWorkModel || !this.model) return;
 		const resolved = this.resolveRoleModelWithThinking("plan");
 		if (!resolved.model) return;
@@ -4706,6 +4850,10 @@ export class AgentSession {
 		const effort = resolved.explicitThinkingLevel ? resolved.thinkingLevel : undefined;
 		if (!modelsAreEqual(work.model, resolved.model)) await this.setModelTemporary(resolved.model, effort);
 		else if (effort) this.setThinkingLevel(effort);
+		this.#rememberPlanWorkModel(work);
+	}
+
+	#rememberPlanWorkModel(work: { model: Model; thinkingLevel?: ThinkingLevel }): void {
 		this.#planWorkModel = work;
 		this.sessionManager.appendCustomEntry("plan-work-model", {
 			provider: work.model.provider,
@@ -4714,13 +4862,63 @@ export class AgentSession {
 		});
 	}
 
+	#requiredPlanModel(family: ModelFamilySelection) {
+		const plan = resolveCommittedFamilyPlan(this.#modelRegistry, family);
+		if (plan) return plan;
+		const policy = getModelFamilyDefinition(family.id).planModel;
+		const required = policy?.fallbackToFrontier ? "a reviewed Fable or Opus assignment" : policy?.id;
+		throw new ModelFamilyRequiredError(`Plan Mode requires ${required}. Review and apply the family in /model.`);
+	}
+
+	async #authorizePlanModel(plan: Model) {
+		try {
+			return await this.authorizeFamilyRequest(plan, true);
+		} catch {
+			throw new ModelFamilyRequiredError(
+				`Could not authorize ${modelSelector(plan)} for Plan Mode. Review /model and recheck access.`,
+			);
+		}
+	}
+
+	#assertPlanImageSupport(plan: Model, messages: readonly AgentMessage[]): void {
+		if (
+			!plan.input.includes("image") &&
+			messages.some(
+				message =>
+					"content" in message &&
+					Array.isArray(message.content) &&
+					message.content.some(part => part.type === "image"),
+			)
+		)
+			throw new Error(
+				`The Plan assignment ${modelSelector(plan)} cannot read images. Start a text-only session or review /model.`,
+			);
+	}
+
+	async #selectDedicatedPlan(family: ModelFamilySelection, current: () => boolean, message?: AgentMessage) {
+		const { model: plan, effort } = this.#requiredPlanModel(family);
+		if (message && !this.settings.get("images.blockImages"))
+			this.#assertPlanImageSupport(plan, [...this.messages, message]);
+		const { model } = await this.#authorizePlanModel(plan);
+		if (!current()) return;
+		const work = this.model && { model: this.model, thinkingLevel: this.thinkingLevel };
+		await this.#useHolmesModel(model, "plan", current, effort);
+		if (!current()) return;
+		if (work && !this.#planWorkModel && (!sameModelRoute(work.model, model) || family.plan === family.tiers.frontier))
+			this.#rememberPlanWorkModel(work);
+		return model;
+	}
+
 	async #restorePlanWorkModel(): Promise<void> {
 		let work = this.#planWorkModel;
 		if (!work) return;
 		const family = this.#activeModelFamily();
 		const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
-		if (committed && !Object.values(committed.models).some(model => modelsAreEqual(model, work?.model))) {
-			work = { model: committed.models.balanced, thinkingLevel: ThinkingLevel.Medium };
+		if (family && committed && !Object.values(committed.models).some(model => modelsAreEqual(model, work?.model))) {
+			work = {
+				model: committed.models.balanced,
+				thinkingLevel: familyTierEffort(getModelFamilyDefinition(family.id), "balanced"),
+			};
 		}
 		if (!modelsAreEqual(this.model, work.model)) await this.setModelTemporary(work.model, work.thinkingLevel);
 		this.setThinkingLevel(work.thinkingLevel);
@@ -4736,6 +4934,14 @@ export class AgentSession {
 	}
 
 	async setPlanModeState(state: PlanModeState | undefined): Promise<void> {
+		if (
+			state?.enabled &&
+			!this.#planModeState?.enabled &&
+			this.modelFamily &&
+			getModelFamilyDefinition(this.modelFamily).planModel &&
+			this.isStreaming
+		)
+			throw new AgentBusyError();
 		this.#planModeState = state;
 		this.#syncWaitingToolAvailability();
 		await this.refreshBaseSystemPrompt();
@@ -4880,6 +5086,82 @@ export class AgentSession {
 		}
 	}
 
+	#classificationContextReady(execution: ContextExecutionSnapshot): boolean {
+		return authenticatedClassificationContext(this.contextService?.getStatus(), execution);
+	}
+
+	#contextForQuestion(question: string, verifiedNamespace?: string) {
+		const branch = this.sessionManager.getBranch();
+		const clauses = contextRequiredClauses(question, branch);
+		if (!referencesPreviousResult(question)) return { needsContext: clauses.length > 0, stale: false };
+		let stale = false;
+		const result = (index: number) => ({
+			needsContext: true,
+			stale:
+				stale &&
+				!canReadFreshHttpInventory(
+					question,
+					verifiedNamespace,
+					this.contextService?.getStatus().activeContextBinding,
+					branch,
+					index,
+				),
+		});
+		for (let index = branch.length - 1; index >= 0; index--) {
+			const entry = branch[index]!;
+			if (entry.type === "context_change") stale = true;
+			if (entry.type === "custom_message" && inventoryCard(entry.details)) return result(index);
+			if (entry.type !== "message") continue;
+			const { message } = entry;
+			if (
+				message.role === "assistant" &&
+				message.content.some(part => part.type === "toolCall" && nativeCallNeedsContext(part.name, part.arguments))
+			)
+				return result(index);
+			if (message.role === "user") {
+				const text =
+					typeof message.content === "string"
+						? message.content
+						: message.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+				if (!referencesPreviousResult(text)) break;
+			}
+		}
+		return { needsContext: clauses.length > 0, stale: false };
+	}
+
+	#recordConversationContext(execution: ContextExecutionSnapshot, needsContext: boolean, ready: boolean): void {
+		const admitted = this.#classificationTurns.get(execution);
+		this.#classificationTurns.set(execution, {
+			needsContext: needsContext || admitted?.needsContext === true,
+			ready: admitted?.ready ?? ready,
+		});
+		bindConversationContext(execution, () => {
+			const problem = this.#conversationContextProblem(execution);
+			if (problem) throw new ConversationContextError(problem);
+		});
+	}
+
+	#conversationContextProblem(execution: ContextExecutionSnapshot | undefined, scopedOperation = false) {
+		const turn = execution && this.#classificationTurns.get(execution);
+		if (!execution || !turn || (!turn.needsContext && !scopedOperation)) return;
+		return contextAdmissionProblem(this.settings, execution, this.contextService?.getStatus(), turn.ready);
+	}
+
+	/** Only conversation dispatch uses this check. Explicit CLI and SDK calls retain their own admission. */
+	assertClassificationDispatch(name: string, args: Record<string, unknown>): void {
+		const execution = currentContextExecution();
+		const turn = execution && this.#classificationTurns.get(execution);
+		const scopedOperation = this.#isNativeTool(name) && nativeCallNeedsContext(name, args);
+		if (!turn) {
+			if (scopedOperation && !this.#toolDiscoveryContextReady())
+				throw new ConversationContextError(contextRequiredMessage);
+			return;
+		}
+		const problem = this.#conversationContextProblem(execution, scopedOperation);
+		if (problem) throw new ConversationContextError(problem);
+		if (scopedOperation) turn.needsContext = true;
+	}
+
 	async #submitPrompt(
 		text: string,
 		options?: PromptOptions,
@@ -4908,6 +5190,29 @@ export class AgentSession {
 			!this.#toolChoiceQueue.inspect().length &&
 			(!this.isStreaming || !options?.streamingBehavior);
 		const execution = captureNextContextExecution(this.settings);
+		const naturalLanguage =
+			!reviewed &&
+			!assistantEvidence &&
+			!options?.synthetic &&
+			(options?.attribution ?? "user") === "user" &&
+			!options?.toolChoice &&
+			!/^\s*[/!]/.test(humanText);
+		const contextReady = this.#classificationContextReady(execution);
+		const context = naturalLanguage
+			? this.#contextForQuestion(humanText, contextReady ? execution.environment.XCSH_NAMESPACE : undefined)
+			: undefined;
+		if (context) this.#recordConversationContext(execution, context.needsContext, contextReady);
+		const contextProblem =
+			this.#conversationContextProblem(execution) ?? (context?.stale ? tenantReferenceChangedMessage : undefined);
+		if (contextProblem && !this.isStreaming && !queueAfterLocalRead) {
+			this.endAIAssistantCarryover();
+			await this.#showLocalReadTurn(
+				humanText,
+				async () => ({ message: inventoryMessage(contextProblem, {}) }),
+				options?.signal,
+			);
+			return;
+		}
 
 		const eligibleForLocalRead =
 			identityRequest &&
@@ -4925,8 +5230,12 @@ export class AgentSession {
 			await this.#showLocalReadTurn(
 				humanText,
 				async () => {
-					if (!isUnchangedConsoleExecution(this.settings, execution)) return;
 					const list = contextIntent.kind === "managed-tenants";
+					if (
+						!isUnchangedConsoleExecution(this.settings, execution) ||
+						(list && !this.#classificationContextReady(execution))
+					)
+						return;
 					const page =
 						list && (xcContext === "management" || xcContext === "managed")
 							? await this.contextService?.discoverActiveManagedTenants(options?.signal)
@@ -4950,7 +5259,9 @@ export class AgentSession {
 					this.getPreparedTool(TENANT_OVERVIEW_TOOL) &&
 					resolveTenantOverviewIntent(scopedReadText, this.#previousTenantOverviewFields(execution))));
 		const scopedCurrent = () =>
-			contextIntent?.kind !== "scoped" || isUnchangedConsoleExecution(this.settings, execution);
+			context?.needsContext
+				? !this.#conversationContextProblem(execution)
+				: contextIntent?.kind !== "scoped" || isUnchangedConsoleExecution(this.settings, execution);
 		const explicitXcApi = requestsExplicitXcApi(scopedReadText);
 		const catalog =
 			eligibleForLocalRead && !tenantOverview && !explicitXcApi ? consoleQuestion(scopedReadText) : undefined;
@@ -4996,6 +5307,7 @@ export class AgentSession {
 						};
 				},
 				options?.signal,
+				execution,
 			);
 			return;
 		}
@@ -5059,6 +5371,7 @@ export class AgentSession {
 						: this.#readInventoryTurn(localHttp, options?.signal, cardId);
 				},
 				options?.signal,
+				execution,
 			);
 			return;
 		}
@@ -5127,6 +5440,7 @@ export class AgentSession {
 					);
 				},
 				options?.signal,
+				execution,
 			);
 			return;
 		}
@@ -5168,6 +5482,7 @@ export class AgentSession {
 					};
 				},
 				options?.signal,
+				execution,
 			);
 			return;
 		}
@@ -5271,7 +5586,7 @@ export class AgentSession {
 			await modelSelection;
 			if (!this.#isPromptCurrent(generation)) return;
 		}
-		this.#executionSnapshot = captureContextExecution(this.settings);
+		this.#executionSnapshot = naturalLanguage ? execution : captureContextExecution(this.settings);
 		return runWithContextExecution(this.#executionSnapshot, async () => {
 			if (
 				!options?.synthetic &&
@@ -5727,7 +6042,7 @@ export class AgentSession {
 	}
 
 	async #answerConsoleQuestion(question: string, query: ConsoleQuery, generation: number, signal?: AbortSignal) {
-		const execution = captureNextContextExecution(this.settings);
+		const execution = captureContextExecution(this.settings);
 		const context = consoleContext(execution);
 		const lookup = lookupConsole(context, query);
 		if (lookup.links.length || lookup.matches.length || query.action === "search") return formatConsoleLookup(lookup);
@@ -5767,7 +6082,7 @@ export class AgentSession {
 		if (exact?.kind === "query") return this.#readInventoryTurn({ kind: "list", query: exact.query }, signal);
 		let id = exact?.kind === "list" ? exact.routeId : undefined;
 		if (!id) {
-			const execution = captureNextContextExecution(this.settings);
+			const execution = captureContextExecution(this.settings);
 			const console = consoleContext(execution);
 			if (!console || !inventoryScope(this.contextService?.getStatus()))
 				return explain("Select an XC context with /context before reading inventory.");
@@ -5869,7 +6184,7 @@ export class AgentSession {
 		const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
 		const namespace = status?.activeContextNamespace ?? "";
 		if (!utility) return prepareInventoryAction(undefined, question, namespace, prior?.query);
-		const execution = captureNextContextExecution(this.settings);
+		const execution = captureContextExecution(this.settings);
 		const leaf = this.sessionManager.getLeafId();
 		const controller = new AbortController();
 		const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
@@ -5934,6 +6249,7 @@ export class AgentSession {
 		const context = this.contextService;
 		const client = context?.getActiveApiClient();
 		const status = context?.getStatus();
+		const collectionReport = isInventoryCollectionReport(route);
 		const boundScope = inventoryScope(status);
 		const columns = card?.query.columns ?? [];
 		const row = card?.rows[target.row];
@@ -5950,9 +6266,11 @@ export class AgentSession {
 			target.context !== boundScope ||
 			target.tenant !== card.tenant ||
 			target.name !== name ||
+			(collectionReport &&
+				(target.route !== route.id || target.rowKey !== (card.rowKeys?.[target.row] ?? undefined))) ||
 			target.namespace !== namespace ||
-			!namespace ||
-			!isInventoryObjectName(name)
+			!name ||
+			!(collectionReport ? route.scope.kind === "tenant" || !!namespace : namespace && isInventoryObjectName(name))
 		)
 			throw new InventoryReadError("This resource belongs to an unavailable inventory or context.");
 		const execution = captureNextContextExecution(this.settings);
@@ -5972,28 +6290,44 @@ export class AgentSession {
 		};
 		checkCurrent();
 		signal.throwIfAborted();
-		const verified = await client.readNamespace(namespace, signal);
+		const verified = namespace ? await client.readNamespace(namespace, signal) : undefined;
 		checkCurrent();
-		if (!verified) throw new InventoryReadError("XC could not verify the resource namespace.");
+		if (namespace && !verified) throw new InventoryReadError("XC could not verify the resource namespace.");
 		signal.throwIfAborted();
+		const subject = {
+			namespace: namespace ?? "",
+			tenant: card.tenant,
+			tenantId: execution.delegatedTenant?.tenantId ?? verified?.tenantId,
+			secrets,
+		};
+		const options = {
+			console: consoleContext(execution),
+			siteSummary: true,
+			analyze: (analysis: InventoryAnalysis, analysisSignal: AbortSignal) =>
+				this.#analyzeInventory(analysis, checkCurrent, analysisSignal),
+		};
+		if (collectionReport)
+			return readInventoryCollectionReport({
+				client,
+				route,
+				name,
+				rowKey: card.rowKeys?.[target.row],
+				subject,
+				settings: this.settings,
+				execution,
+				checkCurrent,
+				signal,
+				...options,
+			});
 		return readInventoryResourceDocument(
 			client,
 			route,
 			name,
-			{
-				namespace,
-				tenant: card.tenant,
-				tenantId: execution.delegatedTenant?.tenantId ?? verified.tenantId,
-				secrets,
-			},
+			subject,
 			new Map(columns.map((column, index) => [column, row?.[index] ?? null])),
 			checkCurrent,
 			signal,
-			{
-				console: consoleContext(execution),
-				siteSummary: true,
-				analyze: (analysis, analysisSignal) => this.#analyzeInventory(analysis, checkCurrent, analysisSignal),
-			},
+			options,
 		);
 	}
 
@@ -6147,6 +6481,9 @@ export class AgentSession {
 		const execution = captureNextContextExecution(this.settings);
 		this.endAIAssistantCarryover();
 		await this.#showLocalReadTurn(text, async () => {
+			if (!this.#classificationContextReady(execution))
+				return { message: inventoryMessage(contextRequiredMessage, {}) };
+			this.#recordConversationContext(execution, true, true);
 			const admission = this.#nativeReadAdmission(execution, generation);
 			try {
 				if (!admission.ready() || this.#supportTool() !== support) return;
@@ -6324,6 +6661,7 @@ export class AgentSession {
 		input: string | undefined,
 		read: (publish: (message: CustomMessage) => Promise<void>) => Promise<{ message: CustomMessage } | undefined>,
 		signal?: AbortSignal,
+		execution?: ContextExecutionSnapshot,
 	): Promise<void> {
 		this.#sessionTransitions.assertAvailable();
 		await this.#assertTenantWorkspaceContext();
@@ -6345,8 +6683,22 @@ export class AgentSession {
 					published = true;
 					await this.#publishLocalTurn(input, message);
 				};
-				const result = await read(publish);
-				if (result) await publish(result.message);
+				const before = this.#conversationContextProblem(execution);
+				if (before) {
+					await publish(inventoryMessage(before, {}));
+				} else {
+					try {
+						const result = await (execution
+							? runWithContextExecution(execution, () => read(publish))
+							: read(publish));
+						const after = this.#conversationContextProblem(execution);
+						if (after) await publish(inventoryMessage(after, {}));
+						else if (result) await publish(result.message);
+					} catch (error) {
+						if (!(error instanceof ConversationContextError)) throw error;
+						await publish(inventoryMessage(error.message, {}));
+					}
+				}
 				if (!published || signal?.aborted || !this.#isPromptCurrent(generation)) return "aborted";
 				return failed ? "error" : "stop";
 			}, signal);
@@ -6407,11 +6759,17 @@ export class AgentSession {
 	): Promise<
 		{ message: CustomMessage; analysis?: import("@f5-sales-demo/pi-agent-core").PreparedAnalysis } | undefined
 	> {
+		const admitted = currentContextExecution();
+		const problem = this.#conversationContextProblem(admitted);
+		if (problem) return { message: inventoryMessage(problem, {}) };
 		const context = this.contextService;
 		const status = context?.getStatus();
 		const scope = inventoryScope(status);
 		const client = context?.getActiveApiClient();
-		const execution = captureNextContextExecution(this.settings);
+		const execution =
+			admitted && this.#classificationTurns.get(admitted)?.needsContext
+				? admitted
+				: captureNextContextExecution(this.settings);
 		const tenant = xcContextTenant(execution) ?? status?.activeContextTenant ?? undefined;
 		const mode = execution.delegatedTenant ? "managed_support" : "direct";
 		const input = action.query;
@@ -6511,6 +6869,7 @@ export class AgentSession {
 			const current = context.getStatus();
 			if (
 				!this.#isPromptCurrent(generation) ||
+				this.#conversationContextProblem(execution) ||
 				!onReadBranch() ||
 				current.contextRevision !== status.contextRevision ||
 				inventoryScope(current) !== scope
@@ -7120,7 +7479,8 @@ export class AgentSession {
 			!cancellation.aborted &&
 			this.#isPromptCurrent(generation) &&
 			this.sessionManager === owner &&
-			isUnchangedConsoleExecution(this.settings, execution);
+			isUnchangedConsoleExecution(this.settings, execution) &&
+			!this.#conversationContextProblem(execution);
 		const onBranch = () => {
 			if (!current()) return false;
 			return !leaf || owner.getLeafId() === leaf || owner.getBranch().some(entry => entry.id === leaf);
@@ -7474,6 +7834,14 @@ export class AgentSession {
 		let settled = false;
 		let agentLoopStarted = false;
 		try {
+			const planningFamily = this.#activeModelFamily();
+			const dedicatedPlan =
+				this.#planModeState?.enabled && planningFamily && getModelFamilyDefinition(planningFamily.id).planModel
+					? planningFamily
+					: undefined;
+			const currentPlan = () => this.#isPromptCurrent(generation) && !options?.signal?.aborted;
+			const planAnswer = dedicatedPlan && (await this.#selectDedicatedPlan(dedicatedPlan, currentPlan, message));
+			if (dedicatedPlan && (!planAnswer || !currentPlan())) return;
 			await this.refreshBaseSystemPrompt();
 			// Flush any pending bash messages before the new prompt
 			this.#flushPendingBashMessages();
@@ -7494,6 +7862,29 @@ export class AgentSession {
 			const pendingCapability = this.#pendingCapabilityChoice;
 			this.#pendingCapabilityChoice = undefined;
 			const execution = currentContextExecution();
+			const question =
+				message.role === "user" &&
+				!options?.toolChoice &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length
+					? this.#activeHumanQuestion
+					: null;
+			if (question && execution && !/^\s*[/!]/.test(question)) {
+				const ready = this.#classificationContextReady(execution);
+				const { needsContext, stale } = this.#contextForQuestion(
+					question,
+					ready ? execution.environment.XCSH_NAMESPACE : undefined,
+				);
+				this.#recordConversationContext(execution, needsContext, ready);
+				const problem =
+					this.#conversationContextProblem(execution) ?? (stale ? tenantReferenceChangedMessage : undefined);
+				if (problem && message.role === "user") {
+					await this.#publishLocalTurn(message, inventoryMessage(problem, {}));
+					this.#turnPhase.settle("stop");
+					settled = true;
+					return;
+				}
+			}
 			const xcContext = classifyXcContext(execution);
 			const scopeIntent = rawHumanQuestion
 				? resolveXcContextIntent(rawHumanQuestion, xcContext, xcContextTenant(execution))
@@ -7501,9 +7892,10 @@ export class AgentSession {
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
 			const capabilityRequest = humanQuestion
-				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs(), this.#recentConsoleConversation())
+				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs(), false, this.#recentConsoleConversation())
 				: undefined;
 			const documentationClauses = capabilityRequest?.clauses ?? [];
+			const groundedDocs = documentationClauses.map(prepareGroundedDocumentationCall);
 			const navigationScreenshots = this.#navigationScreenshotInputs.has(message);
 			const explicitChromeOperation = documentationClauses.some(
 				clause => clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive),
@@ -7518,6 +7910,7 @@ export class AgentSession {
 			const consoleCall =
 				humanQuestion &&
 				!consoleOrBrowserNavigation &&
+				!groundedDocs.some(Boolean) &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
@@ -7527,6 +7920,7 @@ export class AgentSession {
 					: undefined;
 			const schemaDocumentation = prepareSchemaDocumentationCall(documentationClauses);
 			const documentationRequested =
+				groundedDocs.some(Boolean) ||
 				!!schemaDocumentation ||
 				(!!this.getPreparedTool("xcsh_docs") && documentationClauses.some(clause => clause.documentation));
 			const documentationOnly =
@@ -7917,9 +8311,21 @@ export class AgentSession {
 				}
 			}
 			const definition = family && getModelFamilyDefinition(family.id);
+			const groundedRoute =
+				humanQuestion &&
+				execution &&
+				!nativeCall &&
+				!mixedRead &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				!this.#planModeState?.enabled &&
+				groundedDocs.some(Boolean)
+					? this.#prepareGroundedDocumentationRoute(documentationClauses, groundedDocs, execution, generation)
+					: undefined;
 			let classifierModel: string | undefined;
 			const holmes =
 				humanQuestion &&
+				!dedicatedPlan &&
 				!mixedRead &&
 				!consoleOrBrowserNavigation &&
 				!documentationRequested &&
@@ -7942,8 +8348,10 @@ export class AgentSession {
 						)
 					: undefined;
 			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
+			assertCurrentConversationContext();
 			const capabilityRoute =
-				message.role === "user" &&
+				groundedRoute ??
+				(message.role === "user" &&
 				humanQuestion &&
 				capabilityRequest &&
 				!mixedRead &&
@@ -7964,8 +8372,9 @@ export class AgentSession {
 							pendingCapability,
 							options?.signal,
 						)
-					: undefined;
+					: undefined);
 			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
+			assertCurrentConversationContext();
 			if (message.role === "user" && capabilityRoute?.message) {
 				await this.#publishLocalTurn(message, inventoryMessage(capabilityRoute.message, {}));
 				this.#turnPhase.settle("stop");
@@ -7982,7 +8391,7 @@ export class AgentSession {
 								Array.isArray(message.content) &&
 								message.content.some(part => part.type === "image"),
 						));
-				const planMode = !!(this.#planModeState?.enabled || options?.beforeAdmission);
+				const planMode = !!this.#planModeState?.enabled;
 				const routedTier =
 					hasImages && definition?.retainImageHistory
 						? "balanced"
@@ -7993,13 +8402,9 @@ export class AgentSession {
 				const preferred = planMode && tier === "frontier" ? committed.plan : committed.models[tier];
 				const current = () => this.#isPromptCurrent(generation) && !options?.signal?.aborted;
 				const eligible = (model: Model) => !hasImages || model.input.includes("image");
-				const selected = await this.#selectHolmesAnswer(
-					preferred,
-					committed.models.balanced,
-					tier,
-					current,
-					eligible,
-				);
+				const selected = planAnswer
+					? { model: planAnswer, tier: "plan" as const }
+					: await this.#selectHolmesAnswer(preferred, committed.models.balanced, tier, current, eligible);
 				if (!selected || !current()) return;
 				this.sessionManager.appendCustomEntry("holmes_turn", {
 					family: family.id,
@@ -8007,6 +8412,7 @@ export class AgentSession {
 					answerModel:
 						holmes?.plan.missing === "namespace" || portRecap ? undefined : modelSelector(selected.model),
 					tier: selected.tier,
+					...(planAnswer && { reasoningEffort: this.thinkingLevel }),
 					recipe: holmes?.plan.recipe,
 				});
 			}
@@ -8027,7 +8433,7 @@ export class AgentSession {
 				this.#terraformPreflightControllers.add(controller);
 				try {
 					terraformPreflight =
-						documentationOnly || consoleCall
+						documentationOnly || consoleCall || groundedRoute
 							? null
 							: await this.#terraformPreflight(expandedText, {
 									previousTerraform:
@@ -8309,8 +8715,10 @@ export class AgentSession {
 				const choices = (function* () {
 					if (routedCalls?.length && capabilityRoute) {
 						for (const call of calls) {
-							if (!capabilityRoute.isCurrent())
-								throw new Error("The active context or capability changed. Resubmit the request.");
+							if (!capabilityRoute.isCurrent()) {
+								yield "none" as const;
+								return;
+							}
 							yield { choice: { type: "function", name: call.name } as const, preparedCall: call };
 						}
 					} else if ((!holmes || holmes.isCurrent()) && portReviewCurrent()) {
@@ -8361,20 +8769,37 @@ export class AgentSession {
 								}
 							: undefined;
 			const explain = consoleCall?.explanation;
-			const consoleReceipt: AgentPromptOptions["preparedToolAnswer"] = consoleCall
-				? result => {
-						if (result.toolCallId !== calls[0]?.id) return;
-						if (explain) {
-							return {
-								systemPrompt: "You explain F5 Distributed Cloud concepts.",
-								instructions: "Answer the user directly and concisely.",
-								localTranscriptFor: result.toolName,
-								projectContext: () => [{ role: "user", content: explain, timestamp: message.timestamp }],
-							};
-						}
-						return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
-					}
-				: undefined;
+			const docsQuery =
+				calls.length === 1 && calls[0]?.name === "xcsh_docs" && "query" in calls[0].arguments
+					? calls[0].arguments.query
+					: undefined;
+			const consoleReceipt: AgentPromptOptions["preparedToolAnswer"] =
+				docsQuery === clientSideDefenseDefinitionUri
+					? result =>
+							result.isError || !result.details
+								? result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
+								: formatClientSideDefenseDefinition(
+										result.details as DocsResult,
+										clientSideDefenseDefinitionUri,
+									)
+					: docsQuery === terraformLoadBalancerExampleUri
+						? result => result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
+						: consoleCall
+							? result => {
+									if (result.toolCallId !== calls[0]?.id) return;
+									if (explain) {
+										return {
+											systemPrompt: "You explain F5 Distributed Cloud concepts.",
+											instructions: "Answer the user directly and concisely.",
+											localTranscriptFor: result.toolName,
+											projectContext: () => [
+												{ role: "user", content: explain, timestamp: message.timestamp },
+											],
+										};
+									}
+									return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+								}
+							: undefined;
 			const catalogCall = calls.find(
 				call => call.name === "xcsh_console" && "action" in call.arguments && call.arguments.action === "navigate",
 			);
@@ -8410,6 +8835,18 @@ export class AgentSession {
 								? result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
 								: undefined
 					: undefined;
+			const preparedToolAnswer = consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer;
+			const routedContextProblem = () =>
+				this.#conversationContextProblem(execution) ??
+				(!capabilityRoute?.isCurrent() ? contextChangedMessage : undefined);
+			const routedReceipt: AgentPromptOptions["preparedToolAnswer"] =
+				routedCalls?.length && capabilityRoute
+					? result => routedContextProblem() ?? preparedToolAnswer?.(result)
+					: preparedToolAnswer;
+			const routedResponse: AgentPromptOptions["preparedResponse"] =
+				routedCalls?.length && capabilityRoute
+					? () => routedContextProblem() ?? preparedResponse?.()
+					: preparedResponse;
 			const preparedCallsOnChat =
 				!!consoleCall ||
 				!!schemaDocumentation ||
@@ -8425,36 +8862,30 @@ export class AgentSession {
 				options?.serverTools ||
 				options?.responseMedia?.length
 					? {
-							preparedResponse,
+							preparedResponse: routedResponse,
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
 							continueAfterPreparedCalls: !!routedCalls?.length && capabilityRoute?.continueWithTools,
-							preparedToolAnswer: consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer,
+							preparedToolAnswer: routedReceipt,
 							signal: options?.signal,
 							toolChoice: options?.toolChoice,
 							serverTools: options?.serverTools,
 							responseMedia: options?.responseMedia,
 						}
 					: undefined;
+			assertCurrentConversationContext();
 			if (tlsReviewRequested) this.#tlsReviewTurnId = phaseTurnId;
-			agentLoopStarted = true;
 			await logger
 				.ttftAttr("ttft.agent-loop-total", () =>
-					this.#promptAgentWithIdleRetry(
-						messages,
-						agentPromptOptions,
-						options?.beforeAdmission || capabilityRoute?.hints
-							? () => {
-									if (capabilityRoute?.hints && !capabilityRoute.isCurrent())
-										throw new Error("The active context or capability changed. Resubmit the request.");
-									if (options?.beforeAdmission) {
-										if (!this.#isPromptCurrent(generation))
-											throw new Error("Plan implementation was superseded.");
-										options.beforeAdmission();
-									}
-								}
-							: undefined,
-					),
+					this.#promptAgentWithIdleRetry(messages, agentPromptOptions, () => {
+						if (capabilityRoute?.hints && !capabilityRoute.isCurrent())
+							throw new Error("The active context or capability changed. Resubmit the request.");
+						if (options?.beforeAdmission) {
+							if (!this.#isPromptCurrent(generation)) throw new Error("Plan implementation was superseded.");
+							options.beforeAdmission();
+						}
+						agentLoopStarted = true;
+					}),
 				)
 				.finally(() => {
 					this.#toolChoiceQueue.removeByLabel(directive);
@@ -8494,6 +8925,18 @@ export class AgentSession {
 			)
 				void coordinateSessionTitle(this);
 		} catch (error) {
+			if (
+				error instanceof ConversationContextError &&
+				!agentLoopStarted &&
+				message.role === "user" &&
+				this.#isPromptCurrent(generation) &&
+				this.#turnPhase.current.turnId === phaseTurnId
+			) {
+				await this.#publishLocalTurn(message, inventoryMessage(error.message, {}));
+				this.#turnPhase.settle("stop");
+				settled = true;
+				return;
+			}
 			// Setup can be aborted before any assistant message exists. Its rejected
 			// preflight is cancellation, and a late rejection must not settle a newer
 			// visible turn after an abort/new-prompt cycle.
@@ -8762,6 +9205,7 @@ export class AgentSession {
 					auth = await authorize(model);
 				}
 				if (!auth?.apiKey || cancellation.aborted) return;
+				assertCurrentConversationContext();
 				onRequest(model);
 				const scoped = !request?.kind?.startsWith("xcsh_identity_");
 				const xcContext = scoped
@@ -8895,7 +9339,11 @@ export class AgentSession {
 		const calls = turn.flatMap(message => (message.role === "assistant" ? message.content : []));
 		const call = calls.find(part => part.type === "toolCall" && part.id === prior.toolCallId);
 		if (call?.type !== "toolCall" || typeof call.arguments.query !== "string") return;
-		const query = `${call.arguments.query.replace(/\s+locale:[a-z-]+$/i, "")} locale:${locale}`;
+		const sourceQuery =
+			call.arguments.query === clientSideDefenseDefinitionUri
+				? "What is F5 Distributed Cloud Client-Side Defense?"
+				: call.arguments.query;
+		const query = `${sourceQuery.replace(/\s+locale:[a-z-]+$/i, "")} locale:${locale}`;
 		if (Buffer.byteLength(query) > 512) return;
 		return { name: "xcsh_docs", arguments: { ...call.arguments, query } };
 	}
@@ -8924,6 +9372,32 @@ export class AgentSession {
 		};
 	}
 
+	#prepareGroundedDocumentationRoute(
+		clauses: CapabilityRequest["clauses"],
+		documentation: ReadonlyArray<ReturnType<typeof prepareGroundedDocumentationCall>>,
+		execution: ContextExecutionSnapshot,
+		generation: number,
+	): PreparedCapabilityRoute | undefined {
+		const prepared: { name: string; arguments: Record<string, unknown> }[] = [];
+		for (const [index, clause] of clauses.entries()) {
+			if (clause.constraints.some(({ text }) => /\b(?:tools?|tool calls?)\b/i.test(text))) return;
+			const call = documentation[index] ?? this.#prepareNativeRead(clause.positive, false);
+			if (!call || !this.getPreparedTool(call.name) || this.#extensionToolNames.has(call.name)) return;
+			if (!this.getActiveToolNames().includes(call.name)) return;
+			if (nativeCallNeedsContext(call.name, call.arguments) && !this.#classificationContextReady(execution)) return;
+			prepared.push(call);
+		}
+		const toolsRevision = this.#toolSelectionRevision;
+		return {
+			prepared,
+			isCurrent: () =>
+				this.#isPromptCurrent(generation) &&
+				this.#toolSelectionRevision === toolsRevision &&
+				isUnchangedConsoleExecution(this.settings, execution) &&
+				!this.#conversationContextProblem(execution),
+		};
+	}
+
 	async #prepareCapabilityRoute(
 		reply: string,
 		currentRequest: CapabilityRequest,
@@ -8932,16 +9406,7 @@ export class AgentSession {
 		utility: Model,
 		pending: PendingCapabilityChoice | undefined,
 		signal?: AbortSignal,
-	): Promise<
-		| {
-				isCurrent: () => boolean;
-				hints?: CapabilityReference[];
-				message?: string;
-				prepared?: { name: string; arguments: Record<string, unknown> }[];
-				continueWithTools?: boolean;
-		  }
-		| undefined
-	> {
+	): Promise<PreparedCapabilityRoute | undefined> {
 		const sessionId = this.sessionId;
 		const cwd = this.sessionManager.getCwd();
 		const execution = captureXcshToolExecution(this.settings);
@@ -8954,6 +9419,7 @@ export class AgentSession {
 			this.sessionId === sessionId &&
 			this.sessionManager.getCwd() === cwd &&
 			isUnchangedConsoleExecution(this.settings, execution) &&
+			!this.#conversationContextProblem(execution) &&
 			isDeepStrictEqual(captureNextContextExecution(this.settings), execution);
 		const isRoutingContextCurrent = () =>
 			isScopeCurrent() && this.#activeModelFamily() === family && getXcshPluginCacheGeneration() === pluginsRevision;
@@ -8998,7 +9464,8 @@ export class AgentSession {
 		});
 		if (request.reason !== "admitted" || this.#taskDepth > 0) return;
 		const available = new Set([...this.getActiveToolNames(), ...this.getDiscoverableTools().map(tool => tool.name)]);
-		const native: CapabilityCandidate[] = Object.entries(nativeClassifications).flatMap(([name, entry]) => {
+		const classifications = nativeClassificationsForContext(this.#classificationContextReady(execution));
+		const native: CapabilityCandidate[] = Object.entries(classifications).flatMap(([name, entry]) => {
 			// The browser factory registers its tool as puppeteer.
 			const tool = name === "browser" ? "puppeteer" : name;
 			return entry && available.has(tool) && !this.#extensionToolNames.has(tool)
@@ -9073,6 +9540,7 @@ export class AgentSession {
 				authorize: model => this.#getRequestAuthorization(model),
 				onResponse: response => trace("model", response.stopReason),
 			});
+			assertCurrentConversationContext();
 			if (raw === undefined) trace("model", "no-usable-response");
 			const validated = validateCapabilitySelection(retrieval, raw);
 			if (validated.reason !== "accepted") {
@@ -9350,7 +9818,9 @@ export class AgentSession {
 		const canRead = (name: HolmesRead["name"]) =>
 			name === "ansible_guide"
 				? !!this.getToolByName(name)
-				: available.has(name) && !extensionTools.some(tool => tool.definition.name === name);
+				: (name !== "xcsh_api" || this.#classificationContextReady(execution)) &&
+					available.has(name) &&
+					!extensionTools.some(tool => tool.definition.name === name);
 		const previousUser = this.agent.state.messages.findLast(message => message.role === "user");
 		const resumed =
 			pending?.isCurrent() &&
@@ -9393,6 +9863,8 @@ export class AgentSession {
 			this.sessionId === sessionId &&
 			this.sessionManager.getCwd() === cwd &&
 			(!name || (tool && this.getToolByName(name) === tool && this.getActiveToolNames().includes(name))) &&
+			isUnchangedConsoleExecution(this.settings, execution) &&
+			(name !== "xcsh_api" || this.#classificationContextReady(execution)) &&
 			isDeepStrictEqual(captureNextContextExecution(this.settings), execution);
 		if (!isCurrent()) return;
 		return {
@@ -9686,7 +10158,11 @@ export class AgentSession {
 		this.#pendingPlanInputs++;
 		try {
 			const displayText = text || (images && images.length > 0 ? "[Image]" : "");
-			if (localRead || (delivery === "followUp" && this.#activeModelFamily())) {
+			if (
+				localRead ||
+				(learn && this.#contextForQuestion(humanText).needsContext) ||
+				(delivery === "followUp" && this.#activeModelFamily())
+			) {
 				this.#sessionFollowUps.push({ text, humanText, displayText, images, learn, signal });
 				this.#followUpMessages.push(displayText);
 				return;
@@ -10529,10 +11005,14 @@ export class AgentSession {
 	 */
 	async setModelTemporary(model: Model, thinkingLevel?: ThinkingLevel): Promise<void> {
 		const isCurrent = this.#modelChangeGuard();
-		if (this.#requireModelFamily) model = (await this.authorizeFamilyRequest(model)).model;
+		const authorization =
+			this.#requireModelFamily || this.modelFamily === VERTEX_FAMILY_ID
+				? await this.authorizeFamilyRequest(model)
+				: undefined;
+		if (authorization) model = authorization.model;
 		if (!isCurrent()) throw new Error("Session is closing or closed");
 		const previousEditMode = this.#resolveActiveEditMode();
-		const apiKey = await this.#modelRegistry.getApiKey(model, this.sessionId);
+		const apiKey = authorization?.apiKey ?? (await this.#modelRegistry.getApiKey(model, this.sessionId));
 		if (!isCurrent()) return;
 		if (!apiKey) {
 			throw new Error(`No API key for ${model.provider}/${model.id}`);
@@ -10549,18 +11029,17 @@ export class AgentSession {
 		await this.#syncEditToolModeAfterModelChange(previousEditMode);
 	}
 
-	async #useHolmesModel(model: Model, tier: RoutingTier, current: () => boolean): Promise<void> {
+	async #useHolmesModel(
+		model: Model,
+		tier: RoutingTier | "plan",
+		current: () => boolean,
+		planEffort?: Effort,
+	): Promise<void> {
 		const active = this.model;
+		const definition = this.modelFamily && getModelFamilyDefinition(this.modelFamily);
 		const thinking = this.#resolveTargetThinkingLevel(
 			model,
-			{
-				utility: ThinkingLevel.Low,
-				balanced:
-					this.modelFamily && getModelFamilyDefinition(this.modelFamily).balancedEffort === "high"
-						? ThinkingLevel.High
-						: ThinkingLevel.Medium,
-				frontier: ThinkingLevel.High,
-			}[tier],
+			tier === "plan" ? planEffort : familyTierEffort(definition || undefined, tier),
 		);
 		if (!active || !modelsAreEqual(active, model) || active.baseUrl !== model.baseUrl || active.api !== model.api) {
 			const previousEditMode = this.#resolveActiveEditMode();
@@ -10603,6 +11082,7 @@ export class AgentSession {
 					}
 				}
 			}
+			if (this.#planModeState?.enabled && getModelFamilyDefinition(family.id).planModel) return;
 			const hasImages = context.messages.some(
 				message => Array.isArray(message.content) && message.content.some(part => part.type === "image"),
 			);
@@ -11581,7 +12061,7 @@ export class AgentSession {
 		this.agent.setModel(model);
 		this.#syncWaitingToolAvailability();
 		const toolPolicy = this.#resolveToolPolicyForModel?.(model);
-		await this.#applyActiveToolsByName(toolPolicy?.toolNames ?? this.getActiveToolNames(), { isCurrent });
+		await this.#applyActiveToolsByName(toolPolicy?.toolNames ?? this.#selectedToolNames(), { isCurrent });
 	}
 
 	#closeCodexProviderSessionsForHistoryRewrite(): void {
@@ -11810,11 +12290,18 @@ export class AgentSession {
 		const family = this.#activeModelFamily();
 		if (family) {
 			const committed = resolveCommittedFamily(this.#modelRegistry, family);
+			const definition = getModelFamilyDefinition(family.id);
+			const hasPlanAssignment = !!definition.planModel;
+			const plan =
+				role === "plan" && hasPlanAssignment ? resolveCommittedFamilyPlan(this.#modelRegistry, family) : undefined;
 			const assignments: Record<string, [Model | undefined, ThinkingLevel]> = {
-				default: [committed?.models.balanced, ThinkingLevel.Medium],
-				smol: [committed?.models.utility, ThinkingLevel.Low],
-				slow: [committed?.models.frontier, ThinkingLevel.High],
-				plan: [committed?.plan, ThinkingLevel.High],
+				default: [committed?.models.balanced, familyTierEffort(definition, "balanced")],
+				smol: [committed?.models.utility, familyTierEffort(definition, "utility")],
+				slow: [committed?.models.frontier, familyTierEffort(definition, "frontier")],
+				plan: [
+					hasPlanAssignment ? plan?.model : committed?.plan,
+					plan?.effort ?? familyTierEffort(definition, "frontier"),
+				],
 			};
 			const assignment = assignments[role];
 			if (assignment) {
@@ -12555,6 +13042,7 @@ export class AgentSession {
 	async #tryRetryModelFallback(currentSelector: string): Promise<boolean> {
 		const family = this.#activeModelFamily();
 		if (family) {
+			if (this.#planModeState?.enabled && getModelFamilyDefinition(family.id).planModel) return false;
 			const balanced = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.balanced;
 			if (!balanced || (this.model && modelsAreEqual(this.model, balanced))) return false;
 			const current = this.#modelChangeGuard(true);
@@ -12877,6 +13365,7 @@ export class AgentSession {
 				if (!this.agent.state.isStreaming) {
 					this.#activeHumanInput = undefined;
 					this.#realtimeContext.beginTurn(this.sessionId);
+					assertCurrentConversationContext();
 					beforeAdmission?.();
 				}
 				await withBrowserScreenshotRequests(this, () => this.agent.prompt(messages, options));
@@ -13883,6 +14372,10 @@ export class AgentSession {
 
 	#answerRoutes(hasImages: boolean, planMode = !!this.#planModeState?.enabled): Model[] {
 		const family = this.#activeModelFamily();
+		if (family && planMode && getModelFamilyDefinition(family.id).planModel) {
+			const plan = resolveCommittedFamilyPlan(this.#modelRegistry, family)?.model;
+			return plan && (!hasImages || plan.input.includes("image")) ? [plan] : [];
+		}
 		const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
 		const models =
 			family && committed

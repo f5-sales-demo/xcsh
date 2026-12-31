@@ -51,7 +51,7 @@ const explicitCommand =
 const explicitBundledReferenceRead =
 	/^\s*(?:please\s+)?(?:(?:call|invoke|use|run)\s+(?:the\s+)?\x60?read\x60?(?:\s+tool)?(?:\s+(?:on|(?:to\s+)?(?:open|read)))?|open|read)\s+[\x60"']?xcsh:\/\/(?:api-tool-reference|terraform-workflow)(?=[.,;!?]?(?:[\s\x60"'<>]|$))/i;
 const directive =
-	/\b(?:activate|add|assess|audit|build|calculate|cancel|change|check|classify|close|compare|compute|configure|confirm|convert|count|create|delegate|describe|display|dismiss|draft|edit|extract|fetch|find|flag|follow|gather|get|give|grab|halt|hand off|inspect|launch|list|look (?:at|over|up)|map|open|pause|plan|plot|poll|prepare|preview|pull up|read|render|restore|review|revise|run|save|scan|scrape|seal|search|send|show|sort|spin up|start|stop|summarize|surface|syntax-check|take a look|tell me (?:whether|if|which|what)|test|update|validate|verify|wait|walk through|write)\b/i;
+	/\b(?:activate|add|assess|audit|build|calculate|cancel|change|check|classify|close|compare|compute|configure|confirm|convert|count|create|delegate|describe|display|dismiss|draft|edit|extract|fetch|find|flag|follow|gather|get|give|grab|halt|hand off|inspect|launch|list|look (?:at|over|up)|map|open|pause|plan|plot|poll|prepare|preview|pull up|read|render|restore|review|revise|run|save|scan|scrape|seal|search|send|show|sort|spin up|start|stop|summarize|surface|syntax-check|take a look|tell me (?:whether|if|which|what)|test|update|use|invoke|call|validate|verify|wait|walk through|write)\b/i;
 const requestLead = /^\s*(?:please\s+)?(?:i|we) (?:need|want|would like)\b/i;
 const indirect =
 	/\b(?:(?:can|could|will|would) you|(?:i|we) (?:need|want|would like)|(?:which|how many|how much) [^?!]+|what\s+(?:does|do|did|can|would)|(?:does this|do these|could i|can i)\s+[^?!]+|(?:is|are|was|were)\s+[^?!]+\b(?:active|available|broken|connected|enabled|installed|listed|open|reachable|ready|running|set up|visible)|(?:what|how)\b[^?!]*\b(?:current(?:ly)?|right now|today|open|pending|running|still|status|time|state|look like))\b/i;
@@ -165,17 +165,25 @@ function operationalText(text: string): boolean {
 	);
 }
 
+export function unquotedCapabilityText(text: string): string {
+	return text.replace(capabilityQuotes, " ");
+}
+
 export function isChromeConsoleOperation(text: string): boolean {
-	return chromeConsoleIntent(text.replace(capabilityQuotes, " "));
+	return chromeConsoleIntent(unquotedCapabilityText(text));
 }
 
 export function analyzeCapabilityRequest(
 	question: string,
 	docsContext = false,
+	contextAdmission = false,
 	conversation?: CapabilityConversation,
 ): CapabilityRequest {
-	if (question.length > questionLimit) return { reason: "too-long", clauses: [] };
-	if (explicitCommand.test(question) || explicitBundledReferenceRead.test(question))
+	if (!contextAdmission && question.length > questionLimit) return { reason: "too-long", clauses: [] };
+	if (
+		/^\s*[/!]/.test(question) ||
+		(!contextAdmission && (explicitCommand.test(question) || explicitBundledReferenceRead.test(question)))
+	)
 		return { reason: "explicit-command", clauses: [] };
 	const clauses: CapabilityClause[] = [];
 	let offset = 0;
@@ -187,12 +195,16 @@ export function analyzeCapabilityRequest(
 		const text = segment.trim();
 		offset = boundary.index + boundary[0].length;
 		if (negativeStart.test(text) || docsCitationDirective.test(text)) continue;
-		const constraints = [...text.matchAll(localConstraint)].map(match => ({
+		const unquoted = boundaryText.slice(start, start + text.length);
+		const constraints = [...unquoted.matchAll(localConstraint)].map(match => ({
 			start: start + match.index,
 			end: start + match.index + match[0].length,
-			text: match[0],
+			text: text.slice(match.index, match.index + match[0].length),
 		}));
-		const positive = text.replace(localConstraint, " ").trim();
+		let positive = text;
+		for (const constraint of [...constraints].reverse())
+			positive = positive.slice(0, constraint.start - start) + " " + positive.slice(constraint.end - start);
+		positive = positive.trim().replace(/^then\s+/i, "");
 		const consoleNavigation = consoleNavigationQuestion(positive, conversation?.consoleNavigation);
 		const consoleWalkthrough = consoleWalkthroughQuestion(positive);
 		const chromeFollowup = chromeConsoleFollowup(positive, conversation?.previousChromeView);
@@ -218,7 +230,7 @@ export function analyzeCapabilityRequest(
 			!navigationCandidates.length
 		)
 			continue;
-		if (clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
+		if (!contextAdmission && clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
 		clauses.push({
 			id: clauses.length + 1,
 			start,
@@ -566,6 +578,38 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 		operations.set(clause.id, { clause, candidate, alternatives, ...(navigation && { navigation }) });
 	}
 	return { reason: "accepted", operations: [...operations.values()].sort((a, b) => a.clause.start - b.clause.start) };
+}
+
+export const clientSideDefenseDefinitionUri =
+	"xcsh://docs/f5/docs-cloud-f5-com/client-side-defense/concepts/about-csd/index.md#about-client-side-defense";
+
+export const terraformLoadBalancerExampleUri =
+	"xcsh://docs/terraform/documentation/resources/http_loadbalancer/index.md?view=full";
+
+export function isTerraformLoadBalancerExample(text: string): boolean {
+	return (
+		/\bTerraform\b/i.test(text) &&
+		/\b(?:example|sample|illustrative)\b/i.test(text) &&
+		/\b(?:HTTP(?:S)? (?:load[- ]?balancer)|load[- ]?balancer|xcsh_http_loadbalancer)\b/i.test(text) &&
+		!/\b(?:aws|azure|gcp|google|nginx|network load balancer|apply|deploy|execute|run|write|save|edit|generate a file)\b/i.test(
+			text,
+		)
+	);
+}
+
+export function prepareGroundedDocumentationCall(clause: CapabilityClause) {
+	const text = clause.positive;
+	if (clause.constraints.some(({ text }) => /\b(?:tools?|xcsh_docs|documentation)\b/i.test(text))) return;
+	if (isTerraformLoadBalancerExample(text))
+		return { name: "xcsh_docs", arguments: { source: "terraform", query: terraformLoadBalancerExampleUri } };
+	if (
+		Buffer.byteLength(text) <= 512 &&
+		/^(?:please\s+)?(?:also\s+)?(?:what (?:is|does)|what['’]s|define|explain|describe|tell me about)\s+(?:F5\s+)?client[- ]side defense(?:\s+do)?[.!?]?$/i.test(
+			text,
+		)
+	)
+		return { name: "xcsh_docs", arguments: { source: "f5", query: clientSideDefenseDefinitionUri } };
+	return prepareSchemaDocumentationCall([clause]);
 }
 
 const numberOperand = String.raw`(-?\d+(?:\.\d+)?)`;

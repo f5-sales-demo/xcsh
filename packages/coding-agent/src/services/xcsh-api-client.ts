@@ -8,6 +8,7 @@ import {
 	inventoryCollectionPath,
 	inventoryObjectPath,
 } from "./console-inventory";
+import { assertCurrentConversationContext } from "./context-execution";
 import { type InventoryReadOptions, inventoryReadPath, isInventoryObjectName } from "./http-load-balancer-inventory";
 import { ORIGIN_POOL_COLLECTION_PATH, TCP_LOAD_BALANCER_COLLECTION_PATH } from "./origin-pool-inventory";
 import {
@@ -288,18 +289,15 @@ export class XCSHApiClient {
 		signal: AbortSignal,
 		tenantId?: string,
 	) {
+		if (section === "publicIps") {
+			return this.readConsoleInventory(ADMIN_PUBLIC_IP_ROUTE, "system", signal, { publicIpSpec: true });
+		}
 		const paths = {
 			settings: TENANT_SETTINGS_PATH,
 			idm: TENANT_IDM_PATH,
 			support: TENANT_SUPPORT_ACCESS_PATH,
 			flow: TENANT_FLOW_PATH,
 			logo: TENANT_LOGO_PATH,
-			publicIps: inventoryCollectionPath(
-				ADMIN_PUBLIC_IP_ROUTE,
-				"system",
-				this.#delegatedTenant ? "managed_support" : "direct",
-				{ publicIpSpec: true },
-			),
 		};
 		if (
 			section === "summary" &&
@@ -312,7 +310,7 @@ export class XCSHApiClient {
 			"GET",
 			undefined,
 			signal,
-			section === "publicIps" ? 8 * 1024 * 1024 : 1024 * 1024,
+			1024 * 1024,
 			this.#timeoutMs,
 			crypto.randomUUID(),
 			section === "logo",
@@ -536,6 +534,8 @@ export class XCSHApiClient {
 		const requestSignal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
 		const url = `${this.#apiUrl}${path}`;
 		if (this.#delegatedTenant) assertDelegatedRequest(this.#apiUrl, url);
+		assertCurrentConversationContext();
+		requestSignal.throwIfAborted();
 		const response = await this.#fetch(url, {
 			redirect: "error",
 			method,
@@ -604,6 +604,7 @@ export class XCSHApiClient {
 		let lastStatus: number | undefined;
 
 		for (let attempt = 0; attempt < maxAttempts; attempt++) {
+			assertCurrentConversationContext();
 			let response: Response;
 			try {
 				const start = performance.now();

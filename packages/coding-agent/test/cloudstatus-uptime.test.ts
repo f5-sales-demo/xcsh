@@ -19,21 +19,26 @@ import {
 	metroBoundary,
 	metroWater,
 	projectBoundaries,
+	transitionWaterFrame,
 	waterForViewport,
 } from "../src/map/regional-edge-boundaries";
 import { selectRegionalEdges } from "../src/map/regional-edge-data";
 import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
 import {
+	type CameraLeg,
 	countryCamera,
+	createCameraPath,
 	fitMercatorFrame,
 	fitNorthAnchoredFrame,
 	interpolateCamera,
+	type MapBounds,
 	mapAspect,
 	metroCamera,
 	projectLatitude,
 	regionCamera,
 	unprojectLatitude,
 	worldBounds,
+	zoomProgress,
 } from "../src/map/regional-edge-geography";
 import { RegionalEdgeMapImage, regionalEdgeMapSize, renderRegionalEdgeMap } from "../src/map/regional-edge-map";
 import { regionalEdgeLand } from "../src/map/regional-edge-map-land";
@@ -536,8 +541,16 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		expect(region.slice(1)).not.toEqual(intermediate.slice(1));
 
 		selectNext("\x1b[A");
-		await Bun.sleep(480);
-		expect(map()).toEqual(original);
+		const returnDeadline = Date.now() + 1600;
+		let restored = map();
+		while (
+			Date.now() < returnDeadline &&
+			(restored.length !== original.length || restored.some((line, row) => line !== original[row]))
+		) {
+			await Bun.sleep(20);
+			restored = map();
+		}
+		expect(restored).toEqual(original);
 
 		reducedMotion = true;
 		const select = (title: string) =>
@@ -663,7 +676,7 @@ test("widens the world frame for a PoP beyond the default crop", async () => {
 	expect(Bun.stripANSI(world!)).toContain("● 2 API sites");
 });
 
-test("projects boundary paths at their Mercator row and interpolates zoom in projected space", () => {
+test("projects boundary paths at their Mercator row", () => {
 	const water: Parameters<typeof projectBoundaries>[0] = [
 		{
 			layer: {
@@ -687,17 +700,189 @@ test("projects boundary paths at their Mercator row and interpolates zoom in pro
 	expect([left, right]).toEqual([0, 10]);
 	expect(y).toBeCloseTo(24.9571426, 6);
 	expect(endY).toBe(y);
+});
 
-	const start = [0, -20, 10, 20] as const;
-	const end = [5, 59, 6, 61] as const;
-	const [, south, , north] = interpolateCamera(start, end, 200, 400);
-	const initialSpan = projectLatitude(start[3]) - projectLatitude(start[1]);
-	const endSpan = projectLatitude(end[3]) - projectLatitude(end[1]);
-	expect(projectLatitude(north) - projectLatitude(south)).toBeCloseTo(Math.sqrt(initialSpan * endSpan), 8);
-	expect((projectLatitude(north) + projectLatitude(south)) / 2).toBeCloseTo(
-		(projectLatitude(end[3]) + projectLatitude(end[1])) / 4,
+test("scales late from World into a region or metro and scales early on the return", () => {
+	const world: MapBounds = [-140, -50, 155, 62];
+	const region: MapBounds = [-134, 14, -56, 55];
+	const metro: MapBounds = [-74.1, 45.25, -73.1, 45.75];
+	const duration = 1200;
+	const spans = ([west, south, east, north]: MapBounds) => [
+		east - west,
+		projectLatitude(north) - projectLatitude(south),
+	];
+	const projectedCenter = ([west, south, east, north]: MapBounds) => [
+		(west + east) / 2,
+		(projectLatitude(south) + projectLatitude(north)) / 2,
+	];
+	const worldSpans = spans(world);
+	const worldCenter = projectedCenter(world);
+
+	for (const target of [region, metro]) {
+		const targetSpans = spans(target);
+		const targetCenter = projectedCenter(target);
+		const zoomIn = interpolateCamera(world, target, 600, duration);
+		const zoomOut = interpolateCamera(target, world, 600, duration);
+		const outSpans = spans(zoomOut);
+
+		for (const [axis, midSpan] of spans(zoomIn).entries()) {
+			const broad = worldSpans[axis]!;
+			const narrow = targetSpans[axis]!;
+			expect(Math.log(midSpan / broad) / Math.log(narrow / broad)).toBeCloseTo(0.25, 8);
+			expect(Math.log(outSpans[axis]! / narrow) / Math.log(broad / narrow)).toBeCloseTo(0.75, 8);
+		}
+		for (const [axis, center] of projectedCenter(zoomIn).entries()) {
+			expect(center).toBeCloseTo((worldCenter[axis]! + targetCenter[axis]!) / 2, 8);
+		}
+		for (const elapsed of [300, 600, 900]) {
+			const inward = interpolateCamera(world, target, elapsed, duration);
+			const outward = interpolateCamera(target, world, duration - elapsed, duration);
+			for (const [edge, coordinate] of inward.entries()) {
+				expect(coordinate).toBeCloseTo(outward[edge]!, 8);
+			}
+		}
+		expect(interpolateCamera(world, target, 0, duration)).toBe(world);
+		expect(interpolateCamera(world, target, duration, duration)).toBe(target);
+		expect(interpolateCamera(target, world, 0, duration)).toBe(target);
+		expect(interpolateCamera(target, world, duration, duration)).toBe(world);
+	}
+	const panned = interpolateCamera(world, [-150, world[1], 145, world[3]], 600, duration);
+	expect(panned[0]).toBeCloseTo(-145, 8);
+	expect(panned[2]).toBeCloseTo(150, 8);
+	expect(panned[1]).toBeCloseTo(world[1], 8);
+	expect(panned[3]).toBeCloseTo(world[3], 8);
+});
+
+test("moves the center toward a metro before tightening the view and retraces it on the return", () => {
+	const world: MapBounds = [-140, -50, 155, 62];
+	const metro: MapBounds = [-74.1, 45.25, -73.1, 45.75];
+	const duration = 1500;
+	const fromCenterX = (world[0] + world[2]) / 2;
+	const toCenterX = (metro[0] + metro[2]) / 2;
+	const fromCenterY = (projectLatitude(world[1]) + projectLatitude(world[3])) / 2;
+	const toCenterY = (projectLatitude(metro[1]) + projectLatitude(metro[3])) / 2;
+	const midpoint = interpolateCamera(world, metro, 750, duration, true);
+
+	expect((midpoint[0] + midpoint[2]) / 2).toBeCloseTo(fromCenterX * 0.25 + toCenterX * 0.75, 8);
+	expect((projectLatitude(midpoint[1]) + projectLatitude(midpoint[3])) / 2).toBeCloseTo(
+		fromCenterY * 0.25 + toCenterY * 0.75,
 		8,
 	);
+	const width = world[2] - world[0];
+	expect(Math.log((midpoint[2] - midpoint[0]) / width) / Math.log((metro[2] - metro[0]) / width)).toBeCloseTo(0.25, 8);
+	for (const elapsed of [375, 750, 1125]) {
+		const inward = interpolateCamera(world, metro, elapsed, duration, true);
+		const outward = interpolateCamera(metro, world, duration - elapsed, duration, true);
+		for (const [edge, coordinate] of inward.entries()) expect(coordinate).toBeCloseTo(outward[edge]!, 8);
+	}
+});
+
+test("blends pan and scale through the same fitted views in both directions", () => {
+	const world: MapBounds = [-150, -50, 145, 62];
+	const continent: MapBounds = [-134, 15, -51, 56];
+	const country: MapBounds = [-83, 41, -70, 49];
+	const metro: MapBounds = [-74.1, 45.25, -73.1, 45.75];
+	const legs = [
+		{ from: world, to: continent, duration: 1200, metroReframe: false },
+		{ from: continent, to: country, duration: 1200, metroReframe: false },
+		{ from: country, to: metro, duration: 1500, metroReframe: true },
+	] as const;
+	const reverse = (leg: CameraLeg) => ({ ...leg, from: leg.to, to: leg.from });
+	const toward = createCameraPath(legs);
+	const away = createCameraPath([reverse(legs[2]), reverse(legs[1]), reverse(legs[0])]);
+	const coordinates = ([west, south, east, north]: MapBounds) => [
+		(west + east) / 2,
+		(projectLatitude(south) + projectLatitude(north)) / 2,
+		Math.log(east - west),
+		Math.log(projectLatitude(north) - projectLatitude(south)),
+	];
+
+	expect(toward(0)).toBe(world);
+	expect(toward(1200)).toBe(continent);
+	expect(toward(2400)).toBe(country);
+	expect(toward(3900)).toBe(metro);
+	expect(toward(3150)).toEqual(interpolateCamera(country, metro, 750, 1500, true));
+
+	for (const seam of [1200, 2400]) {
+		const step = 0.1;
+		const earlier = coordinates(toward(seam - 2 * step));
+		const before = coordinates(toward(seam - step));
+		const at = coordinates(toward(seam));
+		const after = coordinates(toward(seam + step));
+		const later = coordinates(toward(seam + 2 * step));
+		for (const [axis, value] of at.entries()) {
+			expect((after[axis]! - value) / step).toBeCloseTo((value - before[axis]!) / step, 4);
+			expect((value - 2 * before[axis]! + earlier[axis]!) / step ** 2).toBeCloseTo(0, 5);
+			expect((later[axis]! - 2 * after[axis]! + value) / step ** 2).toBeCloseTo(0, 5);
+		}
+		expect((after[2]! - at[2]!) / step).toBeLessThan(-0.00005);
+		expect((after[3]! - at[3]!) / step).toBeLessThan(-0.00005);
+	}
+
+	let start = 0;
+	for (const leg of legs) {
+		const from = coordinates(leg.from);
+		const to = coordinates(leg.to);
+		for (let elapsed = start; elapsed <= start + leg.duration; elapsed += 50) {
+			const value = toward(elapsed);
+			for (const [axis, coordinate] of coordinates(value).entries()) {
+				expect(coordinate).toBeGreaterThanOrEqual(Math.min(from[axis]!, to[axis]!) - 1e-8);
+				expect(coordinate).toBeLessThanOrEqual(Math.max(from[axis]!, to[axis]!) + 1e-8);
+			}
+			for (const [edge, coordinate] of value.entries()) {
+				expect(coordinate).toBeCloseTo(away(3900 - elapsed)[edge]!, 8);
+			}
+		}
+		start += leg.duration;
+	}
+});
+
+test("fades between water detail layers without switching at visible opacity", () => {
+	const raster = { bounds: [0, 0, 1, 1] as const, width: 1, spans: [[0, 1]] };
+	const country = { id: "country", raster };
+	const metro = { id: "metro", raster };
+	const previous = { data: country, opacity: 0.8 };
+
+	expect(transitionWaterFrame(previous, metro, 0)).toEqual(previous);
+	expect(transitionWaterFrame(previous, metro, 0.49)?.data).toBe(country);
+	expect(transitionWaterFrame(previous, metro, 0.49)?.opacity).toBeLessThan(0.002);
+	expect(transitionWaterFrame(previous, metro, 0.5)?.opacity).toBe(0);
+	expect(transitionWaterFrame(previous, metro, 0.51)?.data).toBe(metro);
+	expect(transitionWaterFrame(previous, metro, 0.51)?.opacity).toBeLessThan(0.002);
+	expect(transitionWaterFrame(previous, metro, 1)).toEqual({ data: metro, opacity: 1 });
+	expect(transitionWaterFrame(previous, country, 0.5)?.opacity).toBeCloseTo(0.9, 8);
+	expect(transitionWaterFrame(previous, undefined, 0.5)?.opacity).toBeCloseTo(0.4, 8);
+	expect(transitionWaterFrame(undefined, metro, 0.5)).toEqual({ data: metro, opacity: 0.5 });
+});
+
+test("ramps regional camera speed with symmetric logarithmic easing", () => {
+	const duration = 1200;
+	const speedAt = (elapsed: number) =>
+		((zoomProgress(elapsed + 1, duration) - zoomProgress(elapsed - 1, duration)) * duration) / 2;
+
+	expect(zoomProgress(-1, duration)).toBe(0);
+	expect(zoomProgress(0, duration)).toBe(0);
+	expect(zoomProgress(120, duration)).toBeCloseTo(0.00496227, 8);
+	expect(zoomProgress(240, duration)).toBeCloseTo(0.06494782, 8);
+	expect(zoomProgress(480, duration)).toBeCloseTo(0.35, 8);
+	expect(zoomProgress(600, duration)).toBeCloseTo(0.5, 8);
+	expect(zoomProgress(720, duration)).toBeCloseTo(0.65, 8);
+	expect(zoomProgress(duration, duration)).toBe(1);
+	expect(zoomProgress(duration + 1, duration)).toBe(1);
+
+	let previousSpeed = 0;
+	for (const elapsed of [60, 120, 240, 360, 480]) {
+		const speed = speedAt(elapsed);
+		expect(speed).toBeGreaterThan(previousSpeed);
+		expect(speedAt(duration - elapsed)).toBeCloseTo(speed, 8);
+		expect(zoomProgress(elapsed, duration) + zoomProgress(duration - elapsed, duration)).toBeCloseTo(1, 8);
+		previousSpeed = speed;
+	}
+	expect(speedAt(0)).toBeCloseTo(0, 6);
+	expect(speedAt(duration)).toBeCloseTo(0, 6);
+	expect(speedAt(371)).toBeCloseTo(speedAt(373), 4);
+	expect(speedAt(480)).toBeCloseTo(1.5, 8);
+	expect(speedAt(600)).toBeCloseTo(1.5, 8);
 });
 
 test("fills the transcript width and uses the available height in measured terminal cells", async () => {
@@ -724,7 +909,7 @@ test("fills the transcript width and uses the available height in measured termi
 	}
 });
 
-test("rasterizes fractional map dots and applies each border fade once", () => {
+test("rasterizes fractional map dots and applies each border fade once", async () => {
 	const raster = new RegionalEdgeMapRaster(6, 5, [4, 13, 32]);
 	raster.dot(0.25, 0.25, 1, [164, 173, 192]);
 	raster.stroke(
@@ -742,7 +927,7 @@ test("rasterizes fractional map dots and applies each border fade once", () => {
 		1,
 		1,
 	);
-	const png = raster.png();
+	const png = await raster.png();
 	const idat = png.indexOf("IDAT");
 	const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
 	const colorAt = (x: number, y: number) => {
@@ -756,13 +941,13 @@ test("rasterizes fractional map dots and applies each border fade once", () => {
 	expect(colorAt(5, 4)).toEqual([4, 13, 32]);
 });
 
-test("rounds the marker fade even when the map dots are not square", () => {
+test("rounds the marker fade even when the map dots are not square", async () => {
 	const width = 32;
 	const ocean: [number, number, number] = [4, 13, 32];
 	const green: [number, number, number] = [150, 255, 108];
 	const raster = new RegionalEdgeMapRaster(width, width, ocean);
 	raster.markers([[16.5, 16.5]], 8, 12, green);
-	const png = raster.png();
+	const png = await raster.png();
 	const idat = png.indexOf("IDAT");
 	const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
 	const colorAt = (dx: number, dy: number) => {
@@ -941,8 +1126,12 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 		expect(inFlight.join("\n")).toContain(countryInk);
 		expect(inFlight).toHaveLength(asia.length);
 
-		await Bun.sleep(300);
-		const india = explorer.render(76).slice(1, -1);
+		const deadline = Date.now() + 1600;
+		let india = explorer.render(76).slice(1, -1);
+		while (!india.some(line => line.includes(subdivisionInk)) && Date.now() < deadline) {
+			await Bun.sleep(20);
+			india = explorer.render(76).slice(1, -1);
+		}
 		expect(Bun.stripANSI(india[0]!)).toContain("India ·");
 		expect(india.join("\n")).toContain(countryInk);
 		expect(india.join("\n")).toContain(subdivisionInk);
