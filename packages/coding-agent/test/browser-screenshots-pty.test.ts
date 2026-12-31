@@ -66,11 +66,18 @@ test.skipIf(process.platform === "win32").each([
 				(_, row) => buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? "",
 			);
 		};
-		const until = async (label: string, present = true, timeout = 6000) => {
+		const until = async (
+			label: string,
+			present = true,
+			timeout = 6000,
+			frameReady?: (frame: string[]) => boolean,
+		) => {
 			const deadline = Date.now() + timeout;
 			do {
 				const frame = lines();
-				if (frame.some(line => line.includes(label)) === present) return frame;
+				if (frame.some(line => line.includes(label)) === present && (!frameReady || frameReady(frame))) {
+					return frame;
+				}
 				await Bun.sleep(20);
 			} while (Date.now() < deadline);
 			throw new Error("Expected " + label + " in screenshot test frame:\n" + lines().join("\n"));
@@ -268,11 +275,16 @@ test.skipIf(process.platform === "win32").each([
 				pty.resize(84, 32);
 				await until("Create New Load Balancer");
 				send("\x1b[108;4u\r");
-				const narrowGallery = await until("↵ · Create New Load Balancer");
-				const narrowRow = narrowGallery.find(
-					line => line.split("│").at(-1)?.trim() === "Create New Load Balancer",
-				)!;
-				expect(terminal.cols - visibleWidth(narrowRow.slice(0, narrowRow.lastIndexOf("│") + 1))).toBe(30);
+				await until("↵ · Create New Load Balancer", true, 6000, frame =>
+					frame.some(line => {
+						const divider = line.lastIndexOf("│");
+						return (
+							divider >= 0 &&
+							line.slice(divider + 1).trim() === "Create New Load Balancer" &&
+							terminal.cols - visibleWidth(line.slice(0, divider + 1)) === 30
+						);
+					}),
+				);
 				send("\r");
 				const narrow = await until("Create New Load Balancer · 1 of 3");
 				const narrowTitle = narrow.find(line => line.includes("Image viewer"))!;
