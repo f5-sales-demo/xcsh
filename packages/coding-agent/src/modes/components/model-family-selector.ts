@@ -19,8 +19,9 @@ import {
 	type ModelFamilyReview,
 	modelSelector,
 } from "../../routing/model-families";
-import { type MODEL_FAMILY_TIERS, sameModelRoute } from "../../routing/model-family-registry";
+import { familyTierEffort, type MODEL_FAMILY_TIERS, sameModelRoute } from "../../routing/model-family-registry";
 import type { AgentSession } from "../../session/agent-session";
+import { resolveThinkingLevelForModel } from "../../thinking";
 import {
 	matchesSelectorKey,
 	SelectorDetailPager,
@@ -274,20 +275,19 @@ export class ModelFamilySelectorComponent extends Container {
 
 	#assignmentDetails(id: ModelFamilyId, review: ModelFamilyReview): string[] {
 		const definition = getModelFamilyDefinition(id);
-		const { alternativeLabel, tierEfforts, tierLabels } = definition;
+		const { alternativeLabel, tierLabels } = definition;
 		const assignment = (
 			tier: (typeof MODEL_FAMILY_TIERS)[number] | "plan",
 			model: NonNullable<ModelFamilyReview["plan"]>,
 		) => {
 			const name = tier === "plan" ? "Plan" : (tierLabels?.[tier] ?? tier[0].toUpperCase() + tier.slice(1));
 			const fallback = review.fallback?.includes(tier) ? ` · ${alternativeLabel ?? "Uses default"}` : "";
-			const planEffort = tier === "plan" ? familyPlanEffort(definition, model, review.models.frontier) : undefined;
-			const effort =
-				tier !== "plan"
-					? tierEfforts?.[tier]
-					: planEffort === "xhigh"
-						? "XHIGH"
-						: planEffort && planEffort[0].toUpperCase() + planEffort.slice(1);
+			const requested =
+				tier === "plan"
+					? familyPlanEffort(definition, model, review.models.frontier)
+					: familyTierEffort(definition, tier);
+			const resolved = resolveThinkingLevelForModel(model, requested, { strictUnsupported: false });
+			const effort = resolved === "xhigh" ? "XHIGH" : resolved && resolved[0].toUpperCase() + resolved.slice(1);
 			return `${name}${fallback} · ${modelSelector(model)}${effort ? ` · ${effort}` : ""} · ${model.api}`;
 		};
 		return [

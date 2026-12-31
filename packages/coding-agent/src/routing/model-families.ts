@@ -32,12 +32,7 @@ import {
 	modelSelector,
 } from "./model-family-registry";
 import type { RoutingTier } from "./types";
-import {
-	VERTEX_FAMILY_EFFORTS,
-	VERTEX_FAMILY_ID,
-	VERTEX_FAMILY_PLAN,
-	VERTEX_FAMILY_PROVIDER,
-} from "./vertex-family-access";
+import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PLAN, VERTEX_FAMILY_PROVIDER } from "./vertex-family-access";
 
 export { familyPlanEffort, modelSelector };
 
@@ -280,7 +275,6 @@ export const MODEL_FAMILIES = {
 		authorizeCredential: (registry, sessionId, routes) => registry.vertexFamilyAccess.authorize(sessionId, routes),
 		explicitSetup: true,
 		planModel: VERTEX_FAMILY_PLAN,
-		tierEfforts: VERTEX_FAMILY_EFFORTS,
 		retainImageHistory: true,
 	},
 	[ABLITERATION_FAMILY_ID]: {
@@ -297,7 +291,7 @@ export const MODEL_FAMILIES = {
 			(plan === models.frontier || plan.id === abliterationPlan.id),
 		bindCredential: (registry, sessionId, { models }) =>
 			registry.getAbliterationCatalogBinding(models.balanced, sessionId),
-		balancedEffort: "high",
+		tierEfforts: { balanced: Effort.High },
 		planModel: abliterationPlan,
 		retainImageHistory: true,
 	},

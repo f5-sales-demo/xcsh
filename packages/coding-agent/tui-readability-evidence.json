@@ -312,14 +312,14 @@
       "82697f1e"
     ],
     "packages/coding-agent/src/modes/components/model-family-selector.ts": [
-      "5b851b1e",
-      "f93a5de7",
-      "3f1ec05c",
-      "ad0fee98",
-      "9ce1862a",
-      "d469f083",
-      "f8ad29e5",
-      "d4ee0a1b"
+      "058e6202",
+      "ca58c769",
+      "87506af1",
+      "b0b8adcc",
+      "01064351",
+      "4b676589",
+      "ef8d2c65",
+      "92307d29"
     ],
     "packages/coding-agent/src/modes/components/namespace-picker.ts": [
       "bc6d55a8",
@@ -1647,49 +1647,49 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 148,
+      "line": 149,
       "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 155,
+      "line": 156,
       "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 190,
+      "line": 191,
       "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 207,
+      "line": 208,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 215,
+      "line": 216,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 221,
+      "line": 222,
       "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 242,
+      "line": 243,
       "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 269,
+      "line": 270,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
