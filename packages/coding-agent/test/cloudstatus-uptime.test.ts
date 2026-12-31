@@ -290,7 +290,8 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		expect(wide).toMatch(/October 2026 · 99\.99% +November 2026 · 100% +December 2026 · 100%/);
 		const toolbar = wide.split("\n").find(line => / Services {3,}< Older - Newer >$/.test(line));
 		expect(toolbar).toBeDefined();
-		expect(visibleWidth(toolbar!)).toBe(120);
+		const lastMonth = wide.split("\n").find(line => line.includes("December 2026 ·"));
+		expect(visibleWidth(toolbar!)).toBe(visibleWidth(lastMonth!));
 		expect(wide).not.toContain("Oct 2026 – Dec 2026");
 		const first = card.rowDisclosures.find(row => row.id.endsWith("servicegroup:1:2026-10-01"));
 		const chart = (await snapshot()).findIndex(line => line.includes("▆▆ ▆▆"));
@@ -314,6 +315,7 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		const calendarRow = closed.findIndex(line => line.includes("September 2026 ·"));
 		expect(selectorRow).toBeGreaterThanOrEqual(0);
 		expect(calendarRow).toBeGreaterThan(selectorRow);
+		expect(visibleWidth(closed[selectorRow]!.trimEnd())).toBe(visibleWidth(closed[calendarRow]!.trimEnd()));
 		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;3;${selectorRow + 1}${suffix}`);
 		const open = await waitFor("All Services");
 		expect(open).toContain("DNS");
@@ -355,7 +357,7 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		expect(narrow.every(line => visibleWidth(line) <= 34)).toBe(true);
 		const narrowToolbar = narrow.find(line => / DNS {3,}< Older - Newer >$/.test(line));
 		expect(narrowToolbar).toBeDefined();
-		expect(visibleWidth(narrowToolbar!)).toBe(34);
+		expect(visibleWidth(narrowToolbar!)).toBeLessThan(34);
 		expect(narrow.findIndex(line => line.includes("November 2026"))).toBeGreaterThan(
 			narrow.findIndex(line => line.includes("October 2026")),
 		);

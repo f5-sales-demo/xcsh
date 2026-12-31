@@ -451,14 +451,22 @@ export class CloudstatusCardComponent implements Component {
 			}
 			return { style: "uptime-day", showOnHover: unknown || day.major > 0 || day.partial > 0, lines };
 		};
-		const drawCalendar = (calendar: UptimeCalendar, group: string, depth: number) => {
+		const renderCalendar = (calendar: UptimeCalendar | undefined, group: string, depth: number) => {
+			const lines: string[] = [];
+			const disclosures: TranscriptRowDisclosure[] = [];
 			const pad = indent(depth);
 			const available = width - pad.length;
-			if (available < 7) return;
 			const columns = available >= 84 ? 3 : 1;
 			const monthWidth = Math.min(26, available);
 			const cell = monthWidth >= 20 ? 3 : monthWidth >= 13 ? 2 : 1;
 			const tileWidth = cell === 3 ? 2 : 1;
+			const weekday = calendarWeekdays
+				.map(label => label.slice(0, tileWidth).padEnd(cell))
+				.join("")
+				.trimEnd();
+			const monthGap = 3;
+			const right = Math.min(width, pad.length + (columns - 1) * (monthWidth + monthGap) + visibleWidth(weekday));
+			if (!calendar || available < 7) return { lines, disclosures, right };
 			const ascii = theme.getSymbolPreset() === "ascii";
 			const dayKey = `${group}:${this.#calendar?.key}`;
 			const days = calendar.months.flatMap(month => month.days);
@@ -475,13 +483,9 @@ export class CloudstatusCardComponent implements Component {
 					const start = new Date(month.start);
 					const title = calendarMonth.format(start);
 					const percent = month.percentage === undefined ? "" : ` · ${month.percentage}%`;
-					const weekday = calendarWeekdays
-						.map(label => label.slice(0, tileWidth).padEnd(cell))
-						.join("")
-						.trimEnd();
 					const block = [truncateToWidth(title + percent, monthWidth), theme.fg("muted", weekday)];
 					const offset = start.getUTCDay();
-					const left = pad.length + column * (monthWidth + 3);
+					const left = pad.length + column * (monthWidth + monthGap);
 					for (let first = 0; first < offset + month.days.length; first += 7) {
 						let week = "";
 						for (let col = 0; col < 7; col++) {
@@ -515,13 +519,14 @@ export class CloudstatusCardComponent implements Component {
 							const text = block[i] ?? "";
 							return column === blocks.length - 1
 								? text
-								: text + " ".repeat(monthWidth + 3 - visibleWidth(text));
+								: text + " ".repeat(monthWidth + monthGap - visibleWidth(text));
 						})
 						.join("");
 					lines.push(pad + line.trimEnd());
 				}
 				if (index + columns < calendar.months.length) lines.push("");
 			}
+			return { lines, disclosures, right: lines.reduce((edge, line) => Math.max(edge, visibleWidth(line)), right) };
 		};
 		const drawUptimeSection = (groups: readonly StatusGroup[], query: string) => {
 			const choices = groups.flatMap(group => {
@@ -556,6 +561,8 @@ export class CloudstatusCardComponent implements Component {
 				0,
 				() => {
 					this.#requestCalendar(selected.id);
+					const calendar = this.#calendar?.data;
+					const calendarFrame = renderCalendar(calendar, days, 1);
 					const pad = indent(1);
 					const available = width - pad.length;
 					const previous = "< Older";
@@ -563,9 +570,16 @@ export class CloudstatusCardComponent implements Component {
 					const next = "Newer >";
 					const minimumGap = 3;
 					const pagerWidth = previous.length + separator.length + next.length;
-					const inline = available >= pagerWidth + minimumGap + 4;
-					const selectorWidth = inline ? available - pagerWidth - minimumGap : available;
-					const title = truncateToWidth(safeToolText(`${theme.nav.collapse} ${selected.name}`), selectorWidth);
+					const selectorLabel = safeToolText(`${theme.nav.collapse} ${selected.name}`);
+					// A stacked month can be narrower than the two controls together.
+					const minimumSelectorWidth = Math.min(10, visibleWidth(selectorLabel));
+					const toolbarRight = Math.min(
+						width,
+						Math.max(calendarFrame.right, pad.length + minimumSelectorWidth + minimumGap + pagerWidth),
+					);
+					const inline = toolbarRight - pad.length >= pagerWidth + minimumGap + minimumSelectorWidth;
+					const selectorWidth = inline ? toolbarRight - pad.length - pagerWidth - minimumGap : available;
+					const title = truncateToWidth(selectorLabel, selectorWidth);
 					let controls = pad + theme.fg("text", title);
 					disclosures.push({
 						id: this.#key(selector),
@@ -594,7 +608,7 @@ export class CloudstatusCardComponent implements Component {
 						lines.push(controls);
 						controls = pad;
 					}
-					controls += " ".repeat(Math.max(0, width - pagerWidth - visibleWidth(controls)));
+					controls += " ".repeat(Math.max(0, toolbarRight - pagerWidth - visibleWidth(controls)));
 
 					const pageButton = (title: string, step: number) => {
 						const start = visibleWidth(controls);
@@ -621,10 +635,11 @@ export class CloudstatusCardComponent implements Component {
 					pageButton(next, -1);
 					lines.push(truncateToWidth(controls, width));
 
-					const calendar = this.#calendar?.data;
 					const headingRow = lines.length;
-					if (calendar) drawCalendar(calendar, days, 1);
-					else if (this.#calendarRequest) write("Loading uptime calendar…", 1, "muted");
+					if (calendar) {
+						lines.push(...calendarFrame.lines);
+						for (const day of calendarFrame.disclosures) disclosures.push({ ...day, row: headingRow + day.row });
+					} else if (this.#calendarRequest) write("Loading uptime calendar…", 1, "muted");
 					else
 						action("calendar:retry", "Uptime calendar unavailable · Retry", 1, () => {
 							this.#calendar = undefined;
