@@ -91,6 +91,7 @@ import {
 	StartupModelBanner,
 	type StartupModelState,
 } from "./components/startup-context";
+import { loadStartupReadme } from "./components/startup-readme";
 import { StatusLineComponent } from "./components/status-line";
 import { TenantOverviewComponent } from "./components/tenant-overview";
 import type { ToolExecutionHandle } from "./components/tool-execution";
@@ -518,6 +519,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		const startupQuiet = settings.get("startup.quiet");
 		const startup = this.chatContainer.startup;
+		const readme = await loadStartupReadme(this.sessionManager.getCwd(), startupQuiet);
 
 		for (const warning of this.session.configWarnings) {
 			startup.addChild(new Text(theme.fg("warning", `Warning: ${warning}`), 1, 0));
@@ -539,6 +541,10 @@ export class InteractiveMode implements InteractiveModeContext {
 			);
 			startup.addChild(this.#startupGuidance);
 			startup.addChild(new Spacer(1));
+			if (readme) {
+				startup.addChild(readme);
+				startup.addChild(new Spacer(1));
+			}
 		}
 
 		this.ui.addChild(this.chatContainer);

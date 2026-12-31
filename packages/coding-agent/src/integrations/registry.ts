@@ -1,9 +1,11 @@
+import { stripVTControlCharacters } from "node:util";
 import type {
 	IntegrationConfigurationAnswers,
 	IntegrationConfigurationPlan,
 	IntegrationDefinition,
 	IntegrationHandle,
 	IntegrationProbeResult,
+	IntegrationSetupOptions,
 	IntegrationSetupPlan,
 	IntegrationSnapshot,
 	IntegrationStatus,
@@ -171,13 +173,13 @@ export class IntegrationRegistry {
 			get setupPlan() {
 				return registry.#entries.get(definition.id)?.handle === handle ? setupPlan : undefined;
 			},
-			prepareSetup: async (signal?: AbortSignal) => {
+			prepareSetup: async (signal?: AbortSignal, options?: IntegrationSetupOptions) => {
 				const revision = ++preparationRevision;
 				if (!definition.prepareSetup) {
 					if (!setupPlan) throw new Error("No setup is declared");
 					return setupPlan;
 				}
-				const prepared = await definition.prepareSetup(signal);
+				const prepared = await definition.prepareSetup(signal, options);
 				signal?.throwIfAborted();
 				validatePlan(prepared);
 				if (revision !== preparationRevision || this.#entries.get(definition.id)?.handle !== handle)
@@ -416,12 +418,20 @@ export class IntegrationRegistry {
 			retryAt = checkedAt + delay;
 			entry.expiresAt = retryAt;
 		}
+		const guidance =
+			typeof result.guidance === "string"
+				? stripVTControlCharacters(result.guidance)
+						.replace(/[\x00-\x1f\x7f-\x9f]/gu, " ")
+						.trim()
+						.slice(0, 1_000)
+				: undefined;
 		const snapshot = Object.freeze({
 			id: entry.definition.id,
 			name: entry.definition.name,
 			...(entry.definition.plugin ? { plugin: entry.definition.plugin } : {}),
 			state: result.state,
 			...(result.reason ? { reason: result.reason } : {}),
+			...(guidance ? { guidance } : {}),
 			...(result.value !== undefined ? { value: result.value } : {}),
 			checkedAt,
 			...(retryAt !== undefined ? { retryAt } : {}),
