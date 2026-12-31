@@ -226,14 +226,19 @@ test("development prompts cover every plugin in the embedded catalog without a r
 			pluginsCacheDir: join(home, "plugins"),
 		});
 		const { candidates } = await loadPluginClassifications(home, () => [], undefined, manager, home);
-		expect(Object.keys(development.marketplace).sort()).toEqual(
+		const marketplacePrompts = {
+			...development.marketplace,
+			chrome: "Install chrome@f5-sales-demo-marketplace so I can open XC Console Home.",
+		};
+		const indirectPrompts = {
+			...development.marketplaceIndirect,
+			chrome: "Could you add chrome@f5-sales-demo-marketplace to this project?",
+		};
+		expect(Object.keys(marketplacePrompts).sort()).toEqual(
 			[...candidates.flatMap(candidate => candidate.plugin?.name ?? []), "artex"].sort(),
 		);
-		expect(Object.keys(development.marketplaceIndirect).sort()).toEqual(Object.keys(development.marketplace).sort());
-		for (const [name, question] of [
-			...Object.entries(development.marketplace),
-			...Object.entries(development.marketplaceIndirect),
-		]) {
+		expect(Object.keys(indirectPrompts).sort()).toEqual(Object.keys(marketplacePrompts).sort());
+		for (const [name, question] of [...Object.entries(marketplacePrompts), ...Object.entries(indirectPrompts)]) {
 			if (name === "artex") expect(isRestrictedCapabilityRequest(question)).toBe(true);
 			else
 				expect(
@@ -241,7 +246,7 @@ test("development prompts cover every plugin in the embedded catalog without a r
 					question,
 				).toBe(true);
 		}
-		for (const name of Object.keys(development.marketplace)) {
+		for (const name of Object.keys(marketplacePrompts)) {
 			const question = `Do not use ${name}. Explain how this integration works.`;
 			expect(retrieveCapabilities(question, candidates), question).toEqual([]);
 		}
