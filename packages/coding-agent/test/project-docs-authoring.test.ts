@@ -11,6 +11,7 @@ import {
 	projectDocsClarification,
 	projectDocsIntent,
 	projectDocsReadTools,
+	selectProjectDocsPage,
 } from "../src/routing/project-docs-intent";
 import { PROJECT_DOCS_TOOL, ProjectDocsTool } from "../src/tools/xcsh-project-docs";
 import holdout from "./fixtures/project-docs/holdout.json";
@@ -272,3 +273,15 @@ test.skipIf(process.platform === "win32")("a symlink cannot redirect documentati
 		expect(existsSync(join(external, "en"))).toBe(false);
 	}),
 );
+
+test("an exact guide title takes precedence over an implicit previous page", () => {
+	const deployment = "en/deployment.mdx";
+	const onboarding = "en/onboarding-guide.mdx";
+	const pages = [deployment, onboarding, "en/index.mdx"];
+	const prior = { kind: "edit", platform: "F5 Distributed Cloud", path: deployment } as const;
+	expect(selectProjectDocsPage(pages, prior, "Revise the onboarding guide")).toBe(onboarding);
+	expect(selectProjectDocsPage(pages, prior, "Add a certificate section")).toBe(deployment);
+	expect(
+		selectProjectDocsPage([...pages, "fr/onboarding-guide.mdx"], prior, "Revise the onboarding guide"),
+	).toBeUndefined();
+});

@@ -833,7 +833,7 @@ export class Agent {
 	/**
 	 * Continue from current context (used for retries and resuming queued messages).
 	 */
-	async continue() {
+	async continue(options?: Pick<AgentPromptOptions, "tools">) {
 		if (this.#state.isStreaming) {
 			throw new AgentBusyError();
 		}
@@ -845,20 +845,20 @@ export class Agent {
 		if (messages[messages.length - 1].role === "assistant") {
 			const queuedSteering = this.#dequeueSteeringMessages();
 			if (queuedSteering.length > 0) {
-				await this.#runLoop(queuedSteering, { skipInitialSteeringPoll: true });
+				await this.#runLoop(queuedSteering, { ...options, skipInitialSteeringPoll: true });
 				return;
 			}
 
 			const queuedFollowUp = this.#dequeueFollowUpMessages();
 			if (queuedFollowUp.length > 0) {
-				await this.#runLoop(queuedFollowUp);
+				await this.#runLoop(queuedFollowUp, options);
 				return;
 			}
 
 			throw new Error("Cannot continue from message role: assistant");
 		}
 
-		await this.#runLoop(undefined);
+		await this.#runLoop(undefined, options);
 	}
 
 	/**
@@ -916,7 +916,8 @@ export class Agent {
 					: undefined;
 
 			const getToolChoice = () =>
-				this.#getToolChoice?.() ?? refreshToolChoiceForActiveTools(options?.toolChoice, context.tools ?? []);
+				this.#getToolChoice?.() ??
+				refreshToolChoiceForActiveTools(options?.toolChoice, options?.tools ?? this.#state.tools);
 
 			const config: AgentLoopConfig = {
 				...this.#anthropicControls,

@@ -15,6 +15,7 @@ export interface ProjectDocsAuthoringIntent {
 	platform: string;
 	method?: DocsMethod;
 	path?: string;
+	explicitPath?: boolean;
 	deployment?: boolean;
 	request?: string;
 }
@@ -142,6 +143,7 @@ export function projectDocsIntent(
 	const draft: ProjectDocsAuthoringIntent = {
 		kind,
 		path: file ?? (continuation ? prior?.path : undefined),
+		explicitPath: !!file,
 		platform: platformOf(first) ?? (usePriorPlatform ? prior?.platform : undefined) ?? defaultPlatform,
 		method: methods[0] ?? (continuation ? prior?.method : undefined),
 		deployment,
@@ -178,7 +180,7 @@ export function projectDocsClarification(
 	}
 	const page = answer.replace(/^["'\x60]|["'\x60]$/gu, "").replace(/^docs\//u, "");
 	if (!/^(?:[\w.-]+\/)*[\w.-]+\.mdx?$/iu.test(page)) return;
-	return { ...draft, path: page };
+	return { ...draft, path: page, explicitPath: true };
 }
 
 export const PROJECT_DOCS_CLASSIFIER =
@@ -198,4 +200,33 @@ export function classifiedProjectDocs(raw: string | undefined): "create" | "edit
 
 export function projectDocsReadTools(platform: string): string[] {
 	return platform === defaultPlatform ? ["xcsh_docs", "fetch", "web_search"] : ["web_search", "fetch"];
+}
+
+export function selectProjectDocsPage(
+	pages: readonly string[],
+	intent: ProjectDocsAuthoringIntent,
+	question: string,
+): string | undefined {
+	if (intent.explicitPath) return intent.path;
+	const normalize = (value: string) =>
+		` ${value
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/gu, " ")
+			.trim()} `;
+	const request = normalize(question);
+	const named = pages
+		.flatMap(path => {
+			const basename = path
+				.split("/")
+				.at(-1)!
+				.replace(/\.mdx?$/iu, "")
+				.replace(/[-_](?:guide|tutorial)$/iu, "");
+			const phrase = normalize(basename);
+			return basename.length >= 4 && basename !== "index" && request.includes(phrase)
+				? [{ path, length: phrase.length }]
+				: [];
+		})
+		.sort((a, b) => b.length - a.length);
+	if (named.length) return named[0]!.length === named[1]?.length ? undefined : named[0]!.path;
+	return intent.path ?? (pages.length === 1 ? pages[0] : undefined);
 }

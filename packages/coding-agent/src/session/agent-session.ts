@@ -29,6 +29,7 @@ import {
 	projectDocsClarification,
 	projectDocsIntent,
 	projectDocsReadTools,
+	selectProjectDocsPage,
 } from "../routing/project-docs-intent";
 import {
 	AI_ASSISTANT_TRANSCRIPT_TYPE,
@@ -1066,7 +1067,7 @@ export class AgentSession {
 	#executionSnapshot: ContextExecutionSnapshot | undefined;
 	#projectDocsPrior?: { scope: string; reference: ProjectDocsReference };
 	#projectDocsPending?: { scope: string; draft: ProjectDocsAuthoringIntent; missing: "method" | "path" };
-	#projectDocsTurn = false;
+	#projectDocsTools?: AgentPromptOptions["tools"];
 	#classificationTurns = new WeakMap<ContextExecutionSnapshot, { needsContext: boolean; ready: boolean }>();
 
 	/** Tracks pending steering messages for UI display. Removed when delivered. */
@@ -1793,8 +1794,8 @@ export class AgentSession {
 		await this.agent.waitForIdle();
 		if (this.#isPromptCurrent(generation) && this.agent.hasQueuedMessages()) {
 			await (this.#executionSnapshot
-				? runWithContextExecution(this.#executionSnapshot, () => this.agent.continue())
-				: this.agent.continue());
+				? runWithContextExecution(this.#executionSnapshot, () => this.#continueAgent())
+				: this.#continueAgent());
 		}
 		if (this.#isPromptCurrent(generation)) {
 			if (this.agent.state.error)
@@ -2558,8 +2559,8 @@ export class AgentSession {
 								}
 								try {
 									await (this.#executionSnapshot
-										? runWithContextExecution(this.#executionSnapshot, () => this.agent.continue())
-										: this.agent.continue());
+										? runWithContextExecution(this.#executionSnapshot, () => this.#continueAgent())
+										: this.#continueAgent());
 								} catch {
 									this.#resolveTtsrResume();
 								}
@@ -2867,8 +2868,8 @@ export class AgentSession {
 				try {
 					await this.#maybeRestoreRetryFallbackPrimary();
 					await (this.#executionSnapshot
-						? runWithContextExecution(this.#executionSnapshot, () => this.agent.continue())
-						: this.agent.continue());
+						? runWithContextExecution(this.#executionSnapshot, () => this.#continueAgent())
+						: this.#continueAgent());
 				} catch {
 					options?.onError?.();
 				}
@@ -3266,6 +3267,10 @@ export class AgentSession {
 		this.#familyProblem = reviews.size
 			? "Choose a model family."
 			: (failure ?? "No qualified model family is connected.");
+	}
+
+	#continueAgent(): Promise<void> {
+		return this.#projectDocsTools ? this.agent.continue({ tools: this.#projectDocsTools }) : this.agent.continue();
 	}
 
 	/**
@@ -5022,7 +5027,7 @@ export class AgentSession {
 		let draft = new ProjectDocsDraft(cwd, intent, prior, current);
 		const layout = draft.list();
 		if (intent.kind === "edit") {
-			const target = intent.path ?? (layout.pages.length === 1 ? layout.pages[0] : undefined);
+			const target = selectProjectDocsPage(layout.pages, intent, intent.request ?? question);
 			if (!target || !layout.pages.includes(target)) {
 				const pages = layout.pages
 					.slice(0, 5)
@@ -5075,15 +5080,15 @@ export class AgentSession {
 				"Report the applied result concisely. If evidence is unavailable or an essential detail is unresolved, explain what is missing.",
 			].join("\n"),
 		};
-		this.#projectDocsTurn = true;
+		this.#projectDocsTools = [tool, ...reads];
 		try {
-			await this.#promptAgentWithIdleRetry([guidance, message], { signal, tools: [tool, ...reads] }, () => {
+			await this.#promptAgentWithIdleRetry([guidance, message], { signal, tools: this.#projectDocsTools }, () => {
 				if (!current()) throw new Error("The active project or turn changed.");
 			});
 			await this.#waitForPostPromptRecovery();
 			return true;
 		} finally {
-			this.#projectDocsTurn = false;
+			this.#projectDocsTools = undefined;
 		}
 	}
 
@@ -9938,7 +9943,7 @@ export class AgentSession {
 			const displayText = text || (images && images.length > 0 ? "[Image]" : "");
 			if (
 				localRead ||
-				this.#projectDocsTurn ||
+				this.#projectDocsTools ||
 				(learn && this.#contextForQuestion(humanText).needsContext) ||
 				(delivery === "followUp" && this.#activeModelFamily())
 			) {
