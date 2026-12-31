@@ -295,12 +295,14 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					});
 				const first = await visit();
 				expect(first.coverage).toEqual({ interactions: "pending", responses: "complete" });
+				expect(first.paginationGaps).toEqual(["visit-budget"]);
 				expect(first.structure.at(-1)?.pageRange).toEqual({ first: 13, last: 13, total: 14 });
 				await browser.page.goto("about:blank");
 				const resumed = await visit(first.progress);
 				expect(resumed.structure.at(-1)?.pageRange).toEqual({ first: 14, last: 14, total: 14 });
 				expect(resumed.coverage).toEqual({ interactions: "complete", responses: "complete" });
 				expect(resumed.progress.pending).toEqual([]);
+				expect(resumed.paginationGaps).toBeUndefined();
 
 				await browser.page.goto("about:blank");
 				const complete = await visit(undefined, maxSurveyPages);
