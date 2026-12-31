@@ -807,6 +807,55 @@ describe("InteractiveMode plan review rendering", () => {
 		expect(session.getPlanModeState()).toBeUndefined();
 	});
 
+	it.each(["implement", "fresh"] as const)(
+		"gives the work model a useful text-only completion path on %s",
+		async action => {
+			const workModel = session.model;
+			await mode.handlePlanModeCommand();
+			const appendCustomEntry = vi.spyOn(session.sessionManager, "appendCustomEntry");
+			const plan = await offer("Verify the backup checksum and document the result.");
+			const stream = vi.fn<typeof session.agent.streamFn>((_model, _context) =>
+				complete(assistant([{ type: "text", text: "I can provide the checksum procedure here." }])),
+			);
+			session.agent.streamFn = stream;
+
+			expect(await session.decidePlan(plan.id, action)).toEqual({ accepted: true });
+			await session.waitForIdle();
+
+			expect(stream).toHaveBeenCalledTimes(1);
+			const [model, context] = stream.mock.calls[0]!;
+			expect(model).toBe(workModel!);
+			expect(context.tools ?? []).toEqual([]);
+			const lastMessage = context.messages.at(-1);
+			expect(lastMessage?.role).toBe("user");
+			const text = JSON.stringify(lastMessage?.content);
+			const planIndex = text.indexOf(plan.markdown);
+			expect(planIndex).toBeGreaterThanOrEqual(0);
+			expect(text.slice(planIndex + plan.markdown.length)).toContain("This session has no execution tools.");
+			expect(text).toContain("deliver the parts of the approved plan that can be completed in text");
+			expect(text).toContain("state that those steps have not been performed");
+
+			expect(appendCustomEntry.mock.calls.filter(([type]) => type === "plan-decision")).toEqual([
+				["plan-decision", { planId: plan.id, action }],
+			]);
+		},
+	);
+
+	it("retains the terminal error for an unrelated reasoning-only turn", async () => {
+		const stream = vi.fn(() => complete(assistant([{ type: "thinking", thinking: "Consider the request." }])));
+		session.agent.streamFn = stream;
+
+		await session.prompt("Give an example of a valid checksum command.");
+		await session.waitForIdle();
+
+		expect(stream).toHaveBeenCalledTimes(1);
+		expect(session.agent.state.messages.at(-1)).toMatchObject({
+			role: "assistant",
+			stopReason: "error",
+			errorMessage: "The provider completed without an answer.",
+		});
+	});
+
 	it("dismisses a settled review without recording a plan decision", async () => {
 		await mode.setRemoteCollaborationMode("plan");
 		const { plan, selector } = await showReview("# Draft");
