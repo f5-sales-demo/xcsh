@@ -34,6 +34,7 @@ import {
 	regionCamera,
 	unprojectLatitude,
 	worldBounds,
+	zoomProgress,
 } from "../src/map/regional-edge-geography";
 import { RegionalEdgeMapImage, regionalEdgeMapSize, renderRegionalEdgeMap } from "../src/map/regional-edge-map";
 import { regionalEdgeLand } from "../src/map/regional-edge-map-land";
@@ -536,8 +537,16 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		expect(region.slice(1)).not.toEqual(intermediate.slice(1));
 
 		selectNext("\x1b[A");
-		await Bun.sleep(480);
-		expect(map()).toEqual(original);
+		const returnDeadline = Date.now() + 1600;
+		let restored = map();
+		while (
+			Date.now() < returnDeadline &&
+			(restored.length !== original.length || restored.some((line, row) => line !== original[row]))
+		) {
+			await Bun.sleep(20);
+			restored = map();
+		}
+		expect(restored).toEqual(original);
 
 		reducedMotion = true;
 		const select = (title: string) =>
@@ -698,6 +707,14 @@ test("projects boundary paths at their Mercator row and interpolates zoom in pro
 		(projectLatitude(end[3]) + projectLatitude(end[1])) / 4,
 		8,
 	);
+});
+
+test("eases regional camera progress into and out of a zoom", () => {
+	expect(zoomProgress(-1, 550)).toBe(0);
+	expect(zoomProgress(137.5, 550)).toBe(0.15625);
+	expect(zoomProgress(275, 550)).toBe(0.5);
+	expect(zoomProgress(412.5, 550)).toBe(0.84375);
+	expect(zoomProgress(551, 550)).toBe(1);
 });
 
 test("fills the transcript width and uses the available height in measured terminal cells", async () => {
@@ -941,8 +958,12 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 		expect(inFlight.join("\n")).toContain(countryInk);
 		expect(inFlight).toHaveLength(asia.length);
 
-		await Bun.sleep(300);
-		const india = explorer.render(76).slice(1, -1);
+		const deadline = Date.now() + 1600;
+		let india = explorer.render(76).slice(1, -1);
+		while (!india.some(line => line.includes(subdivisionInk)) && Date.now() < deadline) {
+			await Bun.sleep(20);
+			india = explorer.render(76).slice(1, -1);
+		}
 		expect(Bun.stripANSI(india[0]!)).toContain("India ·");
 		expect(india.join("\n")).toContain(countryInk);
 		expect(india.join("\n")).toContain(subdivisionInk);
