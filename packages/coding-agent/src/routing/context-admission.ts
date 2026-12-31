@@ -1,6 +1,10 @@
 import { consoleQuestion } from "../internal-urls/console-question";
 import { consoleInventoryIntent } from "../services/console-inventory-intent";
-import { type ContextExecutionSnapshot, contextExecutionScope } from "../services/context-execution";
+import {
+	type ContextExecutionSnapshot,
+	contextExecutionScope,
+	isUnchangedConsoleExecution,
+} from "../services/context-execution";
 import {
 	explicitHttpInventoryFollowupNamespace,
 	routineHttpInventoryParaphrase,
@@ -51,6 +55,20 @@ export function authenticatedClassificationContext(
 		!!status.activeContextNamespace &&
 		status.activeContextNamespace === env.XCSH_NAMESPACE
 	);
+}
+
+export class ConversationContextError extends Error {}
+
+/** Recheck authority for an operation admitted under a saved connection. */
+export function contextAdmissionProblem(
+	settings: Parameters<typeof isUnchangedConsoleExecution>[0],
+	execution: ContextExecutionSnapshot,
+	status: ContextStatus | undefined,
+	readyAtAdmission: boolean,
+): string | undefined {
+	if (!readyAtAdmission) return contextRequiredMessage;
+	if (!isUnchangedConsoleExecution(settings, execution)) return contextChangedMessage;
+	return authenticatedClassificationContext(status, execution) ? undefined : contextRequiredMessage;
 }
 
 const toolRequest =

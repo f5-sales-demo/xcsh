@@ -59,6 +59,7 @@ import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "./routing/vertex-famil
 import { isRemoteAsk, registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
 import { cloudstatusLocationAnswer } from "./services/cloudstatus/location";
 import {
+	assertCurrentConversationContext,
 	captureNextContextExecution,
 	connectedAccountForExecution,
 	currentContextExecution,
@@ -2073,6 +2074,7 @@ async function createAgentSessionInternal(
 			extensionRunner || watchOutcomeTrace
 				? async (payload: unknown, _model?: Model) => {
 						const replacement = await extensionRunner?.emitBeforeProviderRequest(payload);
+						assertCurrentConversationContext();
 						if (watchOutcomeTrace) {
 							const serialized = JSON.stringify(replacement ?? payload);
 							const count = serialized ? serialized.split(BACKGROUND_WATCH_OUTCOME_MARKER).length - 1 : 0;
@@ -2164,6 +2166,7 @@ async function createAgentSessionInternal(
 					throw new Error("The selected XC context does not own this tenant session.");
 				}
 				requestOptions?.signal?.throwIfAborted();
+				assertCurrentConversationContext();
 				const outcomes = session?.takeBackgroundOutcomes();
 				const providerContext = obfuscateProviderContext(
 					obfuscator,
