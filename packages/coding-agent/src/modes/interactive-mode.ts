@@ -385,7 +385,10 @@ export class InteractiveMode implements InteractiveModeContext {
 			docs: {
 				available: () => this.#projectDocs.preview.available,
 				active: () => this.#projectDocs.preview.active,
-				open: () => this.#projectDocs.open(),
+				scope: () => this.sessionManager.getCwd(),
+				current: () => this.#projectDocs.currentPage,
+				navigation: () => this.#projectDocs.navigation,
+				open: (page, focus) => this.#projectDocs.openNavigationPage(page, focus),
 				close: () => this.#projectDocs.close(),
 			},
 			requestRender: () => this.ui.requestRender(),
@@ -622,8 +625,13 @@ export class InteractiveMode implements InteractiveModeContext {
 				return { consume: true };
 			}
 			if (fromCenter) {
-				if (!repeat && (key === "right" || key === "enter") && center.openDocs()) {
-					focusChangingKeys.add(key);
+				if (!repeat && key === "tab" && docs.preview.active) {
+					changeFocus(() => this.ui.focusOverlayOr(docs));
+					this.ui.requestRender();
+					return { consume: true };
+				}
+				if (center.handleDocsKey(key, repeat)) {
+					if (!center.focused && key) focusChangingKeys.add(key);
 					return { consume: true };
 				}
 				if (!repeat && (key === "right" || key === "escape")) {

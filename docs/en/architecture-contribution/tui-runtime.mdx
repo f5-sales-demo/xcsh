@@ -46,11 +46,15 @@ remain safe to run again.
 
 ## Preview project documentation
 
-Open Command Center with **Ctrl+X A** and select **Docs**. xcsh looks in the
-active session's project for `docs/index.md`, `docs/index.mdx`,
-`docs/en/index.md`, then `docs/en/index.mdx`. Locale directories such as
-`docs/fr/` appear in the site language picker when they contain an index.
-Relative media and publication configuration belong inside `docs/`.
+Open Command Center with **Ctrl+X A** and select **Docs**. xcsh opens
+`docs/index.mdx` or `docs/en/index.mdx`, with the corresponding Markdown files as
+fallbacks. Select the arrow beside **Docs** to expand or collapse its page tree.
+The tree follows the active language edition. Directories group pages, and a
+directory's index supplies its landing page, label, and order. Pages use
+`sidebar.label` and numeric `sidebar.order` from their front matter, falling
+back to the title and alphabetical order. Pages with `sidebar.hidden: true`
+stay out of the tree. Relative media and publication configuration belong
+inside `docs/`.
 
 Ask xcsh to write a guide to create the documentation folder on demand. For
 example, enter **Create a guide on how to deploy an HTTP load balancer**.
@@ -76,7 +80,11 @@ chat.
 | **Ctrl+X C** | Return to chat |
 | **Ctrl+X R** while Docs has focus | Resize with Up or Down and press Enter to finish |
 | Drag the horizontal divider | Resize Docs and chat |
-| **Up**, **Down**, **Page Up**, **Page Down**, or mouse wheel | Scroll the document |
+| **Up** or **Down** in Command Center | Move between Docs entries |
+| **Right** or **Left** in Command Center | Expand a group or return to its parent |
+| **Enter** in Command Center | Open the selected page |
+| **Tab** in Command Center | Focus the open Docs page |
+| **Up**, **Down**, **Page Up**, **Page Down**, or mouse wheel in the Docs pane | Scroll the document |
 | **Tab** or **Shift+Tab**, then **Enter** | Follow a link |
 | **Backspace** | Return to the previous page |
 | **Ctrl+X D** or the × next to Docs in Command Center | Close Docs |

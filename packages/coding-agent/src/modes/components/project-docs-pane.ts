@@ -8,6 +8,7 @@ import {
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { DocsDocuments, docsHeadingSlug } from "../../project-docs/documents";
+import type { DocsNavEntry } from "../../project-docs/navigation";
 import { DocsPreview } from "../../project-docs/preview";
 import { buildDocs } from "../../project-docs/runtime";
 import { getMarkdownTheme, theme } from "../theme/theme";
@@ -95,6 +96,21 @@ export class ProjectDocsPane implements InlineTopPane {
 
 	open(): void {
 		if (this.preview.open()) this.options.focus(true);
+	}
+
+	get currentPage(): string | undefined {
+		return this.#path;
+	}
+
+	get navigation(): readonly DocsNavEntry[] {
+		return this.#documents?.navigation(this.#path) ?? [];
+	}
+
+	openNavigationPage(path: string | undefined, focus: boolean): void {
+		if (!this.preview.open()) return;
+		if (this.#documents) this.#navigate(path ?? this.#documents.homepage);
+		else if (path) void this.preview.present(path);
+		if (focus) this.options.focus(true);
 	}
 
 	close(): void {
@@ -197,16 +213,23 @@ export class ProjectDocsPane implements InlineTopPane {
 		} else if (target.path === path && target.anchor) {
 			this.#jumpToAnchor(target.anchor);
 		} else {
-			try {
-				const text = documents.read(target.path);
-				if (target.path !== path) {
-					this.#history.push({ path, top: this.#top });
-					if (this.#history.length > 32) this.#history.shift();
-				}
-				this.#setPage(target.path, text, 0, target.anchor);
-			} catch (error) {
-				this.options.showStatus(error instanceof Error ? error.message : "Could not open the Docs page.");
+			this.#navigate(target.path, target.anchor);
+		}
+	}
+
+	#navigate(target: string, anchor?: string): void {
+		const documents = this.#documents;
+		if (!documents) return;
+		try {
+			const text = documents.read(target);
+			if (this.#path && target !== this.#path) {
+				this.#history.push({ path: this.#path, top: this.#top });
+				if (this.#history.length > 32) this.#history.shift();
 			}
+			this.#setPage(target, text, 0, anchor);
+			this.options.requestRender();
+		} catch (error) {
+			this.options.showStatus(error instanceof Error ? error.message : "Could not open the Docs page.");
 		}
 	}
 

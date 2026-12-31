@@ -40,19 +40,19 @@ describe("project Docs preview", () => {
 			Bun.write(join(root, "outside"), "external"),
 		]);
 		if (process.platform !== "win32") await symlink(join(root, "outside"), join(docs, "symlink"));
-		expect(docsHomepage(docs)).toBe("index.md");
+		expect(docsHomepage(docs)).toBe("index.mdx");
 		const staged = join(root, "staged");
 		const hash = await snapshotDocs(docs, staged);
 		expect(await snapshotDocs(docs)).toBe(hash);
 		expect(await Bun.file(join(staged, "index.md")).text()).toBe("# First");
 		expect(await Bun.file(join(staged, "images/logo.svg")).text()).toBe("<svg/>");
 		expect(await Bun.file(join(staged, "symlink")).exists()).toBe(false);
-		await rm(join(docs, "index.md"));
-		expect(docsHomepage(docs)).toBe("index.mdx");
 		await rm(join(docs, "index.mdx"));
-		expect(docsHomepage(docs)).toBe("en/index.md");
-		await rm(join(docs, "en/index.md"));
 		expect(docsHomepage(docs)).toBe("en/index.mdx");
+		await rm(join(docs, "en/index.mdx"));
+		expect(docsHomepage(docs)).toBe("index.md");
+		await rm(join(docs, "index.md"));
+		expect(docsHomepage(docs)).toBe("en/index.md");
 	});
 
 	test("switches page, asset and publication as one revision and retires prior origins", async () => {
@@ -225,6 +225,12 @@ test("shows a full-width terminal Docs page and follows local links with no site
 		expect(page()[0]).toBe("Project guide");
 		await Bun.write(join(root, "docs/en/index.mdx"), "# Revised guide\n\n[Next page](/en/topics/)\n");
 		await until(() => page()[0] === "Revised guide");
+		await Bun.write(join(root, "docs/en/next.mdx"), "---\ntitle: Next page\nsidebar:\n  order: 1\n---\n");
+		await until(() => pane.navigation[0]?.path === "en/next.mdx");
+		pane.openNavigationPage("en/topics/index.md", false);
+		expect(page()[0]).toBe("Topics");
+		pane.openNavigationPage(undefined, false);
+		expect(page()[0]).toBe("Revised guide");
 		const failure = await pane.preview.present("en/missing.mdx");
 		expect(failure.state).toBe("failed");
 		expect(page()[0]).toBe("Revised guide");
@@ -266,4 +272,35 @@ test("lightweight snapshots omit assets and render static MDX cards and literal 
 	expect(catalog.read("index.mdx")).toContain(fenced);
 	expect(catalog.resolve("file:///etc/passwd", "index.mdx")).toBeUndefined();
 	expect(catalog.resolve("https://name:secret@example.test", "index.mdx")).toBeUndefined();
+});
+
+test("generates the Docs tree from the index, sidebar metadata, and nested pages", async () => {
+	const root = await temp();
+	const docs = join(root, "docs");
+	await Promise.all([
+		Bun.write(join(docs, "index.md"), "# Legacy"),
+		Bun.write(join(docs, "en/index.mdx"), "---\ntitle: Project home\n---"),
+		Bun.write(join(docs, "en/z-last.mdx"), "---\ntitle: First by title\nsidebar:\n  label: Finish\n  order: 20\n---"),
+		Bun.write(join(docs, "en/network/index.md"), "---\ntitle: Old network home\n---"),
+		Bun.write(
+			join(docs, "en/network/index.mdx"),
+			"---\ntitle: Networking\nsidebar:\n  label: Network\n  order: 5\n---",
+		),
+		Bun.write(join(docs, "en/network/b.mdx"), "---\ntitle: Second\nsidebar:\n  order: 2\n---"),
+		Bun.write(join(docs, "en/network/a.md"), "---\ntitle: Z guide\nsidebar:\n  order: 1\n---"),
+		Bun.write(join(docs, "en/network/hidden.mdx"), "---\ntitle: Internal\nsidebar:\n  hidden: true\n---"),
+		Bun.write(join(docs, "en/network/routing/intro.mdx"), "# Intro"),
+		Bun.write(join(docs, "en/_drafts/ignore.mdx"), "# Draft"),
+		Bun.write(join(docs, "fr/index.mdx"), "---\ntitle: Accueil\n---"),
+		Bun.write(join(docs, "fr/guide.mdx"), "---\ntitle: Guide français\n---"),
+	]);
+	const homepage = docsHomepage(docs);
+	expect(homepage).toBe("en/index.mdx");
+	const catalog = new DocsDocuments(homepage!, docs);
+	const tree = catalog.navigation();
+	expect(tree.map(entry => entry.label)).toEqual(["Network", "Finish"]);
+	expect(tree[0]?.path).toBe("en/network/index.mdx");
+	expect(tree[0]?.children.map(entry => entry.label)).toEqual(["Z guide", "Second", "Routing"]);
+	expect(tree[0]?.children[2]?.children[0]?.path).toBe("en/network/routing/intro.mdx");
+	expect(catalog.navigation("fr/guide.mdx").map(entry => entry.label)).toEqual(["Guide français"]);
 });

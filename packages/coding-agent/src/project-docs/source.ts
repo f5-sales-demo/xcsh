@@ -3,7 +3,7 @@ import { constants, lstatSync } from "node:fs";
 import { chmod, mkdir, open, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 
-export const DOCS_HOMEPAGES = ["index.md", "index.mdx", "en/index.md", "en/index.mdx"];
+export const DOCS_HOMEPAGES = ["index.mdx", "en/index.mdx", "index.md", "en/index.md"];
 
 export function docsIdentity(path: string): string | undefined {
 	try {

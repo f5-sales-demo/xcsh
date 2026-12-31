@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, relative, sep } from "node:path";
 import { parseFrontmatter } from "@f5-sales-demo/pi-utils";
 import { marked } from "marked";
+import { type DocsNavEntry, docsLocales, docsNavigation } from "./navigation";
 
 const DOCS_ORIGIN = "https://xcsh-docs.invalid";
 export const DOCS_PAGE = /\.mdx?$/iu;
@@ -92,6 +93,8 @@ function routeFor(page: string): string {
 export class DocsDocuments {
 	readonly #pages = new Map<string, string>();
 	readonly #routes = new Map<string, string>();
+	readonly #locales: ReadonlySet<string>;
+	readonly #navigation = new Map<string | undefined, readonly DocsNavEntry[]>();
 
 	constructor(
 		readonly homepage: string,
@@ -106,7 +109,7 @@ export class DocsDocuments {
 			const path = relative(input, absolute).split(sep).join("/");
 			this.#pages.set(path, absolute);
 			const route = routeFor(path);
-			if (!this.#routes.has(route)) this.#routes.set(route, path);
+			if (!this.#routes.has(route) || /\.mdx$/iu.test(path)) this.#routes.set(route, path);
 		}
 		if (site) {
 			for (const name of ["llms.txt", "llms-full.txt", "llms-small.txt"]) {
@@ -114,6 +117,19 @@ export class DocsDocuments {
 			}
 		}
 		this.#routes.set("/", homepage);
+		this.#locales = docsLocales(this.#pages.keys());
+	}
+
+	navigation(path = this.homepage): readonly DocsNavEntry[] {
+		const segment = path.split("/")[0]!;
+		const edition = this.#locales.has(segment) ? segment : this.homepage.split("/")[0]!;
+		const locale = this.#locales.has(edition) ? edition : undefined;
+		let entries = this.#navigation.get(locale);
+		if (!entries) {
+			entries = docsNavigation(this.#pages, this.#locales, locale);
+			this.#navigation.set(locale, entries);
+		}
+		return entries;
 	}
 
 	has(path: string): boolean {
