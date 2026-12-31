@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { locateChrome } from "../src/browser/chrome-locate";
@@ -110,6 +111,7 @@ describe("Chrome Console proxy", () => {
 		const result = await local(active, `${scope + AUDIT_LOGS};dateTime=604800;logsFilter=%7B%7D?key=active`, {
 			headers: {
 				authorization: "Bearer browser-token",
+				"last-event-id": "unrelated-browser-event",
 				forwarding: "untrusted",
 				"x-forwarded-host": "foreign.example",
 				"x-http-method-override": "DELETE",
@@ -612,6 +614,62 @@ describe("Chrome Console proxy", () => {
 		expect((await local(active, like, post)).status).toBe(502);
 	});
 
+	test.each(["preview", "survey", "interactive"] as const)(
+		"refuses upgrades and tunnels without forwarding a request (%s)",
+		async mode => {
+			let upstreamCalls = 0;
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				mode,
+				signal: new AbortController().signal,
+				fetch: (async () => {
+					upstreamCalls++;
+					return Response.json({});
+				}) as unknown as typeof fetch,
+			});
+			const proxy = active;
+			const url = new URL(proxy.origin);
+			const raw = (line: string, headers: string[]) =>
+				new Promise<string>((resolve, reject) => {
+					const socket = connect(Number(url.port), "127.0.0.1");
+					let received = "";
+					socket.setEncoding("utf8");
+					socket.setTimeout(1500, () => socket.destroy(new Error("The proxy left the connection open.")));
+					socket.once("connect", () => {
+						socket.write(
+							[
+								line,
+								`Host: ${url.host}`,
+								`Origin: ${proxy.origin}`,
+								`Cookie: ${SESSION_COOKIE}=${proxy.cookie}`,
+								...headers,
+								"",
+								"",
+							].join("\r\n"),
+						);
+					});
+					socket.on("data", chunk => {
+						received += chunk;
+					});
+					socket.once("error", reject);
+					socket.once("close", () => resolve(received));
+				});
+			const websocket = await raw(`GET ${prefix}/api/data/namespaces/default/events HTTP/1.1`, [
+				"Connection: Upgrade",
+				"Upgrade: websocket",
+				"Sec-WebSocket-Version: 13",
+				"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+			]);
+			expect(websocket).toMatch(/^HTTP\/1\.1 501\b/);
+			expect(websocket.toLowerCase()).toContain("connection: close");
+			const tunnel = await raw("CONNECT fixture.example.test:443 HTTP/1.1", []);
+			expect(tunnel).toMatch(/^HTTP\/1\.1 501\b/);
+			expect(upstreamCalls).toBe(0);
+		},
+	);
+
 	test("relays a chunk before upstream finishes and cancels when Chrome disconnects", async () => {
 		const cancelled = Promise.withResolvers<void>();
 		const aborted = Promise.withResolvers<void>();
@@ -924,6 +982,81 @@ test.each(["New Load Balancer", "Balancer Draft"])("links saved %s captures with
 	expect(explanation).toContain("create an HTTP Load Balancer");
 	expect(explanation).toContain(`[Create New Load Balancer](${browserScreenshotHref(record)})`);
 });
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["Chrome closing the stream", "a context change"])(
+	"relays and resumes EventSource, then cancels on %s",
+	async reason => {
+		const controller = new AbortController();
+		const settings = {};
+		const route = `${prefix}/api/data/namespaces/default/events`;
+		const requests: (string | null)[] = [];
+		const encoder = new TextEncoder();
+		const initial = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+		const cancelled = Promise.withResolvers<void>();
+		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
+		try {
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				mode: "preview",
+				signal: AbortSignal.any([controller.signal, consoleContextChangeSignal(settings)]),
+				fetch: (async (url, init) => {
+					const path = new URL(String(url)).pathname;
+					if (path === prefix + HOME)
+						return new Response(
+							`<output></output><button>Close stream</button><script>
+						const stream = new EventSource(${JSON.stringify(route)});
+						stream.onmessage = event => {
+							document.querySelector("output").textContent += event.lastEventId + "/" + event.data + "|";
+						};
+						document.querySelector("button").onclick = () => stream.close();
+					</script>`,
+							{ headers: { "content-type": "text/html" } },
+						);
+					if (path !== route || init?.method !== "GET") return new Response(null, { status: 404 });
+					const headers = new Headers(init.headers);
+					if (headers.get("accept") !== "text/event-stream") return new Response(null, { status: 400 });
+					requests.push(headers.get("last-event-id"));
+					const first = requests.length === 1;
+					const stream = new ReadableStream<Uint8Array>({
+						start(stream) {
+							if (first) initial.resolve(stream);
+							stream.enqueue(
+								encoder.encode(first ? "retry: 80\nid: 1\ndata: first\n\n" : "id: 2\ndata: resumed\n\n"),
+							);
+						},
+						cancel() {
+							if (!first) cancelled.resolve();
+						},
+					});
+					return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+				}) as typeof fetch,
+			});
+			browser = await launchConsoleBrowser({ proxy: active, signal: controller.signal, headless: true });
+			const page = browser.page;
+			await page.goto(active.origin + prefix + HOME, { waitUntil: "domcontentloaded" });
+			await (
+				await page.waitForFunction('document.querySelector("output").textContent === "1/first|"', { timeout: 4000 })
+			).dispose();
+			expect(requests).toEqual([null]);
+			(await initial.promise).close();
+			await (
+				await page.waitForFunction('document.querySelector("output").textContent === "1/first|2/resumed|"', {
+					timeout: 4000,
+				})
+			).dispose();
+			expect(requests).toEqual([null, "1"]);
+			if (reason === "a context change") setContextExecutionDelegatedTenant(settings, support);
+			else await page.click("button");
+			await cancelled.promise;
+		} finally {
+			controller.abort();
+			await browser?.close();
+		}
+	},
+	12_000,
+);
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"reports a partial preview using fixed operation names and clears the report for a new navigation",

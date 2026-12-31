@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { Readable } from "node:stream";
+import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
 import { type ConsoleMode, consolePageLink, consoleRequestForMode, SESSION_COOKIE } from "./routes";
@@ -57,6 +57,14 @@ function refuse(res: ServerResponse, status: number, message: string): void {
 		"X-Content-Type-Options": "nosniff",
 	});
 	res.end(message);
+}
+
+function refuseTunnel(socket: Duplex): void {
+	socket.once("error", () => socket.destroy());
+	socket.end(
+		"HTTP/1.1 501 Not Implemented\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n",
+		() => socket.destroy(),
+	);
 }
 
 async function readBody(req: IncomingMessage, signal: AbortSignal): Promise<Uint8Array | undefined> {
@@ -119,6 +127,12 @@ async function forward(
 	) {
 		return refuse(res, 403, "Console browser session required.");
 	}
+	// Some HTTP implementations deliver unsupported handshake requests to the
+	// ordinary handler. Never turn a requested transport into an API read.
+	if (req.method === "CONNECT" || req.headers.upgrade !== undefined) {
+		res.setHeader("Connection", "close");
+		return refuse(res, 501, "Console proxy transport is unsupported.");
+	}
 	const method = req.method ?? "";
 	const safeMethod = method === "GET" || method === "HEAD";
 	const target = req.url ?? "";
@@ -149,6 +163,15 @@ async function forward(
 	for (const header of requestHeaders) {
 		const value = req.headers[header];
 		if (typeof value === "string") headers.set(header, value);
+	}
+	const lastEventId = req.headers["last-event-id"];
+	if (
+		method === "GET" &&
+		request.kind === "api" &&
+		headers.get("accept") === "text/event-stream" &&
+		typeof lastEventId === "string"
+	) {
+		headers.set("Last-Event-ID", lastEventId);
 	}
 	// Fetch decodes content codings. Preserve byte offsets by asking for the
 	// identity representation whenever Chrome sends a Range request.
@@ -313,6 +336,8 @@ export async function startConsoleProxy(options: ProxyOptions): Promise<ConsoleP
 			});
 		},
 	);
+	server.on("upgrade", (_request, socket) => refuseTunnel(socket));
+	server.on("connect", (_request, socket) => refuseTunnel(socket));
 	const close = () => {
 		clearTimeout(expiry);
 		options.signal.removeEventListener("abort", close);
