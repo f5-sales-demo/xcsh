@@ -48,7 +48,7 @@ import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-ca
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
-import type { CloudstatusReport } from "../src/services/cloudstatus/briefing";
+import { type CloudstatusReport, cloudstatusSummary } from "../src/services/cloudstatus/briefing";
 import {
 	F5_STATUSPAGE,
 	type StatusGroup,
@@ -2196,6 +2196,68 @@ test("shows simple notice timing without a second disclosure and keeps unique ev
 	};
 	const narrow = card.render(46).map(line => Bun.stripANSI(line));
 	expect(narrow.some(line => line.includes("2026-12-27 08:00 → 10:00 UTC · 1 affected"))).toBe(true);
+});
+
+test("keeps current incidents and scheduled maintenance above the open uptime calendar", async () => {
+	await initTheme(false, "unicode");
+	const incident: StatusNotice = {
+		id: "activeincident",
+		kind: "incident",
+		name: "Investigating DNS propagation",
+		status: "monitoring",
+		impact: "none",
+		publishedAt: "2026-12-25T11:00:00Z",
+		start: "",
+		end: "",
+		link: "",
+		affected: [],
+		updates: [],
+	};
+	const maintenance: StatusNotice = {
+		...incident,
+		id: "scheduledwindow",
+		kind: "maintenance",
+		name: "Regional Edge capacity maintenance",
+		status: "scheduled",
+		start: "2026-12-27T08:00:00Z",
+		end: "2026-12-27T10:00:00Z",
+	};
+	const uptimeReport: CloudstatusReport = {
+		...report,
+		operation: "uptime",
+		briefing: { ...report.briefing!, incidents: [incident], maintenance: [maintenance] },
+	};
+	const client = new StatuspageClient(undefined, {
+		fetch: async () => Response.json(calendarResponse("servicegroup", 1)),
+	});
+	const refreshed = Promise.withResolvers<void>();
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		uptimeReport,
+		refreshed.resolve,
+		async () => ({}),
+		(id, page, signal) => client.uptimeCalendar(id, page, signal),
+	);
+	const render = () => card.render(120).map(line => Bun.stripANSI(line));
+	try {
+		render();
+		await refreshed.promise;
+		const lines = render();
+		const incidentRow = lines.findIndex(line => line.includes("Current Incidents · 1"));
+		const maintenanceRow = lines.findIndex(line => line.includes("Scheduled Maintenance · 1"));
+		const calendarRow = lines.findIndex(line => line.includes("October 2026"));
+		expect(incidentRow).toBeGreaterThanOrEqual(0);
+		expect(maintenanceRow).toBeGreaterThan(incidentRow);
+		expect(calendarRow).toBeGreaterThan(maintenanceRow);
+		expect(lines.join("\n")).toContain(incident.name);
+		expect(lines.join("\n")).toContain(maintenance.name);
+		expect(lines.join("\n")).toContain("2026-12-27 08:00 → 10:00 UTC");
+		const summary = cloudstatusSummary(uptimeReport);
+		expect(summary).toContain(incident.name);
+		expect(summary).toContain(maintenance.name);
+	} finally {
+		card.unmount();
+	}
 });
 
 test("uptime day inspection supports keyboard browsing and opens related notices in the sidebar", async () => {

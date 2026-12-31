@@ -5,7 +5,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
-import type { CloudstatusReport } from "../../services/cloudstatus/briefing";
+import { type CloudstatusReport, cloudstatusNoticeSections } from "../../services/cloudstatus/briefing";
 import { type RegionalEdge, regionalEdgeLocation } from "../../services/regional-edges";
 import {
 	F5_STATUSPAGE,
@@ -822,10 +822,11 @@ export class CloudstatusCardComponent implements Component {
 		const { briefing, history, operation, query, enrichment, enrichmentPending, warnings } = this.report;
 		if (briefing) {
 			write(`${briefing.page} · ${briefing.status}`, 0, statusColor(briefing.indicator));
-			if (!["incidents", "maintenance"].includes(operation) && !briefing.groups.length) {
+			const f5 = briefing.source.startsWith(`${F5_STATUSPAGE}/api/v2/`);
+			const showServices = !["incidents", "maintenance"].includes(operation);
+			if (showServices && !briefing.groups.length) {
 				row("Service Status · No matching components", 0, {});
-			} else if (!["incidents", "maintenance"].includes(operation)) {
-				const f5 = briefing.source.startsWith(`${F5_STATUSPAGE}/api/v2/`);
+			} else if (showServices) {
 				const services = briefing.groups.filter(group => !group.regional);
 				const regions = briefing.groups.filter(group => group.regional);
 				const groupCount = briefing.groups.length;
@@ -897,12 +898,11 @@ export class CloudstatusCardComponent implements Component {
 						minimumLines: groupCount,
 					},
 				);
-				if (f5) drawUptimeSection(briefing.groups, query);
 			}
-			if (["briefing", "status", "incidents", "search"].includes(operation))
-				notices("incidents", "Current Incidents", briefing.incidents);
-			if (["briefing", "status", "maintenance", "search"].includes(operation))
-				notices("maintenance", "Scheduled Maintenance", briefing.maintenance);
+			for (const { key, label, items } of cloudstatusNoticeSections(briefing, operation)) {
+				notices(key, label, items);
+			}
+			if (f5 && showServices && briefing.groups.length) drawUptimeSection(briefing.groups, query);
 		}
 		if (history) {
 			notices("history", "Recent History", history);

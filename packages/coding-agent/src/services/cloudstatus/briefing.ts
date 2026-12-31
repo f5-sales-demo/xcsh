@@ -122,6 +122,14 @@ export async function collectCloudstatus(
 	}
 }
 
+export function cloudstatusNoticeSections(briefing: StatusBriefing, operation: StatusOperation) {
+	const overview = ["briefing", "status", "search", "uptime"].includes(operation);
+	return [
+		{ key: "incidents", label: "Current Incidents", items: briefing.incidents },
+		{ key: "maintenance", label: "Scheduled Maintenance", items: briefing.maintenance },
+	].filter(({ key }) => overview || operation === key);
+}
+
 export function cloudstatusSummary(report: CloudstatusReport): string {
 	const b = report.briefing;
 	const op = report.operation;
@@ -135,11 +143,8 @@ export function cloudstatusSummary(report: CloudstatusReport): string {
 					lines.push(...group.members.map(component => `${component.name} · ${component.status}`));
 			}
 		}
-		for (const [label, notices] of [
-			["Current incidents", op === "maintenance" || op === "components" || op === "uptime" ? [] : b.incidents],
-			["Scheduled maintenance", op === "incidents" || op === "components" || op === "uptime" ? [] : b.maintenance],
-		] as const) {
-			if (notices.length) lines.push(label, ...notices.map(summarizeNotice));
+		for (const { label, items } of cloudstatusNoticeSections(b, op)) {
+			if (items.length) lines.push(label, ...items.map(summarizeNotice));
 		}
 		lines.push(b.source);
 	}
