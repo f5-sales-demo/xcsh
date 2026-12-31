@@ -11,7 +11,7 @@ import {
 import chalk from "chalk";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { Settings } from "../src/config/settings";
-import { metroBoundary } from "../src/map/regional-edge-boundaries";
+import { administrativeLayer, metroBoundary } from "../src/map/regional-edge-boundaries";
 import { collectRegionalEdgeMap, selectRegionalEdges } from "../src/map/regional-edge-data";
 import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
 import { RegionalEdgeMapImage } from "../src/map/regional-edge-map";
@@ -834,6 +834,58 @@ test("passes through fitted geographic waypoints in both directions", async () =
 		setTerminalImageProtocol(previousProtocol);
 	}
 }, 20_000);
+
+test("uses Canada's international and subdivision palette at country zoom", async () => {
+	await initTheme(false, "unicode");
+	const europe = region("eu", "Europe", [member("lon", "London, United Kingdom")]);
+	const fixture = [north, europe];
+	const inventory = { ...matches, lon: { name: "lon", latitude: 51.507, longitude: -0.128 } };
+	let data = selectRegionalEdges(fixture, inventory, {});
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "auto",
+		maxRows: () => 50,
+		reducedMotion: () => true,
+		showImages: () => true,
+		requestRender: () => {},
+	});
+	const previousProtocol = TERMINAL.imageProtocol;
+	const image = spyOn(RegionalEdgeMapImage.prototype, "render").mockReturnValue(undefined);
+	setTerminalImageProtocol(ImageProtocol.Kitty);
+	const bordersAt = (query: string) => {
+		data = selectRegionalEdges(fixture, inventory, { query });
+		explorer.reset();
+		explorer.render(164);
+		return image.mock.lastCall![3];
+	};
+	try {
+		for (const country of ["Canada", "United States", "United Kingdom"]) {
+			const borders = bordersAt(country);
+			expect(borders.find(layer => layer.kind === "countries")?.color).toEqual([227, 187, 121]);
+			expect(borders.find(layer => layer.kind === "subdivisions")?.color).toEqual([145, 191, 229]);
+			expect(borders.find(layer => layer.kind === "countries")?.segments.length).toBeGreaterThan(0);
+			expect(borders.find(layer => layer.kind === "subdivisions")?.segments.length).toBeGreaterThan(0);
+		}
+		expect(bordersAt("North America").find(layer => layer.kind === "countries")?.color).toEqual([111, 140, 163]);
+	} finally {
+		explorer.unmount();
+		image.mockRestore();
+		setTerminalImageProtocol(previousProtocol);
+	}
+});
+
+test("uses UK constituent-country boundaries at country zoom", () => {
+	const paths = administrativeLayer("GB")!.paths;
+	const scotland = paths.find(
+		([west, south, east, north]) => west! < -3 && east! > -2.2 && south! > 54.9 && north! > 55.7,
+	);
+	const wales = paths.find(
+		([west, south, east, north]) => west! < -3.1 && east! > -2.7 && south! < 51.8 && north! > 53.1,
+	);
+	expect(scotland).toBeDefined();
+	expect(wales).toBeDefined();
+	expect(paths.length).toBeLessThan(15);
+});
 
 test("keeps the detailed metro land at the start of a zoom out", async () => {
 	await initTheme(false, "unicode");

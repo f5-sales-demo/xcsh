@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9b56a07de4ba2023d86eee11ba8de6f804ca3563",
-  "fingerprint": "367a03a9235ab696e9c4125838227f30239121a9779a109e6136ab6471e5c376",
+  "revision": "346281db6ad4603f6e6bd5b573172ba1f3512486",
+  "fingerprint": "98f4eefa2297eb70669f22daf1bc3375d5cfaf34fb6ffa9371bb2dd2f16ec21c",
   "counts": {
     "total": 290,
     "components": 136,
@@ -3773,7 +3773,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "dcae7f128402c5352eef38e79580d3cb6fe8943949da5a6fcf0b4bf44396b403",
+      "sha256": "eec336467ee7c3a7120d39fbe11bd593be46d53575ab8ed3bfc18ea6ea5af44e",
       "exports": [
         "RegionalEdgeExplorer"
       ],
@@ -8470,6 +8470,7 @@
         "packages/coding-agent/test/tools/shell-lex.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/dev-platforms.test.ts",
         "packages/coding-agent/test/tui-contrast.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/tui/test/markdown.test.ts",
         "packages/tui/test/text-utils.test.ts"
       ],
