@@ -443,6 +443,11 @@ function apiOperation(data: ConsoleIndex, rawPath: string) {
 	}
 }
 
+export function consoleNamedInventoryMappings(): ApiConsoleMapping[] {
+	const mappings = consoleIndex()?.mappings;
+	return mappings ? Array.from(mappings.values()).filter(mapping => Boolean(mapping[3])) : [];
+}
+
 /** Bind a named GET only when the API crosswalk attests the same collection and operation. */
 export function consoleNamedInventoryPath(routeId: string, collectionPath: string, name: string): string | undefined {
 	const data = consoleIndex();
