@@ -9,7 +9,7 @@ import type {
 } from "../../../extensibility/plugins/marketplace/types";
 import type { IntegrationStatus } from "../../../integrations";
 
-export interface PluginReadinessStatus extends Pick<IntegrationStatus, "state" | "reason" | "retryAt"> {
+export interface PluginReadinessStatus extends Pick<IntegrationStatus, "state" | "reason" | "retryAt" | "guidance"> {
 	canConfigure?: boolean;
 }
 
