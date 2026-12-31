@@ -102,6 +102,26 @@ describe("system Handlebars prompt templates", () => {
 		});
 	});
 
+	test("both built-in modes preserve active repository work across follow-ups", async () => {
+		await withTempDir(async cwd => {
+			for (const loadingMode of ["eager", "progressive"] as const) {
+				const rendered = await buildSystemPrompt({ loadingMode, cwd, contextFiles: [], skills: [], rules: [] });
+				const continuity = rendered.match(/<repository-continuity>([\s\S]+?)<\/repository-continuity>/u)?.[1];
+				const guidance = continuity?.replace(/\s+/gu, " ") ?? "";
+				expect(guidance).toContain("before editing or delegating");
+				expect(guidance).toContain("staged, unstaged, and untracked");
+				expect(guidance).toContain("launch revision");
+				expect(guidance).toContain("commit ancestry or patch equivalence");
+				expect(guidance).toContain("ask one focused question");
+				expect(guidance).toContain("For genuinely new work");
+
+				if (loadingMode === "eager") {
+					expect(rendered).toMatch(/Feature Branch \/ Worktree\*\*: For new work/u);
+				}
+			}
+		});
+	});
+
 	test("custom-system-prompt renders without depending on coding-agent helpers", async () => {
 		const templatePath = path.join(systemPromptsDir, "custom-system-prompt.md");
 		const template = await Bun.file(templatePath).text();

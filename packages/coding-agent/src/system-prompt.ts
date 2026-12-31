@@ -20,6 +20,7 @@ import commandExecutionTemplate from "./prompts/system/command-execution.md" wit
 import customSystemPromptTemplate from "./prompts/system/custom-system-prompt.md" with { type: "text" };
 import progressiveSystemPromptTemplate from "./prompts/system/progressive-system-prompt.md" with { type: "text" };
 import questionPolicyTemplate from "./prompts/system/question-policy.md" with { type: "text" };
+import repositoryContinuityPrompt from "./prompts/system/repository-continuity.md" with { type: "text" };
 import startFolderTemplate from "./prompts/system/start-folder.md" with { type: "text" };
 import systemPromptTemplate from "./prompts/system/system-prompt.md" with { type: "text" };
 import workspaceBoundaryTemplate from "./prompts/system/workspace-boundary.md" with { type: "text" };
@@ -959,6 +960,7 @@ export function renderSystemPrompt(
 	const startFolder = prepared.startFolder;
 	const data = {
 		tenantWorkspace: options.tenantWorkspace ?? false,
+		repositoryContinuity: repositoryContinuityPrompt.trimEnd(),
 		questionPolicy: prompt.render(questionPolicyTemplate, {
 			hasAsyncQuestions: toolNames.includes("request_user_input_async"),
 			hasWaitingQuestions: toolNames.includes("request_user_input"),

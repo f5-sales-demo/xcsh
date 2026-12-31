@@ -26,6 +26,17 @@ You **MUST** use this format (sections can be omitted if not applicable):
 
 - [Issues preventing progress]
 
+## Active Repository Work
+
+- [For each active task, preserve the known task identity (issue or PR), host, repository, worktree
+  path, branch, exact HEAD, and pending staged, unstaged, and untracked changes. Include the commits
+  or fixes to carry forward and any ownership or transfer details.]
+- [If a preview is involved, record its source worktree, launch revision, and pane or receipt
+  reference. Preserve any difference between the preview, current worktree, and PR head.]
+- [Carry forward the evidence needed to re-verify the active source and pending changes before
+  editing or delegating on resume. Record unknown or ambiguous targets without guessing. Omit
+  credentials and raw captures.]
+
 ## Key Decisions
 
 - **[Decision]**: [Brief rationale]

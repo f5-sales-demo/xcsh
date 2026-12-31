@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "346281db6ad4603f6e6bd5b573172ba1f3512486",
+  "revision": "2548878058d30ff86473a545f0251ec0309a0241",
   "fingerprint": "98f4eefa2297eb70669f22daf1bc3375d5cfaf34fb6ffa9371bb2dd2f16ec21c",
   "counts": {
     "total": 290,
@@ -12604,6 +12604,7 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
         "packages/coding-agent/test/compaction-hooks-example.test.ts",
+        "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
         "packages/coding-agent/test/config-cli.test.ts",
@@ -16185,6 +16186,7 @@
         "packages/coding-agent/test/chat-handler-web-search.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/context-authority.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",

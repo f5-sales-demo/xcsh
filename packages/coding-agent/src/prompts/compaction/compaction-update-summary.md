@@ -34,6 +34,18 @@ You **MUST** use this format (omit sections if not applicable):
 
 - [Current blockers—remove if resolved]
 
+## Active Repository Work
+
+- [For each active task, retain the latest known task identity (issue or PR), host, repository, worktree
+  path, branch, exact HEAD, and pending staged, unstaged, and untracked changes. Include the commits
+  or fixes to carry forward and any ownership or transfer details. Update superseded state from
+  the new evidence. Keep older references only when needed to explain the lineage.]
+- [If a preview is involved, record its source worktree, launch revision, and pane or receipt
+  reference. Preserve any difference between the preview, current worktree, and PR head.]
+- [Carry forward the evidence needed to re-verify the active source and pending changes before
+  editing or delegating on resume. Record unknown or ambiguous targets without guessing. Omit
+  credentials and raw captures.]
+
 ## Key Decisions
 
 - **[Decision]**: [Brief rationale] (preserve all previous, add new)

@@ -27,6 +27,10 @@ Date: {{dateTime}}
 Working directory: {{cwd}}
 </environment>
 
+{{#unless tenantWorkspace}}
+{{{repositoryContinuity}}}
+{{/unless}}
+
 %%WORKSPACE_BOUNDARY%%
 
 {{{commandExecution}}}

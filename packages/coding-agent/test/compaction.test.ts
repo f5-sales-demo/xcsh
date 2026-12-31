@@ -14,6 +14,7 @@ import {
 	compact,
 	DEFAULT_COMPACTION_SETTINGS,
 	findCutPoint,
+	generateSummary,
 	getLastAssistantUsage,
 	prepareCompaction,
 	shouldCompact,
@@ -317,6 +318,43 @@ describe("shouldCompact", () => {
 
 		expect(shouldCompact(95000, 100000, settings)).toBe(false);
 	});
+});
+
+describe("structured repository compaction", () => {
+	it.each([undefined, "Previous summary with feedback branch and preview"] as const)(
+		"includes continuity instructions in the summarizer request with previous summary %s",
+		async previousSummary => {
+			const model = getBundledModel("anthropic", "claude-sonnet-4-5");
+			if (!model) throw new Error("Expected anthropic/claude-sonnet-4-5 model to exist");
+
+			const complete = vi.spyOn(ai, "completeSimple").mockResolvedValue(createAssistantMessage("Summary"));
+			await generateSummary(
+				[createUserMessage("Keep iterating on the preview")],
+				model,
+				1000,
+				"test-api-key",
+				undefined,
+				undefined,
+				previousSummary,
+			);
+
+			expect(complete).toHaveBeenCalledTimes(1);
+			const request = complete.mock.calls[0]?.[1].messages[0];
+			const promptText =
+				request?.role === "user" && Array.isArray(request.content)
+					? request.content.map(block => (block.type === "text" ? block.text : "")).join("")
+					: "";
+			const repositorySection = promptText.split("## Active Repository Work")[1]?.split("## ")[0];
+			const guidance = repositorySection?.replace(/\s+/gu, " ") ?? "";
+			expect(guidance).toContain("staged, unstaged, and untracked");
+			expect(guidance).toContain("launch revision");
+			expect(guidance).toContain("re-verify");
+			if (previousSummary) {
+				expect(promptText).toContain(`<previous-summary>\n${previousSummary}\n</previous-summary>`);
+				expect(guidance).toContain("superseded");
+			}
+		},
+	);
 });
 
 describe("remote compaction setting", () => {
