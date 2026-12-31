@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+import re
 from typing import Any, NoReturn
 
 
@@ -120,6 +121,26 @@ def expects_context_admission(scenario: str, version: str) -> bool:
         and major.isascii()
         and major.isdecimal()
         and int(major) >= CONTEXT_ADMISSION_MAJOR_VERSION
+    )
+
+
+CONTEXT_CHANGED = (
+    "The active F5 XC context or namespace changed. "
+    "Resubmit the request in the intended scope."
+)
+NAMESPACE_CONTEXT_GUIDANCE = (
+    "Choose an F5 XC profile with /context first.",
+    CONTEXT_REQUIRED,
+)
+
+
+def expects_namespace_revocation(scenario: str, version: str) -> bool:
+    """Published v35.3.1 first stops retries after a namespace switch."""
+    match = re.match(r"(?:xcsh/)?([0-9]+)\.([0-9]+)\.([0-9]+)(?:$|[-+])", version)
+    return (
+        scenario == "admitted-namespace"
+        and match is not None
+        and tuple(map(int, match.groups())) >= (35, 3, 1)
     )
 
 

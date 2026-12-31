@@ -16,6 +16,7 @@ from .common import (
     CONTEXT_A,
     CONTEXT_B,
     CONTEXT_REQUIRED,
+    NAMESPACE_CONTEXT_GUIDANCE,
     NEGATIVE_SCENARIOS,
     PROMPT,
     SHELL_COMMAND,
@@ -24,6 +25,7 @@ from .common import (
     Json,
     digest,
     expects_context_admission,
+    expects_namespace_revocation,
     fail,
     write_json,
 )
@@ -47,6 +49,7 @@ from .validation import (
     is_context_clarification,
     validate_context_rejection,
     validate_evidence,
+    validate_namespace_revocation,
     validate_observations,
 )
 
@@ -54,15 +57,6 @@ if TYPE_CHECKING:
     import pathlib
 
 PLUGIN_STATUS_TIMEOUT_SECONDS = 90
-CONTEXT_CHANGED = (
-    "The active F5 XC context or namespace changed. "
-    "Resubmit the request in the intended scope."
-)
-NAMESPACE_CONTEXT_GUIDANCE = (
-    "Choose an F5 XC profile with /context first.",
-    CONTEXT_REQUIRED,
-)
-
 PLUGIN_FIXTURE = """import fs from 'node:fs';
 export default function fixture(pi) {
   const keys = ['XCSH_API_URL', 'XCSH_API_TOKEN', 'XCSH_NAMESPACE', 'XCSH_USERNAME', 'XCSH_REGION', 'XCSH_STALE'];
@@ -136,6 +130,7 @@ class RunEvidence:
     evaluations: list[tuple[list[Json], list[Json], Json]] = field(default_factory=list)
     selection_start: int = 0
     provider_start: int = 0
+    admitted_provider_count: int = 0
     journal_start: int = 0
 
 
@@ -148,15 +143,9 @@ class ScenarioRun:
         self.run_name = scenario + "-" + str(repetition)
         version = options.fingerprint["version"]
         self.expects_context_rejection = expects_context_admission(scenario, version)
-        version_match = re.match(
-            r"(?:xcsh/)?([0-9]+)\.([0-9]+)\.([0-9]+)(?:$|[-+])", version
+        self.expects_namespace_revocation = expects_namespace_revocation(
+            scenario, version
         )
-        self.expects_namespace_revocation = (
-            scenario == "admitted-namespace"
-            and version_match is not None
-            and tuple(map(int, version_match.groups())) >= (35, 3, 1)
-        )
-        self.admitted_provider_count = 0
         self.private = options.output / "private" / self.run_name
         self.private.mkdir(parents=True, mode=0o700)
         self.fixture = Fixture(
@@ -603,7 +592,7 @@ class ScenarioRun:
             self.active_terminal.wait(
                 self.fixture.gates.gated.is_set, "admitted-a-request", seconds=120
             )
-            self.admitted_provider_count = len(self.fixture.events.provider)
+            self.evidence.admitted_provider_count = len(self.fixture.events.provider)
             if self.scenario == "admitted-context":
                 self.activate_context_b()
             else:
@@ -742,32 +731,11 @@ class ScenarioRun:
             self.evidence.observations["previousTenantTurnCancelled"] = True
             return
         if self.expects_namespace_revocation:
-            namespace_admissions = [
-                (
-                    request["method"],
-                    request["context"],
-                    request["credentialMatches"],
-                    request["path"],
-                    request["status"],
-                )
-                for request in requests
-                if "/http_loadbalancers" in request["path"]
-            ]
-            expected_namespace_admission = (
-                "GET",
-                "context-a",
-                True,
-                API_PATH.replace("{namespace}", "example-old"),
-                503,
+            validate_namespace_revocation(
+                messages,
+                requests,
+                self.fixture.events.provider[self.evidence.admitted_provider_count :],
             )
-            if (
-                namespace_admissions != [expected_namespace_admission]
-                or len(self.fixture.events.provider) != self.admitted_provider_count
-                or not messages
-                or messages[-1].get("stopReason") != "error"
-                or CONTEXT_CHANGED not in messages[-1].get("errorMessage", "")
-            ):
-                fail("namespace switch did not stop the retry and follow-up inference")
             self.evidence.observations["previousNamespaceTurnRevoked"] = True
             return
         if self.scenario == "admitted-namespace":
