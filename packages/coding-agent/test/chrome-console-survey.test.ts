@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { request } from "node:http";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { accessLogQueryPaths, HOME, SESSION_COOKIE, siteMapGraphPaths } from "../src/services/chrome-console/routes";
+import {
+	ACCESS_LOG_REPORT,
+	accessLogQueryPaths,
+	HOME,
+	SESSION_COOKIE,
+	siteMapGraphPaths,
+} from "../src/services/chrome-console/routes";
 
 const upstream = "https://fixture.example.test";
 const prefix = "/managed_tenant/fixture";
@@ -97,11 +103,18 @@ test("the survey proxy forwards only scoped GET and HEAD and strips view-only UR
 
 test.each([
 	{ scope: "", enableGraph: true, enableAccessLogs: false },
-	{ scope: prefix, enableGraph: true, enableAccessLogs: true },
+	{ scope: prefix, enableGraph: true, enableAccessLogs: false },
+	{ scope: prefix, enableGraph: false, enableAccessLogs: true },
 	{ scope: prefix, enableGraph: false, enableAccessLogs: false },
 	{ scope: "", enableGraph: false, enableAccessLogs: true },
 ])("read-only survey operations are limited to the enabled scope (%o)", async options => {
 	const { scope, enableGraph, enableAccessLogs } = options;
+	const reportPath = enableGraph
+		? "/web/workspaces/distributed-apps/namespaces/default/sites/site_map"
+		: enableAccessLogs
+			? ACCESS_LOG_REPORT
+			: undefined;
+	let active = false;
 	const controller = new AbortController();
 	const forwarded: string[] = [];
 	const proxy = await startConsoleProxy({
@@ -111,8 +124,10 @@ test.each([
 		signal: controller.signal,
 		mode: "survey",
 		bootstrapReads: true,
-		siteMapNamespace: enableGraph ? "default" : undefined,
-		accessLogReportReads: enableAccessLogs ? true : undefined,
+		scopedReport: reportPath && {
+			path: reportPath,
+			currentPage: (): string => (active ? proxy.origin + scope + reportPath : proxy.origin + scope + HOME),
+		},
 		fetch: (async (url, init) => {
 			forwarded.push([init?.method, new URL(String(url)).pathname].join(" "));
 			return Response.json({});
@@ -158,6 +173,8 @@ test.each([
 		expect(await send("POST", evaluate, "{}", "application/json", true)).toBe(403);
 		const [site, service] = siteMapGraphPaths(scope, "default");
 		const body = JSON.stringify({ field_selector: {}, step: "60s", namespace: "default" });
+		expect(await send("POST", site, body)).toBe(405);
+		active = true;
 		expect(await send("POST", site, body)).toBe(enableGraph ? 200 : 405);
 		expect(await send("POST", service, body)).toBe(enableGraph ? 200 : 405);
 		expect(await send("POST", site.replace("/default/", "/system/"), body)).toBe(405);
@@ -180,6 +197,9 @@ test.each([
 			end_time: "2024-01-01T01:00:00Z",
 		};
 		const logBody = JSON.stringify(requestBody);
+		active = false;
+		expect(await send("POST", query, logBody)).toBe(405);
+		active = true;
 		expect(await send("POST", query, logBody)).toBe(enableAccessLogs ? 200 : 405);
 		expect(await send("POST", aggregation, logBody)).toBe(enableAccessLogs ? 200 : 405);
 		expect(await send("POST", query.replace("/default/", "/system/"), logBody)).toBe(405);
