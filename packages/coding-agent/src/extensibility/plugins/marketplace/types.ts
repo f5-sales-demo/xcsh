@@ -78,6 +78,8 @@ export type PluginLifecycleMode = "content" | "on_demand" | "integrated";
 export type PluginSetupAuthorization = "separate" | "install";
 
 export interface PluginSetupEffect {
+	/** Permit this installer step from a directly scoped CLI command without a TTY. */
+	unattended?: true;
 	description: string;
 	kind: "install" | "login";
 	argv: string[];

@@ -29,11 +29,12 @@ import type { ConfigurationReviewer } from "../integrations/setup";
 import {
 	describeIntegrationSetupNextAction,
 	describeSetupPlan,
+	executeCatalogPrerequisites,
 	executeConfigurationSetup,
 	executeInstallAuthorizedSetup,
 	executeReviewedSetup,
 } from "../integrations/setup";
-import type { IntegrationHandle, IntegrationState } from "../integrations/types";
+import type { IntegrationHandle, IntegrationState, IntegrationStatus } from "../integrations/types";
 import { theme } from "../modes/theme/theme";
 import { personProfileService } from "../person-profile/service";
 import { captureNextContextExecution, runWithContextExecution } from "../services/context-execution";
@@ -311,7 +312,12 @@ async function resolveScopedIntegration(target: string, scope: "user" | "project
 	if (summary.shadowedBy || summary.effectiveEnabled === false || !summary.entries[0])
 		throw new CliUsageError(`Plugin ${summary.id} in ${scope} scope is disabled or shadowed. Select an active copy.`);
 	const lifecycle = await readInstalledLifecycle(summary);
-	return { path: summary.entries[0].installPath, lifecycle };
+	return { id: summary.id, version: summary.entries[0].version, path: summary.entries[0].installPath, lifecycle };
+}
+
+function writeIntegrationReadiness(target: string, status: Pick<IntegrationStatus, "state" | "reason" | "guidance">) {
+	process.stdout.write(`${target}: ${status.state}${status.reason ? ` (${status.reason})` : ""}\n`);
+	if (status.guidance) process.stdout.write(`  ${status.guidance}\n`);
 }
 
 async function handleIntegrationStatus(
@@ -343,9 +349,7 @@ async function handleIntegrationStatus(
 			return;
 		}
 		for (const status of statuses) {
-			process.stdout.write(
-				`${status.plugin ?? status.id}: ${status.state}${status.reason ? ` (${status.reason})` : ""}\n`,
-			);
+			writeIntegrationReadiness(status.plugin ?? status.id, status);
 			if (status.nextAction) process.stdout.write(`  next: ${status.nextAction}\n`);
 		}
 	});
@@ -370,18 +374,20 @@ export async function reviewAndExecuteIntegrationSetup(
 		else await reviewIntegrationConfiguration(handle);
 		return handle.get();
 	}
-	const plan = handle.prepareSetup ? await handle.prepareSetup() : handle.setupPlan!;
+	const plan = handle.prepareSetup ? await handle.prepareSetup(undefined, { force: options.force }) : handle.setupPlan;
 	if (plan.guidedAction?.kind === "context_wizard")
 		throw new Error(
 			`Plugin ${handle.plugin ?? handle.id} setup requires interactive xcsh; run /plugins setup ${handle.plugin ?? handle.id} in the xcsh TUI.`,
 		);
-	process.stdout.write(`${describeSetupPlan(handle)}\n`);
-	const prompt = createInterface({ input: process.stdin, output: process.stdout });
-	try {
-		const answer = await prompt.question('Type "setup" to run this exact plan: ');
-		if (answer !== "setup") throw new Error("Plugin setup cancelled; the installed plugin remains setup_required");
-	} finally {
-		prompt.close();
+	if (plan.steps.length) {
+		process.stdout.write(`${describeSetupPlan(handle)}\n`);
+		const prompt = createInterface({ input: process.stdin, output: process.stdout });
+		try {
+			const answer = await prompt.question('Type "setup" to run this exact plan: ');
+			if (answer !== "setup") throw new Error("Plugin setup cancelled");
+		} finally {
+			prompt.close();
+		}
 	}
 	const result = await executeReviewedSetup(handle, plan);
 	if (result.state === "ready") {
@@ -421,14 +427,39 @@ async function handleIntegrationSetup(
 	if (flags.json) throw new CliUsageError("plugin setup is human-only and does not accept --json");
 	if (args.length !== 1)
 		throw new CliUsageError(`Usage: ${APP_NAME} plugin setup <plugin> [--context <selector>] [--force]`);
-	if (!process.stdin.isTTY || !process.stdout.isTTY)
+	const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+	if (!interactive && (!flags.scope || flags.force))
 		throw new CliUsageError("Plugin setup requires an interactive terminal");
 	try {
 		const scoped = flags.scope ? await resolveScopedIntegration(args[0], flags.scope) : undefined;
 		const readiness = scoped?.lifecycle?.readiness;
+		let prerequisiteLifecycle: MarketplacePluginLifecycle | undefined;
+		if (!interactive) {
+			if (!scoped?.lifecycle?.setupEffects?.some(effect => effect.unattended))
+				throw new Error("Plugin setup requires an interactive terminal");
+			const [plugin, marketplace] = scoped.id.split("@");
+			const catalog = await (await makeMarketplaceManager()).getPluginInfo(plugin, marketplace);
+			if (
+				catalog?.version !== scoped.version ||
+				JSON.stringify(catalog.lifecycle) !== JSON.stringify(scoped.lifecycle)
+			)
+				throw new Error(
+					"Installed prerequisites differ from the catalog. Review plugin setup in an interactive terminal.",
+				);
+			prerequisiteLifecycle = catalog.lifecycle;
+		}
 		const handles = await loadIntegrationHandles(undefined, undefined, scoped?.path);
 		await withPluginContext(flags.context, async () => {
 			const handle = selectSetupIntegration(handles, readiness?.kind === "integration" ? readiness.id : args[0]);
+			if (prerequisiteLifecycle) {
+				const result = await executeCatalogPrerequisites(handle, prerequisiteLifecycle);
+				writeIntegrationReadiness(handle.plugin ?? handle.id, result);
+				if (result.state === "setup_required")
+					process.stdout.write(
+						`Continue in a terminal with ${APP_NAME} plugin setup ${scoped!.id} --scope ${flags.scope}\n`,
+					);
+				return;
+			}
 			if (readiness?.kind === "integration" && readiness.action === "verify") {
 				const result = await handle.get();
 				process.stdout.write(
@@ -439,12 +470,11 @@ async function handleIntegrationSetup(
 			const current = await handle.get();
 			if (shouldSkipIntegrationSetup(current.state, flags.force, Boolean(handle.prepareConfiguration))) {
 				process.stdout.write(`${handle.plugin ?? handle.id}: ready (setup is not required)\n`);
+				if (current.guidance) process.stdout.write(`  ${current.guidance}\n`);
 				return;
 			}
 			const result = await reviewAndExecuteIntegrationSetup(handle, { force: flags.force });
-			process.stdout.write(
-				`${handle.plugin ?? handle.id}: ${result.state}${result.reason ? ` (${result.reason})` : ""}\n`,
-			);
+			writeIntegrationReadiness(handle.plugin ?? handle.id, result);
 		});
 	} catch (error) {
 		throw new CliUsageError(error instanceof Error ? error.message : "Plugin setup failed");
@@ -484,8 +514,9 @@ async function reportMarketplaceInstallation(
 		setupAuthorization?: "separate" | "install";
 		installPath: string;
 		readiness?: MarketplacePluginLifecycle["readiness"];
+		catalogLifecycle?: MarketplacePluginLifecycle;
 	},
-	flags: { json?: boolean },
+	flags: { json?: boolean; scope?: "user" | "project" },
 	dependencyPlan: ReturnType<typeof resolvePluginDependencyPlan>,
 	direct: boolean,
 ): Promise<void> {
@@ -536,6 +567,26 @@ async function reportMarketplaceInstallation(
 		} catch (error) {
 			setupFailure = error instanceof Error ? error.message : "Integration setup failed";
 		}
+	} else if (
+		!setupFailure &&
+		!interactive &&
+		direct &&
+		flags.scope &&
+		!flags.json &&
+		entry.catalogLifecycle?.setupAuthorization === "install" &&
+		entry.catalogLifecycle.setupEffects?.some(
+			effect => effect.unattended && (!effect.platform || effect.platform === process.platform),
+		)
+	) {
+		const readiness = entry.catalogLifecycle.readiness;
+		const handle = readiness?.kind === "integration" && handles.find(candidate => candidate.id === readiness.id);
+		if (handle) {
+			try {
+				await executeCatalogPrerequisites(handle, entry.catalogLifecycle);
+			} catch (error) {
+				setupFailure = error instanceof Error ? error.message : "Prerequisite installation failed";
+			}
+		}
 	}
 	if (setupFailure) {
 		process.stdout.write(`${theme.status.success} Installed ${plugin} from ${marketplace} (${entry.version})\n`);
@@ -585,8 +636,7 @@ async function reportMarketplaceInstallation(
 			process.stdout.write(
 				`  Dependency plan: ${dependencyPlan.map(item => `${item.pluginId}@${item.version}`).join(" -> ")}\n`,
 			);
-			for (const status of statuses)
-				process.stdout.write(`  ${status.id}: ${status.state}${status.reason ? ` (${status.reason})` : ""}\n`);
+			for (const status of statuses) writeIntegrationReadiness(`  ${status.id}`, status);
 			if (nextAction) process.stdout.write(`  next: ${nextAction}\n`);
 		}
 		return;
@@ -596,9 +646,7 @@ async function reportMarketplaceInstallation(
 		`Dependency plan: ${dependencyPlan.map(item => `${item.pluginId}@${item.version}`).join(" -> ")}\n`,
 	);
 	if (installSetup) {
-		process.stdout.write(
-			`${plugin}: ${installSetup.state}${installSetup.reason ? ` (${installSetup.reason})` : ""}\n`,
-		);
+		writeIntegrationReadiness(plugin, installSetup);
 		if (nextAction) process.stdout.write(`  next: ${nextAction}\n`);
 		return;
 	}
@@ -613,7 +661,7 @@ async function reportMarketplaceInstallation(
 		return;
 	try {
 		const result = await reviewAndExecuteIntegrationSetup(setupHandle);
-		process.stdout.write(`${plugin}: ${result.state}${result.reason ? ` (${result.reason})` : ""}\n`);
+		writeIntegrationReadiness(plugin, result);
 	} catch (error) {
 		process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
 		process.stderr.write(`Next: ${APP_NAME} plugin setup ${plugin}\n`);
@@ -982,6 +1030,7 @@ async function handleInstall(
 						setupRequired: catalogEntry?.lifecycle.setupRequired ?? false,
 						setupAuthorization: catalogEntry?.lifecycle.setupAuthorization,
 						readiness: catalogEntry?.lifecycle.readiness,
+						catalogLifecycle: catalogEntry?.lifecycle,
 					},
 					flags,
 					dependencyPlan,

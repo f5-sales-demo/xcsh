@@ -233,6 +233,8 @@ export function parseMarketplaceCatalog(content: string, filePath: string): Mark
 							(effect.platform === undefined || typeof effect.platform === "string") &&
 							(effect.persists === undefined || typeof effect.persists === "string") &&
 							(effect.stdin === undefined || effect.stdin === "inherit") &&
+							(effect.unattended === undefined ||
+								(effect.unattended === true && effect.kind === "install" && effect.stdin === undefined)) &&
 							(effect.environment === undefined ||
 								(Array.isArray(effect.environment) &&
 									effect.environment.every(

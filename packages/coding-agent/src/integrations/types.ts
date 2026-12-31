@@ -18,6 +18,8 @@ export interface IntegrationProbeResult<T> {
 	readonly state: IntegrationState;
 	readonly reason?: IntegrationReason;
 	readonly value?: T;
+	/** Public setup or readiness guidance. Keep provider responses and personal data out. */
+	readonly guidance?: string;
 	/** Provider supplied cooldown. It is never persisted as provider response data. */
 	readonly retryAfterMs?: number;
 }
@@ -82,6 +84,10 @@ export interface IntegrationConfigurationPlan {
 	readonly apply: (answers: IntegrationConfigurationAnswers, signal?: AbortSignal) => Promise<void>;
 }
 
+export interface IntegrationSetupOptions {
+	readonly force?: boolean;
+}
+
 export interface IntegrationDefinition<T> {
 	readonly id: string;
 	readonly name: string;
@@ -90,7 +96,7 @@ export interface IntegrationDefinition<T> {
 	readonly dependencies?: readonly string[];
 	readonly successTtlMs?: number;
 	readonly setup?: IntegrationSetupPlan;
-	readonly prepareSetup?: (signal?: AbortSignal) => Promise<IntegrationSetupPlan>;
+	readonly prepareSetup?: (signal?: AbortSignal, options?: IntegrationSetupOptions) => Promise<IntegrationSetupPlan>;
 	readonly prepareConfiguration?: (signal?: AbortSignal) => Promise<IntegrationConfigurationPlan>;
 	readonly probe: (signal?: AbortSignal) => Promise<IntegrationProbeResult<T>>;
 	/** Optional private profile projection. The registry never persists `value` itself. */
@@ -104,6 +110,7 @@ export interface IntegrationSnapshot<T = unknown> {
 	readonly state: IntegrationState;
 	readonly reason?: IntegrationReason;
 	readonly value?: T;
+	readonly guidance?: string;
 	readonly checkedAt: number;
 	readonly retryAt?: number;
 	readonly durationMs: number;
@@ -114,7 +121,7 @@ export interface IntegrationHandle<T> {
 	readonly name: string;
 	readonly plugin?: string;
 	readonly setupPlan?: IntegrationSetupPlan;
-	prepareSetup?(signal?: AbortSignal): Promise<IntegrationSetupPlan>;
+	prepareSetup?(signal?: AbortSignal, options?: IntegrationSetupOptions): Promise<IntegrationSetupPlan>;
 	prepareConfiguration?(signal?: AbortSignal): Promise<IntegrationConfigurationPlan>;
 	get(signal?: AbortSignal): Promise<IntegrationSnapshot<T>>;
 	invalidate(): void;
@@ -122,6 +129,7 @@ export interface IntegrationHandle<T> {
 }
 
 export interface IntegrationStatus {
+	readonly guidance?: string;
 	readonly id: string;
 	readonly name: string;
 	readonly plugin?: string;
