@@ -9,8 +9,13 @@ import { Settings } from "../src/config/settings";
 import { resolveReaderDestination } from "../src/modes/components/artifact-destination";
 import { ArtifactReader } from "../src/modes/components/artifact-reader";
 import { statusNoticeDocument } from "../src/modes/components/cloudstatus-card";
+import { InventoryCardComponent } from "../src/modes/components/inventory-card";
 import { initTheme } from "../src/modes/theme/theme";
+import { consoleInventoryRoute, newConsoleInventoryQuery } from "../src/services/console-inventory";
+import type { InventoryCard } from "../src/services/http-load-balancer-inventory";
+import { readInventoryResourceDocument } from "../src/services/inventory-resource-read";
 import { StatuspageClient } from "../src/services/statuspage/statuspage";
+import { XCSHApiClient } from "../src/services/xcsh-api-client";
 
 beforeAll(async () => {
 	await Settings.init({ inMemory: true });
@@ -470,6 +475,96 @@ test("reuses bound resource tabs and keeps incomplete report rows separate", () 
 	expect(reader.width(88)).toBe(88);
 	switchOwner();
 	expect(reader.available()).toBeFalse();
+});
+
+test("keeps documented sidebar title links separate across restored App Settings cards", async () => {
+	const namespace = "test-app";
+	const name = "shared-app-setting";
+	const tenant = "example-corp";
+	const base = "https://example-corp.console.ves.volterra.io";
+	const scope = { namespace, tenant, tenantId: "tenant-id" };
+	const choices = [
+		["route-eb8a297769ed6a77e0ff", "/web/workspaces/distributed-apps/namespaces/test-app/manage/ai_ml/app_settings"],
+		[
+			"route-decb55567bb856bfadc3",
+			"/web/workspaces/multi-cloud-app-connect/namespaces/test-app/security/ai_ml/app_settings",
+		],
+	] as const;
+	const reportRoutes = new Map<string, (typeof choices)[number][0]>();
+	const bind = (routeId: (typeof choices)[number][0], report: string) => {
+		reportRoutes.set(report, routeId);
+		const route = consoleInventoryRoute(routeId)!;
+		const card: InventoryCard = {
+			version: 1,
+			id: report,
+			scope: "bound-context",
+			tenant,
+			query: { ...newConsoleInventoryQuery(route, namespace), columns: ["name"] },
+			title: route.label,
+			breadcrumbs: route.breadcrumbs.slice(),
+			rows: [[name]],
+			matched: 1,
+			examined: 1,
+			unclassified: 0,
+			incomplete: false,
+		};
+		const component = new InventoryCardComponent(JSON.parse(JSON.stringify(card)) as InventoryCard);
+		component.render(120);
+		return component.resourceLinks[0]!.target;
+	};
+	const reads: string[] = [];
+	const client = new XCSHApiClient({
+		apiUrl: base,
+		apiToken: "fixture",
+		fetch: async (input, init) => {
+			expect(init?.method).toBe("GET");
+			expect(new URL(String(input)).pathname).toBe(`/api/config/namespaces/${namespace}/app_settings/${name}`);
+			return Response.json({ metadata: { name, namespace }, tenant, spec: {} });
+		},
+	});
+	const owner = {};
+	const reader = new ArtifactReader({
+		scope: () => ({ owner, id: "fixture", cwd: "/unused" }),
+		resourceScope: () => "bound-context",
+		supportsResource: target => reportRoutes.has(target.report),
+		readResource: async (target, signal) => {
+			const routeId = reportRoutes.get(target.report)!;
+			reads.push(routeId);
+			return readInventoryResourceDocument(
+				client,
+				consoleInventoryRoute(routeId)!,
+				target.name,
+				scope,
+				new Map(),
+				() => {},
+				signal,
+				{ console: { base, mode: "direct", namespace } },
+			);
+		},
+		terminalConsoleLinks: () => true,
+		readArtifact: async () => undefined,
+		openWeb: () => {},
+		openDesktop: () => {},
+		showImages: () => false,
+		focus: value => {
+			reader.focused = value;
+		},
+		copyOnRelease: false,
+		copy: async () => ({ ok: true, delivery: "copied" }),
+		requestRender: () => {},
+	});
+	const title = ([, collection]: (typeof choices)[number]) =>
+		`\x1b]8;;${base}${collection}(overlay:object-editor;mode=view;name=${name};namespace=${namespace};objectType=app_setting)\x07`;
+	const frame = () => reader.render(reader.width(250), 22).join("\n");
+	for (const [index, choice] of choices.entries()) {
+		reader.openResource(bind(choice[0], `restored-${index}`));
+		await Bun.sleep(0);
+		expect(frame()).toContain(title(choice));
+	}
+	reader.openResource(bind(choices[0][0], "restored-repeat"));
+	await Bun.sleep(0);
+	expect(frame()).toContain(title(choices[0]));
+	expect(reads).toEqual(choices.map(([id]) => id));
 });
 
 test("pages hidden tabs and independently closes tabs and hides the reader from its header", () => {

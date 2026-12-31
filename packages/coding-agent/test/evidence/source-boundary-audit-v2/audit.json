@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "8dea043927fb3020c26135c916132c473d6ca01c",
-  "fingerprint": "367a03a9235ab696e9c4125838227f30239121a9779a109e6136ab6471e5c376",
+  "revision": "88fa17038a2b1b306fa8abc2addcfe23f8251c4a",
+  "fingerprint": "bd3fcdbc78f7ac4e61663878e6d9875b1be614d7e00a4e264462b7a94518d767",
   "counts": {
-    "total": 290,
-    "components": 136,
+    "total": 289,
+    "components": 135,
     "integrations": 154
   },
   "audits": [
@@ -93,6 +93,7 @@
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/cli/herdr-native-flags.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
         "packages/coding-agent/test/cloudstatus-routing.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
@@ -1452,6 +1453,7 @@
         "packages/coding-agent/test/browser/dt-context.test.ts",
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/compaction-hooks-example.test.ts",
@@ -1963,6 +1965,7 @@
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
         "packages/coding-agent/test/chat-handler-reason.test.ts",
         "packages/coding-agent/test/chat-handler-ttft.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
@@ -2309,6 +2312,7 @@
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
         "packages/coding-agent/test/chat-handler-reason.test.ts",
         "packages/coding-agent/test/chat-handler-ttft.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/compaction-hooks-example.test.ts",
@@ -2743,6 +2747,7 @@
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-session.test.ts",
         "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
@@ -3476,6 +3481,7 @@
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/chrome-cli.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/command-center.test.ts",
@@ -3773,7 +3779,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "dcae7f128402c5352eef38e79580d3cb6fe8943949da5a6fcf0b4bf44396b403",
+      "sha256": "eec336467ee7c3a7120d39fbe11bd593be46d53575ab8ed3bfc18ea6ea5af44e",
       "exports": [
         "RegionalEdgeExplorer"
       ],
@@ -4345,7 +4351,6 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/artifact-reader.test.ts",
-        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/xcsh-support.test.ts"
       ],
@@ -4356,7 +4361,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "2d9c715a6966f9b63b3410588463b10606f369d59e162adcb33fd8b2de3ca331",
+      "sha256": "39eefd6de6c7c785a0a3f3f3aeb723a724b1dcbc4ecc33f81415b2f1d2c80c6e",
       "exports": [
         "AssistantMessageComponent",
         "shouldHideThinkingBlock"
@@ -4366,6 +4371,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
@@ -4534,10 +4540,9 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "b85c8b5dc6d2c786bf820d0b2ee19d8e6162637980c0882ab0bbe7cad739087f",
+      "sha256": "9284751be29d671d6537ccd3c24be980da9c9751a0a6eb1caf111d1a12033c39",
       "exports": [
         "CloudstatusCardComponent",
-        "RegionalEdgeSidebar",
         "TranscriptRowDisclosure",
         "statusNoticeDocument"
       ],
@@ -4550,25 +4555,6 @@
         "packages/coding-agent/test/cloudstatus-uptime.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/cloudstatus-card.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
-    },
-    {
-      "source": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts",
-      "kind": "component",
-      "ownership": "caller-owned-draft",
-      "domain": "core",
-      "sha256": "8dbcf8481977369ca35a55d93a752f6ab061ceb547533f91e9c56fc9d785ee4c",
-      "exports": [
-        "CloudstatusPopList"
-      ],
-      "interactionSignals": [
-        "render",
-        "keyboard-input"
-      ],
-      "persistenceSignals": [],
-      "testCandidates": [
-        "packages/coding-agent/test/cloudstatus-uptime.test.ts"
-      ],
-      "classification": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/command-center.ts",
@@ -5396,6 +5382,7 @@
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
         "packages/coding-agent/test/browser/page-actions.test.ts",
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
@@ -5681,7 +5668,8 @@
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/tools/vim.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",
-        "packages/tui/test/fullscreen-overlay.test.ts"
+        "packages/tui/test/fullscreen-overlay.test.ts",
+        "packages/tui/test/render-regressions.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/footer.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -5710,6 +5698,7 @@
       "testCandidates": [
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/event-controller-warning-outcome.test.ts",
         "packages/coding-agent/test/gutter-block.test.ts",
         "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
@@ -6262,7 +6251,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "50a34dfe4b2a3e6c60e5c7ace0ea81e35ec585965717a922edf3a4b80dcd51e5",
+      "sha256": "c8e9c210333f2ba127b747c688eb30141562bcbc36b8875df5d4343f82a48897",
       "exports": [
         "InventoryCardComponent",
         "InventoryDocumentComponent",
@@ -6275,6 +6264,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
         "packages/coding-agent/test/inventory-row-action.test.ts",
@@ -6973,6 +6963,7 @@
         "packages/coding-agent/test/browser/dt-context.test.ts",
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/compaction-hooks-example.test.ts",
@@ -7220,6 +7211,7 @@
         "packages/coding-agent/test/cli/chrome-setup.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-source.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
@@ -7753,6 +7745,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/modes/components/auth-link-presenter.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
@@ -8470,6 +8463,7 @@
         "packages/coding-agent/test/tools/shell-lex.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/dev-platforms.test.ts",
         "packages/coding-agent/test/tui-contrast.test.ts",
+        "packages/coding-agent/test/xcsh-map.test.ts",
         "packages/tui/test/markdown.test.ts",
         "packages/tui/test/text-utils.test.ts"
       ],
@@ -8539,6 +8533,7 @@
         "packages/coding-agent/test/browser/dt-context.test.ts",
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/compaction-hooks-example.test.ts",
@@ -9009,7 +9004,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "6f4d8ee2070d5e2f96a67572204da8254b938066e8c5967270e1337a027a1a93",
+      "sha256": "0857bb5142a43dc4a8f051416893fb68ebeab222256860a3ca96728cb5074c46",
       "exports": [
         "PaintedTooltip",
         "RelatedStatusNotice",
@@ -9029,13 +9024,15 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "dad2c7c1d5c8083964c01e6a03e0911d88025e75646b517a9f6437062d6fe280",
+      "sha256": "f1b7c471094a6e88e6c450f99f0294d8b03d9c7d5c8f1937ece8b8df5d7af87c",
       "exports": [
         "TranscriptViewport"
       ],
       "interactionSignals": [
         "render",
         "keyboard-input",
+        "selection-callback",
+        "cancellation-callback",
         "async-progress",
         "terminal-control"
       ],
@@ -9529,7 +9526,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "5d2d71268636e6cca1e44a71d180cbbb189c0d7139e11e834b3426feff756d85",
+      "sha256": "1ea2b88fe7ad028c0c65ee5d1b6f69a6be1d66fd5ddd51e7e55bd176ee2109bd",
       "exports": [
         "TenantSelectionController",
         "activeTenantScope"
@@ -9930,7 +9927,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "29a93db5ecb14ea9c63711d24b7e159f72be1e1d85afbe97a1b42d4115d6cad7",
+      "sha256": "b2105f88c0fdbbd35de8ba59c8a348f16d756b8bb86917c2628f351b0e189723",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11060,6 +11057,7 @@
         "packages/coding-agent/test/browser/dt-context.test.ts",
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/compaction-hooks-example.test.ts",
@@ -11517,6 +11515,7 @@
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/commit-agentic-attribution.test.ts",
@@ -12150,8 +12149,10 @@
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/catalog-workflow-runner-embedded.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-catalog-release.test.ts",
         "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-session.test.ts",
         "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
@@ -12294,6 +12295,7 @@
         "packages/coding-agent/test/browser/extract-references.test.ts",
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-routing.test.ts",
         "packages/coding-agent/test/context-operations.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
@@ -12453,6 +12455,7 @@
       "testCandidates": [
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-creator-inventory.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
@@ -12598,6 +12601,7 @@
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
         "packages/coding-agent/test/cloudstatus-routing.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
@@ -13183,6 +13187,7 @@
         "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/cloudstatus.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/core/python-executor.test.ts",
         "packages/coding-agent/test/debug/log-viewer.test.ts",
@@ -13398,6 +13403,7 @@
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/chrome-cli.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/command-center.test.ts",
@@ -14370,6 +14376,7 @@
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-cli.test.ts",
@@ -15664,6 +15671,7 @@
         "packages/coding-agent/test/chat-handler-reason.test.ts",
         "packages/coding-agent/test/chrome-cli.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-session.test.ts",
         "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
@@ -15672,6 +15680,7 @@
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
@@ -17157,6 +17166,7 @@
         "packages/coding-agent/test/cli/chrome-setup.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-source.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
@@ -17487,6 +17497,7 @@
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/chrome-cli.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/command-center.test.ts",
@@ -17826,6 +17837,7 @@
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/chrome-cli.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/command-center.test.ts",
@@ -18766,6 +18778,7 @@
         "packages/coding-agent/test/cli/herdr-native-flags.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",
@@ -19499,6 +19512,7 @@
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/chrome-cli.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-catalog-release.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -19857,6 +19871,7 @@
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",
@@ -20634,6 +20649,7 @@
         "packages/coding-agent/test/browser/input-commit.test.ts",
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
@@ -21542,6 +21558,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/highlight-languages.test.ts",
@@ -21909,7 +21926,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6e36ea9fa5684de0e8cc0dbedb19caedb88d0b7977046effec509e9278dc7da0",
+      "sha256": "2e92677d7f9ffa3cdacf1921fa3a5ce881c4ef212acd1708f5f70d86a0803ddc",
       "exports": [
         "CURSOR_MARKER",
         "Component",
@@ -22247,6 +22264,7 @@
         "packages/coding-agent/test/cli/chrome-setup.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-source.test.ts",

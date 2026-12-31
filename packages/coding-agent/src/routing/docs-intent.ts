@@ -1,5 +1,5 @@
-import { cloudstatusIntent } from "./cloudstatus-intent";
-import { regionalEdgeMapIntent, regionalEdgeSubject } from "./regional-edge-intent";
+import { cloudstatusIntent, cloudstatusSummaryTopics } from "./cloudstatus-intent";
+import { regionalEdgeMapIntent } from "./regional-edge-intent";
 
 export const docsCitationDirective =
 	/^\s*(?:please\s+)?cite (?:the )?(?:(?:pinned|published|official|provider|product|F5)\s+)*(?:sources?|docs?|documentation|references?)[.!?]?\s*$/i;
@@ -30,13 +30,14 @@ export function isDocsQuestion(text: string): boolean {
 	const explicitDocs = documentation.test(prose);
 	const request = prose.replace(requestLead, "");
 	if (!question.test(request)) return false;
-	const status = regionalEdgeSubject(prose) ? cloudstatusIntent(prose, false) : undefined;
+	const status = cloudstatusIntent(prose, false);
 	const explicitLocation = /\b(?:where|locate|location of|list)\b/i.test(prose);
 	if (
 		!explicitDocs &&
 		(live.test(prose) ||
 			regionalEdgeMapIntent(prose) ||
-			status?.operation === "components" ||
+			cloudstatusSummaryTopics(prose, status) ||
+			(status?.operation === "history" && status.provider === "f5") ||
 			(status?.operation === "locations" && explicitLocation))
 	)
 		return false;

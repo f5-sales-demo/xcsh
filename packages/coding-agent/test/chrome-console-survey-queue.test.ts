@@ -8,6 +8,7 @@ import {
 	SurveyCatalog,
 	type SurveyVisit,
 	surveyAttempts,
+	surveySeedTemplates,
 } from "../src/services/chrome-console/survey-queue";
 
 const list = "/web/workspaces/example/namespaces/{ns}/items";
@@ -307,6 +308,69 @@ test("an explicit rescan can close a deferred discovery without consuming a retr
 			expect(survey.state.results[home]?.rescan).toBe("page-rendered");
 		} finally {
 			await survey.close();
+		}
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("scoped seeds separate fixed pages from parameterized routes and bind view fixtures", () => {
+	const routes = [...catalog.routes.values(), { template: discovered, labels: [], kinds: [] }];
+	const extra = `${list}/summary`;
+	const tenant = new SurveyCatalog({ routes, controls: [] }, null, [extra]);
+	const namespace = new SurveyCatalog({ routes, controls: [] }, "example", [extra, extra]);
+	expect(tenant.seeds()).toEqual([{ template: home }, { template: discovered }]);
+	expect(namespace.seeds()).toEqual([{ template: list }, { template: view }, { template: extra }]);
+	expect(namespace.inScope({ template: extra, path: extra.replace("{ns}", "other") })).toBe(false);
+	expect(
+		namespace.plan({ template: view }, "example", { example: { namespace: "other", name: "fixture" } }),
+	).toBeUndefined();
+	expect(
+		namespace.plan({ template: view }, "example", { "example:example": { namespace: "example", name: "fixture" } })
+			?.subject,
+	).toEqual({
+		namespace: "example",
+		name: "fixture",
+		kind: "example",
+	});
+	expect(surveySeedTemplates([extra, extra])).toEqual([extra]);
+	for (const blocked of [
+		"/web/new/items",
+		"/web/home?redirect=1",
+		"/web/workspaces/unknown/{target}",
+		"https://example.com/web/home",
+	]) {
+		expect(() => surveySeedTemplates([blocked])).toThrow("read-only");
+	}
+});
+
+test("a namespace checkpoint resumes without Home and rejects either direction of an identity change", async () => {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
+	const legacy = { mode: "direct" as const, target: "fixture", baseline: "fixture", fixtureRevision: "fixture" };
+	const identity = { ...legacy, namespace: "example", seedRevision: "first" };
+	const scoped = new SurveyCatalog({ routes: [catalog.routes.get(list)!], controls: [] }, "example");
+	try {
+		const first = await openSurvey(root, identity, scoped);
+		try {
+			expect(first.next()).toEqual({ template: list });
+			await first.record(list, { outcome: "page-rendered" }, [
+				{ template: discovered },
+				{ template: `${list}/summary`, path: `${list.replace("{ns}", "other")}/summary` },
+			]);
+		} finally {
+			await first.close();
+		}
+		await expect(openSurvey(root, legacy, catalog)).rejects.toThrow("identity");
+		await expect(openSurvey(root, { ...identity, namespace: "other" }, scoped)).rejects.toThrow("identity");
+		await expect(openSurvey(root, { ...identity, seedRevision: "second" }, scoped)).rejects.toThrow("identity");
+		const resumed = await openSurvey(root, identity, scoped);
+		try {
+			expect(resumed.state.jobs).toEqual([{ template: list }]);
+			expect(resumed.next()).toEqual({ template: list, scan: true });
+			await resumed.record(list, { outcome: "page-rendered" }, [], true);
+			expect(resumed.state.discoveryComplete).toBe(true);
+		} finally {
+			await resumed.close();
 		}
 	} finally {
 		await rm(root, { recursive: true, force: true });

@@ -295,12 +295,14 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					});
 				const first = await visit();
 				expect(first.coverage).toEqual({ interactions: "pending", responses: "complete" });
+				expect(first.paginationGaps).toEqual(["visit-budget"]);
 				expect(first.structure.at(-1)?.pageRange).toEqual({ first: 13, last: 13, total: 14 });
 				await browser.page.goto("about:blank");
 				const resumed = await visit(first.progress);
 				expect(resumed.structure.at(-1)?.pageRange).toEqual({ first: 14, last: 14, total: 14 });
 				expect(resumed.coverage).toEqual({ interactions: "complete", responses: "complete" });
 				expect(resumed.progress.pending).toEqual([]);
+				expect(resumed.paginationGaps).toBeUndefined();
 
 				await browser.page.goto("about:blank");
 				const complete = await visit(undefined, maxSurveyPages);
@@ -985,4 +987,72 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"requires a visible Malicious Users view in addition to its inspected event read",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/web-app-and-api-protection/namespaces/default/overview/security/malicious-users";
+		const endpoint = "/api/data/namespaces/default/app_security/events/aggregation";
+		let currentPage = () => "";
+		let showView = false;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			waapReport: { path, currentPage: () => currentPage() },
+			fetch: (async url => {
+				if (new URL(String(url)).pathname === endpoint) return Response.json({});
+				const body = JSON.stringify({
+					aggs: {},
+					namespace: "default",
+					query: "",
+					start_time: "2026-12-30T12:00:00Z",
+					end_time: "2026-12-31T12:00:00Z",
+				});
+				return new Response(
+					`<main>${showView ? '<volterra-app-and-apis-malicious-users style="display:block">Fixture view</volterra-app-and-apis-malicious-users>' : ""}
+					<script>fetch("${endpoint}", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} });</script></main>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				currentPage = () => browser.page.url();
+				const visit = () =>
+					visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 3000, action: 1000 },
+					});
+				const shell = await visit();
+				expect(shell.exactWaapReads).toBe(1);
+				expect(shell.result.outcome).toBe("inconclusive");
+				showView = true;
+				await browser.page.goto("about:blank");
+				const view = await visit();
+				expect(view.exactWaapReads).toBe(1);
+				expect(view.result.outcome).toBe("page-rendered");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
 );

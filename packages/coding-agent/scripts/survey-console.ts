@@ -1,26 +1,34 @@
-import { readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { type DelegatedTenant, discoverManagedTenants } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { Settings } from "../src/config/settings";
-import provenance from "../src/internal-urls/console-link-provenance.generated.json";
 import { consoleContext } from "../src/internal-urls/console-links";
-import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
+import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { ACCESS_LOG_REPORT, HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
-import { maxSurveyPages, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
+import {
+	maxSurveyPages,
+	type SurveyCapturePhase,
+	visitSurveyPage,
+} from "../src/services/chrome-console/survey-browser";
+import { loadSurveyCatalogue } from "../src/services/chrome-console/survey-catalog-release";
 import {
 	digest,
 	openSurvey,
 	SurveyCatalog,
 	type SurveyFixtures,
 	type SurveyIdentity,
+	type SurveyScope,
 	type SurveyVisit,
 	surveyAttempts,
 	surveyGap,
+	surveySeedTemplates,
 } from "../src/services/chrome-console/survey-queue";
 import { visitSurveyResponse } from "../src/services/chrome-console/survey-response";
+import { createSurveySession } from "../src/services/chrome-console/survey-session";
+import { waapReportScope } from "../src/services/chrome-console/waap-survey";
 import {
 	captureNextContextExecution,
 	consoleContextChangeSignal,
@@ -31,8 +39,9 @@ import { XCSH_API_TOKEN } from "../src/services/xcsh-env";
 
 const usage =
 	"bun packages/coding-agent/scripts/survey-console.ts --profile SELECTOR --tenant SLUG " +
-	"--mode direct|managed_support --catalog PATH --state-dir PRIVATE_DIRECTORY " +
-	"[--responses | --bootstrap-reads] [--fixtures PATH] [--max-routes COUNT | --route TEMPLATE [--rescan [--restart-controls] [--max-pages COUNT]]]";
+	"--mode direct|managed_support --state-dir PRIVATE_DIRECTORY [--catalog PATH] " +
+	"[--namespace NAME | --tenant-wide | --inventory] [--seed-file PATH] [--responses | --bootstrap-reads] " +
+	"[--fixtures PATH] [--screenshots] [--max-routes COUNT | --route TEMPLATE [--max-pages COUNT] [--rescan [--restart-controls]]]";
 
 class SurveyError extends Error {}
 
@@ -86,6 +95,11 @@ async function run() {
 			catalog: { type: "string" },
 			"state-dir": { type: "string" },
 			fixtures: { type: "string" },
+			namespace: { type: "string" },
+			"tenant-wide": { type: "boolean" },
+			"seed-file": { type: "string" },
+			inventory: { type: "boolean" },
+			screenshots: { type: "boolean" },
 			responses: { type: "boolean" },
 			"bootstrap-reads": { type: "boolean" },
 			"max-routes": { type: "string" },
@@ -108,13 +122,20 @@ async function run() {
 		!tenant ||
 		!/^[a-z0-9][a-z0-9-]{0,62}$/.test(tenant) ||
 		(mode !== "direct" && mode !== "managed_support") ||
-		!input ||
 		!stateDir ||
+		(values.namespace !== undefined && !/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(values.namespace)) ||
+		(values.namespace !== undefined && values["tenant-wide"]) ||
+		(values.inventory && (values.route || limit || values.namespace !== undefined || values["tenant-wide"])) ||
+		(values.screenshots && (!values.route || values.responses)) ||
 		(values.route && limit) ||
 		(values.rescan && (!values.route || values.responses)) ||
 		(values["restart-controls"] && !values.rescan) ||
 		(maxPages !== undefined &&
-			(!values.rescan || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > maxSurveyPages)) ||
+			(!values.route ||
+				values.responses ||
+				!Number.isSafeInteger(maxPages) ||
+				maxPages < 1 ||
+				maxPages > maxSurveyPages)) ||
 		(values.responses && values["bootstrap-reads"]) ||
 		max < 1 ||
 		(max !== Infinity && !Number.isSafeInteger(max))
@@ -122,11 +143,13 @@ async function run() {
 		throw new SurveyError(usage);
 
 	const dir = await privateDirectory(stateDir);
-	const catalogueBytes = await readFile(input);
-	const baseline = digest(catalogueBytes);
-	if (baseline !== provenance.digests["catalog.json"])
-		throw new SurveyError("The catalogue does not match the release pinned in this xcsh checkout.");
-	const catalog = new SurveyCatalog(JSON.parse(catalogueBytes.toString("utf8")));
+	const { baseline, catalogue } = await loadSurveyCatalogue(input, AbortSignal.timeout(60_000)).catch(error => {
+		throw new SurveyError(error instanceof Error ? error.message : "The Console catalogue could not be verified.");
+	});
+	const seedBytes = values["seed-file"] ? await readFile(values["seed-file"], "utf8") : undefined;
+	const seeds = seedBytes === undefined ? [] : surveySeedTemplates(JSON.parse(seedBytes));
+	const sweepScope: SurveyScope = values["tenant-wide"] ? null : values.namespace;
+	const catalog = new SurveyCatalog(catalogue, sweepScope, seeds);
 	const fixtureBytes = values.fixtures ? await readFile(values.fixtures, "utf8") : "{}";
 	const fixtures = JSON.parse(fixtureBytes) as SurveyFixtures;
 	if (
@@ -173,13 +196,36 @@ async function run() {
 				throw new SurveyError("The selected Console context changed during the survey.");
 			}
 		};
+		let tenantIdentity = managed?.tenantId ?? selected.name;
+		if (values.inventory || sweepScope !== undefined) {
+			const client = service.getApiClient();
+			if (!client) throw new SurveyError("The verified tenant has no namespace inventory client.");
+			const inventory = await client.readNamespaceInventory(signal);
+			assertCurrent();
+			if (!inventory.tenantId || (managed && inventory.tenantId !== managed.tenantId))
+				throw new SurveyError("The namespace inventory does not match the verified tenant identity.");
+			tenantIdentity = inventory.tenantId;
+			if (values.namespace !== undefined && !inventory.names.includes(values.namespace))
+				throw new SurveyError("The requested namespace is absent from the verified inventory.");
+			if (values.inventory) {
+				await writeFile(resolve(dir, "namespace-inventory.json"), `${JSON.stringify(inventory)}\n`, {
+					mode: 0o600,
+					flag: "wx",
+				});
+				console.log(JSON.stringify({ mode, namespaceCount: inventory.names.length }));
+				return;
+			}
+		}
+		const namespace = sweepScope === undefined ? context.namespace : (sweepScope ?? undefined);
 		const root = new URL(context.base);
 		const prefix = root.pathname === "/" ? "" : root.pathname;
 		const identity: SurveyIdentity = {
 			mode,
-			target: `${context.base}:${managed?.tenantId ?? selected.name}`,
+			target: `${context.base}:${tenantIdentity}`,
 			baseline,
-			fixtureRevision: digest(JSON.stringify([context.namespace, fixtureBytes])),
+			fixtureRevision: digest(JSON.stringify([namespace, fixtureBytes])),
+			...(sweepScope !== undefined ? { namespace: sweepScope } : {}),
+			...(seedBytes !== undefined ? { seedRevision: digest(seedBytes) } : {}),
 			...(values.responses ? { responseAudit: true as const } : {}),
 			...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
 		};
@@ -216,21 +262,55 @@ async function run() {
 			}
 			// Data reads are scoped to the explicitly selected matching report.
 			const selectedReadPath =
-				selectedJob && values["bootstrap-reads"]
-					? catalog.plan(selectedJob, context.namespace, fixtures)?.path
-					: undefined;
+				selectedJob && values["bootstrap-reads"] ? catalog.plan(selectedJob, namespace, fixtures)?.path : undefined;
 			const siteNamespace = selectedReadPath ? siteMapNamespace(selectedReadPath) : undefined;
 			const accessLogReport = selectedJob?.template === ACCESS_LOG_REPORT && selectedReadPath === ACCESS_LOG_REPORT;
-			const proxy = await startConsoleProxy({
-				upstream: root.origin,
-				prefix,
-				token,
+			const session = createSurveySession(
+				async waapReport => {
+					let browser: ConsoleBrowser | undefined;
+					const proxy = await startConsoleProxy({
+						upstream: root.origin,
+						prefix,
+						token,
+						signal,
+						mode: "survey",
+						...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
+						siteMapNamespace: siteNamespace,
+						...(waapReport && {
+							waapReport: { path: waapReport, currentPage: () => browser?.page.url() },
+						}),
+						...(accessLogReport ? { accessLogReportReads: true as const } : {}),
+					});
+					let closing = false;
+					try {
+						if (!values.responses)
+							browser = await launchConsoleBrowser({
+								proxy,
+								signal,
+								onClosed: () => {
+									if (!closing) stop();
+								},
+							});
+						return {
+							proxy,
+							browser,
+							async close() {
+								closing = true;
+								try {
+									await browser?.close();
+								} finally {
+									proxy.close();
+								}
+							},
+						};
+					} catch (error) {
+						proxy.close();
+						throw error;
+					}
+				},
 				signal,
-				mode: "survey",
-				...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
-				siteMapNamespace: siteNamespace,
-				...(accessLogReport ? { accessLogReportReads: true as const } : {}),
-			});
+				replaying => survey.trace({ mode, event: "local-session-expired", replaying }),
+			);
 			try {
 				if (values.responses) {
 					let completed = 0;
@@ -241,24 +321,34 @@ async function run() {
 						const retryAt = survey.state.results[job.template]?.retryAt;
 						if (retryAt && retryAt > Date.now())
 							throw new SurveyError("The saved rate-limit retry window has not ended.");
-						const path = job.path ?? catalog.plan(job, context.namespace, fixtures)?.path;
+						const path = job.path ?? catalog.plan(job, namespace, fixtures)?.path;
 						if (!path) {
 							await survey.record(job.template, { outcome: "fixture-unavailable" });
 						} else {
-							const receipt = await surveyAttempts(async attempt => {
-								assertCurrent();
-								const visit = await visitSurveyResponse({
-									proxy,
-									path,
-									prefix,
-									upstream: root.origin,
-									catalog,
-									signal,
-								});
-								assertCurrent();
-								await survey.trace({ mode, template: job.template, phase: "responses", attempt, ...visit });
-								return visit;
-							}, signal);
+							const receipt = await surveyAttempts(
+								async attempt =>
+									session.use(async ({ proxy }) => {
+										assertCurrent();
+										const visit = await visitSurveyResponse({
+											proxy,
+											path,
+											prefix,
+											upstream: root.origin,
+											catalog,
+											signal,
+										});
+										assertCurrent();
+										await survey.trace({
+											mode,
+											template: job.template,
+											phase: "responses",
+											attempt,
+											...visit,
+										});
+										return visit;
+									}),
+								signal,
+							);
 							await survey.record(job.template, receipt.result, receipt.discovered);
 							if (receipt.result.outcome === "rate-limited")
 								throw new SurveyError(
@@ -278,118 +368,125 @@ async function run() {
 					);
 					return;
 				}
-				const browser = await launchConsoleBrowser({ proxy, signal, onClosed: stop });
-				try {
-					let completed = 0;
-					const attempted = new Set<string>();
-					while (completed < max) {
-						const job = selectedJob || survey.next(attempted);
-						if (!job) break;
-						attempted.add(job.scan ? `scan:${job.template}` : job.template);
-						assertCurrent();
-						const retryAt = survey.state.results[job.template]?.retryAt;
-						if (retryAt && retryAt > Date.now())
-							throw new SurveyError("The saved rate-limit retry window has not ended.");
-						const target = catalog.plan(job, context.namespace, fixtures);
-						if (!target) {
-							await survey.record(job.template, { outcome: "fixture-unavailable" }, [], job.scan);
-							completed++;
-							continue;
-						}
-						const visit = async (phase: "initial" | "replay" | "discovery") => {
-							const progressByRoute = job.scan ? survey.state.scanProgress : survey.state.progress;
-							const savedResult = survey.state.results[job.template];
-							const retryFullCoverage =
-								values["restart-controls"] ||
-								(!job.scan &&
-									savedResult?.coverage?.responses === "gap" &&
-									savedResult.coverage.interactions === "complete");
-							return surveyAttempts(async attempt => {
-								assertCurrent();
-								await browser.page.goto("about:blank", { waitUntil: "domcontentloaded", signal });
-								const receipt = await visitSurveyPage({
-									...target,
-									page: browser.page,
-									proxy,
-									prefix,
-									template: job.template,
-									catalog,
-									mode,
-									signal,
-									discover: phase !== "replay",
-									maxPages,
-									...(phase !== "replay"
-										? {
-												progress: retryFullCoverage ? undefined : progressByRoute[job.template],
-												onProgress: (progress, found) => survey.saveProgress(job, progress, found),
-											}
-										: {}),
-								});
-								assertCurrent();
-								const { progress: _progress, ...trace } = receipt;
-								await survey.trace({ mode, template: job.template, phase, attempt, ...trace });
-								return receipt;
-							}, signal);
-						};
-						const first = await visit(job.scan ? "discovery" : "initial");
-						first.result.coverage = first.coverage;
-						const discoveries = [...first.discovered];
-						const needsReplay =
-							!job.scan &&
-							["page-rendered", "subject-verified", "subject-unconfirmed", "redirect", "unavailable"].includes(
-								first.result.outcome,
-							);
-						if (needsReplay) {
-							const replay = await visit("replay");
-							first.result.replay = replay.result.outcome;
-							first.result.replayLanding = replay.result.landing;
-							first.result.replayCoverage = replay.coverage;
-							if (
-								first.result.outcome !== replay.result.outcome ||
-								first.result.landing !== replay.result.landing
-							)
-								first.result.replayConflict = true;
-							if (replay.result.retryAt) first.result.retryAt = replay.result.retryAt;
-							discoveries.push(...replay.discovered);
-						}
-						await survey.record(job.template, first.result, discoveries, job.scan);
+				let completed = 0;
+				const attempted = new Set<string>();
+				while (completed < max) {
+					const job = selectedJob || survey.next(attempted);
+					if (!job) break;
+					attempted.add(job.scan ? `scan:${job.template}` : job.template);
+					assertCurrent();
+					const retryAt = survey.state.results[job.template]?.retryAt;
+					if (retryAt && retryAt > Date.now())
+						throw new SurveyError("The saved rate-limit retry window has not ended.");
+					const target = catalog.plan(job, namespace, fixtures);
+					if (!target) {
+						await survey.record(job.template, { outcome: "fixture-unavailable" }, [], job.scan);
 						completed++;
-						if (!job.scan && job.template === HOME && first.result.outcome !== "page-rendered") {
-							console.log(
-								JSON.stringify({
-									mode,
-									completed,
-									home: first.result.outcome,
-									outcomes: counts(survey.state.results),
-								}),
-							);
-							throw new SurveyError(
-								"Console Home could not be verified. Inspect the private trace before continuing.",
-							);
-						}
-						if (first.result.outcome === "rate-limited" || first.result.replay === "rate-limited")
-							throw new SurveyError(
-								"The rate-limit retry budget was exhausted. Resume after the service permits reads.",
-							);
-						await delay(225, undefined, { signal });
+						continue;
 					}
-					console.log(
-						JSON.stringify({
-							mode,
-							completed,
-							pending: survey.state.jobs.filter(job => surveyGap(survey.state.results[job.template])).length,
-							retrySweepPending: survey.state.sweep?.retries.length ?? 0,
-							discoveryPassPending: survey.state.scan?.templates.length ?? 0,
-							stalled: Boolean(survey.state.stalled),
-							discoveryComplete: Boolean(survey.state.discoveryComplete),
-							outcomes: counts(survey.state.results),
-						}),
-					);
-				} finally {
-					await browser.close();
+					const visit = async (phase: "initial" | "replay" | "discovery") => {
+						const progressByRoute = job.scan ? survey.state.scanProgress : survey.state.progress;
+						const savedResult = survey.state.results[job.template];
+						const retryFullCoverage =
+							values["restart-controls"] ||
+							(!job.scan &&
+								savedResult?.coverage?.responses === "gap" &&
+								savedResult.coverage.interactions === "complete");
+						const dashboard = values["bootstrap-reads"] && waapReportScope(target.path) ? target.path : undefined;
+						return surveyAttempts(
+							async attempt =>
+								session.use(async ({ proxy, browser }) => {
+									assertCurrent();
+									if (!browser) throw new SurveyError("The survey browser was not opened.");
+									await browser.page.goto("about:blank", { waitUntil: "domcontentloaded", signal });
+									const receipt = await visitSurveyPage({
+										...target,
+										page: browser.page,
+										proxy,
+										prefix,
+										template: job.template,
+										catalog,
+										mode,
+										signal,
+										discover: phase !== "replay",
+										maxPages,
+										...(values.screenshots &&
+											phase !== "replay" && {
+												capture: async (stage: SurveyCapturePhase) => {
+													const data = await browser.page.screenshot();
+													await writeFile(resolve(dir, `${phase}-${attempt}-${stage}.png`), data, {
+														mode: 0o600,
+													});
+												},
+											}),
+										...(phase !== "replay"
+											? {
+													progress: retryFullCoverage ? undefined : progressByRoute[job.template],
+													onProgress: (progress, found) => survey.saveProgress(job, progress, found),
+												}
+											: {}),
+									});
+									assertCurrent();
+									const { progress: _progress, ...trace } = receipt;
+									await survey.trace({ mode, template: job.template, phase, attempt, ...trace });
+									return receipt;
+								}, dashboard),
+							signal,
+						);
+					};
+					const first = await visit(job.scan ? "discovery" : "initial");
+					first.result.coverage = first.coverage;
+					const discoveries = [...first.discovered];
+					const needsReplay =
+						!job.scan &&
+						["page-rendered", "subject-verified", "subject-unconfirmed", "redirect", "unavailable"].includes(
+							first.result.outcome,
+						);
+					if (needsReplay) {
+						const replay = await visit("replay");
+						first.result.replay = replay.result.outcome;
+						first.result.replayLanding = replay.result.landing;
+						first.result.replayCoverage = replay.coverage;
+						if (first.result.outcome !== replay.result.outcome || first.result.landing !== replay.result.landing)
+							first.result.replayConflict = true;
+						if (replay.result.retryAt) first.result.retryAt = replay.result.retryAt;
+						discoveries.push(...replay.discovered);
+					}
+					await survey.record(job.template, first.result, discoveries, job.scan);
+					completed++;
+					if (!job.scan && job.template === HOME && first.result.outcome !== "page-rendered") {
+						console.log(
+							JSON.stringify({
+								mode,
+								completed,
+								home: first.result.outcome,
+								outcomes: counts(survey.state.results),
+							}),
+						);
+						throw new SurveyError(
+							"Console Home could not be verified. Inspect the private trace before continuing.",
+						);
+					}
+					if (first.result.outcome === "rate-limited" || first.result.replay === "rate-limited")
+						throw new SurveyError(
+							"The rate-limit retry budget was exhausted. Resume after the service permits reads.",
+						);
+					await delay(225, undefined, { signal });
 				}
+				console.log(
+					JSON.stringify({
+						mode,
+						completed,
+						pending: survey.state.jobs.filter(job => surveyGap(survey.state.results[job.template])).length,
+						retrySweepPending: survey.state.sweep?.retries.length ?? 0,
+						discoveryPassPending: survey.state.scan?.templates.length ?? 0,
+						stalled: Boolean(survey.state.stalled),
+						discoveryComplete: Boolean(survey.state.discoveryComplete),
+						outcomes: counts(survey.state.results),
+					}),
+				);
 			} finally {
-				proxy.close();
+				await session.close();
 			}
 		} finally {
 			await survey.close();

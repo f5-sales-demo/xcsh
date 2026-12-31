@@ -72,14 +72,14 @@
       "2bbda348"
     ],
     "packages/coding-agent/src/map/regional-edge-explorer.ts": [
-      "dcae7f12",
-      "8402c535",
-      "2eef38e7",
-      "9580d3cb",
-      "6fe89439",
-      "49da5a6f",
-      "cf0b4bf4",
-      "4396b403"
+      "eec33646",
+      "7ee7c3a7",
+      "120d39fb",
+      "e11bd593",
+      "be46d535",
+      "75ab8ed3",
+      "bfc18ea6",
+      "ea5af44e"
     ],
     "packages/coding-agent/src/modes/components/agent-dashboard.ts": [
       "8f6b8437",
@@ -142,24 +142,14 @@
       "85a6a935"
     ],
     "packages/coding-agent/src/modes/components/cloudstatus-card.ts": [
-      "b85c8b5d",
-      "c6d2c786",
-      "bf820d0b",
-      "2ee19d8e",
-      "61626379",
-      "80c0882a",
-      "b0bbe7ca",
-      "d739087f"
-    ],
-    "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts": [
-      "8dbcf848",
-      "1977369c",
-      "a35a55d9",
-      "3a752f6a",
-      "b061ceb5",
-      "47533f91",
-      "e9c56fc9",
-      "d785ee4c"
+      "9284751b",
+      "e29d671d",
+      "6537ccd3",
+      "c24be980",
+      "da9c9751",
+      "a0a6eb1c",
+      "af111d1a",
+      "12033c39"
     ],
     "packages/coding-agent/src/modes/components/command-center.ts": [
       "fb677c75",
@@ -572,24 +562,24 @@
       "67c9fc23"
     ],
     "packages/coding-agent/src/modes/components/transcript-tooltip.ts": [
-      "6f4d8ee2",
-      "070d5e2f",
-      "96a67572",
-      "204da825",
-      "4b938066",
-      "e8c59672",
-      "70e1337a",
-      "027a1a93"
+      "0857bb51",
+      "42a43dc4",
+      "a8f05141",
+      "6893fb68",
+      "ebeab222",
+      "256860a3",
+      "ca96728c",
+      "b5074c46"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "dad2c7c1",
-      "d5c80839",
-      "64c01e6a",
-      "03e0911d",
-      "88025e75",
-      "646b517a",
-      "9f643706",
-      "2d6fe280"
+      "f1b7c471",
+      "094a6e88",
+      "e6c450f9",
+      "9f0294d8",
+      "b03d9c7d",
+      "5c8f1937",
+      "ece8b8df",
+      "5d7af87c"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -1081,49 +1071,49 @@
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 505,
+      "line": 501,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 507,
+      "line": 503,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 522,
+      "line": 518,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 523,
+      "line": 519,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 553,
+      "line": 549,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 559,
+      "line": 555,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 572,
+      "line": 568,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 647,
+      "line": 643,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
@@ -1291,25 +1281,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 234,
+      "line": 305,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 259,
+      "line": 325,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
-      "file": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts",
-      "line": 28,
+      "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
+      "line": 509,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
-      "file": "packages/coding-agent/src/modes/components/cloudstatus-pop-list.ts",
-      "line": 34,
+      "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
+      "line": 605,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
+      "line": 659,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2443,13 +2439,25 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-tooltip.ts",
-      "line": 113,
+      "line": 114,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 577,
+      "line": 598,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
+      "line": 599,
+      "sink": "SelectList",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
+      "line": 651,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

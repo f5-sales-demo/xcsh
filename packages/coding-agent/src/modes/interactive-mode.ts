@@ -65,7 +65,6 @@ import type { AssistantMessageComponent } from "./components/assistant-message";
 import { backgroundJobsLine } from "./components/background-jobs";
 import type { BashExecutionComponent } from "./components/bash-execution";
 import { statusNoticeDocument } from "./components/cloudstatus-card";
-import { CloudstatusPopList } from "./components/cloudstatus-pop-list";
 import { CommandCenter } from "./components/command-center";
 import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
@@ -292,22 +291,6 @@ export class InteractiveMode implements InteractiveModeContext {
 				openLink: url => {
 					this.#artifactReader.open(url);
 				},
-				regionalEdgeSidebar: card => ({
-					visible: () => this.#artifactReader.panelVisible(card.id),
-					openMap: this.session.getPreparedTool(MAP_TOOL_NAME)
-						? componentIds => {
-								this.#artifactReader.closePanel(card.id);
-								void this.openRegionalEdgeMap({ componentIds });
-							}
-						: undefined,
-					toggle: () =>
-						this.#artifactReader.togglePanel(
-							card.id,
-							"Regional Edge PoPs",
-							() => new CloudstatusPopList(() => card.report),
-						),
-					close: () => this.#artifactReader.closePanel(card.id),
-				}),
 				openStatusNotice: ({ id, title }) => {
 					const label = title.replace(/^F5 Distributed Cloud(?::|\s+[–—-])\s*/i, "");
 					this.#artifactReader.openMarkdown(`cloudstatus:${id}`, label, async signal =>

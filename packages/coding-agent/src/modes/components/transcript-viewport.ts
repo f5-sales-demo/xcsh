@@ -2,6 +2,8 @@ import {
 	type Component,
 	Container,
 	Input,
+	parseSgrMouse,
+	SelectList,
 	type SgrMouseEvent,
 	truncateToWidth,
 	visibleWidth,
@@ -11,10 +13,10 @@ import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { parseBrowserScreenshotHref } from "../../services/browser-screenshots";
 import type { SupportTicketSelection } from "../../services/xcsh-support";
-import { consoleLinkForeground, theme } from "../theme/theme";
+import { consoleLinkForeground, getSelectListTheme, theme } from "../theme/theme";
 import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
-import { CloudstatusCardComponent, type RegionalEdgeSidebar } from "./cloudstatus-card";
+import { CloudstatusCardComponent, type TranscriptRowDisclosure } from "./cloudstatus-card";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import {
 	InventoryCardComponent,
@@ -51,8 +53,10 @@ type Header = {
 	detailEnd?: number;
 	selectionGroup?: string;
 	keyboardOnly?: boolean;
+	highlightOnHover?: false;
 	tooltip?: TranscriptTooltip;
-	activate?: () => void;
+	activate?: TranscriptRowDisclosure["activate"];
+	selector?: TranscriptRowDisclosure["selector"];
 };
 type Span = { component: Component; start: number; end: number };
 type ReadingPosition = { component: Component; row: number; logical?: number } | number | undefined;
@@ -127,6 +131,12 @@ export class TranscriptViewport extends DisposableContainer {
 	#hoverPoint?: TranscriptPoint;
 	#pinnedTooltip?: string;
 	#tooltipPanel?: PaintedTooltip & { id: string };
+	#selector?: {
+		id: string;
+		list?: SelectList;
+		pageSize?: number;
+		panel?: { top: number; left: number; width: number; height: number };
+	};
 	#linkPointer = false;
 	#keyboardLink?: string;
 	#selection: TranscriptSelection;
@@ -149,7 +159,6 @@ export class TranscriptViewport extends DisposableContainer {
 		private readonly options: TranscriptSelectionOptions & {
 			openLink?(url: string): void;
 			openStatusNotice?(notice: RelatedStatusNotice): void;
-			regionalEdgeSidebar?(card: CloudstatusCardComponent): RegionalEdgeSidebar;
 			openResource?(target: InventoryResourceTarget): void;
 			openSupportTicket?(selection: SupportTicketSelection): boolean;
 		},
@@ -198,6 +207,8 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		const rendered = layout(this.startup.render(width));
 		const shortcut = this.shortcut();
+		let afterCloudstatusCard = false;
+		let cloudstatusFooter = false;
 		for (const child of this.children) {
 			const component = child instanceof GutterBlock ? child.child : child;
 			const card = this.#card(component);
@@ -206,15 +217,21 @@ export class TranscriptViewport extends DisposableContainer {
 				inventory ?? (component instanceof CloudstatusCardComponent ? component : card?.cloudstatusCard);
 			try {
 				rowCard?.setExpandedRows(this.#expanded);
-				if (rowCard instanceof CloudstatusCardComponent && this.options.regionalEdgeSidebar)
-					rowCard.setRegionalEdgeSidebar(this.options.regionalEdgeSidebar(rowCard));
 				const id = card?.disclosureId;
 				if (card && id)
 					card.setDisclosure(this.#expanded.has(id) || id === this.#searchCard, this.#focused === id, shortcut);
 				const rows = child.render(width);
+				if (!rows.length) continue;
+				if (afterCloudstatusCard && transcriptText(rows[0]!)) rendered.lines.push("");
+				const isCloudstatusCard = rowCard instanceof CloudstatusCardComponent;
+				cloudstatusFooter =
+					isCloudstatusCard ||
+					(afterCloudstatusCard &&
+						component instanceof AssistantMessageComponent &&
+						component.preparedAnswerFor === "xcsh_cloudstatus");
+				afterCloudstatusCard = isCloudstatusCard;
 				const start = rendered.lines.length;
 				for (const row of rows) rendered.lines.push(row);
-				if (!rows.length) continue;
 				const span = { component, start, end: rendered.lines.length };
 				rendered.spans.push(span);
 				const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
@@ -227,8 +244,11 @@ export class TranscriptViewport extends DisposableContainer {
 						end: offset + disclosure.end,
 						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
 						keyboardOnly: "keyboardOnly" in disclosure && disclosure.keyboardOnly === true,
+						highlightOnHover:
+							"highlightOnHover" in disclosure && disclosure.highlightOnHover === false ? false : undefined,
 						tooltip: "tooltip" in disclosure ? (disclosure.tooltip as TranscriptTooltip | undefined) : undefined,
-						activate: "activate" in disclosure ? (disclosure.activate as (() => void) | undefined) : undefined,
+						activate: "activate" in disclosure ? (disclosure.activate as Header["activate"]) : undefined,
+						selector: "selector" in disclosure ? (disclosure.selector as Header["selector"]) : undefined,
 						selectionGroup:
 							"selectionGroup" in disclosure && typeof disclosure.selectionGroup === "string"
 								? disclosure.selectionGroup
@@ -337,6 +357,7 @@ export class TranscriptViewport extends DisposableContainer {
 				// A transcript component may fail without affecting its neighbors.
 			}
 		}
+		if (cloudstatusFooter) rendered.lines.push("");
 		const latest = rendered.spans.at(-1);
 		const tail = {
 			component: latest?.component,
@@ -536,7 +557,7 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	#placeTooltip(width: number, height: number, visible: number) {
-		if (this.#selection.active || this.#copy || this.#find?.editing || this.#browser) return;
+		if (this.#selector || this.#selection.active || this.#copy || this.#find?.editing || this.#browser) return;
 		const headers = this.#projected.headers;
 		const id = this.#hover && headers.get(this.#hover)?.tooltip ? this.#hover : this.#pinnedTooltip;
 		const header = id ? headers.get(id) : undefined;
@@ -551,6 +572,59 @@ export class TranscriptViewport extends DisposableContainer {
 			this.#hoverPoint,
 		);
 		return popup && { ...popup, id };
+	}
+
+	#paintSelector(lines: string[], width: number): string[] {
+		const open = this.#selector;
+		if (!open) return lines;
+		const header = this.#projected.headers.get(open.id);
+		const selector = header?.selector;
+		const row = header ? header.row - this.#sourceTop : -1;
+		const below = Math.min(this.#height, lines.length) - row - 1;
+		const above = below < Math.min(7, (selector?.items.length ?? 0) + 2) && row > below;
+		const room = above ? row : below;
+		if (!header || !selector || row < 0 || below < 0 || room < 3 || width < 8) {
+			this.#selector = undefined;
+			return lines;
+		}
+
+		const panelWidth = Math.min(width, 56, Math.max(24, ...selector.items.map(item => visibleWidth(item.label) + 6)));
+		const pageSize = Math.max(1, Math.min(8, room - 3));
+		if (!open.list || open.panel?.width !== panelWidth || open.pageSize !== pageSize) {
+			const listTheme = getSelectListTheme();
+			listTheme.hovered = line => theme.fg("accent", line);
+			const activeValue = open.list?.getSelectedItem()?.value ?? selector.selected;
+			const itemWidth = panelWidth - visibleWidth(listTheme.symbols.cursor) - 4;
+			const items = selector.items.map(item => ({ ...item, label: truncateToWidth(item.label, itemWidth) }));
+			open.list = new SelectList(items, pageSize, listTheme, { presentation: "wrapped-prose" });
+			open.list.setSelectedIndex(items.findIndex(item => item.value === activeValue));
+			open.list.onSelect = item => {
+				selector.select(item.value);
+				this.#selector = undefined;
+			};
+			open.list.onCancel = () => {
+				this.#selector = undefined;
+			};
+			open.pageSize = pageSize;
+		}
+		const bodyWidth = panelWidth - 2;
+		const body = open.list.render(bodyWidth).slice(0, room - 2);
+		const border = "─".repeat(bodyWidth);
+		const frame = [
+			`╭${border}╮`,
+			...body.map(line => `│${line}${" ".repeat(bodyWidth - visibleWidth(line))}│`),
+			`╰${border}╯`,
+		].map(line => theme.bg("toolPendingBg", line));
+		const panel = {
+			top: above ? row - frame.length : row + 1,
+			left: Math.min(header.start, width - panelWidth),
+			width: panelWidth,
+			height: frame.length,
+		};
+		const painted = paintTranscriptOverlay(lines, { ...panel, lines: frame }, width);
+		if (painted === lines) this.#selector = undefined;
+		else open.panel = panel;
+		return painted;
 	}
 
 	#bar(row: number, width: number, showReturn: boolean, target?: CopyTarget, prompt?: Component): string {
@@ -640,7 +714,9 @@ export class TranscriptViewport extends DisposableContainer {
 					control.id === (this.#keyboardLink ?? this.#hover ?? focused) &&
 					(this.#keyboardLink !== undefined ||
 						(this.#hover === undefined && control.id === focused) ||
-						(!control.resource && this.#hoverPoint?.row === row))
+						(!control.resource &&
+							this.#hoverPoint?.row === row &&
+							source.headers.get(control.id)?.highlightOnHover !== false))
 				);
 			});
 		if (hovered && !hovered.control.thumbnail && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
@@ -679,6 +755,7 @@ export class TranscriptViewport extends DisposableContainer {
 				painted = overlay;
 			}
 		}
+		painted = this.#paintSelector(painted, width);
 		if (this.#pressed && !this.#sameControl(this.#hit(this.#pressed.row, this.#pressed.col), this.#pressed.control))
 			this.#pressed = undefined;
 		return painted;
@@ -810,7 +887,7 @@ export class TranscriptViewport extends DisposableContainer {
 		else if (this.#find?.editing) this.#position = this.#find.before;
 		this.#browser = this.#find = this.#copy = undefined;
 		this.leaveMouse();
-		this.#pinnedTooltip = this.#tooltipPanel = undefined;
+		this.#pinnedTooltip = this.#tooltipPanel = this.#selector = undefined;
 		this.#searchCard = this.#keyboardLink = undefined;
 		this.#pressed = this.#pinned = this.#selectionSeed = this.#revealRow = undefined;
 		this.#revealFind = false;
@@ -892,10 +969,19 @@ export class TranscriptViewport extends DisposableContainer {
 		const wasPinned = this.#pinnedTooltip === id;
 		this.#pinnedTooltip = undefined;
 		this.#focused = group ?? id;
+		if (header?.selector) {
+			this.#selector = this.#selector?.id === id ? undefined : { id };
+			return;
+		}
+		this.#selector = undefined;
 		this.#anchor = { id: this.#focused, row: group ? (this.#visibleHeader(group) ?? row) : row };
 		if (id === this.#searchCard) this.#searchCard = undefined;
 		if (header?.activate) {
-			header.activate();
+			const action = header.activate();
+			if (action) {
+				this.#focused = action.focus;
+				this.#anchor = { id: action.focus, row: this.#visibleHeader(action.focus) ?? row };
+			}
 			return;
 		}
 		if (header?.tooltip && !group) {
@@ -942,7 +1028,7 @@ export class TranscriptViewport extends DisposableContainer {
 		const id = this.#keyboardDisclosureIds().at(-1);
 		if (!id) return false;
 		this.#stopSelection();
-		this.#pinnedTooltip = undefined;
+		this.#pinnedTooltip = this.#selector = undefined;
 		this.#focused = id;
 		this.#anchor = { id, row: this.#visibleHeader(id) ?? 1 };
 		return true;
@@ -987,6 +1073,15 @@ export class TranscriptViewport extends DisposableContainer {
 
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
 		this.#syncSession();
+		const selector = this.#selector;
+		if (selector?.panel && selector.list) {
+			const { top, left, width, height } = selector.panel;
+			if (row >= top && row < top + height && col >= left && col < left + width)
+				selector.list.routeMouse(event, row - top - 1, col - left);
+			else if (event.leftClick) this.#selector = undefined;
+			else if (event.motion) selector.list.setHoverIndex(null);
+			return;
+		}
 		if (event.wheel !== null) {
 			this.leaveMouse();
 			this.#scroll(event.wheel * 3);
@@ -995,7 +1090,11 @@ export class TranscriptViewport extends DisposableContainer {
 		const hit = this.#hit(row, col);
 		if (event.motion) {
 			this.#hoverPoint = (event.button & 3) === 3 ? { row, col } : undefined;
-			this.#hover = this.#hoverPoint ? (this.#tipAt(row, col)?.id ?? hit?.id) : undefined;
+			const hovered = this.#tipAt(row, col)?.id ?? hit?.id;
+			this.#hover =
+				this.#hoverPoint && hovered && this.#layout.headers.get(hovered)?.tooltip?.showOnHover !== false
+					? hovered
+					: undefined;
 		}
 		if (event.leftClick && event.button === 16 && hit?.resource) {
 			this.#stopSelection();
@@ -1219,6 +1318,12 @@ export class TranscriptViewport extends DisposableContainer {
 	navigate(data: string, composerEmpty = false): boolean {
 		this.#syncSession();
 		if (isKeyRelease(data)) return false;
+		if (this.#selector) {
+			if (parseSgrMouse(data)) return false;
+			if (matchesKey(data, "escape")) this.#selector = undefined;
+			else this.#selector.list?.handleInput(data);
+			return true;
+		}
 		if (matchesKey(data, "escape") && (this.#tooltipPanel || this.#pinnedTooltip)) {
 			this.leaveMouse();
 			this.#pinnedTooltip = this.#tooltipPanel = undefined;

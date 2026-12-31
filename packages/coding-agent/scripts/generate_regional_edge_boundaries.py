@@ -11,6 +11,7 @@ in an input directory:
   land.geojson: ne_10m_land
 
 Run with the input directory and the coding-agent src/map directory.
+Pass --admin to regenerate only the administrative asset, including UK country lines.
 Pass --world-land first to regenerate the worldwide land mask from land.geojson.
 Pass --metro-land to refresh the land masks in the existing metro asset.
 The metro extraction reads the pinned Overture release and the two official
@@ -47,6 +48,8 @@ OVERTURE = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/"
 RELEASE = "2026-12-16.0"
 TIGER = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/5/query"
 NATIONAL_STATISTICS = "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Regions_December_2024_Boundaries_EN_BGC/FeatureServer/0/query"
+
+UK_COUNTRIES = "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Countries_December_2024_Boundaries_UK_BGC/FeatureServer/0/query"
 
 # Pinned division_area IDs, reviewed against names, countries and administrative levels.
 METROS = {
@@ -217,6 +220,40 @@ def packed_paths(
     return []
 
 
+def uk_country_lines(source: Path) -> list[list[float]]:
+    """Extract shared land boundaries from the December 2024 Office for National Statistics polygons."""
+    snapshot = source / "uk-countries.geojson"
+    england, scotland, wales = "E92000001", "S92000003", "W92000004"
+    if not snapshot.exists():
+        snapshot.write_bytes(
+            fetch(
+                UK_COUNTRIES
+                + "?"
+                + urlencode(
+                    {
+                        "where": f"CTRY24CD IN ('{england}', '{scotland}', '{wales}')",
+                        "outFields": "CTRY24CD",
+                        "outSR": 4326,
+                        "f": "geojson",
+                    }
+                )
+            )
+        )
+    boundaries = {
+        feature["properties"]["CTRY24CD"]: make_valid(
+            shape(feature["geometry"])
+        ).boundary
+        for feature in read_json(snapshot)["features"]
+    }
+    return [
+        path
+        for country in (scotland, wales)
+        for path in packed_paths(
+            line_merge(boundaries[england].intersection(boundaries[country])), 0.006, 3
+        )
+    ]
+
+
 def admin_geometry(source: Path) -> dict[str, Any]:
     """Assemble the national and subdivision boundary layers."""
     country = [
@@ -243,7 +280,7 @@ def admin_geometry(source: Path) -> dict[str, Any]:
     for feature in read_json(source / "states.geojson")["features"]:
         props = feature["properties"]
         iso = codes.get(props["ADM0_A3"])
-        if not iso or len(iso) != 2 or not feature["geometry"]:
+        if not iso or len(iso) != 2 or iso == "GB" or not feature["geometry"]:
             continue
         # Natural Earth classifies the Ontario-Québec line as statistical.
         if iso == "CA" and {props.get("NAME_L"), props.get("NAME_R")} == {
@@ -260,6 +297,8 @@ def admin_geometry(source: Path) -> dict[str, Any]:
     if ontario_quebec:
         boundary = line_merge(union_all(ontario_quebec))
         subdivisions.setdefault("CA", []).extend(packed_paths(boundary, 0.006, 3))
+    # UK country zoom uses the constituent countries. Ireland meets the UK at a national border.
+    subdivisions["GB"] = uk_country_lines(source)
     return {"countries": country, "subdivisions": subdivisions}
 
 
@@ -421,7 +460,7 @@ def write_metro_asset(path: Path, data: dict[str, dict[str, Any]]) -> None:
 if __name__ == "__main__":
     mode = (
         sys.argv[1]
-        if sys.argv[1:2] and sys.argv[1] in ("--world-land", "--metro-land")
+        if sys.argv[1:2] and sys.argv[1] in ("--admin", "--world-land", "--metro-land")
         else None
     )
     source, output = map(Path, sys.argv[2:] if mode else sys.argv[1:])
@@ -433,10 +472,12 @@ if __name__ == "__main__":
         prior = json.loads(gzip.decompress(b64decode("".join(chunks), validate=True)))
         write_metro_asset(metro_asset, with_metro_land(source, prior))
         sys.exit(0)
-    write_world_land(source, output)
+    if mode != "--admin":
+        write_world_land(source, output)
     if mode == "--world-land":
         sys.exit(0)
     (output / "regional-edge-admin-boundary-data.json.gz").write_bytes(
         compressed_payload(admin_geometry(source))
     )
-    write_metro_asset(metro_asset, metro_geometry(source))
+    if mode != "--admin":
+        write_metro_asset(metro_asset, metro_geometry(source))

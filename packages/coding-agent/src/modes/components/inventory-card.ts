@@ -14,6 +14,7 @@ import {
 	consoleInventoryRoute,
 	inventoryCardRowName,
 	inventoryCardRowNamespace,
+	inventoryResourceRouteId,
 	inventoryResourceType,
 	inventoryTitle,
 	isInventoryCollectionReport,
@@ -289,6 +290,7 @@ export class InventoryCardComponent implements Component {
 		const fileVersions =
 			route?.reader?.kind === "openapi-files" ? columns.findIndex(column => column.id === "versionCount") : -1;
 		const resourceType = inventoryResourceType(route) ?? (card.query.routeId ? undefined : "http-load-balancers");
+		const resourceRouteId = inventoryResourceRouteId(route);
 		const targets = rows.map((row): InventoryResourceTarget | undefined => {
 			const name = inventoryCardRowName(card, row);
 			if (!name) return undefined;
@@ -300,7 +302,7 @@ export class InventoryCardComponent implements Component {
 				context: card.scope,
 				tenant: card.tenant === "Unavailable" ? undefined : card.tenant,
 				resourceType,
-				...(isInventoryCollectionReport(route) && { route: route?.id }),
+				...(resourceRouteId && { route: resourceRouteId }),
 				...(rowKey && { rowKey }),
 				resourceLabel: card.title,
 				namespace,

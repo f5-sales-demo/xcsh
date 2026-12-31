@@ -6,21 +6,33 @@ sidebar:
 ---
 
 Run `/cloud-status` for the public F5 Distributed Cloud briefing. It works
-without a model connection or an F5 context. Open **Service Status** for groups and component
-health, **Current Incidents** for unresolved notices, or **Scheduled
-Maintenance** for active and upcoming windows. Each notice shows its timing
+without a model connection or an F5 context. **Service Status** opens with the
+service groups and their health. Expand **Current Incidents** for unresolved
+notices or **Scheduled Maintenance** for active and upcoming windows. Each notice shows its timing
 in UTC. Open notices with additional updates or affected services for the
 details and source.
+
+Cloudstatus omits legacy groups and selected components from the F5 service
+list and uptime picker. Group uptime and notice history reflect F5's published
+data.
 
 Short groups and notice details appear inline. Groups and details that would
 add more than three lines can be opened separately. Eligible services show the
 published uptime as colored daily bars. The terminal width determines whether
 the chart displays 30, 60, or 90 days. Hover over a question mark for its
-description or over a bar for that day's downtime and related notices. The
-popover appears over the transcript without moving the other rows. From the
+description or over a bar with downtime or missing data for details. Click a
+day to inspect it. The popover appears without moving the other rows. From the
 keyboard, press F4, use Up or Down to reach a question mark or uptime caption,
 then press Enter. Use Left or Right to browse days and Escape to dismiss. Regional PoP
 groups show current public health when the source publishes no daily chart.
+
+The briefing and uptime views show current incidents and scheduled maintenance\nabove the calendar. Expand **Uptime** for three months of history. Click the
+component name to open its selector over the calendar. Use the mouse or arrow keys to
+choose a component with published uptime. Use **Older** and **Newer** to
+browse history. Hover over a day with downtime or missing data for details,
+or click any day. To browse days from the keyboard, press F4, move to the
+first month heading, and press Enter. Use Left and Right to move between days. On narrow
+terminals the months stack vertically.
 
 | Command | Result |
 | --- | --- |
@@ -30,7 +42,7 @@ groups show current public health when the source publishes no daily chart.
 | `/cloud-status maintenance` | Current and upcoming maintenance |
 | `/cloud-status search <query>` | Matching components and recent notices |
 | `/cloud-status history [query]` | Recent published incident and maintenance history |
-| `/cloud-status uptime [query]` | Open the service section directly for uptime |
+| `/cloud-status uptime [query]` | Open the inline uptime calendar |
 | `/cloud-status watch [on\|off\|status]` | Control local notice alerts |
 
 An active authenticated `/context` adds the site's name, published coordinates,
@@ -38,9 +50,9 @@ region, country, available resiliency-zone label, and site state to a matched
 Regional Edge. xcsh lists unmatched tenant sites as inventory. Public PoP health
 and the active context's site state have separate sources.
 
-Open **PoPs** for the scrollable status list. **Open map** opens the Map
-feature for the displayed public components and reloads their data under the
-current context. You can also open Map directly with `/map`.
+Expand a regional PoP group to see its locations below the group in the
+transcript. Degraded services and outages color the affected row titles red.
+Use `/map` to explore Regional Edges in the standalone map.
 
 Ask xcsh in chat to locate Regional Edges or investigate DNS, RDAP, BGP, RPKI,
 or peering. With an authenticated F5 context, location replies include the site

@@ -61,10 +61,12 @@ import {
 	inventoryCardRowName,
 	inventoryCardRowNamespace,
 	inventoryObjectPath,
+	inventoryResourceRouteId,
 	inventoryResourceType,
 	inventoryTitle,
 	isHealthCheckRoute,
 	isInventoryCollectionReport,
+	isInventoryNameForRoute,
 	isOriginPoolRoute,
 	isSharedInventory,
 	newConsoleInventoryQuery,
@@ -345,7 +347,7 @@ import {
 	terraformLoadBalancerExampleUri,
 	validateCapabilitySelection,
 } from "../routing/capability-classification";
-import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "../routing/cloudstatus-intent";
+import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent, cloudstatusSummaryTopics } from "../routing/cloudstatus-intent";
 import {
 	authenticatedClassificationContext,
 	ConversationContextError,
@@ -438,7 +440,12 @@ import {
 } from "../routing/xc-context-classification";
 import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
+import { readCloudstatusFeeds, selectCloudstatusEvidence } from "../services/cloudstatus/anomalies";
+import { summarizeCloudstatusEvidence } from "../services/cloudstatus/anomaly-summary";
+import { isCloudstatusReport } from "../services/cloudstatus/briefing";
+import { qualifiedCloudstatusRoute } from "../services/cloudstatus/qualification";
 import { type DocsResult, formatClientSideDefenseDefinition, requestedDocsLocale } from "../services/docs";
+import { StatuspageClient } from "../services/statuspage/statuspage";
 import { isTenantOverviewFieldId, type TenantOverviewFieldId } from "../services/tenant-overview-fields";
 import { ADMIN_LOGIN_OPTIONS_ROUTE } from "../services/tenant-overview-paths";
 import { quotaRequestHasWrite, type TenantQuotaIntent } from "../services/tenant-quota-intent";
@@ -1694,7 +1701,7 @@ export class AgentSession {
 					},
 					undefined,
 					undefined,
-					[collaborationMode, approvedPlan],
+					{ messages: [collaborationMode, approvedPlan], family: this.#activeModelFamily() },
 				);
 				if (!switched) throw new Error("The fresh session was cancelled.");
 				await this.#emitSessionEvent({ type: "plan_resolved", planId, freshContext: true });
@@ -1703,9 +1710,12 @@ export class AgentSession {
 				assertCurrent();
 			}
 
+			const implementationPrompt = this.getModelActiveTools().length
+				? "Implement the plan."
+				: "This session has no execution tools. In your reply, deliver the parts of the approved plan that can be completed in text. For steps that require tools, provide a concrete procedure and state that those steps have not been performed.";
 			const admission = Promise.withResolvers<boolean>();
 			const turn = this.#submitPrompt(
-				"Implement the plan.",
+				implementationPrompt,
 				{ expandPromptTemplates: false },
 				{
 					messages: action === "fresh" ? [] : [approvedPlan],
@@ -6235,8 +6245,10 @@ export class AgentSession {
 	supportsInventoryResource(target: InventoryResourceTarget): boolean {
 		const id = this.getInventoryCard(target.report)?.query.routeId;
 		const route = id ? consoleInventoryRoute(id) : undefined;
+		const routeId = inventoryResourceRouteId(route);
 		return (
 			hasInventoryResourceReader(target.resourceType, route) &&
+			(!routeId || target.route === routeId) &&
 			!!target.context &&
 			target.context === this.getInventoryResourceScope()
 		);
@@ -6250,6 +6262,7 @@ export class AgentSession {
 		const client = context?.getActiveApiClient();
 		const status = context?.getStatus();
 		const collectionReport = isInventoryCollectionReport(route);
+		const routeId = inventoryResourceRouteId(route);
 		const boundScope = inventoryScope(status);
 		const columns = card?.query.columns ?? [];
 		const row = card?.rows[target.row];
@@ -6266,11 +6279,13 @@ export class AgentSession {
 			target.context !== boundScope ||
 			target.tenant !== card.tenant ||
 			target.name !== name ||
-			(collectionReport &&
-				(target.route !== route.id || target.rowKey !== (card.rowKeys?.[target.row] ?? undefined))) ||
+			(routeId && target.route !== routeId) ||
+			(collectionReport && target.rowKey !== (card.rowKeys?.[target.row] ?? undefined)) ||
 			target.namespace !== namespace ||
 			!name ||
-			!(collectionReport ? route.scope.kind === "tenant" || !!namespace : namespace && isInventoryObjectName(name))
+			!(collectionReport
+				? route.scope.kind === "tenant" || !!namespace
+				: namespace && isInventoryNameForRoute(route, name))
 		)
 			throw new InventoryReadError("This resource belongs to an unavailable inventory or context.");
 		const execution = captureNextContextExecution(this.settings);
@@ -8107,6 +8122,15 @@ export class AgentSession {
 						? this.#prepareNativeRead(nativeQuestion, false)
 						: undefined);
 			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
+			const cloudstatusTopics =
+				nativeQuestion &&
+				nativeCall?.name === CLOUDSTATUS_TOOL_NAME &&
+				!this.#extensionToolNames.has(CLOUDSTATUS_TOOL_NAME) &&
+				!options?.toolChoice &&
+				!options?.serverTools?.length &&
+				!this.#toolChoiceQueue.inspect().length
+					? cloudstatusSummaryTopics(nativeQuestion)
+					: undefined;
 			const priorCard = humanQuestion ? this.getInventoryCard(undefined, true) : undefined;
 			const priorRoute = priorCard?.query.routeId ? consoleInventoryRoute(priorCard.query.routeId) : undefined;
 			const priorInventory = priorCard && this.#isHttpInventory(priorCard.query) ? priorCard.query : undefined;
@@ -8125,6 +8149,7 @@ export class AgentSession {
 				!evidenceOnly &&
 				!explicitXcApi &&
 				!mixedRead &&
+				!cloudstatusTopics &&
 				nativeCall?.name !== "xcsh_quotas" &&
 				(nativeCall?.name !== "tls_audit" ||
 					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&
@@ -8297,8 +8322,9 @@ export class AgentSession {
 			}
 			const family = this.#activeModelFamily();
 			const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
-			if (family && !committed) throw new Error("The selected family is unavailable. Review /model.");
-			if (family?.credentialBinding && committed) {
+			if (!cloudstatusTopics && family && !committed)
+				throw new Error("The selected family is unavailable. Review /model.");
+			if (!cloudstatusTopics && family?.credentialBinding && committed) {
 				try {
 					await this.authorizeFamilyRequest(committed.models.balanced);
 				} catch (error) {
@@ -8381,7 +8407,7 @@ export class AgentSession {
 				settled = true;
 				return;
 			}
-			if (family && committed) {
+			if (!cloudstatusTopics && family && committed) {
 				const hasImages =
 					!!options?.images?.length ||
 					(definition?.retainImageHistory &&
@@ -8835,19 +8861,82 @@ export class AgentSession {
 								? result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
 								: undefined
 					: undefined;
-			const preparedToolAnswer = consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer;
+			const cloudstatusCall = cloudstatusTopics && calls.length === 1 ? calls[0] : undefined;
+			const cloudstatusAnswer: AgentPromptOptions["preparedToolAnswer"] =
+				cloudstatusCall && cloudstatusTopics && nativeQuestion
+					? async (result, signal) => {
+							if (result.toolCallId !== cloudstatusCall.id || result.toolName !== CLOUDSTATUS_TOOL_NAME) return;
+							if (result.isError || !isCloudstatusReport(result.details))
+								return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+							const report = result.details;
+							if (
+								("operation" in cloudstatusCall.arguments &&
+									report.operation !== cloudstatusCall.arguments.operation) ||
+								report.query !==
+									("query" in cloudstatusCall.arguments ? (cloudstatusCall.arguments.query ?? "") : "")
+							)
+								return "";
+							const controller = new AbortController();
+							this.#holmesIntentControllers.add(controller);
+							const cancellation = AbortSignal.any([signal, controller.signal]);
+							void this.agent.waitForSteering(cancellation).then(() => controller.abort());
+							const started = performance.now();
+							try {
+								const feeds = report.briefing
+									? await readCloudstatusFeeds(new StatuspageClient(), cloudstatusTopics, cancellation)
+									: {};
+								const evidence = selectCloudstatusEvidence(
+									report.briefing,
+									feeds,
+									cloudstatusTopics,
+									report.query,
+									nativeQuestion,
+								);
+								const selected = family && committed && qualifiedCloudstatusRoute(family.id, committed);
+								const nativeReadMs = performance.now() - started;
+								const summary = await summarizeCloudstatusEvidence(
+									evidence,
+									cancellation,
+									selected
+										? {
+												...selected,
+												authorize: () => this.authorizeFamilyRequest(selected.model, false),
+											}
+										: undefined,
+								);
+								if (!this.#isPromptCurrent(generation) || cancellation.aborted) return "";
+								recordRoutingBenchmark({
+									type: "xcsh_cloudstatus_summary",
+									nativeReadMs,
+									elapsedMs: performance.now() - started,
+									findings: evidence.findings.length,
+									...summary.model,
+									usage: summary.model?.usage?.totalTokens,
+								});
+								return summary.text;
+							} catch (error) {
+								if (!cancellation.aborted) throw error;
+								return "";
+							} finally {
+								controller.abort();
+								this.#holmesIntentControllers.delete(controller);
+							}
+						}
+					: undefined;
+			const preparedToolAnswer = cloudstatusAnswer ?? consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer;
 			const routedContextProblem = () =>
 				this.#conversationContextProblem(execution) ??
 				(!capabilityRoute?.isCurrent() ? contextChangedMessage : undefined);
 			const routedReceipt: AgentPromptOptions["preparedToolAnswer"] =
 				routedCalls?.length && capabilityRoute
-					? result => routedContextProblem() ?? preparedToolAnswer?.(result)
+					? (result, signal) => routedContextProblem() ?? preparedToolAnswer?.(result, signal)
 					: preparedToolAnswer;
 			const routedResponse: AgentPromptOptions["preparedResponse"] =
 				routedCalls?.length && capabilityRoute
 					? () => routedContextProblem() ?? preparedResponse?.()
 					: preparedResponse;
 			const preparedCallsOnChat =
+				!!cloudstatusCall ||
 				!!consoleCall ||
 				!!schemaDocumentation ||
 				!!routedCalls?.length ||
@@ -10664,7 +10753,7 @@ export class AgentSession {
 		prepare?: () => Promise<void>,
 		preview?: SessionNewPreview,
 		scope?: SessionTransitionScope,
-		initialMessages: CustomMessage[] = [],
+		initial?: { messages: CustomMessage[]; family?: ModelFamilySelection },
 	): Promise<boolean> {
 		if (preview) this.sessionManager.validateNewSessionPreview(preview, options);
 		const assertCurrent = this.#sessionTransitions.checkpoint(scope);
@@ -10690,7 +10779,14 @@ export class AgentSession {
 			this.#closeAllProviderSessions("new session");
 			await this.sessionManager.flush();
 			await this.sessionManager.newSession(options, preview);
+			if (initial?.family) {
+				this.sessionManager.appendCustomEntry("routing_event", {
+					type: "routing_family_state",
+					state: { modelFamily: initial.family },
+				});
+			}
 			this.#restoreModelFamilyFromBranch();
+			this.#familyReady = !!this.#committedFamily;
 			this.#preferSavedModelFamily = this.#allowSavedModelFamily;
 			this.#familyProblem = undefined;
 			this.agent.reset();
@@ -10706,10 +10802,11 @@ export class AgentSession {
 			this.#apiCatalogPreflightContext = undefined;
 			this.#terraformPreflightContext = false;
 
-			if (this.model && !this.#requireModelFamily)
+			if (this.model && (!this.#requireModelFamily || initial?.family))
 				this.sessionManager.appendModelChange(`${this.model.provider}/${this.model.id}`);
 			this.sessionManager.appendThinkingLevelChange(this.thinkingLevel);
 			this.sessionManager.appendServiceTierChange(this.serviceTier ?? null);
+			const initialMessages = initial?.messages ?? [];
 			for (const message of initialMessages) {
 				this.sessionManager.appendCustomMessageEntry(
 					message.customType,

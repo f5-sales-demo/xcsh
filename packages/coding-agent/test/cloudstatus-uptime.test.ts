@@ -14,6 +14,7 @@ import {
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import chalk from "chalk";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
+import { Settings } from "../src/config/settings";
 import {
 	administrativeLayer,
 	metroBoundary,
@@ -44,19 +45,20 @@ import { RegionalEdgeMapImage, regionalEdgeMapSize, renderRegionalEdgeMap } from
 import { regionalEdgeLand } from "../src/map/regional-edge-map-land";
 import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
 import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
-import { ArtifactReader } from "../src/modes/components/artifact-reader";
+import { AssistantMessageComponent } from "../src/modes/components/assistant-message";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
-import { CloudstatusPopList } from "../src/modes/components/cloudstatus-pop-list";
+import { createTextGutter } from "../src/modes/components/gutter-block";
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
-import { initTheme, theme } from "../src/modes/theme/theme";
-import type { CloudstatusReport } from "../src/services/cloudstatus/briefing";
+import { getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
+import { type CloudstatusReport, cloudstatusSummary } from "../src/services/cloudstatus/briefing";
 import {
 	F5_STATUSPAGE,
 	type StatusGroup,
 	type StatusNotice,
 	StatuspageClient,
 } from "../src/services/statuspage/statuspage";
+import { assistantMsg } from "./utilities";
 
 function popMarkerInk(): string {
 	return Bun.color("#96ff6c", theme.getColorMode() === "truecolor" ? "ansi-16m" : "ansi-256")!;
@@ -113,7 +115,7 @@ const response = {
 	values: ["servicegroup", "dns"].map(component => ({ component, ninety: 99.99, sixty: 100, thirty: 100 })),
 };
 
-test("loads published 90-day and shorter uptime bands only when the service section opens", async () => {
+test("loads published 90-day and shorter uptime bands when Service Status is open", async () => {
 	await initTheme(false, "unicode");
 	const calls: string[] = [];
 	const client = new StatuspageClient(undefined, {
@@ -126,16 +128,16 @@ test("loads published 90-day and shorter uptime bands only when the service sect
 	const card = new CloudstatusCardComponent("cloud", report, resolve, (groups, signal) =>
 		client.uptime(groups, signal),
 	);
-	const expanded = new Set<string>();
+	const expanded = new Set(["cloud:services"]);
 	card.setExpandedRows(expanded);
 	expect(
 		card
 			.render(126)
 			.map(line => Bun.stripANSI(line))
 			.join("\n"),
-	).not.toContain("Europe · 0");
+	).not.toContain("Europe PoPs · 0");
 	expect(calls).toEqual([]);
-	expanded.add("cloud:services");
+	expanded.delete("cloud:services");
 	card.setExpandedRows(expanded);
 	await promise;
 	expect(calls).toEqual([`${F5_STATUSPAGE}/uptime_showcase?components=servicegroup`]);
@@ -162,13 +164,11 @@ test("loads published 90-day and shorter uptime bands only when the service sect
 			?.trimStart(),
 	).toStartWith("90 days ago");
 	expect(
-		view(126)
+		publicView
 			.split("\n")
 			.find(line => line.includes("Services ·"))
-			?.trimEnd()
-			.endsWith("[✓]"),
-	).toBe(true);
-	expect(view(126)).not.toContain("Services · Operational");
+			?.trim(),
+	).toBe(`${theme.nav.expand} Services · 4`);
 	expanded.add("cloud:group:servicegroup");
 	expanded.add("cloud:uptime:dns");
 	expanded.add("cloud:uptime:dns:2026-10-01");
@@ -182,7 +182,222 @@ test("loads published 90-day and shorter uptime bands only when the service sect
 	expect(calls).toHaveLength(1);
 });
 
-test("shareable transcript disclosure focuses and expands the status section without a model", async () => {
+function calendarResponse(id: string, page: number) {
+	const isGroup = id === "servicegroup";
+	return {
+		component: { id, start_date: isGroup ? null : "2026-10-02T00:00:00.000Z" },
+		is_group: isGroup,
+		months: Array.from({ length: 3 }, (_, index) => {
+			const month = (page === 1 ? 9 : 6) + index;
+			const start = new Date(Date.UTC(2026, month, 1));
+			return {
+				name: start.toLocaleString("en", { month: "long", timeZone: "UTC" }),
+				year: 2026,
+				uptime_percentage: index === 0 ? 0.99995 : 1,
+				days: Array.from({ length: new Date(Date.UTC(2026, month + 1, 0)).getUTCDate() }, (_, day) => ({
+					date: new Date(Date.UTC(2026, month, day + 1)).toISOString(),
+					...(isGroup ? { mc: 0, pc: day === 0 ? 2 : 0 } : { m: day === 1 ? 360 : 0, p: 0 }),
+					events: day === 1 ? [{ code: "incident123", name: "A related incident" }] : [],
+				})),
+			};
+		}),
+	};
+}
+
+test("loads and validates the published calendar for the selected component and window", async () => {
+	const calls: string[] = [];
+	const client = new StatuspageClient(undefined, {
+		fetch: async input => {
+			calls.push(String(input));
+			return Response.json(calendarResponse("dns", 2));
+		},
+	});
+	const result = await client.uptimeCalendar("dns", 2);
+	expect(calls).toEqual([`${F5_STATUSPAGE}/uptime/dns?page=2`]);
+	expect(result.months.map(month => month.start)).toEqual(["2026-07-01", "2026-08-01", "2026-09-01"]);
+	expect(result.months[0]?.percentage).toBe(99.99);
+	expect(result.months[0]?.days[0]?.missing).toBe(true);
+	expect(result.months[0]?.days[1]).toMatchObject({
+		date: "2026-07-02",
+		major: 360,
+		events: [{ name: "A related incident", code: "incident123" }],
+	});
+	await expect(client.uptimeCalendar("servicegroup", 2)).rejects.toThrow("invalid uptime calendar data");
+	await expect(client.uptimeCalendar("../dns", 1)).rejects.toThrow("Invalid F5 uptime calendar selection");
+	await expect(client.uptimeCalendar("dns", 41)).rejects.toThrow("Invalid F5 uptime calendar selection");
+	expect(calls).toHaveLength(2);
+});
+
+test("opens the inline calendar, browses quarters and components, and inspects daily uptime", async () => {
+	await initTheme(false, "unicode");
+	const terminal = new VirtualTerminal(120, 40);
+	const ui = new TUI(terminal);
+	const viewport = new TranscriptViewport(
+		() => "calendar",
+		() => "Ctrl+O",
+		{
+			copyOnRelease: true,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => ui.requestRender(),
+		},
+	);
+	const calls: [string, number][] = [];
+	const client = new StatuspageClient(undefined, {
+		fetch: async input => {
+			const url = new URL(String(input));
+			const id = url.pathname.split("/").at(-1)!;
+			const page = Number(url.searchParams.get("page") ?? "1");
+			calls.push([id, page]);
+			return Response.json(calendarResponse(id, page));
+		},
+	});
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		{
+			...report,
+			briefing: {
+				...report.briefing!,
+				groups: groups.map(group =>
+					group.id === services.id
+						? {
+								...group,
+								members: [
+									...group.members,
+									{
+										id: "zc2nqn005v06",
+										name: "App Stack",
+										description: "",
+										status: "operational",
+										showcase: true,
+									},
+								],
+							}
+						: group,
+				),
+			},
+		},
+		() => ui.requestRender(),
+		async () => ({}),
+		(id, page, signal) => client.uptimeCalendar(id, page, signal),
+	);
+	ui.addChild(viewport);
+	ui.setInlineViewport(viewport, () => true);
+	ui.addInputListener(data => {
+		if (!viewport.navigate(data, true)) return;
+		ui.requestRender();
+		return { consume: true };
+	});
+	viewport.addChild(card);
+	const snapshot = async () => {
+		await new Promise(resolve => setImmediate(resolve));
+		return terminal.flushAndGetViewport();
+	};
+	const clickText = async (text: string) => {
+		const lines = await snapshot();
+		const row = lines.findIndex(line => line.trimEnd().includes(text));
+		expect(row).toBeGreaterThanOrEqual(0);
+		const col = lines[row]!.indexOf(text);
+		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;${col + 1};${row + 1}${suffix}`);
+	};
+	const waitFor = async (text: string) => {
+		for (let i = 0; i < 15; i++) {
+			const view = (await snapshot()).join("\n");
+			if (view.includes(text)) return view;
+		}
+		throw new Error(`Calendar did not render ${text}`);
+	};
+	ui.start();
+	try {
+		const before = (await snapshot()).join("\n");
+		expect(before).not.toContain("October 2026");
+		expect(calls).toEqual([]);
+		await clickText("Uptime");
+		const wide = await waitFor("October 2026");
+		expect(wide).toContain("Services · 4");
+		expect(wide).not.toContain("Services · 5");
+		expect(wide).toMatch(/October 2026 · 99\.99% +November 2026 · 100% +December 2026 · 100%/);
+		const toolbar = wide.split("\n").find(line => / Services {3,}< Older - Newer >$/.test(line));
+		expect(toolbar).toBeDefined();
+		const lastMonth = wide.split("\n").find(line => line.includes("December 2026 ·"));
+		expect(visibleWidth(toolbar!)).toBe(visibleWidth(lastMonth!));
+		expect(wide).not.toContain("Oct 2026 – Dec 2026");
+		const first = card.rowDisclosures.find(row => row.id.endsWith("servicegroup:1:2026-10-01"));
+		const chart = (await snapshot()).findIndex(line => line.includes("▆▆ ▆▆"));
+		expect(first).toBeDefined();
+		const rendered = card.render(120);
+		expect(rendered[first!.row]).toContain(theme.fg("warning", "▆▆"));
+		expect(rendered[first!.row]).toContain(theme.fg("success", "▆▆"));
+		const transcript = viewport.render(120);
+		expect(transcript.at(-2)).toContain("▆▆");
+		expect(transcript.at(-1)).toBe("");
+		expect(chart).toBeGreaterThanOrEqual(0);
+		terminal.sendInput(`\x1b[<35;${first!.start + 1};${chart + 1}M`);
+		expect(await waitFor("Partial outage · 2 components")).toContain("1 Oct 2026");
+		const healthy = card.rowDisclosures.find(row => row.id.endsWith("servicegroup:1:2026-10-02"));
+		expect(healthy).toBeDefined();
+		terminal.sendInput(`\x1b[<35;${healthy!.start + 1};${chart + 1}M`);
+		expect((await snapshot()).join("\n")).toBe(wide);
+		await clickText("< Older");
+		expect(await waitFor("July 2026")).toContain("September 2026");
+
+		const closed = await snapshot();
+		const selectorRow = closed.findIndex(line => / Services {3,}< Older - Newer >$/.test(line));
+		const calendarRow = closed.findIndex(line => line.includes("September 2026 ·"));
+		expect(selectorRow).toBeGreaterThanOrEqual(0);
+		expect(calendarRow).toBeGreaterThan(selectorRow);
+		expect(visibleWidth(closed[selectorRow]!.trimEnd())).toBe(visibleWidth(closed[calendarRow]!.trimEnd()));
+		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;3;${selectorRow + 1}${suffix}`);
+		const open = await waitFor("All Services");
+		expect(open).toContain("DNS");
+		expect(open.split("\n").findIndex(line => line.includes("September 2026 ·"))).toBe(calendarRow);
+		const selector = card.rowDisclosures.find(control => control.id === "cloud:calendar:component");
+		expect(selector?.selector?.items.map(item => item.value)).toEqual(["servicegroup", "dns"]);
+		terminal.sendInput("\x1b");
+		const dismissed = await snapshot();
+		expect(dismissed.join("\n")).not.toContain("All Services");
+		expect(dismissed.findIndex(line => line.includes("September 2026 ·"))).toBe(calendarRow);
+		terminal.sendInput("\r");
+		const reopened = await waitFor("All Services");
+		const menuRow = reopened.split("\n").findIndex(line => line.includes("All Services"));
+		terminal.sendInput(`\x1b[<65;8;${menuRow + 1}M`);
+		await waitFor(`${getSymbolTheme().cursor} DNS`);
+		terminal.sendInput("\x1b[A");
+		await waitFor(`${getSymbolTheme().cursor} All Services`);
+		terminal.sendInput("\r");
+		expect((await snapshot()).join("\n")).not.toContain("All Services");
+		terminal.sendInput("\r");
+		await waitFor("All Services");
+		await clickText("DNS");
+		expect(await waitFor("July 2026")).not.toContain("All Services");
+		await clickText("Newer >");
+		await waitFor("October 2026");
+		expect(calls).toEqual([
+			["servicegroup", 1],
+			["servicegroup", 2],
+			["dns", 2],
+			["dns", 1],
+		]);
+		expect(card.rowDisclosures.some(control => control.id === "cloud:calendar:page:-1")).toBe(false);
+		terminal.sendInput("\r");
+		terminal.sendInput("\x1b[D");
+		expect(await waitFor("30 Dec 2026")).toContain("No downtime recorded on this day.");
+		terminal.sendInput("\x1b");
+		expect((await snapshot()).join("\n")).not.toContain("30 Dec 2026");
+		const narrow = card.render(34).map(line => Bun.stripANSI(line));
+		expect(narrow.every(line => visibleWidth(line) <= 34)).toBe(true);
+		const narrowToolbar = narrow.find(line => / DNS {3,}< Older - Newer >$/.test(line));
+		expect(narrowToolbar).toBeDefined();
+		expect(visibleWidth(narrowToolbar!)).toBeLessThan(34);
+		expect(narrow.findIndex(line => line.includes("November 2026"))).toBeGreaterThan(
+			narrow.findIndex(line => line.includes("October 2026")),
+		);
+	} finally {
+		ui.stop();
+		card.unmount();
+	}
+});
+
+test("opens Service Status initially and toggles it with the keyboard without a model", async () => {
 	await initTheme(false);
 	const viewport = new TranscriptViewport(
 		() => "test",
@@ -200,20 +415,67 @@ test("shareable transcript disclosure focuses and expands the status section wit
 		async () => ({}),
 	);
 	viewport.addChild(card);
-	viewport.render(70);
+	const render = () =>
+		viewport
+			.render(70)
+			.map(line => Bun.stripANSI(line))
+			.join("\n");
+	expect(render()).toContain("Services · 4");
+	expect(card.rowDisclosures[0]?.id).toBe("cloud:services");
 	expect(viewport.focusActivity()).toBe(true);
-	expect(viewport.navigate("\x1b[A", true)).toBe(true);
-	expect(viewport.navigate("\x1b[A", true)).toBe(true);
+	for (let row = 1; row < card.rowDisclosures.length; row++) {
+		expect(viewport.navigate("\x1b[A", true)).toBe(true);
+	}
 	expect(viewport.navigate("\r", true)).toBe(true);
-	const expanded = viewport
-		.render(70)
-		.map(line => Bun.stripANSI(line))
-		.join("\n");
-	expect(expanded).toContain("Europe · 0");
+	expect(render()).not.toContain("Services · 4");
+	expect(viewport.navigate("\r", true)).toBe(true);
+	const expanded = render();
+	expect(expanded).toContain("Europe PoPs · 0");
 	expect(expanded).not.toContain("DNS service");
 	expect(expanded).toContain("Current Incidents · None reported");
 	expect(card.rowDisclosures.some(control => control.id === "cloud:incidents")).toBe(false);
 	card.unmount();
+});
+
+test.each([42, 74])("leaves one blank line around the Cloudstatus summary at %i columns", async width => {
+	await initTheme(false);
+	await Settings.init({ inMemory: true, cwd: process.cwd() });
+	const ui = new TUI(new VirtualTerminal(width, 40));
+	const viewport = new TranscriptViewport(
+		() => "spacing",
+		() => "Ctrl+O",
+		{
+			copyOnRelease: true,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender() {},
+		},
+	);
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		report,
+		() => {},
+		async () => ({}),
+	);
+	const summary = new AssistantMessageComponent({
+		...assistantMsg("- **Operational change** · Capacity expansion.\n- **Maintenance** · Ends at midnight UTC."),
+		preparedAnswerFor: "xcsh_cloudstatus",
+	});
+	const render = () => viewport.render(width).map(line => Bun.stripANSI(line).trim());
+	viewport.addChild(card);
+	try {
+		const cardRows = render();
+		expect(cardRows.at(-2)).toContain("Uptime");
+		expect(cardRows.at(-1)).toBe("");
+		viewport.addChild(createTextGutter(ui, summary));
+		const rows = render();
+		const uptime = rows.findIndex(row => row.includes("Uptime") && !row.includes("uptime"));
+		expect(rows[uptime + 1]).toBe("");
+		expect(rows[uptime + 2]).toContain("Operational change");
+		expect(rows.at(-2)).toContain("UTC.");
+		expect(rows.at(-1)).toBe("");
+	} finally {
+		card.unmount();
+	}
 });
 
 test("mouse expands only the selected Cloudstatus group", async () => {
@@ -247,9 +509,12 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 	};
 	ui.start();
 	try {
-		const collapsed = await snapshot();
-		const service = collapsed.findIndex(line => line.includes("Service Status"));
+		const initial = await snapshot();
+		const service = initial.findIndex(line => line.includes("Service Status"));
 		expect(service).toBeGreaterThanOrEqual(0);
+		expect(initial.join("\n")).toContain("Services ·");
+		click(service, 0);
+		expect((await snapshot()).join("\n")).not.toContain("Services ·");
 		click(service, 0);
 		const expanded = await snapshot();
 		const group = expanded.findIndex(line => line.includes("Services ·"));
@@ -271,6 +536,7 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 		terminal.sendInput(`\x1b[<35;1;${dns + 1}M`);
 		expect((await snapshot()).join("\n")).not.toContain("Resolves application domains");
 		expect(viewport.focusActivity()).toBe(true);
+		expect(viewport.navigate("\x1b[A", true)).toBe(true);
 		expect(viewport.navigate("\r", true)).toBe(true);
 		ui.requestRender();
 		expect((await snapshot()).join("\n")).toContain("Resolves application domains");
@@ -339,16 +605,19 @@ test("keeps public PoP names and adds authenticated metadata to normalized statu
 			.map(line => Bun.stripANSI(line))
 			.join("\n");
 	const collapsed = lines();
-	expect(collapsed).toContain("PoPs · 5");
+	expect(collapsed).toContain("North America PoPs · 4");
+	expect(collapsed).toContain("Oceania PoPs · 1");
 	expect(collapsed).not.toContain("Observed ");
 	expect(collapsed).not.toContain("Toronto");
-	expect(card.rowDisclosures.some(control => control.id === "cloud:pops")).toBe(true);
-	expanded.add("cloud:pops");
+	expect(collapsed).not.toContain("Sydney");
+	expect(card.rowDisclosures.some(control => control.id === "cloud:group:northamerica")).toBe(true);
+	expect(card.rowDisclosures.some(control => control.id === "cloud:group:oceania")).toBe(true);
+	expanded.add("cloud:group:northamerica");
 	card.setExpandedRows(expanded);
-	const authenticated = lines().replace(/ {2,}\[✓\]$/gm, "");
-	expect(authenticated).toContain("    North America · 4\n      Canada, Toronto, tr2-tor");
-	expect(authenticated).toContain("      United States, VA, Ashburn, dc12-ash (?)");
-	expect(authenticated).toContain("      Ashburn (b-dc12), VA, United States");
+	const authenticated = lines();
+	expect(authenticated).toContain("North America PoPs · 4\n    Canada, Toronto, tr2-tor");
+	expect(authenticated).toContain("    United States, VA, Ashburn, dc12-ash (?)");
+	expect(authenticated).toContain("    Ashburn (b-dc12), VA, United States");
 	expect(authenticated).not.toContain("39, -77 · Site state ONLINE");
 	expect(
 		card.rowDisclosures.find(control => control.id === "cloud:info:component:ashburn")?.tooltip?.lines[0]?.text,
@@ -359,131 +628,164 @@ test("keeps public PoP names and adds authenticated metadata to normalized statu
 	expect(rows.find(line => line.includes("Miami, FL, United States (Network)"))).toContain(
 		theme.fg("muted", "Miami, FL, United States (Network)"),
 	);
-	expect(authenticated).toMatch(/^ {4}Oceania · 1/m);
-	expect(authenticated).toContain("      Sydney, Australia");
 	expect(authenticated.indexOf("North America")).toBeLessThan(authenticated.indexOf("Oceania"));
-	expect(authenticated).not.toContain("Status · Operational");
+	expect(authenticated).not.toContain("Sydney, Australia");
 	expect(authenticated).not.toContain("Toronto, Canada Edge PoP");
 	expect(card.rowDisclosures.some(control => control.id === "cloud:component:toronto")).toBe(false);
 	expect(card.rowDisclosures.some(control => control.id === "cloud:component:ashburn")).toBe(false);
-	expect(card.rowDisclosures.some(control => control.id === "cloud:group:northamerica")).toBe(false);
 	expect(lines()).not.toContain("dc12 Ashburn Edge PoP");
+	expanded.add("cloud:group:oceania");
+	expanded.delete("cloud:group:northamerica");
+	expect(lines()).toContain("Sydney, Australia");
+	expect(lines()).not.toContain("Toronto");
+	expanded.add("cloud:group:northamerica");
 	card.report = { ...view, enrichment: undefined };
-	const publicRows = lines().replace(/ {2,}\[✓\]$/gm, "");
+	const publicRows = lines();
 	expect(publicRows).not.toContain("Regional Edge map");
-	expect(publicRows).toContain(
-		"    North America · 4\n      Ashburn (dc12), VA, United States\n      Toronto, Canada",
-	);
+	expect(publicRows).toContain("North America PoPs · 4\n    Ashburn (dc12), VA, United States\n    Toronto, Canada");
 	expect(publicRows).not.toContain("tr2-tor");
 	card.unmount();
 });
 
-test("hands off only displayed IDs from a saved health card to a fresh Map panel", async () => {
-	await initTheme(false, "unicode");
-	const tokyo = { id: "tokyo", name: "Tokyo, Japan", status: "operational", description: "" };
-	const phoenix = { id: "phoenix", name: "Phoenix, AZ, United States", status: "operational", description: "" };
-	const view: CloudstatusReport = {
-		...report,
-		operation: "components",
-		briefing: {
-			...report.briefing!,
-			groups: [
-				services,
-				{ ...services, id: "support", name: "Support" },
-				{ ...groups[2]!, members: [tokyo] },
-				{
-					id: "na",
-					name: "North America PoPs",
-					description: "",
-					status: "operational",
-					regional: true,
-					members: [phoenix],
-				},
-			],
-		},
-		enrichment: {
-			matched: {
-				tokyo: { name: "ty8-tky", latitude: 35.67, longitude: 139.65 },
-				phoenix: { name: "phx1-phx", latitude: 33.45, longitude: -112.07 },
+const tokyo = { id: "tokyo", name: "Tokyo, Japan", status: "operational", description: "" };
+const phoenix = { id: "phoenix", name: "Phoenix, AZ, United States", status: "operational", description: "" };
+const regionalReport: CloudstatusReport = {
+	...report,
+	operation: "components",
+	briefing: {
+		...report.briefing!,
+		groups: [
+			services,
+			{ ...services, id: "support", name: "Support" },
+			{ ...groups[2]!, members: [tokyo] },
+			{
+				id: "na",
+				name: "North America PoPs",
+				description: "",
+				status: "operational",
+				regional: true,
+				members: [phoenix],
 			},
-			unmatched: [],
+		],
+	},
+	enrichment: {
+		matched: {
+			tokyo: { name: "ty8-tky", latitude: 35.67, longitude: 139.65 },
+			phoenix: { name: "phx1-phx", latitude: 33.45, longitude: -112.07 },
 		},
+		unmatched: [],
+	},
+};
+
+test("colors the disclosure and title only for affected service and PoP groups", async () => {
+	await initTheme(false, "unicode");
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		{
+			...regionalReport,
+			briefing: {
+				...regionalReport.briefing!,
+				groups: regionalReport.briefing!.groups.map(group => {
+					if (group.id === "asia") return { ...group, status: "partial_outage" };
+					if (group.id === "servicegroup") {
+						const [dns, ...other] = group.members;
+						return { ...group, members: [{ ...dns!, status: "degraded_performance" }, ...other] };
+					}
+					return group;
+				}),
+			},
+		},
+		() => {},
+	);
+	for (const width of [36, 120]) {
+		const rows = card.render(width);
+		expect(rows.find(line => line.includes("Asia PoPs"))?.trimStart()).toBe(
+			theme.fg("error", `${theme.nav.expand} Asia PoPs · 1`),
+		);
+		expect(rows.find(line => line.includes("Services ·"))?.trimStart()).toBe(
+			theme.fg("error", `${theme.nav.expand} Services · 1 of 4 affected`),
+		);
+		expect(rows.find(line => line.includes("North America PoPs"))?.trimStart()).toBe(
+			theme.fg("text", `${theme.nav.expand} North America PoPs · 1`),
+		);
+		expect(rows.filter(line => line.includes("Operational"))).toHaveLength(1);
+	}
+	card.unmount();
+});
+
+test("opens and closes individual PoP groups inline with mouse and keyboard", async () => {
+	await initTheme(false, "unicode");
+	const terminal = new VirtualTerminal(100, 24);
+	const ui = new TUI(terminal);
+	const viewport = new TranscriptViewport(
+		() => "cloud",
+		() => "F4",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => ui.requestRender(),
+		},
+	);
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		regionalReport,
+		() => ui.requestRender(),
+		async () => ({}),
+	);
+	ui.addChild(viewport);
+	ui.setInlineViewport(viewport, () => true);
+	viewport.addChild(card);
+	const snapshot = async () => {
+		await new Promise(resolve => setImmediate(resolve));
+		return await terminal.flushAndGetViewport();
 	};
-	const owner = {};
+	const clickAsia = async () => {
+		const row = (await snapshot()).findIndex(line => line.includes("Asia PoPs · 1"));
+		expect(row).toBeGreaterThanOrEqual(0);
+		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;3;${row + 1}${suffix}`);
+	};
+	ui.start();
+	try {
+		const initial = (await snapshot()).join("\n");
+		expect(initial).toContain("Asia PoPs · 1");
+		expect(initial).toContain("North America PoPs · 1");
+		expect(initial).not.toContain("Tokyo");
+		expect(initial).not.toContain("Phoenix");
+		expect(initial).not.toContain("Open map");
+		const asia = (await snapshot()).findIndex(line => line.includes("Asia PoPs · 1"));
+		expect(asia).toBeGreaterThanOrEqual(0);
+		terminal.sendInput(`[<35;3;${asia + 1}M`);
+		await snapshot();
+		expect(terminal.isInverse(asia, 2)).toBe(false);
+		await clickAsia();
+		expect((await snapshot()).join("\n")).toContain("Japan, Tokyo, ty8-tky");
+		expect((await snapshot()).join("\n")).not.toContain("Phoenix");
+		expect(viewport.focusActivity()).toBe(true);
+		expect(viewport.navigate("\x1b[A", true)).toBe(true);
+		expect(viewport.navigate("\r", true)).toBe(true);
+		ui.requestRender();
+		expect((await snapshot()).join("\n")).toContain("Phoenix, phx1-phx");
+		await clickAsia();
+		const remaining = (await snapshot()).join("\n");
+		expect(remaining).not.toContain("Tokyo");
+		expect(remaining).toContain("Phoenix, phx1-phx");
+	} finally {
+		ui.stop();
+		card.unmount();
+	}
+});
+
+test("zooms the standalone Map for a filtered site selection", async () => {
+	await initTheme(false, "unicode");
 	let reducedMotion = false;
 	let renders = 0;
 	const requestRender = () => {
 		renders++;
 	};
-	const selection = {
-		copyOnRelease: false,
-		copy: async () => ({ ok: true, delivery: "copied" }) as const,
-		requestRender,
-	};
-	const reader = new ArtifactReader({
-		...selection,
-		scope: () => ({ owner, id: "test", cwd: "/tmp" }),
-		readArtifact: async () => undefined,
-		openWeb: () => {
-			throw new Error("PoP zoom should stay in the application");
-		},
-		openDesktop: () => {
-			throw new Error("PoP zoom should not open a desktop application");
-		},
-		showImages: () => false,
-		focus: focus => {
-			reader.focused = focus;
-		},
-	});
-	const saved: CloudstatusReport = JSON.parse(JSON.stringify(view));
-	const card = new CloudstatusCardComponent("cloud", saved, requestRender);
-	let handoff: readonly string[] | undefined;
 	let mapPanel: RegionalEdgePanel | undefined;
 	const closeMap = () => {
 		mapPanel?.dispose();
 		mapPanel = undefined;
-	};
-	const viewport = new TranscriptViewport(
-		() => "test",
-		() => "F4",
-		{
-			...selection,
-			regionalEdgeSidebar: source => ({
-				visible: () => reader.panelVisible(source.id),
-				openMap: ids => {
-					handoff = ids;
-					reader.closePanel(source.id);
-					const fresh = selectRegionalEdges(
-						view.briefing!.groups.filter(group => group.regional),
-						view.enrichment!.matched,
-						{
-							componentIds: ids,
-						},
-					);
-					mapPanel = new RegionalEdgePanel(
-						new RegionalEdgeExplorer({
-							data: () => fresh,
-							mapStyle: () => "braille",
-							reducedMotion: () => reducedMotion,
-							requestRender,
-						}),
-						() => 42,
-						closeMap,
-					);
-				},
-				toggle: () =>
-					reader.togglePanel(source.id, "Regional Edge PoPs", () => new CloudstatusPopList(() => source.report)),
-				close: () => reader.closePanel(source.id),
-			}),
-		},
-	);
-	viewport.addChild(card);
-	const sidebar = () => reader.render(reader.width(120), 30).map(line => Bun.stripANSI(line));
-	const transcript = () => {
-		const width = 120 - (reader.available() ? reader.width(120) + 1 : 0);
-		const source = viewport.render(width);
-		const projected = viewport.project(source, 42, width);
-		return viewport.paint(projected, 0, width, 46).map(line => Bun.stripANSI(line));
 	};
 	const click = (row: number, col: number) => {
 		expect(row).toBeGreaterThanOrEqual(0);
@@ -506,21 +808,21 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 	};
 	const map = () => mapPanel?.render(120).map(line => Bun.stripANSI(line)) ?? [];
 	try {
-		viewport.render(120);
-		expect(map()).toEqual([]);
-		expect(viewport.focusActivity()).toBe(true);
-		expect(viewport.navigate("\r", true)).toBe(true);
-		transcript();
-		card.rowDisclosures.find(control => control.id === "cloud:pops")!.activate!();
-		expect(reader.panelVisible("cloud")).toBe(true);
-		expect(reader.width(80)).toBeLessThan(80);
-		expect(transcript().some(line => line.includes("Tokyo"))).toBe(false);
-		expect(sidebar().some(line => line.includes("Tokyo, Japan"))).toBe(true);
-		expect(map()).toEqual([]);
-		card.rowDisclosures.find(control => control.id === "cloud:pops:map")!.activate!();
-		expect(handoff).toEqual(["tokyo", "phoenix"]);
-		expect(reader.panelVisible("cloud")).toBe(false);
-		expect(reader.available()).toBe(false);
+		const data = selectRegionalEdges(
+			regionalReport.briefing!.groups.filter(group => group.regional),
+			regionalReport.enrichment!.matched,
+			{ componentIds: ["tokyo", "phoenix"] },
+		);
+		mapPanel = new RegionalEdgePanel(
+			new RegionalEdgeExplorer({
+				data: () => data,
+				mapStyle: () => "braille",
+				reducedMotion: () => reducedMotion,
+				requestRender,
+			}),
+			() => 42,
+			closeMap,
+		);
 		const original = map();
 		expect(original[0]).toContain("World · ● 2 API sites");
 		const initialList = dropdown();
@@ -578,23 +880,8 @@ test("hands off only displayed IDs from a saved health card to a fresh Map panel
 		await Bun.sleep(100);
 		expect(renders).toBe(afterClose);
 		expect(map()).toEqual([]);
-
-		card.report = { ...saved, enrichment: undefined };
-		viewport.render(120);
-		card.rowDisclosures.find(control => control.id === "cloud:pops")!.activate!();
-		const publicView = sidebar();
-		expect(publicView.some(line => line.includes("Tokyo, Japan"))).toBe(true);
-		expect(map()).toEqual([]);
-		card.report = {
-			...saved,
-			briefing: { ...saved.briefing!, source: "https://status.example.test/api/v2/summary.json" },
-		};
-		viewport.render(120);
-		expect(card.rowDisclosures.some(row => row.id === "cloud:pops:map")).toBe(false);
 	} finally {
 		closeMap();
-		viewport.clear();
-		reader.reset();
 	}
 });
 
@@ -1963,6 +2250,68 @@ test("shows simple notice timing without a second disclosure and keeps unique ev
 	expect(narrow.some(line => line.includes("2026-12-27 08:00 → 10:00 UTC · 1 affected"))).toBe(true);
 });
 
+test("keeps current incidents and scheduled maintenance above the open uptime calendar", async () => {
+	await initTheme(false, "unicode");
+	const incident: StatusNotice = {
+		id: "activeincident",
+		kind: "incident",
+		name: "Investigating DNS propagation",
+		status: "monitoring",
+		impact: "none",
+		publishedAt: "2026-12-25T11:00:00Z",
+		start: "",
+		end: "",
+		link: "",
+		affected: [],
+		updates: [],
+	};
+	const maintenance: StatusNotice = {
+		...incident,
+		id: "scheduledwindow",
+		kind: "maintenance",
+		name: "Regional Edge capacity maintenance",
+		status: "scheduled",
+		start: "2026-12-27T08:00:00Z",
+		end: "2026-12-27T10:00:00Z",
+	};
+	const uptimeReport: CloudstatusReport = {
+		...report,
+		operation: "uptime",
+		briefing: { ...report.briefing!, incidents: [incident], maintenance: [maintenance] },
+	};
+	const client = new StatuspageClient(undefined, {
+		fetch: async () => Response.json(calendarResponse("servicegroup", 1)),
+	});
+	const refreshed = Promise.withResolvers<void>();
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		uptimeReport,
+		refreshed.resolve,
+		async () => ({}),
+		(id, page, signal) => client.uptimeCalendar(id, page, signal),
+	);
+	const render = () => card.render(120).map(line => Bun.stripANSI(line));
+	try {
+		render();
+		await refreshed.promise;
+		const lines = render();
+		const incidentRow = lines.findIndex(line => line.includes("Current Incidents · 1"));
+		const maintenanceRow = lines.findIndex(line => line.includes("Scheduled Maintenance · 1"));
+		const calendarRow = lines.findIndex(line => line.includes("October 2026"));
+		expect(incidentRow).toBeGreaterThanOrEqual(0);
+		expect(maintenanceRow).toBeGreaterThan(incidentRow);
+		expect(calendarRow).toBeGreaterThan(maintenanceRow);
+		expect(lines.join("\n")).toContain(incident.name);
+		expect(lines.join("\n")).toContain(maintenance.name);
+		expect(lines.join("\n")).toContain("2026-12-27 08:00 → 10:00 UTC");
+		const summary = cloudstatusSummary(uptimeReport);
+		expect(summary).toContain(incident.name);
+		expect(summary).toContain(maintenance.name);
+	} finally {
+		card.unmount();
+	}
+});
+
 test("uptime day inspection supports keyboard browsing and opens related notices in the sidebar", async () => {
 	await initTheme(false, "unicode");
 	const terminal = new VirtualTerminal(118, 32);
@@ -1986,7 +2335,6 @@ test("uptime day inspection supports keyboard browsing and opens related notices
 		"cloud",
 		{
 			...report,
-			operation: "uptime",
 			history: [],
 			historySources: [`${F5_STATUSPAGE}/api/v2/incidents.json`],
 			briefing: {
@@ -2040,6 +2388,12 @@ test("uptime day inspection supports keyboard browsing and opens related notices
 		expect(hovered.join("\n")).toContain("Partial outage · 6 min");
 		expect(hovered.join("\n")).toContain("A related incident");
 		expect(hovered[chart]).toBe(before[chart]);
+		const healthy = card.rowDisclosures.find(row => row.id === "cloud:uptime:servicegroup:2026-10-02");
+		expect(healthy).toBeDefined();
+		terminal.sendInput(`\x1b[<35;${healthy!.start + 1};${chart + 1}M`);
+		expect(await snapshot()).toEqual(before);
+		terminal.sendInput(`\x1b[<35;${day!.start + 1};${chart + 1}M`);
+		expect((await snapshot()).join("\n")).toContain("A related incident");
 		const linkRow = hovered.findIndex(line => line.includes("A related incident"));
 		const linkCol = hovered[linkRow]!.indexOf("A related incident");
 		terminal.sendInput(`\x1b[<35;${linkCol + 1};${linkRow + 1}M`);

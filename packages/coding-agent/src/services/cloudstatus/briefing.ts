@@ -10,6 +10,7 @@ import {
 	type StatusNotice,
 	type StatuspageClient,
 } from "../statuspage/statuspage";
+import { cloudstatusOutagesOnly, selectCloudstatusEvidence } from "./anomalies";
 
 export const statusOperations = [
 	"briefing",
@@ -33,6 +34,7 @@ export interface CloudstatusReport {
 	enrichment?: RegionalEdgeEnrichment;
 	warnings: string[];
 	enrichmentPending?: boolean;
+	outagesOnly?: boolean;
 }
 
 export function isCloudstatusReport(value: unknown): value is CloudstatusReport {
@@ -49,6 +51,7 @@ export async function collectCloudstatus(
 		signal?: AbortSignal;
 		onPublic?: (report: CloudstatusReport) => void;
 		readSites?: typeof readRegionalEdges;
+		incidentQuestion?: string;
 	},
 ): Promise<CloudstatusReport> {
 	const { signal } = options;
@@ -75,6 +78,14 @@ export async function collectCloudstatus(
 			try {
 				report.briefing = await briefing;
 				allGroups = report.briefing.groups;
+				if (f5 && operation === "incidents" && options.incidentQuestion) {
+					const topics = ["disruption"] as const;
+					const evidence = selectCloudstatusEvidence(report.briefing, {}, topics, query, options.incidentQuestion);
+					const ids = new Set(evidence.findings.map(finding => finding.id));
+					report.outagesOnly = cloudstatusOutagesOnly(options.incidentQuestion, topics);
+					report.briefing.incidents = report.briefing.incidents.filter(notice => ids.has(`notice:${notice.id}`));
+					report.briefing.maintenance = [];
+				}
 				if (query && ["components", "search", "uptime"].includes(operation)) {
 					report.briefing.groups = findComponents(report.briefing.groups, query);
 					if (operation === "search") {
@@ -122,6 +133,18 @@ export async function collectCloudstatus(
 	}
 }
 
+export function cloudstatusNoticeSections(briefing: StatusBriefing, operation: StatusOperation, outagesOnly = false) {
+	const overview = ["briefing", "status", "search", "uptime"].includes(operation);
+	return [
+		{
+			key: "incidents",
+			label: outagesOnly ? "Active Outage Notices" : "Current Incidents",
+			items: briefing.incidents,
+		},
+		{ key: "maintenance", label: "Scheduled Maintenance", items: briefing.maintenance },
+	].filter(({ key }) => overview || operation === key);
+}
+
 export function cloudstatusSummary(report: CloudstatusReport): string {
 	const b = report.briefing;
 	const op = report.operation;
@@ -135,11 +158,8 @@ export function cloudstatusSummary(report: CloudstatusReport): string {
 					lines.push(...group.members.map(component => `${component.name} · ${component.status}`));
 			}
 		}
-		for (const [label, notices] of [
-			["Current incidents", op === "maintenance" || op === "components" || op === "uptime" ? [] : b.incidents],
-			["Scheduled maintenance", op === "incidents" || op === "components" || op === "uptime" ? [] : b.maintenance],
-		] as const) {
-			if (notices.length) lines.push(label, ...notices.map(summarizeNotice));
+		for (const { label, items } of cloudstatusNoticeSections(b, op, report.outagesOnly)) {
+			if (items.length) lines.push(label, ...items.map(summarizeNotice));
 		}
 		lines.push(b.source);
 	}

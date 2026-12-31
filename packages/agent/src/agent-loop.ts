@@ -588,9 +588,12 @@ async function runLoop(
 					const lastResult = currentContext.messages.at(-1);
 					const answer =
 						lastResult?.role === "toolResult" && (preparedAnswer || lastResult === singleToolResult)
-							? ((preparedAnswer && preparedToolAnswer ? preparedToolAnswer(lastResult) : undefined) ??
+							? ((preparedAnswer && preparedToolAnswer
+									? await preparedToolAnswer(lastResult, responseSignal)
+									: undefined) ??
 								(!lastResult.isError ? config.renderPreparedAnswer?.(lastResult, preparedAnswer) : undefined))
 							: undefined;
+					responseSignal.throwIfAborted();
 					const reply = preparedResponse?.();
 					preparedResponse = undefined;
 					if (reply) {

@@ -246,4 +246,9 @@ if (process.env.XCSH_SMOKE_TEST_TERRAFORM_DOCUMENTATION === "1") {
 	}
 }
 
-await runCli(process.argv.slice(2));
+if (process.env.XCSH_CLOUDSTATUS_BENCHMARK === "1" && process.argv[2] === "--cloudstatus-benchmark") {
+	const { runCloudstatusBenchmark } = await import("./commands/cloudstatus-benchmark");
+	await runCloudstatusBenchmark();
+} else {
+	await runCli(process.argv.slice(2));
+}
