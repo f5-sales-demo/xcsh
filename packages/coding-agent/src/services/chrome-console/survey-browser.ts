@@ -48,6 +48,7 @@ type Structure = {
 	tableState: number;
 	pageRange?: { first: number; last: number; total: number };
 	notificationsOpen: boolean;
+	refusalToast?: RefusalToast;
 	siteMapVisible: boolean;
 	accessLogsVisible: boolean;
 	vsuiListboxCount: number;
@@ -94,8 +95,18 @@ const pageLimit = 12;
 export const maxSurveyPages = 1024;
 type HitPoint = { x: number; y: number };
 type ControlPoint = HitPoint & { control: Control };
+type RefusalToast = { ids: number[]; close?: HitPoint & { id: number } };
+type ToastRecovery = {
+	action: string;
+	phase: "readiness" | "control";
+	dismissAttempts: number;
+	verifiedDismissals: number;
+	remaining: number;
+	cleared: boolean;
+};
 type BlockedControl = {
-	blocked: "missing" | "ambiguous" | "changed-action" | "occluded";
+	blocked: "missing" | "ambiguous" | "changed-action" | "occluded" | "survey-refusal-toast";
+	refusalToast?: RefusalToast;
 	dismissToast?: HitPoint;
 };
 type ObservedControl = Omit<Control, "href" | "action" | "open" | "panelVisible" | "panel" | "notificationToggle"> & {
@@ -292,7 +303,67 @@ function inspectDocument(
 		};
 		return [{ element, control }];
 	});
+	const point = (candidate: BrowserElement, onMiss?: (hit: BrowserElement | null) => void): HitPoint | undefined => {
+		const rect = candidate.getBoundingClientRect();
+		const left = Math.max(0, rect.left);
+		const right = Math.min(innerWidth, rect.left + rect.width);
+		const top = Math.max(0, rect.top);
+		const bottom = Math.min(innerHeight, rect.top + rect.height);
+		if (right <= left || bottom <= top) return undefined;
+		for (const vertical of [0.5, 0.25, 0.75]) {
+			for (const horizontal of [0.5, 0.25, 0.75]) {
+				const x = left + (right - left) * horizontal;
+				const y = top + (bottom - top) * vertical;
+				const hit = document.elementFromPoint(x, y);
+				if (candidate.contains(hit)) return { x, y };
+				onMiss?.(hit);
+			}
+		}
+		return undefined;
+	};
+	const toastClose = (toast: BrowserElement) => {
+		const buttons = Array.from(toast.querySelectorAll("button.close-notification")).filter(
+			button =>
+				button.closest("vsui-toast-notification") === toast &&
+				visible(button) &&
+				!button.closest('[hidden],[inert],[aria-hidden="true"]') &&
+				!button.matches(':disabled,[aria-disabled="true"],[type="submit"]') &&
+				(button.getAttribute("type") === "button" || !button.closest("form")) &&
+				button.querySelector(".close-notification-icon.vsi-close_xs"),
+		);
+		return buttons.length === 1 ? point(buttons[0]!) : undefined;
+	};
+	const refusals = Array.from(
+		document.querySelectorAll("vs-stellar-error-notification vsui-toast-notification"),
+	).filter(toast => {
+		if (!visible(toast) || toast.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
+		// biome-ignore lint/performance/useDomNodeTextContent: Rendered line breaks separate the status and message.
+		const text = (toast.innerText ?? toast.textContent ?? "").replace(/\s+/g, " ");
+		return /\b405 Method Not Allowed\b/i.test(text) && text.includes("Console survey request method refused.");
+	});
+	let refusalToast: RefusalToast | undefined;
+	if (refusals.length) {
+		// This world is isolated from page JavaScript. Keep identities local to it.
+		const world = globalThis as typeof globalThis & {
+			surveyToastIdentity?: { ids: WeakMap<BrowserElement, number>; next: number };
+		};
+		world.surveyToastIdentity ??= { ids: new WeakMap(), next: 0 };
+		const identity = world.surveyToastIdentity;
+		const ids = refusals.map(toast => {
+			const id = identity.ids.get(toast) ?? ++identity.next;
+			identity.ids.set(toast, id);
+			return id;
+		});
+		const close = refusals
+			.flatMap((toast, index) => {
+				const hit = toast.closest(".ng-animating") ? undefined : toastClose(toast);
+				return hit ? [{ ...hit, id: ids[index]! }] : [];
+			})
+			.at(0);
+		refusalToast = { ids, close };
+	}
 	if (click) {
+		if (refusalToast) return { blocked: "survey-refusal-toast", refusalToast };
 		const controls = candidates.map(({ control }) => control);
 		const control = locate(controls, click, identify);
 		if (!control)
@@ -303,43 +374,20 @@ function inspectDocument(
 		const element = candidates[controls.indexOf(control)]!.element;
 		element.scrollIntoView({ block: "nearest", inline: "nearest" });
 		let blockingToast: BrowserElement | undefined;
-		const point = (candidate: BrowserElement): HitPoint | undefined => {
-			const rect = candidate.getBoundingClientRect();
-			const left = Math.max(0, rect.left);
-			const right = Math.min(innerWidth, rect.left + rect.width);
-			const top = Math.max(0, rect.top);
-			const bottom = Math.min(innerHeight, rect.top + rect.height);
-			if (right <= left || bottom <= top) return undefined;
-			for (const vertical of [0.5, 0.25, 0.75]) {
-				for (const horizontal of [0.5, 0.25, 0.75]) {
-					const x = left + (right - left) * horizontal;
-					const y = top + (bottom - top) * vertical;
-					const hit = document.elementFromPoint(x, y);
-					if (candidate.contains(hit)) return { x, y };
-					if (candidate === element && control.action === "page") {
-						blockingToast ??= hit?.closest("vsui-toast-notification") ?? undefined;
-					}
-				}
-			}
-			return undefined;
-		};
-		const visiblePoint = point(element);
+		const findPoint = () =>
+			point(element, hit => {
+				if (control.action === "page") blockingToast ??= hit?.closest("vsui-toast-notification") ?? undefined;
+			});
+		const visiblePoint = findPoint();
 		if (visiblePoint) return { ...visiblePoint, control };
 		if (control.action !== "hover") {
 			element.scrollIntoView({ block: "center", inline: "nearest" });
 			blockingToast = undefined;
-			const centeredPoint = point(element);
+			const centeredPoint = findPoint();
 			if (centeredPoint) return { ...centeredPoint, control };
 		}
 		// Only the close button on the toast covering this pager is eligible.
-		const closeButtons = Array.from(blockingToast?.querySelectorAll("button.close-notification") ?? []).filter(
-			button =>
-				!button.matches(':disabled,[aria-disabled="true"],[type="submit"]') &&
-				(button.getAttribute("type") === "button" || !button.closest("form")) &&
-				button.querySelector(".close-notification-icon.vsi-close_xs"),
-		);
-		const dismissToast = closeButtons.length === 1 ? point(closeButtons[0]!) : undefined;
-		return { blocked: "occluded", dismissToast };
+		return { blocked: "occluded", dismissToast: blockingToast && toastClose(blockingToast) };
 	}
 	const controls = candidates.map(({ control }) => control);
 	const mainElement = document.querySelector("main,[role=main]");
@@ -439,6 +487,7 @@ function inspectDocument(
 		tableState,
 		pageRange,
 		notificationsOpen,
+		...(refusalToast ? { refusalToast } : {}),
 		siteMapVisible: Array.from(
 			document.querySelectorAll("vs-stellar-site-map vs-stellar-graph-container vscv-simple-map"),
 		).some(visible),
@@ -642,6 +691,7 @@ export async function visitSurveyPage(target: Target) {
 	const requests: RequestStatus[] = [];
 	const responses: ResponseEvidence[] = [];
 	const readiness: Readiness[] = [];
+	const toastRecoveries: ToastRecovery[] = [];
 	const discovered = new Map<string, SurveyJob>();
 	const progress = structuredClone(target.progress ?? { pending: [], done: [], controls: [] });
 	const observationKey = (control: ObservedControl) => JSON.stringify({ ...control, selected: undefined });
@@ -793,7 +843,8 @@ export async function visitSurveyPage(target: Target) {
 					requestSummaryTruncated ||
 					captures.size ||
 					pending.size ||
-					readiness.some(step => !step.settled)
+					readiness.some(step => !step.settled) ||
+					toastRecoveries.some(toast => !toast.cleared)
 						? ("gap" as const)
 						: ("complete" as const),
 			},
@@ -810,6 +861,7 @@ export async function visitSurveyPage(target: Target) {
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			responses,
 			readiness,
+			...(toastRecoveries.length ? { toastRecoveries } : {}),
 			...(finalUrl?.origin === proxy.origin ? { privateLandingPath: finalUrl.pathname } : {}),
 			landingScope: !finalUrl
 				? "invalid"
@@ -823,7 +875,7 @@ export async function visitSurveyPage(target: Target) {
 		};
 	};
 	const collect = (current: Structure, trail: Branch, before?: Structure) => {
-		const { controls: candidates, tableState: _tableState, ...details } = current;
+		const { controls: candidates, tableState: _tableState, refusalToast: _refusalToast, ...details } = current;
 		structure.push(details);
 		for (const candidate of candidates) {
 			const prior = before && locateControl(before.controls, candidate, controlIdentity);
@@ -859,6 +911,61 @@ export async function visitSurveyPage(target: Target) {
 		}
 	};
 
+	const poll = (until: number) => delay(Math.min(150, Math.max(0, until - performance.now())), undefined, { signal });
+	const recoverRefusalToast = (phase: ToastRecovery["phase"]) => {
+		let receipt: ToastRecovery | undefined;
+		let observedAddress: string | undefined;
+		let pendingDismissal: number | undefined;
+		let candidate: RefusalToast["close"];
+		let stableSamples = 0;
+		return async (toast: RefusalToast | undefined, address: string) => {
+			const remaining = toast?.ids ?? [];
+			if (toast && (observedAddress !== address || !receipt || receipt.cleared)) {
+				receipt = {
+					action,
+					phase,
+					dismissAttempts: 0,
+					verifiedDismissals: 0,
+					remaining: remaining.length,
+					cleared: false,
+				};
+				toastRecoveries.push(receipt);
+				observedAddress = address;
+				pendingDismissal = undefined;
+				candidate = undefined;
+				stableSamples = 0;
+			}
+			if (receipt && observedAddress === address) {
+				receipt.remaining = remaining.length;
+				receipt.cleared = !toast;
+				if (pendingDismissal !== undefined && !remaining.includes(pendingDismissal)) {
+					receipt.verifiedDismissals++;
+					pendingDismissal = undefined;
+				}
+			}
+			const close = toast?.close;
+			stableSamples =
+				close && candidate?.id === close.id && candidate.x === close.x && candidate.y === close.y
+					? stableSamples + 1
+					: 1;
+			candidate = close;
+			if (
+				receipt &&
+				close &&
+				stableSamples >= 4 &&
+				pendingDismissal === undefined &&
+				page.url() === address &&
+				!rateLimit()
+			) {
+				signal.throwIfAborted();
+				pendingDismissal = close.id;
+				receipt.dismissAttempts++;
+				await page.mouse.click(close.x, close.y);
+			}
+			return Boolean(toast);
+		};
+	};
+
 	const waitFor = async (
 		started: number,
 		budget: number,
@@ -873,6 +980,7 @@ export async function visitSurveyPage(target: Target) {
 		let current: Structure | undefined;
 		let observed: Readiness["observed"];
 		let controlState: Readiness["controlState"];
+		const recoverToast = recoverRefusalToast("readiness");
 		while (performance.now() < started + budget) {
 			signal.throwIfAborted();
 			if (rateLimit()) break;
@@ -883,6 +991,12 @@ export async function visitSurveyPage(target: Target) {
 				const snapshot = (await inspect(cdp, target)) as Structure;
 				if (page.url() !== address) {
 					prior = undefined;
+					continue;
+				}
+				if (await recoverToast(snapshot.refusalToast, address)) {
+					reached = false;
+					prior = undefined;
+					await poll(started + budget);
 					continue;
 				}
 				const { headings, breadcrumbs, tableHeaders, loading } = snapshot;
@@ -918,7 +1032,7 @@ export async function visitSurveyPage(target: Target) {
 				if (!/context|frame|navigat/i.test(String(error))) throw error;
 				prior = undefined;
 			}
-			await delay(Math.min(150, Math.max(0, started + budget - performance.now())), undefined, { signal });
+			await poll(started + budget);
 		}
 		readiness.push({
 			action,
@@ -1008,11 +1122,15 @@ export async function visitSurveyPage(target: Target) {
 		let point: ControlPoint | undefined;
 		let blockedControl: BlockedControl["blocked"] | undefined;
 		let dismissedToast = false;
+		const recoverToast = recoverRefusalToast("control");
 		do {
 			signal.throwIfAborted();
 			if (landing() !== from || rateLimit()) break;
 			try {
+				const address = page.url();
 				const activated = await inspect(cdp, target, choice);
+				if (page.url() !== address || rateLimit()) break;
+				await recoverToast("blocked" in activated ? activated.refusalToast : undefined, address);
 				if ("blocked" in activated) {
 					blockedControl = activated.blocked;
 					if (activated.dismissToast && !dismissedToast && landing() === from && !rateLimit()) {
@@ -1028,7 +1146,7 @@ export async function visitSurveyPage(target: Target) {
 			} catch (error) {
 				if (!/context|frame|navigat/i.test(String(error))) throw error;
 			}
-			await delay(Math.min(150, Math.max(0, locateUntil - performance.now())), undefined, { signal });
+			await poll(locateUntil);
 		} while (performance.now() < locateUntil);
 		if (!point) {
 			readiness.push({

@@ -856,3 +856,133 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	30_000,
 );
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"records and verifies dismissal of the survey 405 notification before continuing",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/security-dashboard";
+		const methodRefusal = "/api/web/survey-refusal-fixture";
+		let behavior = "delayed";
+		const forwarded: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			readOnly: true,
+			fetch: (async (url, init) => {
+				const target = new URL(String(url)).pathname;
+				forwarded.push(`${init?.method} ${target}`);
+				if (target !== path) return new Response(null, { status: 404 });
+				return new Response(
+					`<style>
+						vs-stellar-error-notification { position: fixed; right: 16px; bottom: 16px; display: block; }
+						vsui-toast-notification { display: block; background: white; }
+					</style>
+					<main aria-busy="true"><h1>Security Dashboard</h1>
+						<button id="details" role="tab" aria-selected="false" aria-controls="panel">Details</button>
+						<div id="panel" role="tabpanel" hidden>Dashboard details</div>
+					</main>
+					<script>
+						const behavior = ${JSON.stringify(behavior)};
+						fetch(${JSON.stringify(methodRefusal)}, { method: "POST" }).then(async reply => {
+							const notification = document.createElement("vs-stellar-error-notification");
+							notification.className = "ng-animating";
+							notification.innerHTML = '<vsui-toast-notification><strong></strong><p></p>' +
+								'<button type="button" class="close-notification">' +
+								'<i class="close-notification-icon vsi-close_xs">×</i></button>' +
+								'<button type="button">More</button><button type="button">Copy</button></vsui-toast-notification>';
+							notification.querySelector("strong").textContent = ` +
+						`"Http failure response: " + reply.status + " Method Not Allowed";` +
+						`
+							notification.querySelector("p").textContent = behavior === "unrelated" ? "Another error." : await reply.text();
+							notification.querySelector(".close-notification").onclick = () => {
+								if (notification.classList.contains("ng-animating") || behavior === "stuck") return;
+								setTimeout(() => notification.remove(), 350);
+							};
+							document.body.append(notification);
+							document.querySelector("main").removeAttribute("aria-busy");
+							setTimeout(() => notification.classList.remove("ng-animating"), 450);
+						});
+						details.onclick = () => {
+							if (behavior === "delayed" && document.querySelector("vsui-toast-notification")) return;
+							details.setAttribute("aria-selected", "true");
+							panel.hidden = false;
+						};
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 4_000, action: 4_000 },
+					});
+				};
+				const recovered = await visit();
+				expect(recovered.toastRecoveries).toEqual([
+					{
+						action: "navigation",
+						phase: "readiness",
+						dismissAttempts: 1,
+						verifiedDismissals: 1,
+						remaining: 0,
+						cleared: true,
+					},
+				]);
+				expect(recovered.requests).toContainEqual(
+					expect.objectContaining({ method: "POST", status: 405, refusedPath: methodRefusal }),
+				);
+				expect(recovered.readiness).toContainEqual(
+					expect.objectContaining({ signal: "selected-panel", settled: true }),
+				);
+				expect(recovered.coverage).toEqual({ interactions: "complete", responses: "complete" });
+
+				behavior = "unrelated";
+				const ignored = await visit();
+				expect(ignored.toastRecoveries).toBeUndefined();
+				expect(await browser.page.evaluate('Boolean(document.querySelector("vsui-toast-notification"))')).toBe(
+					true,
+				);
+				expect(ignored.coverage.interactions).toBe("complete");
+
+				behavior = "stuck";
+				const unresolved = await visit();
+				expect(unresolved.toastRecoveries).toEqual([
+					{
+						action: "navigation",
+						phase: "readiness",
+						dismissAttempts: 1,
+						verifiedDismissals: 0,
+						remaining: 1,
+						cleared: false,
+					},
+				]);
+				expect(unresolved.coverage.responses).toBe("gap");
+				expect(unresolved.readiness.some(step => step.signal === "selected-panel")).toBe(false);
+				expect(forwarded.some(request => request === `GET ${path}`)).toBe(true);
+				expect(forwarded.every(request => request.startsWith("GET ") && !request.endsWith(methodRefusal))).toBe(
+					true,
+				);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);
