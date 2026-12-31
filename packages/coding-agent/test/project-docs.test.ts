@@ -2,9 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ImageProtocol, TERMINAL } from "@f5-sales-demo/pi-tui";
 import { ProjectDocsPane } from "../src/modes/components/project-docs-pane";
 import { initTheme } from "../src/modes/theme/theme";
-import { DocsDocuments } from "../src/project-docs/documents";
+import { DocsDocuments, docsMarkdown } from "../src/project-docs/documents";
 import { DocsPreview } from "../src/project-docs/preview";
 import { docsHomepage, docsIdentity, snapshotDocs } from "../src/project-docs/source";
 
@@ -240,7 +241,7 @@ test("shows a full-width terminal Docs page and follows local links with no site
 	}
 }, 10_000);
 
-test("lightweight snapshots omit assets and render static MDX cards and literal examples", async () => {
+test("lightweight snapshots omit unrelated assets and render static MDX cards and literal examples", async () => {
 	const root = await temp();
 	const docs = join(root, "docs");
 	const snapshot = join(root, "snapshot");
@@ -261,10 +262,10 @@ test("lightweight snapshots omit assets and render static MDX cards and literal 
 			fenced,
 		].join("\n"),
 	);
-	await Bun.write(join(docs, "hero.svg"), "<svg/>");
+	await Bun.write(join(docs, "notes.json"), "{}");
 	const digest = await snapshotDocs(docs, snapshot, true);
-	expect(await Bun.file(join(snapshot, "hero.svg")).exists()).toBe(false);
-	await Bun.write(join(docs, "hero.svg"), "<svg>changed</svg>");
+	expect(await Bun.file(join(snapshot, "notes.json")).exists()).toBe(false);
+	await Bun.write(join(docs, "notes.json"), "true");
 	expect(await snapshotDocs(docs, undefined, true)).toBe(digest);
 	const catalog = new DocsDocuments("index.mdx", snapshot);
 	expect(catalog.read("index.mdx")).toContain("[Overview](</guide/>)");
@@ -304,3 +305,103 @@ test("generates the Docs tree from the index, sidebar metadata, and nested pages
 	expect(tree[0]?.children[2]?.children[0]?.path).toBe("en/network/routing/intro.mdx");
 	expect(catalog.navigation("fr/guide.mdx").map(entry => entry.label)).toEqual(["Guide français"]);
 });
+
+test("projects static MDX images, captions, and callouts while preserving code examples", () => {
+	const source = [
+		"---",
+		"title: Rich guide",
+		"hero:",
+		"  image:",
+		'    html: \'<img src="/docs/images/banner.svg" alt="Project banner" />\'',
+		"---",
+		"",
+		"import Diagram from '../images/topology.svg';",
+		"import { Image } from 'astro:assets';",
+		"",
+		":::tip[Routing tip]",
+		"Confirm the active connection.",
+		":::",
+		"",
+		"<figure>",
+		'<Image src={Diagram} alt="Routing topology" />',
+		"<figcaption>Traffic flow</figcaption>",
+		"</figure>",
+		"",
+		'The literal `<img src="/images/example.svg" alt="Example">` stays code.',
+		"",
+		"~~~mdx",
+		'<Image src={Diagram} alt="Literal example" />',
+		"~~~",
+	].join("\n");
+	const body = docsMarkdown(source, "en/guide.mdx");
+	expect(body).toContain("![Project banner](</docs/images/banner.svg>)");
+	expect(body).toContain("![Routing topology](<../images/topology.svg>)");
+	expect(body).toContain("*Traffic flow*");
+	expect(body).toContain('`<img src="/images/example.svg" alt="Example">`');
+	expect(body).toContain("> **Routing tip**");
+	expect(body).toContain('<Image src={Diagram} alt="Literal example" />');
+	expect(body).not.toContain("import Diagram");
+	expect(docsMarkdown('<img src="plain.png" alt="Plain Markdown image">', "en/plain.md")).toContain(
+		"![Plain Markdown image](<plain.png>)",
+	);
+});
+
+test("paints project-local MDX images in the terminal and uses descriptions without graphics", async () => {
+	const root = await temp();
+	await initTheme(false, "unicode");
+	const terminal = TERMINAL as { imageProtocol: ImageProtocol | null };
+	const original = terminal.imageProtocol;
+	const pane = new ProjectDocsPane({
+		cwd: () => root,
+		requestRender: () => {},
+		showStatus: () => {},
+		focus: () => {},
+		openExternal: () => {},
+	});
+	try {
+		await Bun.write(
+			join(root, "docs/images/grid.svg"),
+			'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rect width="480" height="240" fill="#2160c2"/></svg>',
+		);
+		const screenshot = Bun.file(new URL("../../../docs/images/xcsh-ghostty-terminal.png", import.meta.url));
+		await Bun.write(join(root, "docs/images/terminal.png"), screenshot);
+		const catalog = new DocsDocuments("en/index.mdx", join(root, "docs"));
+		const png = await catalog.image("en/index.mdx", "../images/terminal.png", "Terminal screenshot");
+		expect(png.mimeType).toBe("image/png");
+		expect(png.filename).toBe("Terminal screenshot");
+		await expect(catalog.image("en/index.mdx", "https://example.test/grid.png", "")).rejects.toThrow("outside");
+		await Bun.write(
+			join(root, "docs/en/index.mdx"),
+			'# Network\n\n<Image src="/sample/images/grid.svg" alt="Network grid" />\n\n![Remote preview](https://example.test/grid.png)\n',
+		);
+		terminal.imageProtocol = ImageProtocol.Kitty;
+		expect(await pane.preview.present("en/index.mdx")).toEqual({ state: "published" });
+		const render = () => pane.render(100, pane.layout(100, 48).rows);
+		const payload = () => {
+			const line = render().find(line => line.includes("\x1b_G"));
+			return line?.split("\x1b\\")[0]?.split(";")[1];
+		};
+		await until(() => !!payload());
+		const originalImage = payload();
+		await Bun.write(
+			join(root, "docs/images/grid.svg"),
+			'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rect width="480" height="240" fill="#11ab87"/></svg>',
+		);
+		await until(() => !!payload() && payload() !== originalImage);
+		expect(
+			render()
+				.map(line => Bun.stripANSI(line))
+				.join("\n"),
+		).toContain("Remote preview");
+		terminal.imageProtocol = null;
+		pane.invalidate();
+		expect(
+			render()
+				.map(line => Bun.stripANSI(line))
+				.join("\n"),
+		).toContain("[Image: Network grid]");
+	} finally {
+		await pane.preview.dispose();
+		terminal.imageProtocol = original;
+	}
+}, 10_000);

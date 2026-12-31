@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { constants, lstatSync } from "node:fs";
 import { chmod, mkdir, open, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { readBoundedFile } from "../utils/bounded-file";
+import { DOCS_IMAGE, MAX_DOCS_IMAGE_BYTES } from "./media";
 
 export const DOCS_HOMEPAGES = ["index.mdx", "en/index.mdx", "index.md", "en/index.md"];
 
@@ -24,14 +26,16 @@ export function docsHomepage(root: string): string | undefined {
 	});
 }
 
-export async function snapshotDocs(root: string, destination?: string, pagesOnly = false): Promise<string> {
+export async function snapshotDocs(root: string, destination?: string, nativePreview = false): Promise<string> {
 	const hash = createHash("sha256");
 	async function visit(directory: string): Promise<void> {
 		const entries = await readdir(directory, { withFileTypes: true });
 		entries.sort((left, right) => left.name.localeCompare(right.name));
 		for (const entry of entries) {
 			if (entry.name.startsWith(".")) continue;
-			if (pagesOnly && !entry.isDirectory() && (!entry.isFile() || !/\.mdx?$/iu.test(entry.name))) continue;
+			const image = nativePreview && DOCS_IMAGE.test(entry.name);
+			if (nativePreview && !entry.isDirectory() && (!entry.isFile() || (!image && !/\.mdx?$/iu.test(entry.name))))
+				continue;
 			const file = join(directory, entry.name);
 			const name = relative(root, file);
 			hash.update(JSON.stringify(name));
@@ -45,8 +49,12 @@ export async function snapshotDocs(root: string, destination?: string, pagesOnly
 					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
 				);
 				try {
-					if (!(await handle.stat()).isFile()) throw new Error("Docs changed during snapshot");
-					const content = await handle.readFile();
+					const stat = await handle.stat();
+					if (!stat.isFile()) throw new Error("Docs changed during snapshot");
+					if (image && stat.size > MAX_DOCS_IMAGE_BYTES) continue;
+					const content = image
+						? await readBoundedFile(handle, stat.size, MAX_DOCS_IMAGE_BYTES)
+						: await handle.readFile();
 					hash.update(createHash("sha256").update(content).digest());
 					if (destination) {
 						const output = join(destination, name);

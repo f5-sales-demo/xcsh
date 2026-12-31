@@ -182,8 +182,8 @@ export class DocsPreview {
 			}
 			root = await mkdtemp(join(await realpath(tmpdir()), "xcsh-project-docs-"));
 			const input = join(root, "input");
-			const pagesOnly = !this.options.build;
-			digest = await snapshotDocs(source, input, pagesOnly);
+			const nativePreview = !this.options.build;
+			digest = await snapshotDocs(source, input, nativePreview);
 			const homepage = docsHomepage(input);
 			if (!homepage || !current() || (!presentation && this.#attempted === digest)) return;
 			if (!page && this.#published?.digest === digest) {
@@ -197,7 +197,7 @@ export class DocsPreview {
 			this.options.changed();
 			await this.options.build?.(staged, signal);
 			if (!current()) return;
-			const latest = await snapshotDocs(source, undefined, pagesOnly);
+			const latest = await snapshotDocs(source, undefined, nativePreview);
 			if (latest !== digest) {
 				this.#schedule();
 				return;
@@ -205,7 +205,7 @@ export class DocsPreview {
 			await this.#retiring;
 			if (!current()) return;
 			candidate = await this.options.load(staged, signal);
-			if ((await snapshotDocs(source, undefined, pagesOnly)) !== digest && current()) this.#schedule();
+			if ((await snapshotDocs(source, undefined, nativePreview)) !== digest && current()) this.#schedule();
 			if (!current()) return;
 			const previous = this.#published;
 			candidate.activate();

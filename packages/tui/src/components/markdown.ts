@@ -238,6 +238,9 @@ export interface MarkdownMediaOptions {
 	resolve: MarkdownMediaResolver;
 	onInvalidate?: () => void;
 	disabled?: () => boolean;
+	/** Use the image description when inline graphics or the asset is unavailable. */
+	altFallback?: boolean;
+	maxHeightCells?: number;
 }
 
 export interface MarkdownOptions {
@@ -1031,6 +1034,9 @@ export class Markdown implements Component {
 
 	#renderMarkdownMedia(token: Tokens.Image, width: number): string[] {
 		const source = token.href;
+		const alt = () => this.#theme.linkUrl(`[Image: ${token.text || source}]`);
+		if (this.#mediaOptions?.altFallback && (!TERMINAL.imageProtocol || this.#mediaOptions.disabled?.()))
+			return [alt()];
 		this.#mediaSeen.add(source);
 		let state = this.#mediaCache.get(source);
 		if (!state) {
@@ -1064,7 +1070,9 @@ export class Markdown implements Component {
 			return [this.#theme.link(`[Loading media: ${token.text || source}]`)];
 		}
 		if (state.status === "error") {
-			return [this.#theme.linkUrl(`[Media unavailable: ${state.message}]`)];
+			return [
+				this.#mediaOptions?.altFallback ? alt() : this.#theme.linkUrl(`[Media unavailable: ${state.message}]`),
+			];
 		}
 		let image = this.#mediaImages.get(source);
 		if (!image) {
@@ -1074,6 +1082,7 @@ export class Markdown implements Component {
 				{ fallbackColor: text => this.#theme.linkUrl(text) },
 				{
 					filename: state.media.filename ?? token.text ?? "Image",
+					maxHeightCells: this.#mediaOptions?.maxHeightCells,
 					inspectionKey: `markdown:${state.media.id}`,
 					disabled: this.#mediaOptions?.disabled,
 					onReady: () => {

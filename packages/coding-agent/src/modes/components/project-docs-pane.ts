@@ -7,6 +7,7 @@ import {
 	type SgrMouseEvent,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
+import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { DocsDocuments, docsHeadingSlug } from "../../project-docs/documents";
 import type { DocsNavEntry } from "../../project-docs/navigation";
 import { DocsPreview } from "../../project-docs/preview";
@@ -47,6 +48,7 @@ export class ProjectDocsPane implements InlineTopPane {
 			cwd: () => string;
 			requestRender: () => void;
 			showStatus: (message: string) => void;
+			showImages?: () => boolean;
 			focus: (active: boolean) => void;
 			openExternal: (url: string) => void;
 		},
@@ -76,6 +78,7 @@ export class ProjectDocsPane implements InlineTopPane {
 			},
 			removed: () => {
 				this.#documents = undefined;
+				this.#document?.unmount();
 				this.#document = undefined;
 				this.#path = undefined;
 				this.#history = [];
@@ -146,9 +149,18 @@ export class ProjectDocsPane implements InlineTopPane {
 		this.#lines = [];
 		this.#selected = undefined;
 		this.#pressed = undefined;
+		this.#document?.unmount();
+		const documents = this.#documents!;
 		this.#document = new Markdown(text, 0, 0, getMarkdownTheme(), undefined, {
 			interactiveLink: href => !!this.#documents?.resolve(href, path),
 			omitEmptyTableHeaders: true,
+			mediaOptions: {
+				resolve: ({ source, alt }) => documents.image(path, source, alt),
+				onInvalidate: this.options.requestRender,
+				disabled: () => this.options.showImages?.() === false,
+				altFallback: true,
+				maxHeightCells: 16,
+			},
 		});
 	}
 
@@ -192,7 +204,7 @@ export class ProjectDocsPane implements InlineTopPane {
 			this.#jumpToAnchor(this.#anchor);
 			this.#anchor = undefined;
 		}
-		const visible = lines.slice(this.#top, this.#top + height);
+		const visible = projectImageFrames(lines, this.#top, height).slice();
 		const selection = this.focused ? this.#selected : undefined;
 		if (selection) {
 			const row = selection.row - this.#top;

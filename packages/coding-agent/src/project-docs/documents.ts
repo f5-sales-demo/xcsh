@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, relative, sep } from "node:path";
-import { parseFrontmatter } from "@f5-sales-demo/pi-utils";
+import { isRecord, parseFrontmatter } from "@f5-sales-demo/pi-utils";
 import { marked } from "marked";
+import { DOCS_IMAGE, readDocsImage } from "./media";
 import { type DocsNavEntry, docsLocales, docsNavigation } from "./navigation";
 
 const DOCS_ORIGIN = "https://xcsh-docs.invalid";
@@ -18,10 +19,49 @@ function markdownLabel(value: string): string {
 }
 
 function literalAttribute(source: string, name: string): string | undefined {
-	return new RegExp(`\\b${name}\\s*=\\s*(['"])(.*?)\\1`, "su").exec(source)?.[2];
+	return new RegExp(`(?:^|\\s)${name}\\s*=\\s*(['"])(.*?)\\1`, "su").exec(source)?.[2];
 }
 
-function staticMdx(source: string): string {
+function markdownImage(source: string | undefined, alt: string): string {
+	const label = markdownLabel(alt || "Image");
+	if (!source || /[<>\p{Cc}\p{Cf}]/u.test(source)) return `[Image: ${label}]`;
+	return `![${label}](<${source.replaceAll(" ", "%20")}>)`;
+}
+
+function renderStaticImages(text: string, imports: ReadonlyMap<string, string>): string {
+	return text.replace(
+		/(\x60+)[^\n]*?\1|<(?:img|Image|Picture)\b((?:"[^"]*"|'[^']*'|\{[^{}]*\}|[^"'{}<>])*)>/gu,
+		(tag, code: string | undefined, attributes: string | undefined) => {
+			if (code || attributes === undefined) return tag;
+			const binding = /(?:^|\s)src\s*=\s*\{\s*([A-Za-z_$][\w$]*)(?:\.src)?\s*\}/u.exec(attributes)?.[1];
+			const src = literalAttribute(attributes, "src") ?? (binding ? imports.get(binding) : undefined);
+			const alt = literalAttribute(attributes, "alt") ?? "";
+			return `\n\n${markdownImage(src, alt)}\n\n`;
+		},
+	);
+}
+
+function heroImage(frontmatter: Record<string, unknown>): string {
+	const hero = frontmatter.hero;
+	if (!isRecord(hero) || !isRecord(hero.image)) return "";
+	const image = hero.image;
+	if (typeof image.html === "string")
+		return (
+			renderStaticImages(image.html, new Map())
+				.trim()
+				.match(/^!\[[\s\S]*?\]\(<[^<>]+>\)/u)?.[0] ?? ""
+		);
+	const source = [image.src, image.file].find(value => typeof value === "string");
+	return typeof source === "string" ? markdownImage(source, typeof image.alt === "string" ? image.alt : "") : "";
+}
+
+const imageImport = /^[ \t]*import[ \t]+([A-Za-z_$][\w$]*)[ \t]+from[ \t]+(["\x27])([^"\x27\r\n]+)\2[ \t]*;?[ \t]*$/gmu;
+
+function staticMdx(source: string, imports: Map<string, string>): string {
+	for (const [, name, , path] of source.matchAll(imageImport))
+		if (name && path && DOCS_IMAGE.test(path)) imports.set(name, path);
+	source = renderStaticImages(source, imports);
+
 	return source
 		.replace(
 			/^[ \t]*import[ \t]+(?:(?:[\w* ]*,?[ \t]*)?\{[^}]*\}|[^;\r\n]*?)\s+from[ \t]+["\x27][^"\x27\r\n]+["\x27][ \t]*;?[ \t]*$/gmu,
@@ -35,23 +75,45 @@ function staticMdx(source: string): string {
 			const link = markdownLabel(title);
 			return `\n- [${link}](<${href}>)${description ? ` — ${markdownLabel(description)}` : ""}\n`;
 		})
-		.replace(/^\s*<\/?(?:CardGrid|Aside|Steps|Tabs|Card|TabItem)\b[^>]*>\s*$/gmu, (tag: string) => {
-			const label = literalAttribute(tag, "title") ?? literalAttribute(tag, "label");
-			return label ? `\n**${markdownLabel(label)}**\n\n` : "\n";
-		});
+		.replace(
+			/^[ \t]*<figcaption>(.*?)<\/figcaption>[ \t]*$/gmu,
+			(_tag, text: string) => `\n*${markdownLabel(text)}*\n`,
+		)
+		.replace(
+			/^[ \t]*:::(note|tip|caution|danger|warning)(?:\[([^\]\n]+)\])?[ \t]*\n([\s\S]*?)^[ \t]*:::[ \t]*$/gmu,
+			(_block, kind: string, title: string | undefined, body: string) =>
+				`> **${markdownLabel(title ?? kind[0]!.toUpperCase() + kind.slice(1))}**\n>\n${body
+					.trim()
+					.split("\n")
+					.map(line => `> ${line}`)
+					.join("\n")}`,
+		)
+		.replace(
+			/^\s*<\/?(?:CardGrid|Aside|Steps|Tabs|Card|TabItem|figure|picture|source)\b[^>]*>\s*$/gmu,
+			(tag: string) => {
+				const aside = /^\s*<Aside\b/u.test(tag) ? (literalAttribute(tag, "type") ?? "note") : undefined;
+				const label =
+					literalAttribute(tag, "title") ??
+					literalAttribute(tag, "label") ??
+					aside?.replace(/^\p{Ll}/u, c => c.toUpperCase());
+				return label ? `\n**${markdownLabel(label)}**\n\n` : "\n";
+			},
+		);
 }
 
-function displayMdx(markdown: string): string {
+function displayMarkdown(markdown: string, mdx: boolean): string {
 	const chunks: string[] = [];
+	const imports = new Map<string, string>();
+	const project = (text: string) => (mdx ? staticMdx(text, imports) : renderStaticImages(text, imports));
 	let offset = 0;
 	for (const token of marked.lexer(markdown)) {
 		if (token.type !== "code") continue;
 		const start = markdown.indexOf(token.raw, offset);
 		if (start < 0) continue;
-		chunks.push(staticMdx(markdown.slice(offset, start)), token.raw);
+		chunks.push(project(markdown.slice(offset, start)), token.raw);
 		offset = start + token.raw.length;
 	}
-	chunks.push(staticMdx(markdown.slice(offset)));
+	chunks.push(project(markdown.slice(offset)));
 	return chunks.join("");
 }
 
@@ -64,11 +126,12 @@ export function docsMarkdown(raw: string, path: string): string {
 		: { frontmatter: {}, body: text };
 	const title = typeof frontmatter.title === "string" ? markdownLabel(frontmatter.title) : "";
 	const description = typeof frontmatter.description === "string" ? markdownLabel(frontmatter.description) : "";
-	let authored = /\.mdx$/iu.test(path) ? displayMdx(body).trim() : body.trim();
+	const mdx = /\.mdx$/iu.test(path);
+	let authored = (mdx || /<img\b/u.test(body) ? displayMarkdown(body, mdx) : body).trim();
 	const heading = title ? marked.lexer(authored)[0] : undefined;
 	if (heading?.type === "heading" && heading.depth === 1 && docsHeadingSlug(heading.text) === docsHeadingSlug(title))
 		authored = authored.slice(heading.raw.length).trimStart();
-	return [title ? `# ${title}` : "", description, authored].filter(Boolean).join("\n\n");
+	return [title ? `# ${title}` : "", description, heroImage(frontmatter), authored].filter(Boolean).join("\n\n");
 }
 
 export function docsHeadingSlug(text: string): string {
@@ -92,6 +155,7 @@ function routeFor(page: string): string {
 
 export class DocsDocuments {
 	readonly #pages = new Map<string, string>();
+	readonly #images = new Map<string, string>();
 	readonly #routes = new Map<string, string>();
 	readonly #locales: ReadonlySet<string>;
 	readonly #navigation = new Map<string | undefined, readonly DocsNavEntry[]>();
@@ -104,9 +168,11 @@ export class DocsDocuments {
 		for (const file of readdirSync(input, { recursive: true, withFileTypes: true }).sort((a, b) =>
 			join(a.parentPath, a.name).localeCompare(join(b.parentPath, b.name)),
 		)) {
-			if (!file.isFile() || !DOCS_PAGE.test(file.name)) continue;
+			if (!file.isFile()) continue;
 			const absolute = join(file.parentPath, file.name);
 			const path = relative(input, absolute).split(sep).join("/");
+			if (DOCS_IMAGE.test(file.name)) this.#images.set(path, absolute);
+			if (!DOCS_PAGE.test(file.name)) continue;
 			this.#pages.set(path, absolute);
 			const route = routeFor(path);
 			if (!this.#routes.has(route) || /\.mdx$/iu.test(path)) this.#routes.set(route, path);
@@ -142,6 +208,10 @@ export class DocsDocuments {
 		if (statSync(file).size > MAX_PAGE_BYTES) throw new Error("The Docs preview supports pages up to 2 MiB.");
 		const raw = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file));
 		return docsMarkdown(raw, path);
+	}
+
+	image(page: string, source: string, alt: string) {
+		return readDocsImage(this.#images, page, source, alt);
 	}
 
 	resolve(href: string, from: string): DocsDestination | undefined {

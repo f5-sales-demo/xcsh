@@ -68,11 +68,14 @@ page. When the page changes during drafting, xcsh asks you to resubmit so it
 can read the latest revision. Say **Open Docs preview** or **Close Docs** to
 control the pane from chat.
 
-The Docs pane renders Markdown and readable MDX directly in xcsh. It uses all of
-the panel and updates when the project files change. The pane displays images
-by their alternative text and turns supported MDX cards into links. An invalid
-preview revision leaves the last readable page visible and reports the error in
-chat.
+The Docs pane renders Markdown and static MDX directly in xcsh. It uses all
+of the panel and updates when project files change. It can show project-local
+PNG, JPEG, WebP, GIF, and SVG images from Markdown, HTML image tags, and
+static MDX image imports. Terminals without graphics and unavailable images
+show the image description. The preview also renders tables, code blocks,
+diagrams, statically readable cards and tabs, callouts, and figure captions.
+An invalid preview revision leaves the last readable page visible and reports
+the error in chat. Interactive MDX components can run in the generated website.
 
 | Control | Action |
 | --- | --- |
