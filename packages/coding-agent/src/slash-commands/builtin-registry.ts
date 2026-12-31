@@ -1630,6 +1630,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						}
 						if (current.state === "ready") {
 							await reviewIntegrationConfiguration(runtime.ctx, handle);
+							if (plan.profileFields.length) await personProfileService.reconcileFromCollectors();
 							showPluginStatus(
 								[`${handle.plugin ?? handle.id}: ready (setup is not required)`, current.guidance]
 									.filter(Boolean)

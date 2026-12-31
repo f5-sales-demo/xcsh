@@ -185,6 +185,57 @@ test("exact local turns use current snapshots, keep private values out of journa
 	});
 });
 
+test("shows saved linked accounts and plugin details using the private Person path", async () => {
+	await fixture(async ({ session, person, manager, answers }) => {
+		const requests: Context[] = [];
+		session.agent.streamFn = (selected, context) => {
+			requests.push(context);
+			return reply(selected, "ORDINARY");
+		};
+		const username = "synthetic-linked-user";
+		const company = "Synthetic Company";
+		person.registerProfileCollector(
+			{
+				id: "github",
+				name: "GitHub",
+				available: async () => true,
+				collect: async () => ({
+					facts: {
+						accounts: [
+							{ provider: "github", identifier: "42", username, principalType: "user" },
+							{ provider: "github", identifier: "43", username: "synthetic-bot", principalType: "service" },
+						],
+						additionalProperty: [{ propertyID: "github_company", name: "GitHub company", value: company }],
+					},
+					observations: [],
+				}),
+			},
+			"synthetic-integration",
+		);
+		await person.refresh(["github"]);
+		await session.prompt("Show me my personal profile.");
+		expect(answers[0]).toContain(`github: ${username}`);
+		expect(answers[0]).toContain(`GitHub company: ${company} (observed)`);
+		await session.prompt("Show my linked accounts.");
+		expect(answers[1]).toContain("github: synthetic-bot (service)");
+		expect(answers[1]).not.toContain(company);
+		expect(requests).toHaveLength(0);
+
+		await person.forget([], undefined, undefined, undefined, ["github_company"]);
+		await person.refresh(["github"]);
+		await session.prompt("What do you know about me?");
+		expect(answers[2]).toContain(username);
+		expect(answers[2]).not.toContain(company);
+
+		await session.prompt("Summarize the transport in one sentence.");
+		const journal = await readFile(manager.getSessionFile()!, "utf8");
+		for (const value of [username, company]) {
+			expect(JSON.stringify(requests)).not.toContain(value);
+			expect(journal).not.toContain(value);
+		}
+	});
+});
+
 test("identifies the authenticated XC principal without adding it to the person profile", async () => {
 	await fixture(async ({ session, person, answers }) => {
 		const requests: { pathname: string; token: string | null }[] = [];
