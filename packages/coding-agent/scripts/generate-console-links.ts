@@ -640,6 +640,39 @@ for (const [id, mode, , listPath] of requalifiedLists) {
 	)
 		throw new Error(`Requalified Console list has no matching inventory reader for ${id}/${mode}`);
 }
+// Chrome reached the same DNS Monitors view in both scopes from the parent and dashboard in xcsh#7131.
+const dnsMonitorId = "route-1e703bbadefbd82617cb";
+const dnsDashboardId = "route-7cd2d491392644985b7a";
+const dnsMonitorTemplate = "/web/workspaces/observability/namespaces/{ns}/synthetic-monitors/dns-monitors";
+const dnsMonitor = projection.find(route => route[0] === dnsMonitorId);
+const dnsDashboard = projection.find(route => route[0] === dnsDashboardId);
+const dnsInventory = inventory.find(route => route.id === dnsMonitorId);
+if (
+	dnsMonitor?.[1] !== dnsMonitorTemplate ||
+	dnsMonitor[5] !== "list" ||
+	!dnsMonitor[4].includes("v1_dns_monitor") ||
+	dnsDashboard?.[1] !== `${dnsMonitorTemplate}/dashboard` ||
+	dnsDashboard[5] !== "page" ||
+	dnsMonitor[2] !== "observability" ||
+	dnsDashboard[2] !== dnsMonitor[2] ||
+	dnsInventory?.scope.kind !== "namespace" ||
+	dnsInventory.reader?.kind !== "collection" ||
+	dnsInventory.reader.path !== "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_dns_monitors" ||
+	dnsInventory.reader.operation !== "ves.io.schema.observability.synthetic_monitor.v1_dns_monitor.API.List"
+)
+	throw new Error("DNS Monitors no longer matches the qualified parent, dashboard, and inventory reader.");
+for (const [index, mode] of modes.entries()) {
+	const dashboardEvidence = dnsDashboard[6][index];
+	if (
+		dnsMonitor[6][index] ||
+		dnsMonitor[8]?.[index] !== dnsDashboardId ||
+		!dashboardEvidence ||
+		dnsInventory.consoleLinks[mode] ||
+		!dnsInventory.reader.modes.includes(mode)
+	)
+		throw new Error(`DNS Monitors dashboard no longer matches the qualified ${mode} redirect.`);
+	dnsInventory.consoleLinks[mode] = dashboardEvidence;
+}
 await emit("inventory", inventory);
 await emit("inventory-navigation", projectConsoleInventoryNavigation(catalog, inventory));
 await emit("navigation", buildSearchIndex(navigation));
