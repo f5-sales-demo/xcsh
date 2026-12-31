@@ -19,6 +19,7 @@ import {
 	metroBoundary,
 	metroWater,
 	projectBoundaries,
+	transitionWaterFrame,
 	waterForViewport,
 } from "../src/map/regional-edge-boundaries";
 import { selectRegionalEdges } from "../src/map/regional-edge-data";
@@ -748,6 +749,48 @@ test("scales late from World into a region or metro and scales early on the retu
 	expect(panned[2]).toBeCloseTo(150, 8);
 	expect(panned[1]).toBeCloseTo(world[1], 8);
 	expect(panned[3]).toBeCloseTo(world[3], 8);
+});
+
+test("moves the center toward a metro before tightening the view and retraces it on the return", () => {
+	const world: MapBounds = [-140, -50, 155, 62];
+	const metro: MapBounds = [-74.1, 45.25, -73.1, 45.75];
+	const duration = 1500;
+	const fromCenterX = (world[0] + world[2]) / 2;
+	const toCenterX = (metro[0] + metro[2]) / 2;
+	const fromCenterY = (projectLatitude(world[1]) + projectLatitude(world[3])) / 2;
+	const toCenterY = (projectLatitude(metro[1]) + projectLatitude(metro[3])) / 2;
+	const midpoint = interpolateCamera(world, metro, 750, duration, true);
+
+	expect((midpoint[0] + midpoint[2]) / 2).toBeCloseTo(fromCenterX * 0.25 + toCenterX * 0.75, 8);
+	expect((projectLatitude(midpoint[1]) + projectLatitude(midpoint[3])) / 2).toBeCloseTo(
+		fromCenterY * 0.25 + toCenterY * 0.75,
+		8,
+	);
+	const width = world[2] - world[0];
+	expect(Math.log((midpoint[2] - midpoint[0]) / width) / Math.log((metro[2] - metro[0]) / width)).toBeCloseTo(0.25, 8);
+	for (const elapsed of [375, 750, 1125]) {
+		const inward = interpolateCamera(world, metro, elapsed, duration, true);
+		const outward = interpolateCamera(metro, world, duration - elapsed, duration, true);
+		for (const [edge, coordinate] of inward.entries()) expect(coordinate).toBeCloseTo(outward[edge]!, 8);
+	}
+});
+
+test("fades between water detail layers without switching at visible opacity", () => {
+	const raster = { bounds: [0, 0, 1, 1] as const, width: 1, spans: [[0, 1]] };
+	const country = { id: "country", raster };
+	const metro = { id: "metro", raster };
+	const previous = { data: country, opacity: 0.8 };
+
+	expect(transitionWaterFrame(previous, metro, 0)).toEqual(previous);
+	expect(transitionWaterFrame(previous, metro, 0.49)?.data).toBe(country);
+	expect(transitionWaterFrame(previous, metro, 0.49)?.opacity).toBeLessThan(0.002);
+	expect(transitionWaterFrame(previous, metro, 0.5)?.opacity).toBe(0);
+	expect(transitionWaterFrame(previous, metro, 0.51)?.data).toBe(metro);
+	expect(transitionWaterFrame(previous, metro, 0.51)?.opacity).toBeLessThan(0.002);
+	expect(transitionWaterFrame(previous, metro, 1)).toEqual({ data: metro, opacity: 1 });
+	expect(transitionWaterFrame(previous, country, 0.5)?.opacity).toBeCloseTo(0.9, 8);
+	expect(transitionWaterFrame(previous, undefined, 0.5)?.opacity).toBeCloseTo(0.4, 8);
+	expect(transitionWaterFrame(undefined, metro, 0.5)).toEqual({ data: metro, opacity: 0.5 });
 });
 
 test("ramps regional camera speed with symmetric logarithmic easing", () => {

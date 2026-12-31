@@ -176,6 +176,20 @@ export function transitionBoundaryLayer(
 	return { ...layer, color };
 }
 
+export function transitionWaterFrame(
+	previous: WaterFrame | undefined,
+	active: MetroWater | undefined,
+	progress: number,
+): WaterFrame | undefined {
+	if (!previous) return active && { data: active, opacity: progress };
+	if (!active) return { data: previous.data, opacity: previous.opacity * (1 - progress) };
+	if (previous.data.id === active.id) return { data: active, opacity: previous.opacity * (1 - progress) + progress };
+	// Only one detail layer is drawn at a time. Fade through zero before replacing it.
+	const phase = Math.abs(2 * progress - 1);
+	const opacity = phase * phase * (3 - 2 * phase);
+	return progress < 0.5 ? { data: previous.data, opacity: previous.opacity * opacity } : { data: active, opacity };
+}
+
 function clipSegment(x: number, y: number, dx: number, dy: number, width: number, height: number) {
 	const endX = x + dx;
 	const endY = y + dy;
