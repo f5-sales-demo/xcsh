@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Effort, getSupportedEfforts, type Model } from "@f5-sales-demo/pi-ai";
+import { Effort, getSupportedEfforts, type Model } from "@f5-sales-demo/pi-ai";
 import type { ModelRegistry } from "../config/model-registry";
 import type { RoutingTier } from "./types";
 
@@ -60,14 +60,23 @@ export interface ModelFamilyDefinition {
 	bindCredential?(registry: ModelRegistry, sessionId: string, routes: FamilyRoutes): Promise<string | undefined>;
 	explicitSetup?: boolean;
 	planModel?: { id: string; effort: Effort; lowerEfforts?: readonly Effort[]; fallbackToFrontier?: boolean };
-	tierEfforts?: Readonly<Record<RoutingTier, string>>;
+	tierEfforts?: Readonly<Partial<Record<RoutingTier, Effort>>>;
 	alternativeLabel?: string;
-	balancedEffort?: "medium" | "high";
 	retainImageHistory?: boolean;
 }
 
 export function isCompleteFamilyReview(review: FamilyReview): review is FamilyReview & { models: FamilyModels } {
 	return !review.error && MODEL_FAMILY_TIERS.every(tier => !!review.models[tier]);
+}
+
+const DEFAULT_TIER_EFFORTS: Readonly<Record<RoutingTier, Effort>> = {
+	utility: Effort.Low,
+	balanced: Effort.Medium,
+	frontier: Effort.High,
+};
+
+export function familyTierEffort(definition: ModelFamilyDefinition | undefined, tier: RoutingTier): Effort {
+	return definition?.tierEfforts?.[tier] ?? DEFAULT_TIER_EFFORTS[tier];
 }
 
 export function familyPlanEffort(
@@ -96,18 +105,15 @@ export function sameModelRoute(a: Model | undefined, b: Model | undefined): bool
 	);
 }
 
-function bindRoutes({ models, plan }: FamilyRoutes): string {
+function bindRoutes({ models, plan }: FamilyRoutes, planEffort?: Effort): string {
+	const routes = [...MODEL_FAMILY_TIERS.map(tier => models[tier]), plan].map(model => [
+		modelSelector(model),
+		model.api,
+		model.baseUrl,
+		model.litellmAudit?.credential,
+	]);
 	return createHash("sha256")
-		.update(
-			JSON.stringify(
-				[...MODEL_FAMILY_TIERS.map(tier => models[tier]), plan].map(model => [
-					modelSelector(model),
-					model.api,
-					model.baseUrl,
-					model.litellmAudit?.credential,
-				]),
-			),
-		)
+		.update(JSON.stringify(planEffort ? [routes, planEffort] : routes))
 		.digest("hex");
 }
 
@@ -138,11 +144,12 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		// Working routes keep the original binding format so pre-upgrade journals can resume.
 		const plan = find(dedicated && !planning ? tiers.frontier : (selection.plan ?? tiers.frontier));
 		if (!utility || !balanced || !frontier || !plan) return;
-		if (dedicated && planning && !familyPlanEffort(definition, plan, frontier)) return;
+		const planEffort = dedicated && planning ? familyPlanEffort(definition, plan, frontier) : undefined;
+		if (dedicated && planning && !planEffort) return;
 		const routes = { models: { utility, balanced, frontier }, plan };
 		if (definition.checkAssignments?.(routes, registry) === false) return;
 		const binding = dedicated && planning ? selection.planRouteBinding : selection.routeBinding;
-		if (binding && binding !== bindRoutes(routes)) return;
+		if (binding && binding !== bindRoutes(routes, planEffort)) return;
 		return routes;
 	};
 
@@ -216,7 +223,7 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		)
 			throw new Error("The reviewed family transport changed.");
 		selection.routeBinding = bindRoutes(work);
-		if (definition.planModel) selection.planRouteBinding = bindRoutes(routes);
+		if (planEffort) selection.planRouteBinding = bindRoutes(routes, planEffort);
 		const credentialBinding = await bindCredential(registry, sessionId, selection, routes);
 		if (credentialBinding) {
 			if (checked.credentialBinding && credentialBinding.binding !== checked.credentialBinding)
