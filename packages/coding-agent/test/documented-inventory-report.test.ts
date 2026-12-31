@@ -525,11 +525,86 @@ test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] a
 					: collection;
 			expect([...(document?.consoleLinks ?? [])]).toEqual([destination]);
 			expect(document?.markdown).toContain(`(<${destination}>)`);
-		} else if (!route.detailRoute) {
+		} else if (!route.detailRoute && !contract.consoleDetailRoutes?.[mode]) {
 			const destination = consoleInventoryLink(console, route, namespace)?.url;
 			expect([...(document?.consoleLinks ?? [])]).toEqual(destination ? [destination] : []);
 		}
 		expect(await document?.analyze?.(signal)).toBeTruthy();
+	},
+);
+
+const directDrawerCases = [
+	{
+		id: "route-4a36a4b482435da124e5",
+		namespace: "system",
+		name: "qualified-interface",
+		kind: "network_interface",
+		collection:
+			"/web/workspaces/multi-cloud-network-connect/manage/networking/legacy_network_configuration/network_interfaces",
+	},
+	{
+		id: "route-b0956d1e2591934eea7e",
+		namespace: "test-app",
+		name: `policy-${"r".repeat(86)}`,
+		kind: "service_policy_rule",
+		collection: "/web/workspaces/distributed-apps/namespaces/test-app/manage/service_policies/service_policy_rules",
+	},
+] as const;
+
+test.each(directDrawerCases.flatMap(fixture => modes.map(mode => [fixture, mode] as const)))(
+	"links the verified documented drawer or collection for %s in %s",
+	async ({ id, namespace, name, kind, collection }, mode) => {
+		const route = consoleInventoryRoute(id)!;
+		const contract = documentedInventoryReportContract(route)!;
+		const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id" };
+		const prefix = mode === "managed_support" ? `/managed_tenant/${scope.tenant}` : "";
+		const base = mode === "managed_support" ? `https://example-support.console.ves.volterra.io${prefix}` : origin;
+		const path = `${prefix}/api/config/namespaces/${namespace}/${kind}s/${name}`;
+		const { object } = documentedReportFixture(contract.fields, namespace, scope.tenant, secret);
+		const read = (metadata: object, tenant = scope.tenant) => {
+			const client = new XCSHApiClient({
+				apiUrl: base,
+				apiToken: secret,
+				...(mode === "managed_support" && {
+					delegatedTenant: { routeName: scope.tenant, tenantId: scope.tenantId },
+				}),
+				fetch: async (input, init) => {
+					expect(init?.method).toBe("GET");
+					expect(new URL(String(input)).pathname).toBe(path);
+					return Response.json({ metadata, tenant, ...object });
+				},
+			});
+			return readInventoryResourceDocument(
+				client,
+				route,
+				name,
+				scope,
+				new Map(),
+				() => {},
+				new AbortController().signal,
+				{
+					console: { base, mode, namespace },
+				},
+			);
+		};
+		const target =
+			mode === "direct"
+				? `${base}${collection}(overlay:object-editor;mode=view;name=${name};namespace=${namespace};objectType=${kind})`
+				: base + collection;
+		const report = await read({ name, namespace, kind });
+		expect(report?.consoleLinks).toEqual(new Set([target]));
+		expect(report?.markdown).toContain(`## [${namespace}/${name}](<${target}>)`);
+		const alternateKind = await read({ name, namespace, kind: "unqualified-kind" });
+		expect(alternateKind?.consoleLinks).toEqual(new Set([base + collection]));
+		for (const mismatched of [
+			{ name: "foreign-name", namespace, kind },
+			{ name, namespace: "foreign-namespace", kind },
+		]) {
+			await expect(read(mismatched)).rejects.toThrow("mismatched named inventory object");
+		}
+		await expect(read({ name, namespace, kind }, "foreign-tenant")).rejects.toThrow(
+			"mismatched named inventory object",
+		);
 	},
 );
 

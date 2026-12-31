@@ -153,7 +153,10 @@
 	},
 	"route-b0956d1e2591934eea7e": {
 		"path": "/api/config/namespaces/{namespace}/service_policy_rules/{name}",
-		"operation": "ves.io.schema.service_policy_rule.API.Get"
+		"operation": "ves.io.schema.service_policy_rule.API.Get",
+		"consoleDetailRoutes": {
+			"direct": "route-6e363043636c992567f8"
+		}
 	},
 	"route-9f59f4a470a6b8cb1417": {
 		"path": "/api/config/namespaces/{namespace}/bgp_asn_sets/{name}",
@@ -408,7 +411,10 @@
 	},
 	"route-4a36a4b482435da124e5": {
 		"path": "/api/config/namespaces/{namespace}/network_interfaces/{name}",
-		"operation": "ves.io.schema.network_interface.API.Get"
+		"operation": "ves.io.schema.network_interface.API.Get",
+		"consoleDetailRoutes": {
+			"direct": "route-ead2ebd4fc8f49df1809"
+		}
 	},
 	"route-eaf6c75e2f08119dedeb": {
 		"path": "/api/config/namespaces/{namespace}/subnets/{name}",
