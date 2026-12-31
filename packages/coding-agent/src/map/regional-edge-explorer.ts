@@ -59,7 +59,7 @@ interface Entry {
 	bounds?: MapBounds;
 	keepCenter?: boolean;
 	anchorNorth?: boolean;
-	sites?: readonly RegionalEdge[];
+	querySites?: readonly RegionalEdge[];
 	boundaries?: readonly BoundaryLayer[];
 	land?: MetroLand;
 	water?: () => MetroWater | undefined;
@@ -117,7 +117,6 @@ function regionalEntries(data: RegionalEdgeMapData, world: Entry): { entries: En
 			bounds: regionCamera(title, regionSites),
 			anchorNorth: true,
 			boundaries: countryBorders,
-			sites: regionSites,
 			mapLabel: title,
 		};
 		entries.push(continent);
@@ -156,7 +155,6 @@ function regionalEntries(data: RegionalEdgeMapData, world: Entry): { entries: En
 						: boundaries,
 				land: territory?.land ?? detail?.land,
 				water: territory && code ? () => metroWater(code, country) : detail && (() => detail.water),
-				sites: countrySites,
 				mapLabel: country,
 			};
 			entries.push(countryEntry);
@@ -182,7 +180,6 @@ function regionalEntries(data: RegionalEdgeMapData, world: Entry): { entries: En
 					status: member.status,
 					bounds: metroCamera(limits?.bounds, metroSites, site),
 					keepCenter: site?.latitude !== undefined && site.longitude !== undefined,
-					sites: metroSites,
 					boundaries: limits?.layer ? [limits.layer] : undefined,
 					land: limits?.land,
 					water: code ? () => metroWater(code, metro) : undefined,
@@ -444,7 +441,7 @@ export class RegionalEdgeExplorer implements Component {
 						title: "Matching Regional Edges",
 						depth: 0,
 						bounds: matchingSitesCamera(matches ?? []),
-						sites: matches,
+						querySites: matches,
 						mapLabel: "Matching Regional Edges",
 					}
 				: this.#world;
@@ -589,7 +586,7 @@ export class RegionalEdgeExplorer implements Component {
 			this.#dropdown && !cutout && style === "auto" && TERMINAL.imageProtocol && this.options.showImages?.();
 		this.#renderingImage = cutout ? this.#menuImage : this.#dropdown ? undefined : this.#image;
 		const [mapLabel = "", ...map] = renderRegionalEdgeMap(
-			this.#motion ? this.#sites : (this.#selected.sites ?? this.#sites),
+			this.#selected.querySites ?? this.#sites,
 			width,
 			useBrailleText ? "braille" : style,
 			this.#renderingImage,

@@ -638,6 +638,54 @@ for (const [from, to, arrow, duration] of [
 	});
 }
 
+test("keeps in-frame neighboring Regional Edges after selecting Japan", async () => {
+	await initTheme(false, "unicode");
+	const asia = region("as", "Asia", [
+		member("tok", "Tokyo, Japan"),
+		member("osk", "Osaka, Japan"),
+		member("sel", "Seoul, South Korea"),
+	]);
+	const fixture = [asia, region("na", "North America", [member("dal", "Dallas, TX, United States")])];
+	const inventory = {
+		tok: { name: "tok", latitude: 35.68, longitude: 139.76 },
+		osk: { name: "osk", latitude: 34.69, longitude: 135.5 },
+		sel: { name: "sel", latitude: 37.57, longitude: 126.98 },
+		dal: matches.dal,
+	};
+	let data = selectRegionalEdges(fixture, inventory, {});
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "quadrants",
+		maxRows: () => 50,
+		reducedMotion: () => true,
+		requestRender: () => {},
+	});
+	const cells = getCellDimensions();
+	setCellDimensions({ widthPx: 16, heightPx: 33 });
+	const header = () => Bun.stripANSI(explorer.render(164, 16)[1]!);
+	try {
+		expect(header()).toContain("World · ● 4 API sites");
+		explorer.openDropdown(16);
+		explorer.handleInput("\x1b[C");
+		explorer.handleInput("\x1b[C");
+		explorer.handleInput("\r");
+		expect(header()).toContain("Japan · ● 3 API sites");
+
+		explorer.openDropdown(16);
+		expect(header()).toContain("Japan · ● 3 API sites");
+		expect(explorer.dropdown?.lines.some(line => line.includes("Japan [current]"))).toBe(true);
+		explorer.handleInput("\x1b");
+		expect(header()).toContain("Japan · ● 3 API sites");
+
+		explorer.reset();
+		data = selectRegionalEdges(fixture, inventory, { query: "Japan", componentIds: ["tok", "osk"] });
+		expect(header()).toContain("Japan · ● 2 API sites");
+	} finally {
+		explorer.unmount();
+		setCellDimensions(cells);
+	}
+});
+
 test("passes through fitted geographic waypoints in both directions", async () => {
 	await initTheme(false, "unicode");
 	const previousProtocol = TERMINAL.imageProtocol;
