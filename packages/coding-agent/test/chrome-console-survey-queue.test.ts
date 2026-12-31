@@ -198,6 +198,60 @@ test("legacy browser observations and unfinished coverage cannot complete a disc
 	}
 });
 
+test.each([
+	{ outcome: "subject-unconfirmed", replay: "subject-unconfirmed" },
+	{ outcome: "subject-verified", replay: "subject-unconfirmed" },
+	{ outcome: "subject-verified", replay: "subject-verified", replayConflict: true },
+] as const)(
+	"retries unresolved object evidence even when a prior checkpoint marked discovery complete (%o)",
+	async gap => {
+		const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
+		const identity = {
+			mode: "direct" as const,
+			target: "fixture",
+			baseline: "fixture",
+			fixtureRevision: "fixture",
+			namespace: "default",
+		};
+		const namespaceCatalog = new SurveyCatalog(
+			{ routes: [{ template: view, labels: [], kinds: ["example"] }], controls: [] },
+			"default",
+		);
+		try {
+			await writeFile(
+				join(root, "checkpoint.json"),
+				JSON.stringify({
+					version: 2,
+					identity,
+					jobs: [{ template: view }],
+					results: { [view]: gap },
+					progress: {},
+					scanProgress: {},
+					discoveryComplete: true,
+				}),
+				{ mode: 0o600 },
+			);
+			const survey = await openSurvey(root, identity, namespaceCatalog);
+			try {
+				expect(survey.state.discoveryComplete).toBeUndefined();
+				expect(survey.next()).toEqual({ template: view });
+				await survey.record(view, { outcome: "subject-verified", replay: "subject-verified" });
+				const scan = survey.next();
+				if (scan) {
+					expect(scan).toEqual({ template: view, scan: true });
+					await survey.record(view, { outcome: "subject-verified" }, [], true);
+				}
+				expect(survey.state.discoveryComplete).toBe(true);
+				expect(survey.next()).toBeUndefined();
+			} finally {
+				await survey.close();
+			}
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+);
+
 test("one-route batches drain every retry and discovery even when results stay unchanged", async () => {
 	const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
 	const identity = { mode: "direct" as const, target: "fixture", baseline: "fixture", fixtureRevision: "fixture" };

@@ -244,11 +244,14 @@ export function surveyGap(result: SurveyResult | undefined): boolean {
 		!result ||
 		result.outcome === "rate-limited" ||
 		result.outcome === "inconclusive" ||
+		result.outcome === "subject-unconfirmed" ||
 		result.coverage?.interactions === "pending" ||
 		result.coverage?.responses === "gap" ||
 		result.replayCoverage?.responses === "gap" ||
 		result.replay === "rate-limited" ||
 		result.replay === "inconclusive" ||
+		result.replay === "subject-unconfirmed" ||
+		result.replayConflict === true ||
 		Boolean(result.retryAt && result.retryAt > Date.now())
 	);
 }
@@ -312,7 +315,14 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 				await rm(next, { force: true });
 			}
 		};
-		if (loaded?.version !== 2) await save();
+		if (
+			!identity.responseAudit &&
+			state.discoveryComplete &&
+			state.jobs.some(job => surveyGap(state.results[job.template]))
+		) {
+			delete state.discoveryComplete;
+			await save();
+		} else if (loaded?.version !== 2) await save();
 		const eligibleForScan = (result: SurveyResult | undefined) =>
 			["page-rendered", "subject-verified", "redirect", "unavailable"].includes(result?.outcome ?? "");
 		const progressCounts = (): Record<string, number> => ({
