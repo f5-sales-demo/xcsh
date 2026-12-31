@@ -220,14 +220,22 @@ export function interpolateCamera(from: MapBounds, to: MapBounds, elapsed: numbe
 	if (ease === 0) return from;
 	if (ease === 1) return to;
 	const mix = (a: number, b: number) => a + (b - a) * ease;
-	const scale = (a: number, b: number) => a * (b / a) ** ease;
 	const cx = mix((from[0] + from[2]) / 2, (to[0] + to[2]) / 2);
 	const fromSouth = projectLatitude(from[1]);
 	const fromNorth = projectLatitude(from[3]);
 	const toSouth = projectLatitude(to[1]);
 	const toNorth = projectLatitude(to[3]);
 	const cy = mix((fromSouth + fromNorth) / 2, (toSouth + toNorth) / 2);
-	const rx = scale(from[2] - from[0], to[2] - to[0]) / 2;
-	const ry = scale(fromNorth - fromSouth, toNorth - toSouth) / 2;
+	const fromWidth = from[2] - from[0];
+	const fromHeight = fromNorth - fromSouth;
+	const widthRatio = (to[2] - to[0]) / fromWidth;
+	const heightRatio = (toNorth - toSouth) / fromHeight;
+	const areaRatio = widthRatio * heightRatio;
+	let scaleProgress = ease;
+	// Keep the wider view longer in either direction while the center follows its own easing.
+	if (areaRatio < 1) scaleProgress = ease ** 2;
+	else if (areaRatio > 1) scaleProgress = 1 - (1 - ease) ** 2;
+	const rx = (fromWidth * widthRatio ** scaleProgress) / 2;
+	const ry = (fromHeight * heightRatio ** scaleProgress) / 2;
 	return [cx - rx, unprojectLatitude(cy - ry), cx + rx, unprojectLatitude(cy + ry)];
 }

@@ -586,20 +586,24 @@ test("keeps the regional camera moving at 600 ms and settles by 1200 ms", async 
 	await initTheme(false, "unicode");
 	const canada = selectRegionalEdges(groups, matches, { query: "Canada" });
 	let data = selectRegionalEdges(groups, matches, { query: "Montreal" });
+	let renderRequests = 0;
 	const explorer = new RegionalEdgeExplorer({
 		data: () => data,
 		mapStyle: () => "braille",
 		maxRows: () => 27,
 		reducedMotion: () => false,
-		requestRender() {},
+		requestRender: () => renderRequests++,
 	});
 	const render = () => explorer.render(100).slice(1, -1).join("\n");
 	let now = performance.now();
 	const clock = spyOn(performance, "now").mockImplementation(() => now);
 	const advance = async () => {
 		for (let step = 0; step < 15; step++) {
+			const previousRequests = renderRequests;
+			const deadline = Date.now() + 500;
 			now += 40;
-			await Bun.sleep(20);
+			while (renderRequests === previousRequests && Date.now() < deadline) await Bun.sleep(5);
+			expect(renderRequests).toBeGreaterThan(previousRequests);
 		}
 	};
 	try {
