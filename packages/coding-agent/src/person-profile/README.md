@@ -14,9 +14,13 @@ means the runtime could not observe it. Use explicit refresh to collect hardware
 Direct identity questions display profile values locally. Model tool calls
 receive value-free results, including during explicit reads of the profile
 resources. Profile tools return state and revision for subsequent operations.
-In a tenant session, an explicit person-profile summary is rendered only for the
-local terminal submission. Shared events and the tenant journal carry a
-value-free receipt. Bare `Who am I?` still identifies the authenticated XC account.
+Ask `Show my personal profile` to see saved facts, linked accounts and
+source-labelled profile details, or `Show my linked accounts` to see the
+saved provider identities. An association comes from a profile source or a user
+update. Use the provider's account status to check the active credential.
+In a tenant session, both profile answers render only for the local terminal
+submission. Shared events and the tenant journal carry a value-free receipt.
+Bare `Who am I?` still identifies the authenticated XC account.
 
 ## Storage and recovery
 
@@ -58,11 +62,20 @@ email, Git, system, Azure, AWS, Google Cloud, GitLab, machine and extension
 collectors remain supported. Per-source diagnostics contain status,
 attempt/success time and duration, never values or raw output.
 
-Extensions use one required API: `personProfile.get()`,
-`personProfile.registerCollector()` and `personProfile.unregisterCollector()`.
-There is no flat loader, direct JSON fallback or top-level compatibility
-registration. Collector IDs and unregister ownership remain scoped to the
-registering extension.
+Extensions with an integration pass a `profile(value)` mapper to
+`pi.integrations.register()`. The loader registers that mapper as a Person
+collector and uses the ready integration snapshot as its input. Plugin setup
+reconciles the registered collectors. Extensions with an independent profile
+source use `pi.personProfile.registerCollector()` and
+`pi.personProfile.unregisterCollector()`. Both feed the same service for
+validation, provenance, conflict handling and selective forgetting.
+`pi.personProfile.get()` reads the private profile.
+
+Use Person fields when the source supplies their meaning. Use a stable
+source-prefixed `additionalProperty.propertyID` and a source-labelled name
+for claims such as a free-form company or location from a public profile.
+Report service principals as account associations with their principal type.
+Keep private values out of integration guidance and setup receipts.
 
 ## PII durability contract
 
