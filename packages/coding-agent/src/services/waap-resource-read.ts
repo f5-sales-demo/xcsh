@@ -223,6 +223,12 @@ export async function readWaapResourceDocument(
 	const title = `${namespace}/${name}`;
 	const document = inventoryResourceDocument(secrets, console);
 	const { text, link, consoleLinks } = document;
+	const collectionTitle = () => {
+		const url = consoleInventoryLink(console, route, namespace)?.url;
+		if (!url || secrets.some(secret => secret && url.includes(secret))) return text(title);
+		consoleLinks.add(url);
+		return `[${text(title)}](<${url}>)`;
+	};
 	const report = (
 		sections: readonly string[],
 		resourceLabel: string,
@@ -242,15 +248,12 @@ export async function readWaapResourceDocument(
 		available();
 		const file = files[0];
 		if (!file) return { markdown: `## ${text(title)}\n\nXC could not find this OpenAPI file.` };
-		const consoleUrl = consoleInventoryLink(console, route, namespace)?.url;
-		if (consoleUrl && !secrets.some(secret => secret && consoleUrl.includes(secret))) consoleLinks.add(consoleUrl);
-		const heading = consoleUrl && consoleLinks.has(consoleUrl) ? `[${text(title)}](<${consoleUrl}>)` : text(title);
 		const latest = latestOpenApiVersion(file.versions);
 		const usage = await readWaapUsage(client, scope, { kind: "openapi", file }, checkCurrent, signal);
 		available();
 		return report(
 			[
-				`## ${heading}`,
+				`## ${collectionTitle()}`,
 				latest ? `Latest version · ${text(latest.version)}` : "XC did not identify a single latest version.",
 				"### Versions",
 				inventoryDocumentTable(
@@ -274,7 +277,10 @@ export async function readWaapResourceDocument(
 	available();
 	const object = namedInventoryItem(response, scope, name);
 	if (!object) return { markdown: `## ${text(title)}\n\nXC could not find this resource.` };
-	const heading = `## ${link(title, response.path, response.body, undefined, true)}`;
+	// The Shared Configuration collection is the verified Console destination for this fixed-scope report.
+	const fixedSharedFirewall =
+		path === APP_FIREWALL_PATH && route.scope.kind === "fixed" && route.scope.namespace === "shared";
+	const heading = `## ${fixedSharedFirewall ? collectionTitle() : link(title, response.path, response.body, undefined, true)}`;
 	if (path === RATE_LIMITER_POLICY_PATH) {
 		const rules = object.spec.rules;
 		const server = policyServerMatch(object.spec);
