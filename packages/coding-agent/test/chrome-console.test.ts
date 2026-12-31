@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { connect } from "node:net";
@@ -660,7 +661,7 @@ describe("Chrome Console proxy", () => {
 				"Connection: Upgrade",
 				"Upgrade: websocket",
 				"Sec-WebSocket-Version: 13",
-				"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+				`Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
 			]);
 			expect(websocket).toMatch(/^HTTP\/1\.1 501\b/);
 			expect(websocket.toLowerCase()).toContain("connection: close");
