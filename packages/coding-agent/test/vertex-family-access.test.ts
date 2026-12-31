@@ -56,11 +56,13 @@ it("inspects without network and binds successful reviews to the project and log
 		"gemini-4-neon",
 		"gemini-4-argon",
 	]);
-	expect(f.requests).toHaveLength(3);
+	expect(f.requests).toHaveLength(4);
+	expect(f.requests).toContainEqual({ model: "gemini-4-hydrogen", level: "XHIGH" });
+	expect(review.plan?.id).toBe("gemini-4-hydrogen");
 	const binding = review.credentialBinding;
 	f.setToken("rotated-token");
 	expect((await f.access.review("session")).credentialBinding).toBe(binding);
-	expect(f.requests).toHaveLength(3);
+	expect(f.requests).toHaveLength(4);
 	f.advance(2 * 60 * 60 * 1000);
 	expect(f.access.inspect("session").recovery).toBe("refresh");
 	expect((await f.access.review("session")).credentialBinding).toBe(binding);
@@ -84,7 +86,7 @@ it("leaves the family unqualified on model denial and classifies transient and c
 	expect(review.error).toContain("Check access to the listed Gemini models");
 	expect(review.models.utility).toBeUndefined();
 	expect(review.models.balanced).toBeUndefined();
-	expect(f.requests).toHaveLength(3);
+	expect(f.requests).toHaveLength(4);
 	f.responses.set("gemini-helium", { status: 429 });
 	expect((await f.access.review("session", true)).recovery).toBe("refresh");
 	expect(f.access.inspect("session").models.utility).toBeUndefined();
@@ -115,6 +117,16 @@ it("rejects a project change between review and apply and binds the exact projec
 	f.setToken("refreshed-token");
 	expect(await authorizeModelFamilyRequest(registry, "session", selection, models.utility)).toMatchObject({
 		apiKey: "refreshed-token",
+		project: "fixture-b",
+	});
+	expect(await authorizeModelFamilyRequest(registry, "session", selection, reviewed.plan!)).toMatchObject({
+		model: { id: "gemini-4-hydrogen" },
+		project: "fixture-b",
+	});
+	f.responses.set("gemini-4-hydrogen", { status: 403, reason: "MODEL_ACCESS_DENIED" });
+	expect(await f.access.review("session", true)).toMatchObject({ unavailable: ["plan"] });
+	await expect(authorizeModelFamilyRequest(registry, "session", selection, reviewed.plan!)).rejects.toThrow("/model");
+	expect(await authorizeModelFamilyRequest(registry, "session", selection, models.utility)).toMatchObject({
 		project: "fixture-b",
 	});
 	f.setLogin("second-login");

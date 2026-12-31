@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { ModelManagerOptions } from "../model-manager";
 import { createThinkingConfig } from "../model-thinking";
 import {
+	ABLITERATION_ARLEN_MODEL,
 	ABLITERATION_DEFAULT_MODEL,
 	ABLITERATION_FLASH_MODEL,
 	ABLITERATION_FLASH_V2_MODEL,
@@ -33,7 +34,12 @@ export async function listAbliterationModels(apiKey: string, signal?: AbortSigna
 
 function modelThinking(id: string, api: Model["api"]) {
 	const frontier = id === ABLITERATION_DEFAULT_MODEL;
-	if (frontier || id === ABLITERATION_FLASH_MODEL || id === ABLITERATION_FLASH_V2_MODEL) {
+	if (
+		frontier ||
+		id === ABLITERATION_ARLEN_MODEL ||
+		id === ABLITERATION_FLASH_MODEL ||
+		id === ABLITERATION_FLASH_V2_MODEL
+	) {
 		const config = createThinkingConfig(
 			["none", "minimal", "low", "medium", "high", "xhigh", "max"],
 			"effort",

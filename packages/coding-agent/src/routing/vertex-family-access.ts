@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+	Effort,
 	getBundledModel,
 	isDefinitiveOAuthFailure,
 	MODEL_DISCOVERY_CACHE_TTL_MS,
@@ -13,18 +14,19 @@ import {
 	ModelFamilyReviewError,
 	sameModelRoute,
 } from "./model-family-registry";
-import type { RoutingTier } from "./types";
-
 export const VERTEX_FAMILY_PROVIDER = "google-vertex";
 export const VERTEX_FAMILY_ID = "google-vertex/gemini";
-export const VERTEX_FAMILY_EFFORTS = { utility: "Low", balanced: "Medium", frontier: "High", plan: "High" } as const;
+export const VERTEX_FAMILY_EFFORTS = { utility: "Low", balanced: "Medium", frontier: "High" } as const;
+export const VERTEX_FAMILY_PLAN = { id: "gemini-4-hydrogen", effort: Effort.XHigh };
 
 // Add exact model and effort pairs only when their Holmes qualification passes.
-export const GEMINI_FAMILY_ROUTES = [
+const GEMINI_WORK_ROUTES = [
 	{ tier: "utility", modelId: "gemini-helium", level: "LOW" },
 	{ tier: "balanced", modelId: "gemini-4-neon", level: "MEDIUM" },
 	{ tier: "frontier", modelId: "gemini-4-argon", level: "HIGH" },
 ] as const;
+const GEMINI_PLAN_ROUTE = { tier: "plan", modelId: VERTEX_FAMILY_PLAN.id, level: "XHIGH" } as const;
+export const GEMINI_FAMILY_ROUTES = [...GEMINI_WORK_ROUTES, GEMINI_PLAN_ROUTE] as const;
 
 type Route = (typeof GEMINI_FAMILY_ROUTES)[number];
 
@@ -65,8 +67,8 @@ export class VertexFamilyAccess {
 
 	accepts({ models, plan }: FamilyRoutes): boolean {
 		return (
-			sameModelRoute(plan, models.frontier) &&
-			GEMINI_FAMILY_ROUTES.every(route => sameModelRoute(models[route.tier], modelFor(route)))
+			(sameModelRoute(plan, models.frontier) || sameModelRoute(plan, modelFor(GEMINI_PLAN_ROUTE))) &&
+			GEMINI_WORK_ROUTES.every(route => sameModelRoute(models[route.tier], modelFor(route)))
 		);
 	}
 
@@ -123,18 +125,22 @@ export class VertexFamilyAccess {
 		const outcomes = [...results.values()];
 		if (outcomes.includes("login")) return { models: {}, error: loginMessage, recovery: "login" };
 		const models: FamilyReview["models"] = {};
-		const unavailable: RoutingTier[] = [];
+		let plan: Model | undefined;
+		const unavailable: Route["tier"][] = [];
 		const missing: string[] = [];
 		for (const route of GEMINI_FAMILY_ROUTES) {
 			const model = results.get(route) === "allowed" ? modelFor(route) : undefined;
 			if (model) {
-				models[route.tier] = model;
+				if (route.tier === "plan") plan = model;
+				else models[route.tier] = model;
 			} else {
 				unavailable.push(route.tier);
-				missing.push(`${route.tier} (${route.modelId} · ${VERTEX_FAMILY_EFFORTS[route.tier]})`);
+				missing.push(
+					`${route.tier} (${route.modelId} · ${route.tier === "plan" ? route.level : VERTEX_FAMILY_EFFORTS[route.tier]})`,
+				);
 			}
 		}
-		const review = { models, plan: models.frontier, credentialBinding };
+		const review = { models, plan, credentialBinding };
 		if (!unavailable.length) return review;
 		const projectDenied = outcomes.includes("project-denied");
 		const transient = outcomes.includes("retry");
@@ -179,7 +185,11 @@ export class VertexFamilyAccess {
 		const connection = this.#connection(sessionId);
 		const check = connection && !this.#pending.has(connection.binding) && this.#freshCheck(connection.binding);
 		if (!check || [...check.results.values()].includes("login") || !this.accepts(routes)) return;
-		if (GEMINI_FAMILY_ROUTES.every(route => check.results.get(route) === "allowed")) return connection.binding;
+		if (
+			GEMINI_WORK_ROUTES.every(route => check.results.get(route) === "allowed") &&
+			(routes.plan.id !== VERTEX_FAMILY_PLAN.id || check.results.get(GEMINI_PLAN_ROUTE) === "allowed")
+		)
+			return connection.binding;
 	}
 
 	async authorize(sessionId: string, routes: FamilyRoutes) {

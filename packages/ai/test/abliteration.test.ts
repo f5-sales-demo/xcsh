@@ -14,7 +14,7 @@ import {
 	type Context,
 	completeSimple,
 	countAbliterationMessageTokens,
-	type Effort,
+	Effort,
 	type Model,
 	ReasoningEffort,
 	resolveProviderModels,
@@ -318,6 +318,26 @@ function generation(route: AbliterationRoute, withTool: boolean): Response {
 		true,
 	);
 }
+
+test("sends Max for Arlen-1 on the Chat Completions route", async () => {
+	const route = "abliteration";
+	const model = { ...modelFor(route), id: "arlen-1" };
+	let sent: unknown;
+	const answer = await completeSimple(
+		model,
+		{ messages: [{ role: "user", content: "Plan a report.", timestamp: 1 }] },
+		{
+			apiKey: syntheticKey,
+			reasoning: Effort.Max,
+			fetch: async (_target, init) => {
+				sent = JSON.parse(String(init?.body));
+				return generation(route, false);
+			},
+		},
+	);
+	expect(sent).toMatchObject({ model: "arlen-1", reasoning_effort: "max" });
+	expect(answer.stopReason).toBe("stop");
+});
 
 for (const route of ABLITERATION_ROUTE_IDS) {
 	test(`${route} streams a tool round trip, with image input and cache billing`, async () => {

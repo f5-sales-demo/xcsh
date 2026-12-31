@@ -7,6 +7,7 @@ export const ABLITERATION_CONSOLE = "https://abliteration.ai/console";
 export const ABLITERATION_DEFAULT_MODEL = "abliterated-model-large-v2";
 export const ABLITERATION_FLASH_MODEL = "abliterated-model-large-flash";
 export const ABLITERATION_FLASH_V2_MODEL = "abliterated-model-large-flash-v2";
+export const ABLITERATION_ARLEN_MODEL = "arlen-1";
 
 export const ABLITERATION_ROUTES = {
 	abliteration: { api: "openai-completions", label: "Chat Completions", baseUrl: `${ABLITERATION_ORIGIN}/v1` },
@@ -50,7 +51,7 @@ export function abliterationReasoning(
 	if (off) return { effort: largeV2 ? "low" : "none", hidden: true };
 	const deepest = requested === "max" || requested === "ultra";
 	let effort = deepest ? "max" : requested;
-	if (largeV2)
+	if (largeV2 || modelId === ABLITERATION_ARLEN_MODEL)
 		effort = ["minimal", "low"].includes(effort) ? "low" : ["xhigh", "max"].includes(effort) ? "max" : "high";
 	else if (modelId === ABLITERATION_FLASH_MODEL || modelId === ABLITERATION_FLASH_V2_MODEL)
 		effort = ["minimal", "low"].includes(effort) ? "low" : effort === "max" ? "max" : "high";
