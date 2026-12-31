@@ -30,7 +30,6 @@ export interface TranscriptRowDisclosure {
 
 export interface RegionalEdgeSidebar {
 	visible(): boolean;
-	openMap?(componentIds: readonly string[]): void;
 	toggle(): void;
 	close(): void;
 }
@@ -177,7 +176,7 @@ export class CloudstatusCardComponent implements Component {
 			!briefing?.source.startsWith(`${F5_STATUSPAGE}/api/v2/`) ||
 			["incidents", "maintenance"].includes(this.report.operation) ||
 			!briefing.groups.some(group => group.showcase || group.members.some(member => member.showcase)) ||
-			!this.#open("services", this.report.operation === "uptime" || briefing.groups.length <= 3) ||
+			!this.#open("services", true) ||
 			this.#fetching ||
 			this.#uptime ||
 			this.#uptimeError
@@ -576,17 +575,6 @@ export class CloudstatusCardComponent implements Component {
 						if (regions.length) {
 							const metros = regions.flatMap(region => region.members);
 							const sidebar = this.#regionalEdgeSidebar;
-							const openMap = f5 && metros.length ? sidebar?.openMap : undefined;
-							const drawOpenMap = () => {
-								if (!openMap) return;
-								const control = row("Open map", 2, {});
-								lines[control.row] = theme.underline(lines[control.row]!);
-								disclosures.push({
-									id: this.#key("pops:map"),
-									...control,
-									activate: () => openMap(metros.map(component => component.id)),
-								});
-							};
 							if (sidebar) {
 								const open = sidebar.visible();
 								const arrow = open ? theme.nav.collapse : theme.nav.expand;
@@ -597,7 +585,6 @@ export class CloudstatusCardComponent implements Component {
 									open,
 								};
 								disclosures.push(control);
-								drawOpenMap();
 							} else
 								fold(
 									"pops",
@@ -637,7 +624,7 @@ export class CloudstatusCardComponent implements Component {
 							);
 					},
 					{
-						initiallyOpen: operation === "uptime" || briefing.groups.length <= 3,
+						initiallyOpen: true,
 						minimumLines: groupCount,
 					},
 				);

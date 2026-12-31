@@ -294,12 +294,6 @@ export class InteractiveMode implements InteractiveModeContext {
 				},
 				regionalEdgeSidebar: card => ({
 					visible: () => this.#artifactReader.panelVisible(card.id),
-					openMap: this.session.getPreparedTool(MAP_TOOL_NAME)
-						? componentIds => {
-								this.#artifactReader.closePanel(card.id);
-								void this.openRegionalEdgeMap({ componentIds });
-							}
-						: undefined,
 					toggle: () =>
 						this.#artifactReader.togglePanel(
 							card.id,
