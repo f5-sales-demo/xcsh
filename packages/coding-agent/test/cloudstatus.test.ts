@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Settings } from "../src/config/settings";
-import { collectCloudstatus } from "../src/services/cloudstatus/briefing";
+import { cloudstatusNoticeSections, collectCloudstatus } from "../src/services/cloudstatus/briefing";
 import { captureContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import { joinRegionalEdges, parseRegionalEdges, readRegionalEdges } from "../src/services/regional-edges";
 import { briefingFromSummary, StatuspageClient } from "../src/services/statuspage/statuspage";
@@ -187,4 +187,38 @@ test("reports public status before tenant metadata and discards a late result af
 	});
 	expect(failed.briefing?.status).toBe("All Systems Operational");
 	expect(failed.warnings).toEqual(["Regional Edge metadata unavailable for the active context."]);
+});
+
+test("scopes outage notices on the native card and keeps the unfiltered slash view", async () => {
+	const client = new StatuspageClient(undefined, {
+		now: () => now,
+		fetch: async () =>
+			Response.json({
+				...summary,
+				incidents: [
+					{
+						id: "capacity",
+						name: "Informational: Capacity expansion",
+						status: "monitoring",
+						impact: "maintenance",
+					},
+					{ id: "degradation", name: "Portal degradation", status: "investigating", impact: "minor" },
+					{ id: "outage", name: "Frankfurt outage", status: "identified" },
+				],
+			}),
+	});
+	const settings = Settings.isolated();
+	const snapshot = captureContextExecution(settings);
+	const options = { settings, snapshot };
+	const focused = await collectCloudstatus(client, "incidents", "", {
+		...options,
+		incidentQuestion: "Are there any active F5 outages right now?",
+	});
+	expect(focused.briefing?.incidents.map(notice => notice.id)).toEqual(["outage"]);
+	expect(focused.briefing?.maintenance).toEqual([]);
+	expect(cloudstatusNoticeSections(focused.briefing!, "incidents", focused.outagesOnly)[0]?.label).toBe(
+		"Active Outage Notices",
+	);
+	const broad = await collectCloudstatus(client, "incidents", "", options);
+	expect(broad.briefing?.incidents.map(notice => notice.id)).toEqual(["capacity", "degradation", "outage"]);
 });

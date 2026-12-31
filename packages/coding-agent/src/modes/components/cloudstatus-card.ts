@@ -904,7 +904,7 @@ export class CloudstatusCardComponent implements Component {
 					},
 				);
 			}
-			for (const { key, label, items } of cloudstatusNoticeSections(briefing, operation)) {
+			for (const { key, label, items } of cloudstatusNoticeSections(briefing, operation, this.report.outagesOnly)) {
 				notices(key, label, items);
 			}
 			if (f5 && showServices && briefing.groups.length) drawUptimeSection(briefing.groups, query);
