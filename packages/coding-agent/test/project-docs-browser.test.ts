@@ -27,11 +27,14 @@ test.skipIf(!enabled)(
 				const read = async (path: string) =>
 					(await fetch(browser.site.origin + path, { headers: browser.site.headers })).text();
 				const english = await read("/en/");
-				expect(english).toContain("F5 Distributed Cloud sales demos");
+				expect(/F5 Distributed Cloud sales demos/i.test(english)).toBe(true);
 				expect(english).toContain("/fr/");
-				expect(english).toMatch(/mega-menu|megaMenu/i);
+				expect(/mega-menu|megaMenu/i.test(english)).toBe(true);
 				expect(await read("/images/hero-platform.svg")).toInclude("<svg");
-				expect(await read("/llms.txt")).toInclude("F5 Distributed Cloud sales demos");
+				const index = await read("/llms.txt");
+				expect(/F5 Distributed Cloud sales demos/i.test(index)).toBe(true);
+				expect(index).toContain("](/llms-full.txt)");
+				expect(await read("/llms-full.txt")).toContain("F5 Distributed Cloud");
 				const darkFrame = await browser.frame(dark);
 				expect(darkFrame.length).toBeGreaterThan(1000);
 				expect(await browser.frame({ ...dark, dark: false })).not.toBe(darkFrame);
@@ -73,7 +76,12 @@ test.skipIf(!enabled)(
 				for (let i = 0; i < 100 && !(await first.position()).y; i++) await Bun.sleep(20);
 				const position = await first.position();
 				expect(position.y).toBeGreaterThan(0);
-				const second = await DocsBrowser.open({ root: next, input: "", homepage: "index.md" }, signal, size, first);
+				const second = await DocsBrowser.open(
+					{ root: next, input: "", homepage: "index.md", page: "widget.mdx" },
+					signal,
+					size,
+					first,
+				);
 				try {
 					expect(await second.position()).toEqual(position);
 				} finally {

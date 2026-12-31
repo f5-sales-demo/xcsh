@@ -1505,6 +1505,18 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
+	openProjectDocs(page?: string) {
+		if (!page) {
+			this.#projectDocs.open();
+			return;
+		}
+		return this.#projectDocs.preview.present(page);
+	}
+
+	closeProjectDocs(): void {
+		this.#projectDocs.close();
+	}
+
 	showTenantOverview(selectedSite?: VirtualSiteReference, loaded?: TenantOverview): void {
 		if (!ContextService.initialized || ContextService.instance.getStatus().credentialSource !== "context") {
 			this.showStatus("Choose an F5 XC profile with /context first.");

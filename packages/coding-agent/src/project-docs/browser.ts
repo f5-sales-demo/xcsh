@@ -166,12 +166,27 @@ export class DocsBrowser {
 			const old = await previous?.position().catch(() => undefined);
 			const english = (await site.hasRoute("/en/")) ? "/en/" : "/";
 			const locale = old?.path.match(/^\/([a-z]{2,3}(?:-[a-z0-9]{2,8})*)\//i)?.[1];
-			const retained = old && (await site.hasRoute(old.path)) ? old : undefined;
+			let requested: string | undefined;
+			if (revision.page) {
+				const slug = revision.page
+					.replace(/\.mdx?$/iu, "")
+					.replace(/(?:^|\/)index$/iu, "/")
+					.replace(/\/+/gu, "/")
+					.toLowerCase();
+				const direct = `/${slug.replace(/^\//u, "").replace(/\/?$/u, "/")}`;
+				const englishRoute = `/en${direct}`;
+				requested = (await site.hasRoute(direct))
+					? direct
+					: (await site.hasRoute(englishRoute))
+						? englishRoute
+						: undefined;
+				if (!requested) throw new Error(`The Docs build did not publish ${revision.page}.`);
+			}
+			const retained =
+				old && (!requested || old.path === requested) && (await site.hasRoute(old.path)) ? old : undefined;
 			const path = retained
 				? retained.path + retained.query + retained.hash
-				: locale && (await site.hasRoute(`/${locale}/`))
-					? `/${locale}/`
-					: english;
+				: (requested ?? (locale && (await site.hasRoute(`/${locale}/`)) ? `/${locale}/` : english));
 			const response = await page.goto(site.origin + path, { waitUntil: "load", timeout: 12_000 });
 			if (!response?.ok()) throw new Error("The built Docs homepage could not be loaded.");
 			await page.evaluate(async position => {

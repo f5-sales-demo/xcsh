@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ProjectDocsPane } from "../src/modes/components/project-docs-pane";
 import { DocsPreview } from "../src/project-docs/preview";
 import { type DocsSite, serveDocs } from "../src/project-docs/site";
 import { docsHomepage, docsIdentity, snapshotDocs } from "../src/project-docs/source";
@@ -161,4 +162,27 @@ describe("project Docs preview", () => {
 		}
 		for (const dir of dirs) expect(docsIdentity(dir)).toBeUndefined();
 	}, 15_000);
+});
+
+test("the Docs divider grabs the pointer and resizes the split", () => {
+	let focused = false;
+	const pane = new ProjectDocsPane({
+		cwd: () => "/unopened-project",
+		measuredCells: () => false,
+		requestRender: () => {},
+		focus: active => {
+			focused = active;
+		},
+		openExternal: () => {},
+	});
+	pane.preview.active = true;
+	const press = { button: 0, col: 40, row: 0, release: false, wheel: null, motion: false, leftClick: true };
+	const initial = pane.layout(100, 52);
+	pane.routeMouse(press, initial.rows, 40);
+	expect(focused).toBe(true);
+	expect(pane.hasMouseCapture).toBe(true);
+	pane.routeMouse({ ...press, button: 32, motion: true, leftClick: false }, initial.rows - 6, 40);
+	pane.routeMouse({ ...press, release: true, leftClick: false }, initial.rows - 6, 40);
+	expect(pane.hasMouseCapture).toBe(false);
+	expect(pane.layout(100, 52)).toEqual({ rows: initial.rows - 6, divider: true });
 });

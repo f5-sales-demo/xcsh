@@ -17,12 +17,14 @@ import { createTranscriptToolCard, type ToolExecutionComponent } from "../../mod
 import { TtsrNotificationComponent } from "../../modes/components/ttsr-notification";
 import { getSymbolTheme, theme } from "../../modes/theme/theme";
 import type { InteractiveModeContext, TodoPhase } from "../../modes/types";
+import { projectDocsReceipt } from "../../project-docs/authoring";
 import { recordRoutingBenchmarkUi } from "../../routing/benchmark-trace";
 import { TENANT_OVERVIEW_TOOL } from "../../routing/tenant-overview-intent";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import { consoleCardLinks } from "../../tools/xcsh-api-console";
+import { PROJECT_DOCS_TOOL } from "../../tools/xcsh-project-docs";
 import { takeTenantOverviewPresentation } from "../../tools/xcsh-tenant-overview";
 import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/title-generator";
 import { PreparedToolTranscript } from "../components/prepared-tool-transcript";
@@ -163,6 +165,10 @@ export class EventController {
 				break;
 			case "plan_available":
 				this.ctx.offerPlanReview(event.plan.id);
+				break;
+			case "project_docs_preview":
+				if (event.action === "open") void this.ctx.openProjectDocs?.(event.path);
+				else this.ctx.closeProjectDocs?.();
 				break;
 			case "model_family_changed":
 				this.ctx.statusLine.invalidate();
@@ -464,7 +470,35 @@ export class EventController {
 					const overview = takeTenantOverviewPresentation(result.details);
 					if (overview) this.ctx.showTenantOverview(undefined, overview);
 				}
-				component.updateResult(result, isBackgroundRunning, event.toolCallId, consoleLinks);
+				const docs =
+					event.toolName === PROJECT_DOCS_TOOL && !event.isError && projectDocsReceipt(result.details)
+						? result.details
+						: undefined;
+				const publication = docs ? this.ctx.openProjectDocs?.(docs.path) : undefined;
+				if (publication) {
+					component.updateResult(
+						{ ...result, details: { ...docs, build: "Building preview…" } },
+						false,
+						event.toolCallId,
+					);
+					void publication.then(status => {
+						component.updateResult(
+							{
+								...result,
+								details: {
+									...docs,
+									build:
+										status.state === "published" ? "Preview published" : (status.message ?? "Preview closed"),
+								},
+							},
+							false,
+							event.toolCallId,
+						);
+						this.ctx.ui.requestRender();
+					});
+				} else {
+					component.updateResult(result, isBackgroundRunning, event.toolCallId, consoleLinks);
+				}
 				if (isBackgroundRunning) {
 					this.#backgroundToolCallIds.add(event.toolCallId);
 				} else {

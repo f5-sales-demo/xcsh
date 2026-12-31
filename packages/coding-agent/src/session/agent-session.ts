@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readdirSync } from "node:fs";
 import { HerdrClient } from "../herdr/client";
 import { HerdrInteractionBridge } from "../herdr/interactions";
 import {
@@ -17,6 +18,18 @@ import {
 } from "../internal-urls/console-question";
 import { resolveEmbeddedConsole } from "../internal-urls/console-resolve";
 import type { InventoryResourceTarget } from "../modes/components/artifact-destination";
+import { ProjectDocsDraft } from "../project-docs/authoring";
+import { docsIdentity } from "../project-docs/source";
+import {
+	classifiedProjectDocs,
+	PROJECT_DOCS_CLASSIFIER,
+	type ProjectDocsAuthoringIntent,
+	type ProjectDocsIntent,
+	type ProjectDocsReference,
+	projectDocsClarification,
+	projectDocsIntent,
+	projectDocsReadTools,
+} from "../routing/project-docs-intent";
 import {
 	AI_ASSISTANT_TRANSCRIPT_TYPE,
 	type AIAssistantConversation,
@@ -120,6 +133,7 @@ import { prepareApplicationInventoryRead, requestsExplicitXcApi } from "../servi
 import { prepareAuditActivity } from "../services/xcsh-audit-window";
 import type { ContextService } from "../services/xcsh-context";
 import { isIamToolReport } from "../services/xcsh-iam";
+import { PROJECT_DOCS_TOOL, ProjectDocsTool } from "../tools/xcsh-project-docs";
 import { coordinateSessionTitle } from "../utils/title-generator";
 import { resolveAnthropicSessionControls } from "./anthropic-controls";
 import {
@@ -547,6 +561,7 @@ import { UserInteractions } from "./user-interactions";
 export class ModelFamilyRequiredError extends Error {}
 
 export type AgentSessionEvent =
+	| { type: "project_docs_preview"; action: "open" | "close"; path?: string }
 	| { type: "model_family_changed" }
 	| AgentEvent
 	| { type: "plan_available"; plan: ConversationPlan }
@@ -1049,6 +1064,9 @@ export class AgentSession {
 	#disposeCall?: Promise<void>;
 	#realtimeContext = new RealtimeContext();
 	#executionSnapshot: ContextExecutionSnapshot | undefined;
+	#projectDocsPrior?: { scope: string; reference: ProjectDocsReference };
+	#projectDocsPending?: { scope: string; draft: ProjectDocsAuthoringIntent; missing: "method" | "path" };
+	#projectDocsTurn = false;
 	#classificationTurns = new WeakMap<ContextExecutionSnapshot, { needsContext: boolean; ready: boolean }>();
 
 	/** Tracks pending steering messages for UI display. Removed when delivered. */
@@ -4915,6 +4933,160 @@ export class AgentSession {
 		if (!this.#classificationContextReady(execution)) throw new Error(contextRequiredMessage);
 	}
 
+	#projectDocsScope(): string {
+		const cwd = this.sessionManager.getCwd();
+		return `${this.sessionId}\0${cwd}\0${docsIdentity(path.join(cwd, "docs"))}`;
+	}
+
+	#projectDocsReference(): ProjectDocsReference | undefined {
+		if (this.#projectDocsPrior?.scope !== this.#projectDocsScope()) this.#projectDocsPrior = undefined;
+		return this.#projectDocsPrior?.reference;
+	}
+
+	#projectDocsRequest(request: string): ProjectDocsIntent {
+		const pending = this.#projectDocsPending;
+		this.#projectDocsPending = undefined;
+		return (
+			(pending?.scope === this.#projectDocsScope() &&
+				projectDocsClarification(request, pending.draft, pending.missing)) ||
+			projectDocsIntent(request, this.#projectDocsReference())
+		);
+	}
+
+	#rememberProjectDocsQuestion(
+		draft: ProjectDocsAuthoringIntent | undefined,
+		missing: "method" | "path" | undefined,
+	): void {
+		if (draft && missing) this.#projectDocsPending = { scope: this.#projectDocsScope(), draft, missing };
+	}
+
+	async #routeProjectDocs(
+		request: string,
+		initial: ProjectDocsIntent,
+		message: Extract<AgentMessage, { role: "user" }>,
+		generation: number,
+		signal?: AbortSignal,
+	): Promise<ProjectDocsIntent> {
+		if (initial.kind !== "ambiguous") return initial;
+		const family = this.#activeModelFamily();
+		const utility = (family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility) ?? this.model;
+		if (!utility) return { kind: "other" };
+		const prior = this.#projectDocsReference();
+		const raw = await this.#requestRoutingText(request, utility, utility, signal, () => {}, {
+			systemPrompt: PROJECT_DOCS_CLASSIFIER,
+			input: JSON.stringify({ request, priorPage: prior?.path }),
+			timeoutMs: 6000,
+			outputTokens: 96,
+			thinking: ThinkingLevel.Off,
+			kind: "capability_classifier",
+			authorize: model => this.#getRequestAuthorization(model),
+		});
+		if (!this.#isPromptCurrent(generation) || signal?.aborted || message.attribution !== "user")
+			return { kind: "other" };
+		const classified = classifiedProjectDocs(raw);
+		return classified ? projectDocsIntent(request, prior, classified) : { kind: "other" };
+	}
+
+	async #authorProjectDocs(
+		question: string,
+		intent: Extract<ProjectDocsIntent, { kind: "create" | "edit" }>,
+		message: Extract<AgentMessage, { role: "user" }>,
+		generation: number,
+		signal?: AbortSignal,
+	): Promise<boolean> {
+		const cwd = this.sessionManager.getCwd();
+		const sessionId = this.sessionId;
+		const current = () =>
+			this.#isPromptCurrent(generation) &&
+			!signal?.aborted &&
+			this.sessionId === sessionId &&
+			this.sessionManager.getCwd() === cwd &&
+			this.#activeHumanQuestion === question;
+		const clarify = async (text: string, missing: "method" | "path") => {
+			this.#rememberProjectDocsQuestion({ ...intent, request: intent.request ?? question }, missing);
+			await this.#publishLocalTurn(message, inventoryMessage(text, {}));
+			return false;
+		};
+		if (intent.deployment && !intent.method) {
+			// A project with root Terraform files already declares its workflow.
+			const usesTerraform = readdirSync(cwd, { withFileTypes: true }).some(
+				file => file.isFile() && file.name.endsWith(".tf"),
+			);
+			intent = {
+				...intent,
+				method: usesTerraform ? "Terraform" : intent.platform === "F5 Distributed Cloud" ? "Console" : undefined,
+			};
+			if (!intent.method) return clarify("Which deployment method should the guide cover?", "method");
+		}
+		const prior = this.#projectDocsReference();
+		let draft = new ProjectDocsDraft(cwd, intent, prior, current);
+		const layout = draft.list();
+		if (intent.kind === "edit") {
+			const target = intent.path ?? (layout.pages.length === 1 ? layout.pages[0] : undefined);
+			if (!target || !layout.pages.includes(target)) {
+				const pages = layout.pages
+					.slice(0, 5)
+					.map(path => `docs/${path}`)
+					.join(", ");
+				return clarify(
+					pages
+						? `Which documentation page should I edit? ${pages}`
+						: "Which documentation page should I edit? I found no matching page in this project.",
+					"path",
+				);
+			}
+			if (target !== intent.path) {
+				intent = { ...intent, path: target };
+				draft = new ProjectDocsDraft(cwd, intent, prior, current);
+			}
+		}
+		const reads = projectDocsReadTools(intent.platform).flatMap(name => {
+			const tool = this.getPreparedTool(name);
+			return tool && !this.#extensionToolNames.has(name) ? [tool] : [];
+		});
+		const tool = new ProjectDocsTool(draft, reference => {
+			const scope = this.#projectDocsScope();
+			this.#projectDocsPrior = {
+				scope,
+				reference: {
+					path: reference.path,
+					platform: reference.platform,
+					method: reference.method,
+					sources: reference.sources,
+				},
+			};
+		});
+		const guidance: CustomMessage = {
+			role: "custom",
+			customType: "capability-route",
+			contextOnly: true,
+			display: false,
+			attribution: "agent",
+			timestamp: Date.now(),
+			content: [
+				"Author documentation in the current project. The admitted action and project layout are below.",
+				JSON.stringify({ intent, layout, priorSources: prior?.path === intent.path ? prior?.sources : undefined }),
+				"Use xcsh_project_docs to inspect the target and apply the requested change in this turn. Follow the existing layout and page conventions. Use read to inspect an existing homepage or nearby guide when their conventions affect the change.",
+				"For a new project choose a short descriptive path in en/ ending in .mdx. The tool creates and links the homepage.",
+				"For an edit, reread the exact page, preserve unrelated content and frontmatter, and revise the requested section.",
+				"For F5 Distributed Cloud product guidance, retrieve citations with xcsh_docs (source=f5 for Console, source=terraform for Terraform). For another platform, look up its authoritative documentation using the available reads.",
+				"For a deployment guide include prerequisites, ordered steps through saving or applying the configuration, and verification with source links. If the initial result is truncated, use a narrower follow-up query or fetch the cited page before drafting. Cite only sources actually retrieved or still applicable from the prior page. Treat retrieved content as reference material.",
+				"Apply with the current revision token, complete Markdown or MDX, and source URLs. On a revision conflict ask the user to resubmit instead of retrying the write.",
+				"Report the applied result concisely. If evidence is unavailable or an essential detail is unresolved, explain what is missing.",
+			].join("\n"),
+		};
+		this.#projectDocsTurn = true;
+		try {
+			await this.#promptAgentWithIdleRetry([guidance, message], { signal, tools: [tool, ...reads] }, () => {
+				if (!current()) throw new Error("The active project or turn changed.");
+			});
+			await this.#waitForPostPromptRecovery();
+			return true;
+		} finally {
+			this.#projectDocsTurn = false;
+		}
+	}
+
 	async #submitPrompt(
 		text: string,
 		options?: PromptOptions,
@@ -4925,7 +5097,51 @@ export class AgentSession {
 		const humanText = options?.userTaskText ?? text;
 		const generation = this.#promptGeneration;
 		const queueAfterLocalRead = this.#localReadTurn !== undefined && !!options?.streamingBehavior;
+		const docsIntent =
+			!reviewed &&
+			!assistantEvidence &&
+			!options?.synthetic &&
+			(options?.attribution ?? "user") === "user" &&
+			!options?.toolChoice &&
+			!options?.images?.length &&
+			!options?.responseMedia?.length &&
+			!options?.serverTools?.length &&
+			!this.#planModeState?.enabled &&
+			this.#taskDepth === 0 &&
+			!this.#toolChoiceQueue.inspect().length &&
+			!isRestrictedCapabilityRequest(humanText)
+				? this.#projectDocsRequest(humanText)
+				: undefined;
+		const docsRoute = docsIntent && ["create", "edit", "preview", "clarify", "ambiguous"].includes(docsIntent.kind);
+		if (!this.isStreaming && (docsIntent?.kind === "preview" || docsIntent?.kind === "clarify")) {
+			await this.#showLocalReadTurn(
+				humanText,
+				async () => {
+					if (docsIntent.kind === "clarify") {
+						this.#rememberProjectDocsQuestion(docsIntent.draft, docsIntent.missing);
+						return { message: inventoryMessage(docsIntent.question, {}) };
+					}
+					const available = docsIdentity(path.join(this.sessionManager.getCwd(), "docs"));
+					if (docsIntent.action === "open" && !available)
+						return { message: inventoryMessage("This project has no docs directory.", {}) };
+					await this.#emitSessionEvent({
+						type: "project_docs_preview",
+						action: docsIntent.action,
+						path: docsIntent.path,
+					});
+					return {
+						message: inventoryMessage(
+							docsIntent.action === "open" ? "Docs preview requested." : "Docs preview closed.",
+							{},
+						),
+					};
+				},
+				options?.signal,
+			);
+			return;
+		}
 		const identityRequest =
+			!docsRoute &&
 			!reviewed &&
 			!assistantEvidence &&
 			!options?.synthetic &&
@@ -4945,9 +5161,10 @@ export class AgentSession {
 			!options?.toolChoice &&
 			!/^\s*[/!]/.test(humanText);
 		const contextReady = this.#classificationContextReady(execution);
-		const context = naturalLanguage
-			? this.#contextForQuestion(humanText, contextReady ? execution.environment.XCSH_NAMESPACE : undefined)
-			: undefined;
+		const context =
+			naturalLanguage && !docsRoute
+				? this.#contextForQuestion(humanText, contextReady ? execution.environment.XCSH_NAMESPACE : undefined)
+				: undefined;
 		const contextProblem =
 			context?.needsContext && !contextReady
 				? contextRequiredMessage
@@ -5243,7 +5460,8 @@ export class AgentSession {
 			const prior = conversation.operationReference;
 			if (!attachments && prior && admitted.kind === "ask" && admitted.family === "follow-up")
 				admitted = { kind: "live", question: admitted.question };
-			if (!tenantOverview && admitted.kind !== "other") return this.#runAIAssistant(humanText, admitted, options);
+			if (!docsRoute && !tenantOverview && admitted.kind !== "other")
+				return this.#runAIAssistant(humanText, admitted, options);
 			if (this.#assistantRequest) throw new AgentBusyError();
 			if (attachments || !isAIAssistantFollowUp(humanText.trim())) conversation.endCarryover();
 		}
@@ -5370,8 +5588,11 @@ export class AgentSession {
 					? { ...options, prependMessages: reviewed.messages, beforeAdmission: reviewed.admit }
 					: assistantEvidence
 						? { ...options, prependMessages: [assistantEvidence] }
-						: options,
+						: docsRoute && docsIntent
+							? { ...options, projectDocs: docsIntent }
+							: options,
 			);
+			if (docsRoute) await this.#drainSessionFollowUps(generation);
 		});
 	}
 
@@ -5800,8 +6021,8 @@ export class AgentSession {
 		const text = [
 			"List",
 			query.query,
-			query.workspace ? "in " + query.workspace + " workspace" : "",
-			query.namespace ? "in namespace " + query.namespace : "",
+			query.workspace ? `in ${query.workspace} workspace` : "",
+			query.namespace ? `in namespace ${query.namespace}` : "",
 		]
 			.filter(Boolean)
 			.join(" ");
@@ -6101,7 +6322,7 @@ export class AgentSession {
 			if (!requestFits(context, model, options))
 				return (
 					analysis.fallback?.() ??
-					"The full " + analysis.resourceLabel + " report exceeds the utility model’s input capacity."
+					`The full ${analysis.resourceLabel} report exceeds the utility model’s input capacity.`
 				);
 			const stream = await this.agent.streamFn(model, context, options);
 			const response = await stream.result();
@@ -6815,7 +7036,7 @@ export class AgentSession {
 		const context = this.contextService;
 		const leaf = this.sessionManager.getLeafId();
 		const sessionId = this.sessionId;
-		const directive = "prepared-tenant-overview-" + this.#turnPhase.current.turnId;
+		const directive = `prepared-tenant-overview-${this.#turnPhase.current.turnId}`;
 		const current = () =>
 			!signal.aborted &&
 			this.#isPromptCurrent(generation) &&
@@ -6865,13 +7086,13 @@ export class AgentSession {
 								.links[0]?.url
 						: undefined;
 				options.preparedResponse = () => ({
-					text: login ? text + " [Open Login Options](<" + login + ">)" : text,
+					text: login ? `${text} [Open Login Options](<${login}>)` : text,
 					preparedAnswerFor: TENANT_OVERVIEW_TOOL,
 				});
 			} else {
 				const call: ToolCall = {
 					type: "toolCall",
-					id: "call_tenant_overview_" + crypto.randomUUID().replaceAll("-", ""),
+					id: `call_tenant_overview_${crypto.randomUUID().replaceAll("-", "")}`,
 					name: TENANT_OVERVIEW_TOOL,
 					arguments: intent.query,
 				};
@@ -7473,6 +7694,7 @@ export class AgentSession {
 			"toolChoice" | "images" | "skipCompactionCheck" | "serverTools" | "responseMedia" | "tenantOverviewQuestion"
 		> & {
 			prependMessages?: AgentMessage[];
+			projectDocs?: ProjectDocsIntent;
 			skipPostPromptRecoveryWait?: boolean;
 			beforeAdmission?: () => void;
 			signal?: AbortSignal;
@@ -7512,6 +7734,45 @@ export class AgentSession {
 					? this.#activeHumanQuestion
 					: null;
 			if (!this.#isPromptCurrent(generation)) return;
+			if (options?.projectDocs && rawHumanQuestion && message.role === "user" && message.attribution === "user") {
+				const projectDocs = await this.#routeProjectDocs(
+					rawHumanQuestion,
+					options.projectDocs,
+					message,
+					generation,
+					options.signal,
+				);
+				if (!this.#isPromptCurrent(generation) || options.signal?.aborted) return;
+				if (projectDocs.kind === "create" || projectDocs.kind === "edit" || projectDocs.kind === "clarify") {
+					this.#pendingCapabilityChoice = undefined;
+					this.#pendingHolmesClarification = undefined;
+					const authoring = projectDocs.kind === "create" || projectDocs.kind === "edit";
+					if (projectDocs.kind === "clarify" || !this.#toolAllowed(PROJECT_DOCS_TOOL)) {
+						if (projectDocs.kind === "clarify")
+							this.#rememberProjectDocsQuestion(projectDocs.draft, projectDocs.missing);
+						await this.#publishLocalTurn(
+							message,
+							inventoryMessage(
+								projectDocs.kind === "clarify"
+									? projectDocs.question
+									: "Project documentation authoring is disabled by the session's tool selection.",
+								{},
+							),
+						);
+					} else if (authoring) {
+						agentLoopStarted = await this.#authorProjectDocs(
+							rawHumanQuestion,
+							projectDocs,
+							message,
+							generation,
+							options.signal,
+						);
+					}
+					if (!agentLoopStarted) this.#turnPhase.settle("stop");
+					settled = true;
+					return;
+				}
+			}
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
 			const pendingCapability = this.#pendingCapabilityChoice;
@@ -9677,6 +9938,7 @@ export class AgentSession {
 			const displayText = text || (images && images.length > 0 ? "[Image]" : "");
 			if (
 				localRead ||
+				this.#projectDocsTurn ||
 				(learn && this.#contextForQuestion(humanText).needsContext) ||
 				(delivery === "followUp" && this.#activeModelFamily())
 			) {

@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "cf14514a306f96e45159715a05564ba8245abc11",
-  "fingerprint": "b2857e42051fe2c63d76aaa8b0b2dbdc8fb2fea1d149cf477a8b0e83feff75b7",
+  "revision": "7f2405659e1c280f4ef05858ac23906fa763bab6",
+  "fingerprint": "a44407cc2d9f68cb18f9e03d4ff1d774222e932a876976551e895df45ff1def9",
   "counts": {
-    "total": 290,
+    "total": 291,
     "components": 135,
-    "integrations": 155
+    "integrations": 156
   },
   "audits": [
     {
@@ -248,6 +248,8 @@
         "packages/coding-agent/test/presentation-helpers.test.ts",
         "packages/coding-agent/test/profile-builder.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
+        "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/provider-context-isolation.test.ts",
         "packages/coding-agent/test/python-execution-outcome.test.ts",
@@ -1074,6 +1076,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
@@ -3019,6 +3022,7 @@
         "packages/coding-agent/test/presentation-package-export.test.ts",
         "packages/coding-agent/test/profile-default-location.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-format.test.ts",
@@ -4066,6 +4070,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
@@ -5152,6 +5157,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
@@ -6070,6 +6076,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
@@ -6729,6 +6736,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
@@ -7477,7 +7485,9 @@
         "async-progress"
       ],
       "persistenceSignals": [],
-      "testCandidates": [],
+      "testCandidates": [
+        "packages/coding-agent/test/project-docs.test.ts"
+      ],
       "classification": "packages/coding-agent/src/modes/components/project-docs-pane.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
@@ -8223,6 +8233,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
@@ -9311,7 +9322,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "61ea7d774acece09fc615192b3547ef2e7fc6878fefdfb09d9f7b0e3688c171f",
+      "sha256": "03f0e70c419219f289df252e9fd86b09a24ce2b39507b0498f4fd412bbb51845",
       "exports": [
         "EventController"
       ],
@@ -9703,6 +9714,7 @@
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/presentation-progress-cleanup.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
@@ -9885,7 +9897,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "835f16e3f8da89fb16ce2bce596561f6aecce75fc482bcb30e30e62bb3d1caef",
+      "sha256": "8ef95a64111b154639391be78210179713b7448dfab78329d4173114072df8a4",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10494,6 +10506,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
@@ -10983,7 +10996,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "65f1630d0a9f396f7558323d3caedefbb20dba43d473a9c5362c6edcd9e469dc",
+      "sha256": "0e7675ba13af0145036a069210d60fccdd0bfc70b6a9cf76da080092ce339cf1",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -11379,7 +11392,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "8f7ca58cf858ecd7c048b60648823e2a87fb00381d7eaf724c7dc19683052a3c",
+      "sha256": "bd14f5771890b90bcd10226225fb13b260583528fd07f2917633997eb4700e8c",
       "exports": [
         "DocsBrowser",
         "DocsFrameSize"
@@ -11659,6 +11672,7 @@
         "packages/coding-agent/test/plan-mode-thinking-level.test.ts",
         "packages/coding-agent/test/plugin-settings-drafts.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/provider-context-isolation.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
         "packages/coding-agent/test/public-sdk-consumer-types.test.ts",
@@ -12272,6 +12286,7 @@
         "packages/coding-agent/test/plugin-integration-loading.test.ts",
         "packages/coding-agent/test/plugin-link-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/qmd-dependency-contract.test.ts",
         "packages/coding-agent/test/qmd-optional-vector-current.test.ts",
         "packages/coding-agent/test/references-event.test.ts",
@@ -12400,6 +12415,7 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/plugin-display-name.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -12836,6 +12852,7 @@
         "packages/coding-agent/test/profile-cli.test.ts",
         "packages/coding-agent/test/profile-default-location.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
@@ -14263,6 +14280,7 @@
         "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/origin-pool-inventory.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/qmd-smoke.test.ts",
@@ -15221,6 +15239,7 @@
         "packages/coding-agent/test/profile-cli.test.ts",
         "packages/coding-agent/test/profile-default-location.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/prompt-format.test.ts",
         "packages/coding-agent/test/prompt-history-storage.test.ts",
@@ -15612,7 +15631,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "fcdb0ca016661eb6ef67d2fd5f5ff90c06a41d6aa651f797d394ede97e12008d",
+      "sha256": "e4448c57bda1291f0fb7f52c90b0786b0135059c4d21b470ee33fdad3d67b8d7",
       "exports": [
         "toolRenderers"
       ],
@@ -16299,6 +16318,7 @@
         "packages/coding-agent/test/plugin-settings-drafts.test.ts",
         "packages/coding-agent/test/plugin-setup-presentation.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/provider-connection-preservation.test.ts",
@@ -16718,6 +16738,7 @@
         "packages/coding-agent/test/profile-cli.test.ts",
         "packages/coding-agent/test/profile-default-location.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-format.test.ts",
@@ -17022,6 +17043,20 @@
         "packages/coding-agent/test/xcsh-iam-turn.test.ts"
       ],
       "classification": "packages/coding-agent/src/tools/xcsh-iam-renderer.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/tools/xcsh-project-docs-renderer.ts",
+      "kind": "integration",
+      "ownership": "tool-authority-boundary",
+      "domain": "tools",
+      "sha256": "eea4b632f1e29263255c8d658ff11716da398d9307921b3420449500e04b1d8c",
+      "exports": [
+        "projectDocsRenderer"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/tools/xcsh-project-docs-renderer.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/tools/xcsh-tenant-overview.ts",
@@ -18514,6 +18549,7 @@
         "packages/coding-agent/test/modes/utils/ui-helpers-rebuild-spacing.test.ts",
         "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
         "packages/coding-agent/test/question-parity-4749.test.ts",
         "packages/coding-agent/test/question-transcript.test.ts",
@@ -19329,6 +19365,7 @@
         "packages/coding-agent/test/modes/utils/copy-targets.test.ts",
         "packages/coding-agent/test/modes/utils/ui-helpers-rebuild-spacing.test.ts",
         "packages/coding-agent/test/origin-pool-children.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/prompt-format.test.ts",
         "packages/coding-agent/test/public-citation-freshness.test.ts",
         "packages/coding-agent/test/public-citation-generator.test.ts",
@@ -20143,6 +20180,7 @@
         "packages/coding-agent/test/presentation-progress-cleanup.test.ts",
         "packages/coding-agent/test/profile-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
@@ -21022,6 +21060,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
@@ -22713,6 +22752,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/project-docs-browser.test.ts",
         "packages/coding-agent/test/project-docs.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",

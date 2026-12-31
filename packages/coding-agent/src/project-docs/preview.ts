@@ -8,7 +8,10 @@ export interface DocsRevision {
 	input: string;
 	root: string;
 	homepage: string;
+	page?: string;
 }
+
+export type DocsBuildStatus = { state: "published" | "failed" | "closed"; message?: string };
 
 type PublishedDocs = { root: string; digest: string; close: () => Promise<void> };
 
@@ -29,6 +32,8 @@ export class DocsPreview {
 	#dirty = false;
 	#published?: PublishedDocs;
 	#retiring = Promise.resolve();
+	#preferredPage?: string;
+	#presentation?: ReturnType<typeof Promise.withResolvers<DocsBuildStatus>>;
 
 	constructor(
 		private readonly options: {
@@ -90,6 +95,18 @@ export class DocsPreview {
 		return true;
 	}
 
+	present(page: string): Promise<DocsBuildStatus> {
+		if (!this.open())
+			return Promise.resolve({ state: "closed", message: "The active project has no docs directory." });
+		this.#presentation?.resolve({ state: "closed", message: "A newer Docs page was requested." });
+		this.#presentation = Promise.withResolvers<DocsBuildStatus>();
+		this.#preferredPage = page;
+		this.message = "Building project documentation…";
+		this.#schedule(0);
+		this.options.changed();
+		return this.#presentation.promise;
+	}
+
 	#bindDocs(root: string): void {
 		this.#watcher?.close();
 		this.#watcher = this.#watch(root, true, () => {
@@ -145,6 +162,8 @@ export class DocsPreview {
 	async #run(revision: number, signal: AbortSignal): Promise<void> {
 		const source = join(this.#scope!, "docs");
 		const current = () => revision === this.#revision && !signal.aborted && this.active;
+		const presentation = this.#presentation;
+		const page = this.#preferredPage;
 		let root: string | undefined;
 		let digest: string | undefined;
 		let candidate: Awaited<ReturnType<typeof this.options.load>> | undefined;
@@ -158,14 +177,14 @@ export class DocsPreview {
 			const input = join(root, "input");
 			digest = await snapshotDocs(source, input);
 			const homepage = docsHomepage(input);
-			if (!homepage || !current() || this.#attempted === digest) return;
-			if (this.#published?.digest === digest) {
+			if (!homepage || !current() || (!presentation && this.#attempted === digest)) return;
+			if (!page && this.#published?.digest === digest) {
 				this.#attempted = digest;
 				this.message = "";
 				return;
 			}
 
-			const staged = { root, input, homepage };
+			const staged = { root, input, homepage, page };
 			this.message = "Building project documentation…";
 			this.options.changed();
 			await this.options.build(staged, signal);
@@ -182,6 +201,7 @@ export class DocsPreview {
 			if (!current()) return;
 			const previous = this.#published;
 			candidate.activate();
+			this.#preferredPage = undefined;
 			this.#published = { root, digest, close: candidate.close };
 			this.#attempted = digest;
 			candidate = undefined;
@@ -198,6 +218,12 @@ export class DocsPreview {
 				await candidate?.close();
 			} finally {
 				if (root) await rm(root, { recursive: true, force: true });
+				if (current() && presentation === this.#presentation) {
+					presentation?.resolve(
+						this.message ? { state: "failed", message: this.message } : { state: "published" },
+					);
+					this.#presentation = undefined;
+				}
 			}
 			this.options.changed();
 		}
@@ -214,6 +240,9 @@ export class DocsPreview {
 	close(): void {
 		if (!this.active) return;
 		this.active = false;
+		this.#preferredPage = undefined;
+		this.#presentation?.resolve({ state: "closed" });
+		this.#presentation = undefined;
 		this.message = "";
 		this.#dirty = false;
 		this.#attempted = undefined;

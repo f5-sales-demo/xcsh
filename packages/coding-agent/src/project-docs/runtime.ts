@@ -5,6 +5,7 @@ import type { DocsRevision } from "./preview";
 import manifest from "./release-manifest.json";
 import { docsIdentity } from "./source";
 
+const previewSite = "https://xcsh-docs.invalid";
 const isWindows = process.platform === "win32";
 
 export interface DocsRuntime {
@@ -230,7 +231,7 @@ async function prepareBuilder(runtime: DocsRuntime, revision: DocsRevision): Pro
 		`import { createF5xcDocsConfig, f5xcDefaultLocales } from '@f5-sales-demo/docs-theme/config';
 const detected = ${JSON.stringify(localeConfig)};
 const locales = ${localized} ? Object.fromEntries(Object.entries(detected).map(([key, value]) => [key, f5xcDefaultLocales[key] ?? value])) : false;
-export default createF5xcDocsConfig({ locales, defaultLocale: 'en', federatedSearch: false });\n`,
+export default createF5xcDocsConfig({ site: ${JSON.stringify(previewSite)}, locales, defaultLocale: 'en', federatedSearch: false });\n`,
 	);
 }
 
@@ -264,15 +265,25 @@ export async function buildDocs(revision: DocsRevision, signal: AbortSignal): Pr
 	const code = await child.exited;
 	signal.throwIfAborted();
 	if (code !== 0) {
-		const reason = tail
-			.replace(/\x1b\[[0-9;]*m/g, "")
-			.split(/\r?\n/u)
-			.find(line => /error|failed|invalid|not found/i.test(line))
-			?.replace(/[\p{Cc}\p{Cf}]/gu, " ");
+		const lines = tail.replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/u);
+		const reason = (
+			lines.find(line => /unexpected|could not parse|\.mdx?:\d/i.test(line)) ??
+			lines.find(line => /error|failed|invalid|not found/i.test(line))
+		)?.replace(/[\p{Cc}\p{Cf}]/gu, " ");
 		throw new Error(`Docs build failed${reason ? ` (${reason.trim().slice(0, 170)})` : ` (exit ${code}).`}`);
 	}
 	const site = join(root, "site");
 	if (!(await stat(join(site, "llms.txt"))).size) throw new Error("The Docs build did not publish llms.txt.");
+	// Starlight's text publication resolves local links against the configured site.
+	// Keep those links within the published revision even though its loopback port is assigned later.
+	const publications = await readdir(site, { recursive: true, withFileTypes: true });
+	for (const file of publications) {
+		if (!file.isFile() || !/\.(?:txt|md)$/u.test(file.name)) continue;
+		const path = join(file.parentPath, file.name);
+		const publication = await readFile(path, "utf8");
+		const relativeLinks = publication.replaceAll(`${previewSite}/`, "/");
+		if (relativeLinks !== publication) await Bun.write(path, relativeLinks);
+	}
 	if (!docsIdentity(join(site, "en")) && !(await Bun.file(join(site, "index.html")).exists()))
 		throw new Error("The Docs build did not publish an English homepage.");
 	await Promise.all(
