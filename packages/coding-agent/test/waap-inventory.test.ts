@@ -376,7 +376,7 @@ it.each(waapBindings)("grounds the WAAP Summary for %s in %s", async (_, mode, r
 				if (openApi) return Response.json({ items: [swaggerFile(namespace)] });
 				return Response.json({
 					metadata: { name, namespace },
-					system_metadata: { tenant: active.tenantId },
+					system_metadata: { tenant: active.tenantId, uid: "verified-waap-uid" },
 					spec: rateLimiter
 						? {
 								server_name: "private-match.example.com",
@@ -415,6 +415,11 @@ it.each(waapBindings)("grounds the WAAP Summary for %s in %s", async (_, mode, r
 	const doc = await open();
 	expect(doc?.markdown).toContain(`${namespace}/${name}`);
 	expect(doc?.markdown).not.toContain(active.secrets[0]);
+	if (!openApi && !rateLimiter && route.scope.kind === "fixed") {
+		const collectionUrl = `${base}/web/workspaces/shared-configuration/security/app_firewall`;
+		expect(doc?.markdown).toContain(`[shared/${name}](<${collectionUrl}>)`);
+		expect([...(doc?.consoleLinks ?? [])]).toEqual([collectionUrl]);
+	}
 	expect(calls[0]?.pathname).toBe(prefix + (openApi ? collection : `${collection}/${name}`));
 	const summary = await doc?.analyze?.(signal);
 	expect(summary).toContain(
