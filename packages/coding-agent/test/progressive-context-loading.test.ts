@@ -156,38 +156,49 @@ describe("progressive context loading", () => {
 		}
 	});
 
-	it.each(["eager", "progressive"] as const)("registers the built-in Support tool in %s mode", async mode => {
+	function applyFixtureContext(session: Awaited<ReturnType<typeof create>>["session"]) {
+		session.settings.override("xcsh.contextAuthority", "context");
+		session.settings.override("bash.environment", {
+			XCSH_API_URL: "https://fixture.example.test",
+			XCSH_API_TOKEN: "synthetic-token",
+			XCSH_CONTEXT_NAME: "fixture",
+			XCSH_TENANT: "fixture",
+			XCSH_NAMESPACE: "default",
+		});
+		mockAuthenticatedFixtureStatus(session.contextService!, session.settings);
+	}
+
+	it.each(["eager", "progressive"] as const)("gates built-in Support and IAM discovery in %s mode", async mode => {
 		const { session } = await create(mode);
+		const scopedTools = ["xcsh_support", "xcsh_iam"];
 		try {
-			if (mode === "progressive") {
-				expect(session.searchDiscoverableTools("xcsh_support", 1)[0]?.tool.name).toBe("xcsh_support");
-				await session.activateDiscoveredTools(["xcsh_support"]);
+			for (const name of scopedTools) {
+				expect(session.getToolByName(name)?.parameters.type).toBe("object");
+				expect(session.getActiveToolNames()).not.toContain(name);
+				expect(session.searchDiscoverableTools(name, 1)[0]?.tool.name).not.toBe(name);
 			}
-			expect(session.getActiveToolNames()).toContain("xcsh_support");
-			expect(session.getToolByName("xcsh_support")?.parameters.type).toBe("object");
+			expect(await session.activateDiscoveredTools(scopedTools)).toEqual([]);
+
+			applyFixtureContext(session);
+			if (mode === "progressive") {
+				for (const name of scopedTools) {
+					expect(session.getActiveToolNames()).not.toContain(name);
+					expect(session.searchDiscoverableTools(name, 1)[0]?.tool.name).toBe(name);
+				}
+				expect(await session.activateDiscoveredTools(scopedTools)).toEqual(scopedTools);
+			}
+			expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(scopedTools));
 		} finally {
 			await session.dispose();
 		}
 	});
 
-	it.each(["eager", "progressive"] as const)("makes the built-in IAM tool available in %s mode", async mode => {
-		const { session } = await create(mode);
-		try {
-			if (mode === "progressive") {
-				expect(session.getActiveToolNames()).not.toContain("xcsh_iam");
-				expect(session.searchDiscoverableTools("xcsh_iam", 1)[0]?.tool.name).toBe("xcsh_iam");
-				await session.activateDiscoveredTools(["xcsh_iam"]);
-			}
-			expect(session.getActiveToolNames()).toContain("xcsh_iam");
-			expect(session.getToolByName("xcsh_iam")?.parameters.type).toBe("object");
-		} finally {
-			await session.dispose();
-		}
-	});
-
-	it("honors an explicit IAM tool selection in progressive mode", async () => {
+	it("exposes an explicit IAM selection after applying an authenticated context", async () => {
 		const { session } = await create("progressive", SessionManager.inMemory(), ["xcsh_iam"]);
 		try {
+			expect(session.getToolByName("xcsh_iam")).toBeDefined();
+			expect(session.getActiveToolNames()).toEqual([]);
+			applyFixtureContext(session);
 			expect(session.getActiveToolNames()).toEqual(["xcsh_iam"]);
 		} finally {
 			await session.dispose();
@@ -441,15 +452,7 @@ describe("progressive context loading", () => {
 					expect(requests[1]?.result).not.toHaveProperty("tools");
 				}
 
-				session.settings.override("xcsh.contextAuthority", "context");
-				session.settings.override("bash.environment", {
-					XCSH_API_URL: "https://fixture.example.test",
-					XCSH_API_TOKEN: "synthetic-token",
-					XCSH_CONTEXT_NAME: "fixture",
-					XCSH_TENANT: "fixture",
-					XCSH_NAMESPACE: "default",
-				});
-				mockAuthenticatedFixtureStatus(session.contextService!, session.settings);
+				applyFixtureContext(session);
 				await session.prompt("Show object quotas.");
 				expect(nativeReads[0]).toHaveBeenCalledTimes(1);
 			} finally {
