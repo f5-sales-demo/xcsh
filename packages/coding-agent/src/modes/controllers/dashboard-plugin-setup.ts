@@ -236,6 +236,8 @@ export async function runDashboardPluginSetup(
 			});
 			if (outcome !== "succeeded") throw new Error(`Setup ${outcome}.`);
 		}
+	} else if (!runner && handle.setupPlan?.profileFields.length) {
+		await personProfileService.reconcileFromCollectors(signal);
 	}
 	if (current.state === "ready" && handle.prepareConfiguration) {
 		await reviewIntegrationConfiguration(ctx, handle);

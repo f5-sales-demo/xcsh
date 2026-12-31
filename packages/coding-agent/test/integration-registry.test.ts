@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "bun:test";
+import { afterEach, describe, expect, spyOn, test, vi } from "bun:test";
 import {
 	describeIntegrationSetupNextAction,
 	reviewAndExecuteIntegrationSetup,
@@ -15,6 +15,7 @@ import {
 	executeInstallAuthorizedSetup,
 	executeReviewedSetup,
 } from "../src/integrations/setup";
+import { personProfileService } from "../src/person-profile/service";
 
 const ready = <T>(value: T) => ({ state: "ready" as const, value });
 
@@ -413,6 +414,38 @@ describe("IntegrationRegistry", () => {
 			verifyAfterSetup,
 		});
 		expect(result.state).toBe("ready");
+	});
+
+	test("reconciles Person collectors when explicit setup reuses existing credentials", async () => {
+		const handle = registry.register("plugin:github", {
+			id: "github",
+			name: "GitHub",
+			kind: "network",
+			probe: async () => ready({}),
+			setup: {
+				pluginDependencies: [],
+				requiredEnvironment: [],
+				profileFields: ["accounts"],
+				steps: [{ kind: "login", argv: ["never"], timeoutMs: 1_000 }],
+				verification: [],
+			},
+		});
+		const reconcile = spyOn(personProfileService, "reconcileFromCollectors").mockResolvedValue({
+			schemaVersion: 2,
+			state: "empty",
+			revision: 0,
+			facts: {},
+			observations: [],
+			provenance: {},
+			suppressed: {},
+			configuredSources: [],
+		});
+		try {
+			expect((await reviewAndExecuteIntegrationSetup(handle)).state).toBe("ready");
+			expect(reconcile).toHaveBeenCalledTimes(1);
+		} finally {
+			reconcile.mockRestore();
+		}
 	});
 
 	test("forced setup reruns a ready integration while ordinary setup remains a no-op", () => {

@@ -64,8 +64,9 @@ attempt/success time and duration, never values or raw output.
 
 Extensions with an integration pass a `profile(value)` mapper to
 `pi.integrations.register()`. The loader registers that mapper as a Person
-collector and uses the ready integration snapshot as its input. Plugin setup
-reconciles the registered collectors. Extensions with an independent profile
+collector and uses the ready integration snapshot as its input. Explicit plugin
+setup reconciles the registered collectors when it sets up a new credential or
+reuses a ready integration that discloses profile fields. Extensions with an independent profile
 source use `pi.personProfile.registerCollector()` and
 `pi.personProfile.unregisterCollector()`. Both feed the same service for
 validation, provenance, conflict handling and selective forgetting.
