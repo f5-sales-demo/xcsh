@@ -291,9 +291,17 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		try {
 			await withBrowserScreenshotRequests(owner, async () => {
 				admitBrowserScreenshotRequest(owner, () => run);
+				const opened = await tool.execute("open", { action: "open", viewport: { width: 0, height: 0 } });
+				expect(opened.details?.viewport?.width).toBeGreaterThan(0);
+				expect(opened.details?.viewport?.height).toBeGreaterThan(0);
 				expect(
-					(await tool.execute("goto", { action: "goto", url: new URL("/redirect", fixture.url).href })).details
-						?.url,
+					(
+						await tool.execute("goto", {
+							action: "goto",
+							url: new URL("/redirect", fixture.url).href,
+							viewport: { width: 0, height: 0 },
+						})
+					).details?.url,
 				).toEndWith("/home");
 				await tool.execute("click", { action: "click", selector: "button" });
 				await tool.execute("observe", { action: "observe" });

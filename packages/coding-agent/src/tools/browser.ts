@@ -854,6 +854,9 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 		const run = currentBrowserScreenshotRun();
 		if (!run || this.captureSignal) return this.#execute(toolCallId, params, signal, onUpdate, ctx);
 
+		// A generated 0×0 viewport leaves the size unspecified for request-owned captures.
+		const captureParams =
+			params.viewport?.width === 0 && params.viewport.height === 0 ? { ...params, viewport: undefined } : params;
 		return run.execute(signal, async active => {
 			let browser = this.#requestBrowsers.get(run);
 			if (!browser) {
@@ -865,7 +868,7 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 				this.#requestBrowsers.set(run, owned);
 				browser = owned;
 			}
-			return browser.#executeWithCapture(run, toolCallId, params, active);
+			return browser.#executeWithCapture(run, toolCallId, captureParams, active);
 		});
 	}
 
