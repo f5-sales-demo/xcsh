@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "40a63ce2617f4a1f60fb3a3902277a0ac33e638a",
-  "fingerprint": "0939b38f725113c797863deeb1e692e0ea1805fc89709d576e8c3247592ecc9f",
+  "revision": "b7e2f71ddbf6176bc0e0654cb410570b1cff16ed",
+  "fingerprint": "419bc0da09df6d353fb9ed11d8eaa467fa8d4da60561a240fe7bf00aae0a5281",
   "counts": {
     "total": 288,
     "components": 134,
@@ -4523,7 +4523,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "b53cc5bac604fc42f360dd28e4a4a91da16abbbd415985350bd736190d7c2f65",
+      "sha256": "57305b000a27f632aa315abcc0a31777b06353dd401f4eba47f3123ff421e75e",
       "exports": [
         "CloudstatusCardComponent",
         "TranscriptRowDisclosure",
@@ -8968,13 +8968,15 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "ed8265f2507708b04cb6bfa20d80994881b4541fe68bf532d61142e3526ad7ce",
+      "sha256": "b18fd79277d2d4d6892f3ade2a37e50d6aceaf386b86670c9128a9ef0c7fc402",
       "exports": [
         "TranscriptViewport"
       ],
       "interactionSignals": [
         "render",
         "keyboard-input",
+        "selection-callback",
+        "cancellation-callback",
         "async-progress",
         "terminal-control"
       ],
@@ -21434,6 +21436,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/highlight-languages.test.ts",

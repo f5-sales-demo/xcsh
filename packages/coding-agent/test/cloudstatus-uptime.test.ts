@@ -47,7 +47,7 @@ import { RegionalEdgePanel } from "../src/map/regional-edge-panel";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
-import { initTheme, theme } from "../src/modes/theme/theme";
+import { getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
 import type { CloudstatusReport } from "../src/services/cloudstatus/briefing";
 import {
 	F5_STATUSPAGE,
@@ -304,13 +304,33 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		expect((await snapshot()).join("\n")).toBe(wide);
 		await clickText("< Older");
 		expect(await waitFor("July 2026")).toContain("Jul 2026 – Sep 2026");
-		const selectorRow = (await snapshot()).findIndex(line => line.trimEnd().endsWith(" Services"));
+
+		const closed = await snapshot();
+		const selectorRow = closed.findIndex(line => line.trimEnd().endsWith(" Services"));
+		const calendarRow = closed.findIndex(line => line.includes("September 2026 ·"));
 		expect(selectorRow).toBeGreaterThanOrEqual(0);
+		expect(calendarRow).toBeGreaterThan(selectorRow);
 		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;3;${selectorRow + 1}${suffix}`);
-		await snapshot();
-		const selector = card.rowDisclosures.find(control => control.id === "cloud:calendar:choose:dns");
-		expect(selector).toBeDefined();
-		expect(card.rowDisclosures.some(control => control.id === "cloud:calendar:choose:cdn")).toBe(false);
+		const open = await waitFor("All Services");
+		expect(open).toContain("DNS");
+		expect(open.split("\n").findIndex(line => line.includes("September 2026 ·"))).toBe(calendarRow);
+		const selector = card.rowDisclosures.find(control => control.id === "cloud:calendar:component");
+		expect(selector?.selector?.items.map(item => item.value)).toEqual(["servicegroup", "dns"]);
+		terminal.sendInput("\x1b");
+		const dismissed = await snapshot();
+		expect(dismissed.join("\n")).not.toContain("All Services");
+		expect(dismissed.findIndex(line => line.includes("September 2026 ·"))).toBe(calendarRow);
+		terminal.sendInput("\r");
+		const reopened = await waitFor("All Services");
+		const menuRow = reopened.split("\n").findIndex(line => line.includes("All Services"));
+		terminal.sendInput(`\x1b[<65;8;${menuRow + 1}M`);
+		await waitFor(`${getSymbolTheme().cursor} DNS`);
+		terminal.sendInput("\x1b[A");
+		await waitFor(`${getSymbolTheme().cursor} All Services`);
+		terminal.sendInput("\r");
+		expect((await snapshot()).join("\n")).not.toContain("All Services");
+		terminal.sendInput("\r");
+		await waitFor("All Services");
 		await clickText("DNS");
 		expect(await waitFor("July 2026")).not.toContain("All Services");
 		await clickText("Newer >");

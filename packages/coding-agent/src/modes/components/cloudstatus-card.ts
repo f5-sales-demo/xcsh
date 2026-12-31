@@ -1,4 +1,10 @@
-import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import {
+	type Component,
+	type SelectItem,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
 import type { CloudstatusReport } from "../../services/cloudstatus/briefing";
 import { type RegionalEdge, regionalEdgeLocation } from "../../services/regional-edges";
 import {
@@ -29,7 +35,12 @@ export interface TranscriptRowDisclosure {
 	selectionGroup?: string;
 	keyboardOnly?: true;
 	tooltip?: TranscriptTooltip;
-	activate?: () => { focus: string; collapse?: true };
+	activate?: () => { focus: string };
+	selector?: {
+		items: readonly SelectItem[];
+		selected: string;
+		select(value: string): void;
+	};
 	open?: boolean;
 }
 
@@ -540,45 +551,33 @@ export class CloudstatusCardComponent implements Component {
 			const action = (key: string, title: string, depth: number, activate: TranscriptRowDisclosure["activate"]) => {
 				disclosures.push({ id: this.#key(key), ...row(title, depth, {}), activate });
 			};
-			const choose = (component: StatusComponent, title: string, depth: number) => {
-				action(`calendar:choose:${component.id}`, title, depth, () => {
-					this.#calendarComponent = component.id;
-					return { focus: this.#key(selector), collapse: true };
-				});
-			};
 			fold(
 				"calendar",
 				"Uptime",
 				0,
 				() => {
 					this.#requestCalendar(selected.id);
-					fold(
-						selector,
-						selected.name,
-						1,
-						() => {
-							for (const { group, members, hasGroup } of choices) {
-								if (!members.length) {
-									if (hasGroup) choose(group, group.name, 2);
-									continue;
-								}
-								fold(
-									`calendar:options:${group.id}`,
-									group.name,
-									2,
-									() => {
-										if (hasGroup) choose(group, `All ${group.name}`, 3);
-										for (const member of members) choose(member, member.name, 3);
-									},
-									{
-										collapsible: true,
-										initiallyOpen: group.id === selected.id || members.includes(selected),
-									},
-								);
-							}
+					disclosures.push({
+						id: this.#key(selector),
+						...row(selected.name, 1, {}, `${theme.nav.collapse} `),
+						selector: {
+							items: choices.flatMap(({ group, members, hasGroup }) => [
+								...(hasGroup
+									? [
+											{
+												value: group.id,
+												label: safeToolText(members.length ? `All ${group.name}` : group.name),
+											},
+										]
+									: []),
+								...members.map(member => ({ value: member.id, label: safeToolText(member.name) })),
+							]),
+							selected: selected.id,
+							select: value => {
+								this.#calendarComponent = value;
+							},
 						},
-						{ collapsible: true },
-					);
+					});
 					const calendar = this.#calendar?.data;
 					const label = calendar
 						? [calendar.months[0]!, calendar.months.at(-1)!]
