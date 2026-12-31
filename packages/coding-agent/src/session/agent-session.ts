@@ -65,6 +65,7 @@ import {
 	inventoryTitle,
 	isHealthCheckRoute,
 	isInventoryCollectionReport,
+	isInventoryNameForRoute,
 	isOriginPoolRoute,
 	isSharedInventory,
 	newConsoleInventoryQuery,
@@ -6273,7 +6274,9 @@ export class AgentSession {
 				(target.route !== route.id || target.rowKey !== (card.rowKeys?.[target.row] ?? undefined))) ||
 			target.namespace !== namespace ||
 			!name ||
-			!(collectionReport ? route.scope.kind === "tenant" || !!namespace : namespace && isInventoryObjectName(name))
+			!(collectionReport
+				? route.scope.kind === "tenant" || !!namespace
+				: namespace && isInventoryNameForRoute(route, name))
 		)
 			throw new InventoryReadError("This resource belongs to an unavailable inventory or context.");
 		const execution = captureNextContextExecution(this.settings);

@@ -335,9 +335,22 @@ export function inventoryCollectionPath(
 	return params.size ? `${path}?${params}` : path;
 }
 
+export function isInventoryNameForRoute(route: ConsoleInventoryRoute | undefined, name: unknown): name is string {
+	if (!documentedInventoryReportContract(route)) return isInventoryObjectName(name);
+	return (
+		typeof name === "string" &&
+		name.length <= 253 &&
+		name.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))
+	);
+}
+
 export function inventoryObjectPath(id: string, namespace: string, mode: ConsoleAccess, name: string) {
 	const route = byId.get(id);
-	if (route?.reader?.kind !== "collection" || !route.reader.modes.includes(mode) || !isInventoryObjectName(name))
+	if (
+		route?.reader?.kind !== "collection" ||
+		!route.reader.modes.includes(mode) ||
+		!isInventoryNameForRoute(route, name)
+	)
 		return;
 	const collection = inventoryCollectionPath(id, namespace, mode);
 	return (route.reader.detail && route.scope.kind === "fixed") || documentedInventoryReportContract(route)
@@ -616,7 +629,7 @@ export function projectConsoleRows(
 		...(!isInventoryCollectionReport(route) &&
 			route?.reader?.kind === "collection" &&
 			route.workspace === SHARED_CONFIGURATION &&
-			matches.every(row => isInventoryObjectName(row.name) && clean(row.name, "name") === row.name) && {
+			matches.every(row => isInventoryNameForRoute(route, row.name) && clean(row.name, "name") === row.name) && {
 				rowNames: matches.map(row => String(row.name)),
 			}),
 		...(matches.some(row => row[configuration]) && {
