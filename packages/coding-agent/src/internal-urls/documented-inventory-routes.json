@@ -109,7 +109,11 @@
 	},
 	"route-eb8a297769ed6a77e0ff": {
 		"path": "/api/config/namespaces/{namespace}/app_settings/{name}",
-		"operation": "ves.io.schema.app_setting.API.Get"
+		"operation": "ves.io.schema.app_setting.API.Get",
+		"consoleDetailRoutes": {
+			"direct": "route-2d8968fbc35476382101",
+			"managed_support": "route-2d8968fbc35476382101"
+		}
 	},
 	"route-a44c65cf07e22fbc4119": {
 		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",
@@ -260,7 +264,10 @@
 	},
 	"route-77850cf9b23cb0791135": {
 		"path": "/api/config/namespaces/{namespace}/advertise_policys/{name}",
-		"operation": "ves.io.schema.advertise_policy.API.Get"
+		"operation": "ves.io.schema.advertise_policy.API.Get",
+		"consoleDetailRoutes": {
+			"direct": "route-44a2bcb90981e2acad9e"
+		}
 	},
 	"route-2180711c1d29e1683a35": {
 		"path": "/api/config/namespaces/{namespace}/clusters/{name}",
@@ -268,7 +275,11 @@
 	},
 	"route-8b7e0328ef2ffd464954": {
 		"path": "/api/config/namespaces/{namespace}/endpoints/{name}",
-		"operation": "ves.io.schema.endpoint.API.Get"
+		"operation": "ves.io.schema.endpoint.API.Get",
+		"consoleDetailRoutes": {
+			"direct": "route-f224697ec5fc79e5e3f2",
+			"managed_support": "route-f224697ec5fc79e5e3f2"
+		}
 	},
 	"route-2f9f0bb3a8c6b7b3df6c": {
 		"path": "/api/config/namespaces/{namespace}/routes/{name}",
@@ -284,7 +295,11 @@
 	},
 	"route-decb55567bb856bfadc3": {
 		"path": "/api/config/namespaces/{namespace}/app_settings/{name}",
-		"operation": "ves.io.schema.app_setting.API.Get"
+		"operation": "ves.io.schema.app_setting.API.Get",
+		"consoleDetailRoutes": {
+			"direct": "route-4aea7f940db56c796470",
+			"managed_support": "route-4aea7f940db56c796470"
+		}
 	},
 	"route-ad99d1360e2ea60865f9": {
 		"path": "/api/config/namespaces/{namespace}/forward_proxy_policys/{name}",
@@ -478,7 +493,10 @@
 	},
 	"route-15aff6db3933cc817b44": {
 		"path": "/api/config/namespaces/{namespace}/fleets/{name}",
-		"operation": "ves.io.schema.fleet.API.Get"
+		"operation": "ves.io.schema.fleet.API.Get",
+		"consoleDetailRoutes": {
+			"direct": "route-f204f358fa5504718a65"
+		}
 	},
 	"route-ded5c5b1f175d65796c2": {
 		"path": "/api/config/namespaces/{namespace}/certified_hardwares/{name}",
@@ -546,7 +564,11 @@
 	},
 	"route-df1e6c0a39dbd3fc989d": {
 		"path": "/api/config/namespaces/{namespace}/app_settings/{name}",
-		"operation": "ves.io.schema.app_setting.API.Get"
+		"operation": "ves.io.schema.app_setting.API.Get",
+		"consoleDetailRoutes": {
+			"direct": "route-ba332d84dfb661ae8ecd",
+			"managed_support": "route-ba332d84dfb661ae8ecd"
+		}
 	},
 	"route-a7579d8ae73a890c71a7": {
 		"path": "/api/config/namespaces/{namespace}/alert_policys/{name}",

@@ -533,7 +533,7 @@ test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] a
 	},
 );
 
-const directDrawerCases = [
+const qualifiedDrawerCases = [
 	{
 		id: "route-4a36a4b482435da124e5",
 		namespace: "system",
@@ -541,6 +541,7 @@ const directDrawerCases = [
 		kind: "network_interface",
 		collection:
 			"/web/workspaces/multi-cloud-network-connect/manage/networking/legacy_network_configuration/network_interfaces",
+		drawerModes: ["direct"],
 	},
 	{
 		id: "route-b0956d1e2591934eea7e",
@@ -548,12 +549,61 @@ const directDrawerCases = [
 		name: `policy-${"r".repeat(86)}`,
 		kind: "service_policy_rule",
 		collection: "/web/workspaces/distributed-apps/namespaces/test-app/manage/service_policies/service_policy_rules",
+		drawerModes: ["direct"],
+	},
+	{
+		id: "route-eb8a297769ed6a77e0ff",
+		namespace: "test-app",
+		name: subject,
+		kind: "app_setting",
+		collection: "/web/workspaces/distributed-apps/namespaces/test-app/manage/ai_ml/app_settings",
+		drawerModes: modes,
+	},
+	{
+		id: "route-decb55567bb856bfadc3",
+		namespace: "test-app",
+		name: subject,
+		kind: "app_setting",
+		collection: "/web/workspaces/multi-cloud-app-connect/namespaces/test-app/security/ai_ml/app_settings",
+		drawerModes: modes,
+	},
+	{
+		id: "route-df1e6c0a39dbd3fc989d",
+		namespace: "test-app",
+		name: subject,
+		kind: "app_setting",
+		collection: "/web/workspaces/web-app-and-api-protection/namespaces/test-app/manage/ai_ml/app_settings",
+		drawerModes: modes,
+	},
+	{
+		id: "route-8b7e0328ef2ffd464954",
+		namespace: "test-app",
+		name: subject,
+		kind: "endpoint",
+		collection: "/web/workspaces/multi-cloud-app-connect/namespaces/test-app/manage/virtual_host/endpoints",
+		drawerModes: modes,
+	},
+	{
+		id: "route-77850cf9b23cb0791135",
+		namespace: "test-app",
+		name: subject,
+		kind: "advertise_policy",
+		collection: "/web/workspaces/multi-cloud-app-connect/namespaces/test-app/manage/virtual_host/advertise_policies",
+		drawerModes: ["direct"],
+	},
+	{
+		id: "route-15aff6db3933cc817b44",
+		namespace: "system",
+		name: subject,
+		kind: "fleet",
+		collection: "/web/workspaces/multi-cloud-network-connect/manage/site_management/legacy_configs/fleets",
+		drawerModes: ["direct"],
 	},
 ] as const;
 
-test.each(directDrawerCases.flatMap(fixture => modes.map(mode => [fixture, mode] as const)))(
+test.each(qualifiedDrawerCases.flatMap(fixture => modes.map(mode => [fixture, mode] as const)))(
 	"links the verified documented drawer or collection for %s in %s",
-	async ({ id, namespace, name, kind, collection }, mode) => {
+	async ({ id, namespace, name, kind, collection, drawerModes }, mode) => {
 		const route = consoleInventoryRoute(id)!;
 		const contract = documentedInventoryReportContract(route)!;
 		const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id" };
@@ -587,10 +637,9 @@ test.each(directDrawerCases.flatMap(fixture => modes.map(mode => [fixture, mode]
 				},
 			);
 		};
-		const target =
-			mode === "direct"
-				? `${base}${collection}(overlay:object-editor;mode=view;name=${name};namespace=${namespace};objectType=${kind})`
-				: base + collection;
+		const target = drawerModes.some(qualifiedMode => qualifiedMode === mode)
+			? `${base}${collection}(overlay:object-editor;mode=view;name=${name};namespace=${namespace};objectType=${kind})`
+			: base + collection;
 		const report = await read({ name, namespace, kind });
 		expect(report?.consoleLinks).toEqual(new Set([target]));
 		expect(report?.markdown).toContain(`## [${namespace}/${name}](<${target}>)`);
