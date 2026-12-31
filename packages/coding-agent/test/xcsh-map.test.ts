@@ -638,6 +638,130 @@ for (const [from, to, arrow, duration] of [
 	});
 }
 
+test("passes through fitted geographic waypoints in both directions", async () => {
+	await initTheme(false, "unicode");
+	const previousProtocol = TERMINAL.imageProtocol;
+	let data = selectRegionalEdges(groups, matches, {});
+	let renderRequests = 0;
+	let reducedMotion = false;
+	const explorer = new RegionalEdgeExplorer({
+		data: () => data,
+		mapStyle: () => "auto",
+		maxRows: () => 27,
+		reducedMotion: () => reducedMotion,
+		showImages: () => true,
+		requestRender: () => renderRequests++,
+	});
+	const image = spyOn(RegionalEdgeMapImage.prototype, "render").mockReturnValue(undefined);
+	let now = performance.now();
+	const clock = spyOn(performance, "now").mockImplementation(() => now);
+	setTerminalImageProtocol(ImageProtocol.Kitty);
+
+	const bounds = () => {
+		explorer.render(100);
+		return image.mock.lastCall![0].bounds;
+	};
+	const startAt = (query: string) => {
+		data = selectRegionalEdges(groups, matches, { query });
+		explorer.reset();
+		return bounds();
+	};
+	const entries = ["World", "North America", "Canada", "Montreal", "Toronto", "United States", "Dallas"];
+	const select = (name: string) => {
+		explorer.openDropdown(16);
+		explorer.handleInput("\x1b[H");
+		for (let i = 0; i < entries.indexOf(name); i++) explorer.handleInput("\x1b[B");
+		explorer.handleInput("\r");
+	};
+	const advance = async (milliseconds: number) => {
+		for (let elapsed = 0; elapsed < milliseconds; elapsed += 50) {
+			const before = renderRequests;
+			const deadline = Date.now() + 500;
+			now += 50;
+			while (renderRequests === before && Date.now() < deadline) await Bun.sleep(5);
+			expect(renderRequests).toBeGreaterThan(before);
+		}
+	};
+	const expectBounds = (expected: ReturnType<typeof bounds>) => {
+		for (const [axis, value] of bounds().entries()) expect(value).toBeCloseTo(expected[axis]!, 8);
+	};
+	try {
+		const fitted = new Map(entries.map(name => [name, startAt(name)] as const));
+		for (const [from, to, stops] of [
+			[
+				"World",
+				"Montreal",
+				[
+					["North America", 1200],
+					["Canada", 1200],
+					["Montreal", 1500],
+				],
+			],
+			[
+				"Montreal",
+				"World",
+				[
+					["Canada", 1500],
+					["North America", 1200],
+					["World", 1200],
+				],
+			],
+			[
+				"World",
+				"Canada",
+				[
+					["North America", 1200],
+					["Canada", 1200],
+				],
+			],
+			[
+				"North America",
+				"Montreal",
+				[
+					["Canada", 1200],
+					["Montreal", 1500],
+				],
+			],
+			[
+				"Toronto",
+				"Dallas",
+				[
+					["Canada", 1500],
+					["North America", 1200],
+					["United States", 1200],
+					["Dallas", 1500],
+				],
+			],
+		] as const) {
+			startAt(from);
+			select(to);
+			expectBounds(fitted.get(from)!);
+			for (const [waypoint, duration] of stops) {
+				await advance(duration);
+				expectBounds(fitted.get(waypoint)!);
+			}
+		}
+		startAt("World");
+		select("Montreal");
+		await advance(650);
+		const moving = bounds();
+		select("Canada");
+		expectBounds(moving);
+		await advance(1200);
+		expectBounds(fitted.get("Canada")!);
+
+		startAt("World");
+		reducedMotion = true;
+		select("Montreal");
+		expectBounds(fitted.get("Montreal")!);
+	} finally {
+		explorer.unmount();
+		clock.mockRestore();
+		image.mockRestore();
+		setTerminalImageProtocol(previousProtocol);
+	}
+}, 20_000);
+
 test("keeps the detailed metro land at the start of a zoom out", async () => {
 	await initTheme(false, "unicode");
 	const protocol = TERMINAL.imageProtocol;
