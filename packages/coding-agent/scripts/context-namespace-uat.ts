@@ -2157,7 +2157,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				for (const type of ["builtins", "empty"] as const) {
 					options.inventory = type;
 					await app.command("/namespace list");
-					await app.wait("Create an application namespace if your key has permission");
+					await app.wait(
+						"namespace creation guidance",
+						view =>
+							viewportContains(view, "Create an application namespace if your key has permission") ||
+							(view.includes("Create if permitted") && view.includes("/namespace create NAME")),
+					);
 					await app.wait(type === "builtins" ? "shared" : "0 namespaces visible to the active connection");
 				}
 				options.inventory = "partial";
