@@ -81,6 +81,7 @@ export interface StatusNotice {
 	end: string;
 	link: string;
 	affected: string[];
+	affectedIds?: string[];
 	updates: { at: string; body: string; status: string; affected: string[] }[];
 }
 
@@ -179,6 +180,16 @@ function notice(raw: unknown, kind: NoticeKind): StatusNotice {
 		start: text(data.scheduled_for),
 		end: text(data.scheduled_until ?? data.resolved_at),
 		link: webLink(data.shortlink),
+		affectedIds: [
+			...new Set(
+				[
+					...list(data.components).map(item => text(object(item).id)),
+					...list(data.incident_updates).flatMap(item =>
+						list(object(item).affected_components).map(affected => text(object(affected).code)),
+					),
+				].filter(Boolean),
+			),
+		],
 		affected: list(data.components).map(item => {
 			const value = component(item);
 			return [value.name, value.status].filter(Boolean).join(" · ");

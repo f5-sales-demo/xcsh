@@ -203,7 +203,10 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	preparedResponse?: () => string | { text: string; preparedAnswerFor: string } | undefined;
 	preparedAnalysis?: PreparedAnalysis;
 	/** Host-owned completion policy for the admitted prepared call, including errors. */
-	preparedToolAnswer?: (result: ToolResultMessage) => string | PreparedAnalysis | undefined;
+	preparedToolAnswer?: (
+		result: ToolResultMessage,
+		signal: AbortSignal,
+	) => string | PreparedAnalysis | undefined | Promise<string | PreparedAnalysis | undefined>;
 	/** Permit explicitly prepared local calls on chat-only routes. */
 	preparedCallsOnChat?: boolean;
 	/** After a prepared call, resume normal inference for the remaining work in this turn. */
