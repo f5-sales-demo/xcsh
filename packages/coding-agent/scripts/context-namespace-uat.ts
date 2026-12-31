@@ -35,7 +35,7 @@ import {
 	startupTranscriptToolPath,
 	virtualSitePath,
 } from "./context-namespace-uat-fixture";
-import { inventoryRouteInteractions } from "./inventory-route-interactions";
+import { inventoryCoverageInteractions, inventoryRouteInteractions } from "./inventory-route-interactions";
 import { createTerminalUatProfile, parseTerminalUatVariant } from "./terminal-uat-profile";
 
 const args = process.argv.slice(2);
@@ -44,6 +44,7 @@ const narrow = args.includes("--narrow");
 const searchOnly = args.includes("--search-only");
 const consoleSearch = args.includes("--console-search");
 const inventoryNavigation = args.includes("--inventory-navigation");
+const inventoryCoverage = args.includes("--inventory-coverage");
 const inventoryInteractions = args.includes("--inventory-interactions");
 const startupTranscript = args.includes("--startup-transcript");
 const consoleRouting = args.includes("--console-routing");
@@ -57,6 +58,7 @@ const [output, ...positional] = args.filter(
 			"--search-only",
 			"--console-search",
 			"--inventory-navigation",
+			"--inventory-coverage",
 			"--inventory-interactions",
 			"--startup-transcript",
 			"--console-routing",
@@ -71,11 +73,11 @@ if (
 	!output ||
 	(herdrMode && process.env.HERDR_ENV !== "1") ||
 	(narrow && !herdrMode) ||
-	(inventoryInteractions && herdrMode) ||
+	((inventoryCoverage || inventoryInteractions) && herdrMode) ||
 	(captureOverview && (herdrMode || !tenantOverviewOnly))
 )
 	throw new Error(
-		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --console-routing | --inventory-navigation | --inventory-interactions | --startup-transcript | --tenant-overview] [--capture-overview] [--size SIZE --theme THEME --symbols SYMBOLS]",
+		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --console-routing | --inventory-navigation | --inventory-coverage | --inventory-interactions | --startup-transcript | --tenant-overview] [--capture-overview] [--size SIZE --theme THEME --symbols SYMBOLS]",
 	);
 const variant = {
 	...parseTerminalUatVariant(variantArgs),
@@ -662,7 +664,14 @@ async function runInventoryNavigation(fixture: Fixture, profile: Profile) {
 			if (url.hostname === "registry.npmjs.org") return Response.json({ version: "0.159.0" });
 			if (url.hostname === "chatgpt.com") {
 				if (url.pathname === "/backend-api/codex/models" && options?.method === "GET")
-					return Response.json({ models: [{ slug: "gpt-6-luna" }, { slug: "gpt-6.1-terra" }, { slug: "gpt-6.2-sol" }] });
+					return Response.json({
+					models: [
+						{ slug: "gpt-6-luna" },
+						{ slug: "gpt-6.1-terra" },
+						{ slug: "gpt-6.2-sol" },
+						{ slug: "gpt-6.3-astra", default_reasoning_level: "high", supported_reasoning_levels: [{ effort: "high" }] },
+					],
+				});
 				await Bun.write(${JSON.stringify(unexpectedProviderCall)}, url.pathname);
 			}
 			return new Response(null, { status: 503 });
@@ -683,6 +692,19 @@ async function runInventoryNavigation(fixture: Fixture, profile: Profile) {
 		await app.ready();
 		await app.wait(":default");
 		await app.wait("Choose an application namespace");
+		if (inventoryCoverage) {
+			await inventoryCoverageInteractions(
+				fixture,
+				app,
+				async () => (await journals(profile.root)).flatMap(journal => journal.entries),
+				join(output, "inventory-coverage-receipt.json"),
+				checkoutRevision,
+				{ columns, rows },
+			);
+			assert.equal(await Bun.file(unexpectedProviderCall).exists(), false);
+			assert.deepEqual(fixture.failures, []);
+			return;
+		}
 		const baseline = fixture.requests.length;
 
 		app.send("/inventory", " ");
@@ -2628,7 +2650,7 @@ try {
 				const failures = await searchInteractions(fixture, profile);
 				assert.deepEqual(failures, [], "Every picker must render the caret after each edit");
 			} else if (consoleSearch) await runConsoleSearch(fixture, profile);
-			else if (inventoryNavigation) await runInventoryNavigation(fixture, profile);
+			else if (inventoryNavigation || inventoryCoverage) await runInventoryNavigation(fixture, profile);
 			else if (inventoryInteractions) {
 				fixture.options.familyCatalog = true;
 				await configureLiteLLM(fixture, profile);
