@@ -759,3 +759,100 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	30_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies Bot Deployment Status only from the stable deployment table and its scoped list read",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/demo";
+		const template = "/web/workspaces/bot-defense/namespaces/{ns}/manage/bot-policies/bot-deployment-status";
+		const path = template.replace("{ns}", "default");
+		const neighbor = "/web/workspaces/bot-defense/namespaces/default/manage/saved_filters";
+		const endpoint = "/api/shape/bot/custom/namespaces/default/bot_deployments";
+		const otherNamespace = endpoint.replace("/default/", "/system/");
+		const headers = [
+			"Date",
+			"Bot Infrastructure",
+			"Policies / Rule",
+			"Traffic Channel",
+			"Status",
+			"Modified By",
+			"Note",
+			"Actions",
+		];
+		const cases = [
+			{ name: "table and complete GET", path, headers, read: endpoint, valid: true, inspected: true },
+			{ name: "shell only", path, headers: [], read: "", valid: true, inspected: false },
+			{ name: "response only", path, headers: [], read: endpoint, valid: true, inspected: true },
+			{ name: "table only", path, headers, read: "", valid: true, inspected: false },
+			{ name: "different namespace", path, headers, read: otherNamespace, valid: true, inspected: false },
+			{ name: "invalid JSON", path, headers, read: endpoint, valid: false, inspected: false },
+			{
+				name: "different columns",
+				path,
+				headers: headers.map(h => (h === "Traffic Channel" ? "Channel" : h)),
+				read: endpoint,
+				valid: true,
+				inspected: true,
+			},
+			{ name: "neighboring route", path: neighbor, headers, read: endpoint, valid: true, inspected: undefined },
+		];
+		let current = cases[0]!;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			readOnly: true,
+			fetch: (async url => {
+				const pathname = new URL(String(url)).pathname;
+				if (pathname === prefix + endpoint || pathname === prefix + otherNamespace) {
+					return current.valid
+						? Response.json({ items: [] })
+						: new Response("{", { headers: { "content-type": "application/json" } });
+				}
+				if (pathname !== prefix + current.path) return new Response(null, { status: 404 });
+				const table = current.headers.length
+					? `<table><thead><tr>${current.headers.map(header => `<th>${header}</th>`).join("")}</tr></thead></table>`
+					: "";
+				const fetchList = current.read
+					? `fetch(${JSON.stringify(prefix + current.read)}).then(reply => reply.text());`
+					: "";
+				return new Response(`<main><h1>Bot Defense</h1>${table}</main><script>${fetchList}</script>`, {
+					headers: { "content-type": "text/html" },
+				});
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				for (const item of cases) {
+					current = item;
+					await browser.page.goto("about:blank");
+					const result = await visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: item.path,
+						template: item.path === path ? template : neighbor,
+						catalog,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2_500, action: 3_000 },
+					});
+					const ready = item === cases[0];
+					expect(result.result.outcome, item.name).toBe(ready ? "page-rendered" : "inconclusive");
+					expect(result.botDeploymentListInspected, item.name).toBe(item.inspected);
+					if (ready) expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				}
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);
