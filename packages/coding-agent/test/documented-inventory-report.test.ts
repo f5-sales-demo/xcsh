@@ -179,6 +179,44 @@ test.each(endpointPolicyCases)(
 	},
 );
 
+const infraProtectCases = [
+	["route-c0b27e132125d99b3510", "firewall_rules/infraprotect_firewall_rule", "infraprotect_firewall_rules"],
+	[
+		"route-693ae50e8304c2fb2069",
+		"firewall_rules/infraprotect_firewall_rule_group",
+		"infraprotect_firewall_rule_groups",
+	],
+	["route-9bdab2c6b0b2446dc63a", "firewall_rules/infraprotect_firewall_ruleset", "infraprotect_firewall_rulesets"],
+	["route-3e4fbcbb7796f5748336", "infraprotect_asn", "infraprotect_asns"],
+	["route-00c3c4d005cd389a7262", "infraprotect_deny_list_rule", "infraprotect_deny_list_rules"],
+	["route-c427d107f92262ae4f18", "infraprotect_tunnel", "infraprotect_tunnels"],
+] as const;
+
+test.each(infraProtectCases)("links the verified system InfraProtect collection %s", (id, page, collection) => {
+	const route = consoleInventoryRoute(id)!;
+	expect(route.scope).toEqual({ kind: "fixed", namespace: "system" });
+	expect(route.reader).toMatchObject({
+		kind: "collection",
+		path: `/api/infraprotect/namespaces/{namespace}/${collection}`,
+		modes,
+	});
+	for (const mode of modes) {
+		const base = mode === "direct" ? origin : `${origin}/managed_tenant/example-corp`;
+		expect(consoleInventoryLink({ base, mode, namespace: "default" }, route, "default")).toMatchObject({
+			url: `${base}/web/workspaces/ddos-and-transit-services/manage/${page}`,
+			routeId: id,
+			mode,
+			type: "list",
+			evidence: `xcsh-7140/${id}/${mode}`,
+		});
+	}
+});
+
+test("preserves the pending ASN Prefix Console coverage in both modes", () => {
+	const route = consoleInventoryRoute("route-52a706f1ebde3ba25148")!;
+	expect(route.consoleLinks).toEqual({ direct: null, managed_support: null });
+});
+
 function safeSchema(schema: Record<string, unknown>) {
 	return (
 		!schema.writeOnly &&

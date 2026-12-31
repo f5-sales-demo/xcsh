@@ -204,8 +204,58 @@ const requalifiedLists = [
 	kind: string,
 	priorStatus: string,
 ])[];
+// Scoped NUC Chrome replays for the six InfraProtect collections in xcsh#7140.
+const infraProtectCollections = [
+	[
+		"route-c0b27e132125d99b3510",
+		"firewall_rules/infraprotect_firewall_rule",
+		"infraprotect_firewall_rule",
+		"infraprotect_firewall_rules",
+	],
+	[
+		"route-693ae50e8304c2fb2069",
+		"firewall_rules/infraprotect_firewall_rule_group",
+		"infraprotect_firewall_rule_group",
+		"infraprotect_firewall_rule_groups",
+	],
+	[
+		"route-9bdab2c6b0b2446dc63a",
+		"firewall_rules/infraprotect_firewall_ruleset",
+		"infraprotect_firewall_ruleset",
+		"infraprotect_firewall_rulesets",
+	],
+	["route-3e4fbcbb7796f5748336", "infraprotect_asn", "infraprotect_asn", "infraprotect_asns"],
+	[
+		"route-00c3c4d005cd389a7262",
+		"infraprotect_deny_list_rule",
+		"infraprotect_deny_list_rule",
+		"infraprotect_deny_list_rules",
+	],
+	["route-c427d107f92262ae4f18", "infraprotect_tunnel", "infraprotect_tunnel", "infraprotect_tunnels"],
+] as const;
+const scopedInfraProtectList = "/api/infraprotect/namespaces/{namespace}/";
+const scopedRequalifiedLists = [
+	...requalifiedLists.map(binding => [...binding, "xcsh-7107"] as const),
+	...infraProtectCollections.flatMap(([id, page, kind, collection]) => {
+		const route = byId.get(id);
+		if (route?.workspace !== "ddos-and-transit-services" || route.bindings.page_namespace.type !== "absent")
+			throw new Error(`InfraProtect collection no longer matches its pinned workspace for ${id}`);
+		return modes.map(
+			mode =>
+				[
+					id,
+					mode,
+					`/web/workspaces/ddos-and-transit-services/manage/${page}`,
+					scopedInfraProtectList + collection,
+					kind,
+					"redirect",
+					"xcsh-7140",
+				] as const,
+		);
+	}),
+];
 const requalifiedListEvidence = new Map<string, string>();
-for (const [id, mode, template, listPath, kind, priorStatus] of requalifiedLists) {
+for (const [id, mode, template, listPath, kind, priorStatus, source] of scopedRequalifiedLists) {
 	const route = byId.get(id);
 	const key = `${id}/${mode}`;
 	if (
@@ -219,7 +269,7 @@ for (const [id, mode, template, listPath, kind, priorStatus] of requalifiedLists
 		requalifiedListEvidence.has(key)
 	)
 		throw new Error(`Requalified Console collection no longer matches the pinned route ${key}`);
-	requalifiedListEvidence.set(key, `xcsh-7107/${key}`);
+	requalifiedListEvidence.set(key, `${source}/${key}`);
 }
 // NUC Chrome verified each Endpoint Policy collection and the same-workspace
 // redirect from its Bot & Risk Policies parent in both access modes (xcsh#7135).
@@ -630,7 +680,18 @@ for (const { parent, child } of endpointPolicyBindings) {
 		parentRow.consoleLinks[mode] = receipt;
 	}
 }
-for (const [id, mode, , listPath] of requalifiedLists) {
+for (const [id, , kind, collection] of infraProtectCollections) {
+	const row = inventory.find(entry => entry.id === id);
+	if (
+		row?.scope.kind !== "fixed" ||
+		row.scope.namespace !== "system" ||
+		row.reader?.kind !== "collection" ||
+		row.reader.path !== scopedInfraProtectList + collection ||
+		row.reader.operation !== `ves.io.schema.${kind}.API.List`
+	)
+		throw new Error(`InfraProtect collection has no matching documented system List for ${id}`);
+}
+for (const [id, mode, , listPath] of scopedRequalifiedLists) {
 	const row = inventory.find(entry => entry.id === id);
 	if (
 		row?.reader?.kind !== "collection" ||
