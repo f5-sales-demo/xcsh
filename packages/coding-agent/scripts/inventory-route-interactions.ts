@@ -438,6 +438,66 @@ function observedSidebar(view: string): Outcome | undefined {
 		return "document";
 }
 
+export async function inventoryCoverageInteractions(
+	fixture: Fixture,
+	app: Terminal,
+	read: () => Promise<FileEntry[]>,
+	output: string,
+	source: string,
+	dimensions: { columns: number; rows: number },
+) {
+	const routes = consoleInventoryRoutes().filter(route => !route.reader);
+	assert.ok(routes.length, "No catalog-only destinations were planned");
+	const receipts: { route: string; mode: ConsoleAccess; note: string; rowRequests: 0 }[] = [];
+	const flatten = (value: string) => value.replace(/[│┃]/g, " ").replace(/\s+/g, " ").trim();
+	try {
+		for (const mode of ["direct", "managed_support"] as const) {
+			if (mode === "managed_support") {
+				app.send("/tenant alpha@alpha-id", "\r");
+				await app.wait(
+					"managed scope",
+					view => view.includes(":alpha:") || view.includes("Tenant Overview · alpha"),
+					12_000,
+				);
+				if (app.screen().includes("Apply model family")) {
+					app.send("\x1b");
+					await app.wait("closed provider picker", view => !view.includes("Apply model family"));
+				}
+			}
+			for (const route of routes) {
+				const previous = new Set(
+					(await read()).flatMap(entry => (entry.type === "custom_message" ? [entry.id] : [])),
+				);
+				const start = fixture.requests.length;
+				const modelStart = fixture.modelRequests.length;
+				const namespace = route.scope.kind === "namespace" ? " --namespace app-common" : "";
+				app.send(`/inventory --route ${route.id}${namespace}`, "\r");
+				const emitted = await waitForInventory(read, previous, route.id);
+				assert.ok(emitted, `${mode} ${route.id}: no fresh coverage card`);
+				const { card } = emitted;
+				const note = route.unavailable ?? "This Console destination has no verified list reader.";
+				assert.equal(card.state, "coverage", `${mode} ${route.id}: expected coverage`);
+				assert.equal(card.note, note);
+				assert.deepEqual(card.rows, []);
+				if (mode === "managed_support") assert.equal(card.tenant, "alpha");
+				assert.equal(card.examined, 0);
+				await app.wait(`${route.id} coverage guidance`, view => flatten(view).includes(flatten(note)));
+				assert.deepEqual(fixture.requests.slice(start), [], `${mode} ${route.id}: unexpected XC request`);
+				assert.equal(fixture.modelRequests.length, modelStart, `${mode} ${route.id}: unexpected model request`);
+				receipts.push({ route: route.id, mode, note, rowRequests: 0 });
+			}
+		}
+	} finally {
+		await writeFile(
+			output,
+			`${JSON.stringify({ source, dimensions, plannedRoutes: routes.length, receipts }, null, 2)}\n`,
+			{ mode: 0o600 },
+		);
+	}
+	assert.equal(receipts.length, routes.length * 2);
+	console.log(`PASS ${receipts.length} catalog-only inventory cases with zero row requests`);
+}
+
 export async function inventoryRouteInteractions(
 	fixture: Fixture,
 	app: Terminal,

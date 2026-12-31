@@ -18,7 +18,6 @@ import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
-import { PLAN_IMPLEMENTATION_PROMPT } from "../src/shared-interactions/conversation-plan";
 import { RequestUserInputTool } from "../src/tools/request-user-input";
 
 describe("InteractiveMode plan review rendering", () => {
@@ -776,7 +775,7 @@ describe("InteractiveMode plan review rendering", () => {
 				entry =>
 					entry.type === "message" &&
 					entry.message.role === "user" &&
-					JSON.stringify(entry.message.content).includes(PLAN_IMPLEMENTATION_PROMPT),
+					JSON.stringify(entry.message.content).includes("Implement the plan."),
 			);
 		expect(prompts).toHaveLength(1);
 		expect(await Bun.file(file).text()).toBe('{"format":"compact"}\n');

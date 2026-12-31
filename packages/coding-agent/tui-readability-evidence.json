@@ -72,14 +72,14 @@
       "2bbda348"
     ],
     "packages/coding-agent/src/map/regional-edge-explorer.ts": [
-      "adac8fe6",
-      "5fadf135",
-      "34f948cc",
-      "4100aab3",
-      "b8c44acd",
-      "f172e755",
-      "38e9f648",
-      "f9288666"
+      "dcae7f12",
+      "8402c535",
+      "2eef38e7",
+      "9580d3cb",
+      "6fe89439",
+      "49da5a6f",
+      "cf0b4bf4",
+      "4396b403"
     ],
     "packages/coding-agent/src/modes/components/agent-dashboard.ts": [
       "8f6b8437",
@@ -1081,49 +1081,49 @@
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 508,
+      "line": 505,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 510,
+      "line": 507,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 525,
+      "line": 522,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 526,
+      "line": 523,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 556,
+      "line": 553,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 562,
+      "line": 559,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 575,
+      "line": 572,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/map/regional-edge-explorer.ts",
-      "line": 650,
+      "line": 647,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },

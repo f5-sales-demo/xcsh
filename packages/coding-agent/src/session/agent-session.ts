@@ -465,8 +465,6 @@ import {
 	type ConversationPlan,
 	ConversationPlans,
 	PLAN_ACTIONS,
-	PLAN_IMPLEMENTATION_PROMPT,
-	PLAN_TEXT_IMPLEMENTATION_PROMPT,
 	type PlanAction,
 } from "../shared-interactions/conversation-plan";
 import type { InteractivePluginInstallRequest } from "../slash-commands/builtin-registry";
@@ -1696,7 +1694,7 @@ export class AgentSession {
 					},
 					undefined,
 					undefined,
-					[collaborationMode, approvedPlan],
+					{ messages: [collaborationMode, approvedPlan], family: this.#activeModelFamily() },
 				);
 				if (!switched) throw new Error("The fresh session was cancelled.");
 				await this.#emitSessionEvent({ type: "plan_resolved", planId, freshContext: true });
@@ -1706,8 +1704,8 @@ export class AgentSession {
 			}
 
 			const implementationPrompt = this.getModelActiveTools().length
-				? PLAN_IMPLEMENTATION_PROMPT
-				: PLAN_TEXT_IMPLEMENTATION_PROMPT;
+				? "Implement the plan."
+				: "This session has no execution tools. In your reply, deliver the parts of the approved plan that can be completed in text. For steps that require tools, provide a concrete procedure and state that those steps have not been performed.";
 			const admission = Promise.withResolvers<boolean>();
 			const turn = this.#submitPrompt(
 				implementationPrompt,
@@ -10669,7 +10667,7 @@ export class AgentSession {
 		prepare?: () => Promise<void>,
 		preview?: SessionNewPreview,
 		scope?: SessionTransitionScope,
-		initialMessages: CustomMessage[] = [],
+		initial?: { messages: CustomMessage[]; family?: ModelFamilySelection },
 	): Promise<boolean> {
 		if (preview) this.sessionManager.validateNewSessionPreview(preview, options);
 		const assertCurrent = this.#sessionTransitions.checkpoint(scope);
@@ -10695,7 +10693,14 @@ export class AgentSession {
 			this.#closeAllProviderSessions("new session");
 			await this.sessionManager.flush();
 			await this.sessionManager.newSession(options, preview);
+			if (initial?.family) {
+				this.sessionManager.appendCustomEntry("routing_event", {
+					type: "routing_family_state",
+					state: { modelFamily: initial.family },
+				});
+			}
 			this.#restoreModelFamilyFromBranch();
+			this.#familyReady = !!this.#committedFamily;
 			this.#preferSavedModelFamily = this.#allowSavedModelFamily;
 			this.#familyProblem = undefined;
 			this.agent.reset();
@@ -10711,10 +10716,11 @@ export class AgentSession {
 			this.#apiCatalogPreflightContext = undefined;
 			this.#terraformPreflightContext = false;
 
-			if (this.model && !this.#requireModelFamily)
+			if (this.model && (!this.#requireModelFamily || initial?.family))
 				this.sessionManager.appendModelChange(`${this.model.provider}/${this.model.id}`);
 			this.sessionManager.appendThinkingLevelChange(this.thinkingLevel);
 			this.sessionManager.appendServiceTierChange(this.serviceTier ?? null);
+			const initialMessages = initial?.messages ?? [];
 			for (const message of initialMessages) {
 				this.sessionManager.appendCustomMessageEntry(
 					message.customType,

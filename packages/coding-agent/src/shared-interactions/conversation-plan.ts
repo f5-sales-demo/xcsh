@@ -4,11 +4,8 @@ export const PLAN_ACTIONS = [
 	{ id: "stay", label: "No, stay in Plan mode", description: "Continue planning with the model." },
 ] as const;
 export type PlanAction = (typeof PLAN_ACTIONS)[number]["id"];
-export const PLAN_IMPLEMENTATION_PROMPT =
-	"Implement the approved plan using the tools available in this session, then report what you completed and verified. If a step cannot be carried out here, provide what you can in text and explain what remains blocked. Report only actions you actually performed.";
-export const PLAN_TEXT_IMPLEMENTATION_PROMPT =
-	"This session has no execution tools. In your reply, deliver the parts of the approved plan that can be completed in text. For steps that require tools, provide a concrete procedure and state that those steps have not been performed.";
-export const FRESH_PLAN_PREFIX = `${PLAN_IMPLEMENTATION_PROMPT} Treat the plan below as the source of user intent in this fresh context. Re-read files as needed.`;
+export const FRESH_PLAN_PREFIX =
+	"A previous agent produced the plan below to accomplish the user's task. Implement the plan in a fresh context. Treat the plan as the source of user intent, re-read files as needed, and carry the work through implementation and verification.";
 export interface ConversationPlan {
 	id: string;
 	itemId: string;
@@ -78,7 +75,7 @@ export class ConversationPlans {
 		return {
 			mode: "default",
 			freshContext: action === "fresh",
-			text: action === "fresh" ? `${FRESH_PLAN_PREFIX}\n\n${this.#current.markdown}` : PLAN_IMPLEMENTATION_PROMPT,
+			text: action === "fresh" ? `${FRESH_PLAN_PREFIX}\n\n${this.#current.markdown}` : "Implement the plan.",
 		};
 	}
 	/** Restore a durable conversation artifact, including a cancelled context switch. */

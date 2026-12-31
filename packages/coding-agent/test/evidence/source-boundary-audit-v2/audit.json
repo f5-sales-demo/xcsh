@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "20b65f8be0377a72a4bdf333bc616d561bd05493",
-  "fingerprint": "f74a402f4f266f99e3a74f85c5493dc99cfa206b03b20b86cd3a80c6011c5b63",
+  "revision": "9b56a07de4ba2023d86eee11ba8de6f804ca3563",
+  "fingerprint": "367a03a9235ab696e9c4125838227f30239121a9779a109e6136ab6471e5c376",
   "counts": {
     "total": 290,
     "components": 136,
@@ -3773,7 +3773,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "adac8fe65fadf13534f948cc4100aab3b8c44acdf172e75538e9f648f9288666",
+      "sha256": "dcae7f128402c5352eef38e79580d3cb6fe8943949da5a6fcf0b4bf44396b403",
       "exports": [
         "RegionalEdgeExplorer"
       ],
@@ -10261,7 +10261,6 @@
         "packages/coding-agent/test/http-load-balancer-resource.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
         "packages/coding-agent/test/interaction-parity.test.ts",
-        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/console-local-routing.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",

@@ -217,7 +217,7 @@ test("reviews, applies and resumes the production Gemini assignments through the
 	}
 });
 
-test("a Plan question, picker answer and image-bearing revision use Hydrogen before Default implementation", async () => {
+test.each(["implement", "fresh"] as const)("Hydrogen handles the Plan and Neon handles %s approval", async action => {
 	const h = await harness();
 	try {
 		const { session } = h;
@@ -313,8 +313,19 @@ test("a Plan question, picker answer and image-bearing revision use Hydrogen bef
 		});
 		await session.waitForIdle();
 		expect(session.conversationPlans.current?.markdown).toBe("Use the revised compact format.");
-		expect(await session.decidePlan(session.conversationPlans.current!.id, "implement")).toEqual({ accepted: true });
+		const sourceSession = session.sessionId;
+		expect(await session.decidePlan(session.conversationPlans.current!.id, action)).toEqual({ accepted: true });
 		await session.waitForIdle();
+		expect(session.modelFamily).toBe(family);
+		expect(session.committedModelFamily).toBe(family);
+		expect(session.sessionId === sourceSession).toBe(action === "implement");
+		await h.manager.flush();
+		const resumed = await h.resume();
+		try {
+			expect(resumed.committedModelFamily).toBe(family);
+		} finally {
+			await resumed.dispose();
+		}
 		expect(requests).toEqual([
 			{ model: "gemini-4-hydrogen", effort: "xhigh" },
 			{ model: "gemini-4-hydrogen", effort: "xhigh" },
