@@ -15,13 +15,17 @@ import {
 } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import type { TUI } from "@f5-sales-demo/pi-tui";
+import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import contextRegression from "../bench/capability-routing/context-regression.json";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { createProjectMarketplaceManager } from "../src/extensibility/plugins/marketplace/project-manager";
 import { EMBEDDED_TERRAFORM_DOCUMENTATION } from "../src/internal-urls/terraform-documentation-assets.generated";
+import { submitInteractiveInput } from "../src/main";
 import type { ArtifactConversation } from "../src/modes/components/artifact-reader";
+import { InteractiveMode } from "../src/modes/interactive-mode";
 import { runPrintMode } from "../src/modes/print-mode";
+import { type RpcCommand, runRpcMode } from "../src/modes/rpc/rpc-mode";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import { canReadFreshHttpInventory } from "../src/routing/context-admission";
@@ -32,7 +36,14 @@ import {
 	isHolmesEvidenceOnly,
 	resumeHolmesIntent,
 } from "../src/routing/holmes-intent";
-import { ABLITERATION_FAMILY_ID } from "../src/routing/model-families";
+import {
+	ABLITERATION_FAMILY_ID,
+	MODEL_FAMILIES,
+	MODEL_FAMILY_IDS,
+	type ModelFamilyId,
+} from "../src/routing/model-families";
+import type { ModelFamilyDefinition } from "../src/routing/model-family-registry";
+import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER, VertexFamilyAccess } from "../src/routing/vertex-family-access";
 import { createAgentSession } from "../src/sdk";
 import { browserScreenshotHref, readBrowserScreenshot } from "../src/services/browser-screenshots";
 import {
@@ -42,7 +53,9 @@ import {
 } from "../src/services/context-execution";
 import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { ContextService } from "../src/services/xcsh-context";
+import type { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
+import { HistoryStorage } from "../src/session/history-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { handleSupport } from "../src/slash-commands/support";
 import { authenticatedFixtureStatus, fixtureContextId, saveContextFixture } from "./context-fixture";
@@ -79,6 +92,66 @@ const execution = {
 	environment: { XCSH_API_URL: "https://xc.example.test" },
 	sensitiveKeys: [],
 };
+
+async function replayRpcPrompt(session: AgentSession, message: string) {
+	const disconnected = new Error("Fixture finished reading RPC frames");
+	const encoder = new TextEncoder();
+	let controller!: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>;
+	const commands = new ReadableStream<Uint8Array<ArrayBuffer>>({
+		start(input) {
+			controller = input;
+		},
+	});
+	const send = (command: RpcCommand) => controller.enqueue(encoder.encode(`${JSON.stringify(command)}\n`));
+	const input = vi.spyOn(Bun.stdin, "stream").mockReturnValue(commands);
+	const completed = Promise.withResolvers<void>();
+	const frames: Array<{
+		type: string;
+		command?: string;
+		success?: boolean;
+		message?: Pick<AssistantMessage, "role" | "stopReason">;
+	}> = [];
+	const output = vi.spyOn(process.stdout, "write").mockImplementation(chunk => {
+		const frame = JSON.parse(String(chunk)) as (typeof frames)[number];
+		frames.push(frame);
+		if (frame.type === "agent_end" || (frame.command === "prompt" && frame.success === false)) {
+			completed.resolve();
+		}
+		return true;
+	});
+	const subscribe = session.subscribe.bind(session);
+	const unsubscriptions: Array<() => void> = [];
+	const subscription = vi.spyOn(session, "subscribe").mockImplementation(listener => {
+		const unsubscribe = subscribe(listener);
+		unsubscriptions.push(unsubscribe);
+		return unsubscribe;
+	});
+	const timeout = setTimeout(() => completed.reject(new Error("Timed out waiting for the RPC answer")), 5_000);
+	const finished = runRpcMode(session).catch(error => error);
+	try {
+		send({ type: "get_state", id: "family" });
+		send({ type: "prompt", id: "linked", message });
+		await Promise.race([
+			completed.promise,
+			finished.then(error => {
+				throw error;
+			}),
+		]);
+	} finally {
+		clearTimeout(timeout);
+		// The subprocess entry point exits on EOF. Reject the fixture stream to unwind the in-process replay.
+		controller.error(disconnected);
+		const result = await finished;
+		for (const unsubscribe of unsubscriptions) unsubscribe();
+		subscription.mockRestore();
+		input.mockRestore();
+		output.mockRestore();
+		expect(result).toBe(disconnected);
+	}
+	return frames;
+}
+
+const testFamily = "fixture/holmes";
 const familyIds = {
 	"litellm/anthropic": {
 		utility: "claude-haiku-5-5",
@@ -93,14 +166,43 @@ const familyIds = {
 		frontier: "gpt-6.1-terra",
 		plan: "gpt-6.3-astra",
 	},
+	[VERTEX_FAMILY_ID]: {
+		utility: "gemini-helium",
+		balanced: "gemini-4-neon",
+		frontier: "gemini-4-argon",
+		plan: "gemini-4-hydrogen",
+	},
 	[ABLITERATION_FAMILY_ID]: {
 		utility: "abliterated-model-large-flash",
 		balanced: "abliterated-model-large-flash-v2",
 		frontier: "abliterated-model-large-v2",
 		plan: "arlen-1",
 	},
+	[testFamily]: {
+		utility: "fixture-utility",
+		balanced: "fixture-balanced",
+		frontier: "fixture-frontier",
+		plan: "fixture-plan",
+	},
 };
 type FixtureFamilyId = keyof typeof familyIds;
+const registeredFamilies = MODEL_FAMILY_IDS as ModelFamilyId[];
+const familyTransports = {
+	"litellm/anthropic": { provider: "anthropic", api: "anthropic-messages" },
+	"litellm/openai": { provider: "litellm", api: "openai-responses" },
+	"openai-codex/openai": { provider: "openai-codex", api: "openai-codex-responses" },
+	[VERTEX_FAMILY_ID]: { provider: VERTEX_FAMILY_PROVIDER, api: "google-vertex" },
+	[ABLITERATION_FAMILY_ID]: { provider: "abliteration", api: ABLITERATION_ROUTES.abliteration.api },
+	[testFamily]: { provider: "openai", api: "openai-responses" },
+} satisfies Record<FixtureFamilyId, Pick<Model, "provider" | "api">>;
+
+test("replays the shared Holmes scenarios for every registered model family", () => {
+	expect(
+		Object.keys(familyIds)
+			.filter(id => id !== testFamily)
+			.sort(),
+	).toEqual([...MODEL_FAMILY_IDS].sort());
+});
 
 function enableFamily(
 	registry: ModelRegistry,
@@ -108,41 +210,42 @@ function enableFamily(
 	configure?: (model: Model, tier: string) => void,
 ) {
 	const ids = familyIds[family];
-	const provider =
-		family === ABLITERATION_FAMILY_ID
-			? "abliteration"
-			: family === "litellm/anthropic"
-				? "anthropic"
-				: family === "litellm/openai"
-					? "litellm"
-					: "openai-codex";
+	const vertex = family === VERTEX_FAMILY_ID;
+	const { provider, api } = familyTransports[family];
 	const baseUrl =
 		provider === "abliteration" ? ABLITERATION_ROUTES.abliteration.baseUrl : "https://fixture.example.test";
-	const api =
-		provider === "abliteration"
-			? ABLITERATION_ROUTES.abliteration.api
-			: family === "litellm/anthropic"
-				? "anthropic-messages"
-				: family === "litellm/openai"
-					? "openai-responses"
-					: "openai-codex-responses";
 	const tiers = Object.fromEntries(
 		Object.entries(ids).map(([tier, id]) => [
 			tier,
-			{
-				...getBundledModel("anthropic", "claude-sonnet-4-5")!,
-				provider,
-				baseUrl,
-				api,
-				id,
-				...(tier === "plan" && {
-					thinking: createThinkingConfig([Effort.High, Effort.Max], "effort", Effort.High),
-				}),
-				...(provider === "abliteration" && { input: tier === "frontier" ? ["text"] : ["text", "image"] }),
-				litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 3_600_000 },
-			} satisfies Model,
+			vertex
+				? { ...getBundledModel(VERTEX_FAMILY_PROVIDER, id)! }
+				: ({
+						...getBundledModel("anthropic", "claude-sonnet-4-5")!,
+						provider,
+						baseUrl,
+						api,
+						id,
+						...((tier === "plan" || (family === "litellm/openai" && tier === "frontier")) && {
+							thinking: createThinkingConfig([Effort.High, Effort.Max], "effort", Effort.High),
+						}),
+						...(provider === "abliteration" && { input: tier === "frontier" ? ["text"] : ["text", "image"] }),
+						litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 3_600_000 },
+					} satisfies Model),
 		]),
 	) as Record<keyof typeof ids, Model>;
+	if (vertex) {
+		const access = new VertexFamilyAccess({
+			getProject: () => "holmes-fixture-project",
+			getSelection: () => ({ id: 1, loginId: "holmes-fixture-login" }),
+			getToken: async () => "synthetic-key",
+			fetch: async (url, init) => {
+				expect(url).toContain("/projects/holmes-fixture-project/locations/global/publishers/google/models/");
+				expect(new Headers(init.headers).get("authorization")).toBe("Bearer synthetic-key");
+				return new Response("data: {}\n\n", { headers: { "Content-Type": "text/event-stream" } });
+			},
+		});
+		Object.defineProperty(registry, "vertexFamilyAccess", { value: access });
+	}
 	for (const [tier, model] of Object.entries(tiers)) configure?.(model, tier);
 	const regular = registry.getAvailable().filter(model => model.provider !== provider);
 	vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue(
@@ -926,9 +1029,22 @@ describe("Holmes initial intent", () => {
 				if (path.endsWith("/restricted-pool"))
 					return Response.json({ message: "Synthetic denial" }, { status: 403 });
 				if (path.endsWith("/iris"))
-					return Response.json({ metadata: { name: "iris", namespace: "demo" }, spec: { port: 8443 } });
+					return Response.json({
+						metadata: { name: "iris", namespace: "demo" },
+						spec: { port: 8443, healthcheck: [{ name: "readiness", namespace: "demo" }] },
+					});
+				if (path === "/api/config/namespaces/demo/healthchecks/readiness")
+					return Response.json({
+						metadata: { name: "readiness", namespace: "demo" },
+						spec: { interval: 17, http_health_check: { path: "/ready" } },
+					});
 				if (path.endsWith("/cypress"))
 					return Response.json({ metadata: { name: "cypress", namespace: "demo" }, spec: { port: 443 } });
+				if (path.endsWith("/without-check"))
+					return Response.json({
+						metadata: { name: "without-check", namespace: "demo" },
+						spec: { healthcheck: [] },
+					});
 				if (path.endsWith("/orchid"))
 					return Response.json({
 						metadata: { name: "wrong-object", namespace: "staging" },
@@ -941,7 +1057,23 @@ describe("Holmes initial intent", () => {
 		try {
 			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
 			const tiers = enableFamily(registry, family);
-			const open = async (manager: SessionManager) =>
+			if (family === testFamily) {
+				const plan = Object.values(tiers).find(model => model.id === familyIds[testFamily].plan)!;
+				const models = { utility: tiers.utility, balanced: tiers.balanced, frontier: tiers.frontier };
+				Reflect.set(MODEL_FAMILIES, testFamily, {
+					name: "Fixture",
+					label: "Holmes fixture",
+					connection: "Fixture",
+					group: { id: "fixture", label: "Fixture" },
+					provider: () => tiers.balanced.provider,
+					available: () => [...Object.values(models), plan],
+					inspect: () => ({ models, plan }),
+					review: async () => ({ models, plan }),
+					planModel: { id: plan.id, effort: Effort.High },
+				} satisfies ModelFamilyDefinition);
+				registeredFamilies.push(testFamily as ModelFamilyId);
+			}
+			const open = async (manager: SessionManager, modelFamily?: FixtureFamilyId) =>
 				(
 					await createAgentSession({
 						cwd,
@@ -950,7 +1082,8 @@ describe("Holmes initial intent", () => {
 						useDefaultContext: false,
 						authStorage: auth,
 						modelRegistry: registry,
-						modelFamily: family,
+						// The test-only definition is installed for this replay and removed on exit.
+						modelFamily: modelFamily as ModelFamilyId | undefined,
 						settings: Settings.isolated({
 							"compaction.enabled": false,
 							"bash.environment": {
@@ -968,7 +1101,7 @@ describe("Holmes initial intent", () => {
 						toolNames: ["xcsh_api"],
 					})
 				).session;
-			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
+			session = await open(SessionManager.create(cwd, join(cwd, "sessions")), family);
 			expect(session.resolveRoleModelWithThinking("default")).toMatchObject({
 				model: tiers.balanced,
 				thinkingLevel: family === ABLITERATION_FAMILY_ID ? Effort.High : Effort.Medium,
@@ -978,6 +1111,7 @@ describe("Holmes initial intent", () => {
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			const classifiers: string[] = [];
 			const answerModels: string[] = [];
+			let answerText = "Fixture answer.";
 			const streamAnswer: StreamFn = (model, context) => {
 				const classifier = context.systemPrompt?.startsWith("Classify the question.");
 				const route = JSON.stringify(context.messages).includes(missingQuestion)
@@ -999,7 +1133,7 @@ describe("Holmes initial intent", () => {
 				expect(model.api).toBe(tiers.balanced.api);
 				const result: AssistantMessage = {
 					role: "assistant",
-					content: [{ type: "text", text: classifier ? JSON.stringify(route) : "Fixture answer." }],
+					content: [{ type: "text", text: classifier ? JSON.stringify(route) : answerText }],
 					api: model.api,
 					provider: model.provider,
 					model: model.id,
@@ -1140,6 +1274,8 @@ describe("Holmes initial intent", () => {
 			if (!file) throw new Error("Expected a saved session");
 			await session.dispose();
 			session = await open(await SessionManager.open(file));
+			expect(session.modelFamily).toBe(family);
+			expect(session.sessionFile).toBe(file);
 			applySavedFixture(session, server.url.origin, "synthetic");
 			session.agent.streamFn = streamAnswer;
 			await session.prompt("Say hello after reopening.");
@@ -1172,15 +1308,20 @@ describe("Holmes initial intent", () => {
 
 			expect(answerModels.at(-2)).toBe(tiers.utility.id);
 			const previous = classifiers.length;
-			vi.spyOn(registry, "getApiKey").mockImplementation(async model =>
-				model.id === tiers.utility.id ? undefined : "synthetic-key",
-			);
-			await session.prompt(question);
-			expect(classifiers.slice(previous)).toEqual([tiers.balanced.id]);
-			expect(recorded().at(-1)).toMatchObject({
-				family,
-				classifierModel: `${tiers.balanced.provider}/${tiers.balanced.id}`,
-			});
+			let classifierAfterReview = tiers.utility;
+			if (family !== VERTEX_FAMILY_ID) {
+				vi.spyOn(registry, "getApiKey").mockImplementation(async model =>
+					model.id === tiers.utility.id ? undefined : "synthetic-key",
+				);
+				await session.prompt(question);
+				classifierAfterReview = tiers.balanced;
+				expect(classifiers.slice(previous)).toEqual([classifierAfterReview.id]);
+				expect(recorded().at(-1)).toMatchObject({
+					family,
+					classifierModel: `${classifierAfterReview.provider}/${classifierAfterReview.id}`,
+				});
+			}
+			const beforeClassifierFailure = classifiers.length;
 			session.agent.streamFn = (model, context, options) => {
 				if (context.systemPrompt?.startsWith("Classify the question.")) {
 					classifiers.push(model.id);
@@ -1191,10 +1332,14 @@ describe("Holmes initial intent", () => {
 			const beforeFailure = requests.length;
 			await session.prompt(question);
 			expect(requests).toHaveLength(beforeFailure);
-			expect(classifiers.slice(previous)).toEqual([tiers.balanced.id, tiers.balanced.id]);
+			expect(classifiers.slice(beforeClassifierFailure)).toEqual([classifierAfterReview.id]);
 			expect(answerModels.at(-1)).toBe(tiers.frontier.id);
 			session.agent.streamFn = streamAnswer;
 			await session.prompt("Compare origin pools iris and restricted-pool in namespace demo.");
+			expect(requests.slice(beforeFailure).sort()).toEqual([
+				"GET /api/config/namespaces/demo/origin_pools/iris",
+				"GET /api/config/namespaces/demo/origin_pools/restricted-pool",
+			]);
 			expect(packets.at(-1)?.messages).toContain("Access denied (HTTP 403)");
 			expect(packets.at(-1)?.messages).toContain("8443");
 			const afterComparison = requests.length;
@@ -1220,6 +1365,136 @@ describe("Holmes initial intent", () => {
 			expect(text).toContain("8000");
 			expect(text).toContain("does not establish TLS");
 
+			const linkedQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
+			const linkedReads = [
+				"GET /api/config/namespaces/demo/origin_pools/iris",
+				"GET /api/config/namespaces/demo/healthchecks/readiness",
+			];
+			const beforeLinkedRead = requests.length;
+			const beforeLinkedAnswer = answerModels.length;
+			await session.prompt(linkedQuestion);
+			expect(requests.slice(beforeLinkedRead)).toEqual(linkedReads);
+			expect(answerModels.slice(beforeLinkedAnswer)).toEqual([tiers.balanced.id]);
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				model: tiers.balanced.id,
+				content: [{ type: "text", text: "Fixture answer." }],
+			});
+
+			const beforePrintRead = requests.length;
+			const beforePrintAnswer = answerModels.length;
+			const output = vi.spyOn(process.stdout, "write");
+			try {
+				expect(
+					await runPrintMode(session, {
+						mode: "text",
+						initialMessage: linkedQuestion,
+					}),
+				).toBe(0);
+				expect(output.mock.calls.map(([line]) => line)).toEqual(["Fixture answer.\n"]);
+			} finally {
+				output.mockRestore();
+			}
+			expect(requests.slice(beforePrintRead)).toEqual(linkedReads);
+			expect(answerModels.slice(beforePrintAnswer)).toEqual([tiers.balanced.id]);
+			expect(packets.at(-1)?.toolResults.map(result => result.isError)).toEqual([false, false]);
+			expect(packets.at(-1)?.messages).toContain("/ready");
+
+			await Settings.init({ cwd, inMemory: true });
+			await initTheme();
+			const terminal = new VirtualTerminal(110, 32);
+			const promptHistory = HistoryStorage.open(join(cwd, "prompt-history.db"));
+			const historyOpen = vi.spyOn(HistoryStorage, "open").mockReturnValue(promptHistory);
+			let mode: InteractiveMode;
+			try {
+				mode = new InteractiveMode(session, "test");
+			} catch (error) {
+				promptHistory.close();
+				throw error;
+			} finally {
+				historyOpen.mockRestore();
+			}
+			mode.ui.terminal = terminal;
+			const beforeTuiRead = requests.length;
+			const beforeTuiAnswer = answerModels.length;
+			answerText = "Fixture linked check rendered.";
+			try {
+				await mode.init();
+				const pending = mode.getUserInput();
+				terminal.sendInput(`\x1b[200~${linkedQuestion}\x1b[201~`);
+				terminal.sendInput("\r");
+				await submitInteractiveInput(mode, session, await pending);
+				await terminal.flush();
+				expect(terminal.getScrollBuffer().filter(line => line.includes(answerText))).toHaveLength(1);
+			} finally {
+				mode.stop();
+				answerText = "Fixture answer.";
+			}
+			expect(requests.slice(beforeTuiRead)).toEqual(linkedReads);
+			expect(answerModels.slice(beforeTuiAnswer)).toEqual([tiers.balanced.id]);
+
+			const beforeRpcRead = requests.length;
+			const beforeRpcAnswer = answerModels.length;
+			const frames = await replayRpcPrompt(session, linkedQuestion);
+			expect(frames).toContainEqual(
+				expect.objectContaining({
+					command: "get_state",
+					success: true,
+					data: expect.objectContaining({ modelFamily: family }),
+				}),
+			);
+			expect(frames).toContainEqual(expect.objectContaining({ command: "prompt", success: true }));
+			const assistantFrames = frames.filter(
+				frame => frame.type === "message_end" && frame.message?.role === "assistant",
+			);
+			expect(assistantFrames.map(frame => frame.message?.stopReason)).toEqual(["toolUse", "toolUse", "stop"]);
+			expect(assistantFrames.at(-1)?.message).toMatchObject({
+				model: tiers.balanced.id,
+				content: [{ type: "text", text: "Fixture answer." }],
+			});
+			expect(requests.slice(beforeRpcRead)).toEqual(linkedReads);
+			expect(answerModels.slice(beforeRpcAnswer)).toEqual([tiers.balanced.id]);
+
+			const beforeEmptyRead = requests.length;
+			const beforeEmptyAnswer = answerModels.length;
+			await session.prompt(
+				"Show the health check configuration linked from origin pool without-check in namespace demo.",
+			);
+			expect(requests.slice(beforeEmptyRead)).toEqual([
+				"GET /api/config/namespaces/demo/origin_pools/without-check",
+			]);
+			expect(answerModels.slice(beforeEmptyAnswer)).toEqual([tiers.balanced.id]);
+			expect(packets.at(-1)?.toolResults).toHaveLength(1);
+			expect(packets.at(-1)?.messages).toContain("without-check");
+
+			const activeSession = session;
+			const planDispatches: Array<{ model: string; effort?: Effort; apiKey?: string }> = [];
+			session.agent.streamFn = async (model, context, options) => {
+				const authorization = await activeSession.authorizeFamilyAnswerRequest(model, context.messages);
+				planDispatches.push({
+					model: model.id,
+					effort: authorization.planEffort ?? options?.reasoning,
+					apiKey: authorization.apiKey,
+				});
+				return fixtureStream(fixtureReply(model, [{ type: "text", text: "Fixture Plan answer." }]));
+			};
+			await session.setPlanModeState({ enabled: true });
+			await session.applyPlanModeModel();
+			const messagesBeforePlan = session.messages.length;
+			const requestsBeforePlan = requests.length;
+			await session.prompt("Plan how to document the project.");
+			const assignments = familyIds[family];
+			const planModel = "plan" in assignments ? assignments.plan : tiers.frontier.id;
+			const planEffort =
+				family === VERTEX_FAMILY_ID ? Effort.XHigh : family === ABLITERATION_FAMILY_ID ? Effort.Max : Effort.High;
+			expect(planDispatches).toEqual([{ model: planModel, effort: planEffort, apiKey: "synthetic-key" }]);
+			expect(requests).toHaveLength(requestsBeforePlan);
+			expect(session.messages.slice(messagesBeforePlan).filter(message => message.role === "assistant")).toEqual([
+				expect.objectContaining({ model: planModel, content: [{ type: "text", text: "Fixture Plan answer." }] }),
+			]);
+			await session.leavePlanMode();
+			session.agent.streamFn = streamAnswer;
+
 			if (family === ABLITERATION_FAMILY_ID) {
 				await session.prompt("Compare the images.", {
 					images: [
@@ -1236,6 +1511,10 @@ describe("Holmes initial intent", () => {
 			}
 		} finally {
 			await session?.dispose();
+			if (family === testFamily && Reflect.deleteProperty(MODEL_FAMILIES, testFamily)) {
+				const index = registeredFamilies.indexOf(testFamily as ModelFamilyId);
+				if (index >= 0) registeredFamilies.splice(index, 1);
+			}
 			auth.close();
 			server.stop(true);
 			await rm(cwd, { recursive: true, force: true });
@@ -1440,7 +1719,7 @@ describe("Holmes initial intent", () => {
 	}, 30_000);
 });
 
-for (const family of Object.keys(familyIds) as FixtureFamilyId[]) {
+for (const family of MODEL_FAMILY_IDS) {
 	test(`routes inline inventory and isolated analysis through the qualified ${family} assignments`, async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-inventory-session-"));
 		const auth = await AuthStorage.create(join(cwd, "auth.db"));
