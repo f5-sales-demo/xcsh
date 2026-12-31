@@ -54,6 +54,14 @@ if TYPE_CHECKING:
     import pathlib
 
 PLUGIN_STATUS_TIMEOUT_SECONDS = 90
+CONTEXT_CHANGED = (
+    "The active F5 XC context or namespace changed. "
+    "Resubmit the request in the intended scope."
+)
+NAMESPACE_CONTEXT_GUIDANCE = (
+    "Choose an F5 XC profile with /context first.",
+    CONTEXT_REQUIRED,
+)
 
 PLUGIN_FIXTURE = """import fs from 'node:fs';
 export default function fixture(pi) {
@@ -138,9 +146,17 @@ class ScenarioRun:
         """Create one evidence directory and independent transport fixture."""
         self.options, self.scenario = options, scenario
         self.run_name = scenario + "-" + str(repetition)
-        self.expects_context_rejection = expects_context_admission(
-            scenario, options.fingerprint["version"]
+        version = options.fingerprint["version"]
+        self.expects_context_rejection = expects_context_admission(scenario, version)
+        version_match = re.match(
+            r"(?:xcsh/)?([0-9]+)\.([0-9]+)\.([0-9]+)(?:$|[-+])", version
         )
+        self.expects_namespace_revocation = (
+            scenario == "admitted-namespace"
+            and version_match is not None
+            and tuple(map(int, version_match.groups())) >= (35, 3, 1)
+        )
+        self.admitted_provider_count = 0
         self.private = options.output / "private" / self.run_name
         self.private.mkdir(parents=True, mode=0o700)
         self.fixture = Fixture(
@@ -306,11 +322,16 @@ class ScenarioRun:
             if self.scenario == "no-context":
                 self.active_terminal.send("/namespace default\r")
                 self.active_terminal.wait(
-                    lambda: (
-                        "Choose an F5 XC profile with /context first."
-                        in self.active_terminal.screen.text()
+                    lambda: any(
+                        message in self.active_terminal.screen.text()
+                        for message in NAMESPACE_CONTEXT_GUIDANCE
                     ),
                     "no-context-rejection",
+                )
+                guidance = next(
+                    message
+                    for message in NAMESPACE_CONTEXT_GUIDANCE
+                    if message in self.active_terminal.screen.text()
                 )
                 self.evidence.observations.update(
                     selectionFeedback=True,
@@ -318,7 +339,7 @@ class ScenarioRun:
                 )
                 self.active_terminal.capture(
                     "no-context-rejection",
-                    required=("Choose an F5 XC profile with /context first.",),
+                    required=(guidance,),
                     forbidden=("Unhandled Rejection",),
                 )
             else:
@@ -582,6 +603,7 @@ class ScenarioRun:
             self.active_terminal.wait(
                 self.fixture.gates.gated.is_set, "admitted-a-request", seconds=120
             )
+            self.admitted_provider_count = len(self.fixture.events.provider)
             if self.scenario == "admitted-context":
                 self.activate_context_b()
             else:
@@ -654,6 +676,8 @@ class ScenarioRun:
             ):
                 fail("local clarification changed the visible context")
             required += (CONTEXT_REQUIRED,)
+        if self.expects_namespace_revocation:
+            required += ("The active F5 XC context or namespace changed.",)
         self.active_terminal.capture(
             "completion",
             required=required,
@@ -716,6 +740,35 @@ class ScenarioRun:
                     "tenant switch did not cancel the original turn under its admitted scope"
                 )
             self.evidence.observations["previousTenantTurnCancelled"] = True
+            return
+        if self.expects_namespace_revocation:
+            namespace_admissions = [
+                (
+                    request["method"],
+                    request["context"],
+                    request["credentialMatches"],
+                    request["path"],
+                    request["status"],
+                )
+                for request in requests
+                if "/http_loadbalancers" in request["path"]
+            ]
+            expected_namespace_admission = (
+                "GET",
+                "context-a",
+                True,
+                API_PATH.replace("{namespace}", "example-old"),
+                503,
+            )
+            if (
+                namespace_admissions != [expected_namespace_admission]
+                or len(self.fixture.events.provider) != self.admitted_provider_count
+                or not messages
+                or messages[-1].get("stopReason") != "error"
+                or CONTEXT_CHANGED not in messages[-1].get("errorMessage", "")
+            ):
+                fail("namespace switch did not stop the retry and follow-up inference")
+            self.evidence.observations["previousNamespaceTurnRevoked"] = True
             return
         if self.scenario == "admitted-namespace":
             expected.update(
@@ -845,7 +898,7 @@ class ScenarioRun:
                 expected,
                 self.evidence.observations,
             )
-            if self.scenario == "admitted-context":
+            if self.scenario == "admitted-context" or self.expects_namespace_revocation:
                 self.evidence.receipt.update(second)
             self.evidence.receipt["subsequentAdmission"] = second
 
