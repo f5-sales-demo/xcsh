@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7472789ba60738082d274e779e2c493d64e34f71",
-  "fingerprint": "02dd465d7ccda2c5fbd1c5d51b2c3962ebe66975b18e03c4279ce9b9b545ee50",
+  "revision": "b1db75e36e42bae0022fa83d4311490c0db71d01",
+  "fingerprint": "b0e7e7c9299e62e0795dced5e07e95dfe87cbd6c605479ce3abe76c17427b639",
   "counts": {
     "total": 289,
     "components": 135,
@@ -4299,7 +4299,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "4b8878334d2120ead6be8a31be1c7f4aca064a32413fa953e657de11690517ff",
+      "sha256": "eb598026d487628f9809051c7aa920ccd2a49c5fa41dbc33a3df9fd76004675b",
       "exports": [
         "ArtifactConversation",
         "ArtifactConversationHandle",
@@ -4527,7 +4527,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "76d079ef9f93498a41c104db579f21418257a111ae1da67ec6c1f50cf506f755",
+      "sha256": "8dbcf8481977369ca35a55d93a752f6ab061ceb547533f91e9c56fc9d785ee4c",
       "exports": [
         "CloudstatusPopList"
       ],
@@ -7628,7 +7628,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "3e408a98bdae547be4b4de90fcef93598c7bdea5ebd9397bce15359375245675",
+      "sha256": "c34fc51e04dbe674392725f9765ca9433d5ab80b1d792c91a482df21bfd6fef6",
       "exports": [
         "SavedScreenshot",
         "ScreenshotGallery",
@@ -11687,7 +11687,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "409dae1e86adc910f865e0f4548711de2c15d9300c13cc4d7c79ad4cbfb05d78",
+      "sha256": "8e131e34c29e00be4d566dbd4025eab63e0f383bbb14f2a023be5709612744c3",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",
@@ -18421,6 +18421,7 @@
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
         "packages/coding-agent/test/chat-handler-images.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",

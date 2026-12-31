@@ -85,7 +85,7 @@ test.skipIf(process.platform === "win32").each([
 			const captures: BrowserScreenshotRecord[] = [];
 			const run = new BrowserScreenshotRun(root, new AbortController().signal, record => captures.push(record));
 			const pixels = graphics ? await new Bun.Image(png).resize(1365, 768).png().bytes() : png;
-			await run.capture("first", async () => pixels, { label: "Manage Menu" });
+			await run.capture("first", async () => pixels, { label: "Balancer Draft" });
 			for (const id of ["second", "missing"]) await run.capture(id, async () => pixels);
 			await run.close();
 			await rm(join(root, captures[2]!.path!));
@@ -143,7 +143,7 @@ test.skipIf(process.platform === "win32").each([
 					content: [
 						{
 							type: "text",
-							text: `The first step shows [Manage Menu](${browserScreenshotHref(captures[0]!)}).\n\nThe second page shows Audit Logs ([audit screenshot](${browserScreenshotHref(captures[1]!)})).`,
+							text: `The draft form opens at [Balancer Draft](${browserScreenshotHref(captures[0]!)}).\n\nThe second page shows Audit Logs ([audit screenshot](${browserScreenshotHref(captures[1]!)})).`,
 						},
 					],
 				},
@@ -176,12 +176,12 @@ test.skipIf(process.platform === "win32").each([
 				await until("Add Model Provider", false);
 				await until("Chrome Console · Audit Logs");
 				await until("Last 7 days · Audit Logs overview");
-				await until("The first step shows WAAP Configuration.");
+				await until("The draft form opens at Create New Load Balancer.");
 				const answerText = "The second page shows Audit Logs (Weekly Audit Logs).";
 				const answer = await until(answerText);
 				expect(answer.some(line => line.includes("[Open gallery]"))).toBe(true);
 				expect(
-					answer.some(line => line.includes("[WAAP Configuration]") || line.includes("[Weekly Audit Logs]")),
+					answer.some(line => line.includes("[Create New Load Balancer]") || line.includes("[Weekly Audit Logs]")),
 				).toBe(false);
 				expect(rasters).toHaveLength(0);
 				const beforeThumb = rasters.length;
@@ -210,7 +210,9 @@ test.skipIf(process.platform === "win32").each([
 				const beforePopup = rasters.length;
 				if (graphics) {
 					const action = thumbnail.findIndex(line => line.split("│").at(-1)?.trim() === "Weekly Audit Logs");
-					const previous = thumbnail.findIndex(line => line.split("│").at(-1)?.trim() === "WAAP Configuration");
+					const previous = thumbnail.findIndex(
+						line => line.split("│").at(-1)?.trim() === "Create New Load Balancer",
+					);
 					expect(action - previous).toBe(9);
 					expect(thumbnail[action - 1]!.split("│").at(-1)!.trim()).toBe("");
 					const placement = galleryRasters.find(frame => frame.row === action + 2);
@@ -229,14 +231,14 @@ test.skipIf(process.platform === "win32").each([
 				expect(terminal.buffer.active.type).toBe("alternate");
 				expect(terminal.modes.mouseTrackingMode).toBe("any");
 				click(await until("Previous"), "Previous");
-				await until("WAAP Configuration · 1 of 3");
+				await until("Create New Load Balancer · 1 of 3");
 				send("\t\r");
 				await until("Weekly Audit Logs · 2 of 3");
 				click(await until("Close"), "Close");
 				await until("Enter · Weekly Audit Logs");
 				await until("Image viewer", false);
 				send("\x1b[A");
-				await until("Enter · WAAP Configuration");
+				await until("↵ · Create New Load Balancer");
 				if (!graphics) await until("001.png");
 				send("\x1b[B");
 				await until("Enter · Weekly Audit Logs");
@@ -244,13 +246,15 @@ test.skipIf(process.platform === "win32").each([
 				await until("Screenshots", false);
 				terminal.resize(84, 32);
 				pty.resize(84, 32);
-				await until("WAAP Configuration");
+				await until("Create New Load Balancer");
 				send("\x1b[108;4u\r");
-				const narrowGallery = await until("Enter · WAAP Configuration");
-				const narrowRow = narrowGallery.find(line => line.split("│").at(-1)?.trim() === "WAAP Configuration")!;
+				const narrowGallery = await until("↵ · Create New Load Balancer");
+				const narrowRow = narrowGallery.find(
+					line => line.split("│").at(-1)?.trim() === "Create New Load Balancer",
+				)!;
 				expect(terminal.cols - visibleWidth(narrowRow.slice(0, narrowRow.lastIndexOf("│") + 1))).toBe(30);
 				send("\r");
-				const narrow = await until("WAAP Configuration · 1 of 3");
+				const narrow = await until("Create New Load Balancer · 1 of 3");
 				const narrowTitle = narrow.find(line => line.includes("Image viewer"))!;
 				expect(Math.abs(2 * narrowTitle.length - narrowTitle.trimStart().length - terminal.cols)).toBeLessThan(2);
 				send("\x1b[C");

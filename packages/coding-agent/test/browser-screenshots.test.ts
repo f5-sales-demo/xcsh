@@ -55,7 +55,7 @@ test("an open gallery adds new saved captures and keeps its selection", async ()
 	try {
 		await run.capture("first", async () => new Uint8Array([1]), { label: "Fixture Landing" });
 		expect(Bun.stripANSI(gallery.render(50, 20).join("\n"))).toContain(" Fixture Landing");
-		expect(gallery.footer).toBe("Enter · Fixture Landing");
+		expect(gallery.footer(50)).toBe("Enter · Fixture Landing");
 		await run.capture(
 			"pending",
 			async () => {
@@ -67,12 +67,12 @@ test("an open gallery adds new saved captures and keeps its selection", async ()
 		const extended = Bun.stripANSI(gallery.render(50, 20).join("\n"));
 		expect(extended).toContain(" Fixture Landing");
 		expect(extended).not.toContain("›");
-		expect(gallery.footer).toBe("Enter · Fixture Landing");
+		expect(gallery.footer(50)).toBe("Enter · Fixture Landing");
 		expect(extended).toContain("Usage Overview");
 		expect(extended).not.toContain("Skipped Page");
 		gallery.handleInput("\x1b[B");
 		expect(Bun.stripANSI(gallery.render(50, 20).join("\n"))).toContain(" Usage Overview");
-		expect(gallery.footer).toBe("Enter · Usage Overview");
+		expect(gallery.footer(50)).toBe("Enter · Usage Overview");
 	} finally {
 		gallery.suspend();
 		await run.close();

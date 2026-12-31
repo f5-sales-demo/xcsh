@@ -498,6 +498,22 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	15_000,
 );
 
+test.each(["New Load Balancer", "Balancer Draft"])("links saved %s captures with the full action caption", label => {
+	const runId = "a".repeat(32);
+	const record = {
+		callId: "walkthrough",
+		runId,
+		order: 5,
+		label,
+		path: `images/${runId}/005.png`,
+		project: "fixture",
+		digest: "b".repeat(64),
+	};
+	const explanation = formatLoadBalancerWalkthrough([record]);
+	expect(explanation).toContain("create an HTTP Load Balancer");
+	expect(explanation).toContain(`[Create New Load Balancer](${browserScreenshotHref(record)})`);
+});
+
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"walks the WAAP menus and captures the filled load balancer preview without forwarding a write",
 	async () => {
@@ -572,12 +588,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			expect((await local(active, api, { method: "POST", headers: { origin: active.origin } })).status).toBe(405);
 			expect(requests.filter(request => !request.startsWith("GET "))).toEqual([]);
 			expect(records.map(record => record.label)).toEqual([
-				"WAAP Overview",
-				"WAAP Configuration",
-				"Balancing Resources",
-				"Balancer Inventory",
-				"Balancer Draft",
-				"Balancer Identity",
+				"Open WAAP Workspace",
+				"Open WAAP Configuration",
+				"Locate Load Balancers",
+				"Show Load Balancers",
+				"Create New Load Balancer",
+				"Configure Load Balancer",
 			]);
 			const explanation = formatLoadBalancerWalkthrough(records);
 			for (const record of records) {

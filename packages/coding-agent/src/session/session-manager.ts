@@ -38,8 +38,8 @@ import {
 	parseBrowserScreenshotHref,
 } from "../services/browser-screenshots";
 import {
+	loadBalancerWalkthroughCaption,
 	loadBalancerWalkthroughResource,
-	updatedLoadBalancerWalkthroughCaption,
 } from "../services/chrome-console/load-balancer-walkthrough";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { MANAGED_TENANT_WORKSPACE_LAYOUT, type TenantWorkspace } from "../services/tenant-workspace";
@@ -3415,10 +3415,10 @@ export class SessionManager {
 
 	browserScreenshotCaption(record: BrowserScreenshotRecord): string {
 		const { labels, walkthroughCalls } = this.#browserScreenshotIndex();
-		const updated = walkthroughCalls.has(record.callId)
-			? updatedLoadBalancerWalkthroughCaption(record.label)
+		const actionCaption = walkthroughCalls.has(record.callId)
+			? loadBalancerWalkthroughCaption(record.label)
 			: undefined;
-		return updated ?? browserScreenshotLabel(record, undefined, { title: labels.get(record.callId) });
+		return actionCaption ?? browserScreenshotLabel(record, undefined, { title: labels.get(record.callId) });
 	}
 
 	browserScreenshotLinkLabel(href: string): string | undefined {

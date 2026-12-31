@@ -46,7 +46,7 @@ export function browserScreenshotRecord(value: unknown): BrowserScreenshotRecord
 		return record;
 }
 
-function shortCaptureLabel(value: unknown): string | undefined {
+function normalizeCaptureLabel(value: unknown, maxWords?: number): string | undefined {
 	if (typeof value !== "string") return;
 	const words = (
 		Bun.stripANSI(value)
@@ -54,7 +54,7 @@ function shortCaptureLabel(value: unknown): string | undefined {
 			.match(/[\p{L}\p{M}\p{N}]+(?:[’'-][\p{L}\p{M}\p{N}]+)*/gu) ?? []
 	)
 		.filter(word => word.length <= 32 && !/^(?:screen-?shots?|captures?)(?:-?\d+)?$/i.test(word))
-		.slice(0, 3);
+		.slice(0, maxWords);
 	if (!words.some(word => /\p{L}/u.test(word))) return;
 	return words.map(word => word.replace(/^\p{L}/u, letter => letter.toUpperCase())).join(" ");
 }
@@ -62,7 +62,7 @@ function shortCaptureLabel(value: unknown): string | undefined {
 function capturePageTitle(value: unknown): string | undefined {
 	if (typeof value !== "string" || /^[a-z][a-z\d+.-]*:\/\//i.test(value.trim())) return;
 	for (const part of value.split(/\s*\|\s*|\s+[-–—]\s+/)) {
-		const label = shortCaptureLabel(part);
+		const label = normalizeCaptureLabel(part, 3);
 		if (label) return label;
 	}
 }
@@ -74,7 +74,7 @@ function capturePathLabel(value: unknown): string | undefined {
 	try {
 		const segment = decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) ?? "");
 		if (!/^[\p{L}][\p{L}\p{M}\p{N}_ -]{0,63}(?:\.[a-z\d]{1,8})?$/iu.test(segment)) return;
-		return shortCaptureLabel(segment.replace(/\.[a-z\d]{1,8}$/i, "").replace(/[_-]/g, " "));
+		return normalizeCaptureLabel(segment.replace(/\.[a-z\d]{1,8}$/i, "").replace(/[_-]/g, " "), 3);
 	} catch {
 		return;
 	}
@@ -114,7 +114,7 @@ export function browserScreenshotPurpose(toolName?: string, details?: unknown): 
 }
 
 export function browserScreenshotLabel(record: BrowserScreenshotRecord, toolName?: string, details?: unknown): string {
-	return shortCaptureLabel(record.label) ?? browserScreenshotPurpose(toolName, details);
+	return normalizeCaptureLabel(record.label) ?? browserScreenshotPurpose(toolName, details);
 }
 
 export function browserScreenshotHref(record: BrowserScreenshotRecord): string {
@@ -278,7 +278,7 @@ export class BrowserScreenshotRun {
 		signal.throwIfAborted();
 		const order = ++this.#order;
 		const record = () => {
-			const label = shortCaptureLabel(typeof options.label === "function" ? options.label() : options.label);
+			const label = normalizeCaptureLabel(typeof options.label === "function" ? options.label() : options.label);
 			return { callId, runId: this.id, order, ...(label && { label }) };
 		};
 		const path = screenshotPath(this.id, order);

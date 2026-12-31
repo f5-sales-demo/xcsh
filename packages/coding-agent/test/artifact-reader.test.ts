@@ -70,7 +70,7 @@ test("uses a panel's preferred width until the user resizes that tab", () => {
 		leaveMouse: () => {},
 		suspend: () => {},
 		hasMouseCapture: false,
-		footer: "",
+		footer: () => "",
 	});
 
 	reader.togglePanel("screenshots", "Screenshots", create(30));

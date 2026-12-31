@@ -10,40 +10,41 @@ const timeout = 18_000;
 
 const steps = [
 	{
-		label: "WAAP Overview",
-		previousLabel: "WAAP Workspace",
+		label: "Open WAAP Workspace",
+		previousLabels: ["WAAP Overview", "WAAP Workspace"],
 		instruction: "From Console Home, open **Web App & API Protection**.",
 	},
 	{
-		label: "WAAP Configuration",
-		previousLabel: "Manage Menu",
+		label: "Open WAAP Configuration",
+		previousLabels: ["WAAP Configuration", "Manage Menu"],
 		instruction: "Expand **Manage** in the workspace navigation.",
 	},
 	{
-		label: "Balancing Resources",
-		previousLabel: "Load Balancers Menu",
+		label: "Locate Load Balancers",
+		previousLabels: ["Balancing Resources", "Load Balancers Menu"],
 		instruction: "Hover over **Load Balancers** to reveal its submenu.",
 	},
 	{
-		label: "Balancer Inventory",
-		previousLabel: "HTTP Load Balancers",
-		instruction: "Click **HTTP Load Balancers**.",
+		label: "Show Load Balancers",
+		previousLabels: ["Balancer Inventory", "HTTP Load Balancers"],
+		instruction: "Click **HTTP Load Balancers** to display the list.",
 	},
 	{
-		label: "Balancer Draft",
-		previousLabel: "New Load Balancer",
-		instruction: "Click the **Add HTTP Load Balancer** tab above the list.",
+		label: "Create New Load Balancer",
+		previousLabels: ["Balancer Draft", "New Load Balancer"],
+		instruction: "Click the **Add HTTP Load Balancer** tab above the list to open the new Load Balancer form.",
 	},
 	{
-		label: "Balancer Identity",
-		previousLabel: "Required Fields",
+		label: "Configure Load Balancer",
+		previousLabels: ["Balancer Identity", "Required Fields"],
 		instruction:
-			"Fill **Name** and **Domains** using your application values. The preview uses **example-load-balancer** and **app.example**. Use **Add** in the Domains section to apply each domain, then choose the load balancer type and the origin settings for your application.",
+			"Enter your Load Balancer **Name** and **Domains**. The preview uses **example-load-balancer** and **app.example**. Use **Add** in the Domains section to apply each domain, then choose the Load Balancer type and origin settings for your application.",
 	},
 ] as const;
 
-export function updatedLoadBalancerWalkthroughCaption(label?: string): string | undefined {
-	return steps.find(step => step.previousLabel === label)?.label;
+export function loadBalancerWalkthroughCaption(label: string | undefined): string | undefined {
+	if (label === undefined) return;
+	return steps.find(step => step.label === label || step.previousLabels.some(previous => previous === label))?.label;
 }
 
 export function consoleWalkthroughQuestion(question: string): typeof loadBalancerWalkthroughResource | undefined {
@@ -58,11 +59,10 @@ export function consoleWalkthroughQuestion(question: string): typeof loadBalance
 
 export function formatLoadBalancerWalkthrough(captures: readonly BrowserScreenshotRecord[], status?: string): string {
 	return [
-		"Follow these steps to create an HTTP load balancer in the F5 Distributed Cloud Console.",
+		"Follow these steps to create an HTTP Load Balancer in the F5 Distributed Cloud Console.",
 		...steps.map((step, index) => {
 			const shot = captures.find(
-				capture =>
-					(capture.label === step.label || capture.label === step.previousLabel) && capture.path !== undefined,
+				capture => capture.path !== undefined && loadBalancerWalkthroughCaption(capture.label) === step.label,
 			);
 			const evidence = shot ? ` [${step.label}](${browserScreenshotHref(shot)})` : "";
 			return `${String(index + 1)}. ${step.instruction}${evidence}`;

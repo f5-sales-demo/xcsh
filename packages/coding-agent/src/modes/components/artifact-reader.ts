@@ -59,7 +59,7 @@ export interface ArtifactPanel {
 	leaveMouse(): void;
 	suspend(): void;
 	readonly hasMouseCapture: boolean;
-	readonly footer: string;
+	footer(width: number): string;
 	readonly preferredWidth?: number;
 }
 
@@ -1046,7 +1046,7 @@ export class ArtifactReader implements Focusable {
 		const bodyHeight = Math.max(0, height - 2);
 		if (tab.target.kind === "panel") {
 			const lines = tab.target.panel.render(width, bodyHeight);
-			const footer = this.#resizeStart !== undefined ? "Resize · ←/→ · Enter/Esc" : tab.target.panel.footer;
+			const footer = this.#resizeStart !== undefined ? "Resize · ←/→ · Enter/Esc" : tab.target.panel.footer(width);
 			return [
 				header,
 				...Array.from({ length: bodyHeight }, (_, row) => lines[row] ?? ""),

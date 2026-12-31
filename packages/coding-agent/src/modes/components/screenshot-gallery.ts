@@ -6,6 +6,7 @@ import {
 	padding,
 	type SgrMouseEvent,
 	truncateToWidth,
+	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
@@ -120,9 +121,12 @@ export class ScreenshotGallery implements ArtifactPanel {
 		this.#order = order;
 	}
 
-	get footer(): string {
+	footer(width: number): string {
 		const selected = this.records().find(record => record.order === this.#order);
-		return selected ? `Enter · ${this.caption(selected)}` : "Esc close";
+		if (!selected) return "Esc close";
+		const caption = this.caption(selected);
+		const hint = "Enter · ";
+		return (visibleWidth(hint + caption) <= width ? hint : "↵ · ") + caption;
 	}
 
 	select(order: number): void {
