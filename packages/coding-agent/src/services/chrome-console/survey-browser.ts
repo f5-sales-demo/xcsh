@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
-import type { ConsoleProxy } from "./proxy";
+import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
 	accessLogQueryPaths,
@@ -19,6 +19,8 @@ import {
 	type SurveyResult,
 } from "./survey-queue";
 import { collectConsoleResponseReferences } from "./survey-response";
+import { SurveySessionExpired } from "./survey-session";
+import { waapReportReads, waapReportScope } from "./waap-survey";
 
 type Subject = SurveyFixture & { kind?: string };
 type Control = {
@@ -39,7 +41,13 @@ type Structure = {
 	headings: string[];
 	breadcrumbs: string[];
 	tableHeaders: string[];
-	fields: { label: string; required: boolean; selector?: string }[];
+	fields: {
+		label: string;
+		type: string;
+		required: boolean;
+		constraints: Record<string, string>;
+		selector?: string;
+	}[];
 	controls: Control[];
 	subjectVerified: boolean;
 	readOnlyDrawerSubject: boolean;
@@ -54,7 +62,15 @@ type Structure = {
 	vsuiListboxCount: number;
 	loading: boolean;
 };
-type RequestStatus = { method: string; resource: string; status?: number; retryAfter?: string; refusedPath?: string };
+type RequestStatus = {
+	method: string;
+	resource: string;
+	status?: number;
+	retryAfter?: string;
+	refusedPath?: string;
+	boundary?: string;
+};
+export type SurveyCapturePhase = "initial" | "toast-blocked" | "toast-dismissed" | "control-transition";
 type Target = {
 	page: Page;
 	proxy: ConsoleProxy;
@@ -69,6 +85,7 @@ type Target = {
 	maxPages?: number;
 	progress?: SurveyProgress;
 	onProgress?: (progress: SurveyProgress, discovered: SurveyJob[]) => Promise<void>;
+	capture?: (phase: SurveyCapturePhase) => Promise<void>;
 	// A shorter budget can be supplied by the Chrome fixtures.
 	timeout?: { navigation: number; action: number };
 };
@@ -465,6 +482,12 @@ function inspectDocument(
 		fields: fields
 			.map(element => ({
 				label: element.getAttribute("aria-label") || (element.labels?.[0] ? label(element.labels[0]) : ""),
+				type: element.getAttribute("type") || element.getAttribute("role") || element.tagName.toLowerCase(),
+				constraints: Object.fromEntries(
+					["min", "max", "minlength", "maxlength", "pattern", "step", "multiple"]
+						.map(name => [name, element.getAttribute(name)])
+						.filter(([, value]) => value !== null),
+				),
 				required: element.matches('[required],[aria-required="true"]'),
 				selector: stableSelector(element),
 			}))
@@ -680,7 +703,9 @@ export async function visitSurveyPage(target: Target) {
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
 	const accessLogPaths =
 		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
-	const readPaths = graphPaths ?? accessLogPaths;
+	const waapScope = waapReportScope(path);
+	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
+	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths;
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -705,6 +730,19 @@ export async function visitSurveyPage(target: Target) {
 	let requestsTruncated = false;
 	let requestSummaryTruncated = false;
 	let firstRateLimit: RequestStatus | undefined;
+	let localSessionExpired = false;
+	const paginationGaps = new Set<"next-control-unavailable" | "not-advanced" | "visit-budget">();
+	const captured = new Set<SurveyCapturePhase>();
+	const captureFailures = new Set<SurveyCapturePhase>();
+	const captureScreenshot = async (phase: SurveyCapturePhase) => {
+		if (!target.capture || captured.has(phase) || captureFailures.has(phase)) return;
+		try {
+			await target.capture(phase);
+			captured.add(phase);
+		} catch {
+			captureFailures.add(phase);
+		}
+	};
 	let collecting = true;
 	let action = "navigation";
 	const responseGaps = new Set(progress.responseGaps);
@@ -748,10 +786,13 @@ export async function visitSurveyPage(target: Target) {
 	};
 	const response = (reply: HTTPResponse) => {
 		const request = reply.request();
+		const boundary = privatePath(request) ? reply.headers()[consoleBoundaryHeader] : undefined;
+		if (boundary === "session-expired") localSessionExpired = true;
 		record({
 			method: request.method(),
 			resource: request.resourceType(),
 			status: reply.status(),
+			...(boundary ? { boundary } : {}),
 			...(reply.status() === 405 ? { refusedPath: privatePath(request) } : {}),
 			...(reply.status() === 429 ? { retryAfter: reply.headers()["retry-after"] } : {}),
 		});
@@ -830,6 +871,7 @@ export async function visitSurveyPage(target: Target) {
 	const landingTemplate = (route: string) => (route === path ? template : catalog.normalize(route));
 	const rateLimit = () => firstRateLimit;
 	const finish = (result: SurveyResult, interactions: "complete" | "pending" | "unavailable" = "unavailable") => {
+		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
@@ -858,10 +900,13 @@ export async function visitSurveyPage(target: Target) {
 			exactObjectRead,
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
+			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			responses,
 			readiness,
 			...(toastRecoveries.length ? { toastRecoveries } : {}),
+			...(target.capture ? { screenshots: [...captured], screenshotFailures: [...captureFailures] } : {}),
+			...(paginationGaps.size ? { paginationGaps: [...paginationGaps] } : {}),
 			...(finalUrl?.origin === proxy.origin ? { privateLandingPath: finalUrl.pathname } : {}),
 			landingScope: !finalUrl
 				? "invalid"
@@ -930,6 +975,7 @@ export async function visitSurveyPage(target: Target) {
 					cleared: false,
 				};
 				toastRecoveries.push(receipt);
+				await captureScreenshot("toast-blocked");
 				observedAddress = address;
 				pendingDismissal = undefined;
 				candidate = undefined;
@@ -940,6 +986,7 @@ export async function visitSurveyPage(target: Target) {
 				receipt.cleared = !toast;
 				if (pendingDismissal !== undefined && !remaining.includes(pendingDismissal)) {
 					receipt.verifiedDismissals++;
+					if (!toast) await captureScreenshot("toast-dismissed");
 					pendingDismissal = undefined;
 				}
 			}
@@ -1060,6 +1107,9 @@ export async function visitSurveyPage(target: Target) {
 			signal,
 		});
 		const status = reply?.status();
+		await captureScreenshot("initial");
+		if (localSessionExpired) throw new SurveySessionExpired();
+		if (reply?.headers()[consoleBoundaryHeader] === "scope-refused") return { outcome: "policy-blocked" } as const;
 		if (status === 401 || status === 403) return { outcome: "access-denied" } as const;
 		if (status === 404 || status === 410) return { outcome: "unavailable" } as const;
 		if (status && status >= 400) return { outcome: "inconclusive" } as const;
@@ -1074,9 +1124,17 @@ export async function visitSurveyPage(target: Target) {
 						? "access-log-panel-and-reads"
 						: botDeploymentListPath
 							? "bot-deployment-table-and-list"
-							: "destination-marker",
+							: waapPaths
+								? "waap-dashboard-and-reads"
+								: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
+				if (waapPaths && waapScope) {
+					if (route !== path || inspectedReads.size !== waapPaths.length) return false;
+					if (waapScope.markers.length)
+						return waapScope.markers.every(marker => snapshot.headings.includes(marker));
+					return hasMarker(snapshot, landingTemplate(route), target, exactObjectRead);
+				}
 				if (accessLogPaths)
 					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
 				if (botDeploymentListPath)
@@ -1191,6 +1249,12 @@ export async function visitSurveyPage(target: Target) {
 	const queued = new Set(progress.pending.map(branch => branch.at(-1)!.key));
 	const enqueue = (current: Structure, trail: Branch, before?: Structure) => {
 		const branches: Branch[] = [];
+		if (
+			current.pageRange &&
+			current.pageRange.last < current.pageRange.total &&
+			!current.controls.some(control => control.action === "page")
+		)
+			paginationGaps.add("next-control-unavailable");
 		for (const control of current.controls) {
 			if (!control.action || noAction.test(control.label) || (control.href && !routePath(control.href, target)))
 				continue;
@@ -1254,6 +1318,7 @@ export async function visitSurveyPage(target: Target) {
 			const step = branch.at(-1)!;
 			const parents = branch.slice(0, -1);
 			if (pages >= pagingBudget && branch.some(item => item.control.action === "page")) {
+				paginationGaps.add("visit-budget");
 				deferred.push(progress.pending.shift()!);
 				continue;
 			}
@@ -1287,6 +1352,7 @@ export async function visitSurveyPage(target: Target) {
 			if (next && !rateLimit()) {
 				needsRestore = false;
 				done.add(step.key);
+				await captureScreenshot("control-transition");
 				progress.done.push(step.key);
 				current = next;
 				trail = branch;
@@ -1295,6 +1361,7 @@ export async function visitSurveyPage(target: Target) {
 				if (after && after !== path) add({ template: catalog.normalize(after), path: after });
 				else enqueue(next, branch, before);
 			} else {
+				if (step.control.action === "page") paginationGaps.add("not-advanced");
 				deferred.push(branch);
 				// A click can change the UI even when its readiness signal never appears.
 				needsRestore = true;
@@ -1305,8 +1372,13 @@ export async function visitSurveyPage(target: Target) {
 			progress.pending.length -= deferred.length;
 		}
 		progress.pending.push(...deferred);
+		if (
+			steps >= controlBudget &&
+			progress.pending.some(branch => branch.some(item => item.control.action === "page"))
+		)
+			paginationGaps.add("visit-budget");
 		await saveProgress();
-		return finish(result, progress.pending.length ? "pending" : "complete");
+		return finish(result, progress.pending.length || paginationGaps.size ? "pending" : "complete");
 	} catch {
 		signal.throwIfAborted();
 		if (!readiness.length) {

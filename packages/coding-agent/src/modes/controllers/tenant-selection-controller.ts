@@ -157,6 +157,8 @@ export class TenantSelectionController {
 
 	async handle(args: string): Promise<void> {
 		try {
+			if (this.ctx.sessionManager && !this.ctx.sessionManager.isPersisted())
+				throw new ContextError("Tenant switching requires a saved session. Restart xcsh without --no-session.");
 			const profile = this.#appliedProfile();
 			if (!profile) throw new ContextError("Select or reapply a saved profile in /context first.");
 			const service = ContextService.instance;

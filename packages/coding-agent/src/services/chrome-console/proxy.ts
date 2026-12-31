@@ -14,8 +14,11 @@ import {
 	siteMapGraphPaths,
 } from "./routes";
 import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
+import { validWaapDashboardRead, waapReportReads, waapReportScope } from "./waap-survey";
 
 const MAX_BODY = 1024 * 1024;
+export const consoleBoundaryHeader = "x-xcsh-console-boundary";
+export type ConsoleBoundary = "session-expired" | "upstream-authorization" | "method-refused" | "scope-refused";
 const ttlSeconds = 60 * 60;
 const requestHeaders = [
 	"accept",
@@ -40,6 +43,7 @@ interface ProxyOptions {
 	requestTimeoutMs?: number;
 	siteMapNamespace?: string;
 	accessLogReportReads?: true;
+	waapReport?: { path: string; currentPage: () => string | undefined };
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -62,7 +66,8 @@ export interface ConsoleProxy {
 	close(): void;
 }
 
-function refuse(res: ServerResponse, status: number, message: string): void {
+function refuse(res: ServerResponse, status: number, message: string, boundary?: ConsoleBoundary): void {
+	if (boundary) res.setHeader(consoleBoundaryHeader, boundary);
 	res.writeHead(status, {
 		"Content-Type": "text/plain; charset=utf-8",
 		"Cache-Control": "no-store",
@@ -173,7 +178,7 @@ async function forward(
 	observer?: ResponseObserver,
 ): Promise<void> {
 	if (options.signal.aborted || Date.now() >= expires * 1000)
-		return refuse(res, 403, "Console session expired. Reopen with /chrome-console.");
+		return refuse(res, 403, "Console session expired. Reopen with /chrome-console.", "session-expired");
 	if (
 		req.headers.host !== new URL(origin).host ||
 		req.headers.cookie
@@ -181,7 +186,7 @@ async function forward(
 			.filter(value => value.startsWith(`${SESSION_COOKIE}=`))
 			.join() !== `${SESSION_COOKIE}=${cookie}`
 	) {
-		return refuse(res, 403, "Console browser session required.");
+		return refuse(res, 403, "Console browser session required.", "scope-refused");
 	}
 	// Some HTTP implementations deliver unsupported handshake requests to the
 	// ordinary handler. Never turn a requested transport into an API read.
@@ -199,8 +204,13 @@ async function forward(
 		surveyQuery && graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
 	const accessLogRead =
 		surveyQuery && options.accessLogReportReads && accessLogQueryPaths(options.prefix).includes(target);
-	const request =
-		graphRead || accessLogRead
+	const selected = options.waapReport;
+	const waapScope = surveyQuery && selected ? waapReportScope(selected.path) : undefined;
+	const reportActive = () => selected?.currentPage() === `${origin}${options.prefix}${selected?.path}`;
+	const waapRead = waapScope && reportActive() ? waapReportReads(options.prefix, waapScope).get(target) : undefined;
+	const request = waapRead
+		? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
+		: graphRead || accessLogRead
 			? consoleRequest(method, target, options.prefix, acceptsHtml)
 			: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
 	if (request === "method-refused") {
@@ -208,15 +218,15 @@ async function forward(
 			options.mode === "survey"
 				? "Console survey request method refused."
 				: "Console read-only request method refused.";
-		return refuse(res, 405, message);
+		return refuse(res, 405, message, "method-refused");
 	}
 	if (
 		(req.headers.origin !== undefined && req.headers.origin !== origin) ||
 		(!safeMethod && req.headers.origin !== origin) ||
 		(req.headers["sec-fetch-site"] !== undefined && !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
 	)
-		return refuse(res, 403, "Console request origin refused.");
-	if (!request) return refuse(res, 403, "Outside the active Console context.");
+		return refuse(res, 403, "Console request origin refused.", "scope-refused");
+	if (!request) return refuse(res, 403, "Outside the active Console context.", "scope-refused");
 	const disconnect = new AbortController();
 	const deadline = AbortSignal.timeout(options.requestTimeoutMs ?? 30_000);
 	const signal = AbortSignal.any([options.signal, disconnect.signal, deadline]);
@@ -270,6 +280,12 @@ async function forward(
 					return refuse(res, 400, "Console read requests require a JSON object.");
 				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
 					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
+				if (
+					waapRead &&
+					waapScope &&
+					!validWaapDashboardRead(value as Record<string, unknown>, waapRead, waapScope.namespace)
+				)
+					return refuse(res, 400, "WAAP dashboard read does not match the selected namespace or query shape.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
 					return refuse(
 						res,
@@ -286,6 +302,8 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
+	if (waapRead && !reportActive())
+		return refuse(res, 405, "The selected WAAP report is no longer active.", "method-refused");
 	const url = new URL(options.upstream + request.path + request.query);
 	// Bind the observation to the action that issued the browser request.
 	const capture = observer?.(new URL(target, options.upstream), method);
@@ -299,6 +317,7 @@ async function forward(
 				res,
 				upstream.status,
 				"XC refused this Console request. Check the active /context and its API token permissions.",
+				"upstream-authorization",
 			);
 		}
 		if (redirectStatuses.includes(upstream.status)) {
