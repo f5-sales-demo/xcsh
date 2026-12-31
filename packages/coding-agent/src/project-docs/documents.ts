@@ -63,7 +63,10 @@ export function docsMarkdown(raw: string, path: string): string {
 		: { frontmatter: {}, body: text };
 	const title = typeof frontmatter.title === "string" ? markdownLabel(frontmatter.title) : "";
 	const description = typeof frontmatter.description === "string" ? markdownLabel(frontmatter.description) : "";
-	const authored = /\.mdx$/iu.test(path) ? displayMdx(body).trim() : body.trim();
+	let authored = /\.mdx$/iu.test(path) ? displayMdx(body).trim() : body.trim();
+	const heading = title ? marked.lexer(authored)[0] : undefined;
+	if (heading?.type === "heading" && heading.depth === 1 && docsHeadingSlug(heading.text) === docsHeadingSlug(title))
+		authored = authored.slice(heading.raw.length).trimStart();
 	return [title ? `# ${title}` : "", description, authored].filter(Boolean).join("\n\n");
 }
 

@@ -200,7 +200,10 @@ test("shows a full-width terminal Docs page and follows local links with no site
 	});
 	const page = () => pane.render(76, pane.layout(76, 16).rows).map(line => Bun.stripANSI(line).trimEnd());
 	try {
-		await Bun.write(join(root, "docs/en/index.mdx"), "---\ntitle: Project guide\n---\n\n[Next page](/en/topics/)\n");
+		await Bun.write(
+			join(root, "docs/en/index.mdx"),
+			"---\ntitle: Project guide\n---\n\n# Project guide\n\n[Next page](/en/topics/)\n",
+		);
 		await Bun.write(
 			join(root, "docs/en/topics/index.md"),
 			"# Topics\n\n[Jump down](#verification)\n\n" +
@@ -209,6 +212,7 @@ test("shows a full-width terminal Docs page and follows local links with no site
 		);
 		expect(await pane.preview.present("en/index.mdx")).toEqual({ state: "published" });
 		expect(page()[0]).toBe("Project guide");
+		expect(page().filter(line => line === "Project guide")).toHaveLength(1);
 		const row = page().findIndex(line => line.includes("Next page"));
 		const click = { button: 0, row, col: 2, motion: false, release: false, leftClick: true, wheel: null };
 		pane.routeMouse(click, row, 2);
