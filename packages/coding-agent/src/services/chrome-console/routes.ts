@@ -10,6 +10,8 @@ const webPath = /^\/web(?:\/[\w.~-]+)*\/?$/;
 const apiPath = /^\/api(?:\/[\w.~-]+)+\/?$/;
 const apiMethods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 
+export type ConsoleMode = "interactive" | "preview" | "survey";
+
 export function siteMapNamespace(path: string): string | undefined {
 	return /^\/web\/workspaces\/distributed-apps\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/sites\/site_map$/.exec(
 		path,
@@ -30,6 +32,8 @@ export interface ConsoleRequest {
 	path: string;
 	query: string;
 	kind: "page" | "asset" | "api";
+	jsonBody?: "required" | "optional";
+	previewOperation?: string;
 }
 
 export function consoleRequest(
@@ -107,15 +111,77 @@ export function surveyConsoleRequest(
 	return request;
 }
 
-export function consolePageLink(url: string, origin: string, prefix: string, readOnly?: true): URL | undefined {
+// Read operations documented in the XC virtual, observability, telemetry_and_insights,
+// and tenant_and_identity OpenAPI specs.
+const previewPostReads = new Map([
+	["config/application_inventory", "Application inventory"],
+	["data/app_firewall/metrics", "App Firewall metrics"],
+	["data/app_security/events/aggregation", "Security event aggregation"],
+	["data/app_security/incidents/aggregation", "Security incident aggregation"],
+	["ml/data/api_endpoints/stats", "API endpoint stats"],
+	["data/audit_logs", "Audit Log Query"],
+	["data/audit_logs/aggregation", "Audit Log Aggregation"],
+	["data/graph/service", "Service Graph Query"],
+]);
+const namespacedAPI = /^\/api\/(config|data|ml\/data)\/namespaces\/[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\/(.+)$/;
+const loadBalancerRead =
+	/^\/api\/config\/namespaces\/[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\/http_loadbalancers(?:\/([\w.~-]+))?$/;
+
+export function consoleRequestForMode(
+	method: string,
+	target: string,
+	prefix: string,
+	acceptsHtml: boolean,
+	mode: ConsoleMode,
+	bootstrapReads = false,
+): ConsoleRequest | "method-refused" | undefined {
+	if (mode === "interactive") {
+		const request = consoleRequest(method, target, prefix, acceptsHtml);
+		if (request) return request;
+		// Reload verified view drawers through the same scoped Console shell.
+		return target.includes("(overlay:") ? surveyConsoleRequest(method, target, prefix, acceptsHtml) : undefined;
+	}
+	if (method === "GET" || method === "HEAD") {
+		const request = surveyConsoleRequest(method, target, prefix, acceptsHtml);
+		if (mode === "preview" && method === "GET" && request?.kind === "api") {
+			const loadBalancer = loadBalancerRead.exec(request.path.slice(prefix.length));
+			if (loadBalancer) {
+				return {
+					...request,
+					previewOperation: loadBalancer[1] ? "Load Balancer details" : "Load Balancer inventory",
+				};
+			}
+		}
+		return request;
+	}
+	const request = consoleRequest(method, target, prefix, acceptsHtml);
+	if (request?.kind !== "api" || request.query) return "method-refused";
+	const path = request.path.slice(prefix.length);
+	// EvaluateAPIAccess and pbac.catalog.List read permission and catalogue data.
+	if (mode === "preview" || bootstrapReads) {
+		if (method === "POST" && path === "/api/web/namespaces/system/evaluate-api-access") {
+			return { ...request, jsonBody: "optional", previewOperation: "API permission check" };
+		}
+		if (method === "PUT" && path === "/api/web/namespaces/system/catalogs") {
+			return { ...request, jsonBody: "optional", previewOperation: "Console catalog" };
+		}
+	}
+	if (mode === "preview" && method === "POST") {
+		if (path === "/api/config/namespaces/system/validate_rules") {
+			// ValidateRules evaluates the submitted value without persisting configuration.
+			return { ...request, jsonBody: "required", previewOperation: "Draft rule validation" };
+		}
+		const match = namespacedAPI.exec(path);
+		const operation = match && previewPostReads.get(`${match[1]}/${match[2]}`);
+		if (operation) return { ...request, jsonBody: "required", previewOperation: operation };
+	}
+	return "method-refused";
+}
+
+export function consolePageLink(url: string, origin: string, prefix: string, mode: ConsoleMode): URL | undefined {
 	if (!URL.canParse(url)) return undefined;
 	const parsed = new URL(url);
 	if (parsed.origin !== origin || parsed.username || parsed.password) return undefined;
-	const request = (readOnly ? surveyConsoleRequest : consoleRequest)(
-		"GET",
-		parsed.pathname + parsed.search,
-		prefix,
-		true,
-	);
-	return request?.kind === "page" ? parsed : undefined;
+	const request = consoleRequestForMode("GET", parsed.pathname + parsed.search, prefix, true, mode);
+	return request && request !== "method-refused" && request.kind === "page" ? parsed : undefined;
 }

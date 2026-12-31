@@ -226,7 +226,7 @@ async function run() {
 				prefix,
 				token,
 				signal,
-				readOnly: true,
+				mode: "survey",
 				...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
 				siteMapNamespace: siteNamespace,
 				...(accessLogReport ? { accessLogReportReads: true as const } : {}),

@@ -16,7 +16,9 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
+import { isKeyRepeat } from "@f5-sales-demo/pi-tui/keys";
 import { getImageDimensions } from "@f5-sales-demo/pi-tui/terminal-capabilities";
+import { type BrowserScreenshotRecord, parseBrowserScreenshotHref } from "../../services/browser-screenshots";
 import { readBoundedFile } from "../../utils/bounded-file";
 import { getConsoleMarkdownTheme, getMarkdownTheme, highlightCode, theme } from "../theme/theme";
 import {
@@ -27,6 +29,7 @@ import {
 	type ReaderDestination,
 	resolveReaderDestination,
 } from "./artifact-destination";
+import { ScreenshotGallery, type ScreenshotOverlay } from "./screenshot-gallery";
 import { safeToolText } from "./tool-evidence";
 import {
 	findTranscriptRanges,
@@ -57,7 +60,8 @@ export interface ArtifactPanel {
 	leaveMouse(): void;
 	suspend(): void;
 	readonly hasMouseCapture: boolean;
-	readonly footer: string;
+	footer(width: number): string;
+	readonly preferredWidth?: number;
 }
 
 type PreviewLoader = (signal: AbortSignal, publish: (text: string) => void) => Promise<string>;
@@ -114,6 +118,9 @@ interface Scope {
 
 interface ReaderOptions extends TranscriptSelectionOptions {
 	scope(): Scope;
+	screenshotOverlay?: ScreenshotOverlay;
+	screenshotCaption?: (record: BrowserScreenshotRecord) => string;
+	readScreenshots?: (runId: string) => readonly Extract<BrowserScreenshotRecord, { path: string }>[];
 	readArtifact(id: string, session: string, limit: number): Promise<string | undefined>;
 	resourceScope?(): string | undefined;
 	supportsResource?(target: InventoryResourceTarget): boolean;
@@ -147,6 +154,7 @@ interface Tab {
 	conversation?: { onClose: () => void; restoreVisible: boolean };
 	expandedMessages?: Set<string>;
 	label: string;
+	widthOverride?: number;
 	generation: number;
 	loading?: boolean;
 	liveResource?: boolean;
@@ -241,7 +249,7 @@ export class ArtifactReader implements Focusable {
 	#terminalWidth = 0;
 	#height = 0;
 	#watch?: () => void;
-	#resizeStart?: number;
+	#resizeStart?: { ratio: number; widthOverride?: number };
 	#drag?: { col: number; width: number };
 	#search?: Input;
 	#tabFocus = false;
@@ -304,7 +312,7 @@ export class ArtifactReader implements Focusable {
 		this.#headerPress = this.#headerHover = undefined;
 	}
 
-	open(href: string, from?: DocumentTarget): boolean {
+	open(href: string, from?: DocumentTarget, focus = true): boolean {
 		const scope = this.#sync();
 		if (from?.kind === "preview") {
 			const action = from.options.actions?.get(href);
@@ -312,6 +320,32 @@ export class ArtifactReader implements Focusable {
 			this.#action = this.#hover = undefined;
 			this.options.focus(false);
 			action();
+			return true;
+		}
+		const screenshot = from?.kind === "resource" ? undefined : parseBrowserScreenshotHref(href);
+		if (screenshot) {
+			const { runId, order } = screenshot;
+			const records = () => this.options.readScreenshots?.(runId) ?? [];
+			if (!records().some(record => record.order === order)) return false;
+			const tab = this.#tab(
+				`panel:screenshot:${runId}`,
+				{
+					kind: "panel",
+					panel: new ScreenshotGallery(
+						order,
+						scope.cwd,
+						records,
+						this.options.showImages,
+						this.options.requestRender,
+						this.options.screenshotOverlay,
+						this.options.screenshotCaption,
+					),
+				},
+				"Screenshots",
+			);
+			if (tab.target.kind === "panel" && tab.target.panel instanceof ScreenshotGallery)
+				tab.target.panel.select(order);
+			this.#activate(tab, focus);
 			return true;
 		}
 		const destination = resolveReaderDestination(href, from?.kind === "file" ? path.dirname(from.path) : scope.cwd);
@@ -711,7 +745,7 @@ export class ArtifactReader implements Focusable {
 				break;
 			case "app.artifacts.resize":
 				if (!this.#visible || !this.#canSplit(this.#terminalWidth)) return false;
-				this.#resizeStart = this.#activeWidthRatio();
+				this.#resizeStart = { ratio: this.#activeWidthRatio(), widthOverride: tab.widthOverride };
 				this.options.focus(true);
 				break;
 			default:
@@ -767,7 +801,12 @@ export class ArtifactReader implements Focusable {
 			return 0;
 		}
 		if (!this.#canSplit(columns)) return this.focused ? columns : 0;
-		return Math.max(22, Math.min(columns - 23, Math.round(columns * this.#activeWidthRatio())));
+		const preferred = this.#preferredPanelWidth();
+		const width =
+			preferred === undefined
+				? Math.round(columns * this.#activeWidthRatio())
+				: (this.#active?.widthOverride ?? preferred);
+		return Math.max(22, Math.min(columns - 23, width));
 	}
 
 	#layoutConversation(tab: Tab, layout: DocumentLayout, content: ArtifactConversation): void {
@@ -1008,7 +1047,7 @@ export class ArtifactReader implements Focusable {
 		const bodyHeight = Math.max(0, height - 2);
 		if (tab.target.kind === "panel") {
 			const lines = tab.target.panel.render(width, bodyHeight);
-			const footer = this.#resizeStart !== undefined ? "Resize · ←/→ · Enter/Esc" : tab.target.panel.footer;
+			const footer = this.#resizeStart !== undefined ? "Resize · ←/→ · Enter/Esc" : tab.target.panel.footer(width);
 			return [
 				header,
 				...Array.from({ length: bodyHeight }, (_, row) => lines[row] ?? ""),
@@ -1126,6 +1165,11 @@ export class ArtifactReader implements Focusable {
 		return columns >= (this.#active?.target.kind === "panel" ? MIN_PANEL_SPLIT_WIDTH : MIN_SPLIT_WIDTH);
 	}
 
+	#preferredPanelWidth(): number | undefined {
+		const target = this.#active?.target;
+		return target?.kind === "panel" ? target.panel.preferredWidth : undefined;
+	}
+
 	#activeWidthRatio(): number {
 		return this.#active?.target.kind === "panel" ? this.#panelWidthRatio : this.#widthRatio;
 	}
@@ -1136,7 +1180,9 @@ export class ArtifactReader implements Focusable {
 	}
 
 	#resize(width: number): void {
-		this.#setWidthRatio(Math.max(22, Math.min(this.#terminalWidth - 23, width)) / this.#terminalWidth);
+		const clamped = Math.max(22, Math.min(this.#terminalWidth - 23, width));
+		if (this.#active && this.#preferredPanelWidth() !== undefined) this.#active.widthOverride = clamped;
+		else this.#setWidthRatio(clamped / this.#terminalWidth);
 	}
 
 	#cycleTab(delta: number): void {
@@ -1163,6 +1209,8 @@ export class ArtifactReader implements Focusable {
 		if (!this.available()) return;
 		const tab = this.#active!;
 		const is = (key: Parameters<typeof matchesKey>[1]) => matchesKey(data, key);
+		// A held key may repeat after the viewer has returned focus to the reader.
+		if (isKeyRepeat(data) && (is("escape") || is("enter"))) return;
 		if (this.#resizeStart !== undefined) {
 			const step =
 				is("left") || is("h")
@@ -1175,7 +1223,10 @@ export class ArtifactReader implements Focusable {
 								? -10
 								: 0;
 			if (step) this.#resize(this.width(this.#terminalWidth) + step);
-			if (is("escape")) this.#setWidthRatio(this.#resizeStart);
+			if (is("escape")) {
+				tab.widthOverride = this.#resizeStart.widthOverride;
+				this.#setWidthRatio(this.#resizeStart.ratio);
+			}
 			if (is("escape") || is("enter")) this.#resizeStart = undefined;
 		} else if (this.#search) {
 			if (is("escape") || is("enter")) {

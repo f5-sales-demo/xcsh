@@ -60,6 +60,46 @@ function setup(
 	};
 }
 
+test("uses a panel's preferred width until the user resizes that tab", () => {
+	const { reader } = setup("/unused");
+	const create = (preferredWidth?: number) => () => ({
+		preferredWidth,
+		render: () => [],
+		handleInput: () => {},
+		routeMouse: () => {},
+		leaveMouse: () => {},
+		suspend: () => {},
+		hasMouseCapture: false,
+		footer: () => "",
+	});
+
+	reader.togglePanel("screenshots", "Screenshots", create(30));
+	expect(reader.width(164)).toBe(30);
+	expect(reader.width(240)).toBe(30);
+	expect(reader.width(47)).toBe(24);
+	expect(reader.width(40)).toBe(40);
+
+	expect(reader.width(164)).toBe(30);
+	expect(reader.action("app.artifacts.resize")).toBe(true);
+	reader.handleInput("\x1b[D");
+	expect(reader.width(164)).toBe(31);
+	reader.handleInput("\x1b");
+	expect(reader.width(164)).toBe(30);
+
+	reader.action("app.artifacts.resize");
+	reader.handleInput("\x1b[D");
+	reader.handleInput("\r");
+	expect(reader.width(240)).toBe(31);
+	reader.togglePanel("report", "Report", create());
+	expect(reader.width(164)).toBe(56);
+	reader.closePanel("report");
+	expect(reader.width(164)).toBe(31);
+	reader.closePanel("screenshots");
+	reader.togglePanel("screenshots", "Screenshots", create(30));
+	expect(reader.width(164)).toBe(30);
+	reader.reset();
+});
+
 test("renders selectable conversation cards in session tabs and restores the previous artifact", async () => {
 	const { reader, frame, until, switchOwner } = setup(tmpdir(), async () => "An existing artifact");
 	reader.open("artifact://1");

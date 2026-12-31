@@ -13,6 +13,7 @@ import type { IntegrationHandle } from "../../integrations/types";
 import { reviewChromeScreenshot } from "../../modes/components/chrome-screenshot-preview";
 import { type Theme, theme } from "../../modes/theme/theme";
 import { personProfileService } from "../../person-profile/service";
+import { type BrowserScreenshotRun, currentBrowserScreenshotRun } from "../../services/browser-screenshots";
 import { ChromeConsoleSession } from "../../services/chrome-console/session";
 import { ChromeDiagnosticsSession } from "../../services/chrome-diagnostics/session";
 import type { SessionManager } from "../../session/session-manager";
@@ -180,6 +181,7 @@ const noOpUIContext: ExtensionUIContext = {
 export class ExtensionRunner {
 	#uiContext: ExtensionUIContext;
 	#chromeConsole?: ChromeConsoleSession;
+	#captureConsoles = new WeakMap<BrowserScreenshotRun, ChromeConsoleSession>();
 	#chromeDiagnostics?: ChromeDiagnosticsSession;
 	#errorListeners: Set<ExtensionErrorListener> = new Set();
 	#getModel: () => Model | undefined = () => undefined;
@@ -545,7 +547,7 @@ export class ExtensionRunner {
 		await Promise.all([this.#chromeConsole?.close(), this.#chromeDiagnostics?.reset()]);
 	}
 
-	createContext(): ExtensionContext {
+	createContext(consoleToolCallId?: string): ExtensionContext {
 		const getModel = this.#getModel;
 		const getThinkingLevel = () => this.#getThinkingLevelFn();
 		return {
@@ -554,8 +556,22 @@ export class ExtensionRunner {
 				return this.#chromeDiagnostics.execute(action, signal);
 			},
 			chromeConsole: async (action, signal) => {
-				if (!this.settings) throw new Error("Chrome Console requires an xcsh session with /context.");
-				this.#chromeConsole ??= new ChromeConsoleSession(this.settings);
+				const settings = this.settings;
+				if (!settings) throw new Error("Chrome Console requires an xcsh session with /context.");
+				const run = consoleToolCallId === undefined ? undefined : currentBrowserScreenshotRun();
+				if (run) {
+					return run.execute(signal, async active => {
+						let browser = this.#captureConsoles.get(run);
+						if (!browser) {
+							const owned = new ChromeConsoleSession(settings, run);
+							run.own(() => owned.close());
+							browser = owned;
+							this.#captureConsoles.set(run, browser);
+						}
+						return browser.execute(action, active, consoleToolCallId);
+					});
+				}
+				this.#chromeConsole ??= new ChromeConsoleSession(settings);
 				return this.#chromeConsole.execute(action, signal);
 			},
 			ui: this.#uiContext,

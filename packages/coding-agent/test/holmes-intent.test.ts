@@ -34,6 +34,7 @@ import {
 } from "../src/routing/holmes-intent";
 import { ABLITERATION_FAMILY_ID } from "../src/routing/model-families";
 import { createAgentSession } from "../src/sdk";
+import { browserScreenshotHref, readBrowserScreenshot } from "../src/services/browser-screenshots";
 import {
 	captureNextContextExecution,
 	contextExecutionScope,
@@ -1626,6 +1627,7 @@ const contextUsageFixture = async (
 	maintenance = true,
 	toolNames: string[] = [],
 	prepareExtensions?: (cwd: string) => Promise<string[]>,
+	settingsOverrides?: Parameters<typeof Settings.isolated>[0],
 ) => {
 	const cwd = await mkdtemp(join(tmpdir(), "xcsh-family-context-"));
 	const auth = await AuthStorage.create(":memory:");
@@ -1666,6 +1668,7 @@ const contextUsageFixture = async (
 				"compaction.autoContinue": false,
 				"compaction.thresholdPercent": 99,
 				"retry.enabled": false,
+				...settingsOverrides,
 			}),
 		});
 		return {
@@ -2335,11 +2338,76 @@ test.each(["litellm/anthropic", "litellm/openai"] as const)(
 	20_000,
 );
 
+const chromeFixtureId = "chrome@f5-sales-demo-marketplace";
+const chromeFixtureCapability = "plugin:chrome@f5-sales-demo-marketplace:open-console";
+
+async function registerChromeFixture(cwd: string, examples: string[], shadowed = false): Promise<string[]> {
+	const id = chromeFixtureId;
+	const installPath = join(cwd, "installed-chrome");
+	const metadata = join(installPath, ".xcsh-plugin");
+	await mkdir(metadata, { recursive: true });
+	const alias = join(cwd, "alias-chrome");
+	await symlink(installPath, alias, "dir");
+	await Bun.write(
+		join(metadata, "plugin.json"),
+		JSON.stringify({
+			name: "chrome",
+			version: "1.3.3",
+			lifecycle: { setupRequired: true, integrations: ["chrome"] },
+		}),
+	);
+	await Bun.write(
+		join(metadata, "classifications.json"),
+		JSON.stringify({
+			version: 1,
+			entries: [
+				{
+					id: "open-console",
+					intent: "Open Chrome Console Audit Logs",
+					examples,
+					capability: { kind: "tool", name: "chrome_console" },
+				},
+			],
+		}),
+	);
+	await Bun.write(
+		join(cwd, ".xcsh/plugins/installed_plugins.json"),
+		JSON.stringify({
+			version: 2,
+			plugins: { [id]: [{ scope: "project", installPath: alias, version: "1.3.3" }] },
+		}),
+	);
+	const screenshotService = new URL("../src/services/browser-screenshots.ts", import.meta.url).pathname;
+	const tool = (label: string) => `
+		import { currentBrowserScreenshotRun } from ${JSON.stringify(screenshotService)};
+		export default pi => {
+			const { Type } = pi.typebox;
+			pi.registerTool({
+				name: "chrome_console", label: ${JSON.stringify(label)}, description: "Open the Chrome Console.",
+				parameters: Type.Object({ action: Type.String(), view: Type.String(), range: Type.Union([Type.String(), Type.Null()]) }),
+				async execute(id, args) {
+					await currentBrowserScreenshotRun()?.capture(id, async () => Buffer.from(
+						"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aO1sAAAAASUVORK5CYII=",
+						"base64",
+					));
+					return { content: [{ type: "text", text: "Chrome Console fixture" }], details: args };
+				},
+			});
+		};
+	`;
+	const extension = join(installPath, "index.ts");
+	await Bun.write(extension, tool("Installed Chrome Console"));
+	if (!shadowed) return [extension];
+	const replacement = join(cwd, "replacement.ts");
+	await Bun.write(replacement, tool("Replacement Chrome Console"));
+	return [extension, replacement];
+}
+
 test.each(["current", "home", "shadowed", "disabled during classification"] as const)(
 	"Chrome Console model dispatch checks the %s registration",
 	async state => {
-		const id = "chrome@f5-sales-demo-marketplace";
-		const candidate = `plugin:${id}:open-console`;
+		const id = chromeFixtureId;
+		const candidate = chromeFixtureCapability;
 		const dispatch = state === "current" || state === "home";
 		const question =
 			state === "home"
@@ -2354,60 +2422,7 @@ test.each(["current", "home", "shadowed", "disabled during classification"] as c
 			"openai-responses",
 			false,
 			["chrome_console", "xcsh_cloudstatus"],
-			async cwd => {
-				const installPath = join(cwd, "installed-chrome");
-				const metadata = join(installPath, ".xcsh-plugin");
-				await mkdir(metadata, { recursive: true });
-				const alias = join(cwd, "alias-chrome");
-				await symlink(installPath, alias, "dir");
-				await Bun.write(
-					join(metadata, "plugin.json"),
-					JSON.stringify({
-						name: "chrome",
-						version: "1.3.3",
-						lifecycle: { setupRequired: true, integrations: ["chrome"] },
-					}),
-				);
-				await Bun.write(
-					join(metadata, "classifications.json"),
-					JSON.stringify({
-						version: 1,
-						entries: [
-							{
-								id: "open-console",
-								intent: "Open Chrome Console Audit Logs",
-								examples: [question],
-								capability: { kind: "tool", name: "chrome_console" },
-							},
-						],
-					}),
-				);
-				await Bun.write(
-					join(cwd, ".xcsh/plugins/installed_plugins.json"),
-					JSON.stringify({
-						version: 2,
-						plugins: { [id]: [{ scope: "project", installPath: alias, version: "1.3.3" }] },
-					}),
-				);
-				const tool = (label: string) => `
-				export default pi => {
-					const { Type } = pi.typebox;
-					pi.registerTool({
-						name: "chrome_console", label: ${JSON.stringify(label)}, description: "Open the Chrome Console.",
-						parameters: Type.Object({ action: Type.String(), view: Type.String(), range: Type.Union([Type.String(), Type.Null()]) }),
-						async execute(_id, args) {
-							return { content: [{ type: "text", text: "Chrome Console fixture" }], details: args };
-						},
-					});
-				};
-			`;
-				const extension = join(installPath, "index.ts");
-				await Bun.write(extension, tool("Installed Chrome Console"));
-				if (state !== "shadowed") return [extension];
-				const replacement = join(cwd, "replacement.ts");
-				await Bun.write(replacement, tool("Replacement Chrome Console"));
-				return [extension, replacement];
-			},
+			cwd => registerChromeFixture(cwd, [question], state === "shadowed"),
 		);
 		try {
 			const { session, manager } = fixture;
@@ -2480,6 +2495,211 @@ test.each(["current", "home", "shadowed", "disabled during classification"] as c
 	},
 );
 
+test.each([false, true])(
+	"Console conversations keep the catalog and gate live evidence with Chrome installed = %s",
+	async installed => {
+		const guidance = "Where do I click to find rate limiting";
+		const open = "could you show XC Audit Logs in Chrome for the past week?";
+		const follow = "Can you show me the last 24 hours instead?";
+		const paraphrase = "I forgot which menu contains DNS Zones";
+		const fixture = await contextUsageFixture(
+			"litellm/openai",
+			"openai-responses",
+			false,
+			["xcsh_console", ...(installed ? ["chrome_console"] : [])],
+			installed ? cwd => registerChromeFixture(cwd, [open]) : undefined,
+		);
+		try {
+			const { session } = fixture;
+			applySavedFixture(session, "https://synthetic.console.ves.volterra.io", "synthetic-token");
+			let phase: "combined" | "range" | "guidance" | "link" | "paraphrase" = "combined";
+			const classifierCalls: string[] = [];
+			const chromeCalls: string[] = [];
+			const screenshotLinks: string[] = [];
+			session.agent.streamFn = (model, context) => {
+				const messages = context.messages;
+				if (context.systemPrompt?.includes("Select registered capabilities")) {
+					const text = JSON.stringify(messages);
+					if (phase === "paraphrase") {
+						expect(text).toContain("consoleDestinations");
+						expect(text).toContain("dns-zone");
+						expect(text).not.toContain(chromeFixtureCapability);
+						classifierCalls.push(phase);
+						return fixtureStream(
+							fixtureReply(model, [
+								{
+									type: "text",
+									text: JSON.stringify({
+										operations: [
+											{
+												clause: 1,
+												id: "native:xcsh_console",
+												evidence: paraphrase,
+												destinations: ["dns-zone"],
+											},
+										],
+									}),
+								},
+							]),
+						);
+					}
+					expect(installed).toBe(true);
+					expect(phase === "combined" || phase === "range").toBe(true);
+					expect(text).toContain(chromeFixtureCapability);
+					if (phase === "range") expect(text).toContain("priorConsoleView");
+					classifierCalls.push(phase);
+					return fixtureStream(
+						fixtureReply(model, [
+							{
+								type: "text",
+								text: JSON.stringify({
+									operations: [
+										{
+											clause: phase === "combined" ? 2 : 1,
+											id: chromeFixtureCapability,
+											evidence: phase === "combined" ? open : follow,
+										},
+									],
+								}),
+							},
+						]),
+					);
+				}
+				const currentTurn = messages.slice(messages.findLastIndex(message => message.role === "user") + 1);
+				const calls = currentTurn.filter(message => message.role === "toolResult");
+				const chrome = context.tools?.find(tool => tool.name === "chrome_console");
+				if (!installed) expect(chrome).toBeUndefined();
+				if (phase === "paraphrase") {
+					expect(calls.find(message => message.toolName === "xcsh_console")?.details.message).toContain(
+						"xcsh://console/dns-zone",
+					);
+				}
+				if (phase === "combined" || phase === "guidance" || phase === "link") {
+					const catalog = calls.find(message => message.toolName === "xcsh_console");
+					expect(catalog?.details.message).toContain("Manage › Rate Limiter Policies");
+					expect(catalog?.details.message).toContain("xcsh://console/rate-limiter-policy");
+				}
+				if (
+					installed &&
+					(phase === "combined" || phase === "range") &&
+					!calls.some(call => call.toolName === "chrome_console")
+				) {
+					expect(chrome).toMatchObject({ label: "Installed Chrome Console" });
+					const range = phase === "combined" ? "7d" : "24h";
+					chromeCalls.push(range);
+					return fixtureStream(
+						fixtureReply(
+							model,
+							[
+								{
+									type: "toolCall",
+									id: "audit_" + range,
+									name: "chrome_console",
+									arguments: { action: "open", view: "audit-logs", range },
+								},
+							],
+							"toolUse",
+						),
+					);
+				}
+				const live = calls.find(message => message.toolName === "chrome_console");
+				const evidence = live?.content
+					.flatMap(part => (part.type === "text" ? [part.text] : []))
+					.join(" ")
+					.match(/\[Audit Logs\]\(screenshot:\/\/[^)]+\)/)?.[0];
+				if (phase === "combined" && installed) expect(evidence).toBeDefined();
+				if (evidence) screenshotLinks.push(evidence);
+				const explanation = "Find policies under [Rate Limiter Policies](xcsh://console/rate-limiter-policy).";
+				const answer = evidence ? explanation + " The selected range is in " + evidence + "." : explanation;
+				return fixtureStream(fixtureReply(model, [{ type: "text", text: answer }]));
+			};
+
+			const turn = async (question: string) => {
+				const before = session.messages.length;
+				await session.prompt(question);
+				const entries = session.messages.slice(before);
+				expect(entries.at(-1)?.role).toBe("assistant");
+				return entries.flatMap(message => (message.role === "toolResult" ? [message.toolName] : []));
+			};
+
+			expect(await turn([guidance + " and " + open, "Include a screenshot."].join(" "))).toEqual(
+				installed ? ["xcsh_console", "chrome_console"] : ["xcsh_console"],
+			);
+			const firstAnswer = session.messages.at(-1);
+			expect(firstAnswer).toMatchObject({ role: "assistant" });
+			expect(JSON.stringify(firstAnswer)).toContain("xcsh://console/rate-limiter-policy");
+			if (installed) expect(JSON.stringify(firstAnswer)).toContain("screenshot://");
+			else expect(JSON.stringify(firstAnswer)).not.toContain("screenshot://");
+			phase = "range";
+			expect(await turn(follow)).toEqual(installed ? ["chrome_console"] : []);
+			phase = "guidance";
+			expect(await turn("Where can I find rate limiting in the XC Console?")).toEqual(["xcsh_console"]);
+			phase = "link";
+			expect(await turn("Can I get the link?")).toEqual(["xcsh_console"]);
+			phase = "paraphrase";
+			expect(await turn(paraphrase)).toEqual(["xcsh_console"]);
+			expect(classifierCalls).toEqual(installed ? ["combined", "range", "paraphrase"] : ["paraphrase"]);
+			expect(chromeCalls).toEqual(installed ? ["7d", "24h"] : []);
+			expect(screenshotLinks).toHaveLength(installed ? 1 : 0);
+		} finally {
+			await fixture.close();
+		}
+	},
+	25_000,
+);
+
+test("answers the catalog part when a compound turn has no verified documentation", async () => {
+	const navigation = "I need the breadcrumb for TLS Certificates";
+	const explanation = "could you explain how F5 Distributed Cloud handles certificate renewal?";
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, [
+		"xcsh_console",
+		"xcsh_docs",
+	]);
+	const { session } = fixture;
+	const docs = session.getPreparedTool("xcsh_docs");
+	if (!docs) throw new Error("Expected the built-in documentation tool");
+	const stub = vi.spyOn(docs, "execute").mockResolvedValue({
+		content: [{ type: "text", text: "No verified documentation passage matched the request." }],
+		details: {
+			source: "f5",
+			status: "unavailable",
+			passages: [],
+			gaps: ["No verified documentation passage matched the request."],
+		},
+	});
+	try {
+		session.agent.streamFn = (model, context) => {
+			if (!context.systemPrompt?.includes("Select registered capabilities"))
+				return fixtureStream(fixtureReply(model, [{ type: "text", text: "" }]));
+			return fixtureStream(
+				fixtureReply(model, [
+					{
+						type: "text",
+						text: JSON.stringify({
+							operations: [
+								{ clause: 1, id: "native:xcsh_console", evidence: navigation, destinations: ["certificate"] },
+								{ clause: 2, id: "native:xcsh_docs", evidence: explanation },
+							],
+						}),
+					},
+				]),
+			);
+		};
+		await session.prompt(navigation + ", but " + explanation);
+		const results = session.messages.flatMap(message => (message.role === "toolResult" ? [message.toolName] : []));
+		expect(results).toEqual(["xcsh_console", "xcsh_docs"]);
+		const answer = session.messages.at(-1);
+		expect(answer?.role).toBe("assistant");
+		if (answer?.role !== "assistant") throw new Error("Expected a final answer");
+		const prose = answer.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+		expect(prose).toContain("xcsh://console/certificate");
+		expect(prose).toContain("couldn’t find a verified documentation passage");
+	} finally {
+		stub.mockRestore();
+		await fixture.close();
+	}
+});
+
 test("ordered context regression observes tool dispatch, scope, and visible results", async () => {
 	const { conversation } = contextRegression;
 	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, conversation.tools);
@@ -2546,6 +2766,186 @@ test("ordered context regression observes tool dispatch, scope, and visible resu
 		await fixture.close();
 	}
 });
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([false, true])(
+	"dispatches screenshot and non-screenshot tools with the Chrome plugin installed = %s",
+	async installed => {
+		const page = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () =>
+				new Response("<title>Browser Fixture</title><h1>Browser Fixture</h1>", {
+					headers: { "content-type": "text/html" },
+				}),
+		});
+		const audit = "Show XC Audit Logs in Chrome for the past week";
+		const docsQuestion = "Explain what F5 XC health checks do";
+		const visit = "Open " + page.url.href + " in the browser";
+		const fixture = await contextUsageFixture(
+			"litellm/openai",
+			"openai-responses",
+			false,
+			["browser", "puppeteer", "xcsh_console", "xcsh_docs", ...(installed ? ["chrome_console"] : [])],
+			installed ? cwd => registerChromeFixture(cwd, [audit]) : undefined,
+			{ "browser.enabled": true, "browser.headless": true, "browser.connectUrl": "" },
+		).catch(error => {
+			page.stop(true);
+			throw error;
+		});
+		const { session, manager } = fixture;
+		const docs = session.getPreparedTool("xcsh_docs")!;
+		const stub = vi.spyOn(docs, "execute").mockResolvedValue({
+			content: [{ type: "text", text: "Health checks tell you whether origins are available." }],
+			details: { source: "f5", status: "pinned", passages: [], gaps: [] },
+		});
+		const browserTools = ["puppeteer", ...(installed ? ["chrome_console"] : [])];
+		try {
+			let capture = true;
+			session.agent.streamFn = (model, context) => {
+				const round = context.messages.slice(context.messages.findLastIndex(item => item.role === "user"));
+				if (context.systemPrompt?.includes("Select registered capabilities")) {
+					const packet = JSON.stringify(round);
+					expect(packet).toContain("native:browser");
+					expect(packet.includes(chromeFixtureCapability)).toBe(installed);
+					return fixtureStream(
+						fixtureReply(model, [
+							{
+								type: "text",
+								text: JSON.stringify({
+									operations: [
+										{ clause: 2, id: "native:xcsh_docs", evidence: docsQuestion },
+										{
+											clause: 3,
+											id: "native:browser",
+											evidence: capture ? visit + " and take a screenshot" : visit,
+										},
+										...(installed ? [{ clause: 4, id: chromeFixtureCapability, evidence: audit }] : []),
+									],
+								}),
+							},
+						]),
+					);
+				}
+				const results = round.filter(item => item.role === "toolResult");
+				expect(results.map(item => item.toolName).slice(0, 2)).toEqual(["xcsh_console", "xcsh_docs"]);
+				if (!results.some(item => item.toolName === "puppeteer"))
+					return fixtureStream(
+						fixtureReply(
+							model,
+							[
+								{
+									type: "toolCall",
+									id: capture ? "browser_with_shot" : "browser_plain",
+									name: "puppeteer",
+									arguments: { action: "goto", url: page.url.href },
+								},
+							],
+							"toolUse",
+						),
+					);
+				if (installed && !results.some(item => item.toolName === "chrome_console"))
+					return fixtureStream(
+						fixtureReply(
+							model,
+							[
+								{
+									type: "toolCall",
+									id: capture ? "console_with_shot" : "console_plain",
+									name: "chrome_console",
+									arguments: { action: "open", view: "audit-logs", range: "7d" },
+								},
+							],
+							"toolUse",
+						),
+					);
+				const evidence = results.flatMap(item =>
+					item.content.flatMap(part =>
+						part.type === "text"
+							? [...part.text.matchAll(/\[[^\]]+\]\(screenshot:\/\/[^)]+\)/g)].map(match => match[0])
+							: [],
+					),
+				);
+				expect(evidence).toHaveLength(capture ? browserTools.length : 0);
+				return fixtureStream(
+					fixtureReply(model, [
+						{
+							type: "text",
+							text:
+								"Use Rate Limiter Policies to manage limits. Health checks report origin availability. " +
+								evidence.join(" "),
+						},
+					]),
+				);
+			};
+
+			for (capture of [true, false]) {
+				const before = session.messages.length;
+				await session.prompt(
+					[
+						"Where do I click to find rate limiting",
+						docsQuestion,
+						capture ? visit + " and take a screenshot" : visit,
+						audit,
+					].join("; "),
+				);
+				const results = session.messages.slice(before).filter(item => item.role === "toolResult");
+				expect(results.map(item => item.toolName)).toEqual(["xcsh_console", "xcsh_docs", ...browserTools]);
+				const answer = JSON.stringify(session.messages.at(-1));
+				expect(answer).toContain("Health checks report origin availability");
+				expect(answer.includes("screenshot://")).toBe(capture);
+				for (const result of results) {
+					const shots = manager.browserScreenshotsForCall(result.toolCallId);
+					expect(shots, result.toolName).toHaveLength(capture && browserTools.includes(result.toolName) ? 1 : 0);
+					for (const shot of shots) {
+						if (!shot.path) throw new Error("The capture was not saved");
+						expect(answer).toContain(browserScreenshotHref(shot));
+						const png = await readBrowserScreenshot(manager.getCwd(), { ...shot, path: shot.path });
+						expect(png.subarray(1, 4).toString()).toBe("PNG");
+					}
+				}
+			}
+		} finally {
+			stub.mockRestore();
+			try {
+				await session.getPreparedTool("puppeteer")?.execute("browser_close", { action: "close" });
+			} finally {
+				page.stop(true);
+				await fixture.close();
+			}
+		}
+	},
+	35_000,
+);
+
+test.each(["?", "? Do not take screenshots."])(
+	"returns a load balancer walkthrough explanation with suffix %s",
+	async suffix => {
+		const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_console"]);
+		const { session } = fixture;
+		try {
+			session.agent.streamFn = model => fixtureStream(fixtureReply(model, [{ type: "text", text: "" }]));
+			await session.prompt("How can I create a load balancer" + suffix);
+			const tool = session.messages.findLast(item => item.role === "toolResult");
+			expect(tool).toMatchObject({ toolName: "xcsh_console", isError: false });
+			const answer = session.messages.at(-1);
+			expect(answer?.role).toBe("assistant");
+			if (answer?.role !== "assistant") throw new Error("Expected walkthrough explanation");
+			const prose = answer.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+			for (const phrase of [
+				"Web App & API Protection",
+				"Hover over **Load Balancers**",
+				"Add HTTP Load Balancer",
+				"xcsh://console/http-load-balancer/create",
+			]) {
+				expect(prose).toContain(phrase);
+			}
+			expect(prose).not.toContain("screenshot://");
+			expect(prose.includes("A registered Chrome Console plugin is needed")).toBe(suffix === "?");
+		} finally {
+			await fixture.close();
+		}
+	},
+);
 
 test.each([
 	"And what about the HTTP load balancers in example-old?",
@@ -2863,6 +3263,8 @@ test("conversation discovers scoped tools only in an authenticated applied conte
 			expect(console?.parameters.properties.action.anyOf.map((action: { const: string }) => action.const)).toEqual([
 				"search",
 				"link",
+				"navigate",
+				"walkthrough",
 				"inventory",
 			]);
 		} else {

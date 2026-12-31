@@ -66,3 +66,30 @@ export function locateChrome(opts: LocateChromeOpts = {}): LocatedChrome | null 
 	}
 	return null;
 }
+
+/** Pass OS and display settings to request-owned Chrome without inheriting xcsh credentials. */
+export function chromeProcessEnvironment(): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = {};
+	for (const name of [
+		"PATH",
+		"HOME",
+		"USER",
+		"LOGNAME",
+		"TMPDIR",
+		"LANG",
+		"LC_ALL",
+		"DISPLAY",
+		"XAUTHORITY",
+		"WAYLAND_DISPLAY",
+		"XDG_RUNTIME_DIR",
+		"DBUS_SESSION_BUS_ADDRESS",
+		"SystemRoot",
+		"USERPROFILE",
+		"TEMP",
+		"TMP",
+		"LOCALAPPDATA",
+	]) {
+		if (process.env[name] !== undefined) env[name] = process.env[name];
+	}
+	return env;
+}

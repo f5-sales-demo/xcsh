@@ -250,6 +250,8 @@ export interface MarkdownOptions {
 	trackTranscript?: boolean;
 	/** Record accepted link spans after layout and render only their labels. */
 	interactiveLink?: (href: string) => boolean;
+	/** Override a parsed link’s display text without changing its destination. */
+	linkLabel?: (href: string) => string | undefined;
 	/** Emit an OSC 8 link for explicitly approved destinations, including over SSH. */
 	terminalLink?: (href: string) => boolean;
 	/** Render supported LaTeX expressions as Unicode text (default: true). */
@@ -430,6 +432,7 @@ export class Markdown implements Component {
 	#omitEmptyTableHeaders: boolean;
 	#trackTranscript = false;
 	#interactiveLink?: MarkdownOptions["interactiveLink"];
+	#linkLabel?: MarkdownOptions["linkLabel"];
 	#terminalLink?: MarkdownOptions["terminalLink"];
 	#linkTargets: string[] = [];
 	#linkBasePath?: string;
@@ -510,6 +513,7 @@ export class Markdown implements Component {
 		this.#tablePreviewRows = options.tablePreviewRows;
 		this.#omitEmptyTableHeaders = options.omitEmptyTableHeaders === true;
 		this.#interactiveLink = options.interactiveLink;
+		this.#linkLabel = options.linkLabel;
 		this.#terminalLink = options.terminalLink;
 		this.#trackTranscript = options.trackTranscript === true || this.#interactiveLink !== undefined;
 	}
@@ -1135,7 +1139,11 @@ export class Markdown implements Component {
 					break;
 
 				case "link": {
-					const linkText = this.#renderInlineTokens(token.tokens || [], resolvedStyleContext);
+					const displayLabel = this.#linkLabel?.(token.href);
+					const linkText =
+						displayLabel === undefined
+							? this.#renderInlineTokens(token.tokens || [], resolvedStyleContext)
+							: applyTextWithNewlines(displayLabel);
 					const styledLinkText = this.#theme.link(this.#theme.underline(linkText));
 					if (this.#terminalLink?.(token.href)) {
 						result += formatHyperlink(styledLinkText, token.href, this.#linkBasePath, true) + stylePrefix;

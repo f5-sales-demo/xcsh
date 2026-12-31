@@ -35,7 +35,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			fetch: (async (url, init) => {
 				forwarded.push(init?.method ?? "");
 				const path = new URL(String(url)).pathname;
@@ -254,7 +254,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			fetch: (async url => {
 				if (new URL(String(url)).pathname !== path) return new Response(null, { status: 404 });
 				return new Response(
@@ -328,7 +328,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			fetch: (async url => {
 				if (new URL(String(url)).pathname !== path) return new Response(null, { status: 404 });
 				return new Response(
@@ -404,7 +404,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			fetch: (async url => {
 				const target = new URL(String(url)).pathname;
 				if (target === "/api/web/widget-proof") return new Response(null, { status: 204 });
@@ -495,7 +495,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			bootstrapReads: true,
 			siteMapNamespace: "default",
 			fetch: (async url => {
@@ -572,7 +572,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			bootstrapReads: true,
 			accessLogReportReads: true,
 			fetch: (async url => {
@@ -697,7 +697,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			fetch: (async url => {
 				const path = new URL(String(url)).pathname;
 				if (path.startsWith("/api/config/")) return Response.json({});
@@ -803,7 +803,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix,
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			fetch: (async url => {
 				const pathname = new URL(String(url)).pathname;
 				if (pathname === prefix + endpoint || pathname === prefix + otherNamespace) {
@@ -869,7 +869,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			prefix: "",
 			token: "fixture",
 			signal: controller.signal,
-			readOnly: true,
+			mode: "survey",
 			fetch: (async (url, init) => {
 				const target = new URL(String(url)).pathname;
 				forwarded.push(`${init?.method} ${target}`);

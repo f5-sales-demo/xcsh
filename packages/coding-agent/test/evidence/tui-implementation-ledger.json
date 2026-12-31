@@ -12097,6 +12097,36 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/screenshot-gallery.ts",
+        "source": "packages/coding-agent/src/modes/components/screenshot-gallery.ts",
+        "kind": "component"
+      },
+      "status": "in-progress",
+      "adapter": "Screenshot gallery in the existing artifact reader.",
+      "reviewPolicy": "Open only saved captures recorded for the active conversation and working directory.",
+      "states": [
+        "split",
+        "narrow",
+        "loading",
+        "image",
+        "unavailable"
+      ],
+      "tests": [
+        "packages/coding-agent/test/browser-screenshots-pty.test.ts",
+        "packages/coding-agent/test/browser-screenshots.test.ts"
+      ],
+      "persistence": [
+        "The journal records capture order and relative paths. PNGs stay in the working directory."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Ubuntu terminal interaction verified. Owner visual review and signed Mac acceptance are pending in issue #7071."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/searchable-select-list.ts",
         "source": "packages/coding-agent/src/modes/components/searchable-select-list.ts",
         "kind": "component"

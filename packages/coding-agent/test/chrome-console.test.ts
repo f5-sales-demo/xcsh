@@ -1,10 +1,24 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { locateChrome } from "../src/browser/chrome-locate";
+import {
+	type BrowserScreenshotRecord,
+	BrowserScreenshotRun,
+	browserScreenshotHref,
+	readBrowserScreenshot,
+	settledViewport,
+} from "../src/services/browser-screenshots";
 import { chromeConsoleRequirements, launchConsoleBrowser } from "../src/services/chrome-console/browser";
+import {
+	formatLoadBalancerWalkthrough,
+	runLoadBalancerWalkthrough,
+} from "../src/services/chrome-console/load-balancer-walkthrough";
+import { observeConsolePreviewReads } from "../src/services/chrome-console/preview-reads";
 import { type ConsoleProxy, startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { AUDIT_LOGS, HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
 import { readChromeConsoleEvidence } from "../src/services/chrome-console/session";
@@ -13,6 +27,20 @@ import { consoleContextChangeSignal, setContextExecutionDelegatedTenant } from "
 const token = "fixture-token";
 const support = "https://support.example.test";
 const prefix = "/managed_tenant/example";
+const waapReads = [
+	"/api/config/namespaces/default/application_inventory",
+	"/api/data/namespaces/default/app_firewall/metrics",
+	"/api/data/namespaces/default/app_security/events/aggregation",
+	"/api/data/namespaces/default/app_security/incidents/aggregation",
+	"/api/ml/data/namespaces/default/api_endpoints/stats",
+];
+const auditedReads = [
+	"/api/data/namespaces/system/audit_logs",
+	"/api/data/namespaces/system/audit_logs/aggregation",
+	"/api/data/namespaces/default/graph/service",
+	"/api/config/namespaces/system/validate_rules",
+];
+const waapBody = '{ "query": "fixture" }';
 let active: ConsoleProxy | undefined;
 afterEach(() => {
 	active?.close();
@@ -69,6 +97,7 @@ describe("Chrome Console proxy", () => {
 			prefix: scope,
 			token,
 			signal: controller.signal,
+			mode: "interactive",
 			fetch: (async (url, init) => {
 				received.push({ url: String(url), headers: new Headers(init?.headers), method: init?.method });
 				return new Response("<html><body><h1>Audit Logs</h1></body></html>", {
@@ -83,6 +112,7 @@ describe("Chrome Console proxy", () => {
 		const result = await local(active, `${scope + AUDIT_LOGS};dateTime=604800;logsFilter=%7B%7D?key=active`, {
 			headers: {
 				authorization: "Bearer browser-token",
+				"last-event-id": "unrelated-browser-event",
 				forwarding: "untrusted",
 				"x-forwarded-host": "foreign.example",
 				"x-http-method-override": "DELETE",
@@ -109,6 +139,7 @@ describe("Chrome Console proxy", () => {
 			prefix,
 			token,
 			signal: new AbortController().signal,
+			mode: "interactive",
 			fetch: (async () => {
 				forwarded++;
 				return Response.json({});
@@ -145,6 +176,7 @@ describe("Chrome Console proxy", () => {
 			prefix,
 			token,
 			signal: new AbortController().signal,
+			mode: "interactive",
 			fetch: (async (_url, init) => {
 				bodies.push(init?.body);
 				return Response.json({});
@@ -214,6 +246,7 @@ describe("Chrome Console proxy", () => {
 				prefix: scope,
 				token: boundToken,
 				signal: new AbortController().signal,
+				mode: "interactive",
 				fetch: upstream,
 			});
 			const headers = {
@@ -250,6 +283,7 @@ describe("Chrome Console proxy", () => {
 			prefix,
 			token,
 			signal: new AbortController().signal,
+			mode: "interactive",
 			fetch: (async () => reply) as unknown as typeof fetch,
 		});
 		expect((await local(active, prefix + HOME)).headers.location).toBe(
@@ -266,6 +300,428 @@ describe("Chrome Console proxy", () => {
 		expect(result.text).not.toContain("internal credential details");
 	});
 
+	test.each(["", prefix])("admits only the five reviewed WAAP POSTs in preview (%s)", async scope => {
+		const received: Array<{ method?: string; url: string; body: string; token: string | null }> = [];
+		let status = 200;
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix: scope,
+			token,
+			signal: new AbortController().signal,
+			mode: "preview",
+			fetch: (async (url, init) => {
+				received.push({
+					method: init?.method,
+					url: String(url),
+					body: Buffer.from(init?.body as Uint8Array).toString(),
+					token: new Headers(init?.headers).get("authorization"),
+				});
+				return Response.json({}, { status });
+			}) as typeof fetch,
+		});
+		const headers = { origin: active.origin, "content-type": "application/json; charset=utf-8" };
+		const post = { method: "POST", headers, body: waapBody };
+		for (const path of waapReads) expect((await local(active, scope + path, post)).status).toBe(200);
+		expect(received).toEqual(
+			waapReads.map(path => ({
+				method: "POST",
+				url: support + scope + path,
+				body: waapBody,
+				token: "APIToken " + token,
+			})),
+		);
+		status = 403;
+		const path = scope + waapReads[0]!;
+		expect((await local(active, path, post)).status).toBe(403);
+		expect(received).toHaveLength(6);
+		for (const invalid of [
+			path + "/",
+			path + "?namespace=foreign",
+			path + "/extra",
+			path.replace("/default/", "/Invalid/"),
+			path.replace("/default/", "/-invalid/"),
+			path.replace("/default/", "/invalid-/"),
+			path.replace("/default/", "/%64efault/"),
+			"/managed_tenant/foreign" + waapReads[0],
+		])
+			expect((await local(active, invalid, post)).status).toBe(405);
+		for (const method of ["PUT", "PATCH", "DELETE"]) {
+			expect((await local(active, path, { ...post, method })).status).toBe(405);
+		}
+		const balancers = scope + "/api/config/namespaces/default/http_loadbalancers";
+		expect((await local(active, balancers, post)).status).toBe(405);
+		for (const method of ["PUT", "PATCH", "DELETE"]) {
+			expect((await local(active, balancers + "/example", { ...post, method })).status).toBe(405);
+		}
+		expect(
+			(await local(active, path, { ...post, headers: { ...headers, origin: "https://foreign.example" } })).status,
+		).toBe(403);
+		expect(
+			(await local(active, path, { ...post, headers: { ...headers, "content-type": "text/plain" } })).status,
+		).toBe(415);
+		for (const body of ["", "null", "[]", "{broken"]) {
+			expect((await local(active, path, { ...post, body })).status).toBe(400);
+		}
+		expect(
+			(
+				await local(active, path, {
+					...post,
+					body: " ".repeat(1048577),
+					headers: { ...headers, "transfer-encoding": "chunked" },
+				})
+			).status,
+		).toBe(413);
+		expect(received).toHaveLength(6);
+	});
+
+	test.each(["", prefix])("admits audited data and validation POSTs only in preview (%s)", async scope => {
+		const upstreamRequests: Array<{ path: string; method?: string; body: string }> = [];
+		const init = { upstream: support, prefix: scope, token, signal: new AbortController().signal };
+		const upstream = (async (url, options) => {
+			upstreamRequests.push({
+				path: new URL(String(url)).pathname,
+				method: options?.method,
+				body: Buffer.from(options?.body as Uint8Array).toString(),
+			});
+			return Response.json({});
+		}) as typeof fetch;
+		active = await startConsoleProxy({ ...init, mode: "preview", fetch: upstream });
+		const post = {
+			method: "POST",
+			body: waapBody,
+			headers: { origin: active.origin, "content-type": "application/json" },
+		};
+		for (const path of auditedReads) expect((await local(active, scope + path, post)).status).toBe(200);
+		expect(upstreamRequests).toEqual(
+			auditedReads.map(path => ({ path: scope + path, method: "POST", body: waapBody })),
+		);
+		for (const path of [
+			"/api/config/namespaces/default/validate_rules",
+			"/api/data/namespaces/system/audit_logs/scroll",
+			"/api/data/namespaces/default/graph/all_ns_service",
+			"/api/data/namespaces/default/graph/service/node",
+		])
+			expect((await local(active, scope + path, post)).status).toBe(405);
+		active.close();
+		active = await startConsoleProxy({ ...init, mode: "survey", bootstrapReads: true, fetch: upstream });
+		for (const path of auditedReads) {
+			expect(
+				(await local(active, scope + path, { ...post, headers: { ...post.headers, origin: active.origin } }))
+					.status,
+			).toBe(405);
+		}
+		expect(upstreamRequests).toHaveLength(auditedReads.length);
+	});
+
+	test("classifies an upstream deadline and invalid success content without leaking errors", async () => {
+		const init = { upstream: support, prefix, token, mode: "preview" as const, signal: new AbortController().signal };
+		active = await startConsoleProxy({
+			...init,
+			requestTimeoutMs: 40,
+			fetch: ((_url, options) =>
+				new Promise<Response>((_resolve, reject) => {
+					options!.signal!.addEventListener("abort", () => reject(new Error("private timeout detail")), {
+						once: true,
+					});
+				})) as typeof fetch,
+		});
+		const get = await local(active, prefix + HOME);
+		expect(get.status).toBe(504);
+		expect(get.text).toContain("deadline");
+		expect(get.text).not.toContain("private timeout detail");
+		active.close();
+		active = await startConsoleProxy({
+			...init,
+			fetch: (async () => new Response("private unexpected success")) as unknown as typeof fetch,
+		});
+		const bad = await local(active, prefix + auditedReads[0], {
+			method: "POST",
+			body: waapBody,
+			headers: { origin: active.origin, "content-type": "application/json" },
+		});
+		expect(bad.status).toBe(502);
+		expect(bad.text).toContain("unexpected content type");
+		expect(bad.text).not.toContain("private unexpected success");
+	});
+
+	test("bounds an unfinished request body and closes the connection before any upstream call", async () => {
+		let calls = 0;
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			mode: "preview",
+			signal: new AbortController().signal,
+			requestTimeoutMs: 80,
+			fetch: (async () => {
+				calls++;
+				return Response.json({});
+			}) as unknown as typeof fetch,
+		});
+		const proxy = active;
+		const url = new URL(proxy.origin);
+		const received = await new Promise<{ status?: number; connection?: string }>((resolve, reject) => {
+			const req = request(
+				{
+					host: "127.0.0.1",
+					port: url.port,
+					method: "POST",
+					path: prefix + auditedReads[0],
+					headers: {
+						host: url.host,
+						origin: proxy.origin,
+						cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+						"content-type": "application/json",
+						"content-length": "10",
+					},
+				},
+				res => {
+					res.resume();
+					res.on("end", () => resolve({ status: res.statusCode, connection: res.headers.connection }));
+					res.on("error", reject);
+				},
+			);
+			req.on("error", reject);
+			req.setTimeout(2000, () => req.destroy(new Error("The proxy did not release the incomplete upload.")));
+			req.write("{");
+		});
+		expect(received).toEqual({ status: 408, connection: "close" });
+		expect(calls).toBe(0);
+	});
+
+	test("reloads a verified view drawer in interactive Chrome within the active tenant", async () => {
+		const seen: string[] = [];
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			mode: "interactive",
+			signal: new AbortController().signal,
+			fetch: (async url => {
+				seen.push(new URL(String(url)).pathname);
+				return new Response("<h1>Load Balancer</h1>", { headers: { "Content-Type": "text/html" } });
+			}) as typeof fetch,
+		});
+		const path =
+			"/web/workspaces/web-app-and-api-protection/namespaces/default/manage/load_balancers/http_loadbalancers";
+		const overlay =
+			"(overlay:object-editor;mode=view;name=sample;namespace=default;objectType=http_loadbalancer;initialActiveTab=Visualization)";
+		expect((await local(active, prefix + path + overlay)).status).toBe(200);
+		expect((await local(active, "/managed_tenant/foreign" + path + overlay)).status).toBe(403);
+		expect(seen).toEqual([prefix + path]);
+	});
+
+	test("forwards conditional and range headers while retaining private response handling", async () => {
+		const file = prefix + "/api/data/namespaces/default/export";
+		const up = ["range", "if-range", "if-modified-since", "if-unmodified-since"];
+		const modified = "Wed, 30 Dec 2026 12:00:00 GMT";
+		const observed: Headers[] = [];
+		let upstream = new Response("abc", {
+			status: 206,
+			headers: {
+				"Accept-Ranges": "bytes",
+				"Content-Disposition": 'attachment; filename="example.csv"',
+				"Content-Length": "3",
+				"Content-Range": "bytes 0-2/12",
+				"Content-Type": "text/csv",
+				ETag: '"revision"',
+				"Last-Modified": modified,
+				Vary: "Accept",
+				"Cache-Control": "public, max-age=300",
+				"Set-Cookie": "secret=hidden",
+			},
+		});
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			mode: "interactive",
+			signal: new AbortController().signal,
+			fetch: (async (_url, init) => {
+				observed.push(new Headers(init?.headers));
+				return upstream;
+			}) as typeof fetch,
+		});
+		const result = await local(active, file, {
+			headers: {
+				range: "bytes=0-2",
+				"if-range": '"revision"',
+				"if-modified-since": modified,
+				"if-unmodified-since": modified,
+			},
+		});
+		expect(up.map(header => observed[0]?.get(header))).toEqual(["bytes=0-2", '"revision"', modified, modified]);
+		expect(observed[0]?.get("accept-encoding")).toBe("identity");
+		expect(result.status).toBe(206);
+		expect(result.text).toBe("abc");
+		expect(result.headers).toMatchObject({
+			"accept-ranges": "bytes",
+			"cache-control": "no-store",
+			"content-disposition": 'attachment; filename="example.csv"',
+			"content-length": "3",
+			"content-range": "bytes 0-2/12",
+			"content-type": "text/csv",
+			etag: '"revision"',
+			"last-modified": modified,
+			vary: "Accept",
+		});
+		expect(result.headers["set-cookie"]).toBeUndefined();
+		upstream = new Response(null, { status: 304, headers: { ETag: '"revision"', "Last-Modified": modified } });
+		const cached = await local(active, file, { headers: { "if-none-match": '"revision"' } });
+		expect(cached.status).toBe(304);
+		expect(cached.text).toBe("");
+		expect(cached.headers["last-modified"]).toBe(modified);
+		upstream = new Response(null, { status: 503, headers: { "Retry-After": "120" } });
+		expect((await local(active, file)).headers["retry-after"]).toBe("120");
+		upstream = new Response("decoded", { headers: { "Content-Encoding": "gzip", "Content-Length": "23" } });
+		const decoded = await local(active, file);
+		expect(decoded.text).toBe("decoded");
+		expect(decoded.headers["content-length"]).toBeUndefined();
+		expect(decoded.headers["content-encoding"]).toBeUndefined();
+	});
+
+	test("validates the redirect's follow-up method and scope", async () => {
+		const like = prefix + waapReads[0]!;
+		const admitted = prefix + waapReads[1]!;
+		const mutation = prefix + "/api/config/namespaces/default/http_loadbalancers";
+		let status = 307;
+		let location = admitted;
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			mode: "preview",
+			signal: new AbortController().signal,
+			fetch: (async () =>
+				new Response(null, { status, headers: { Location: location } })) as unknown as typeof fetch,
+		});
+		const post = {
+			method: "POST",
+			body: waapBody,
+			headers: { origin: active.origin, "content-type": "application/json" },
+		};
+		const allowed = await local(active, like, post);
+		expect(allowed.status).toBe(307);
+		expect(allowed.headers.location).toBe(admitted);
+		location = mutation;
+		expect((await local(active, like, post)).status).toBe(502);
+		status = 302; // Chrome follows POST 302 as GET.
+		const get = await local(active, like, post);
+		expect(get.status).toBe(302);
+		expect(get.headers.location).toBe(mutation);
+		location = "/managed_tenant/foreign" + waapReads[1];
+		expect((await local(active, like, post)).status).toBe(502);
+		location = "https://foreign.example" + admitted;
+		expect((await local(active, like, post)).status).toBe(502);
+	});
+
+	test.each(["preview", "survey", "interactive"] as const)(
+		"refuses upgrades and tunnels without forwarding a request (%s)",
+		async mode => {
+			let upstreamCalls = 0;
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				mode,
+				signal: new AbortController().signal,
+				fetch: (async () => {
+					upstreamCalls++;
+					return Response.json({});
+				}) as unknown as typeof fetch,
+			});
+			const proxy = active;
+			const url = new URL(proxy.origin);
+			const raw = (line: string, headers: string[]) =>
+				new Promise<string>((resolve, reject) => {
+					const socket = connect(Number(url.port), "127.0.0.1");
+					let received = "";
+					socket.setEncoding("utf8");
+					socket.setTimeout(1500, () => socket.destroy(new Error("The proxy left the connection open.")));
+					socket.once("connect", () => {
+						socket.write(
+							[
+								line,
+								`Host: ${url.host}`,
+								`Origin: ${proxy.origin}`,
+								`Cookie: ${SESSION_COOKIE}=${proxy.cookie}`,
+								...headers,
+								"",
+								"",
+							].join("\r\n"),
+						);
+					});
+					socket.on("data", chunk => {
+						received += chunk;
+					});
+					socket.once("error", reject);
+					socket.once("close", () => resolve(received));
+				});
+			const websocket = await raw(`GET ${prefix}/api/data/namespaces/default/events HTTP/1.1`, [
+				"Connection: Upgrade",
+				"Upgrade: websocket",
+				"Sec-WebSocket-Version: 13",
+				`Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
+			]);
+			expect(websocket).toMatch(/^HTTP\/1\.1 501\b/);
+			expect(websocket.toLowerCase()).toContain("connection: close");
+			const tunnel = await raw("CONNECT fixture.example.test:443 HTTP/1.1", []);
+			expect(tunnel).toMatch(/^HTTP\/1\.1 501\b/);
+			expect(upstreamCalls).toBe(0);
+		},
+	);
+
+	test("relays a chunk before upstream finishes and cancels when Chrome disconnects", async () => {
+		const cancelled = Promise.withResolvers<void>();
+		const aborted = Promise.withResolvers<void>();
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			mode: "preview",
+			signal: new AbortController().signal,
+			fetch: (async (_url, init) => {
+				init?.signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+				return new Response(
+					new ReadableStream({
+						start(controller) {
+							controller.enqueue(Buffer.from("first chunk"));
+						},
+						cancel() {
+							cancelled.resolve();
+						},
+					}),
+				);
+			}) as typeof fetch,
+		});
+		const url = new URL(active.origin);
+		const firstChunk = Promise.withResolvers<string>();
+		const req = request(
+			{
+				hostname: "127.0.0.1",
+				port: url.port,
+				path: prefix + "/api/data/namespaces/default/export",
+				headers: { host: url.host, cookie: `${SESSION_COOKIE}=${active.cookie}` },
+			},
+			res => {
+				res.once("data", chunk => {
+					firstChunk.resolve(chunk.toString());
+					res.destroy();
+				});
+				res.on("error", firstChunk.reject);
+			},
+		);
+		req.on("error", firstChunk.reject);
+		req.end();
+		try {
+			expect(await firstChunk.promise).toBe("first chunk");
+		} finally {
+			req.destroy();
+		}
+		await aborted.promise;
+		await cancelled.promise;
+	});
+
 	test("applied context changes revoke the old listener and abort in-flight forwarding", async () => {
 		const settings = {};
 		const admitted = consoleContextChangeSignal(settings);
@@ -275,6 +731,7 @@ describe("Chrome Console proxy", () => {
 			prefix,
 			token,
 			signal: admitted,
+			mode: "interactive",
 			fetch: (async (_url, init) => {
 				started.resolve(init!.signal!);
 				return new Promise<Response>((_resolve, reject) =>
@@ -315,6 +772,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				prefix,
 				token,
 				signal: controller.signal,
+				mode: "interactive",
 				fetch: (async (url, init) => {
 					const path = new URL(String(url)).pathname;
 					paths.push(path);
@@ -450,4 +908,365 @@ test.skipIf(process.platform !== "linux" || process.env.XCSH_CHROME_CONSOLE_TEST
 		}
 	},
 	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"headless Console renders the requested range before capturing the proxied viewport",
+	async () => {
+		const controller = new AbortController();
+		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
+		try {
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				signal: controller.signal,
+				mode: "interactive",
+				fetch: (async url => {
+					if (!new URL(String(url)).pathname.startsWith(prefix + AUDIT_LOGS))
+						return new Response(null, { status: 404 });
+					return new Response(
+						'<h1>Audit Logs</h1><button>Loading</button><script>setTimeout(() => document.querySelector("button").textContent = "Last 7 days", 700)</script>',
+						{ headers: { "content-type": "text/html" } },
+					);
+				}) as typeof fetch,
+			});
+			browser = await launchConsoleBrowser({ signal: controller.signal, proxy: active, headless: true });
+			await browser.page.goto(active.origin + prefix + AUDIT_LOGS + ";dateTime=604800");
+			const evidence = await readChromeConsoleEvidence(browser.page, controller.signal, "7 days");
+			expect(evidence.range).toBe("Last 7 days");
+			const png = Buffer.from(await settledViewport(browser.page, controller.signal));
+			expect(png.subarray(1, 4).toString()).toBe("PNG");
+			expect(browser.page.viewport()).toEqual({ width: 1365, height: 850 });
+		} finally {
+			controller.abort();
+			await browser?.close();
+		}
+	},
+	15_000,
+);
+
+test("reports failed walkthrough captures while keeping saved links and catalog steps", () => {
+	const runId = "a".repeat(32);
+	const captures: BrowserScreenshotRecord[] = [
+		{ callId: "walkthrough", runId, order: 1, label: "Open WAAP Workspace", error: "settle" },
+		{ callId: "walkthrough", runId, order: 2, label: "Open WAAP Configuration", error: "save" },
+		{
+			callId: "walkthrough",
+			runId,
+			order: 3,
+			label: "Locate Load Balancers",
+			path: "images/" + runId + "/003.png",
+			project: "fixture",
+			digest: "b".repeat(64),
+		},
+	];
+	const explanation = formatLoadBalancerWalkthrough(captures, "The Console draft opened.");
+	expect(explanation).toContain("Open WAAP Workspace did not settle before capture");
+	expect(explanation).toContain("Open WAAP Configuration could not be saved");
+	expect(explanation).toContain("[Locate Load Balancers](screenshot://" + runId + "/3)");
+	expect(explanation).toContain("The Console draft opened.");
+});
+
+test.each(["New Load Balancer", "Balancer Draft"])("links saved %s captures with the full action caption", label => {
+	const runId = "a".repeat(32);
+	const record = {
+		callId: "walkthrough",
+		runId,
+		order: 5,
+		label,
+		path: `images/${runId}/005.png`,
+		project: "fixture",
+		digest: "b".repeat(64),
+	};
+	const explanation = formatLoadBalancerWalkthrough([record]);
+	expect(explanation).toContain("create an HTTP Load Balancer");
+	expect(explanation).toContain(`[Create New Load Balancer](${browserScreenshotHref(record)})`);
+});
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["Chrome closing the stream", "a context change"])(
+	"relays and resumes EventSource, then cancels on %s",
+	async reason => {
+		const controller = new AbortController();
+		const settings = {};
+		const route = `${prefix}/api/data/namespaces/default/events`;
+		const requests: (string | null)[] = [];
+		const encoder = new TextEncoder();
+		const initial = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+		const cancelled = Promise.withResolvers<void>();
+		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
+		try {
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				mode: "preview",
+				signal: AbortSignal.any([controller.signal, consoleContextChangeSignal(settings)]),
+				fetch: (async (url, init) => {
+					const path = new URL(String(url)).pathname;
+					if (path === prefix + HOME)
+						return new Response(
+							`<output></output><button>Close stream</button><script>
+						const stream = new EventSource(${JSON.stringify(route)});
+						stream.onmessage = event => {
+							document.querySelector("output").textContent += event.lastEventId + "/" + event.data + "|";
+						};
+						document.querySelector("button").onclick = () => stream.close();
+					</script>`,
+							{ headers: { "content-type": "text/html" } },
+						);
+					if (path !== route || init?.method !== "GET") return new Response(null, { status: 404 });
+					const headers = new Headers(init.headers);
+					if (headers.get("accept") !== "text/event-stream") return new Response(null, { status: 400 });
+					requests.push(headers.get("last-event-id"));
+					const first = requests.length === 1;
+					const stream = new ReadableStream<Uint8Array>({
+						start(stream) {
+							if (first) initial.resolve(stream);
+							stream.enqueue(
+								encoder.encode(first ? "retry: 80\nid: 1\ndata: first\n\n" : "id: 2\ndata: resumed\n\n"),
+							);
+						},
+						cancel() {
+							if (!first) cancelled.resolve();
+						},
+					});
+					return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+				}) as typeof fetch,
+			});
+			browser = await launchConsoleBrowser({ proxy: active, signal: controller.signal, headless: true });
+			const page = browser.page;
+			await page.goto(active.origin + prefix + HOME, { waitUntil: "domcontentloaded" });
+			await (
+				await page.waitForFunction('document.querySelector("output").textContent === "1/first|"', { timeout: 4000 })
+			).dispose();
+			expect(requests).toEqual([null]);
+			(await initial.promise).close();
+			await (
+				await page.waitForFunction('document.querySelector("output").textContent === "1/first|2/resumed|"', {
+					timeout: 4000,
+				})
+			).dispose();
+			expect(requests).toEqual([null, "1"]);
+			if (reason === "a context change") setContextExecutionDelegatedTenant(settings, support);
+			else await page.click("button");
+			await cancelled.promise;
+		} finally {
+			controller.abort();
+			await browser?.close();
+		}
+	},
+	12_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"reports a partial preview using fixed operation names and clears the report for a new navigation",
+	async () => {
+		const controller = new AbortController();
+		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
+		try {
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				signal: controller.signal,
+				mode: "preview",
+				fetch: (async url => {
+					const path = new URL(String(url)).pathname;
+					if (path === prefix + HOME)
+						return new Response("<h1>Fixture</h1>", { headers: { "content-type": "text/html" } });
+					if (path === prefix + auditedReads[0])
+						return Response.json({ internal: "private error" }, { status: 403 });
+					if (path === prefix + auditedReads[1])
+						return Response.json({}, { status: 429, headers: { "retry-after": "10" } });
+					return Response.json({});
+				}) as typeof fetch,
+			});
+			browser = await launchConsoleBrowser({ proxy: active, signal: controller.signal, headless: true });
+			const page = browser.page;
+			const observation = observeConsolePreviewReads(page, active.origin, prefix);
+			await page.goto(active.origin + prefix + HOME);
+			await page.evaluate(
+				async paths => {
+					await Promise.all(
+						paths.map(path =>
+							fetch(path, {
+								method: "POST",
+								headers: { "content-type": "application/json" },
+								body: "{}",
+							}).then(response => response.text()),
+						),
+					);
+				},
+				auditedReads.map(path => prefix + path),
+			);
+			await page.waitForNetworkIdle({ idleTime: 100, timeout: 3000 });
+			const warnings = observation.warnings();
+			expect(warnings.sort()).toEqual([
+				"Audit Log Aggregation was rate limited (HTTP 429). Wait before reopening the view.",
+				"Audit Log Query failed (HTTP 403). Check the active /context and its API token permissions.",
+			]);
+			observation.reset();
+			await page.goto(active.origin + prefix + HOME);
+			expect(observation.warnings()).toEqual([]);
+		} finally {
+			controller.abort();
+			await browser?.close();
+		}
+	},
+	15_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"walks the WAAP menus and captures the filled load balancer preview without forwarding a write",
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), "xcsh-lb-preview-"));
+		const controller = new AbortController();
+		const records: BrowserScreenshotRecord[] = [];
+		const run = new BrowserScreenshotRun(root, controller.signal, record => records.push(record));
+		const workspace = "/web/workspaces/web-app-and-api-protection";
+		const list = workspace + "/namespaces/default/manage/load_balancers/http_loadbalancers";
+		const api = "/api/config/namespaces/default/http_loadbalancers";
+		const requests: string[] = [];
+		const reads: { path: string; body: string }[] = [];
+		let waapStatuses: string | undefined;
+		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
+		try {
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix: "",
+				token,
+				signal: controller.signal,
+				mode: "preview",
+				fetch: (async (url, input) => {
+					const path = new URL(String(url)).pathname;
+					requests.push(String(input?.method) + " " + path);
+					if (waapReads.includes(path)) {
+						reads.push({ path, body: Buffer.from(input?.body as Uint8Array).toString() });
+						return Response.json({});
+					}
+					const body =
+						path === HOME
+							? '<a href="' + workspace + '">Web App &amp; API Protection</a>'
+							: path === workspace
+								? '<output id="waap-status"></output><script>' +
+									"Promise.all(" +
+									JSON.stringify(waapReads) +
+									".map(path => fetch(path, {" +
+									'method: "POST", headers: {"content-type": "application/json"}, body: ' +
+									JSON.stringify(waapBody) +
+									"}).then(response => response.status)))" +
+									'.then(statuses => document.querySelector("#waap-status").textContent = statuses.join(","));</script>' +
+									'<button aria-expanded="false" onclick="this.setAttribute(\x27aria-expanded\x27,\x27true\x27);manage.hidden=false">Manage</button>' +
+									'<div id="manage" hidden><button onmouseenter="loadBalancers.hidden=false">Load Balancers</button></div>' +
+									'<div id="loadBalancers" hidden><a href="' +
+									list +
+									'">HTTP Load Balancers</a></div>'
+								: path === list
+									? '<h1>HTTP Load Balancers</h1><button role="tab" onclick="editor.hidden=false">Add HTTP Load Balancer</button>' +
+										'<form id="editor" hidden><label>Name <input></label><div class="card"><span class="tile-header__name">Domains</span><input type="text" id="domain"><button type="button" onclick="document.getElementById(&quot;domainValue&quot;).textContent=document.getElementById(&quot;domain&quot;).value">Add</button><div id="domainValue"></div></div>' +
+										'<button type="submit">Save</button></form>' +
+										`<script>
+											document.querySelector("#editor").addEventListener("submit", event => {
+												event.preventDefault();
+												void fetch(${JSON.stringify(api)}, {
+													method: "POST",
+													headers: {"content-type": "application/json"},
+													body: JSON.stringify({metadata: {name: "fixture"}}),
+												});
+											});
+										</script>`
+									: undefined;
+					return body === undefined
+						? Response.json({})
+						: new Response(body, { headers: { "content-type": "text/html" } });
+				}) as typeof fetch,
+			});
+			browser = await launchConsoleBrowser({ proxy: active, signal: controller.signal, headless: true });
+			const page = browser.page;
+			await page.goto(active.origin + HOME);
+			const stoppedAt = await runLoadBalancerWalkthrough(
+				page,
+				list,
+				async label => {
+					if (label === "Open WAAP Workspace") {
+						const status = await page.waitForFunction('document.querySelector("#waap-status")?.textContent', {
+							timeout: 5000,
+						});
+						waapStatuses = String(await status.jsonValue());
+						await status.dispose();
+					}
+					await run.capture("walkthrough", () => settledViewport(page, run.signal), { label });
+				},
+				run.signal,
+				() => run.signal.throwIfAborted(),
+			);
+			expect(waapStatuses).toBe("200,200,200,200,200");
+			expect(stoppedAt).toBeUndefined();
+			expect(
+				await page
+					.locator("label input")
+					.map(element => (element as { value: string }).value)
+					.wait(),
+			).toBe("example-load-balancer");
+			expect(
+				await page
+					.locator("#domain")
+					.map(element => (element as { value: string }).value)
+					.wait(),
+			).toBe("app.example");
+			expect(
+				await page
+					.locator("#domainValue")
+					.map(element => element.textContent)
+					.wait(),
+			).toBe("");
+			const writeUrl = active.origin + api;
+			const writeResponse = (response: { url(): string; request(): { method(): string } }) =>
+				response.url() === writeUrl && response.request().method() === "POST";
+			const keyboardWrite = page.waitForResponse(writeResponse);
+			await page.focus("label input");
+			await page.keyboard.down("Enter");
+			await page.keyboard.down("Enter");
+			await page.keyboard.up("Enter");
+			expect((await keyboardWrite).status()).toBe(405);
+			await page.waitForNetworkIdle({ idleTime: 120, timeout: 2000 });
+			const pointerWrite = page.waitForResponse(writeResponse);
+			await page.click('button[type="submit"]', { count: 2 });
+			expect((await pointerWrite).status()).toBe(405);
+			await page.waitForNetworkIdle({ idleTime: 120, timeout: 2000 });
+			expect(requests.filter(request => !request.startsWith("GET ")).sort()).toEqual(
+				waapReads.map(path => "POST " + path).sort(),
+			);
+			expect(reads.sort((left, right) => left.path.localeCompare(right.path))).toEqual(
+				waapReads
+					.map(path => ({ path, body: waapBody }))
+					.sort((left, right) => left.path.localeCompare(right.path)),
+			);
+			expect(records.map(record => record.label)).toEqual([
+				"Open WAAP Workspace",
+				"Open WAAP Configuration",
+				"Locate Load Balancers",
+				"Show Load Balancers",
+				"Create New Load Balancer",
+				"Configure Load Balancer",
+			]);
+			const explanation = formatLoadBalancerWalkthrough(records);
+			for (const record of records) {
+				if (!record.path) throw new Error("Expected a saved walkthrough capture");
+				const png = await readBrowserScreenshot(root, { ...record, path: record.path });
+				expect(png.subarray(1, 4).toString()).toBe("PNG");
+				expect(explanation).toContain("[" + record.label + "](" + browserScreenshotHref(record) + ")");
+			}
+		} finally {
+			controller.abort();
+			try {
+				await browser?.close();
+			} finally {
+				await run.close();
+				await rm(root, { recursive: true, force: true });
+			}
+		}
+	},
+	25_000,
 );

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ConsoleCollection, ConsoleSearchIndex } from "../../src/internal-urls/console-link-types";
 import { type ConsoleContext, consoleLinkCandidates, lookupConsole } from "../../src/internal-urls/console-links";
+import { consoleNavigationQuestion, lookupConsoleNavigation } from "../../src/internal-urls/console-navigation";
 import navigation from "../../src/internal-urls/console-navigation.generated.json";
 import { classifiedConsoleCandidate, consoleQuestion } from "../../src/internal-urls/console-question";
 import documents from "../../src/internal-urls/console-release-documents.generated.json";
@@ -117,4 +118,57 @@ test("holdout replay preserves neighboring intents and legacy URI compatibility"
 		rawHost: "console",
 	} as never);
 	expect(result.content).toContain("legacy-fixture");
+});
+
+test("answers conversational click-path questions from the Console catalog without Chrome", async () => {
+	const question = consoleNavigationQuestion("Where do I click to find rate limiting?");
+	expect(question?.query).toBe("rate limiting");
+	const answer = await lookupConsoleNavigation(direct, question!);
+	expect(answer.message).toContain("Manage › Rate Limiter Policies");
+	expect(answer.message).toContain("Manage › Shared Objects › Rate Limiters");
+	expect(answer.message).toContain("xcsh://console/rate-limiter-policy");
+	expect(answer.links.map(link => link.url)).toEqual([
+		direct.base + "/web/workspaces/web-app-and-api-protection/namespaces/demo/manage/rate_limiter_policies",
+		direct.base + "/web/workspaces/web-app-and-api-protection/namespaces/demo/manage/shared_objects/rate_limiters",
+	]);
+
+	const followup = consoleNavigationQuestion("What about in Multi-Cloud App Connect?", question);
+	const scoped = await lookupConsoleNavigation(direct, followup!);
+	expect(scoped.links).toHaveLength(2);
+	expect(scoped.links.every(link => link.workspace === "multi-cloud-app-connect")).toBe(true);
+	expect(scoped.message).not.toContain("Manage ›");
+	expect(consoleNavigationQuestion("And in namespace staging?", followup)).toMatchObject({
+		query: "rate limiting",
+		namespace: "staging",
+		workspace: "multi-cloud-app-connect",
+	});
+	expect(consoleNavigationQuestion("Can I get the link?")).toBeUndefined();
+
+	const offline = await lookupConsoleNavigation(undefined, question!);
+	expect(offline.message).toContain("Manage › Rate Limiter Policies");
+	expect(offline.links).toEqual([]);
+});
+
+test.each([
+	["How do I get to Origin Pools in the XC Console?", "Origin Pools"],
+	["Could you point me to where I can find Health Checks?", "Health Checks"],
+	["Which menu has HTTP Load Balancers?", "HTTP Load Balancers"],
+	["Where's rate limiting?", "rate limiting"],
+	["Where do I click to set up rate limits?", "rate limits"],
+	["Where can I find rate limiting and health checks?", "rate limiting and health checks"],
+	["Where do I look for Audit Logs?", "Audit Logs"],
+])("recognizes %s as Console guidance", (question, query) => {
+	expect(consoleNavigationQuestion(question)).toMatchObject({ query });
+});
+
+test.each([
+	"What is rate limiting?",
+	"Open Rate Limiter Policies in Chrome",
+	"Explain rate limiting in AWS",
+	"Where do I click to find rate limiting in AWS?",
+	"Someone asked: “Where do I click to find rate limiting?”",
+	"Where do I click to find my local settings?",
+	"Where can I find origin pools in all tenants?",
+])("keeps %s outside the Console guidance route", question => {
+	expect(consoleNavigationQuestion(question)).toBeUndefined();
 });

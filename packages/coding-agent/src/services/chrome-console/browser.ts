@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { postmortem } from "@f5-sales-demo/pi-utils";
 import type { Browser, Page } from "puppeteer-core";
-import { locateChrome } from "../../browser/chrome-locate";
+import { chromeProcessEnvironment, locateChrome } from "../../browser/chrome-locate";
 import type { ConsoleProxy } from "./proxy";
 import { SESSION_COOKIE } from "./routes";
 
@@ -32,28 +32,6 @@ export function chromeConsoleRequirements(display: ConsoleDisplay = defaultDispl
 		missing.push("Start xcsh in a Wayland session with WAYLAND_DISPLAY and XDG_RUNTIME_DIR set.");
 	}
 	return missing;
-}
-
-/** Chrome and Xvfb inherit display and OS settings. The xcsh environment stays in the parent. */
-function browserEnvironment(): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = {};
-	for (const name of [
-		"PATH",
-		"HOME",
-		"USER",
-		"LOGNAME",
-		"TMPDIR",
-		"LANG",
-		"LC_ALL",
-		"DISPLAY",
-		"XAUTHORITY",
-		"WAYLAND_DISPLAY",
-		"XDG_RUNTIME_DIR",
-		"DBUS_SESSION_BUS_ADDRESS",
-	]) {
-		if (process.env[name] !== undefined) env[name] = process.env[name];
-	}
-	return env;
 }
 
 function exited(child: ChildProcess): Promise<void> {
@@ -130,12 +108,13 @@ export interface ConsoleBrowser {
 export async function launchConsoleBrowser(options: {
 	signal: AbortSignal;
 	display?: ConsoleDisplay;
+	headless?: boolean;
 	proxy?: ConsoleProxy;
 	diagnostics?: { fixtureOrigin?: string; verificationOrigin?: string };
 	onClosed?: () => void;
 }): Promise<ConsoleBrowser> {
 	const display = options.display ?? defaultDisplay;
-	const missing = chromeConsoleRequirements(display);
+	const missing = options.headless ? [] : chromeConsoleRequirements(display);
 	if (missing.length) throw new Error(missing.join(" "));
 	const executablePath = locateChrome()?.path;
 	if (!executablePath) throw new Error("Install Google Chrome.");
@@ -143,7 +122,7 @@ export async function launchConsoleBrowser(options: {
 	const owner = new AbortController();
 	const signal = AbortSignal.any([options.signal, owner.signal]);
 	signal.throwIfAborted();
-	const env = browserEnvironment();
+	const env = chromeProcessEnvironment();
 	const dir = await mkdtemp(join(tmpdir(), options.diagnostics ? "xcsh-chrome-diagnostics-" : "xcsh-chrome-console-"));
 	let socketDir: string | undefined;
 	let browser: Browser | undefined;
@@ -179,7 +158,7 @@ export async function launchConsoleBrowser(options: {
 			socketDir = await mkdtemp(join(root, "xcsh-c-"));
 			env.TMPDIR = socketDir;
 		}
-		if (display === "isolated") stopDisplay = await startDisplay(dir, env, signal);
+		if (!options.headless && display === "isolated") stopDisplay = await startDisplay(dir, env, signal);
 		signal.throwIfAborted();
 		// Puppeteer Core accepts the discovered executable without loading project configuration.
 		const { default: puppeteer } = await import("puppeteer-core");
@@ -213,17 +192,17 @@ export async function launchConsoleBrowser(options: {
 				`--proxy-bypass-list=<-loopback>${bypass ? `;${bypass}` : ""}`,
 			);
 		}
-		if (display === "wayland") args.push("--ozone-platform=wayland");
-		if (display === "xorg" || display === "isolated") args.push("--ozone-platform=x11");
+		if (!options.headless && display === "wayland") args.push("--ozone-platform=wayland");
+		if (!options.headless && (display === "xorg" || display === "isolated")) args.push("--ozone-platform=x11");
 		browser = await puppeteer.launch({
 			executablePath,
 			env,
 			args,
-			headless: false,
+			headless: options.headless ?? false,
 			pipe: true,
 			signal,
 			userDataDir: join(dir, "profile"),
-			defaultViewport: null,
+			defaultViewport: options.headless ? { width: 1365, height: 850 } : null,
 			timeout: 15_000,
 			protocolTimeout: 15_000,
 			ignoreDefaultArgs: ["--disable-popup-blocking"],
@@ -275,7 +254,7 @@ export async function launchConsoleBrowser(options: {
 		await close();
 		if (signal.aborted) signal.throwIfAborted();
 		throw new Error(
-			`Could not launch sandboxed Chrome in ${display} mode. Check Chrome and display setup with xcsh plugin status chrome.`,
+			`Could not launch sandboxed Chrome in ${options.headless ? "headless" : display} mode. Check Chrome setup with xcsh plugin status chrome.`,
 			{ cause: error },
 		);
 	} finally {

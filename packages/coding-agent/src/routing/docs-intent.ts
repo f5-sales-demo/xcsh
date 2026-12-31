@@ -4,8 +4,9 @@ import { regionalEdgeMapIntent, regionalEdgeSubject } from "./regional-edge-inte
 export const docsCitationDirective =
 	/^\s*(?:please\s+)?cite (?:the )?(?:(?:pinned|published|official|provider|product|F5)\s+)*(?:sources?|docs?|documentation|references?)[.!?]?\s*$/i;
 
+const requestLead = /^\s*(?:(?:(?:can|could|would|will) you|please|also|now)\s+)*/i;
 const question =
-	/^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:also\s+)?(?:what|which|where|when|why|how|does|is|are|explain|describe|compare|find|show|read|summarize|look up|tell me)\b/i;
+	/^(?:what|which|where|when|why|how|does|is|are|explain|describe|compare|find|show|read|summarize|look up|tell me)\b/i;
 const documentation = /\b(?:docs?|documentation|guide|walkthrough|reference|documented|write-up|published example)\b/i;
 const subject =
 	/\b(?:F5(?: XC| Distributed Cloud)?|xcsh|Canada topology|Canadian traffic path|Terraform|HCL|provider schema|sales demo|Regional Edges?|Client[- ]Side Defense|CDN simulator|origin server)\b/i;
@@ -27,7 +28,8 @@ export function apiSchemaQuestionField(text: string): string | undefined {
 export function isDocsQuestion(text: string): boolean {
 	const prose = text.replace(/"[^"]*"|“[^”]*”|\x60[^\x60]*\x60/g, " ");
 	const explicitDocs = documentation.test(prose);
-	if (!question.test(prose)) return false;
+	const request = prose.replace(requestLead, "");
+	if (!question.test(request)) return false;
 	const status = regionalEdgeSubject(prose) ? cloudstatusIntent(prose, false) : undefined;
 	const explicitLocation = /\b(?:where|locate|location of|list)\b/i.test(prose);
 	if (
@@ -42,8 +44,7 @@ export function isDocsQuestion(text: string): boolean {
 	if (/\b(?:support cases?|support tickets?|inventory)\b/i.test(prose) && !explicitDocs) return false;
 	return (
 		subject.test(prose) &&
-		(explicitDocs ||
-			/^(?:\s*(?:also\s+)?(?:explain|how|what|which|where|when|why|does|is|are|tell me|compare)\b)/i.test(prose))
+		(explicitDocs || /^(?:explain|how|what|which|where|when|why|does|is|are|tell me|compare)\b/i.test(request))
 	);
 }
 

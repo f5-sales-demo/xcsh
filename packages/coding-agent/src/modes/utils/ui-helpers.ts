@@ -352,6 +352,7 @@ export class UiHelpers {
 					message,
 					this.ctx.settings,
 					createMarkdownMediaOptions(this.ctx.sessionManager, () => this.ctx.ui.requestRender()),
+					href => this.ctx.sessionManager.browserScreenshotLinkLabel(href),
 				);
 				this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, assistantComponent));
 				break;

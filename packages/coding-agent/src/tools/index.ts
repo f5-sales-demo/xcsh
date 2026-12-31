@@ -186,6 +186,7 @@ export interface ToolSession {
 	getSessionManager?: () => import("../session/session-manager").SessionManager;
 	/** Exact human input for the active turn; model tool arguments are not its authority. */
 	getActiveHumanQuestion?: () => string | null;
+	previewLoadBalancer?: (callId: string, signal?: AbortSignal) => Promise<string>;
 	showInventory?: (
 		query: import("../services/http-load-balancer-inventory").InventoryQuery,
 		execution: import("../services/context-execution").ContextExecutionSnapshot,

@@ -15,7 +15,7 @@ test("the survey proxy forwards only scoped GET and HEAD and strips view-only UR
 		prefix,
 		token: "fixture",
 		signal: controller.signal,
-		readOnly: true,
+		mode: "survey",
 		fetch: (async (url, init) => {
 			forwarded.push(`${init?.method} ${url}`);
 			return redirect
@@ -109,7 +109,7 @@ test.each([
 		prefix: scope,
 		token: "fixture",
 		signal: controller.signal,
-		readOnly: true,
+		mode: "survey",
 		bootstrapReads: true,
 		siteMapNamespace: enableGraph ? "default" : undefined,
 		accessLogReportReads: enableAccessLogs ? true : undefined,

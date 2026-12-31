@@ -42,6 +42,17 @@ import {
 	runAIAssistantOperation,
 } from "../services/ai-assistant-operations";
 import {
+	admitBrowserScreenshotRequest,
+	BROWSER_SCREENSHOT_ENTRY,
+	BrowserScreenshotRun,
+	browserScreenshotAnswerContext,
+	browserScreenshotHref,
+	currentBrowserScreenshotRun,
+	requestsNavigationScreenshots,
+	withBrowserScreenshotRequests,
+} from "../services/browser-screenshots";
+import { ChromeConsoleSession } from "../services/chrome-console/session";
+import {
 	ConsoleInventoryError,
 	consoleInventoryColumns,
 	consoleInventoryLink,
@@ -72,6 +83,7 @@ import {
 	captureContextExecution,
 	captureNextContextExecution,
 	captureXcshToolExecution,
+	consoleContextChangeSignal,
 	contextExecutionScope,
 	currentContextExecution,
 	isUnchangedConsoleExecution,
@@ -318,11 +330,13 @@ import { recordRoutingBenchmark } from "../routing/benchmark-trace";
 import {
 	analyzeCapabilityRequest,
 	type CapabilityCandidate,
+	type CapabilityConversation,
 	type CapabilityReference,
 	type CapabilityRequest,
 	type CapabilitySelection,
 	clientSideDefenseDefinitionUri,
 	isChromeConsoleOperation,
+	isInstalledChromeConsole,
 	isRestrictedCapabilityRequest,
 	prepareCapabilityNativeCall,
 	prepareGroundedDocumentationCall,
@@ -556,6 +570,7 @@ export class ModelFamilyRequiredError extends Error {}
 
 export type AgentSessionEvent =
 	| { type: "model_family_changed" }
+	| { type: "console_walkthrough_capture"; href?: string }
 	| AgentEvent
 	| { type: "plan_available"; plan: ConversationPlan }
 	| { type: "plan_resolved"; planId: string; freshContext?: boolean }
@@ -615,6 +630,14 @@ export type AgentSessionEvent =
 export type AgentSessionEventListener = (event: AgentSessionEvent) => unknown;
 
 // Discovery queries can contain quota keys and search limits.
+function wantsLoadBalancerPreview(question: string): boolean {
+	const textOnly =
+		/\b(?:text only|just (?:give|tell) me the steps|no screenshots?|without (?:a |any )?screenshots?|(?:do not|don['’]t|never|skip) (?:include|capture|take|show|attach|save|provide) (?:a |any |the )?screenshots?|(?:do not|don['’]t|never) (?:open|use|launch) (?:the )?(?:chrome|browser|console))\b/i;
+	return (
+		!textOnly.test(question) && analyzeCapabilityRequest(question).clauses.some(clause => clause.consoleWalkthrough)
+	);
+}
+
 function isExplicitDeferredToolDiscovery(question: string): boolean {
 	return /^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
 		question,
@@ -1189,6 +1212,7 @@ export class AgentSession {
 	#checkpointState: CheckpointState | undefined = undefined;
 	#pendingRewindReport: string | undefined = undefined;
 	#promptGeneration = 0;
+	#navigationScreenshotInputs = new WeakSet<AgentMessage>();
 	#humanTaskText = new WeakMap<Extract<AgentMessage, { role: "user" }>, string>();
 	#activeHumanQuestion: string | null = null;
 	#activeHumanInput: ActiveHumanInput | undefined;
@@ -1349,12 +1373,18 @@ export class AgentSession {
 			this.agent.setSessionContextTransform(messages => {
 				const active = this.getActiveToolNames();
 				const available = this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold");
-				return this.#blindfoldTaskIntent.context(
+				const contextual = this.#blindfoldTaskIntent.context(
 					messages,
 					this.sessionId,
 					active.includes("xcsh_blindfold"),
 					available && (active.includes("xcsh_blindfold") || active.includes("search_tool_bm25")),
 				);
+				const screenshots = currentBrowserScreenshotRun();
+				return screenshots
+					? browserScreenshotAnswerContext(contextual, screenshots.id, callId =>
+							this.sessionManager.browserScreenshotsForCall(callId),
+						)
+					: contextual;
 			}),
 		);
 		this.#restoreModelFamilyFromBranch();
@@ -1787,8 +1817,10 @@ export class AgentSession {
 		await this.agent.waitForIdle();
 		if (this.#isPromptCurrent(generation) && this.agent.hasQueuedMessages()) {
 			await (this.#executionSnapshot
-				? runWithContextExecution(this.#executionSnapshot, () => this.agent.continue())
-				: this.agent.continue());
+				? runWithContextExecution(this.#executionSnapshot, () =>
+						withBrowserScreenshotRequests(this, () => this.agent.continue()),
+					)
+				: withBrowserScreenshotRequests(this, () => this.agent.continue()));
 		}
 		if (this.#isPromptCurrent(generation)) {
 			if (this.agent.state.error)
@@ -2316,6 +2348,19 @@ export class AgentSession {
 		// When a user message starts, check if it's from either queue and remove it BEFORE emitting
 		// This ensures the UI sees the updated queue state
 		if (event.type === "message_start" && event.message.role === "user") {
+			const manager = this.sessionManager;
+			const id = manager.getSessionId();
+			admitBrowserScreenshotRequest(
+				this,
+				this.#navigationScreenshotInputs.has(event.message)
+					? () =>
+							new BrowserScreenshotRun(manager.getCwd(), consoleContextChangeSignal(this.settings), record => {
+								if (this.sessionManager !== manager || manager.getSessionId() !== id)
+									throw new Error("The screenshot request belongs to a previous session.");
+								manager.appendCustomEntry(BROWSER_SCREENSHOT_ENTRY, record);
+							})
+					: undefined,
+			);
 			const text = this.#humanTaskText.get(event.message);
 			this.#activeHumanInput =
 				event.message.attribution === "user" && text !== undefined
@@ -2563,8 +2608,10 @@ export class AgentSession {
 								}
 								try {
 									await (this.#executionSnapshot
-										? runWithContextExecution(this.#executionSnapshot, () => this.agent.continue())
-										: this.agent.continue());
+										? runWithContextExecution(this.#executionSnapshot, () =>
+												withBrowserScreenshotRequests(this, () => this.agent.continue()),
+											)
+										: withBrowserScreenshotRequests(this, () => this.agent.continue()));
 								} catch {
 									this.#resolveTtsrResume();
 								}
@@ -2872,8 +2919,10 @@ export class AgentSession {
 				try {
 					await this.#maybeRestoreRetryFallbackPrimary();
 					await (this.#executionSnapshot
-						? runWithContextExecution(this.#executionSnapshot, () => this.agent.continue())
-						: this.agent.continue());
+						? runWithContextExecution(this.#executionSnapshot, () =>
+								withBrowserScreenshotRequests(this, () => this.agent.continue()),
+							)
+						: withBrowserScreenshotRequests(this, () => this.agent.continue()));
 				} catch {
 					options?.onError?.();
 				}
@@ -5121,6 +5170,12 @@ export class AgentSession {
 	): Promise<void> {
 		this.#sessionTransitions.assertAvailable();
 		const humanText = options?.userTaskText ?? text;
+		const navigationScreenshots =
+			!reviewed &&
+			!assistantEvidence &&
+			!options?.synthetic &&
+			(options?.attribution ?? "user") === "user" &&
+			(requestsNavigationScreenshots(humanText) || wantsLoadBalancerPreview(humanText));
 		const generation = this.#promptGeneration;
 		const queueAfterLocalRead = this.#localReadTurn !== undefined && !!options?.streamingBehavior;
 		const identityRequest =
@@ -5160,7 +5215,10 @@ export class AgentSession {
 		}
 
 		const eligibleForLocalRead =
-			identityRequest && !this.#planModeState?.enabled && !requestsExplicitXcApi(humanText);
+			identityRequest &&
+			!navigationScreenshots &&
+			!this.#planModeState?.enabled &&
+			!requestsExplicitXcApi(humanText);
 		const xcContext = classifyXcContext(execution);
 		const contextIntent = eligibleForLocalRead
 			? resolveXcContextIntent(humanText, xcContext, xcContextTenant(execution))
@@ -5207,7 +5265,16 @@ export class AgentSession {
 		const explicitXcApi = requestsExplicitXcApi(scopedReadText);
 		const catalog =
 			eligibleForLocalRead && !tenantOverview && !explicitXcApi ? consoleQuestion(scopedReadText) : undefined;
-		if (catalog) {
+		const catalogClauses = catalog ? analyzeCapabilityRequest(scopedReadText).clauses : [];
+		if (
+			catalog &&
+			!catalogClauses.some(
+				clause =>
+					(this.model && clause.consoleNavigation) ||
+					(catalogClauses.length > 1 &&
+						(clause.consoleNavigationCandidates?.length || isChromeConsoleOperation(clause.positive))),
+			)
+		) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
 			await this.#showLocalReadTurn(
@@ -5552,6 +5619,7 @@ export class AgentSession {
 			if (this.#startupModel) await this.#startupModel;
 			if (!this.#isPromptCurrent(generation)) return;
 			if (message.role === "user") {
+				if (navigationScreenshots) this.#navigationScreenshotInputs.add(message);
 				await this.#assertModelFamilyReady();
 				if (!this.#isPromptCurrent(generation)) return;
 				await this.#prepareUserInput(message, humanText);
@@ -5562,14 +5630,16 @@ export class AgentSession {
 			if (!reviewed) await this.#maybeRestoreRetryFallbackPrimary();
 			if (!this.#isPromptCurrent(generation)) return;
 
-			await this.#promptWithMessage(
-				message,
-				expandedText,
-				reviewed
-					? { ...options, prependMessages: reviewed.messages, beforeAdmission: reviewed.admit }
-					: assistantEvidence
-						? { ...options, prependMessages: [assistantEvidence] }
-						: options,
+			await withBrowserScreenshotRequests(this, () =>
+				this.#promptWithMessage(
+					message,
+					expandedText,
+					reviewed
+						? { ...options, prependMessages: reviewed.messages, beforeAdmission: reviewed.admit }
+						: assistantEvidence
+							? { ...options, prependMessages: [assistantEvidence] }
+							: options,
+				),
 			);
 		});
 	}
@@ -6313,6 +6383,52 @@ export class AgentSession {
 
 	async showInventory(query: InventoryQuery, input?: string, cardId?: string): Promise<void> {
 		await this.#showLocalReadTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
+	}
+
+	async previewLoadBalancer(callId: string, signal?: AbortSignal): Promise<string> {
+		const question = this.getActiveHumanQuestion();
+		const run = currentBrowserScreenshotRun();
+		if (!question || !run || !wantsLoadBalancerPreview(question)) return "";
+		const generation = this.#promptGeneration;
+		const execution = captureXcshToolExecution(this.settings);
+		const available = new Set([...this.getActiveToolNames(), ...this.getDiscoverableTools().map(tool => tool.name)]);
+		if (available.has("chrome_console")) {
+			const plugins = await loadPluginClassifications(
+				this.sessionManager.getCwd(),
+				root => this.#pluginCapabilityReferences(root, available),
+				signal,
+			).catch(() => undefined);
+			signal?.throwIfAborted();
+			if (!this.#isPromptCurrent(generation) || !isUnchangedConsoleExecution(this.settings, execution))
+				throw new Error("The active Console context changed.");
+			if (plugins?.candidates.some(isInstalledChromeConsole)) {
+				try {
+					const { stoppedAt, warnings } = await run.execute(signal, active => {
+						const preview = new ChromeConsoleSession(this.settings, run);
+						run.own(() => preview.close());
+						let opened = false;
+						return preview.previewLoadBalancer(callId, active, () => {
+							const first = this.sessionManager.browserScreenshotsForCall(callId).find(record => record.path);
+							if (!first) return;
+							this.#emit({
+								type: "console_walkthrough_capture",
+								href: opened ? undefined : browserScreenshotHref(first),
+							});
+							opened = true;
+						});
+					});
+					const status = stoppedAt
+						? `The live preview stopped at **${stoppedAt}**. The steps above include the catalog instructions.`
+						: "The live preview ended with example values in the form. Nothing was submitted.";
+					return [status, ...warnings].join("\n\n");
+				} catch {
+					run.signal.throwIfAborted();
+					signal?.throwIfAborted();
+					return "Chrome could not open the live preview in the active Console context.";
+				}
+			}
+		}
+		return "A registered Chrome Console plugin is needed for the live preview.";
 	}
 
 	async showInventoryFromTool(
@@ -7775,14 +7891,25 @@ export class AgentSession {
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
-			const documentationClauses = humanQuestion
-				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
-				: [];
-			const chromeConsoleRequested = documentationClauses.some(clause => isChromeConsoleOperation(clause.positive));
+			const capabilityRequest = humanQuestion
+				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs(), false, this.#recentConsoleConversation())
+				: undefined;
+			const documentationClauses = capabilityRequest?.clauses ?? [];
 			const groundedDocs = documentationClauses.map(prepareGroundedDocumentationCall);
+			const navigationScreenshots = this.#navigationScreenshotInputs.has(message);
+			const explicitChromeOperation = documentationClauses.some(
+				clause => clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive),
+			);
+			const consoleOrBrowserNavigation =
+				navigationScreenshots ||
+				explicitChromeOperation ||
+				documentationClauses.some(
+					clause =>
+						clause.consoleNavigation || clause.consoleNavigationCandidates?.length || clause.consoleWalkthrough,
+				);
 			const consoleCall =
 				humanQuestion &&
-				!chromeConsoleRequested &&
+				!consoleOrBrowserNavigation &&
 				!groundedDocs.some(Boolean) &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
@@ -7808,7 +7935,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
-				!chromeConsoleRequested &&
+				!consoleOrBrowserNavigation &&
 				!consoleCall &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
@@ -7824,7 +7951,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
-				!chromeConsoleRequested &&
+				!consoleOrBrowserNavigation &&
 				!consoleCall &&
 				(!documentationRequested || options?.tenantOverviewQuestion) &&
 				!options?.beforeAdmission &&
@@ -7849,7 +7976,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
-				!chromeConsoleRequested &&
+				!consoleOrBrowserNavigation &&
 				!consoleCall &&
 				!documentationRequested &&
 				!options?.beforeAdmission &&
@@ -7938,7 +8065,7 @@ export class AgentSession {
 			const explicitXcApi = humanQuestion && requestsExplicitXcApi(humanQuestion);
 			const nativeQuestion =
 				humanQuestion &&
-				!chromeConsoleRequested &&
+				!consoleOrBrowserNavigation &&
 				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
@@ -7992,7 +8119,7 @@ export class AgentSession {
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
-				!chromeConsoleRequested &&
+				!consoleOrBrowserNavigation &&
 				!consoleCall &&
 				!documentationRequested &&
 				!evidenceOnly &&
@@ -8200,7 +8327,7 @@ export class AgentSession {
 				humanQuestion &&
 				!dedicatedPlan &&
 				!mixedRead &&
-				!chromeConsoleRequested &&
+				!consoleOrBrowserNavigation &&
 				!documentationRequested &&
 				!evidenceOnly &&
 				!nativeCall &&
@@ -8226,6 +8353,7 @@ export class AgentSession {
 				groundedRoute ??
 				(message.role === "user" &&
 				humanQuestion &&
+				capabilityRequest &&
 				!mixedRead &&
 				!holmes &&
 				!nativeCall &&
@@ -8237,6 +8365,7 @@ export class AgentSession {
 				committed
 					? await this.#prepareCapabilityRoute(
 							humanQuestion,
+							capabilityRequest,
 							message.timestamp,
 							generation,
 							committed.models.utility,
@@ -8372,6 +8501,34 @@ export class AgentSession {
 			// hidden/context injection so it remains the final instruction to the model.
 			const messages: AgentMessage[] = await logger.ttftAttr("ttft.build-context", async () => {
 				const built: AgentMessage[] = [];
+				const chromeAvailable = this.getActiveToolNames().includes("chrome_console");
+				if (explicitChromeOperation && !chromeAvailable)
+					built.push({
+						role: "custom",
+						customType: "console-browser-availability",
+						contextOnly: true,
+						display: false,
+						content:
+							"The requested live Console operation has no registered Chrome tool in this workspace. Answer the other clauses from their available evidence. Use the catalog for Console directions and report which live evidence is unavailable.",
+						attribution: "agent",
+						timestamp: Date.now(),
+					});
+				if (navigationScreenshots)
+					built.push({
+						role: "custom",
+						customType: "browser-navigation-screenshots",
+						contextOnly: true,
+						display: false,
+						content: [
+							"For this request xcsh automatically saves a screenshot after each requested browser navigation. Use puppeteer only for requested non-Console pages.",
+							chromeAvailable
+								? "Use chrome_console for requested live XC Console views it supports. A question about where to click is catalog guidance."
+								: "Use catalog evidence for Console directions. If a Console capture was requested and none is returned, report that gap.",
+							"Answer in natural language using the tool results. Include only saved screenshot links returned as evidence, inline with the findings they support.",
+						].join(" "),
+						attribution: "agent",
+						timestamp: Date.now(),
+					});
 				if (terraformPreflight) {
 					built.push({
 						role: "custom",
@@ -8643,13 +8800,49 @@ export class AgentSession {
 									return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
 								}
 							: undefined;
+			const catalogCall = calls.find(
+				call => call.name === "xcsh_console" && "action" in call.arguments && call.arguments.action === "navigate",
+			);
+			const docsCall = calls.find(call => call.name === "xcsh_docs");
+			const catalogWithDocs: AgentPromptOptions["preparedToolAnswer"] =
+				routedCalls?.length === 2 && catalogCall && docsCall && !capabilityRoute?.continueWithTools
+					? result => {
+							if (result.toolCallId !== calls.at(-1)?.id || !capabilityRoute?.isCurrent()) return;
+							const receipt = (id: string) =>
+								result.toolCallId === id
+									? result
+									: this.messages.findLast(item => item.role === "toolResult" && item.toolCallId === id);
+							const docs = receipt(docsCall.id);
+							if (docs?.role !== "toolResult" || docs.details?.status !== "unavailable") return;
+							const catalog = receipt(catalogCall.id);
+							if (catalog?.role !== "toolResult" || catalog.isError) return;
+							const guidance = catalog.content
+								.flatMap(part => (part.type === "text" ? [part.text] : []))
+								.join("\n");
+							if (guidance.trim())
+								return (
+									guidance +
+									"\n\nI couldn’t find a verified documentation passage for the other part of your question."
+								);
+						}
+					: undefined;
+			const walkthroughAnswer: AgentPromptOptions["preparedToolAnswer"] =
+				routedCalls?.length === 1 &&
+				routedCalls[0]?.arguments.action === "walkthrough" &&
+				!capabilityRoute?.continueWithTools
+					? result =>
+							result.toolCallId === calls[0]?.id && !result.isError
+								? result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
+								: undefined
+					: undefined;
+			const preparedToolAnswer = consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer;
 			const routedContextProblem = () =>
 				this.#conversationContextProblem(execution) ??
 				(!capabilityRoute?.isCurrent() ? contextChangedMessage : undefined);
 			const routedReceipt: AgentPromptOptions["preparedToolAnswer"] =
 				routedCalls?.length && capabilityRoute
-					? result => routedContextProblem() ?? consoleReceipt?.(result)
-					: consoleReceipt;
+					? result => routedContextProblem() ?? preparedToolAnswer?.(result)
+					: preparedToolAnswer;
 			const routedResponse: AgentPromptOptions["preparedResponse"] =
 				routedCalls?.length && capabilityRoute
 					? () => routedContextProblem() ?? preparedResponse?.()
@@ -8672,6 +8865,7 @@ export class AgentSession {
 							preparedResponse: routedResponse,
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
+							continueAfterPreparedCalls: !!routedCalls?.length && capabilityRoute?.continueWithTools,
 							preparedToolAnswer: routedReceipt,
 							signal: options?.signal,
 							toolChoice: options?.toolChoice,
@@ -9154,6 +9348,30 @@ export class AgentSession {
 		return { name: "xcsh_docs", arguments: { ...call.arguments, query } };
 	}
 
+	#recentConsoleConversation(): CapabilityConversation {
+		const messages = this.agent.state.messages;
+		const previousUser = messages.findLastIndex(message => message.role === "user");
+		if (previousUser < 0) return {};
+		const navigations: NonNullable<CapabilityConversation["consoleNavigation"]>[] = [];
+		let previousChromeView: string | undefined;
+		for (const message of messages.slice(previousUser + 1)) {
+			if (message.role !== "toolResult") continue;
+			if (message.toolName === "xcsh_console" && !message.isError && !this.#extensionToolNames.has("xcsh_console")) {
+				const navigation = message.details?.navigation;
+				if (typeof navigation?.query === "string") navigations.push(navigation);
+			} else if (message.toolName === "chrome_console") {
+				previousChromeView =
+					!message.isError && !message.details?.error && message.details?.view === "audit-logs"
+						? "audit-logs"
+						: undefined;
+			}
+		}
+		return {
+			consoleNavigation: navigations.length === 1 ? navigations[0] : undefined,
+			previousChromeView,
+		};
+	}
+
 	#prepareGroundedDocumentationRoute(
 		clauses: CapabilityRequest["clauses"],
 		documentation: ReadonlyArray<ReturnType<typeof prepareGroundedDocumentationCall>>,
@@ -9182,6 +9400,7 @@ export class AgentSession {
 
 	async #prepareCapabilityRoute(
 		reply: string,
+		currentRequest: CapabilityRequest,
 		userTimestamp: number,
 		generation: number,
 		utility: Model,
@@ -9224,8 +9443,7 @@ export class AgentSession {
 			trace("effect", "refusal");
 			return { isCurrent, message: "I can help review existing defensive findings or configuration evidence." };
 		}
-		const request =
-			continuation && pending ? pending.request : analyzeCapabilityRequest(reply, this.#hasRecentDocs());
+		const request = continuation && pending ? pending.request : currentRequest;
 		if (isReportedDocsRequest(reply)) {
 			trace("admission", "reported-documentation");
 			return { isCurrent, message: "That is a quoted request. What would you like me to do with it?" };
@@ -9247,11 +9465,13 @@ export class AgentSession {
 		if (request.reason !== "admitted" || this.#taskDepth > 0) return;
 		const available = new Set([...this.getActiveToolNames(), ...this.getDiscoverableTools().map(tool => tool.name)]);
 		const classifications = nativeClassificationsForContext(this.#classificationContextReady(execution));
-		const native: CapabilityCandidate[] = Object.entries(classifications).flatMap(([name, entry]) =>
-			entry && available.has(name) && !this.#extensionToolNames.has(name)
-				? [{ id: `native:${name}`, intent: entry[0], anchors: entry.slice(1), nativeTool: name }]
-				: [],
-		);
+		const native: CapabilityCandidate[] = Object.entries(classifications).flatMap(([name, entry]) => {
+			// The browser factory registers its tool as puppeteer.
+			const tool = name === "browser" ? "puppeteer" : name;
+			return entry && available.has(tool) && !this.#extensionToolNames.has(tool)
+				? [{ id: `native:${name}`, intent: entry[0], anchors: entry.slice(1), nativeTool: tool }]
+				: [];
+		});
 		const loadCatalog = () =>
 			loadPluginClassifications(cwd, root => this.#pluginCapabilityReferences(root, available), signal).catch(
 				error => {
@@ -9273,6 +9493,12 @@ export class AgentSession {
 			})),
 		});
 		if (!isCurrent()) return;
+		const navigationOperations: CapabilitySelection[] = retrieval.clauses.flatMap(({ clause, candidates }) => {
+			const candidate = candidates[0];
+			return (clause.consoleNavigation || clause.consoleWalkthrough) && candidate?.nativeTool === "xcsh_console"
+				? [{ clause, candidate, alternatives: [] }]
+				: [];
+		});
 		let operations: CapabilitySelection[];
 		if (continuation) {
 			const candidate = allCandidates.find(candidate => candidate.id === continuation.candidate.id);
@@ -9281,6 +9507,8 @@ export class AgentSession {
 				return { isCurrent, message: "The selected plugin changed. Resubmit the original request." };
 			}
 			operations = [{ ...continuation, candidate, alternatives: [] }];
+		} else if (navigationOperations.length && navigationOperations.length === retrieval.clauses.length) {
+			operations = navigationOperations;
 		} else {
 			if (!retrieval.candidates.length) return;
 			const raw = await this.#requestRoutingText(reply, utility, utility, signal, () => {}, {
@@ -9289,6 +9517,10 @@ export class AgentSession {
 					clauses: retrieval.clauses.map(({ clause, candidates }) => ({
 						id: clause.id,
 						text: clause.text,
+						priorConsoleView: clause.chromeConsoleFollowup,
+						consoleNavigation: clause.consoleNavigation,
+						consoleWalkthrough: clause.consoleWalkthrough,
+						consoleDestinations: clause.consoleNavigationCandidates,
 						constraints: clause.constraints.map(constraint => constraint.text.trim()),
 						priorDocumentation: clause.documentation === "follow-up" || undefined,
 						candidates: candidates.map(candidate => candidate.id),
@@ -9313,9 +9545,15 @@ export class AgentSession {
 			const validated = validateCapabilitySelection(retrieval, raw);
 			if (validated.reason !== "accepted") {
 				trace("validation", validated.reason);
-				return;
+				if (!navigationOperations.length) return;
+				operations = navigationOperations;
+			} else {
+				const selectedClauses = new Set(validated.operations.map(operation => operation.clause.id));
+				operations = [
+					...validated.operations,
+					...navigationOperations.filter(operation => !selectedClauses.has(operation.clause.id)),
+				].sort((a, b) => a.clause.start - b.clause.start);
 			}
-			operations = validated.operations;
 		}
 		if (!isCurrent()) throw new Error("The active context or capability changed. Resubmit the request.");
 		trace("validation", "accepted", {
@@ -9523,7 +9761,12 @@ export class AgentSession {
 		};
 		const docsCount = operations.filter(operation => operation.candidate.nativeTool === "xcsh_docs").length;
 		const nativeOperations =
-			(request.clauses.length === 1 && operations.length === 1) || docsCount === 1 ? operations : [];
+			(request.clauses.length === 1 && operations.length === 1) ||
+			docsCount === 1 ||
+			navigationOperations.length ||
+			operations.some(operation => operation.navigation)
+				? operations
+				: [];
 		const prepared: { name: string; arguments: Record<string, unknown> }[] = [];
 		if (!/\b(?:no tools?|(?:do not|don['’]t|never) (?:use|call|invoke) (?:any |the )?tools?)\b/i.test(reply)) {
 			for (const operation of nativeOperations) {
@@ -9550,7 +9793,13 @@ export class AgentSession {
 			isCurrent: isDispatchCurrent,
 			hints,
 			prepared: prepared.length ? prepared : undefined,
-			continueWithTools: prepared.length < request.clauses.length,
+			continueWithTools:
+				prepared.length <
+				request.clauses.filter(
+					clause =>
+						!(clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive)) ||
+						operations.some(operation => operation.clause.id === clause.id),
+				).length,
 		};
 	}
 
@@ -9926,7 +10175,11 @@ export class AgentSession {
 				timestamp: Date.now(),
 			};
 			await this.#prepareUserInput(message, humanText);
-			if (learn) this.#profileLearningInputs.set(message, signal);
+			if (learn) {
+				this.#profileLearningInputs.set(message, signal);
+				if (requestsNavigationScreenshots(humanText) || wantsLoadBalancerPreview(humanText))
+					this.#navigationScreenshotInputs.add(message);
+			}
 			(delivery === "steer" ? this.#steeringMessages : this.#followUpMessages).push(displayText);
 			this.agent[delivery](message);
 		} finally {
@@ -13115,7 +13368,7 @@ export class AgentSession {
 					assertCurrentConversationContext();
 					beforeAdmission?.();
 				}
-				await this.agent.prompt(messages, options);
+				await withBrowserScreenshotRequests(this, () => this.agent.prompt(messages, options));
 				return;
 			} catch (err) {
 				if (!(err instanceof AgentBusyError)) {

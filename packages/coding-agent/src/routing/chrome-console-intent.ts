@@ -12,6 +12,13 @@ const auditLogs =
 const inChrome = /\b(?:in|using|with|through) (?:the )?(?:google )?chrome\b/i;
 const nonConsoleTask = /\b(?:devtools|developer tools|network (?:capture|requests|traffic)|cors error|har export)\b/i;
 const reference = /\b(?:url|address|link|shortcut|documentation|instructions)\b/i;
+const auditRangeFollowup =
+	/^(?:show(?: me)?|open|pull up|switch to|what about|how about)\s+(?:the )?(?:(?:last|past) (?:(?:24|twenty-four) hours?|(?:7|seven|30|thirty) days?|day|week|month))(?: (?:instead|this time))?[.!?]?$/i;
+
+export function chromeConsoleFollowup(text: string, view?: string): "audit-logs" | undefined {
+	if (view === "audit-logs" && auditRangeFollowup.test(text.trim().replace(requestLead, ""))) return view;
+}
+
 const inspectionLink = /\b(?:from|in) (?:the )?(?:current|last|latest|previous) (?:chrome console )?inspection\b/i;
 
 /** Match the requested Console operation without inferring a view, range or link argument. */

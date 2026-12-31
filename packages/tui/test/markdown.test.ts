@@ -1384,3 +1384,22 @@ test("lays out repeated interactive links by final display cells with hyperlinks
 		setTerminalHyperlinks(original);
 	}
 });
+
+test("overrides parsed link labels while retaining their destinations and original source", () => {
+	const href = "screenshot://capture/4";
+	const source = [
+		"The answer ([**Screenshot 4**][capture]) and [another page](other.md).",
+		"Example: `[Screenshot 4][capture]`.",
+		"",
+		`[capture]: ${href}`,
+	].join("\n");
+	const markdown = new Markdown(source, 0, 0, defaultMarkdownTheme, undefined, {
+		interactiveLink: () => true,
+		linkLabel: destination => (destination === href ? "Weekly Audit Logs" : undefined),
+	});
+	const lines = markdown.render(80).map(line => Bun.stripANSI(line).trim());
+	expect(lines).toContain("The answer (Weekly Audit Logs) and another page.");
+	expect(lines).toContain("Example: [Screenshot 4][capture].");
+	expect(markdown.transcriptRows.flatMap(row => row?.links ?? []).map(link => link.href)).toEqual([href, "other.md"]);
+	expect(markdown.sourceText).toBe(source);
+});

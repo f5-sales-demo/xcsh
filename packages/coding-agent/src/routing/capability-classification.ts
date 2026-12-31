@@ -1,5 +1,12 @@
+import {
+	type ConsoleNavigation,
+	type ConsoleNavigationCandidate,
+	consoleNavigationCandidates,
+	consoleNavigationQuestion,
+} from "../internal-urls/console-navigation";
+import { consoleWalkthroughQuestion } from "../services/chrome-console/load-balancer-walkthrough";
 import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
-import { chromeConsoleIntent } from "./chrome-console-intent";
+import { chromeConsoleFollowup, chromeConsoleIntent } from "./chrome-console-intent";
 import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "./cloudstatus-intent";
 import {
 	apiSchemaQuestionField,
@@ -59,11 +66,11 @@ const instructional = /\b(?:how to|instructions (?:for|to)|example of how|show m
 const negativeStart =
 	/^\s*(?:please\s+)?(?:no\b|never\b|do not\b|don['’]t\b|avoid\b|skip\b|without\b|(?:i|we) (?:do not|don['’]t) (?:need|want)\b)/i;
 const separators = new RegExp(
-	String.raw`[;\n]+|[.?!](?=\s)|,?\s+(?:and\s+then|then)\s+|,?\s+(?:and|but)\s+(?=(?:please\s+)?(?:also\s+)?(?:${directive.source}|explain\b|which\b|what\b|where\b|how\b|why\b|can you\b|is\b|are\b))`,
+	String.raw`[;\n]+|[.?!](?=\s)|,?\s+(?:and\s+then|then)\s+|,?\s+(?:and|but|as well as)\s+(?=(?:(?:please|also|now)\s+)*(?:${directive.source}|explain\b|which\b|what\b|where\b|how\b|why\b|(?:can|could|would|will) you\b|is\b|are\b))`,
 	"gi",
 );
 const localConstraint =
-	/(?:^|,\s*|\s+(?:but|and)\s+|\s+)(?:no\s+|without\s+|never\s+|don['’]t\s+|do not\s+|not\s+|(?:i|we) (?:do not|don['’]t) (?:need|want)\s+)[^,;.!?]+/gi;
+	/(?:^|,\s*|\s+(?:but|and)\s+|\s+)(?:no\s+|without\s+|never\s+|don['’]t\s+(?!know\b|remember\b)|do not\s+(?!know\b|remember\b)|not\s+(?!sure\b|certain\b)|(?:i|we) (?:do not|don['’]t) (?:need|want)\s+)[^,;.!?]+/gi;
 const negativeAction =
 	/^(?:apply|applying|install|installing|deploy|deploying|upload|uploading|change|changing|modify|modifying|execute|executing|run|running|write|writing|delete|deleting)\b/i;
 const capabilityQuotes =
@@ -79,6 +86,15 @@ export interface CapabilityClause {
 	constraints: readonly { start: number; end: number; text: string }[];
 	scope: "user" | "project";
 	documentation?: "question" | "follow-up";
+	consoleNavigation?: ConsoleNavigation;
+	consoleNavigationCandidates?: readonly ConsoleNavigationCandidate[];
+	consoleWalkthrough?: ReturnType<typeof consoleWalkthroughQuestion>;
+	chromeConsoleFollowup?: "audit-logs";
+}
+
+export interface CapabilityConversation {
+	consoleNavigation?: ConsoleNavigation;
+	previousChromeView?: string;
 }
 
 export interface CapabilityRequest {
@@ -161,6 +177,7 @@ export function analyzeCapabilityRequest(
 	question: string,
 	docsContext = false,
 	contextAdmission = false,
+	conversation?: CapabilityConversation,
 ): CapabilityRequest {
 	if (!contextAdmission && question.length > questionLimit) return { reason: "too-long", clauses: [] };
 	if (
@@ -188,13 +205,31 @@ export function analyzeCapabilityRequest(
 		for (const constraint of [...constraints].reverse())
 			positive = positive.slice(0, constraint.start - start) + " " + positive.slice(constraint.end - start);
 		positive = positive.trim().replace(/^then\s+/i, "");
+		const consoleNavigation = consoleNavigationQuestion(positive, conversation?.consoleNavigation);
+		const consoleWalkthrough = consoleWalkthroughQuestion(positive);
+		const chromeFollowup = chromeConsoleFollowup(positive, conversation?.previousChromeView);
+		const chromeOperation = !!chromeFollowup || isChromeConsoleOperation(positive);
+		const navigationCandidates =
+			!consoleNavigation && !consoleWalkthrough && !chromeOperation
+				? consoleNavigationCandidates(positive, positive.replace(capabilityQuotes, " "))
+				: [];
 		const documentation =
-			!isChromeConsoleOperation(positive) && isDocsQuestion(positive)
-				? "question"
-				: docsContext && isDocsFollowup(positive)
-					? "follow-up"
-					: undefined;
-		if (!operationalText(positive) && !documentation) continue;
+			!consoleNavigation && !consoleWalkthrough && !chromeOperation
+				? isDocsQuestion(positive)
+					? "question"
+					: docsContext && isDocsFollowup(positive)
+						? "follow-up"
+						: undefined
+				: undefined;
+		if (
+			!operationalText(positive) &&
+			!documentation &&
+			!consoleNavigation &&
+			!chromeFollowup &&
+			!consoleWalkthrough &&
+			!navigationCandidates.length
+		)
+			continue;
 		if (!contextAdmission && clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
 		clauses.push({
 			id: clauses.length + 1,
@@ -205,6 +240,10 @@ export function analyzeCapabilityRequest(
 			constraints,
 			scope: capabilityInstallScope(positive),
 			...(documentation && { documentation }),
+			...(consoleNavigation && { consoleNavigation }),
+			...(consoleWalkthrough && { consoleWalkthrough }),
+			...(navigationCandidates.length && { consoleNavigationCandidates: navigationCandidates }),
+			...(chromeFollowup && { chromeConsoleFollowup: chromeFollowup }),
 		});
 	}
 	return { reason: clauses.length ? "admitted" : "no-operation", clauses };
@@ -318,7 +357,7 @@ function isChromeConsoleTool(candidate: CapabilityCandidate): boolean {
 	return candidate.capability?.kind === "tool" && candidate.capability.name === "chrome_console";
 }
 
-function isInstalledChromeConsole(candidate: CapabilityCandidate): boolean {
+export function isInstalledChromeConsole(candidate: CapabilityCandidate): boolean {
 	const plugin = candidate.plugin;
 	return (
 		isChromeConsoleTool(candidate) &&
@@ -351,7 +390,7 @@ export function retrieveCapabilities(
 ): CapabilityRetrieval {
 	const matches = new Map<number, CapabilityMatch[]>();
 	for (const clause of request.clauses) {
-		const consoleIntent = isChromeConsoleOperation(clause.positive);
+		const consoleIntent = clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive);
 		const reportedConsoleIntent =
 			!/^\s*(?:(?:please|can you|could you)\s+)*(?:add|install|enable|disable|upgrade|uninstall|remove|set up)\b/i.test(
 				clause.positive,
@@ -368,7 +407,11 @@ export function retrieveCapabilities(
 						return [];
 					// An explicit Console operation requires the owning plugin's live registration.
 					if (consoleIntent) return isInstalledChromeConsole(candidate) ? [{ candidate, score: 1 }] : [];
+					if (clause.consoleNavigation || clause.consoleWalkthrough)
+						return candidate.nativeTool === "xcsh_console" ? [{ candidate, score: 1 }] : [];
 					if (isChromeConsoleTool(candidate)) return [];
+					if (clause.consoleNavigationCandidates?.length && candidate.nativeTool === "xcsh_console")
+						return [{ candidate, score: 2000 }];
 					if (candidate.plugin?.name === "chrome" && !candidate.capability && reportedConsoleIntent) return [];
 					const direct =
 						candidate.nativeTool === "xcsh_docs" && clause.documentation
@@ -411,6 +454,7 @@ export interface CapabilitySelection {
 	clause: CapabilityClause;
 	candidate: CapabilityCandidate;
 	alternatives: readonly CapabilityCandidate[];
+	navigation?: ConsoleNavigation;
 }
 
 type ValidationResult =
@@ -440,7 +484,7 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 		const item = record(value);
 		if (
 			!item ||
-			Object.keys(item).length !== 3 ||
+			Object.keys(item).length !== (Object.hasOwn(item, "destinations") ? 4 : 3) ||
 			(typeof item.clause !== "number" && typeof item.clause !== "string") ||
 			!validText(item.evidence, questionLimit)
 		)
@@ -452,6 +496,28 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 		const { clause } = row;
 		const evidence = item.evidence;
 		const tool = candidate.nativeTool ?? (candidate.capability?.kind === "tool" ? candidate.capability.name : "");
+		const options = tool === "xcsh_console" ? clause.consoleNavigationCandidates : undefined;
+		let navigation: ConsoleNavigation | undefined;
+		if (options?.length) {
+			const choices: unknown = item.destinations;
+			if (
+				!Array.isArray(choices) ||
+				!choices.length ||
+				choices.length > 4 ||
+				new Set(choices).size !== choices.length
+			)
+				return { reason: "unknown-selection" };
+			const selected = options.filter(option => choices.includes(option.query));
+			if (selected.length !== choices.length || evidence !== clause.text) return { reason: "ungrounded" };
+			const { workspace, namespace } = selected[0]!;
+			navigation = {
+				query: selected.map(option => option.query).join(" and "),
+				...(workspace && { workspace }),
+				...(namespace && { namespace }),
+			};
+		} else if (Object.hasOwn(item, "destinations")) {
+			return { reason: "invalid-schema" };
+		}
 		const console = isChromeConsoleTool(candidate);
 		const quotes = console ? [...clause.text.matchAll(capabilityQuotes)] : [];
 		let grounded = false;
@@ -468,7 +534,13 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 			}
 			positive = positive.trim();
 			if (console) {
-				grounded = isChromeConsoleOperation(positive);
+				grounded =
+					isChromeConsoleOperation(positive) || (evidence === clause.text && !!clause.chromeConsoleFollowup);
+				if (grounded) break;
+				continue;
+			}
+			if (tool === "xcsh_console" && (clause.consoleNavigation || clause.consoleWalkthrough || navigation)) {
+				grounded = evidence === clause.text;
 				if (grounded) break;
 				continue;
 			}
@@ -503,7 +575,7 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 							: [],
 					)
 				: [];
-		operations.set(clause.id, { clause, candidate, alternatives });
+		operations.set(clause.id, { clause, candidate, alternatives, ...(navigation && { navigation }) });
 	}
 	return { reason: "accepted", operations: [...operations.values()].sort((a, b) => a.clause.start - b.clause.start) };
 }
@@ -556,10 +628,17 @@ const arithmeticOperators: Record<string, string> = {
 
 export function prepareCapabilityNativeCall(
 	selection: CapabilitySelection,
-): { name: "read" | "calc" | "xcsh_docs" | "xcsh_api"; arguments: Record<string, unknown> } | undefined {
+):
+	| { name: "read" | "calc" | "xcsh_docs" | "xcsh_api" | "xcsh_console"; arguments: Record<string, unknown> }
+	| undefined {
 	const { candidate, clause } = selection;
 	const text = clause.positive.replace(/^(?:please\s+)?also\s+/i, "");
 	if (clause.constraints.some(constraint => /\b(?:tools?|tool calls?)\b/i.test(constraint.text))) return;
+	if (candidate.nativeTool === "xcsh_console" && clause.consoleWalkthrough)
+		return { name: "xcsh_console", arguments: { action: "walkthrough", query: clause.consoleWalkthrough } };
+	const navigation = selection.navigation ?? clause.consoleNavigation;
+	if (candidate.nativeTool === "xcsh_console" && navigation)
+		return { name: "xcsh_console", arguments: { action: "navigate", ...navigation } };
 	if (candidate.nativeTool === "xcsh_api") {
 		const inventory = prepareApplicationInventoryRead(text);
 		return inventory && { name: "xcsh_api", arguments: inventory };

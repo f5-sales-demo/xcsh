@@ -9,7 +9,9 @@ import { safeToolText } from "./tool-evidence";
 const order = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 export class CloudstatusPopList implements ArtifactPanel {
-	readonly footer = "↑/↓ scroll · Esc close";
+	footer(): string {
+		return "↑/↓ scroll · Esc close";
+	}
 	readonly hasMouseCapture = false;
 	#offset = 0;
 	#limit = 0;

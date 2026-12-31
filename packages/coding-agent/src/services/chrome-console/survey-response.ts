@@ -167,7 +167,7 @@ export async function collectConsoleResponseReferences(
 			continue;
 		const url = new URL(reference, reference === location ? source : base);
 		if (url.origin !== source.origin || url.username || url.password) continue;
-		const scoped = consolePageLink(url.href, source.origin, prefix, true);
+		const scoped = consolePageLink(url.href, source.origin, prefix, "survey");
 		const path = scoped ? url.pathname.slice(prefix.length) : url.pathname;
 		if (!path.startsWith("/web/")) continue;
 		const template = catalog.normalize(path);

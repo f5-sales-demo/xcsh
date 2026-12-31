@@ -29,6 +29,18 @@ import {
 } from "@f5-sales-demo/pi-utils";
 import type { MediaMessage } from "../media/types";
 import type { ImageDraftSnapshot } from "../modes/components/image-draft";
+import {
+	BROWSER_SCREENSHOT_ENTRY,
+	type BrowserScreenshotRecord,
+	browserScreenshotLabel,
+	browserScreenshotPurpose,
+	browserScreenshotRecord,
+	parseBrowserScreenshotHref,
+} from "../services/browser-screenshots";
+import {
+	loadBalancerWalkthroughCaption,
+	loadBalancerWalkthroughResource,
+} from "../services/chrome-console/load-balancer-walkthrough";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { MANAGED_TENANT_WORKSPACE_LAYOUT, type TenantWorkspace } from "../services/tenant-workspace";
 import { legacySecurityEventArtifact, securityTelemetryRoute } from "../services/xcsh-security-telemetry";
@@ -1651,6 +1663,13 @@ export class SessionManager {
 	#byId: Map<string, SessionEntry> = new Map();
 	#labelsById: Map<string, string> = new Map();
 	#leafId: string | null = null;
+	#browserScreenshots?: {
+		leaf: string | null;
+		calls: Map<string, BrowserScreenshotRecord[]>;
+		labels: Map<string, string>;
+		walkthroughCalls: Set<string>;
+		runs: Map<string, Extract<BrowserScreenshotRecord, { path: string }>[]>;
+	};
 	#usageStatistics = {
 		input: 0,
 		output: 0,
@@ -3354,6 +3373,68 @@ export class SessionManager {
 	// =========================================================================
 	// Tree Traversal
 	// =========================================================================
+
+	#browserScreenshotIndex() {
+		if (this.#browserScreenshots?.leaf === this.#leafId) return this.#browserScreenshots;
+		const calls = new Map<string, BrowserScreenshotRecord[]>();
+		const labels = new Map<string, string>();
+		const walkthroughCalls = new Set<string>();
+		const runs = new Map<string, Extract<BrowserScreenshotRecord, { path: string }>[]>();
+		for (const entry of this.getBranch()) {
+			if (entry.type === "message" && entry.message.role === "assistant") {
+				for (const part of entry.message.content) {
+					if (
+						part.type === "toolCall" &&
+						part.name === "xcsh_console" &&
+						part.arguments.action === "walkthrough" &&
+						part.arguments.query === loadBalancerWalkthroughResource
+					)
+						walkthroughCalls.add(part.id);
+				}
+			}
+			if (entry.type === "message" && entry.message.role === "toolResult") {
+				const { toolName, toolCallId, details } = entry.message;
+				if (toolName === "puppeteer" || toolName === "chrome_console")
+					labels.set(toolCallId, browserScreenshotPurpose(toolName, details));
+			}
+			if (entry.type !== "custom" || entry.customType !== BROWSER_SCREENSHOT_ENTRY) continue;
+			const record = browserScreenshotRecord(entry.data);
+			if (!record) continue;
+			const captures = calls.get(record.callId) ?? [];
+			captures.push(record);
+			calls.set(record.callId, captures);
+			if (record.path !== undefined) {
+				const run = runs.get(record.runId) ?? [];
+				run.push(record);
+				runs.set(record.runId, run);
+			}
+		}
+		this.#browserScreenshots = { leaf: this.#leafId, calls, labels, walkthroughCalls, runs };
+		return this.#browserScreenshots;
+	}
+
+	browserScreenshotCaption(record: BrowserScreenshotRecord): string {
+		const { labels, walkthroughCalls } = this.#browserScreenshotIndex();
+		const actionCaption = walkthroughCalls.has(record.callId)
+			? loadBalancerWalkthroughCaption(record.label)
+			: undefined;
+		return actionCaption ?? browserScreenshotLabel(record, undefined, { title: labels.get(record.callId) });
+	}
+
+	browserScreenshotLinkLabel(href: string): string | undefined {
+		const target = parseBrowserScreenshotHref(href);
+		if (!target) return undefined;
+		const record = this.browserScreenshotsForRun(target.runId).find(item => item.order === target.order);
+		return record && this.browserScreenshotCaption(record);
+	}
+
+	browserScreenshotsForCall(callId: string): readonly BrowserScreenshotRecord[] {
+		return this.#browserScreenshotIndex().calls.get(callId) ?? [];
+	}
+
+	browserScreenshotsForRun(runId: string): readonly Extract<BrowserScreenshotRecord, { path: string }>[] {
+		return this.#browserScreenshotIndex().runs.get(runId) ?? [];
+	}
 
 	getLeafId(): string | null {
 		return this.#leafId;

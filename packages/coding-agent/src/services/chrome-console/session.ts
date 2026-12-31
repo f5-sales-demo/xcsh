@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { postmortem } from "@f5-sales-demo/pi-utils";
 import type { Page } from "puppeteer-core";
 import { consoleContext, lookupConsole } from "../../internal-urls/console-links";
+import { type BrowserScreenshotRun, browserScreenshotPurpose, settledViewport } from "../browser-screenshots";
 import {
 	type ContextExecutionSnapshot,
 	captureXcshToolExecution,
@@ -10,8 +11,10 @@ import {
 } from "../context-execution";
 import { XCSH_API_TOKEN } from "../xcsh-env";
 import { type ConsoleBrowser, type ConsoleDisplay, launchConsoleBrowser } from "./browser";
+import { runLoadBalancerWalkthrough } from "./load-balancer-walkthrough";
+import { observeConsolePreviewReads } from "./preview-reads";
 import { type ConsoleProxy, startConsoleProxy } from "./proxy";
-import { AUDIT_LOGS, consolePageLink, HOME } from "./routes";
+import { AUDIT_LOGS, type ConsoleMode, consolePageLink, HOME } from "./routes";
 
 type ContextSettings = Parameters<typeof captureXcshToolExecution>[0];
 
@@ -28,6 +31,7 @@ export type ChromeConsoleResult = {
 	headings?: string[];
 	timeRange?: string;
 	links?: { id: string; label: string }[];
+	warnings?: string[];
 };
 
 interface BrowserEvidence {
@@ -103,8 +107,10 @@ interface OpenSession {
 	unsubscribe: () => void;
 	proxy?: ConsoleProxy;
 	browser?: ConsoleBrowser;
+	previewReads?: ReturnType<typeof observeConsolePreviewReads>;
 	started?: Promise<void>;
 	prefix: string;
+	mode: ConsoleMode;
 	token: string;
 	display?: ConsoleDisplay;
 	lastInspection?: { document: string; links: Map<string, string> };
@@ -117,9 +123,12 @@ export class ChromeConsoleSession {
 	#closing?: Promise<void>;
 	#busy = false;
 
-	constructor(private readonly settings: ContextSettings) {}
+	constructor(
+		private readonly settings: ContextSettings,
+		private readonly screenshots?: BrowserScreenshotRun,
+	) {}
 
-	async execute(action: ChromeConsoleAction, signal?: AbortSignal): Promise<ChromeConsoleResult> {
+	async execute(action: ChromeConsoleAction, signal?: AbortSignal, callId?: string): Promise<ChromeConsoleResult> {
 		if (action.action === "close") {
 			await this.close();
 			return { state: "closed" };
@@ -128,7 +137,7 @@ export class ChromeConsoleSession {
 		this.#busy = true;
 		try {
 			signal?.throwIfAborted();
-			if (action.action === "open") return await this.#open(action, signal);
+			if (action.action === "open") return await this.#open(action, signal, callId);
 			const current = this.#session;
 			if (!current?.browser) throw new Error("Open the Console first with /chrome-console.");
 			this.#assertCurrent(current, signal);
@@ -140,15 +149,57 @@ export class ChromeConsoleSession {
 				}
 				await this.#navigate(current, href, signal);
 			}
-			return await this.#inspect(current, signal);
+			const evidence = await this.#inspect(current, signal);
+			if (action.action === "follow") await this.#capture(current, evidence, callId, signal);
+			return this.#withPreviewWarnings(current, evidence);
 		} finally {
 			this.#busy = false;
+		}
+	}
+
+	async previewLoadBalancer(
+		callId: string,
+		signal: AbortSignal,
+		onCapture?: () => void,
+	): Promise<{ stoppedAt?: string; warnings: string[] }> {
+		const screenshots = this.screenshots;
+		if (!screenshots || this.#session || this.#busy)
+			throw new Error("The walkthrough requires its own Console capture session.");
+		const context = consoleContext(captureXcshToolExecution(this.settings));
+		const link = lookupConsole(context, {
+			action: "link",
+			query: "http_loadbalancer",
+			workspace: "web-app-and-api-protection",
+		}).links[0];
+		if (!link) throw new Error("No verified HTTP Load Balancers page is available in the active scope.");
+
+		this.#busy = true;
+		try {
+			await this.#open({ action: "open", view: "home" }, signal);
+			const current = this.#session!;
+			const page = current.browser!.page;
+			const active = AbortSignal.any([signal, current.controller.signal, current.contextSignal]);
+			const stoppedAt = await runLoadBalancerWalkthrough(
+				page,
+				new URL(link.url).pathname,
+				async label => {
+					await screenshots.capture(callId, () => settledViewport(page, active), { signal: active, label });
+					onCapture?.();
+				},
+				active,
+				() => this.#assertCurrent(current, active),
+			);
+			return { stoppedAt, warnings: current.previewReads?.warnings() ?? [] };
+		} finally {
+			this.#busy = false;
+			await this.close();
 		}
 	}
 
 	async #open(
 		action: Extract<ChromeConsoleAction, { action: "open" }>,
 		signal?: AbortSignal,
+		callId?: string,
 	): Promise<ChromeConsoleResult> {
 		const execution = captureXcshToolExecution(this.settings);
 		const context = consoleContext(execution);
@@ -185,6 +236,7 @@ export class ChromeConsoleSession {
 				execution,
 				token,
 				prefix,
+				mode: this.screenshots ? "preview" : "interactive",
 				controller,
 				contextSignal,
 				expires,
@@ -207,14 +259,18 @@ export class ChromeConsoleSession {
 					upstream: upstream.origin,
 					prefix,
 					token,
-					signal: controller.signal,
+					signal: AbortSignal.any([controller.signal, contextSignal]),
+					mode: current.mode,
 				});
 				current.browser = await launchConsoleBrowser({
 					signal: controller.signal,
 					display: action.display,
+					headless: this.screenshots !== undefined,
 					proxy: current.proxy,
 					onClosed: revoke,
 				});
+				if (current.mode === "preview")
+					current.previewReads = observeConsolePreviewReads(current.browser.page, current.proxy.origin, prefix);
 			})();
 			try {
 				await current.started;
@@ -229,11 +285,59 @@ export class ChromeConsoleSession {
 		if (!current?.proxy) throw new Error("The Chrome Console session closed. Reopen it with /chrome-console.");
 		try {
 			await this.#navigate(current, current.proxy.origin + destination, signal);
-			return await this.#inspect(current, signal, expectedAuditRange);
+			const evidence = await this.#inspect(current, signal, expectedAuditRange);
+			const rangeReady =
+				!expectedAuditRange ||
+				(evidence.view === "audit-logs" &&
+					evidence.timeRange?.replace(/^Last /i, "").toLowerCase() === expectedAuditRange);
+			await this.#capture(current, evidence, callId, signal, rangeReady);
+			return this.#withPreviewWarnings(
+				current,
+				evidence,
+				rangeReady ? undefined : "The requested Audit Logs time range did not render.",
+			);
 		} catch (error) {
 			await this.close();
 			throw error;
 		}
+	}
+
+	#withPreviewWarnings(session: OpenSession, evidence: ChromeConsoleResult, extra?: string): ChromeConsoleResult {
+		const warnings = session.previewReads?.warnings() ?? [];
+		if (extra) warnings.push(extra);
+		return warnings.length ? { ...evidence, warnings } : evidence;
+	}
+
+	async #capture(
+		session: OpenSession,
+		evidence: ChromeConsoleResult,
+		callId?: string,
+		signal?: AbortSignal,
+		rangeReady = true,
+	): Promise<void> {
+		if (!this.screenshots || callId === undefined) return;
+		this.#assertCurrent(session, signal);
+		const active = AbortSignal.any([
+			signal ?? this.screenshots.signal,
+			session.controller.signal,
+			session.contextSignal,
+		]);
+		await this.screenshots.capture(
+			callId,
+			async () => {
+				if (!rangeReady) throw new Error("The requested Audit Logs range did not render.");
+				const page = session.browser!.page;
+				const document = page.url();
+				const pixels = await settledViewport(page, active);
+				if (page.url() !== document) throw new Error("The Console changed pages while capturing.");
+				return pixels;
+			},
+			{
+				signal: active,
+				error: rangeReady ? "save" : "settle",
+				label: browserScreenshotPurpose("chrome_console", evidence),
+			},
+		);
 	}
 
 	#assertCurrent(session: OpenSession, signal?: AbortSignal): void {
@@ -248,8 +352,11 @@ export class ChromeConsoleSession {
 
 	async #navigate(session: OpenSession, href: string, signal?: AbortSignal): Promise<void> {
 		this.#assertCurrent(session, signal);
+		if (!consolePageLink(href, session.proxy!.origin, session.prefix, session.mode))
+			throw new Error("Open a Console page in the active context first.");
 		const page = session.browser!.page;
 		session.lastInspection = undefined;
+		session.previewReads?.reset();
 		const response = await page.goto(href, { waitUntil: "domcontentloaded", timeout: 20_000, signal }).catch(() => {
 			this.#assertCurrent(session, signal);
 			throw new Error("Chrome could not load the Console page.");
@@ -270,7 +377,7 @@ export class ChromeConsoleSession {
 		const page = session.browser!.page;
 		const origin = session.proxy!.origin;
 		const documentUrl = page.url();
-		const current = consolePageLink(documentUrl, origin, session.prefix);
+		const current = consolePageLink(documentUrl, origin, session.prefix, session.mode);
 		if (!current) throw new Error("Open a Console page in the active context first.");
 		const path = current.pathname.slice(session.prefix.length).split(";")[0];
 		const signals = [session.controller.signal, session.contextSignal];
@@ -287,7 +394,7 @@ export class ChromeConsoleSession {
 		const resultLinks: { id: string; label: string }[] = [];
 		for (const link of evidence.links) {
 			if (resultLinks.length >= 20) break;
-			if (!consolePageLink(link.href, origin, session.prefix)) continue;
+			if (!consolePageLink(link.href, origin, session.prefix, session.mode)) continue;
 			const id = `${inspection}-${resultLinks.length + 1}`;
 			links.set(id, link.href);
 			resultLinks.push({ id, label: redact(link.label, session.token) });

@@ -349,6 +349,15 @@ export class InteractiveMode implements InteractiveModeContext {
 				id: this.sessionManager.getSessionId(),
 				cwd: this.sessionManager.getCwd(),
 			}),
+			readScreenshots: runId => this.sessionManager.browserScreenshotsForRun(runId),
+			screenshotCaption: record => this.sessionManager.browserScreenshotCaption(record),
+			screenshotOverlay: {
+				rows: () => this.ui.terminal.rows,
+				show: component => {
+					const overlay = this.ui.showOverlay(component, { fullscreen: true, mouseTracking: true });
+					return () => overlay.hide();
+				},
+			},
 			readArtifact: (id, session, limit) => this.sessionManager.readToolOutputArtifact(id, session, limit),
 			resourceScope: () => this.session.getInventoryResourceScope(),
 			supportsResource: target => this.session.supportsInventoryResource(target),
@@ -2361,6 +2370,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		options?: { overlay?: boolean; fullscreen?: boolean; showInlineSidePane?: () => boolean },
 	): Promise<T> {
 		return this.#extensionUiController.showHookCustom(factory, options);
+	}
+
+	openConsoleWalkthroughGallery(href: string): void {
+		this.#artifactReader.open(href, undefined, false);
 	}
 
 	openArtifactConversation(label: string, content: ArtifactConversation, onClose: () => void) {
