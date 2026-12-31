@@ -11,7 +11,7 @@ in an input directory:
   land.geojson: ne_10m_land
 
 Run with the input directory and the coding-agent src/map directory.
-Pass --admin to regenerate only the administrative asset, including ONS UK country lines.
+Pass --admin to regenerate only the administrative asset, including UK country lines.
 Pass --world-land first to regenerate the worldwide land mask from land.geojson.
 Pass --metro-land to refresh the land masks in the existing metro asset.
 The metro extraction reads the pinned Overture release and the two official
@@ -221,7 +221,7 @@ def packed_paths(
 
 
 def uk_country_lines(source: Path) -> list[list[float]]:
-    """Extract shared land boundaries from the December 2024 ONS country polygons."""
+    """Extract shared land boundaries from the December 2024 Office for National Statistics polygons."""
     snapshot = source / "uk-countries.geojson"
     england, scotland, wales = "E92000001", "S92000003", "W92000004"
     if not snapshot.exists():
