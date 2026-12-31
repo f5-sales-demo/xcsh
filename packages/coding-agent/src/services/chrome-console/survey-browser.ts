@@ -60,6 +60,8 @@ type Structure = {
 	siteMapVisible: boolean;
 	accessLogsVisible: boolean;
 	maliciousUsersVisible: boolean;
+	botPolicyTableVisible: boolean;
+	botDetectionRulesVisible: boolean;
 	vsuiListboxCount: number;
 	loading: boolean;
 };
@@ -490,6 +492,12 @@ function inspectDocument(
 		),
 		tableHeaders,
 		maliciousUsersVisible,
+		botPolicyTableVisible: Array.from(
+			document.querySelectorAll("volterra-bot-defense-bot-policies volterra-common-bot-policy-table-wrapper"),
+		).some(visible),
+		botDetectionRulesVisible: Array.from(
+			document.querySelectorAll("volterra-bot-defense-bot-policies volterra-bot-detection-rules"),
+		).some(visible),
 		fields: fields
 			.map(element => ({
 				label: element.getAttribute("aria-label") || (element.labels?.[0] ? label(element.labels[0]) : ""),
@@ -707,6 +715,27 @@ function isHeartbeat(path: string, prefix: string): boolean {
 	return /^\/api\/web\/namespaces\/system\/(?:heartbeat|keepalive)\/?$/.test(path.slice(prefix.length));
 }
 
+const botPolicyCollections = {
+	"endpoint-policy": "bot_endpoint_policys",
+	"network-policy": "bot_network_policys",
+	"allowlist-policy": "bot_allowlist_policys",
+	"bot-detection-rule": "bot_detection_rules",
+} as const;
+
+function botPolicyScope(path: string, prefix: string) {
+	const match =
+		/^(\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage)\/(?:applications|bot-policies(?:\/(endpoint-policy|network-policy|allowlist-policy|bot-detection-rule))?)$/.exec(
+			path,
+		);
+	if (!match) return undefined;
+	const policy = (match[3] ?? "endpoint-policy") as keyof typeof botPolicyCollections;
+	return {
+		landing: `${match[1]}/bot-policies/${policy}`,
+		read: `${prefix}/api/shape/bot/namespaces/${match[2]}/${botPolicyCollections[policy]}`,
+		detection: policy === "bot-detection-rule",
+	};
+}
+
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
@@ -721,6 +750,7 @@ export async function visitSurveyPage(target: Target) {
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
 		: undefined;
+	const botPolicy = botPolicyScope(path, prefix);
 	const inspectedReads = new Set<string>();
 	let navigationId = 0;
 	const cdp = await page.createCDPSession();
@@ -856,14 +886,15 @@ export async function visitSurveyPage(target: Target) {
 						reply.jsonReferences,
 					);
 					if (!collecting) return;
-					if (
-						navigation === navigationId &&
-						!source.search &&
-						reply.status === 200 &&
-						reply.jsonReferences &&
-						((method === "POST" && readPaths?.includes(source.pathname)) ||
-							(method === "GET" && source.pathname === botDeploymentListPath))
-					) {
+					const matchingRead =
+						(!source.search &&
+							((method === "POST" && readPaths?.includes(source.pathname)) ||
+								(method === "GET" && source.pathname === botDeploymentListPath))) ||
+						(method === "GET" &&
+							source.pathname === botPolicy?.read &&
+							source.searchParams.size === 1 &&
+							source.searchParams.get("report_fields") === "");
+					if (navigation === navigationId && reply.status === 200 && reply.jsonReferences && matchingRead) {
 						inspectedReads.add(source.pathname);
 					}
 					for (const job of evidence.discovered) add(job);
@@ -913,6 +944,7 @@ export async function visitSurveyPage(target: Target) {
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
+			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
 			readiness,
 			...(toastRecoveries.length ? { toastRecoveries } : {}),
@@ -1137,7 +1169,9 @@ export async function visitSurveyPage(target: Target) {
 							? "bot-deployment-table-and-list"
 							: waapPaths
 								? "waap-dashboard-and-reads"
-								: "destination-marker",
+								: botPolicy
+									? "bot-policy-panel-and-list"
+									: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
 				if (waapPaths && waapScope) {
@@ -1149,6 +1183,12 @@ export async function visitSurveyPage(target: Target) {
 				}
 				if (accessLogPaths)
 					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
+				if (botPolicy)
+					return (
+						route === botPolicy.landing &&
+						inspectedReads.has(botPolicy.read) &&
+						(botPolicy.detection ? snapshot.botDetectionRulesVisible : snapshot.botPolicyTableVisible)
+					);
 				if (botDeploymentListPath)
 					return (
 						route === path &&
