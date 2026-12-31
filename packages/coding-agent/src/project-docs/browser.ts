@@ -124,7 +124,11 @@ export class DocsBrowser {
 							"--",
 							"/chromium/chrome-headless-shell",
 							// Bubblewrap supplies the process, filesystem and network namespaces.
-							...(await puppeteer.defaultArgs({ headless: "shell", args: ["--no-sandbox", ...chromeArgs] })),
+							...(await puppeteer.defaultArgs({
+								headless: "shell",
+								userDataDir: home,
+								args: ["--no-sandbox", ...chromeArgs],
+							})),
 						]
 					: chromeArgs,
 			});

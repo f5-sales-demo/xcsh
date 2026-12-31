@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d337af16bffb43e584a2bd908b5df4f9e13ae929",
-  "fingerprint": "da21e183d8be28361d087fd19f0752d64984f676246052e1d33c881c84fa5a61",
+  "revision": "cf14514a306f96e45159715a05564ba8245abc11",
+  "fingerprint": "b2857e42051fe2c63d76aaa8b0b2dbdc8fb2fea1d149cf477a8b0e83feff75b7",
   "counts": {
     "total": 290,
     "components": 135,
@@ -11379,7 +11379,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "dbfaa35049e5429c9596d0ce8e03b47cdab46be0802989882fcbf5c55789700c",
+      "sha256": "8f7ca58cf858ecd7c048b60648823e2a87fb00381d7eaf724c7dc19683052a3c",
       "exports": [
         "DocsBrowser",
         "DocsFrameSize"
