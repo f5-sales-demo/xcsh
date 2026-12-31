@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-// Natural Earth v5.1.2 admin-0 and admin-1 boundary lines. Public domain.
+// Natural Earth v5.1.2 boundary lines (public domain) and UK country boundaries from ONS (OGL v3.0).
 import adminBoundariesPath from "./regional-edge-admin-boundary-data.json.gz" with { type: "file" };
 import { canadaWaterData } from "./regional-edge-canada-water";
 import { type MapBounds, projectLatitude } from "./regional-edge-geography";

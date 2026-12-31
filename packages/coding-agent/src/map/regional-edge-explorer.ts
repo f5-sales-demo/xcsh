@@ -46,8 +46,8 @@ const frameInterval = 16;
 const zoomDuration = 1_200;
 const metroZoomDuration = 1_500;
 const maxZoomAdvance = 4 * frameInterval;
-const canadaInternationalBorder: BoundaryRgb = [227, 187, 121];
-const canadaProvincialBorder: BoundaryRgb = [145, 191, 229];
+const countryInternationalBorder: BoundaryRgb = [227, 187, 121];
+const countrySubdivisionBorder: BoundaryRgb = [145, 191, 229];
 const order = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 interface Entry {
@@ -101,6 +101,7 @@ function regionalEntries(data: RegionalEdgeMapData, world: Entry): { entries: En
 	const matched = data.matched;
 	const national = matched && administrativeLayer();
 	const countryBorders = national ? [national] : [];
+	const countryZoomBorders = national ? [{ ...national, color: countryInternationalBorder }] : [];
 	const entries: Entry[] = [];
 	const sites: RegionalEdge[] = [];
 	for (const region of regions) {
@@ -133,7 +134,9 @@ function regionalEntries(data: RegionalEdgeMapData, world: Entry): { entries: En
 			const countrySites = locations.flatMap(({ member }) => matched?.[member.id] ?? []);
 			const code = countryCode(country);
 			const subdivisions = matched && code ? administrativeLayer(code) : undefined;
-			const boundaries = subdivisions ? [subdivisions, ...countryBorders] : countryBorders;
+			const boundaries = subdivisions
+				? [{ ...subdivisions, color: countrySubdivisionBorder }, ...countryZoomBorders]
+				: countryZoomBorders;
 			const detail = matched && code === "CA" ? canadaWater() : undefined;
 			const cities = Map.groupBy(locations, location => location.metro);
 			// City-territories share the detailed shoreline and outline with their metro view.
@@ -146,14 +149,7 @@ function regionalEntries(data: RegionalEdgeMapData, world: Entry): { entries: En
 				bounds: territory?.bounds
 					? metroCamera(territory.bounds, countrySites)
 					: countryCamera(country, countrySites),
-				boundaries: territory?.layer
-					? [territory.layer]
-					: code === "CA"
-						? boundaries.map(layer => ({
-								...layer,
-								color: layer.kind === "countries" ? canadaInternationalBorder : canadaProvincialBorder,
-							}))
-						: boundaries,
+				boundaries: territory?.layer ? [{ ...territory.layer, color: countryInternationalBorder }] : boundaries,
 				land: territory?.land ?? detail?.land,
 				water: territory && code ? () => metroWater(code, country) : detail && (() => detail.water),
 				sites: countrySites,
