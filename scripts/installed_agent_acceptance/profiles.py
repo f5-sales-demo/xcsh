@@ -15,6 +15,7 @@ from .common import (
     API_PATH,
     CONTEXT_A,
     CONTEXT_IDS,
+    CONTEXT_REQUIRED,
     PROJECT_CONTEXT_ID,
     SAVED_CONNECTION_VERSION,
     WORKSPACE_SCENARIOS,
@@ -525,10 +526,13 @@ def namespace_command(
             )
             terminal.send("\r")
     if fixture.tenant_closed or status != HTTPStatus.OK:
+        guidance = (f"Could not verify namespace {namespace}", CONTEXT_REQUIRED)
         terminal.wait(
-            lambda: f"Could not verify namespace {namespace}" in terminal.screen.text(),
+            lambda: any(message in terminal.screen.text() for message in guidance),
             "namespace-verification-rejected",
         )
+        if CONTEXT_REQUIRED in terminal.screen.text():
+            expected = []
         terminal.capture_selection("selection-retained", namespace)
     else:
         terminal.wait(

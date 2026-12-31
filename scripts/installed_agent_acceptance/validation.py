@@ -9,6 +9,7 @@ from http import HTTPStatus
 
 from .common import (
     API_PATH,
+    CONTEXT_CHANGED,
     CONTEXT_REQUIRED,
     MAX_API_ATTEMPTS,
     MAX_TIMEOUT_MS,
@@ -454,6 +455,44 @@ def validate_search_report(
                 and report.get("matchingContent") == "",
                 "no-match outcome not reported",
             )
+
+
+def validate_namespace_revocation(
+    messages: list[Json],
+    requests: list[Json],
+    follow_up_provider_calls: list[Json],
+) -> None:
+    """Require one admitted GET and no retry or follow-up after a switch."""
+    admissions = [
+        (
+            request["method"],
+            request["context"],
+            request["credentialMatches"],
+            request["path"],
+            request["status"],
+        )
+        for request in requests
+        if "/http_loadbalancers" in request["path"]
+    ]
+    expected = (
+        "GET",
+        "context-a",
+        True,
+        API_PATH.replace("{namespace}", "example-old"),
+        503,
+    )
+    require(
+        admissions == [expected], "namespace switch allowed an unexpected XC request"
+    )
+    require(
+        not follow_up_provider_calls, "namespace switch allowed follow-up inference"
+    )
+    require(
+        bool(messages)
+        and messages[-1].get("stopReason") == "error"
+        and CONTEXT_CHANGED in messages[-1].get("errorMessage", ""),
+        "namespace switch did not record the scope-change guidance",
+    )
 
 
 def is_context_clarification(entry: Json) -> bool:
