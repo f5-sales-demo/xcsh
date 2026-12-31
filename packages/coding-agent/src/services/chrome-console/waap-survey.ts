@@ -32,17 +32,35 @@ const shapes: Record<Operation, Shape> = {
 	},
 };
 
-export function waapDashboardNamespace(path: string): string | undefined {
-	return /^\/web\/workspaces\/web-app-and-api-protection\/namespaces\/([a-z](?:[a-z0-9-]{0,61}[a-z0-9])?)\/overview\/security\/dashboard$/.exec(
-		path,
-	)?.[1];
+type Report = "dashboard" | "all-delivery-resources/dashboard" | "malicious-users" | "threat-campaigns";
+
+const reportMarkers: Record<Report, readonly string[]> = {
+	dashboard: ["Security Events", "DDoS Attack Activity", "API Classification"],
+	"all-delivery-resources/dashboard": ["Security Events", "Events by Country", "API Classification"],
+	"malicious-users": [],
+	"threat-campaigns": ["Attack Analysis", "Threat Campaigns Timeline"],
+};
+
+export function waapReportScope(path: string) {
+	const match =
+		/^\/web\/workspaces\/web-app-and-api-protection\/namespaces\/([a-z](?:[a-z0-9-]{0,61}[a-z0-9])?)\/overview\/security\/(dashboard|all-delivery-resources\/dashboard|malicious-users|threat-campaigns)$/.exec(
+			path,
+		);
+	if (!match) return undefined;
+	const report = match[2] as Report;
+	return { namespace: match[1]!, report, markers: reportMarkers[report] };
 }
 
-export function waapDashboardReads(prefix: string, namespace: string) {
+export function waapReportReads(
+	prefix: string,
+	{ namespace, report }: NonNullable<ReturnType<typeof waapReportScope>>,
+) {
+	const dashboard = report === "dashboard" || report === "all-delivery-resources/dashboard";
+	const operations = dashboard
+		? waapPostReads
+		: waapPostReads.filter(([name]) => name === "data/app_security/events/aggregation");
 	return new Map<string, Operation>(
-		waapPostReads.map(([operation]) => {
-			// The operation names use the same config, data, and ml/data families
-			// as the Preview classifier.
+		operations.map(([operation]) => {
 			const family = operation.startsWith("ml/data/") ? "ml/data" : operation.split("/", 1)[0]!;
 			const endpoint = operation.slice(family.length + 1);
 			return [`${prefix}/api/${family}/namespaces/${namespace}/${endpoint}`, operation] as const;

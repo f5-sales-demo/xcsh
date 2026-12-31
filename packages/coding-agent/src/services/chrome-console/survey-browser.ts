@@ -20,7 +20,7 @@ import {
 } from "./survey-queue";
 import { collectConsoleResponseReferences } from "./survey-response";
 import { SurveySessionExpired } from "./survey-session";
-import { waapDashboardNamespace, waapDashboardReads } from "./waap-survey";
+import { waapReportReads, waapReportScope } from "./waap-survey";
 
 type Subject = SurveyFixture & { kind?: string };
 type Control = {
@@ -59,6 +59,7 @@ type Structure = {
 	refusalToast?: RefusalToast;
 	siteMapVisible: boolean;
 	accessLogsVisible: boolean;
+	maliciousUsersVisible: boolean;
 	vsuiListboxCount: number;
 	loading: boolean;
 };
@@ -471,6 +472,15 @@ function inspectDocument(
 		}
 	}
 
+	const maliciousUsers = document.querySelector("volterra-app-and-apis-malicious-users");
+	const maliciousUsersBox = maliciousUsers?.getBoundingClientRect();
+	const maliciousUsersVisible = Boolean(
+		maliciousUsers &&
+			visible(maliciousUsers) &&
+			maliciousUsersBox &&
+			maliciousUsersBox.width > 0 &&
+			maliciousUsersBox.height > 0,
+	);
 	const tableHeaders = labels("th,[role=columnheader]", main);
 	return {
 		title: document.title.trim().slice(0, 180),
@@ -479,6 +489,7 @@ function inspectDocument(
 			'[aria-label*="breadcrumb" i] a,[aria-label*="breadcrumb" i] [aria-current],.breadcrumb-item,vsui-breadcrumbs .breadcrumb-item-title',
 		),
 		tableHeaders,
+		maliciousUsersVisible,
 		fields: fields
 			.map(element => ({
 				label: element.getAttribute("aria-label") || (element.labels?.[0] ? label(element.labels[0]) : ""),
@@ -703,8 +714,8 @@ export async function visitSurveyPage(target: Target) {
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
 	const accessLogPaths =
 		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
-	const waapNamespace = waapDashboardNamespace(path);
-	const waapPaths = waapNamespace ? [...waapDashboardReads(prefix, waapNamespace).keys()] : undefined;
+	const waapScope = waapReportScope(path);
+	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths;
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
@@ -731,7 +742,7 @@ export async function visitSurveyPage(target: Target) {
 	let requestSummaryTruncated = false;
 	let firstRateLimit: RequestStatus | undefined;
 	let localSessionExpired = false;
-	let paginationGap = false;
+	const paginationGaps = new Set<"next-control-unavailable" | "not-advanced" | "visit-budget">();
 	const captured = new Set<SurveyCapturePhase>();
 	const captureFailures = new Set<SurveyCapturePhase>();
 	const captureScreenshot = async (phase: SurveyCapturePhase) => {
@@ -906,7 +917,7 @@ export async function visitSurveyPage(target: Target) {
 			readiness,
 			...(toastRecoveries.length ? { toastRecoveries } : {}),
 			...(target.capture ? { screenshots: [...captured], screenshotFailures: [...captureFailures] } : {}),
-			...(paginationGap ? { paginationGap: "next-control-unavailable" } : {}),
+			...(paginationGaps.size ? { paginationGaps: [...paginationGaps] } : {}),
 			...(finalUrl?.origin === proxy.origin ? { privateLandingPath: finalUrl.pathname } : {}),
 			landingScope: !finalUrl
 				? "invalid"
@@ -1129,14 +1140,13 @@ export async function visitSurveyPage(target: Target) {
 								: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
-				if (waapPaths)
-					return (
-						route === path &&
-						inspectedReads.size === waapPaths.length &&
-						["Security Events", "DDoS Attack Activity", "API Classification"].every(marker =>
-							snapshot.headings.includes(marker),
-						)
-					);
+				if (waapPaths && waapScope) {
+					if (route !== path || inspectedReads.size !== waapPaths.length) return false;
+					if (waapScope.report === "malicious-users") return snapshot.maliciousUsersVisible;
+					if (waapScope.markers.length)
+						return waapScope.markers.every(marker => snapshot.headings.includes(marker));
+					return hasMarker(snapshot, landingTemplate(route), target, exactObjectRead);
+				}
 				if (accessLogPaths)
 					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
 				if (botDeploymentListPath)
@@ -1256,7 +1266,7 @@ export async function visitSurveyPage(target: Target) {
 			current.pageRange.last < current.pageRange.total &&
 			!current.controls.some(control => control.action === "page")
 		)
-			paginationGap = true;
+			paginationGaps.add("next-control-unavailable");
 		for (const control of current.controls) {
 			if (!control.action || noAction.test(control.label) || (control.href && !routePath(control.href, target)))
 				continue;
@@ -1320,6 +1330,7 @@ export async function visitSurveyPage(target: Target) {
 			const step = branch.at(-1)!;
 			const parents = branch.slice(0, -1);
 			if (pages >= pagingBudget && branch.some(item => item.control.action === "page")) {
+				paginationGaps.add("visit-budget");
 				deferred.push(progress.pending.shift()!);
 				continue;
 			}
@@ -1362,6 +1373,7 @@ export async function visitSurveyPage(target: Target) {
 				if (after && after !== path) add({ template: catalog.normalize(after), path: after });
 				else enqueue(next, branch, before);
 			} else {
+				if (step.control.action === "page") paginationGaps.add("not-advanced");
 				deferred.push(branch);
 				// A click can change the UI even when its readiness signal never appears.
 				needsRestore = true;
@@ -1372,8 +1384,13 @@ export async function visitSurveyPage(target: Target) {
 			progress.pending.length -= deferred.length;
 		}
 		progress.pending.push(...deferred);
+		if (
+			steps >= controlBudget &&
+			progress.pending.some(branch => branch.some(item => item.control.action === "page"))
+		)
+			paginationGaps.add("visit-budget");
 		await saveProgress();
-		return finish(result, progress.pending.length || paginationGap ? "pending" : "complete");
+		return finish(result, progress.pending.length || paginationGaps.size ? "pending" : "complete");
 	} catch {
 		signal.throwIfAborted();
 		if (!readiness.length) {

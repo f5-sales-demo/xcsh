@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "47c7dceea207bcc6357575c42b74ee209b720084",
+  "revision": "ade6b1ff7c2c7b43bdbdb62d0ac5be9ffa0e239b",
   "fingerprint": "b816a74f5d86d72b267959b92cceeffefd02bb9ba1cb2fd87faca5f8ef08c60b",
   "counts": {
     "total": 289,
@@ -20643,6 +20643,7 @@
         "packages/coding-agent/test/browser/input-commit.test.ts",
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",

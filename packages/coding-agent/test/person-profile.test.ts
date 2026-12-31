@@ -359,6 +359,79 @@ test("conflicting collected evidence is retained as observation without replacin
 	expect(JSON.stringify(await service.get())).not.toContain("@example.com");
 });
 
+test("normalizes case-insensitive Person email facts and observations", async () => {
+	const { service } = await setup();
+	const first = await service.update({
+		email: ["  Fixture@Example.TEST ", "fixture@example.test", "Backup@Example.TEST"],
+		manager: { email: " Manager@Example.TEST " },
+	});
+	expect(first.facts.email).toEqual(["fixture@example.test", "backup@example.test"]);
+	expect(first.facts.manager?.email).toBe("manager@example.test");
+	const repeated = await service.update({ email: ["BACKUP@example.test", "Fixture@Example.Test"] }, first.revision);
+	expect(repeated.revision).toBe(first.revision);
+	expect(repeated.facts.email).toEqual(first.facts.email);
+	const observed = await service.observe([
+		{
+			field: "email",
+			value: ["Source@Example.TEST", "source@example.test"],
+			source: "other",
+			kind: "observed",
+			observedAt: new Date().toISOString(),
+		},
+	]);
+	expect(observed.observations[0].value).toEqual(["source@example.test"]);
+});
+
+test("compares collector emails independently of casing and singleton representation", async () => {
+	const { service } = await setup();
+	let email: string | string[] = ["Owner@Example.TEST", "owner@example.test"];
+	let jobTitle = "Initial title";
+	service.registerProfileCollector({
+		id: "identity",
+		name: "Identity",
+		available: async () => true,
+		collect: async () => ({ email, jobTitle }),
+	});
+	const first = await service.refresh(["identity"]);
+	expect(first.facts.email).toEqual(["owner@example.test"]);
+	email = " OWNER@example.test ";
+	jobTitle = "Updated title";
+	const sameIdentity = await service.refresh(["identity"]);
+	expect(sameIdentity.facts).toMatchObject({ email: ["owner@example.test"], jobTitle: "Updated title" });
+	expect(sameIdentity.observations).toEqual([]);
+	email = "Other@Example.TEST";
+	jobTitle = "Other title";
+	const changedIdentity = await service.refresh(["identity"]);
+	expect(changedIdentity.facts.jobTitle).toBe("Updated title");
+	expect(changedIdentity.observations).toContainEqual(
+		expect.objectContaining({ field: "email", value: "other@example.test", source: "identity" }),
+	);
+});
+
+test("normalizes existing valid email values without rewriting a profile read", async () => {
+	const { path, service } = await setup();
+	const original = await service.update({ email: "fixture@example.test" });
+	original.facts.email = ["  Fixture@EXAMPLE.TEST ", "fixture@example.test"];
+	original.observations.push({
+		field: "email",
+		value: "Observer@Example.TEST",
+		source: "other",
+		kind: "observed",
+		observedAt: new Date().toISOString(),
+	});
+	const stored = JSON.stringify(original);
+	await writeFile(path, stored);
+	const read = await service.get();
+	expect(read.facts.email).toEqual(["fixture@example.test"]);
+	expect(read.observations[0].value).toBe("observer@example.test");
+	expect(read.provenance.email).toEqual(original.provenance.email);
+	expect(await readFile(path, "utf8")).toBe(stored);
+	await service.update({ jobTitle: "Fixture" }, read.revision);
+	const persisted = JSON.parse(await readFile(path, "utf8"));
+	expect(persisted.facts.email).toEqual(["fixture@example.test"]);
+	expect(persisted.observations[0].value).toBe("observer@example.test");
+});
+
 test("switching a collector account cannot silently replace the human", async () => {
 	const { service } = await setup();
 	let account = "example-account-a";
