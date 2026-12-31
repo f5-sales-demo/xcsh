@@ -3,6 +3,7 @@ import { BUILD_INFO } from "../internal-urls/build-info.generated";
 import type { InternalDocsProtocolHandler } from "../internal-urls/xcsh-protocol";
 import { collectInstant } from "../person-profile/machine-collectors";
 import { type MachineFacts, machineObservationState } from "../person-profile/machine-profile";
+import { normalizeEmailAddress } from "../person-profile/normalization";
 import type { PersonProfile, UserProfile, UserProfileObservation } from "../person-profile/schema";
 import type { AgentSessionEvent } from "./agent-session";
 import { xcshProductIdentity } from "./product-identity";
@@ -245,15 +246,18 @@ export function unavailableIdentity(subject: IdentitySubject): LocalAnswer {
 }
 
 function linkedAccounts(profile: PersonProfile, limit: number): string | undefined {
-	const accounts = profile.facts.accounts ?? [];
-	const lines = accounts.slice(0, limit).flatMap(account => {
+	const rows = new Set<string>();
+	for (const account of profile.facts.accounts ?? []) {
 		const provider = display(account.provider);
-		const principal = display(account.username) ?? display(account.identifier);
+		const name = display(account.username) ?? display(account.identifier);
+		if (!provider || !name) continue;
+		const principal = /^[^\s/@:]+@[^\s/@:]+$/.test(name) ? normalizeEmailAddress(name) : name;
 		const kind = account.principalType === "user" ? "" : ` (${account.principalType})`;
-		return provider && principal ? [`- ${provider}: ${principal}${kind}`] : [];
-	});
-	if (!lines.length) return;
-	if (accounts.length > limit) lines.push(`- ${accounts.length - limit} more saved accounts`);
+		rows.add(`- ${provider}: ${principal}${kind}`);
+	}
+	if (!rows.size) return;
+	const lines = Array.from(rows).slice(0, limit);
+	if (rows.size > limit) lines.push(`- ${rows.size - limit} more saved accounts`);
 	return ["Linked accounts:", ...lines].join("\n");
 }
 

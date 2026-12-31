@@ -1,6 +1,7 @@
 import { Value } from "@sinclair/typebox/value";
 import { PROFILE_COLLECTORS } from "./collectors";
 import { defaultProfilePath } from "./default-location";
+import { normalizeFactEmails, normalizeObservationEmails, normalizeProfileEmails } from "./normalization";
 import { PrivateProfileStore, type ProfileResetLease, type ProfileStoreStatus } from "./private-store";
 import {
 	expandObservations,
@@ -61,6 +62,14 @@ function normalize(value: unknown): unknown {
 	if (value && typeof value === "object")
 		return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, normalize(v)]));
 	return value;
+}
+function sameFactValue(field: keyof UserProfile, before: unknown, after: unknown): boolean {
+	if (field === "email" && before !== undefined && after !== undefined) {
+		const saved = new Set(Array.isArray(before) ? before : [before]);
+		const incoming = new Set(Array.isArray(after) ? after : [after]);
+		return saved.size === incoming.size && [...saved].every(address => incoming.has(address));
+	}
+	return JSON.stringify(before) === JSON.stringify(after);
 }
 function revisionState(profile: PersonProfile): string {
 	const { collectionState, updatedAt: _, ...stable } = profile;
@@ -196,7 +205,7 @@ export class PersonProfileService {
 		return removed;
 	}
 	async get(): Promise<PersonProfile> {
-		return this.#store.get();
+		return normalizeProfileEmails(await this.#store.get());
 	}
 	status(): Promise<ProfileStoreStatus> {
 		return this.#store.status();
@@ -216,6 +225,7 @@ export class PersonProfileService {
 	): Promise<PersonProfile> {
 		return this.#store.mutate(
 			profile => {
+				normalizeProfileEmails(profile);
 				change(profile);
 				const beforeProperties = JSON.stringify(profile.facts.additionalProperty);
 				profile.facts = applySuppression(
@@ -257,6 +267,7 @@ export class PersonProfileService {
 		validateFacts(input);
 		const facts = normalize(input);
 		validateFacts(facts);
+		normalizeFactEmails(facts);
 		return this.#mutate(
 			profile => {
 				for (const [field, value] of Object.entries(facts)) {
@@ -291,11 +302,7 @@ export class PersonProfileService {
 						profile.observations = profile.observations.filter(o => o.field !== key);
 						continue;
 					}
-					if (
-						JSON.stringify(profile.facts[key]) === JSON.stringify(value) &&
-						profile.provenance[key]?.owner === "user"
-					)
-						continue;
+					if (sameFactValue(key, profile.facts[key], value) && profile.provenance[key]?.owner === "user") continue;
 					Object.assign(profile.facts, { [key]: value });
 					profile.provenance[key] = {
 						owner: "user",
@@ -401,7 +408,9 @@ export class PersonProfileService {
 	): Promise<PersonProfile> {
 		if (!Array.isArray(observations) || observations.length > 100)
 			throw new Error("Invalid person profile observations");
-		observations = expandObservations(normalize(observations) as UserProfileObservation[]);
+		observations = expandObservations(normalize(observations) as UserProfileObservation[]).map(
+			normalizeObservationEmails,
+		);
 		return this.#mutate(
 			profile => {
 				for (const observation of observations) recordObservation(profile, observation);
@@ -502,9 +511,10 @@ export class PersonProfileService {
 					const facts = envelope ? (result as ProfileCollection).facts : result;
 					const rawObservations = envelope ? (result as ProfileCollection).observations : [];
 					validateFacts(facts);
+					normalizeFactEmails(facts);
 					if (!Array.isArray(rawObservations) || rawObservations.length > 100)
 						throw new Error("Invalid person profile observations");
-					const observations = expandObservations(rawObservations);
+					const observations = expandObservations(rawObservations).map(normalizeObservationEmails);
 					cancelled(combined);
 					return {
 						facts,
@@ -592,7 +602,7 @@ export class PersonProfileService {
 								key =>
 									profile.provenance[key]?.owner === id &&
 									facts[key] !== undefined &&
-									JSON.stringify(profile.facts[key]) !== JSON.stringify(facts[key]),
+									!sameFactValue(key, profile.facts[key], facts[key]),
 							));
 					for (const observation of observations) {
 						recordObservation(profile, { ...observation, source: id, observedAt: now });
@@ -616,7 +626,7 @@ export class PersonProfileService {
 						if (
 							key !== "additionalProperty" &&
 							profile.provenance[key]?.owner === id &&
-							JSON.stringify(profile.facts[key]) === JSON.stringify(value)
+							sameFactValue(key, profile.facts[key], value)
 						)
 							continue;
 						if (key === "additionalProperty") {
@@ -630,7 +640,7 @@ export class PersonProfileService {
 						}
 						if (profile.suppressed[key]) continue;
 						if (subjectChanged || (profile.provenance[key] && profile.provenance[key]?.owner !== id)) {
-							if (JSON.stringify(profile.facts[key]) !== JSON.stringify(value)) {
+							if (!sameFactValue(key, profile.facts[key], value)) {
 								profile.observations = profile.observations.filter(o => o.field !== key || o.source !== id);
 								profile.observations.push({
 									field: key,
