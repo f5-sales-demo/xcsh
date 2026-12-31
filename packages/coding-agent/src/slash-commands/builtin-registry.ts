@@ -9,6 +9,7 @@ import { PluginManager } from "../extensibility/plugins";
 import { formatMarketplaceRefreshWarning, type MarketplaceManager } from "../extensibility/plugins/marketplace";
 import { parseMarketplaceCatalog } from "../extensibility/plugins/marketplace/fetcher";
 import { createProjectMarketplaceManager } from "../extensibility/plugins/marketplace/project-manager";
+import { resolveScopedMarketplaceIntegration } from "../extensibility/plugins/marketplace/runtime";
 import {
 	describeInstallSetupOutcome,
 	describeInteractiveInstallSetupNextAction,
@@ -1130,6 +1131,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			{
 				name: "setup",
 				description: t("commands.plugin.sub.setup.description"),
+				usage: "[--scope user|project] <plugin-or-integration>",
 			},
 			{
 				name: "doctor",
@@ -1598,20 +1600,36 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					}
 					// ── Setup (reviewed authentication/readiness plan) ──
 					case "setup": {
-						if (!rest) {
-							pluginStatus("Usage: /plugins setup <plugin>");
+						const selected = parsePluginScopeArgs(
+							rest,
+							"Usage: /plugins setup [--scope user|project] <plugin-or-integration>",
+						);
+						if ("error" in selected) {
+							pluginStatus(selected.error);
 							break;
 						}
-						const matches = (runtime.ctx.session.extensionRunner?.getAllRegisteredIntegrations() ?? []).filter(
-							handle =>
-								(handle.id === rest || handle.plugin === rest || handle.plugin?.split("@")[0] === rest) &&
-								handle.setupPlan !== undefined,
-						);
+						const { pluginId, scope } = selected;
+						const resolveMatches = async () => {
+							const scoped = scope ? await resolveScopedMarketplaceIntegration(mgr, pluginId, scope) : undefined;
+							const readiness = scoped?.lifecycle?.readiness;
+							const handles =
+								runtime.ctx.session.extensionRunner?.getAllRegisteredIntegrations(scoped?.path) ?? [];
+							return handles.filter(handle => {
+								if (!handle.setupPlan) return false;
+								if (scoped) return readiness?.kind !== "integration" || handle.id === readiness.id;
+								return (
+									handle.id === pluginId ||
+									handle.plugin === pluginId ||
+									handle.plugin?.split("@")[0] === pluginId
+								);
+							});
+						};
+						const matches = await resolveMatches();
 						if (matches.length !== 1) {
 							pluginError(
 								matches.length
-									? `Plugin ${rest} registers multiple setup plans; use an integration id.`
-									: `No setup plan is registered for ${rest}.`,
+									? `Plugin ${pluginId} registers multiple setup plans; use an integration id.`
+									: `No setup plan is registered for ${pluginId}.`,
 							);
 							break;
 						}
@@ -1657,7 +1675,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						let result: Awaited<ReturnType<typeof executeReviewedSetup>> | undefined;
 						const review: ActionReview = {
 							identity: `integration:${handle.id}`,
-							scope: handle.plugin ?? handle.id,
+							scope: scope ? `${scope} plugin registry` : (handle.plugin ?? handle.id),
 							revision: JSON.stringify(plan),
 							changes: plan.steps.map((step, index) => ({
 								field: `${index + 1}. ${step.kind}`,
@@ -1671,7 +1689,12 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						};
 						const outcome = await runReviewedAction(runtime.ctx, `plugin setup ${rest}`, {
 							review,
-							resolve: async () => ({ review, target: { handle, plan } }),
+							resolve: async () => {
+								const current = await resolveMatches();
+								if (current.length !== 1 || current[0] !== handle || handle.setupPlan !== plan)
+									throw new StaleActionReviewError();
+								return { review, target: { handle, plan } };
+							},
 							execute: async target => {
 								result = await executeReviewedSetup(
 									target.handle,
