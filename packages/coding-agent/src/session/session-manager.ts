@@ -37,6 +37,10 @@ import {
 	browserScreenshotRecord,
 	parseBrowserScreenshotHref,
 } from "../services/browser-screenshots";
+import {
+	loadBalancerWalkthroughResource,
+	updatedLoadBalancerWalkthroughCaption,
+} from "../services/chrome-console/load-balancer-walkthrough";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { MANAGED_TENANT_WORKSPACE_LAYOUT, type TenantWorkspace } from "../services/tenant-workspace";
 import { legacySecurityEventArtifact, securityTelemetryRoute } from "../services/xcsh-security-telemetry";
@@ -1663,6 +1667,7 @@ export class SessionManager {
 		leaf: string | null;
 		calls: Map<string, BrowserScreenshotRecord[]>;
 		labels: Map<string, string>;
+		walkthroughCalls: Set<string>;
 		runs: Map<string, Extract<BrowserScreenshotRecord, { path: string }>[]>;
 	};
 	#usageStatistics = {
@@ -3373,8 +3378,20 @@ export class SessionManager {
 		if (this.#browserScreenshots?.leaf === this.#leafId) return this.#browserScreenshots;
 		const calls = new Map<string, BrowserScreenshotRecord[]>();
 		const labels = new Map<string, string>();
+		const walkthroughCalls = new Set<string>();
 		const runs = new Map<string, Extract<BrowserScreenshotRecord, { path: string }>[]>();
 		for (const entry of this.getBranch()) {
+			if (entry.type === "message" && entry.message.role === "assistant") {
+				for (const part of entry.message.content) {
+					if (
+						part.type === "toolCall" &&
+						part.name === "xcsh_console" &&
+						part.arguments.action === "walkthrough" &&
+						part.arguments.query === loadBalancerWalkthroughResource
+					)
+						walkthroughCalls.add(part.id);
+				}
+			}
 			if (entry.type === "message" && entry.message.role === "toolResult") {
 				const { toolName, toolCallId, details } = entry.message;
 				if (toolName === "puppeteer" || toolName === "chrome_console")
@@ -3392,14 +3409,16 @@ export class SessionManager {
 				runs.set(record.runId, run);
 			}
 		}
-		this.#browserScreenshots = { leaf: this.#leafId, calls, labels, runs };
+		this.#browserScreenshots = { leaf: this.#leafId, calls, labels, walkthroughCalls, runs };
 		return this.#browserScreenshots;
 	}
 
 	browserScreenshotCaption(record: BrowserScreenshotRecord): string {
-		return browserScreenshotLabel(record, undefined, {
-			title: this.#browserScreenshotIndex().labels.get(record.callId),
-		});
+		const { labels, walkthroughCalls } = this.#browserScreenshotIndex();
+		const updated = walkthroughCalls.has(record.callId)
+			? updatedLoadBalancerWalkthroughCaption(record.label)
+			: undefined;
+		return updated ?? browserScreenshotLabel(record, undefined, { title: labels.get(record.callId) });
 	}
 
 	browserScreenshotLinkLabel(href: string): string | undefined {

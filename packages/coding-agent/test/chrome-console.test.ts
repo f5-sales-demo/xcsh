@@ -572,12 +572,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			expect((await local(active, api, { method: "POST", headers: { origin: active.origin } })).status).toBe(405);
 			expect(requests.filter(request => !request.startsWith("GET "))).toEqual([]);
 			expect(records.map(record => record.label)).toEqual([
-				"WAAP Workspace",
-				"Manage Menu",
-				"Load Balancers Menu",
-				"HTTP Load Balancers",
-				"New Load Balancer",
-				"Required Fields",
+				"WAAP Overview",
+				"WAAP Configuration",
+				"Balancing Resources",
+				"Balancer Inventory",
+				"Balancer Draft",
+				"Balancer Identity",
 			]);
 			const explanation = formatLoadBalancerWalkthrough(records);
 			for (const record of records) {

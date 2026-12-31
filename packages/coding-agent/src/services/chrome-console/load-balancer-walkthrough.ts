@@ -9,17 +9,42 @@ const addLabels = ["Add HTTP Load Balancer", "Add Load Balancer"];
 const timeout = 18_000;
 
 const steps = [
-	{ label: "WAAP Workspace", instruction: "From Console Home, open **Web App & API Protection**." },
-	{ label: "Manage Menu", instruction: "Expand **Manage** in the workspace navigation." },
-	{ label: "Load Balancers Menu", instruction: "Hover over **Load Balancers** to reveal its submenu." },
-	{ label: "HTTP Load Balancers", instruction: "Click **HTTP Load Balancers**." },
-	{ label: "New Load Balancer", instruction: "Click the **Add HTTP Load Balancer** tab above the list." },
 	{
-		label: "Required Fields",
+		label: "WAAP Overview",
+		previousLabel: "WAAP Workspace",
+		instruction: "From Console Home, open **Web App & API Protection**.",
+	},
+	{
+		label: "WAAP Configuration",
+		previousLabel: "Manage Menu",
+		instruction: "Expand **Manage** in the workspace navigation.",
+	},
+	{
+		label: "Balancing Resources",
+		previousLabel: "Load Balancers Menu",
+		instruction: "Hover over **Load Balancers** to reveal its submenu.",
+	},
+	{
+		label: "Balancer Inventory",
+		previousLabel: "HTTP Load Balancers",
+		instruction: "Click **HTTP Load Balancers**.",
+	},
+	{
+		label: "Balancer Draft",
+		previousLabel: "New Load Balancer",
+		instruction: "Click the **Add HTTP Load Balancer** tab above the list.",
+	},
+	{
+		label: "Balancer Identity",
+		previousLabel: "Required Fields",
 		instruction:
 			"Fill **Name** and **Domains** using your application values. The preview uses **example-load-balancer** and **app.example**. Use **Add** in the Domains section to apply each domain, then choose the load balancer type and the origin settings for your application.",
 	},
 ] as const;
+
+export function updatedLoadBalancerWalkthroughCaption(label?: string): string | undefined {
+	return steps.find(step => step.previousLabel === label)?.label;
+}
 
 export function consoleWalkthroughQuestion(question: string): typeof loadBalancerWalkthroughResource | undefined {
 	const text = question.trim().replace(/[.!?]+$/, "");
@@ -35,7 +60,10 @@ export function formatLoadBalancerWalkthrough(captures: readonly BrowserScreensh
 	return [
 		"Follow these steps to create an HTTP load balancer in the F5 Distributed Cloud Console.",
 		...steps.map((step, index) => {
-			const shot = captures.find(capture => capture.label === step.label && capture.path !== undefined);
+			const shot = captures.find(
+				capture =>
+					(capture.label === step.label || capture.label === step.previousLabel) && capture.path !== undefined,
+			);
 			const evidence = shot ? ` [${step.label}](${browserScreenshotHref(shot)})` : "";
 			return `${String(index + 1)}. ${step.instruction}${evidence}`;
 		}),

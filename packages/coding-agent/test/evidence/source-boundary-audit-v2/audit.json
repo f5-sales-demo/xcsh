@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c88af06f41cd6815df627fd18c07735165b0b253",
-  "fingerprint": "8dad4b15f561cad4fa74d772bd4f8e0722108e53b00e631a1f81bc8f82ba5195",
+  "revision": "7472789ba60738082d274e779e2c493d64e34f71",
+  "fingerprint": "02dd465d7ccda2c5fbd1c5d51b2c3962ebe66975b18e03c4279ce9b9b545ee50",
   "counts": {
     "total": 289,
     "components": 135,
@@ -8847,7 +8847,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "f783c2e441f5edc7ae1e9fe00f70991499664215cd7930491cdd5e2503b4c569",
+      "sha256": "5e1ffec887b16b607dc3bb7704edab2a67fa3c43aea85091f30790f3e3d273b5",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -11687,7 +11687,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "d6528c0a975be60281c1bb8a5bf17b24958b2e0a53b7ff9764404cc6e26e40d7",
+      "sha256": "409dae1e86adc910f865e0f4548711de2c15d9300c13cc4d7c79ad4cbfb05d78",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",

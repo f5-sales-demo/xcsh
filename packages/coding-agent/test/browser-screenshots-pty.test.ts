@@ -85,7 +85,8 @@ test.skipIf(process.platform === "win32").each([
 			const captures: BrowserScreenshotRecord[] = [];
 			const run = new BrowserScreenshotRun(root, new AbortController().signal, record => captures.push(record));
 			const pixels = graphics ? await new Bun.Image(png).resize(1365, 768).png().bytes() : png;
-			for (const id of ["first", "second", "missing"]) await run.capture(id, async () => pixels);
+			await run.capture("first", async () => pixels, { label: "Manage Menu" });
+			for (const id of ["second", "missing"]) await run.capture(id, async () => pixels);
 			await run.close();
 			await rm(join(root, captures[2]!.path!));
 			const timestamp = new Date().toISOString();
@@ -99,12 +100,20 @@ test.skipIf(process.platform === "win32").each([
 			};
 			append({ type: "message", message: original[1].message });
 			for (const [index, record] of captures.entries()) {
-				const name = index === 0 ? "puppeteer" : "chrome_console";
+				const name = index === 0 ? "xcsh_console" : "chrome_console";
 				append({
 					type: "message",
 					message: {
 						...assistant,
-						content: [{ type: "toolCall", id: record.callId, name, arguments: { action: "open" } }],
+						content: [
+							{
+								type: "toolCall",
+								id: record.callId,
+								name,
+								arguments:
+									index === 0 ? { action: "walkthrough", query: "http-load-balancer" } : { action: "open" },
+							},
+						],
 					},
 				});
 				append({ type: "custom", customType: BROWSER_SCREENSHOT_ENTRY, data: record });
@@ -134,7 +143,7 @@ test.skipIf(process.platform === "win32").each([
 					content: [
 						{
 							type: "text",
-							text: `The second page shows Audit Logs ([audit screenshot](${browserScreenshotHref(captures[1]!)})).`,
+							text: `The first step shows [Manage Menu](${browserScreenshotHref(captures[0]!)}).\n\nThe second page shows Audit Logs ([audit screenshot](${browserScreenshotHref(captures[1]!)})).`,
 						},
 					],
 				},
@@ -167,23 +176,20 @@ test.skipIf(process.platform === "win32").each([
 				await until("Add Model Provider", false);
 				await until("Chrome Console · Audit Logs");
 				await until("Last 7 days · Audit Logs overview");
-				await until("[Weekly Audit Logs]");
+				await until("The first step shows WAAP Configuration.");
 				const answerText = "The second page shows Audit Logs (Weekly Audit Logs).";
 				const answer = await until(answerText);
-				let beforeThumb = rasters.length;
+				expect(answer.some(line => line.includes("[Open gallery]"))).toBe(true);
+				expect(
+					answer.some(line => line.includes("[WAAP Configuration]") || line.includes("[Weekly Audit Logs]")),
+				).toBe(false);
+				expect(rasters).toHaveLength(0);
+				const beforeThumb = rasters.length;
 				if (graphics) {
-					let target: (typeof rasters)[number] | undefined;
-					for (let attempt = 0; attempt < 300 && !target; attempt++) {
-						const card = lines().findIndex(line => line.includes("[Weekly Audit Logs]"));
-						target = rasters.findLast(frame => frame.row === card + 2 && frame.rows <= 4);
-						if (!target) await Bun.sleep(20);
-					}
-					if (!target)
-						throw new Error(
-							`Second transcript raster missing, rows ${rasters.map(frame => frame.row).join(",")}`,
-						);
-					beforeThumb = rasters.length;
-					mouseAt(target.row, target.col + 1);
+					const auditCard = answer.findIndex(line => line.includes("Chrome Console · Audit Logs"));
+					const link = answer.findIndex((line, row) => row > auditCard && line.includes("[Open gallery]"));
+					expect(link).toBeGreaterThan(auditCard);
+					mouseAt(link + 1, visibleWidth(answer[link]!.slice(0, answer[link]!.indexOf("[Open gallery]"))) + 2);
 				} else click(answer, "Weekly Audit Logs", answerText);
 				await until("Enter · Weekly Audit Logs");
 				if (!graphics) await until("002.png");
@@ -204,9 +210,7 @@ test.skipIf(process.platform === "win32").each([
 				const beforePopup = rasters.length;
 				if (graphics) {
 					const action = thumbnail.findIndex(line => line.split("│").at(-1)?.trim() === "Weekly Audit Logs");
-					const previous = thumbnail.findIndex(
-						line => line.split("│").at(-1)?.trim() === "Navigation Fixture One",
-					);
+					const previous = thumbnail.findIndex(line => line.split("│").at(-1)?.trim() === "WAAP Configuration");
 					expect(action - previous).toBe(9);
 					expect(thumbnail[action - 1]!.split("│").at(-1)!.trim()).toBe("");
 					const placement = galleryRasters.find(frame => frame.row === action + 2);
@@ -225,14 +229,14 @@ test.skipIf(process.platform === "win32").each([
 				expect(terminal.buffer.active.type).toBe("alternate");
 				expect(terminal.modes.mouseTrackingMode).toBe("any");
 				click(await until("Previous"), "Previous");
-				await until("Navigation Fixture One · 1 of 3");
+				await until("WAAP Configuration · 1 of 3");
 				send("\t\r");
 				await until("Weekly Audit Logs · 2 of 3");
 				click(await until("Close"), "Close");
 				await until("Enter · Weekly Audit Logs");
 				await until("Image viewer", false);
 				send("\x1b[A");
-				await until("Enter · Navigation Fixture One");
+				await until("Enter · WAAP Configuration");
 				if (!graphics) await until("001.png");
 				send("\x1b[B");
 				await until("Enter · Weekly Audit Logs");
@@ -240,13 +244,13 @@ test.skipIf(process.platform === "win32").each([
 				await until("Screenshots", false);
 				terminal.resize(84, 32);
 				pty.resize(84, 32);
-				await until("Navigation Fixture One");
+				await until("WAAP Configuration");
 				send("\x1b[108;4u\r");
-				const narrowGallery = await until("Enter · Navigation Fixture One");
-				const narrowRow = narrowGallery.find(line => line.split("│").at(-1)?.trim() === "Navigation Fixture One")!;
+				const narrowGallery = await until("Enter · WAAP Configuration");
+				const narrowRow = narrowGallery.find(line => line.split("│").at(-1)?.trim() === "WAAP Configuration")!;
 				expect(terminal.cols - visibleWidth(narrowRow.slice(0, narrowRow.lastIndexOf("│") + 1))).toBe(30);
 				send("\r");
-				const narrow = await until("Navigation Fixture One · 1 of 3");
+				const narrow = await until("WAAP Configuration · 1 of 3");
 				const narrowTitle = narrow.find(line => line.includes("Image viewer"))!;
 				expect(Math.abs(2 * narrowTitle.length - narrowTitle.trimStart().length - terminal.cols)).toBeLessThan(2);
 				send("\x1b[C");

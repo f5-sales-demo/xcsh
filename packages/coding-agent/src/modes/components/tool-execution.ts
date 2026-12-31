@@ -92,6 +92,7 @@ function cloneToolArgs<T>(args: T): T {
 
 export interface ToolExecutionOptions {
 	readScreenshots?: () => readonly BrowserScreenshotRecord[];
+	screenshotCaption?: (record: BrowserScreenshotRecord) => string;
 	showImages?: boolean; // default: true (only used if terminal supports images)
 	editFuzzyThreshold?: number;
 	editAllowFuzzy?: boolean;
@@ -145,6 +146,7 @@ export function createTranscriptToolCard(
 				name === "puppeteer" || name === "chrome_console" || name === "xcsh_console"
 					? () => ctx.sessionManager.browserScreenshotsForCall(id)
 					: undefined,
+			screenshotCaption: record => ctx.sessionManager.browserScreenshotCaption(record),
 			showImages: settings.get("terminal.showImages"),
 			editFuzzyThreshold: settings.get("edit.fuzzyThreshold"),
 			editAllowFuzzy: settings.get("edit.fuzzyMatch"),
@@ -179,6 +181,7 @@ export class ToolExecutionComponent extends Container {
 	screenshotThumbnails: TranscriptScreenshot[] = [];
 	#thumbnails = new Map<SavedScreenshot, ScreenshotThumbnail>();
 	#readScreenshots?: () => readonly BrowserScreenshotRecord[];
+	#screenshotCaption?: ToolExecutionOptions["screenshotCaption"];
 	supportTableActions: SupportTableAction[] = [];
 	#supportSort?: SupportListSortField;
 	#selectedSupportCase?: string;
@@ -231,6 +234,7 @@ export class ToolExecutionComponent extends Container {
 		super();
 		this.#toolName = toolName;
 		this.#readScreenshots = options.readScreenshots;
+		this.#screenshotCaption = options.screenshotCaption;
 		this.disclosureId = toolCallId;
 		this.#toolLabel =
 			tool?.label ??
@@ -935,7 +939,7 @@ export class ToolExecutionComponent extends Container {
 		const suffix = ` · ${status}`;
 		const complete = !pending && !this.#incomplete ? result : undefined;
 		const captures = this.#readScreenshots?.() ?? [];
-		const thumbnails = showScreenshotThumbnails(this.#showImages);
+		const thumbnails = this.#expanded && showScreenshotThumbnails(this.#showImages);
 		const browser =
 			captures.length && complete && !complete.isError ? this.#browserCaptureSummary(complete, view) : undefined;
 		const summaryText = (browser?.title ?? view?.summary ?? label).replace(/\s+/g, " ").trim() || label;
@@ -971,8 +975,14 @@ export class ToolExecutionComponent extends Container {
 		const namedLink = this.#consoleLinks?.named;
 		if (namedLink && !this.#incomplete) lines.push(...this.#renderConsoleLink(namedLink, width, false));
 		if (browser?.evidence) lines.push(detailIndent + theme.fg("text", truncateToWidth(browser.evidence, innerWidth)));
+		let galleryLinkShown = false;
 		for (const capture of captures) {
-			const label = browserScreenshotLabel(capture, this.#toolName, result?.details);
+			if (capture.path !== undefined && !this.#expanded && galleryLinkShown) continue;
+			const label =
+				capture.path !== undefined && !this.#expanded
+					? "Open gallery"
+					: (this.#screenshotCaption?.(capture) ??
+						browserScreenshotLabel(capture, this.#toolName, result?.details));
 			if (capture.path === undefined) {
 				const reason = capture.error === "settle" ? "requested page did not render" : "could not save";
 				lines.push(
@@ -981,6 +991,7 @@ export class ToolExecutionComponent extends Container {
 					),
 				);
 			} else {
+				galleryLinkShown = true;
 				const text = truncateToWidth(innerWidth >= visibleWidth(label) + 2 ? `[${label}]` : label, innerWidth);
 				this.screenshotLinks.push({
 					href: browserScreenshotHref(capture),
