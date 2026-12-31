@@ -289,8 +289,12 @@ test("opens the inline calendar, browses quarters and components, and inspects d
 		const wide = await waitFor("October 2026");
 		expect(wide).toMatch(/October 2026 · 99\.99% +November 2026 · 100% +December 2026 · 100%/);
 		const first = card.rowDisclosures.find(row => row.id.endsWith("servicegroup:1:2026-10-01"));
-		const chart = (await snapshot()).findIndex(line => line.includes("▓▓"));
+		const chart = (await snapshot()).findIndex(line => line.includes("▆▆ ▆▆"));
 		expect(first).toBeDefined();
+		const rendered = card.render(120);
+		expect(rendered[first!.row]).toContain(theme.fg("warning", "▆▆"));
+		expect(rendered[first!.row]).toContain(theme.fg("success", "▆▆"));
+		expect(rendered.at(-1)).toBe("");
 		expect(chart).toBeGreaterThanOrEqual(0);
 		terminal.sendInput(`\x1b[<35;${first!.start + 1};${chart + 1}M`);
 		expect(await waitFor("Partial outage · 2 components")).toContain("1 Oct 2026");

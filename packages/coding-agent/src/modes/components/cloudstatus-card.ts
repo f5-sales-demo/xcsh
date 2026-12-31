@@ -455,9 +455,10 @@ export class CloudstatusCardComponent implements Component {
 			const selected = this.#expanded.has(group)
 				? (days.find(day => this.#expanded.has(`${dayKey}:${day.date}`)) ?? days.at(-1))
 				: undefined;
+			// The lower three-quarter block leaves a gap between calendar weeks.
 			const marks = ascii
 				? { muted: ".", error: "X", warning: "!", success: "#" }
-				: { muted: "·", error: "×", warning: "▓", success: "█" };
+				: { muted: "·", error: "▆", warning: "▆", success: "▆" };
 			for (let index = 0; index < calendar.months.length; index += columns) {
 				const months = calendar.months.slice(index, index + columns);
 				const blocks = months.map((month, column) => {
@@ -876,6 +877,7 @@ export class CloudstatusCardComponent implements Component {
 		}
 		if (enrichmentPending) write("Reading Regional Edge metadata…", 0, "muted");
 		for (const warning of warnings) write(warning, 0, "warning");
+		if (lines.length) lines.push("");
 		return lines;
 	}
 }
