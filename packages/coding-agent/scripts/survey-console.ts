@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { type DelegatedTenant, discoverManagedTenants } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { Settings } from "../src/config/settings";
 import { consoleContext } from "../src/internal-urls/console-links";
+import { auditLogSurveyScope } from "../src/services/chrome-console/audit-survey";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { ACCESS_LOG_REPORT, HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
@@ -313,7 +314,7 @@ async function run() {
 			const siteNamespace = selectedReadPath ? siteMapNamespace(selectedReadPath) : undefined;
 			const accessLogReport = selectedJob?.template === ACCESS_LOG_REPORT && selectedReadPath === ACCESS_LOG_REPORT;
 			const session = createSurveySession(
-				async waapReport => {
+				async report => {
 					let browser: ConsoleBrowser | undefined;
 					const proxy = await startConsoleProxy({
 						upstream: root.origin,
@@ -323,9 +324,10 @@ async function run() {
 						mode: "survey",
 						...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
 						siteMapNamespace: siteNamespace,
-						...(waapReport && {
-							waapReport: { path: waapReport, currentPage: () => browser?.page.url() },
-						}),
+						...(report &&
+							(auditLogSurveyScope(report)
+								? { auditLogReport: { path: report, currentPage: () => browser?.page.url() } }
+								: { waapReport: { path: report, currentPage: () => browser?.page.url() } })),
 						...(accessLogReport ? { accessLogReportReads: true as const } : {}),
 					});
 					let closing = false;
@@ -439,7 +441,10 @@ async function run() {
 							(!job.scan &&
 								savedResult?.coverage?.responses === "gap" &&
 								savedResult.coverage.interactions === "complete");
-						const dashboard = values["bootstrap-reads"] && waapReportScope(target.path) ? target.path : undefined;
+						const report =
+							values["bootstrap-reads"] && (waapReportScope(target.path) || auditLogSurveyScope(target.path))
+								? target.path
+								: undefined;
 						return surveyAttempts(
 							async attempt =>
 								session.use(async ({ proxy, browser }) => {
@@ -477,7 +482,7 @@ async function run() {
 									const { progress: _progress, ...trace } = receipt;
 									await survey.trace({ mode, template: job.template, phase, attempt, ...trace });
 									return receipt;
-								}, dashboard),
+								}, report),
 							signal,
 						);
 					};

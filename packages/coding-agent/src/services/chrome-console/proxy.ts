@@ -3,10 +3,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
+import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
 	accessLogQueryPaths,
 	type ConsoleMode,
+	type ConsoleRequest,
 	consolePageLink,
 	consoleRequest,
 	consoleRequestForMode,
@@ -44,6 +46,7 @@ interface ProxyOptions {
 	siteMapNamespace?: string;
 	accessLogReportReads?: true;
 	waapReport?: { path: string; currentPage: () => string | undefined };
+	auditLogReport?: { path: string; currentPage: () => string | undefined };
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -59,6 +62,7 @@ export type ConsoleReadResponse = {
 type ResponseObserver = (source: URL, method: string) => ((response: ConsoleReadResponse) => void) | undefined;
 
 export interface ConsoleProxy {
+	cachePublicAssets?: true;
 	origin: string;
 	cookie: string;
 	expires: number;
@@ -168,6 +172,50 @@ function redirectLocation(
 	return target + next.hash;
 }
 
+const reusableAssetType = /^(?:(?:application|text)\/(?:java|ecma)script|text\/css)$/;
+
+function surveyAssetCacheControl(
+	request: ConsoleRequest,
+	method: string,
+	requestHeaders: Headers,
+	response: Response,
+	contentType: string,
+	expires: number,
+): string {
+	if (
+		method !== "GET" ||
+		request.kind !== "asset" ||
+		request.query ||
+		!/^\/cdn\/.*\.(?:m?js|css)$/.test(request.path) ||
+		!reusableAssetType.test(contentType) ||
+		response.status !== 200 ||
+		response.headers.has("set-cookie") ||
+		requestHeaders.has("range") ||
+		Array.from(requestHeaders.keys()).some(name => name.startsWith("if-"))
+	)
+		return "no-store";
+	const vary = response.headers.get("vary")?.trim().toLowerCase();
+	if (vary && vary !== "accept-encoding") return "no-store";
+	const directives =
+		response.headers
+			.get("cache-control")
+			?.toLowerCase()
+			.split(",")
+			.map(value => value.trim()) ?? [];
+	if (!directives.includes("public") || directives.some(value => /^(?:private|no-store|no-cache)(?:=|$)/.test(value)))
+		return "no-store";
+	const freshness = directives.filter(value => value.startsWith("max-age="));
+	if (freshness.length !== 1 || !/^max-age=\d+$/.test(freshness[0]!)) return "no-store";
+	const maxAge = Number(freshness[0]!.slice(8));
+	const age = Number(response.headers.get("age") ?? "0");
+	if (!Number.isSafeInteger(maxAge) || !Number.isSafeInteger(age) || age < 0) return "no-store";
+	const now = Math.floor(Date.now() / 1000);
+	const date = Date.parse(response.headers.get("date") ?? "");
+	const apparentAge = Number.isFinite(date) ? Math.max(0, now - Math.floor(date / 1000)) : 0;
+	const lifetime = Math.min(maxAge - Math.max(age, apparentAge), expires - now);
+	return lifetime > 0 ? `private, max-age=${lifetime}` : "no-store";
+}
+
 async function forward(
 	req: IncomingMessage,
 	res: ServerResponse,
@@ -208,11 +256,16 @@ async function forward(
 	const waapScope = surveyQuery && selected ? waapReportScope(selected.path) : undefined;
 	const reportActive = () => selected?.currentPage() === `${origin}${options.prefix}${selected?.path}`;
 	const waapRead = waapScope && reportActive() ? waapReportReads(options.prefix, waapScope).get(target) : undefined;
-	const request = waapRead
-		? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
-		: graphRead || accessLogRead
-			? consoleRequest(method, target, options.prefix, acceptsHtml)
-			: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
+	const auditReport = options.auditLogReport;
+	const auditScope = surveyQuery && auditReport ? auditLogSurveyScope(auditReport.path) : undefined;
+	const auditActive = () => auditReport?.currentPage() === `${origin}${options.prefix}${auditReport?.path}`;
+	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
+	const request =
+		waapRead || auditRead
+			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
+			: graphRead || accessLogRead
+				? consoleRequest(method, target, options.prefix, acceptsHtml)
+				: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
 	if (request === "method-refused") {
 		const message =
 			options.mode === "survey"
@@ -286,6 +339,12 @@ async function forward(
 					!validWaapDashboardRead(value as Record<string, unknown>, waapRead, waapScope.namespace)
 				)
 					return refuse(res, 400, "WAAP dashboard read does not match the selected namespace or query shape.");
+				if (
+					auditRead &&
+					auditScope &&
+					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
+				)
+					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
 					return refuse(
 						res,
@@ -304,6 +363,8 @@ async function forward(
 	}
 	if (waapRead && !reportActive())
 		return refuse(res, 405, "The selected WAAP report is no longer active.", "method-refused");
+	if (auditRead && !auditActive())
+		return refuse(res, 405, "The selected Audit Logs report is no longer active.", "method-refused");
 	const url = new URL(options.upstream + request.path + request.query);
 	// Bind the observation to the action that issued the browser request.
 	const capture = observer?.(new URL(target, options.upstream), method);
@@ -357,7 +418,12 @@ async function forward(
 			.get("content-security-policy")
 			?.replace(/(?:^|;)\s*upgrade-insecure-requests\s*(?=;|$)/gi, "");
 		res.setHeader("Content-Security-Policy", policy?.trim() ? [policy, isolatedPolicy] : isolatedPolicy);
-		res.setHeader("Cache-Control", "no-store");
+		res.setHeader(
+			"Cache-Control",
+			options.mode === "survey"
+				? surveyAssetCacheControl(request, method, headers, upstream, contentType, expires)
+				: "no-store",
+		);
 		if (upstreamType || upstream.body) res.setHeader("Content-Type", type);
 		for (const name of responseHeaders) {
 			const value = upstream.headers.get(name);
@@ -468,6 +534,7 @@ export async function startConsoleProxy(options: ProxyOptions): Promise<ConsoleP
 			expires,
 			close,
 			...(options.mode === "survey" && {
+				cachePublicAssets: true as const,
 				observeResponses(listener: ResponseObserver) {
 					if (observer) throw new Error("A Console response observer is already active.");
 					observer = listener;

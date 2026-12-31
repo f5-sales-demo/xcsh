@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFile, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { HOME, surveyConsoleRequest, withoutSurveyViewState } from "./routes";
+import { HOME, surveyConsoleRequest, surveyFilter, withoutSurveyViewState } from "./routes";
 import type { SurveyProgress } from "./survey-browser";
 
 type Mode = "direct" | "managed_support";
@@ -62,11 +62,6 @@ const builtInNamespace = /^(?:default|system|shared)$/;
 const segment = /^[\w.-]+$/;
 const namespaceBinding = "/namespaces/{ns}";
 const pageNamespace = /\/namespaces\/([^/;(){}]+)/;
-const syntheticFilter = encodeURIComponent(
-	JSON.stringify([{ values: ["xcsh-catalog-survey"], key: "req_id", operator: "In" }]),
-)
-	.replaceAll("%3A", ":")
-	.replaceAll("%2C", ",");
 
 function matcher(template: string): RegExp {
 	const pattern = template
@@ -188,7 +183,7 @@ export class SurveyCatalog {
 			part
 				.replaceAll("{ns}", scope ?? "{ns}")
 				.replaceAll("{name}", fixture?.name ?? "{name}")
-				.replaceAll("{filters}", syntheticFilter);
+				.replaceAll("{filters}", surveyFilter);
 		const path =
 			!object && job.path && !job.template.includes("{filters}") && this.normalize(job.path) === job.template
 				? job.path
