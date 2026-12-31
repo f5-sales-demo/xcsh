@@ -71,6 +71,12 @@ function projectField(field: DocumentedInventoryField, value: unknown, scope: Sc
 		case "name":
 			if (isInventoryObjectName(value)) return { value };
 			return;
+		case "version":
+			if (typeof value === "string" && /^[a-z0-9][a-z0-9._+-]{0,127}$/i.test(value)) return { value };
+			return;
+		case "display-name":
+			if (typeof value === "string" && /^[a-z0-9](?:[a-z0-9 ._-]{0,178}[a-z0-9])?$/i.test(value)) return { value };
+			return;
 		case "ip":
 			if (typeof value === "string" && isIP(value)) return { value };
 			return;

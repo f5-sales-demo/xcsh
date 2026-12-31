@@ -1411,7 +1411,7 @@
     {
       "path": "spec.operating_system_version",
       "label": "Operating system version",
-      "format": "name"
+      "format": "version"
     },
     {
       "path": "spec.dc_cluster_group",
@@ -1847,7 +1847,7 @@
     {
       "path": "spec.firewall_rule_group_name",
       "label": "Rule group name",
-      "format": "name"
+      "format": "display-name"
     },
     {
       "path": "spec.firewall_ruleset",
@@ -3200,7 +3200,7 @@
     {
       "path": "spec.operating_system_version",
       "label": "Operating system version",
-      "format": "name"
+      "format": "version"
     },
     {
       "path": "spec.main_nodes",
