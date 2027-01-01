@@ -96,7 +96,7 @@ describe.each(["xcsh-dark", "xcsh-light"])("Blindfold presentation in %s", theme
 
 	it("shows both help routes in a neutral guidance frame", async () => {
 		const theme = (await getThemeByName(themeName))!;
-		const routes = ["xcsh://cli/context/validate", "xcsh://cli/blindfold/certificate"];
+		const routes = ["xcsh://cli/login/validate", "xcsh://cli/blindfold/certificate"];
 		const rows = bashToolRenderer
 			.renderResult(
 				{ content: [], details: { helpRoutes: routes } } as never,

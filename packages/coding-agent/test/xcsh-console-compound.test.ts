@@ -35,7 +35,7 @@ function setup() {
 		XCSH_LOGIN_PROFILE: "synthetic",
 	};
 	const settings = {
-		get: (key: string) => (key === "bash.environment" ? env : key === "xcsh.loginAuthority" ? "context" : undefined),
+		get: (key: string) => (key === "bash.environment" ? env : key === "xcsh.loginAuthority" ? "profile" : undefined),
 	};
 	const session = { settings, hasUI: true, getSessionManager: () => owner } as unknown as ToolSession;
 	return { owner, settings, session };

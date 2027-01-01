@@ -386,7 +386,7 @@ test("quota browsing opens the Console tabs, shares reads and preserves tab stat
 	const ctx = {
 		settings: {
 			get: (key: string) =>
-				key === "xcsh.loginAuthority" ? "context" : key === "bash.environment" ? snapshot.environment : [],
+				key === "xcsh.loginAuthority" ? "profile" : key === "bash.environment" ? snapshot.environment : [],
 		},
 		sessionManager: manager,
 		showHookCustom<T>(factory: Parameters<InteractiveModeContext["showHookCustom"]>[0]): Promise<T> {
@@ -472,7 +472,7 @@ test("changing the quota context closes the table and aborts its pending observa
 	const ctx = {
 		settings: {
 			get: (key: string) =>
-				key === "xcsh.loginAuthority" ? "context" : key === "bash.environment" ? snapshot.environment : [],
+				key === "xcsh.loginAuthority" ? "profile" : key === "bash.environment" ? snapshot.environment : [],
 		},
 		sessionManager: { getSessionId: () => "browser", getLeafId: () => null, appendCustomEntry },
 		showHookCustom<T>(factory: Parameters<InteractiveModeContext["showHookCustom"]>[0]): Promise<T> {

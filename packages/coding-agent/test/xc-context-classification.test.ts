@@ -38,7 +38,7 @@ describe("XC login profile classification", () => {
 
 	it("binds the role to the admitted snapshot across scope changes", () => {
 		const settings = Settings.isolated({
-			"xcsh.loginAuthority": "context",
+			"xcsh.loginAuthority": "profile",
 			"bash.environment": { ...base.environment, XCSH_API_TOKEN: "synthetic-token" },
 		});
 		const origin = base.environment.XCSH_API_URL!;

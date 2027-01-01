@@ -32,7 +32,7 @@ const credential = {
 function setup() {
 	const settings = {
 		get(key: string) {
-			return key === "bash.environment" ? environment : key === "xcsh.loginAuthority" ? "context" : undefined;
+			return key === "bash.environment" ? environment : key === "xcsh.loginAuthority" ? "profile" : undefined;
 		},
 	};
 	return new XcshIamTool({ settings } as ConstructorParameters<typeof XcshIamTool>[0]);

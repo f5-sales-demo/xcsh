@@ -49,7 +49,7 @@ async function setup(response: (url: string, options?: RequestInit) => Response)
 	const settings = {
 		get: (key: string) =>
 			key === "xcsh.loginAuthority"
-				? "context"
+				? "profile"
 				: key === "bash.environment"
 					? {
 							XCSH_API_URL: "https://fixture.test",

@@ -341,7 +341,7 @@ test("deployment CSD correlates first-party instrumentation and windowed XC inve
 	);
 	const settings = {
 		get(key: string) {
-			if (key === "xcsh.loginAuthority") return "context";
+			if (key === "xcsh.loginAuthority") return "profile";
 			if (key === "bash.environment")
 				return {
 					XCSH_API_URL: "https://xc.example.test",

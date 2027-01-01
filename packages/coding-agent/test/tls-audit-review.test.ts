@@ -169,7 +169,7 @@ for (const capability of ["agent", "chat"] as const) {
 			XCSH_NAMESPACE: "demo-app",
 		};
 		const settings = Settings.isolated({
-			"xcsh.loginAuthority": "context",
+			"xcsh.loginAuthority": "profile",
 			"bash.environment": environment,
 			"retry.enabled": false,
 		});

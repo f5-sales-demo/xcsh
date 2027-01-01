@@ -23,7 +23,7 @@ const publicReport = {
 	},
 };
 const settings = Settings.isolated({
-	"xcsh.loginAuthority": "context",
+	"xcsh.loginAuthority": "profile",
 	"bash.environment": {
 		XCSH_API_URL: "https://tenant.example",
 		XCSH_API_TOKEN: "synthetic",

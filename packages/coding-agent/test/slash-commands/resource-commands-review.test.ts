@@ -136,7 +136,7 @@ test("resource reads and manifest export use the interactive tenant binding", as
 	const tenant = { routeName: "managed-route", tenantId: "immutable-tenant-123" };
 	const managedBase = delegatedApiBase(origin, tenant);
 	const sessionSettings = Settings.isolated({
-		"xcsh.loginAuthority": "context",
+		"xcsh.loginAuthority": "profile",
 		"bash.environment": { XCSH_API_URL: origin, XCSH_API_TOKEN: "fixture-token", XCSH_NAMESPACE: "demo" },
 	});
 	const ctx = { ...h.ctx, settings: sessionSettings };

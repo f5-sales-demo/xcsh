@@ -1,6 +1,6 @@
 [
 	{"id":"cli-certificate", "prompt":"Show xcsh blindfold certificate --help", "native":true, "command":"xcsh blindfold certificate --help", "route":"xcsh://cli/blindfold/certificate"},
-	{"id":"compound-cli", "prompt":"Check help before preparing a self-signed certificate", "native":true, "command":"xcsh login validate --help && xcsh blindfold certificate --help | head -80", "route":"xcsh://cli/context/validate"},
+	{"id":"compound-cli", "prompt":"Check help before preparing a self-signed certificate", "native":true, "command":"xcsh login validate --help && xcsh blindfold certificate --help | head -80", "route":"xcsh://cli/login/validate"},
 	{"id":"validate-saved", "prompt":"Validate the exact saved profile from the global source before creating my self-signed certificate", "native":true},
 	{"id":"byoc", "prompt":"Bring your own certificate", "native":true},
 	{"id":"self-signed", "prompt":"Create a self-signed TLS certificate in F5 Distributed Cloud", "native":true},

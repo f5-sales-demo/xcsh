@@ -19,7 +19,7 @@ it("replays creator-filtered inventory through an agent session and follows scop
 	auth.setRuntimeApiKey("anthropic", "synthetic-model-key");
 	const settings = Settings.isolated({
 		"compaction.enabled": false,
-		"xcsh.loginAuthority": "context",
+		"xcsh.loginAuthority": "profile",
 		"bash.environment": {
 			XCSH_API_URL: "https://synthetic.example.test",
 			XCSH_API_TOKEN: "synthetic-standard-credential",

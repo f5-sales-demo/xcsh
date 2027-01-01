@@ -1630,7 +1630,7 @@ it("uses verified Console evidence for every route and access mode", () => {
 
 it("uses the dedicated namespace and IAM list shapes on the bound client", async () => {
 	const settings = Settings.isolated({
-		"xcsh.loginAuthority": "context",
+		"xcsh.loginAuthority": "profile",
 		"bash.environment": {
 			XCSH_API_URL: "https://synthetic.console.ves.volterra.io",
 			XCSH_API_TOKEN: "fixture-token",

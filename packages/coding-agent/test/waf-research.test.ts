@@ -141,7 +141,7 @@ test("the tool reuses one catalog and inventory while reporting distinct per-CVE
 					key === "bash.environment"
 						? { XCSH_API_URL: "https://xc.test", XCSH_API_TOKEN: "fixture", XCSH_NAMESPACE: "demo" }
 						: key === "xcsh.loginAuthority"
-							? "context"
+							? "profile"
 							: undefined,
 			},
 			getToolDefinition: () => undefined,
@@ -294,7 +294,7 @@ test("evaluates Apache's family advisories and keeps Log4Shell and scoped follow
 					key === "bash.environment"
 						? { XCSH_API_URL: "https://xc.test", XCSH_API_TOKEN: "fixture", XCSH_NAMESPACE: namespace }
 						: key === "xcsh.loginAuthority"
-							? "context"
+							? "profile"
 							: undefined,
 			},
 		} as unknown as ToolSession);
@@ -675,7 +675,7 @@ test.each(wafPrompts)("WAF prompt matrix: $name", async scenario => {
 								XCSH_NAMESPACE: privateNamespace,
 							}
 						: key === "xcsh.loginAuthority"
-							? "context"
+							? "profile"
 							: undefined,
 			},
 		} as unknown as ToolSession);
@@ -752,7 +752,7 @@ test("named coverage stays bound across resume and reports application ambiguity
 					key === "bash.environment"
 						? { XCSH_API_URL: "https://xc.test", XCSH_API_TOKEN: "fixture", XCSH_NAMESPACE: namespace }
 						: key === "xcsh.loginAuthority"
-							? "context"
+							? "profile"
 							: undefined,
 			},
 		} as unknown as ToolSession;

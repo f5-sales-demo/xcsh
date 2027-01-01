@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5b51d6c95006cbffc6104b619d325de7c9713ff8",
+  "revision": "7c50db5e7940a2fe18d7306e94ce306d06e9b83b",
   "fingerprint": "97e5ac79a2f3f2e8979ac752f97e51e65b3a4f260d3a72efaf549bc10f4d88b4",
   "counts": {
     "total": 292,
@@ -20809,7 +20809,6 @@
         "packages/coding-agent/test/visual-truncate.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
         "packages/coding-agent/test/waap-inventory.test.ts",
-        "packages/coding-agent/test/waf-qualification.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",

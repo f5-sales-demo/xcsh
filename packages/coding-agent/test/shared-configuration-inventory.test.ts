@@ -327,7 +327,7 @@ test.each([
 	const journal = SessionManager.inMemory();
 	const settings = Settings.isolated({
 		"compaction.enabled": false,
-		"xcsh.loginAuthority": "context",
+		"xcsh.loginAuthority": "profile",
 		"bash.environment": {
 			XCSH_API_TOKEN: secret,
 			XCSH_API_URL: origin,
@@ -424,7 +424,7 @@ test.each(["denied", "context change", "matching tool checkpoint", "unrelated to
 		const auth = await AuthStorage.create(":memory:");
 		const local = Settings.isolated({
 			"compaction.enabled": false,
-			"xcsh.loginAuthority": "context",
+			"xcsh.loginAuthority": "profile",
 			"bash.environment": {
 				XCSH_API_TOKEN: secret,
 				XCSH_API_URL: origin,

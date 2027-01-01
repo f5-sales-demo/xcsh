@@ -57,7 +57,7 @@ async function fixture(
 	const auth = await AuthStorage.create(join(cwd, "auth.db"));
 	const manager = SessionManager.create(cwd, join(cwd, "sessions"));
 	const settings = Settings.isolated({
-		"xcsh.loginAuthority": "context",
+		"xcsh.loginAuthority": "profile",
 		"bash.environment": {
 			XCSH_API_URL: host,
 			XCSH_API_TOKEN: "synthetic-api-token",

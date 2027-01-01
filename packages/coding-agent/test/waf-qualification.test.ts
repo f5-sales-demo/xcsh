@@ -119,7 +119,7 @@ const session = {
 	settings: {
 		get: (key: string) =>
 			key === "xcsh.loginAuthority"
-				? "context"
+				? "profile"
 				: key === "bash.environment"
 					? {
 							XCSH_API_URL: "https://tenant.test",

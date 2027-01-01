@@ -22,12 +22,12 @@ for (const entry of corpus) {
 test("CLI help resources render leaf arguments and are read-only", async () => {
 	const cert = await router.resolve("xcsh://cli/blindfold/certificate");
 	expect(cert.content).toContain("--policy-document");
-	const context = await router.resolve("xcsh://cli/context/validate");
-	expect(context.content).toContain("context validate");
+	const context = await router.resolve("xcsh://cli/login/validate");
+	expect(context.content).toContain("login validate");
 	expect(context.content).toContain("[SELECTOR]");
 	expect(context.content).toContain("--json");
 	expect(context.content).not.toContain("--source");
-	await expect(router.resolve("xcsh://cli/context/validate?execute=1")).rejects.toThrow();
+	await expect(router.resolve("xcsh://cli/login/validate?execute=1")).rejects.toThrow();
 });
 
 test("certificate accepts both offline public material files", () => {
@@ -56,7 +56,7 @@ test("Bash stops the entire compound help call before touching the working direc
 		command: "touch marker && xcsh login validate --help && xcsh blindfold certificate --help",
 	});
 	expect(result).toMatchObject({
-		details: { helpRoutes: ["xcsh://cli/context/validate", "xcsh://cli/blindfold/certificate"] },
+		details: { helpRoutes: ["xcsh://cli/login/validate", "xcsh://cli/blindfold/certificate"] },
 	});
 	expect(result.details?.execution).toBeUndefined();
 	expect(result.content[0]).toMatchObject({ text: expect.stringContaining("No shell command ran.") });

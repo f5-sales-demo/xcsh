@@ -15,7 +15,7 @@ describe("resource CLI automation contract", () => {
 		const project = join(contextless.cwd, "delegated");
 		const local = join(project, ".xcsh", "contexts");
 		const config = join(project, "config", "xcsh");
-		const contexts = join(config, "contexts");
+		const contexts = join(config, "login-profiles");
 		mkdirSync(local, { recursive: true });
 		mkdirSync(contexts, { recursive: true });
 		const localId = "c2f60c9f-720e-46c7-89b9-443c97b8fe3d";
@@ -37,13 +37,13 @@ describe("resource CLI automation contract", () => {
 				id: globalId,
 				apiUrl: "https://operating.example.invalid",
 				apiToken: "synthetic-profile-token",
-				version: 4,
+				version: 5,
 				kind: "connection",
 				delegatedAccess: true,
 			}),
 		);
 		writeFileSync(
-			join(config, "default_context.json"),
+			join(config, "default-login-profile.json"),
 			JSON.stringify({ id: globalId, origin: "https://operating.example.invalid" }),
 		);
 		const preload = join(project, "mock-api.ts");

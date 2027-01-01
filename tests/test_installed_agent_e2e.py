@@ -1,4 +1,3 @@
-# The linter's scripts namespace can resolve to its own bundled tooling.
 # pylint: disable=no-name-in-module
 """Mutation tests for acceptance evidence, independent of the provider fixture."""
 

@@ -61,7 +61,7 @@ export const builtinCommandClassifications: Readonly<Record<string, CommandClass
 	get: explicitTenant,
 	backup: { context: "operation", route: null },
 	manifest: explicitTenant,
-	context: { context: "base", route: "context status and xcsh_login selection" },
+	login: { context: "base", route: "F5 login status and xcsh_login selection" },
 	tenant: { context: "tenant", route: "managed tenant discovery through the context handler" },
 	"tenant-overview": { context: "tenant", route: "prepared tenant settings read" },
 	namespace: explicitTenant,

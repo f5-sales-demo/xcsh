@@ -93,7 +93,7 @@ function settingsForFixture() {
 			XCSH_NAMESPACE: "default",
 			XCSH_LOGIN_PROFILE: "fixture",
 		},
-		"xcsh.loginAuthority": "context",
+		"xcsh.loginAuthority": "profile",
 	});
 }
 

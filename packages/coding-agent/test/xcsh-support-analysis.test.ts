@@ -69,7 +69,7 @@ function fixture(handler: (url: URL, method: string, body: unknown) => Response 
 			XCSH_NAMESPACE: "different",
 			XCSH_LOGIN_PROFILE: "fixture",
 		},
-		"xcsh.loginAuthority": "context",
+		"xcsh.loginAuthority": "profile",
 	});
 	const requests: { url: URL; method: string; body: unknown }[] = [];
 	const fetch: FetchFn = async (input, init) => {

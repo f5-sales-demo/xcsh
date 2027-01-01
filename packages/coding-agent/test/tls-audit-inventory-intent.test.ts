@@ -134,7 +134,7 @@ for (const mode of ["progressive", "eager"] as const) {
 				};
 				const settings = Settings.isolated({
 					"context.loadingMode": mode,
-					"xcsh.loginAuthority": "context",
+					"xcsh.loginAuthority": "profile",
 					"bash.environment": environment,
 				});
 				const contextService = authenticatedFixtureContext(settings, join(dir, "contexts"));

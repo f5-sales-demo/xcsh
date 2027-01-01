@@ -971,7 +971,7 @@ test("keeps sampled group selection separate from anonymous acceptance on an mTL
 
 test("treats provider-supplied blank optional arguments as omitted", async () => {
 	const session = {
-		settings: { get: (key: string) => (key === "xcsh.loginAuthority" ? "context" : undefined) },
+		settings: { get: (key: string) => (key === "xcsh.loginAuthority" ? "profile" : undefined) },
 	} as unknown as ToolSession;
 	const args = { endpoint: "", originEndpoint: "", loadBalancer: "sample", namespace: " " };
 	const report = await new TlsAuditTool(session).execute("audit", args);
@@ -1103,7 +1103,7 @@ describe("human TLS target binding", () => {
 
 	const settings = {
 		get: (key: string) => {
-			if (key === "xcsh.loginAuthority") return "context";
+			if (key === "xcsh.loginAuthority") return "profile";
 			if (key === "bash.environment")
 				return {
 					XCSH_API_URL: "https://tenant.example.test",
@@ -1231,7 +1231,7 @@ describe("human TLS target binding", () => {
 		const session = {
 			settings: {
 				get(key: string) {
-					if (key === "xcsh.loginAuthority") return "context";
+					if (key === "xcsh.loginAuthority") return "profile";
 					if (key === "bash.environment") return { XCSH_NAMESPACE: "example-apps" };
 				},
 			},

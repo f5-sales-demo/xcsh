@@ -891,7 +891,7 @@ describe("createAgentSession context tracking", () => {
 				slashCommands: [],
 				enableLsp: false,
 			}),
-		).rejects.toThrow("Context not found");
+		).rejects.toThrow("Login profile not found");
 	});
 
 	it("bootstrap: XCSH_SESSION_TENANT with no matching context → contextless (unbound)", async () => {
