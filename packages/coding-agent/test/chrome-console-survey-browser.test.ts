@@ -1608,6 +1608,84 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"requires the scoped List Scripts response on the Client-Side Defense Script List",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/client-side-defense/namespaces/default/monitoring/script-list";
+		const endpoint = "/api/shape/csd/namespaces/default/scripts";
+		const catalogue = new SurveyCatalog({ routes: [{ template: path, kinds: [], labels: [] }], controls: [] });
+		const body = JSON.stringify({
+			start_time: "1798670100",
+			end_time: "1798756500",
+			page_size: 50,
+			page_number: 1,
+			page_token: "",
+		});
+		let currentPage: () => string | undefined = () => undefined;
+		let status = 200;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path, currentPage: () => currentPage() },
+			fetch: (async url => {
+				const route = new URL(String(url)).pathname;
+				if (route === endpoint) return Response.json({ scripts: [] }, { status });
+				if (route !== path) return new Response(null, { status: 404 });
+				return new Response(
+					`<nav aria-label="Breadcrumb"><a aria-current="page">Script List</a></nav>
+						<script>fetch(${JSON.stringify(endpoint)}, { method: "POST", headers: { "content-type": "application/json" },
+							body: ${JSON.stringify(body)} }).then(reply => reply.json());</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog: catalogue,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 3500, action: 2500 },
+						discover: false,
+					});
+				};
+				expect(await visit()).toMatchObject({
+					result: { outcome: "page-rendered" },
+					coverage: { responses: "complete" },
+					csdScriptReadsRequested: 1,
+					csdScriptReadsInspected: 1,
+				});
+				status = 503;
+				expect(await visit()).toMatchObject({
+					result: { outcome: "inconclusive" },
+					csdScriptReadsRequested: 1,
+					csdScriptReadsInspected: 0,
+				});
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	12_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"inspects each Client-Side Defense dashboard response when charts share an endpoint",
 	async () => {
 		const controller = new AbortController();

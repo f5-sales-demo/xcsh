@@ -867,10 +867,11 @@ export async function visitSurveyPage(target: Target) {
 	const httpMonitorHealthRead = httpMonitorNamespace
 		? httpMonitorHealthReadPath(prefix, httpMonitorNamespace)
 		: undefined;
-	const countedReadPath = alertsAggregation ?? botReportRead ?? httpMonitorHealthRead;
-	const countedReadPaths = atiReads ?? billingPaths ?? (countedReadPath ? [countedReadPath] : []);
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
+	const csdScriptRead = csdScope?.operation === "scripts" ? csdRead : undefined;
+	const countedReadPath = alertsAggregation ?? botReportRead ?? httpMonitorHealthRead ?? csdScriptRead;
+	const countedReadPaths = atiReads ?? billingPaths ?? (countedReadPath ? [countedReadPath] : []);
 	const scopedRead = csdRead ?? botReportRead ?? httpMonitorHealthRead;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
 	const readPaths =
@@ -1179,6 +1180,9 @@ export async function visitSurveyPage(target: Target) {
 					}
 				: {}),
 			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
+			...(csdScriptRead
+				? { csdScriptReadsRequested: reportReadsRequested, csdScriptReadsInspected: reportReadsInspected }
+				: {}),
 			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
 			...(billingRead

@@ -401,12 +401,14 @@ test.each([
 test.each([
 	["", "form-fields", "form-fields/list", "formFields"],
 	[prefix, "network", "network/all-domains", "detectedDomains"],
+	["", "script-list", "script-list", "scripts"],
+	[prefix, "script-list", "script-list", "scripts"],
 ])("binds Client-Side Defense list reads to the active report (%s, %s)", async (scope, alias, landing, operation) => {
 	const controller = new AbortController();
 	const monitor = "/web/workspaces/client-side-defense/namespaces/fixture/monitoring";
 	const target = `${scope}/api/shape/csd/namespaces/fixture/${operation}`;
 	const payload = { start_time: "1798670100", end_time: "1798756500", page_size: 50, page_number: 1, page_token: "" };
-	let view = alias;
+	let view = alias === landing ? "other-view" : alias;
 	const forwarded: string[] = [];
 	const proxy = await startConsoleProxy({
 		upstream,
