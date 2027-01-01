@@ -354,6 +354,7 @@ import {
 	type CapabilityRequest,
 	type CapabilitySelection,
 	clientSideDefenseDefinitionUri,
+	isChromeConsoleDependency,
 	isChromeConsoleOperation,
 	isInstalledChromeConsole,
 	isRestrictedCapabilityRequest,
@@ -8822,7 +8823,7 @@ export class AgentSession {
 						contextOnly: true,
 						display: false,
 						content:
-							"The requested live Console operation has no registered Chrome tool in this workspace. Answer the other clauses from their available evidence. Use the catalog for Console directions and report which live evidence is unavailable.",
+							"The requested live Console operation has no registered Chrome tool in this workspace. For a missing plugin, direct the user to /plugins install chrome@f5-sales-demo-marketplace. For an existing install, direct them to /plugins status chrome and /reload-plugins. Answer the other clauses from their available evidence, and report which live evidence is unavailable.",
 						attribution: "agent",
 						timestamp: Date.now(),
 					});
@@ -9868,6 +9869,7 @@ export class AgentSession {
 		utility: Model,
 		pending: PendingCapabilityChoice | undefined,
 		signal?: AbortSignal,
+		allowInstall = true,
 	): Promise<PreparedCapabilityRoute | undefined> {
 		const sessionId = this.sessionId;
 		const cwd = this.sessionManager.getCwd();
@@ -9945,9 +9947,23 @@ export class AgentSession {
 		const catalog = await loadCatalog();
 		const projectRegistryPath = catalog?.manager.projectRegistryPath;
 		const allCandidates = [...native, ...(catalog?.candidates ?? [])];
-		const retrieval = retrieveCapabilities(request, allCandidates, query =>
-			searchDiscoverableTools(this.getDiscoverableToolSearchIndex(), query, 10).map(({ tool }) => tool.name),
-		);
+		const rankTools = (query: string) =>
+			searchDiscoverableTools(this.getDiscoverableToolSearchIndex(), query, 10).map(({ tool }) => tool.name);
+		let retrieval = retrieveCapabilities(request, allCandidates, rankTools);
+		// A client without installation review can still answer the other clauses of a mixed request.
+		if (
+			!this.#pluginInstallReviewer &&
+			retrieval.clauses.some(
+				row => isChromeConsoleOperation(row.clause.positive) && row.candidates.some(isChromeConsoleDependency),
+			) &&
+			retrieval.clauses.some(row => row.candidates.some(candidate => !isChromeConsoleDependency(candidate)))
+		) {
+			retrieval = retrieveCapabilities(
+				request,
+				allCandidates.filter(candidate => !isChromeConsoleDependency(candidate)),
+				rankTools,
+			);
+		}
 		trace("retrieval", !catalog ? "catalog-unavailable" : retrieval.candidates.length ? "matched" : "no-match", {
 			clauses: retrieval.clauses.map(({ clause, candidates }) => ({
 				id: clause.id,
@@ -9959,7 +9975,9 @@ export class AgentSession {
 			const candidate = candidates.find(
 				candidate =>
 					(clause.cloudstatus && candidate.nativeTool === CLOUDSTATUS_TOOL_NAME) ||
-					((clause.consoleNavigation || clause.consoleWalkthrough) && candidate.nativeTool === "xcsh_console"),
+					((clause.consoleNavigation || clause.consoleWalkthrough) && candidate.nativeTool === "xcsh_console") ||
+					((clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive)) &&
+						(isChromeConsoleDependency(candidate) || (!allowInstall && isInstalledChromeConsole(candidate)))),
 			);
 			return candidate ? [{ clause, candidate, alternatives: [] }] : [];
 		});
@@ -10084,6 +10102,17 @@ export class AgentSession {
 				unavailable.set(id, plugin);
 				continue;
 			}
+			if (
+				isChromeConsoleDependency(candidate) &&
+				operations.some(
+					operation => operation.candidate === candidate && isChromeConsoleOperation(operation.clause.positive),
+				)
+			) {
+				return {
+					isCurrent,
+					message: `The Chrome plugin ${id} is installed, but its Console tool is unavailable. Reload extensions with /reload-plugins and retry.`,
+				};
+			}
 			const lifecycle = catalog.lifecycles.get(id);
 			// Console actions check the bound session. A setup probe would start a second browser.
 			if (lifecycle?.setupRequired && candidate.capability?.name !== "chrome_console") {
@@ -10121,9 +10150,20 @@ export class AgentSession {
 				if (!unavailable.has(id)) continue;
 				const prior = choices.get(id);
 				if (prior && prior.clause.scope !== operation.clause.scope) {
-					trace("lifecycle", "conflicting-install-scope", { id });
-					trace("effect", "clarification");
-					return { isCurrent, message: `Use either user or project scope for ${id} and resubmit the request.` };
+					const userScope = prior.clause.scope === "user" ? prior.clause : operation.clause;
+					// One Console install serves all matching clauses. An unqualified clause must
+					// not broaden a project-only installation to user scope.
+					if (
+						!isChromeConsoleDependency(operation.candidate) ||
+						/(?:user[- ]scoped?|in user scope|for (?:the |this )?user only|--scope[ =]+user)/i.test(
+							userScope.positive,
+						)
+					) {
+						trace("lifecycle", "conflicting-install-scope", { id });
+						trace("effect", "clarification");
+						return { isCurrent, message: `Use either user or project scope for ${id} and resubmit the request.` };
+					}
+					if (prior.clause.scope === "project") continue;
 				}
 				choices.set(id, operation);
 			}
@@ -10158,11 +10198,22 @@ export class AgentSession {
 				};
 			}
 			const command = `xcsh plugin install --scope ${scope} ${id}`;
+			if (!allowInstall)
+				return {
+					isCurrent,
+					message: `The original request still needs ${id}. Check plugin status before retrying.`,
+				};
 			if (!this.#pluginInstallReviewer) {
 				trace("effect", "install-guidance", { id, scope });
 				return { isCurrent, message: `This operation needs ${id}. Install it with \`${command}\` and retry.` };
 			}
 			try {
+				const operation = choices.get(id)!;
+				const resumeConsole =
+					!continuation &&
+					isChromeConsoleDependency(operation.candidate) &&
+					isChromeConsoleOperation(operation.clause.positive);
+				let ready = false;
 				const message = await this.#pluginInstallReviewer(catalog.manager, {
 					name: plugin.name,
 					marketplace: plugin.marketplace,
@@ -10180,9 +10231,29 @@ export class AgentSession {
 					},
 					onReview: review =>
 						trace("effect", "install-review", { identity: review.identity, scope: review.scope }),
+					onReady: () => {
+						ready = true;
+					},
 				});
 				trace("effect", message ? "review-finished" : "review-cancelled", { id, scope });
-				return { isCurrent, message: message ?? `Installation of ${id} was cancelled.` };
+				if (ready && resumeConsole && isScopeCurrent() && this.#activeModelFamily() === family) {
+					const resumed = await this.#prepareCapabilityRoute(
+						reply,
+						request,
+						userTimestamp,
+						generation,
+						utility,
+						undefined,
+						signal,
+						false,
+					);
+					if (resumed?.message || resumed?.hints?.some(hint => hint.name === "chrome_console")) return resumed;
+					return {
+						isCurrent: isScopeCurrent,
+						message: `${id} installed, but its Console tool did not register. Reload extensions with /reload-plugins and retry.`,
+					};
+				}
+				return { isCurrent: isScopeCurrent, message: message ?? `Installation of ${id} was cancelled.` };
 			} catch (error) {
 				trace("effect", "review-failed", { id, scope });
 				return {
