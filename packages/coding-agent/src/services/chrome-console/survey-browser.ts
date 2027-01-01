@@ -4,7 +4,7 @@ import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
-import { dnsPerformanceReadPaths, dnsPerformanceRoute } from "./dns-performance-survey";
+import { DNS_PERFORMANCE_REQUESTS, dnsPerformanceReadPaths, dnsPerformanceRoute } from "./dns-performance-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -1290,8 +1290,12 @@ export async function visitSurveyPage(target: Target) {
 				if (dnsPaths)
 					return (
 						route === path &&
+						!snapshot.loading &&
 						dnsPaths.every(read => inspectedReads.has(read)) &&
-						hasMarker(snapshot, landingTemplate(route), target, exactObjectRead)
+						(path === DNS_PERFORMANCE_REQUESTS
+							? snapshot.tableHeaders.join("/") ===
+								"Time/RR Type/Response/Requested Record/Return Code/Client/Geolocation"
+							: hasMarker(snapshot, landingTemplate(route), target, exactObjectRead))
 					);
 				if (transitReads)
 					return (

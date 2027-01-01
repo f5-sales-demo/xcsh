@@ -1,5 +1,5 @@
 const dashboard = "/web/workspaces/dns-management/overview/performance/dashboard";
-const requests = "/web/workspaces/dns-management/overview/performance/requests";
+export const DNS_PERFORMANCE_REQUESTS = "/web/workspaces/dns-management/overview/performance/requests";
 const metrics = "/api/data/namespaces/system/dns_zones/metrics";
 const requestLogs = "/api/data/namespaces/system/dns_zones/request_logs";
 const day = 86_400;
@@ -16,11 +16,11 @@ const chartQueries = new Set([
 	"auto/QUERY_TYPE/",
 ]);
 
-type DnsPerformanceRoute = typeof dashboard | typeof requests;
+type DnsPerformanceRoute = typeof dashboard | typeof DNS_PERFORMANCE_REQUESTS;
 type DnsPerformanceOperation = "dashboard-metrics" | "requests-metrics" | "request-logs";
 
 export function dnsPerformanceRoute(path: string): path is DnsPerformanceRoute {
-	return path === dashboard || path === requests;
+	return path === dashboard || path === DNS_PERFORMANCE_REQUESTS;
 }
 
 export function dnsPerformanceReadPaths(prefix: string, view?: DnsPerformanceRoute): string[] {
@@ -33,8 +33,8 @@ export function dnsPerformanceOperation(
 	endpoint: string,
 ): DnsPerformanceOperation | undefined {
 	if (path === dashboard && endpoint === prefix + metrics) return "dashboard-metrics";
-	if (path === requests && endpoint === prefix + metrics) return "requests-metrics";
-	if (path === requests && endpoint === prefix + requestLogs) return "request-logs";
+	if (path === DNS_PERFORMANCE_REQUESTS && endpoint === prefix + metrics) return "requests-metrics";
+	if (path === DNS_PERFORMANCE_REQUESTS && endpoint === prefix + requestLogs) return "request-logs";
 }
 
 export function validDnsPerformanceRead(body: Record<string, unknown>, operation: DnsPerformanceOperation): boolean {

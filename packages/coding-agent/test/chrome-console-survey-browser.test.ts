@@ -1430,3 +1430,92 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	15_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies the DNS Requests table and inspected reads with a workspace heading",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/dns-management/overview/performance/requests";
+		const metrics = "/api/data/namespaces/system/dns_zones/metrics";
+		const logs = "/api/data/namespaces/system/dns_zones/request_logs";
+		const headers = ["Time", "RR Type", "Response", "Requested Record", "Return Code", "Client", "Geolocation"];
+		const end = Math.floor(Date.now() / 1000);
+		const window = {
+			namespace: "system",
+			start_time: String(end - 86_400),
+			end_time: String(end),
+		};
+		const chart = { ...window, step: "0s", group_by: ["RESPONSE_CODE"], filter: "" };
+		const rows = { ...window, filter: '{RESPONSE_CODE=~"NOERROR|SERVFAIL|NXDOMAIN|REFUSED|FORMERR|NOTAUTH"}' };
+		const routeCatalog = new SurveyCatalog({
+			routes: [{ template: path, labels: ["Requests"], kinds: [] }],
+			controls: [],
+		});
+		let currentPage: () => string | undefined = () => undefined;
+		let available = true;
+		const browserRead = (operation: string, query: Record<string, unknown>) =>
+			`fetch(${JSON.stringify(operation)}, { method: "POST", headers: {"content-type": "application/json"}, body: ${JSON.stringify(JSON.stringify(query))} }).then(reply => reply.json())`;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path, currentPage: () => currentPage() },
+			fetch: (async url => {
+				const pathname = new URL(String(url)).pathname;
+				if (pathname === metrics) return Response.json({ metrics: [] });
+				if (pathname === logs) return Response.json({ rows: [] }, { status: available ? 200 : 503 });
+				if (pathname !== path) return new Response(null, { status: 404 });
+				return new Response(
+					`<main><h1>DNS Management</h1><table><thead><tr>${headers
+						.map(label => `<th>${label}</th>`)
+						.join("")}</tr></thead><tbody></tbody></table></main>
+					<script>${browserRead(metrics, chart)};${browserRead(logs, rows)};</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog: routeCatalog,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 4000, action: 2500 },
+						discover: false,
+					});
+				};
+				expect(await visit()).toMatchObject({
+					result: { outcome: "page-rendered" },
+					coverage: { responses: "complete" },
+					dnsReadsRequested: 2,
+					dnsReadsInspected: 2,
+				});
+				available = false;
+				expect(await visit()).toMatchObject({
+					result: { outcome: "inconclusive" },
+					coverage: { responses: "gap" },
+					dnsReadsRequested: 2,
+					dnsReadsInspected: 1,
+				});
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
+);
