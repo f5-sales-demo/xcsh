@@ -2524,6 +2524,81 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 	25_000,
 );
 
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["", "direct"],
+	["/managed_tenant/fixture", "managed_support"],
+] as const)(
+	"documents the reserved HTTP Monitor namespace fallback (%s)",
+	async (prefix, mode) => {
+		const controller = new AbortController();
+		const template = "/web/workspaces/observability/namespaces/{ns}/synthetic-monitors/http-monitors";
+		const defaultDashboard = template.replace("{ns}", "default") + "/dashboard";
+		const read = "/api/observability/synthetic_monitor/namespaces/default/v1_http_monitors";
+		let status = 200;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async input => {
+				const path = new URL(String(input)).pathname.slice(prefix.length);
+				if (path === read) return Response.json({ items: [] }, { status });
+				if (!path.startsWith("/web/workspaces/observability/")) return new Response(null, { status: 404 });
+				return new Response(
+					'<main><h1>Observability</h1><vsui-breadcrumbs><span class="breadcrumb-item-title">default</span>' +
+						'<span class="breadcrumb-item-title">HTTP Monitors</span></vsui-breadcrumbs></main>' +
+						`<script>history.replaceState(null, "", ${JSON.stringify(prefix + defaultDashboard)});` +
+						`fetch(${JSON.stringify(prefix + read + "?report_fields=")}).then(reply => reply.text());</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async (namespace: string, view: string) => {
+					await browser.page.goto("about:blank");
+					const route = `${template}/${view}`;
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						template: route,
+						path: route.replace("{ns}", namespace),
+						catalog,
+						mode,
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2_500, action: 2_500 },
+					});
+				};
+				for (const namespace of ["system", "shared"]) {
+					for (const view of ["dashboard", "all-monitors"]) {
+						const result = await visit(namespace, view);
+						expect(result.result).toEqual({
+							outcome: "unavailable",
+							landing: defaultDashboard,
+							httpMonitorDefaultNamespaceBoundary: true,
+						});
+						expect(result.httpMonitorFallbackListInspected).toBe(true);
+						expect(result.coverage.responses).toBe("complete");
+					}
+				}
+				expect((await visit("team", "dashboard")).result.outcome).toBe("inconclusive");
+				status = 403;
+				expect((await visit("system", "dashboard")).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	25_000,
+);
+
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"reopens the dashboard and the All Monitors view with inspected HTTP Monitor Health reads",
 	async () => {

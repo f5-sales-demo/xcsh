@@ -888,6 +888,11 @@ export async function visitSurveyPage(target: Target) {
 	const httpMonitorList = httpMonitorNamespace
 		? prefix + httpMonitorCollection.replace("{namespace}", httpMonitorNamespace)
 		: undefined;
+	const defaultHttpMonitorDashboard = allHttpMonitorsPath("default").replace(/all-monitors$/, "dashboard");
+	const httpMonitorFallbackList =
+		httpMonitorNamespace === "shared" || httpMonitorNamespace === "system"
+			? prefix + httpMonitorCollection.replace("{namespace}", "default")
+			: undefined;
 	const csdList = csdNetworkList(path, prefix);
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
@@ -941,6 +946,10 @@ export async function visitSurveyPage(target: Target) {
 	let httpMonitorInventory: ReturnType<typeof readScopedInventory> | undefined;
 	let httpMonitorEmptyInventoryVerified = false;
 	const inspectedReads = new Set<string>();
+	const httpMonitorDefaultNamespaceBoundary = (route: string) =>
+		route === defaultHttpMonitorDashboard &&
+		httpMonitorFallbackList !== undefined &&
+		inspectedReads.has(httpMonitorFallbackList);
 	const defaultGraphRequestNavigation = new WeakMap<HTTPRequest, number>();
 	const objectReadNavigation = new WeakMap<HTTPRequest, number>();
 	const refusedDefaultGraphs = new Set<string>();
@@ -1165,7 +1174,7 @@ export async function visitSurveyPage(target: Target) {
 							(source.pathname === virtualInventory ||
 								source.pathname === supportRead ||
 								source.pathname === csdList?.read ||
-								(source.pathname === httpMonitorList &&
+								((source.pathname === httpMonitorList || source.pathname === httpMonitorFallbackList) &&
 									(!source.search ||
 										(source.searchParams.size === 1 && source.searchParams.has("report_fields")))))) ||
 						(dataReceivers &&
@@ -1309,6 +1318,9 @@ export async function visitSurveyPage(target: Target) {
 						httpMonitorHealthReadsRequested: reportReadsRequested,
 						httpMonitorHealthReadsInspected: reportReadsInspected,
 						...(httpMonitorEmptyInventoryVerified ? { httpMonitorEmptyInventoryVerified } : {}),
+						...(httpMonitorFallbackList
+							? { httpMonitorFallbackListInspected: inspectedReads.has(httpMonitorFallbackList) }
+							: {}),
 					}
 				: {}),
 			...(botReportRead
@@ -1606,6 +1618,13 @@ export async function visitSurveyPage(target: Target) {
 												? "data-receivers-panel-and-list"
 												: "destination-marker",
 			(snapshot, route) => {
+				const monitorLandingNamespace = httpMonitorNamespace && httpMonitorViewNamespace(route);
+				if (monitorLandingNamespace && monitorLandingNamespace !== httpMonitorNamespace)
+					return (
+						httpMonitorDefaultNamespaceBoundary(route) &&
+						snapshot.breadcrumbs.at(-1) === "HTTP Monitors" &&
+						snapshot.breadcrumbs.includes("default")
+					);
 				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
 				if (siteMapDefaultNamespaceBoundary(route)) return true;
 				if (route === protectedApplicationDrawerPath) return hasMarker(snapshot, template, target, exactObjectRead);
@@ -1742,6 +1761,13 @@ export async function visitSurveyPage(target: Target) {
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
 		if (!current) return { outcome: target.subject ? "subject-unconfirmed" : "inconclusive" } as const;
 		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
+		if (httpMonitorDefaultNamespaceBoundary(finalPath))
+			return {
+				outcome: "unavailable",
+				landing: defaultHttpMonitorDashboard,
+				httpMonitorDefaultNamespaceBoundary: true,
+				current,
+			} as const;
 		if (siteMapDefaultNamespaceBoundary(finalPath))
 			return {
 				outcome: "unavailable",
