@@ -236,8 +236,7 @@ test.each([
 
 test.each(["", prefix])("binds CDN metrics to the active survey report (%s)", async scope => {
 	const controller = new AbortController();
-	const path =
-		"/web/workspaces/web-app-and-api-protection/namespaces/default/overview/security/cdn/example/performance_monitoring/cdn_performance_request";
+	const path = "/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance";
 	const endpoint = `${scope}/api/cdn/namespaces/default/cdn_loadbalancer/metrics`;
 	const payload = {
 		start_time: "1700000000",
@@ -287,7 +286,7 @@ test.each(["", prefix])("binds CDN metrics to the active survey report (%s)", as
 	};
 	try {
 		expect(await send()).toBe(405);
-		page = path.replace("/example/", "/other/");
+		page = path.replace("/performance", "/overview");
 		expect(await send()).toBe(405);
 		page = path;
 		expect(await send()).toBe(200);

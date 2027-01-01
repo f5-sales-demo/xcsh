@@ -1,8 +1,8 @@
-export const CDN_PERFORMANCE_REPORT =
+export const CDN_DISTRIBUTION_PERFORMANCE_REPORT =
 	"/web/workspaces/web-app-and-api-protection/namespaces/{ns}/overview/security/cdn/{name}/performance_monitoring/cdn_performance_request";
 
 const report =
-	/^\/web\/workspaces\/web-app-and-api-protection\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/overview\/security\/cdn\/[\w.~-]+\/performance_monitoring\/cdn_performance_request$/;
+	/^\/web\/workspaces\/content-delivery-network\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/monitoring\/performance$/;
 const epochSeconds = /^\d+$/;
 const requests = ["REQUEST_TOTAL_SUM"];
 const aggregates = [

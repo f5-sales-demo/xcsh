@@ -7,7 +7,10 @@ import { Settings } from "../src/config/settings";
 import { consoleContext } from "../src/internal-urls/console-links";
 import { auditLogSurveyScope } from "../src/services/chrome-console/audit-survey";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
-import { CDN_PERFORMANCE_REPORT, cdnPerformanceNamespace } from "../src/services/chrome-console/cdn-performance-survey";
+import {
+	CDN_DISTRIBUTION_PERFORMANCE_REPORT,
+	cdnPerformanceNamespace,
+} from "../src/services/chrome-console/cdn-performance-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { ACCESS_LOG_REPORT, HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
 import {
@@ -317,7 +320,8 @@ async function run() {
 			}
 			const planVisit = async (job: SurveyVisit) => {
 				const planned = catalog.plan(job, namespace, fixtures);
-				if (planned || job.template !== CDN_PERFORMANCE_REPORT || !values.namespace || !client) return { planned };
+				if (planned || job.template !== CDN_DISTRIBUTION_PERFORMANCE_REPORT || !values.namespace || !client)
+					return { planned };
 				const qualified = await qualifyCdnPerformanceFixture(
 					client,
 					{ namespace: values.namespace, tenant, tenantId: tenantIdentity },

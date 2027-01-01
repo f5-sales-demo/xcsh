@@ -1334,8 +1334,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	async () => {
 		const controller = new AbortController();
 		const prefix = "/managed_tenant/fixture";
-		const path =
-			"/web/workspaces/web-app-and-api-protection/namespaces/default/overview/security/cdn/example/performance_monitoring/cdn_performance_request";
+		const path = "/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance";
 		const endpoint = `${prefix}/api/cdn/namespaces/default/cdn_loadbalancer/metrics`;
 		const catalogue = new SurveyCatalog({
 			routes: [{ template: path, kinds: [], labels: ["CDN Performance"] }],
