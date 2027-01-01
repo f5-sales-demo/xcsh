@@ -10085,10 +10085,11 @@ export class AgentSession {
 			if (scope === "project" && !projectRegistryPath)
 				return { isCurrent, message: "Open a project workspace to preview a project-scoped plugin installation." };
 			const id = `${readyPlugin.name}@${readyPlugin.marketplace}`;
-			trace("effect", "preview-ready-plugin", { id, scope });
+			const command = `xcsh plugin install --scope ${scope} ${id}`;
+			trace("effect", "install-guidance", { id, scope });
 			return {
 				isCurrent,
-				message: `Installation preview for ${id} in ${scope} scope. The plugin is already available in this workspace.`,
+				message: `Installation preview for ${id} in ${scope} scope. The plugin is already available in this workspace.\n\n\`${command}\``,
 			};
 		}
 		const clarify = (choices: ReadonlyMap<string, CapabilitySelection>) => {
