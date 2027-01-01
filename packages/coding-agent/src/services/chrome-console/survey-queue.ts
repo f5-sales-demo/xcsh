@@ -47,6 +47,7 @@ export type SurveyFixtureCheck = { kind: string; outcome: "empty" | "access-deni
 export type SurveyResult = {
 	protectedDomainInventoryIdentityBoundary?: true;
 	cdnDefaultNamespaceBoundary?: true;
+	csdDefaultNamespaceBoundary?: true;
 	siteMapDefaultNamespaceBoundary?: true;
 	httpMonitorDefaultNamespaceBoundary?: true;
 	outcome: SurveyOutcome;
