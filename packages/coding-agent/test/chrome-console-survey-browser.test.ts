@@ -730,29 +730,43 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	25_000,
 );
 
-test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
-	"verifies a read-only drawer with visible identity and the exact documented object read",
-	async () => {
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	{
+		kind: "origin_pool",
+		list: "/web/workspaces/example/namespaces/default/origin-pools",
+		collection: "/api/config/namespaces/default/origin_pools",
+		prefix: "",
+		mode: "direct",
+	},
+	{
+		kind: "protected_application",
+		list: "/web/workspaces/bot-defense/namespaces/default/manage/saved_filters",
+		collection: "/api/shape/bot/namespaces/default/protected_applications",
+		prefix: "/managed_tenant/demo",
+		mode: "managed_support",
+	},
+] as const)(
+	"verifies a read-only drawer with visible identity and the exact documented object read (%j)",
+	async ({ kind, list, collection, prefix, mode }) => {
 		const controller = new AbortController();
-		const list = "/web/workspaces/example/namespaces/default/origin-pools";
-		const template = `${list}(overlay:object-editor;mode=view;name={name};namespace=default;objectType=origin_pool)`;
+		const template = `${list}(overlay:object-editor;mode=view;name={name};namespace=default;objectType=${kind})`;
 		const plans = new SurveyCatalog({
-			routes: [{ template, labels: [], kinds: ["origin_pool"], object_view: true }],
+			routes: [{ template, labels: [], kinds: [kind], object_view: true }],
 			controls: [],
 		});
-		const plan = plans.plan({ template }, "default", { origin_pool: { name: "sample", namespace: "default" } })!;
+		const plan = plans.plan({ template }, "default", { [kind]: { name: "sample", namespace: "default" } })!;
 		let variant: "correct" | "other-get" | "other-visible" = "correct";
 		const proxy = await startConsoleProxy({
 			upstream: "https://fixture.example.test",
-			prefix: "",
+			prefix,
 			token: "fixture",
 			signal: controller.signal,
 			mode: "survey",
 			fetch: (async url => {
-				const path = new URL(String(url)).pathname;
-				if (path.startsWith("/api/config/")) return Response.json({});
+				const path = new URL(String(url)).pathname.slice(prefix.length);
+				if (path.startsWith(collection + "/")) return Response.json({});
 				if (path !== list) return new Response(null, { status: 404 });
-				const subjectUrl = `/api/config/namespaces/default/origin_pools/${variant === "other-get" ? "other" : "sample"}`;
+				const subjectUrl = `${prefix}${collection}/${variant === "other-get" ? "other" : "sample"}`;
 				return new Response(
 					'<vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay><section role="dialog"><span>View</span><span>Form</span>' +
 						`<button role="tab" id="jsonView" aria-selected="false">JSON</button><div class="label-object active"><span class="label-object__header-name">${variant === "other-visible" ? "other" : "sample"}</span></div></section>` +
@@ -773,10 +787,10 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						...plan,
 						page: browser.page,
 						proxy,
-						prefix: "",
+						prefix,
 						template,
 						catalog: plans,
-						mode: "direct",
+						mode,
 						timeout: { navigation: 2_500, action: 3_000 },
 						signal: controller.signal,
 						discover: true,
@@ -808,6 +822,104 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["", "direct"],
+	["/managed_tenant/demo", "managed_support"],
+] as const)(
+	"reapplies the stripped Applications drawer in the same namespace (%s)",
+	async (prefix, mode) => {
+		const controller = new AbortController();
+		const list = "/web/workspaces/bot-defense/namespaces/team/manage";
+		const endpoint = "/bot-policies/endpoint-policy";
+		const overlay = "(overlay:object-editor;mode=view;name={name};namespace={ns};objectType=protected_application)";
+		const template = `/web/workspaces/bot-defense/namespaces/{ns}/manage/applications${overlay}`;
+		const canonical = template.replace("/manage/applications(", `/manage${endpoint}(`);
+		const plans = new SurveyCatalog(
+			{
+				routes: [{ template, labels: [], kinds: ["protected_application"], object_view: true }],
+				controls: [],
+			},
+			"team",
+		);
+		const subject = { name: "sample", namespace: "team" };
+		const plan = plans.plan({ template }, "team", { protected_application: subject })!;
+		const canonicalPath = plan.path.replace("/manage/applications(", `/manage${endpoint}(`);
+		const requested: string[] = [];
+		let displayed = "sample";
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname.slice(prefix.length);
+				requested.push(path);
+				const read = "/api/shape/bot/namespaces/team/protected_applications/sample";
+				if (path === read) return Response.json({});
+				const policyTable =
+					"<volterra-bot-defense-bot-policies><volterra-common-bot-policy-table-wrapper>" +
+					"<h1>Endpoint Policy</h1></volterra-common-bot-policy-table-wrapper></volterra-bot-defense-bot-policies>";
+				let html = "";
+				if (path === list + "/applications") {
+					const stripped = mode === "direct" ? list + endpoint : list.replace("/team/", "/default/") + endpoint;
+					html =
+						policyTable +
+						`<script>history.replaceState(null, "", ${JSON.stringify(prefix + stripped)});</script>`;
+				}
+				if (path === list + endpoint) {
+					html =
+						policyTable +
+						'<vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay><section role="dialog">' +
+						"<span>View</span><span>Form</span><span>JSON</span><h2>" +
+						displayed +
+						"</h2></section>" +
+						`<script>fetch(${JSON.stringify(prefix + read + "?response_format=default")}).then(res => res.json());</script>`;
+				}
+				return new Response(html, { status: html ? 200 : 404, headers: { "content-type": "text/html" } });
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						...plan,
+						page: browser.page,
+						proxy,
+						prefix,
+						template,
+						catalog: plans,
+						mode,
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2_500, action: 3_000 },
+					});
+				};
+				const recovered = await visit();
+				expect(recovered.result).toEqual({ outcome: "redirect", landing: canonical });
+				expect(recovered.exactObjectRead).toBe(true);
+				expect(recovered.coverage.responses).toBe("complete");
+				expect(recovered.discovered).toEqual([{ template: canonical, path: canonicalPath }]);
+				expect(requested).toContain(list + endpoint);
+				expect(browser.page.url()).toBe(proxy.origin + prefix + canonicalPath);
+
+				displayed = "other";
+				const mismatch = await visit();
+				expect(mismatch.result.outcome).toBe("subject-unconfirmed");
+				expect(mismatch.discovered).toEqual([]);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(

@@ -628,7 +628,12 @@ async function subjectReads(target: Target): Promise<Set<string>> {
 				const kind = /^ves\.io\.schema\.(?:[\w]+\.)*([\w]+)\.(?:API|CustomAPI)\.Get$/.exec(
 					operations.get?.operationId ?? "",
 				)?.[1];
-				if (!kind || !/^\/api\/(?:config|web)\/namespaces\/\{namespace\}\/[\w.-]+\/\{name\}$/.test(path)) continue;
+				if (!kind) continue;
+				const namedConfigRead = /^\/api\/(?:config|web)\/namespaces\/\{namespace\}\/[\w.-]+\/\{name\}$/.test(path);
+				const protectedApplicationRead =
+					kind === "protected_application" &&
+					path === "/api/shape/bot/namespaces/{namespace}/protected_applications/{name}";
+				if (!namedConfigRead && !protectedApplicationRead) continue;
 				const paths = reads.get(kind) ?? new Set<string>();
 				paths.add(path);
 				reads.set(kind, paths);
@@ -900,6 +905,22 @@ export async function visitSurveyPage(target: Target) {
 		botPolicy &&
 		botPolicy.landing !== defaultPolicyLanding &&
 		path.endsWith("/manage/applications");
+	const [drawerPage = "", drawerView] = path.split("(overlay:object-editor;mode=view;", 2);
+	const legacyApplicationDrawer =
+		target.subject?.kind === "protected_application" &&
+		drawerView !== undefined &&
+		drawerPage.endsWith("/manage/applications") &&
+		botPolicyScope(drawerPage, prefix);
+	const protectedApplicationDrawerPath = legacyApplicationDrawer
+		? legacyApplicationDrawer.landing + path.slice(drawerPage.length)
+		: undefined;
+	const protectedApplicationDrawerTemplate = protectedApplicationDrawerPath
+		? template.replace("/manage/applications(", "/manage/bot-policies/endpoint-policy(")
+		: undefined;
+	const strippedProtectedApplicationDrawer = (route: string | undefined) =>
+		legacyApplicationDrawer &&
+		(route === legacyApplicationDrawer.landing ||
+			(target.mode === "managed_support" && route === defaultPolicyLanding));
 	const botCoverageNamespace = botCoverageRoute.exec(path)?.[1];
 	const categoriesPath = botCoverageNamespace
 		? `${prefix}/api/shape/bot/namespaces/${botCoverageNamespace}/reporting/endpoint/categories`
@@ -907,6 +928,7 @@ export async function visitSurveyPage(target: Target) {
 	let botCoverageInventory: Awaited<ReturnType<typeof readBotCoverageInventory>>;
 	const inspectedReads = new Set<string>();
 	const defaultGraphRequestNavigation = new WeakMap<HTTPRequest, number>();
+	const objectReadNavigation = new WeakMap<HTTPRequest, number>();
 	const refusedDefaultGraphs = new Set<string>();
 	const siteMapDefaultNamespaceBoundary = (route: string) =>
 		route === defaultSiteMap &&
@@ -1009,6 +1031,7 @@ export async function visitSurveyPage(target: Target) {
 			new URL(request.url()).search === ""
 		)
 			defaultGraphRequestNavigation.set(request, navigationId);
+		if (request.method() === "GET" && objectReads.has(path)) objectReadNavigation.set(request, navigationId);
 		if (countedReadPaths.includes(path) && request.method() === "POST") {
 			reportReadsRequested++;
 			pendingReportReads.set(request, responseEvidenceKey);
@@ -1025,11 +1048,7 @@ export async function visitSurveyPage(target: Target) {
 	};
 	const completed = (request: HTTPRequest) => {
 		if (pending.delete(request)) activity = performance.now();
-		if (
-			request.method() === "GET" &&
-			request.response()?.status() === 200 &&
-			objectReads.has(privatePath(request) ?? "")
-		)
+		if (objectReadNavigation.get(request) === navigationId && request.response()?.status() === 200)
 			exactObjectRead = true;
 	};
 	const response = (reply: HTTPResponse) => {
@@ -1104,6 +1123,7 @@ export async function visitSurveyPage(target: Target) {
 				method === "GET" &&
 				reply.status === 200 &&
 				reply.gap !== "stream-failed" &&
+				navigation === navigationId &&
 				objectReads.has(source.pathname)
 			)
 				exactObjectRead = true;
@@ -1172,7 +1192,12 @@ export async function visitSurveyPage(target: Target) {
 		};
 	});
 	const landing = () => routePath(page.url(), target);
-	const landingTemplate = (route: string) => (route === path ? template : catalog.normalize(route));
+	const landingTemplate = (route: string) => {
+		if (route === path) return template;
+		if (route === protectedApplicationDrawerPath && protectedApplicationDrawerTemplate)
+			return protectedApplicationDrawerTemplate;
+		return catalog.normalize(route);
+	};
 	const rateLimit = () => firstRateLimit;
 	let botPolicyScopeRecoveries = 0;
 	const finish = (result: SurveyResult, interactions: "complete" | "pending" | "unavailable" = "unavailable") => {
@@ -1480,7 +1505,9 @@ export async function visitSurveyPage(target: Target) {
 				? "navigation"
 				: destination === botPolicy?.landing
 					? "endpoint-policy"
-					: "alerts-history";
+					: destination === protectedApplicationDrawerPath
+						? "protected-application-drawer"
+						: "alerts-history";
 		responseEvidenceKey = action;
 		currentResponseGap = false;
 		exactObjectRead = false;
@@ -1555,6 +1582,9 @@ export async function visitSurveyPage(target: Target) {
 			(snapshot, route) => {
 				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
 				if (siteMapDefaultNamespaceBoundary(route)) return true;
+				if (route === protectedApplicationDrawerPath) return hasMarker(snapshot, template, target, exactObjectRead);
+				if (destination === path && strippedProtectedApplicationDrawer(route))
+					return snapshot.botPolicyTableVisible;
 				if (billingRead && billingOverview)
 					return (
 						route === path &&
@@ -1686,13 +1716,17 @@ export async function visitSurveyPage(target: Target) {
 				current,
 			} as const;
 
+		const terminal = terminalView(current);
+		if (terminal && (finalPath === protectedApplicationDrawerPath || strippedProtectedApplicationDrawer(finalPath)))
+			return { outcome: terminal, current } as const;
 		const normalized = landingTemplate(finalPath);
 		if (normalized !== template) {
-			if (!(recoverBotPolicyScope && destination === path && finalPath === defaultPolicyLanding))
+			const foreignPolicyLanding =
+				recoverBotPolicyScope && destination === path && finalPath === defaultPolicyLanding;
+			if (!foreignPolicyLanding && !strippedProtectedApplicationDrawer(finalPath))
 				add({ template: normalized, path: finalPath });
 			return { outcome: "redirect", landing: normalized, current } as const;
 		}
-		const terminal = terminalView(current);
 		if (terminal) return { outcome: terminal, current } as const;
 		if (botCoverageInventory?.empty && current.botCoverageNoApplications)
 			return { outcome: "fixture-unavailable", current } as const;
@@ -1703,6 +1737,16 @@ export async function visitSurveyPage(target: Target) {
 	// Reopen the canonical page in the requested namespace and qualify that list.
 	const navigate = async (destination = path) => {
 		const opened = await loadPage(destination);
+		if (
+			protectedApplicationDrawerPath &&
+			destination === path &&
+			opened.outcome === "redirect" &&
+			strippedProtectedApplicationDrawer(landing())
+		) {
+			// The Applications alias discarded the drawer. Reapply its original
+			// view and object binding on the canonical page in the requested namespace.
+			return loadPage(protectedApplicationDrawerPath);
+		}
 		if (
 			!recoverBotPolicyScope ||
 			destination !== path ||
