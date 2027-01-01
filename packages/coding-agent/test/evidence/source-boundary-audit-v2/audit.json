@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "6899fb6fa6f60ee1e7fa3aaa643d6e3691cf46bf",
-  "fingerprint": "9004a1297cda4e81d93f9957b3f0cb430305d278ee7ecd349008f696540c4455",
+  "revision": "00b92bae7b5b5c0e62bae3c2cd9e10773c78c72e",
+  "fingerprint": "b59d66e9b1e7cb2f78c21b4f46b1fcf21078bdcd171a4659e67627a6a0612223",
   "counts": {
     "total": 292,
     "components": 136,
@@ -10000,7 +10000,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "03bfdb1973255b0fddbc13fd313f8249e32f3e799870d9798161ba623c0a2fa5",
+      "sha256": "8ad86c1c49d503ce9d242961fec84106b59a7087fec2bfece0bb41e06cf71ac9",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -12488,6 +12488,7 @@
       "testCandidates": [
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-python-cleanup.test.ts",
+        "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/branding-lowercase.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
         "packages/coding-agent/test/browser/chat-handler.server-tools.test.ts",

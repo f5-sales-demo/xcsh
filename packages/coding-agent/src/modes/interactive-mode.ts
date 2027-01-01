@@ -625,6 +625,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				return { consume: true };
 			}
 			if (fromCenter) {
+				if (!key) return;
 				if (!repeat && key === "tab" && docs.preview.active) {
 					changeFocus(() => this.ui.focusOverlayOr(docs));
 					this.ui.requestRender();
@@ -641,11 +642,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				this.ui.requestRender();
 				return { consume: true };
 			}
-			if (docs.focused && !overlay) {
-				docs.handleInput(data);
-				this.ui.requestRender();
-				return { consume: true };
-			}
+			if (docs.focused && !overlay) return;
 			if (reader.focused) return;
 			const keys = this.keybindings;
 			const viewport = this.chatContainer;

@@ -227,14 +227,30 @@ test.skipIf(process.platform === "win32")(
 				send("\x1b");
 				await until("No matches", false);
 				expect((await until("DRAFT-PRESERVE")).join("\n")).toContain("DRAFT-PRESERVE");
+				await Bun.write(
+					join(root, "docs/index.mdx"),
+					"---\ntitle: Release notes fixture\n---\n\n[Read next step](./next.mdx)\n",
+				);
+				await Bun.write(
+					join(root, "docs/next.mdx"),
+					"---\ntitle: Deployment steps\n---\n\nDeployment step body.\n",
+				);
 				chord("a");
 				await waitFor(() => divider() === 28);
+				click(await until("Docs"), "Docs");
+				await until("Release notes fixture");
+				send("\t");
+				click(await until("Read next step"), "Read next step");
+				await until("Deployment step body");
 				click(await until("GSLB"), "GSLB");
 				click(await until("Wide IPs"), "Wide IPs");
 				const inventory = await until("DNS Load Balancers");
 				expect(inventory.some(line => line.indexOf("DNS Load Balancers") > divider())).toBeTrue();
 				await until("Select an XC context with /context");
 				await until("DRAFT-PRESERVE");
+				await until("Deployment step body");
+				chord("d");
+				await until("Deployment step body", false);
 				const journal = await Bun.file(fixture.session).text();
 				expect(journal).not.toContain(FULL_OUTPUT_MARKER);
 				expect(journal).not.toContain(DOCUMENT_MARKER);
