@@ -72,6 +72,67 @@ function identityConverter(messages: AgentMessage[]): Message[] {
 }
 
 describe("agentLoop with AgentMessage", () => {
+	it.each([
+		["openai-codex-responses", true],
+		["openai-codex-responses", false],
+		["openai-responses", true],
+		["openai-responses", false],
+	] as const)("rejects tool calls when the selection disables tools for %s with text %s", async (api, withText) => {
+		const executed: string[] = [];
+		const tool: AgentTool = {
+			name: "work",
+			label: "Work",
+			description: "Synthetic fixture read",
+			parameters: Type.Object({}),
+			execute: async id => {
+				executed.push(id);
+				return { content: [{ type: "text", text: "Fixture result." }], details: {} };
+			},
+		};
+		const model = { ...createModel(), api };
+		const candidate = { type: "text", text: "The observed port is 8080." } as const;
+		const call = { type: "toolCall", id: "unexpected", name: tool.name, arguments: {} } as const;
+		let requests = 0;
+		const stream = agentLoop(
+			[createUserMessage("Use only the previous evidence.")],
+			{ systemPrompt: "", messages: [], tools: [tool] },
+			{ model, convertToLlm: identityConverter, getToolChoice: () => "none" },
+			undefined,
+			(_model, _context, options) => {
+				expect(options?.toolChoice).toBe("none");
+				const response = new MockAssistantStream();
+				if (++requests === 1) {
+					const content = withText ? [candidate, call] : [call];
+					const message = createAssistantMessage(content, "toolUse");
+					response.push({ type: "start", partial: createAssistantMessage([]) });
+					response.push({
+						type: "toolcall_end",
+						contentIndex: content.length - 1,
+						toolCall: call,
+						partial: message,
+					});
+					response.push({ type: "done", reason: "toolUse", message });
+				} else {
+					response.push({ type: "done", reason: "stop", message: createAssistantMessage([candidate]) });
+				}
+				return response;
+			},
+		);
+		const events: AgentEvent[] = [];
+		for await (const event of stream) events.push(event);
+		expect(executed).toEqual([]);
+		expect(requests).toBe(1);
+		expect(events.some(event => event.type === "tool_execution_start")).toBe(false);
+		const published = events.filter(event => event.type === "message_end" && event.message.role === "assistant");
+		expect(published).toHaveLength(1);
+		const result = (await stream.result()).findLast(message => message.role === "assistant");
+		expect(result).toMatchObject(
+			withText
+				? { stopReason: "stop", content: [candidate] }
+				: { stopReason: "error", content: [], errorMessage: "The provider completed without an answer." },
+		);
+	});
+
 	it.each(["empty", "reasoning only", "discarded tool call"])(
 		"reports %s prepared completions as terminal errors",
 		async kind => {

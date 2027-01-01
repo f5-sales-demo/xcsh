@@ -813,13 +813,29 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 		prefix: "/managed_tenant/demo",
 		mode: "managed_support",
 	},
+	{
+		kind: "bot_endpoint_policy",
+		list: "/web/workspaces/bot-defense/namespaces/default/manage/bot-policies",
+		collection: "/api/shape/bot/namespaces/default/bot_endpoint_policys",
+		prefix: "/managed_tenant/demo",
+		mode: "managed_support",
+	},
 ] as const)(
 	"verifies a read-only drawer with visible identity and the exact documented object read (%j)",
 	async ({ kind, list, collection, prefix, mode }) => {
 		const controller = new AbortController();
 		const template = `${list}(overlay:object-editor;mode=view;name={name};namespace=default;objectType=${kind})`;
+		const canonical =
+			kind === "bot_endpoint_policy"
+				? template.replace("/bot-policies(", "/bot-policies/endpoint-policy(")
+				: undefined;
 		const plans = new SurveyCatalog({
-			routes: [{ template, labels: [], kinds: [kind], object_view: true }],
+			routes: (canonical ? [template, canonical] : [template]).map(template => ({
+				template,
+				labels: [],
+				kinds: [kind],
+				object_view: true,
+			})),
 			controls: [],
 		});
 		const plan = plans.plan({ template }, "default", { [kind]: { name: "sample", namespace: "default" } })!;
@@ -835,8 +851,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 				if (path.startsWith(collection + "/")) return Response.json({});
 				if (path !== list) return new Response(null, { status: 404 });
 				const subjectUrl = `${prefix}${collection}/${variant === "other-get" ? "other" : "sample"}`;
+				const relocate = canonical
+					? `<script>history.replaceState(null, "", ${JSON.stringify(prefix + canonical.replace("{name}", "sample"))});</script>`
+					: "";
 				return new Response(
-					'<vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay><section role="dialog"><span>View</span><span>Form</span>' +
+					relocate +
+						'<vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay><section role="dialog"><span>View</span><span>Form</span>' +
 						`<button role="tab" id="jsonView" aria-selected="false">JSON</button><div class="label-object active"><span class="label-object__header-name">${variant === "other-visible" ? "other" : "sample"}</span></div></section>` +
 						"<script>fetch(" +
 						JSON.stringify(subjectUrl) +
@@ -865,11 +885,16 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 					});
 				const confirmed = await visit();
 				expect(confirmed.exactObjectRead).toBe(true);
-				expect(confirmed.result.outcome).toBe("subject-verified");
 				expect(confirmed.coverage.interactions).toBe("complete");
-				expect(confirmed.controls).toContainEqual(expect.objectContaining({ label: "JSON", selected: true }));
 				expect(confirmed.discovered).toEqual([]);
-				expect(browser.page.url()).toEndWith(";initialActiveTab=JSON)");
+				if (canonical) {
+					expect(confirmed.result).toEqual({ outcome: "redirect", landing: canonical });
+					expect(browser.page.url()).toBe(proxy.origin + prefix + canonical.replace("{name}", "sample"));
+				} else {
+					expect(confirmed.result.outcome).toBe("subject-verified");
+					expect(confirmed.controls).toContainEqual(expect.objectContaining({ label: "JSON", selected: true }));
+					expect(browser.page.url()).toEndWith(";initialActiveTab=JSON)");
+				}
 				variant = "other-get";
 				await browser.page.goto("about:blank");
 				const other = await visit();
@@ -2768,6 +2793,85 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 		}
 	},
 	25_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["", "direct"],
+	["/managed_tenant/fixture", "managed_support"],
+] as const)(
+	"documents the reserved Client-Side Defense Dashboard fallback (%s)",
+	async (prefix, mode) => {
+		const controller = new AbortController();
+		const template = "/web/workspaces/client-side-defense/namespaces/{ns}/monitoring/dashboard";
+		const defaultDashboard = template.replace("{ns}", "default");
+		const endpoint = prefix + "/api/shape/csd/namespaces/default/detectedDomains";
+		let requestDefault = true;
+		const methods: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			fetch: (async (request, init) => {
+				methods.push(init?.method ?? "GET");
+				if (!new URL(String(request)).pathname.endsWith("/monitoring/dashboard")) {
+					return new Response(null, { status: 404 });
+				}
+				const requestRead = requestDefault
+					? `fetch(${JSON.stringify(endpoint)}, {method:"POST",headers:{"content-type":"application/json"},body:"{}"});`
+					: "";
+				return new Response(
+					'<main><h1>Client-Side Defense</h1><vsui-breadcrumbs><span class="breadcrumb-item-title">Client-Side Defense</span>' +
+						'<span class="breadcrumb-item-title">Dashboard</span></vsui-breadcrumbs>' +
+						"<table><tr><th>Domain</th><th>Domain Category</th></tr></table></main>" +
+						`<script>history.replaceState(null, "", ${JSON.stringify(prefix + defaultDashboard)});${requestRead}</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async (namespace: string) => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						template,
+						path: template.replace("{ns}", namespace),
+						catalog,
+						mode,
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2_500, action: 2_500 },
+					});
+				};
+				for (const namespace of ["shared", "system"]) {
+					const result = await visit(namespace);
+					expect(result.result).toEqual({
+						outcome: "unavailable",
+						landing: defaultDashboard,
+						csdDefaultNamespaceBoundary: true,
+					});
+					expect(result.csdDashboardReadsInspected).toBe(0);
+					expect(result.coverage.responses).toBe("complete");
+				}
+				expect((await visit("team")).result.outcome).toBe("inconclusive");
+				requestDefault = false;
+				expect((await visit("system")).result.outcome).toBe("inconclusive");
+				expect(methods).not.toContain("POST");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
