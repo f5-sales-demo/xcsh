@@ -75,14 +75,62 @@ test("rate limits honor retry-after and use bounded exponential delays", () => {
 test("a rate-limited visit recovers without repeating the settled outcome", async () => {
 	const attempts: number[] = [];
 	const signal = new AbortController().signal;
-	const receipt = await surveyAttempts(async attempt => {
-		attempts.push(attempt);
-		return attempt === 0
-			? { result: { outcome: "rate-limited" as const, retryAfterMs: 25 } }
-			: { result: { outcome: "page-rendered" as const } };
-	}, signal);
+	const receipt = await surveyAttempts(
+		async attempt => {
+			attempts.push(attempt);
+			return attempt === 0
+				? { result: { outcome: "rate-limited" as const, retryAfterMs: 25 } }
+				: { result: { outcome: "page-rendered" as const } };
+		},
+		signal,
+		{ deferInconclusive: true },
+	);
 	expect(attempts).toEqual([0, 1]);
 	expect(receipt.result.outcome).toBe("page-rendered");
+});
+
+test("defers a first inconclusive visit and still reopens it through the checkpoint", async () => {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
+	const identity = {
+		mode: "direct" as const,
+		target: "fixture",
+		baseline: "fixture",
+		fixtureRevision: "fixture",
+		namespace: "default",
+	};
+	const scoped = new SurveyCatalog(
+		{ routes: [{ template: list, labels: [], kinds: ["example"] }], controls: [] },
+		"default",
+	);
+	const signal = new AbortController().signal;
+	try {
+		const attempts: number[] = [];
+		const { result } = await surveyAttempts(
+			async attempt => {
+				attempts.push(attempt);
+				return { result: { outcome: "inconclusive" as const } };
+			},
+			signal,
+			{ deferInconclusive: true },
+		);
+		expect(attempts).toEqual([0]);
+		const initial = await openSurvey(root, identity, scoped);
+		try {
+			await initial.record(list, result);
+		} finally {
+			await initial.close();
+		}
+		const resumed = await openSurvey(root, identity, scoped);
+		try {
+			expect(resumed.next()).toEqual({ template: list });
+			expect(resumed.state.results[list]?.outcome).toBe("inconclusive");
+			expect(resumed.state.discoveryComplete).toBeUndefined();
+		} finally {
+			await resumed.close();
+		}
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });
 
 test("a discovery pass reopens successful routes and repeats after adding a new route", async () => {

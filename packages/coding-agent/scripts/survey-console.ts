@@ -44,7 +44,7 @@ const usage =
 	"bun packages/coding-agent/scripts/survey-console.ts --profile SELECTOR --tenant SLUG " +
 	"--mode direct|managed_support --state-dir PRIVATE_DIRECTORY [--catalog PATH] " +
 	"[--namespace NAME [--prepare-fixtures] | --tenant-wide | --inventory] [--seed-file PATH] [--responses | --bootstrap-reads] " +
-	"[--fixtures PATH] [--screenshots] [--max-routes COUNT | --route TEMPLATE [--max-pages COUNT] [--rescan [--restart-controls]]]";
+	"[--fixtures PATH] [--screenshots] [--max-routes COUNT [--defer-inconclusive] | --route TEMPLATE [--max-pages COUNT] [--rescan [--restart-controls]]]";
 
 class SurveyError extends Error {}
 
@@ -107,6 +107,7 @@ async function run() {
 			responses: { type: "boolean" },
 			"bootstrap-reads": { type: "boolean" },
 			"max-routes": { type: "string" },
+			"defer-inconclusive": { type: "boolean" },
 			"max-pages": { type: "string" },
 			route: { type: "string" },
 			rescan: { type: "boolean" },
@@ -139,6 +140,7 @@ async function run() {
 				values["bootstrap-reads"])) ||
 		(values.screenshots && (!values.route || values.responses)) ||
 		(values.route && limit) ||
+		(values["defer-inconclusive"] && (!limit || values.responses)) ||
 		(values.rescan && (!values.route || values.responses)) ||
 		(values["restart-controls"] && !values.rescan) ||
 		(maxPages !== undefined &&
@@ -487,6 +489,10 @@ async function run() {
 									return receipt;
 								}, report),
 							signal,
+							{
+								deferInconclusive:
+									values["defer-inconclusive"] && phase === "initial" && !savedResult && job.template !== HOME,
+							},
 						);
 					};
 					const first = await visit(job.scan ? "discovery" : "initial");
