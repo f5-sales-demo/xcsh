@@ -2163,3 +2163,87 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	30_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"requires the selected Client-Side Defense network list and its parsed inventory",
+	async () => {
+		const controller = new AbortController();
+		const routes = "/web/workspaces/client-side-defense/namespaces/default/monitoring/network";
+		const api = "/api/shape/csd/namespaces/default";
+		const allow = routes + "/allow-list";
+		const mitigate = routes + "/mitigate-list";
+		const catalog = new SurveyCatalog({
+			routes: [allow, mitigate].map(template => ({ template, labels: [], kinds: [] })),
+			controls: [],
+		});
+		let variant: "correct" | "other-tab" | "failed-read" = "correct";
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname;
+				if (path === api + "/allowed_domains" || path === api + "/mitigated_domains")
+					return Response.json({ items: [] }, { status: variant === "failed-read" ? 503 : 200 });
+				if (path !== allow && path !== mitigate) return new Response(null, { status: 404 });
+				const allowed = path === allow;
+				const allowSelected = allowed === (variant !== "other-tab");
+				const read = api + (allowed ? "/allowed_domains" : "/mitigated_domains");
+				return new Response(
+					`<main><h1>Network</h1><div role="tablist">
+						<button role="tab" aria-selected="${allowSelected}">Allow List Allow List</button>
+						<button role="tab" aria-selected="${!allowSelected}">Mitigate List Mitigate List</button>
+					</div></main><script>fetch(${JSON.stringify(read)}).then(reply => reply.json());</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async (path: string) => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog,
+						mode: "direct",
+						discover: false,
+						signal: controller.signal,
+						timeout: { navigation: 3_500, action: 2_000 },
+					});
+				};
+				for (const path of [allow, mitigate]) {
+					expect(await visit(path)).toMatchObject({
+						result: { outcome: "page-rendered" },
+						coverage: { responses: "complete" },
+						csdNetworkListInspected: true,
+					});
+				}
+
+				variant = "other-tab";
+				expect(await visit(allow)).toMatchObject({
+					result: { outcome: "inconclusive" },
+					csdNetworkListInspected: true,
+				});
+
+				variant = "failed-read";
+				expect(await visit(mitigate)).toMatchObject({
+					result: { outcome: "inconclusive" },
+					csdNetworkListInspected: false,
+				});
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);

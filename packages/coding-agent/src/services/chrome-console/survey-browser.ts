@@ -16,7 +16,7 @@ import {
 	billingUsageRoute,
 } from "./billing-usage-survey";
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
-import { csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
+import { csdNetworkList, csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
 import { allHttpMonitorsPath, httpMonitorHealthReadPath, httpMonitorViewNamespace } from "./http-monitor-health-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -869,6 +869,7 @@ export async function visitSurveyPage(target: Target) {
 		: undefined;
 	const countedReadPath = alertsAggregation ?? botReportRead ?? httpMonitorHealthRead;
 	const countedReadPaths = atiReads ?? billingPaths ?? (countedReadPath ? [countedReadPath] : []);
+	const csdList = csdNetworkList(path, prefix);
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const scopedRead = csdRead ?? botReportRead ?? httpMonitorHealthRead;
@@ -1088,7 +1089,10 @@ export async function visitSurveyPage(target: Target) {
 						(!source.search &&
 							((method === "POST" && readPaths?.includes(source.pathname)) ||
 								(method === "GET" && source.pathname === botDeploymentListPath))) ||
-						(method === "GET" && (source.pathname === virtualInventory || source.pathname === supportRead)) ||
+						(method === "GET" &&
+							(source.pathname === virtualInventory ||
+								source.pathname === supportRead ||
+								source.pathname === csdList?.read)) ||
 						(method === "GET" &&
 							source.pathname === botPolicy?.read &&
 							source.searchParams.size === 1 &&
@@ -1178,6 +1182,7 @@ export async function visitSurveyPage(target: Target) {
 						alertsReadsInspected: reportReadsInspected,
 					}
 				: {}),
+			...(csdList ? { csdNetworkListInspected: inspectedReads.has(csdList.read) } : {}),
 			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
 			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
@@ -1531,6 +1536,15 @@ export async function visitSurveyPage(target: Target) {
 					(page.url() !== proxy.origin + prefix + historyPath || !inspectedReads.has(alertsAggregation))
 				)
 					return false;
+				if (csdList) {
+					const selected = snapshot.controls.filter(
+						control =>
+							control.role === "tab" &&
+							control.selected &&
+							(control.label === csdList.label || control.label === `${csdList.label} ${csdList.label}`),
+					);
+					return route === path && selected.length === 1 && inspectedReads.has(csdList.read);
+				}
 				if (csdScope && csdRead)
 					return (
 						route === csdScope.landing &&

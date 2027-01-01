@@ -1,6 +1,18 @@
 const view =
 	/^(\/web\/workspaces\/client-side-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/monitoring)\/(form-fields(?:\/list)?|network(?:\/all-domains)?|dashboard)$/;
+const networkList =
+	/^\/web\/workspaces\/client-side-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/monitoring\/network\/(allow-list|mitigate-list)$/;
 const epochSeconds = /^[0-9]+$/;
+
+export function csdNetworkList(path: string, prefix: string) {
+	const match = networkList.exec(path);
+	if (!match) return undefined;
+	const allowed = match[2] === "allow-list";
+	return {
+		label: allowed ? "Allow List" : "Mitigate List",
+		read: `${prefix}/api/shape/csd/namespaces/${match[1]}/${allowed ? "allowed_domains" : "mitigated_domains"}`,
+	};
+}
 
 export function csdSurveyScope(path: string) {
 	const match = view.exec(path);
