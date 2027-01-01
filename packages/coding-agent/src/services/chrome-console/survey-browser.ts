@@ -803,6 +803,7 @@ export async function visitSurveyPage(target: Target) {
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
+	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
 	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? (csdRead ? [csdRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
@@ -849,6 +850,9 @@ export async function visitSurveyPage(target: Target) {
 	};
 	let collecting = true;
 	let action = "navigation";
+	const uninspectedCsdDashboardReads = new Map<HTTPRequest, string>();
+	let csdDashboardReadsRequested = 0;
+	let csdDashboardReadsInspected = 0;
 	const responseGaps = new Set(progress.responseGaps);
 	let currentResponseGap = false;
 	let responseEvidenceKey = "navigation";
@@ -876,6 +880,10 @@ export async function visitSurveyPage(target: Target) {
 			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
 		)
 			return;
+		if (path === csdDashboardRead && request.method() === "POST") {
+			csdDashboardReadsRequested++;
+			uninspectedCsdDashboardReads.set(request, responseEvidenceKey);
+		}
 		pending.add(request);
 		activity = performance.now();
 	};
@@ -965,6 +973,15 @@ export async function visitSurveyPage(target: Target) {
 					if (navigation === navigationId && reply.status === 200 && reply.jsonReferences && matchingRead) {
 						inspectedReads.add(source.pathname);
 					}
+					if (
+						request &&
+						source.pathname === csdDashboardRead &&
+						!source.search &&
+						reply.status === 200 &&
+						reply.jsonReferences &&
+						uninspectedCsdDashboardReads.delete(request)
+					)
+						csdDashboardReadsInspected++;
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
 				} catch {
@@ -984,6 +1001,8 @@ export async function visitSurveyPage(target: Target) {
 		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
+		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
+		progress.responseGaps = [...responseGaps];
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
 			result,
@@ -1014,6 +1033,7 @@ export async function visitSurveyPage(target: Target) {
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
 			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
+			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
@@ -1273,7 +1293,9 @@ export async function visitSurveyPage(target: Target) {
 					return (
 						route === csdScope.landing &&
 						inspectedReads.has(csdRead) &&
-						[...snapshot.headings, ...snapshot.breadcrumbs].includes(csdScope.marker)
+						(csdScope.dashboard
+							? hasMarker(snapshot, landingTemplate(route), target, exactObjectRead)
+							: [...snapshot.headings, ...snapshot.breadcrumbs].includes(csdScope.marker))
 					);
 				if (waapPaths && waapScope) {
 					if (route !== path || inspectedReads.size !== waapPaths.length) return false;

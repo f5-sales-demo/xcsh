@@ -19,6 +19,7 @@ export function buildHotkeysMarkdown(bindings: HotkeysMarkdownBindings): string 
 		`| \`Ctrl+A\` / \`Home\` / \`Cmd+Left\` | ${t("hotkeys.navigation.startOfLine")} |`,
 		`| \`Ctrl+E\` / \`End\` / \`Cmd+Right\` | ${t("hotkeys.navigation.endOfLine")} |`,
 		`| \`${appKey(bindings, "app.commandCenter.open")}\` | Open or focus the Command Center |`,
+		`| \`${appKey(bindings, "app.docs.close")}\` | Close project Docs |`,
 		`| \`${appKey(bindings, "app.artifacts.composer")}\` | Return from a sidebar to the composer |`,
 		"",
 		`**${t("hotkeys.editing.title")}**`,

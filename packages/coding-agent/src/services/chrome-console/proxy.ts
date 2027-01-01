@@ -251,10 +251,8 @@ async function forward(
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
 	const csdScope = surveyQuery && scopedReport ? csdSurveyScope(scopedReport.path) : undefined;
-	const csdRead =
-		csdScope &&
-		scopedReport?.currentPage() === `${origin}${options.prefix}${csdScope.landing}` &&
-		target === csdSurveyReadPath(options.prefix, csdScope);
+	const csdActive = () => csdScope && scopedReport?.currentPage() === `${origin}${options.prefix}${csdScope.landing}`;
+	const csdRead = csdScope && csdActive() && target === csdSurveyReadPath(options.prefix, csdScope);
 	const activePath =
 		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
 			? scopedReport?.path
@@ -356,7 +354,11 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
-				if (csdRead && csdScope && !validCsdSurveyRead(value as Record<string, unknown>, csdScope.namespace))
+				if (
+					csdRead &&
+					csdScope &&
+					!validCsdSurveyRead(value as Record<string, unknown>, csdScope.namespace, csdScope.dashboard)
+				)
 					return refuse(res, 400, "Client-Side Defense read does not match the selected namespace or list query.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
 					return refuse(
@@ -374,6 +376,8 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
+	if (csdRead && !csdActive())
+		return refuse(res, 405, "The selected Client-Side Defense report is no longer active.", "method-refused");
 	if (waapRead && !reportActive())
 		return refuse(res, 405, "The selected WAAP report is no longer active.", "method-refused");
 	if (auditRead && !auditActive())

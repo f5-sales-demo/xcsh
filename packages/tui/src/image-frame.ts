@@ -21,7 +21,7 @@ export function imageFrameMarker(
 	widthPx: number,
 	heightPx: number,
 ): string {
-	return FRAME_PREFIX + [id, revision, rows, widthPx, heightPx].join(";") + "\x07";
+	return `${FRAME_PREFIX + [id, revision, rows, widthPx, heightPx].join(";")}\x07`;
 }
 
 function imageFrame(line: string): ImageFrame | undefined {
@@ -66,11 +66,11 @@ function cropFrame(line: string, frame: ImageFrame, skipped: number, rows: numbe
 	const bottom = Math.min(frame.heightPx, Math.ceil(sourceTop + ((skipped + rows) * sourceHeight) / frame.rows));
 	const parameters = { ...frame.parameters, r: String(rows), y: String(top), h: String(Math.max(1, bottom - top)) };
 	const prefix = line.slice(0, frame.controlStart).replace(/\x1b\[\d+A$/u, "");
-	const move = rows > 1 ? "\x1b[" + (rows - 1) + "A" : "";
+	const move = rows > 1 ? `\x1b[${rows - 1}A` : "";
 	const control =
 		KITTY_PREFIX +
 		Object.entries(parameters)
-			.map(([key, value]) => key + "=" + value)
+			.map(([key, value]) => `${key}=${value}`)
 			.join(",");
 	return (
 		prefix +
@@ -89,8 +89,22 @@ export function projectImageFrames(lines: string[], top: number, height: number)
 	if (height <= 0) return visible;
 	for (let index = 0; index < lines.length; index++) {
 		const frame = imageFrame(lines[index]!);
+		if (!frame) {
+			// iTerm2 and SIXEL place the entire raster at the escape sequence's
+			// cursor origin. Suppress a partially visible placement to keep it
+			// from painting into the preceding component.
+			const line = lines[index]!;
+			const prefix = line.slice(0, 128);
+			if (!prefix.includes("\x1b]1337;File") && !/\x1bP[0-9;]*q/u.test(prefix)) continue;
+			const markerStart = line.lastIndexOf(FRAME_PREFIX);
+			if (markerStart < 0 || index < top || index >= end) continue;
+			const rows = Number(
+				line.slice(markerStart + FRAME_PREFIX.length, markerStart + FRAME_PREFIX.length + 96).split(";")[2],
+			);
+			if (Number.isInteger(rows) && index - rows + 1 < top) visible[index - top] = "";
+			continue;
+		}
 		if (
-			!frame ||
 			!Number.isInteger(frame.rows) ||
 			frame.rows <= 0 ||
 			!Number.isFinite(frame.widthPx) ||

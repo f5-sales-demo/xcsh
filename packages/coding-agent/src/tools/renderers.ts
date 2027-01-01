@@ -37,6 +37,8 @@ import { xcshApiToolRenderer } from "./xcsh-api-renderer";
 import { xcshBlindfoldRenderer } from "./xcsh-blindfold-renderer";
 import { xcshContextToolRenderer } from "./xcsh-context-renderer";
 import { xcshIamRenderer } from "./xcsh-iam-renderer";
+import { PROJECT_DOCS_TOOL } from "./xcsh-project-docs";
+import { projectDocsRenderer } from "./xcsh-project-docs-renderer";
 import { xcshTenantOverviewRenderer } from "./xcsh-tenant-overview";
 import { xcshTenantQuotasRenderer } from "./xcsh-tenant-quotas";
 
@@ -54,6 +56,7 @@ type ToolRenderer = {
 };
 
 export const toolRenderers: Record<string, ToolRenderer> = {
+	[PROJECT_DOCS_TOOL]: projectDocsRenderer,
 	ast_grep: astGrepToolRenderer as ToolRenderer,
 	ast_edit: astEditToolRenderer as ToolRenderer,
 	bash: bashToolRenderer as ToolRenderer,

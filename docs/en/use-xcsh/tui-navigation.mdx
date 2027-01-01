@@ -23,18 +23,31 @@ Open `/hotkeys` for the bindings registered by the running build. The prompt edi
 
 ## How do I open the Command Center?
 
-Click `← Command Center` above the composer, or press `Ctrl+X`, then `A`. With
-an empty composer, press `Left` when the transcript has no action for that key.
-The Command Center starts closed and opens on the left.
+Press `Ctrl+X`, then `A`, to open or focus the Command Center. With an empty
+composer, press `Left` when the transcript has no action for that key. The
+Command Center starts closed and opens on the left.
 
-Press `Right` or `Ctrl+X`, then `C`, to return to the composer and leave the pane
-open. You can also click chat, then click the Command Center to focus it again.
-Press `Escape` while the pane is focused or click `×` to close it.
+Click a section heading to expand or collapse it. To navigate with the keyboard,
+press `Up` or `Down` to select a heading and `Enter` or `Space` to toggle it.
+Each section keeps its own expanded state while the TUI is running.
+Use the arrow keys to move through an expanded section and `Left` to
+return from an item to its parent heading. Choose **DNS → GSLB → Wide IPs**
+to show the DNS load balancer inventory in chat for the active XC context.
 
-Drag its divider to resize the pane for the current TUI. Below 86 columns,
-the Command Center fills the terminal while focused. When the Command Center
-and artifact reader compete for space, the most recently focused sidebar takes
-priority. Widen the terminal to see both again.
+When a project has documentation, click **Docs** to open its home page and
+use the disclosure arrow to browse other pages. `Right` expands a Docs group
+or opens a page.
+
+Press `Ctrl+X`, then `C`, to return to the composer and leave the pane open.
+You can also press `Right` from a section outside Docs. You can also click chat, then click the Command Center to focus it again.
+Use the selector cancel key (`Escape` by default) while the pane is focused,
+or click the close control. The panel footer shows the active cancel key.
+
+Command Center fits its width to the longest visible menu entry, including
+its indentation. Expanding or collapsing a section updates the width. Drag
+the divider to narrow it or restore automatic sizing. Below 68 columns the
+Command Center fills the terminal while focused. When both sidebars compete
+for space, the most recently focused sidebar takes priority.
 
 ## How do I read an artifact?
 
