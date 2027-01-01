@@ -1147,3 +1147,76 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	20_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies Bot Policy markers and an alias using the exact scoped list",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/example";
+		const base = "/web/workspaces/bot-defense/namespaces/default/manage";
+		const alias = `${base}/applications`;
+		const endpoint = `${base}/bot-policies/endpoint-policy`;
+		const list = `${prefix}/api/shape/bot/namespaces/default/bot_endpoint_policys?report_fields=`;
+		let landing = endpoint;
+		let hasPanel = true;
+		let read = list;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname;
+				if (path.startsWith(`${prefix}/api/`)) return Response.json({ items: [] });
+				if (path === prefix + alias)
+					return new Response(null, { status: 302, headers: { Location: prefix + landing } });
+				const panel = hasPanel
+					? "<volterra-bot-defense-bot-policies><volterra-common-bot-policy-table-wrapper>Scope panel</volterra-common-bot-policy-table-wrapper></volterra-bot-defense-bot-policies>"
+					: "";
+				return new Response(
+					`<main><h1>Bot and Risk Management</h1>${panel}<script>fetch("${read}");</script></main>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const check = async (path: string) => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2500, action: 1000 },
+					});
+				};
+				expect((await check(endpoint)).result.outcome).toBe("page-rendered");
+				expect((await check(alias)).result).toMatchObject({ outcome: "redirect", landing: endpoint });
+				hasPanel = false;
+				expect((await check(endpoint)).result.outcome).toBe("inconclusive");
+				hasPanel = true;
+				read = list.replace("default", "elsewhere");
+				expect((await check(endpoint)).result.outcome).toBe("inconclusive");
+				read = `${list}&namespace=elsewhere`;
+				expect((await check(endpoint)).result.outcome).toBe("inconclusive");
+				read = list;
+				landing = endpoint.replace("default", "elsewhere");
+				expect((await check(alias)).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);
