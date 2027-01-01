@@ -584,7 +584,7 @@ async function run() {
 										mode,
 										signal,
 										...(client && sweepScope !== undefined
-											? { botCoverageContext: { client, tenant, tenantId: tenantIdentity } }
+											? { inventoryContext: { client, tenant, tenantId: tenantIdentity } }
 											: {}),
 										discover: phase !== "replay",
 										maxPages,
