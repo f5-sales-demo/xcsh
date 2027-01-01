@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "8022d9e115e5702a5035fa6b1f6088ee1aab6e06",
+  "revision": "59c8c8e33fb21b116fbdd74e73fef301b4bfaaa1",
   "fingerprint": "d2d96f62f8ef82eb9f84a04924678e089a2db9078a4419a0dd32616ae4ca8f28",
   "counts": {
     "total": 292,
@@ -10335,6 +10335,7 @@
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
+        "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/ci-release-current-interactions.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cloudstatus-anomalies.test.ts",

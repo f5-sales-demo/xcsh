@@ -24,7 +24,12 @@ import {
 import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
 import { httpMonitorViewNamespace } from "../src/services/chrome-console/http-monitor-health-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
-import { ACCESS_LOG_REPORT, HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
+import {
+	ACCESS_LOG_REPORT,
+	DEFAULT_HTTP_LOAD_BALANCERS,
+	HOME,
+	siteMapNamespace,
+} from "../src/services/chrome-console/routes";
 import {
 	maxSurveyPages,
 	type SurveyCapturePhase,
@@ -614,6 +619,7 @@ async function run() {
 								csdSurveyScope(target.path) ||
 								transitUsageLanding(target.path) ||
 								siteMapNamespace(target.path) ||
+								target.path === DEFAULT_HTTP_LOAD_BALANCERS ||
 								target.path === ACCESS_LOG_REPORT)
 								? target.path
 								: undefined;
