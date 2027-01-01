@@ -147,6 +147,7 @@ type BlockedControl = {
 	blocked: "missing" | "ambiguous" | "changed-action" | "occluded" | "survey-refusal-toast";
 	refusalToast?: RefusalToast;
 	dismissToast?: HitPoint;
+	widerViewport?: { width: number; height: number };
 };
 type ObservedControl = Omit<Control, "href" | "action" | "open" | "panelVisible" | "panel" | "notificationToggle"> & {
 	destination?: string;
@@ -426,8 +427,16 @@ function inspectDocument(
 			const centeredPoint = findPoint();
 			if (centeredPoint) return { ...centeredPoint, control };
 		}
+		// Some tab strips need more space before their controls are reachable.
+		const bounds = element.getBoundingClientRect();
+		const rightEdge = bounds.left + bounds.width;
+		const wideWidth = 1920;
+		const widerViewport =
+			!blockingToast && rightEdge > 0 && rightEdge <= wideWidth && innerWidth < wideWidth
+				? { width: wideWidth, height: innerHeight }
+				: undefined;
 		// Only the close button on the toast covering this pager is eligible.
-		return { blocked: "occluded", dismissToast: blockingToast && toastClose(blockingToast) };
+		return { blocked: "occluded", dismissToast: blockingToast && toastClose(blockingToast), widerViewport };
 	}
 	const controls = candidates.map(({ control }) => control);
 	const mainElement = document.querySelector("main,[role=main]");
@@ -863,6 +872,7 @@ export async function visitSurveyPage(target: Target) {
 		}
 	};
 	let collecting = true;
+	let widenedViewport = false;
 	let action = "navigation";
 	const pendingAlertsReads = new Map<HTTPRequest, string>();
 	let alertsReadsRequested = 0;
@@ -1077,6 +1087,7 @@ export async function visitSurveyPage(target: Target) {
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
 			readiness,
+			...(widenedViewport ? { widenedViewport: true } : {}),
 			...(toastRecoveries.length ? { toastRecoveries } : {}),
 			...(target.capture ? { screenshots: [...captured], screenshotFailures: [...captureFailures] } : {}),
 			...(paginationGaps.size ? { paginationGaps: [...paginationGaps] } : {}),
@@ -1431,6 +1442,12 @@ export async function visitSurveyPage(target: Target) {
 				await recoverToast("blocked" in activated ? activated.refusalToast : undefined, address);
 				if ("blocked" in activated) {
 					blockedControl = activated.blocked;
+					if (activated.widerViewport && !widenedViewport && landing() === from && !rateLimit()) {
+						signal.throwIfAborted();
+						await page.setViewport(activated.widerViewport);
+						widenedViewport = true;
+						continue;
+					}
 					if (activated.dismissToast && !dismissedToast && landing() === from && !rateLimit()) {
 						signal.throwIfAborted();
 						dismissedToast = true;
