@@ -26,6 +26,14 @@ import {
 import { loadSurveyCatalogue } from "../src/services/chrome-console/survey-catalog-release";
 import { prepareSurveyFixtures, SurveyFixtureRateLimited } from "../src/services/chrome-console/survey-fixtures";
 import {
+	NAMESPACE_DETAIL_TEMPLATE,
+	qualifyNamespaceDetail,
+	qualifySupportDetail,
+	qualifyVirtualSiteDetail,
+	SUPPORT_DETAIL_TEMPLATE,
+	virtualSiteSubview,
+} from "../src/services/chrome-console/survey-object-bindings";
+import {
 	digest,
 	lockSurveyDirectory,
 	openSurvey,
@@ -222,6 +230,7 @@ async function run() {
 			}
 		};
 		let tenantIdentity = managed?.tenantId ?? selected.name;
+		const verifiedNamespaces = new Set<string>();
 		const client = service.getApiClient();
 		if (values.inventory || sweepScope !== undefined) {
 			if (!client) throw new SurveyError("The verified tenant has no namespace inventory client.");
@@ -230,6 +239,7 @@ async function run() {
 			if (!inventory.tenantId || (managed && inventory.tenantId !== managed.tenantId))
 				throw new SurveyError("The namespace inventory does not match the verified tenant identity.");
 			tenantIdentity = inventory.tenantId;
+			for (const name of inventory.names) verifiedNamespaces.add(name);
 			if (values.namespace !== undefined && !inventory.names.includes(values.namespace))
 				throw new SurveyError("The requested namespace is absent from the verified inventory.");
 			if (values["prepare-fixtures"] && values.namespace) {
@@ -322,6 +332,7 @@ async function run() {
 				);
 				return;
 			}
+			const objectBindings = new Map<string, ReturnType<typeof qualifyNamespaceDetail>>();
 			let billingSummary: ReturnType<NonNullable<typeof client>["readDailyBillingUsageSummary"]> | undefined;
 			let billingTypes = new Map<string, string>();
 			const planVisit = async (
@@ -329,40 +340,74 @@ async function run() {
 			): Promise<{ target?: NonNullable<ReturnType<SurveyCatalog["plan"]>>; result?: SurveyResult }> => {
 				const target = catalog.plan(job, namespace, fixtures);
 				const billingDetails = job.template === BILLING_USAGE_DETAIL || job.template === BILLING_USAGE_DETAILS;
-				if (!billingDetails || !client || sweepScope !== null) return { target };
-				billingSummary ??= client.readDailyBillingUsageSummary(signal);
-				const summary = await billingSummary;
+				if (billingDetails && client && sweepScope === null) {
+					billingSummary ??= client.readDailyBillingUsageSummary(signal);
+					const summary = await billingSummary;
+					assertCurrent();
+					if (summary.status === 429)
+						return {
+							result: {
+								outcome: "rate-limited",
+								retryAt: Date.now() + Math.max(1000, retryAfterMs(summary.retryAfter, 0)),
+							},
+						};
+					billingTypes =
+						summary.status === 200 && !summary.invalidBody ? billingSummaryTypes(summary.body) : new Map();
+					const name =
+						target && job.template === BILLING_USAGE_DETAIL
+							? billingUsageFeature(target.path)
+							: billingTypes.keys().next().value;
+					const verified = name !== undefined && billingTypes.has(name);
+					await survey.trace({
+						mode,
+						template: job.template,
+						phase: "fixture-qualification",
+						kind: "billing_feature",
+						outcome: verified ? "verified" : "list-unverified",
+					});
+					if (verified)
+						return {
+							target:
+								target ??
+								catalog.plan(job, namespace, { ...fixtures, [job.template]: { name, namespace: "system" } }),
+						};
+					if (summary.status === 401 || summary.status === 403) return { result: { outcome: "access-denied" } };
+					return { result: { outcome: "inconclusive" } };
+				}
+				if (target || !client || !verifiedNamespaces.size) return { target };
+				const kind =
+					job.template === NAMESPACE_DETAIL_TEMPLATE
+						? "namespace"
+						: job.template === SUPPORT_DETAIL_TEMPLATE && verifiedNamespaces.has("system")
+							? "support_case"
+							: virtualSiteSubview(job.template) !== undefined
+								? "virtual_site"
+								: undefined;
+				if (!kind) return { target };
+				const read =
+					objectBindings.get(kind) ??
+					(kind === "namespace"
+						? qualifyNamespaceDetail(client, verifiedNamespaces, tenantIdentity, signal)
+						: kind === "support_case"
+							? qualifySupportDetail(client, mode, tenant, tenantIdentity, signal)
+							: qualifyVirtualSiteDetail(client, mode, verifiedNamespaces, tenant, tenantIdentity, signal));
+				objectBindings.set(kind, read);
+				const qualified = await read;
 				assertCurrent();
-				if (summary.status === 429)
-					return {
-						result: {
-							outcome: "rate-limited",
-							retryAt: Date.now() + Math.max(1000, retryAfterMs(summary.retryAfter, 0)),
-						},
-					};
-				billingTypes =
-					summary.status === 200 && !summary.invalidBody ? billingSummaryTypes(summary.body) : new Map();
-				const name =
-					target && job.template === BILLING_USAGE_DETAIL
-						? billingUsageFeature(target.path)
-						: billingTypes.keys().next().value;
-				const verified = name !== undefined && billingTypes.has(name);
 				await survey.trace({
 					mode,
 					template: job.template,
 					phase: "fixture-qualification",
-					kind: "billing_feature",
-					outcome: verified ? "verified" : "list-unverified",
+					kind,
+					outcome: qualified.outcome,
 				});
-				if (verified)
-					return {
-						target:
-							target ??
-							catalog.plan(job, namespace, { ...fixtures, [job.template]: { name, namespace: "system" } }),
-					};
-				if (summary.status === 401 || summary.status === 403) return { result: { outcome: "access-denied" } };
+				if (qualified.outcome === "verified")
+					return { target: catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture }) };
+				if (qualified.outcome === "rate-limited")
+					return { result: { outcome: "rate-limited", retryAt: qualified.retryAt } };
 				return { result: { outcome: "inconclusive" } };
 			};
+
 			const session = createSurveySession(
 				async report => {
 					let browser: ConsoleBrowser | undefined;
@@ -428,7 +473,9 @@ async function run() {
 							const result = planned?.result ?? { outcome: "fixture-unavailable" };
 							await survey.record(job.template, result);
 							if (result.outcome === "rate-limited")
-								throw new SurveyError("Billing Usage inventory was rate limited.");
+								throw new SurveyError(
+									"The object inventory was rate limited. Resume after the service permits reads.",
+								);
 						} else {
 							const receipt = await surveyAttempts(
 								async attempt =>
@@ -489,7 +536,9 @@ async function run() {
 						const result = planned.result ?? { outcome: "fixture-unavailable" };
 						await survey.record(job.template, result, [], job.scan);
 						if (result.outcome === "rate-limited")
-							throw new SurveyError("Billing Usage inventory was rate limited.");
+							throw new SurveyError(
+								"The object inventory was rate limited. Resume after the service permits reads.",
+							);
 						completed++;
 						continue;
 					}
