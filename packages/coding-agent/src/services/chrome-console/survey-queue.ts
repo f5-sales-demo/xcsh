@@ -152,7 +152,8 @@ export class SurveyCatalog {
 	normalize(path: string): string {
 		path = withoutSurveyViewState(path);
 		if (this.routes.has(path)) return path;
-		if (this.routes.has(BILLING_USAGE_DETAIL) && billingUsageFeature(path)) return BILLING_USAGE_DETAIL;
+		if (this.routes.has(BILLING_USAGE_DETAIL) && path.endsWith("/details") && billingUsageFeature(path))
+			return BILLING_USAGE_DETAIL;
 		const known = this.#patterns.find(({ pattern }) => pattern.test(path));
 		if (known) return known.template;
 		return path

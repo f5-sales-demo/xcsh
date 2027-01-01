@@ -4,7 +4,9 @@ import {
 	BILLING_USAGE_DETAIL,
 	BILLING_USAGE_DETAILS,
 	BILLING_USAGE_SUMMARY_READ,
+	billingSummaryDuration,
 	billingSummaryTypes,
+	billingUsageFeature,
 } from "../src/services/chrome-console/billing-usage-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import {
@@ -526,6 +528,22 @@ test("binds the Client-Side Defense dashboard's high-risk read to its active nam
 	}
 });
 
+test.each([86_400, 604_800])("recognizes an exact Billing Usage Details window (%d seconds)", seconds => {
+	const label = "Example – Usage";
+	const detail = BILLING_USAGE_DETAILS + "/" + encodeURIComponent(label) + "/details";
+	const path = detail + ";dateTime=" + seconds;
+	const catalogue = new SurveyCatalog(
+		{ routes: [{ template: BILLING_USAGE_DETAIL, labels: [], kinds: [], object_view: true }], controls: [] },
+		null,
+	);
+	expect(billingUsageFeature(path)).toBe(label);
+	expect(billingSummaryDuration(path)).toBe(seconds);
+	expect(catalogue.normalize(detail)).toBe(BILLING_USAGE_DETAIL);
+	expect(catalogue.normalize(path)).toBe(path);
+	expect(billingUsageFeature(path + ";extra=true")).toBeUndefined();
+	expect(billingUsageFeature(detail + ";dateTime=3600")).toBeUndefined();
+});
+
 test("Billing Usage preserves the canonical label in the scoped page and published template", () => {
 	const name = "Example – Usage";
 	expect(
@@ -671,15 +689,25 @@ test.each([
 	}
 });
 
-test.each(["", prefix])("binds Billing Usage Details to the verified active feature (%s)", async scope => {
+test.each([
+	["", "", 86_400],
+	[prefix, "", 86_400],
+	["", ";dateTime=86400", 86_400],
+	[prefix, ";dateTime=86400", 86_400],
+	["", ";dateTime=604800", 604_800],
+	[prefix, ";dateTime=604800", 604_800],
+] as const)("binds Billing Usage Details to the verified active feature (%s, %s)", async (scope, suffix, seconds) => {
 	const controller = new AbortController();
 	const feature = "Example – Usage";
-	const path = BILLING_USAGE_DETAILS + "/" + encodeURIComponent(feature) + "/details";
+	const path = BILLING_USAGE_DETAILS + "/" + encodeURIComponent(feature) + "/details" + suffix;
 	const endpoint = "/api/data/namespaces/system/billing/usage_details";
 	const type = "EXAMPLE_USAGE";
+	const start = "2026-12-01T00:00:00Z";
+	const end = (span: number) => new Date(Date.parse(start) + span * 1000).toISOString();
+	const wrongWindow = seconds === 86_400 ? 604_800 : 86_400;
 	const body = {
-		start_time: "2026-12-31T00:00:00Z",
-		end_time: "2027-01-01T00:00:00Z",
+		start_time: start,
+		end_time: end(seconds),
 		filters: [{ usage_type: type }],
 	};
 	let current = path;
@@ -691,7 +719,10 @@ test.each(["", prefix])("binds Billing Usage Details to the verified active feat
 		signal: controller.signal,
 		mode: "survey",
 		bootstrapReads: true,
-		scopedReport: { path: BILLING_USAGE_DETAILS, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		scopedReport: {
+			path: suffix ? path : BILLING_USAGE_DETAILS,
+			currentPage: (): string => `${proxy.origin}${scope}${current}`,
+		},
 		billingFeatureType: name => (name === feature ? type : undefined),
 		fetch: (async (url, init) => {
 			forwarded.push(`${init?.method} ${url}`);
@@ -715,11 +746,13 @@ test.each(["", prefix])("binds Billing Usage Details to the verified active feat
 		expect(await send(endpoint)).toBe(200);
 		expect(await send(endpoint, { ...body, filters: [{ usage_type: "OTHER" }] })).toBe(400);
 		expect(await send(endpoint, { ...body, filters: [...body.filters, ...body.filters] })).toBe(400);
-		expect(await send(endpoint, { ...body, end_time: "2027-01-01T01:00:00Z" })).toBe(400);
+		expect(await send(endpoint, { ...body, end_time: end(wrongWindow) })).toBe(400);
 		expect(await send(endpoint, body, "PUT")).toBe(405);
 		expect(await send(endpoint.replace("/system/", "/outside/"))).toBe(405);
 		expect(await send(endpoint + "?outside=true")).toBe(405);
-		current = BILLING_USAGE_DETAILS + "/Other/details";
+		current = path + ";unexpected=true";
+		expect(await send(endpoint)).toBe(405);
+		current = BILLING_USAGE_DETAILS + "/Other/details" + suffix;
 		expect(await send(endpoint)).toBe(405);
 		current = HOME;
 		expect(await send(endpoint)).toBe(405);

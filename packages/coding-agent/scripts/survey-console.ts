@@ -339,7 +339,11 @@ async function run() {
 				job: SurveyVisit,
 			): Promise<{ target?: NonNullable<ReturnType<SurveyCatalog["plan"]>>; result?: SurveyResult }> => {
 				const target = catalog.plan(job, namespace, fixtures);
-				const billingDetails = job.template === BILLING_USAGE_DETAIL || job.template === BILLING_USAGE_DETAILS;
+				const namedFeature = target ? billingUsageFeature(target.path) : undefined;
+				const billingDetails =
+					namedFeature !== undefined ||
+					job.template === BILLING_USAGE_DETAIL ||
+					job.template === BILLING_USAGE_DETAILS;
 				if (billingDetails && client && sweepScope === null) {
 					billingSummary ??= client.readDailyBillingUsageSummary(signal);
 					const summary = await billingSummary;
@@ -353,10 +357,7 @@ async function run() {
 						};
 					billingTypes =
 						summary.status === 200 && !summary.invalidBody ? billingSummaryTypes(summary.body) : new Map();
-					const name =
-						target && job.template === BILLING_USAGE_DETAIL
-							? billingUsageFeature(target.path)
-							: billingTypes.keys().next().value;
+					const name = namedFeature ?? billingTypes.keys().next().value;
 					const verified = name !== undefined && billingTypes.has(name);
 					await survey.trace({
 						mode,
@@ -365,12 +366,23 @@ async function run() {
 						kind: "billing_feature",
 						outcome: verified ? "verified" : "list-unverified",
 					});
-					if (verified)
-						return {
-							target:
-								target ??
-								catalog.plan(job, namespace, { ...fixtures, [job.template]: { name, namespace: "system" } }),
-						};
+					if (verified) {
+						const resolved =
+							target ??
+							catalog.plan(job, namespace, {
+								...fixtures,
+								[job.template]: { name, namespace: "system" },
+							});
+						if (resolved)
+							return {
+								target: namedFeature
+									? {
+											...resolved,
+											subject: { name: namedFeature, namespace: "system", kind: resolved.subject?.kind },
+										}
+									: resolved,
+							};
+					}
 					if (summary.status === 401 || summary.status === 403) return { result: { outcome: "access-denied" } };
 					return { result: { outcome: "inconclusive" } };
 				}

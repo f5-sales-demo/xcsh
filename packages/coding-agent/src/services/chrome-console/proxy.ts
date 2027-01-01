@@ -11,7 +11,6 @@ import {
 	BILLING_USAGE_SUMMARY_READ,
 	billingSummaryDuration,
 	billingUsageFeature,
-	billingUsageRoute,
 	validBillingDetailsRead,
 	validBillingSummaryRead,
 } from "./billing-usage-survey";
@@ -272,7 +271,8 @@ async function forward(
 			current === base + billingReport.path ||
 			(billingReport.path === BILLING_USAGE_DETAILS &&
 				current?.startsWith(base + "/web/") &&
-				billingUsageRoute(current.slice(base.length)))
+				current.endsWith("/details") &&
+				billingUsageFeature(current.slice(base.length)) !== undefined)
 		);
 	};
 	const billingRequest = billingReport && target === options.prefix + BILLING_USAGE_SUMMARY_READ && billingActive();
@@ -418,8 +418,12 @@ async function forward(
 						!validBillingSummaryRead(value as Record<string, unknown>, billingDuration))
 				)
 					return refuse(res, 400, "Billing Usage requires the verified summary window of the selected report.");
-				if (billingType && !validBillingDetailsRead(value as Record<string, unknown>, billingType))
-					return refuse(res, 400, "Billing Usage Details require the verified feature and daily window.");
+				if (
+					billingType &&
+					(billingDuration === undefined ||
+						!validBillingDetailsRead(value as Record<string, unknown>, billingType, billingDuration))
+				)
+					return refuse(res, 400, "Billing Usage Details require the verified feature and selected time window.");
 				if (alertsRead && !validAlertsHistoryRead(value as Record<string, unknown>, alertsRead))
 					return refuse(res, 400, "Alerts History read does not match the selected namespace or query shape.");
 				if (
