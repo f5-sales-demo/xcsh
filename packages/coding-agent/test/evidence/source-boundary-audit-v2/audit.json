@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ea8bf141f7ef75fae9845f4db0293c2e4d308520",
-  "fingerprint": "029e5aa12089b90f17f8230f2f140f52c70504142884c1cc22f525e7faae1c2d",
+  "revision": "1771f5f0815cdde63c23c78446e8e977b2b65cb2",
+  "fingerprint": "d8197e54e1a5fbdc8e3ed990192eeceb786b8aad6b8cdebb449edb14cb778ed0",
   "counts": {
     "total": 292,
     "components": 136,
@@ -4334,7 +4334,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "2cff4a6cf0050b0746e32e9f920ffbdb9a3d800a2bf0781fcebba732651c3df5",
+      "sha256": "6f64509f79fa1ad32d0db4477c4d59974a60e23f6773e232acf2a546973a2b5f",
       "exports": [
         "InventoryResourceDocument",
         "InventoryResourceTarget",
@@ -4365,7 +4365,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "e04665ea662fb4163aff1b8dfb65ade02732418a6c0573f8d0f97f889e66fd8b",
+      "sha256": "66f36622b20236cf977142338445d3e2927956d104e22f77c55e5c29c39db8ac",
       "exports": [
         "ArtifactConversation",
         "ArtifactConversationHandle",
@@ -6300,7 +6300,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "c8e9c210333f2ba127b747c688eb30141562bcbc36b8875df5d4343f82a48897",
+      "sha256": "4076b3928b35e170f7511bd1ef295ea2a5cd15a8bc5e113fa769e6be92e24b0d",
       "exports": [
         "InventoryCardComponent",
         "InventoryDocumentComponent",

@@ -9,6 +9,8 @@ export const WAAP_INVENTORY_ROUTES = {
 	appFirewall: "route-40ceb6850abc1ef99cce",
 	rateLimiterPolicy: "route-7ff4c7e9e72e61b87e44",
 	files: "route-5f4ef209291f581a64d8",
+	sharedAppFirewall: "route-037bd9895bfae913c88e",
+	sharedFiles: "route-2e8594439a5a24fd992e",
 } as const;
 
 export function isWaapProfilePath(path: string | undefined) {
