@@ -192,6 +192,12 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * When set and returns a value, overrides the static `toolChoice`.
 	 */
 	getToolChoice?: () => ToolChoice | undefined;
+	/** Host guidance and one empty-completion correction for an admitted tool-free turn. */
+	toolFreeResponse?: {
+		instructions: string;
+		correction: string;
+		isCurrent: () => boolean;
+	};
 	/** Optional host policy for one named-tool correction within an admitted user turn. */
 	getProseToolRecovery?: () => ProseToolRecovery | undefined;
 	/** One or more invocations already bound by the client for the current named choice. */
