@@ -511,6 +511,8 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		const path = "/web/workspaces/distributed-apps/namespaces/default/sites/site_map";
 		const site = "/api/data/namespaces/default/graph/site";
 		const service = "/api/data/namespaces/default/graph/service";
+		let reportPath = path;
+		let includeService = true;
 		let panel = true;
 		let serviceAvailable = true;
 		let currentPage: () => string | undefined = () => undefined;
@@ -521,18 +523,25 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			signal: controller.signal,
 			mode: "survey",
 			bootstrapReads: true,
-			scopedReport: { path: path, currentPage: () => currentPage() },
+			scopedReport: {
+				get path() {
+					return reportPath;
+				},
+				currentPage: () => currentPage(),
+			},
 			fetch: (async url => {
 				const target = new URL(String(url)).pathname;
 				if (target === site) return Response.json({});
 				if (target === service) return Response.json({}, { status: serviceAvailable ? 200 : 404 });
+				if (target === reportPath && target !== path)
+					return new Response(null, { status: 302, headers: { location: path } });
 				if (target !== path) return new Response(null, { status: 404 });
 				const map = panel
 					? "<vs-stellar-site-map><vs-stellar-graph-container><vscv-simple-map>Map controls</vscv-simple-map></vs-stellar-graph-container></vs-stellar-site-map>"
 					: "";
 				return new Response(
 					`<main><h1>Distributed Apps</h1>${map}</main><script>
-						for (const endpoint of ${JSON.stringify([site, service])}) {
+						for (const endpoint of ${JSON.stringify(includeService ? [site, service] : [site])}) {
 							fetch(endpoint, {method:"POST", headers:{"Content-Type":"application/json"},
 								body:JSON.stringify({field_selector:{}, step:"60s"})}).then(response => response.json());
 						}
@@ -545,14 +554,15 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
 			currentPage = () => browser.page.url();
 			try {
-				const visit = async () => {
+				const visit = async (requested = path) => {
+					reportPath = requested;
 					await browser.page.goto("about:blank");
 					return visitSurveyPage({
 						page: browser.page,
 						proxy,
 						prefix: "",
-						path,
-						template: path,
+						path: requested,
+						template: requested,
 						catalog,
 						mode: "direct",
 						signal: controller.signal,
@@ -573,6 +583,19 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				const partial = await visit();
 				expect(partial.result.outcome).toBe("inconclusive");
 				expect(partial.exactSiteMapReads).toBe(1);
+
+				serviceAvailable = true;
+				for (const namespace of ["shared", "system"]) {
+					const boundary = await visit(path.replace("/default/", `/${namespace}/`));
+					expect(boundary).toMatchObject({
+						result: { outcome: "unavailable", landing: path, siteMapDefaultNamespaceBoundary: true },
+						coverage: { responses: "complete" },
+						exactSiteMapReads: 0,
+					});
+				}
+				expect((await visit(path.replace("/default/", "/other/"))).result.outcome).toBe("inconclusive");
+				includeService = false;
+				expect((await visit(path.replace("/default/", "/shared/"))).result.outcome).toBe("inconclusive");
 			} finally {
 				await browser.close();
 			}
