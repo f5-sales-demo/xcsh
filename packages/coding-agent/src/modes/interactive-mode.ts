@@ -200,6 +200,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	autoCompactionEscapeHandler?: () => void;
 	retryEscapeHandler?: () => void;
 	unsubscribe?: () => void;
+	#unsubscribeTheme?: () => void;
 	onInputCallback?: (input: SubmittedUserInput) => void;
 	optimisticUserMessageSignature: string | undefined = undefined;
 	#pendingSubmittedInput: SubmittedUserInput | undefined;
@@ -787,7 +788,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#subscribeToAgent();
 
 		// Set up theme file watcher
-		onThemeChange(() => {
+		this.#unsubscribeTheme = onThemeChange(() => {
 			this.ui.invalidate();
 			this.updateEditorBorderColor();
 			this.ui.requestRender();
@@ -1697,6 +1698,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	stop(): void {
+		this.#unsubscribeTheme?.();
+		this.#unsubscribeTheme = undefined;
 		this.#stopCloudstatus?.();
 		this.#stopCloudstatus = undefined;
 		this.#clearTenantOverview?.();

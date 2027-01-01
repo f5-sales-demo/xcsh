@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "16d5b50f5bbee9d1054aec4a3dc883a35f9d4585",
-  "fingerprint": "69f942a5b414afed4ced2dba74298825147fb20341b975d6fc652918690ce735",
+  "revision": "a3315d89b8143b21b2e356a5ad4dc97a4447fe3a",
+  "fingerprint": "d2053046eb699ee6fc04014374e64c6bd30e47af5b7352a1a0c7e595e9d74005",
   "counts": {
     "total": 292,
     "components": 136,
@@ -10000,7 +10000,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "8ad86c1c49d503ce9d242961fec84106b59a7087fec2bfece0bb41e06cf71ac9",
+      "sha256": "2c301fecc8bca71278d1ec02d27d515b5993532e9ac32bd0d470c04f733cc2d5",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10824,7 +10824,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "c948a40f71787c37bcbda41e4dce14f17634d2808d09fc4b342211d885a42e15",
+      "sha256": "2f7085d9c8ab0814c5b803be169bc878b022cec243189baea2a4a9751a670014",
       "exports": [
         "DocsSurface",
         "SpinnerType",
