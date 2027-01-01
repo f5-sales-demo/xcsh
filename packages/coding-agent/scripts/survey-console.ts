@@ -769,14 +769,15 @@ async function run() {
 					const discoveries = [...first.discovered];
 					const needsReplay =
 						!job.scan &&
-						[
-							"page-rendered",
-							"subject-verified",
-							"subject-unconfirmed",
-							"redirect",
-							"unavailable",
-							"fixture-unavailable",
-						].includes(first.result.outcome);
+						(first.result.tcpReportPolicyBoundary === true ||
+							[
+								"page-rendered",
+								"subject-verified",
+								"subject-unconfirmed",
+								"redirect",
+								"unavailable",
+								"fixture-unavailable",
+							].includes(first.result.outcome));
 					if (needsReplay) {
 						const replay = await visit("replay");
 						first.result.replay = replay.result.outcome;

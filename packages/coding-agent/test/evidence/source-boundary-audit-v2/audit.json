@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "6d94d8653b3f04fe402b7492c1595b62ea84412f",
+  "revision": "51e6173ca284201da86183585487a5a1e210b9d6",
   "fingerprint": "8c4b0030fa124bc236cba314b3a38d07574b7e2eacdef392f68ad064b7a82c56",
   "counts": {
     "total": 292,
@@ -21603,6 +21603,7 @@
         "packages/coding-agent/test/browser/bridge-cert.test.ts",
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/catalog-workflow-runner-embedded.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",

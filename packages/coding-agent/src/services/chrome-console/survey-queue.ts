@@ -52,6 +52,7 @@ export type SurveyResult = {
 	csdDefaultNamespaceBoundary?: true;
 	siteMapDefaultNamespaceBoundary?: true;
 	httpMonitorDefaultNamespaceBoundary?: true;
+	tcpReportPolicyBoundary?: true;
 	outcome: SurveyOutcome;
 	landing?: string;
 	replay?: SurveyOutcome;
@@ -300,6 +301,8 @@ export function surveyGap(result: SurveyResult | undefined): boolean {
 		result.coverage?.interactions === "pending" ||
 		result.coverage?.responses === "gap" ||
 		result.replayCoverage?.responses === "gap" ||
+		(result.tcpReportPolicyBoundary === true &&
+			(result.replay !== "policy-blocked" || result.replayCoverage?.responses !== "complete")) ||
 		result.replay === "rate-limited" ||
 		result.replay === "inconclusive" ||
 		result.replay === "subject-unconfirmed" ||
