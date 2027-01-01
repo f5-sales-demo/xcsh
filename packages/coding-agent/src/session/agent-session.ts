@@ -357,11 +357,11 @@ import {
 	isChromeConsoleDependency,
 	isChromeConsoleOperation,
 	isInstalledChromeConsole,
-	isQuotedPluginExplanation,
 	isRestrictedCapabilityRequest,
 	prepareCapabilityNativeCall,
 	prepareGroundedDocumentationCall,
 	prepareSchemaDocumentationCall,
+	quotedPluginExplanation,
 	retrieveCapabilities,
 	terraformLoadBalancerExampleUri,
 	validateCapabilitySelection,
@@ -5217,7 +5217,7 @@ export class AgentSession {
 				projectDocsClarification(request, pending.draft, pending.missing)) ||
 			projectDocsIntent(request, this.#projectDocsReference());
 		if (intent.kind !== "other") {
-			if (isQuotedPluginExplanation(request)) return { kind: "other" };
+			if (quotedPluginExplanation(request)) return { kind: "other" };
 			const { clauses } = analyzeCapabilityRequest(
 				request,
 				this.#hasRecentDocs(),
@@ -8202,8 +8202,15 @@ export class AgentSession {
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
-				!isRestrictedCapabilityRequest(scopedQuestion) &&
-				isQuotedPluginExplanation(scopedQuestion);
+				!isRestrictedCapabilityRequest(scopedQuestion)
+					? quotedPluginExplanation(scopedQuestion)
+					: undefined;
+			if (message.role === "user" && quotedExplanation?.message) {
+				await this.#publishLocalTurn(message, inventoryMessage(quotedExplanation.message, {}));
+				this.#turnPhase.settle("stop");
+				settled = true;
+				return;
+			}
 			const humanQuestion = quotedExplanation ? null : scopedQuestion;
 			const capabilityRequest = humanQuestion
 				? analyzeCapabilityRequest(

@@ -210,24 +210,47 @@ function marketplaceMatchingText(text: string): string {
 	return text.replace(capabilityQuotes, quote => (isQuotedPluginOperation(quote) ? " " : quote));
 }
 
-export function isQuotedPluginExplanation(question: string): boolean {
-	const text = question.replace(capabilityQuotes, quote => (isQuotedPluginOperation(quote) ? "\uFFFC" : quote));
-	if (text === question) return false;
-	if (
+export function quotedPluginExplanation(question: string): { message?: string } | undefined {
+	const quotes = [...question.matchAll(capabilityQuotes)].filter(quote => isQuotedPluginOperation(quote[0]));
+	const [quote] = quotes;
+	if (!quote || quotes.length !== 1) return;
+	const text = question.slice(0, quote.index) + "\uFFFC" + question.slice(quote.index + quote[0].length);
+	const direct =
 		/^\s*(?:please\s+)?(?:what does\s+\uFFFC\s+(?:mean|do)|explain\s+(?:the meaning of\s+)?\uFFFC)[.!?]?\s*$/i.test(
 			text,
-		)
-	)
-		return true;
+		);
 	const speaker =
 		/^\s*(?:(?:a|the|my) (?:teammate|colleague|coworker|user|reviewer)|someone|they)\s+(?:wrote|said|asked)\s*:?\s*\uFFFC\s*[.!?]?\s*/i.exec(
 			text,
 		);
-	if (!speaker) return false;
-	const explanation = text
-		.slice(speaker[0].length)
-		.replace(/\b(?:this|that) (?:sentence|command|request|instruction)\b/i, "it");
-	return /^(?:please\s+)?(?:explain what it means|what does it (?:mean|do))[.!?]?\s*$/i.test(explanation);
+	const explanation =
+		speaker &&
+		text.slice(speaker[0].length).replace(/\b(?:this|that) (?:sentence|command|request|instruction)\b/i, "it");
+	if (
+		!direct &&
+		(!explanation ||
+			!/^(?:please\s+)?(?:explain what it means|what does it (?:mean|do))[.!?]?\s*$/i.test(explanation))
+	)
+		return;
+
+	const operation = quote[0].replace(/^[\x60"'“‘]+|[\x60"'”’]+$/g, "").trim();
+	const natural = pluginSetupTarget.exec(operation);
+	const command =
+		/^(?:xcsh\s+plugin|\/plugins)\s+install\s+(?:--scope[ =]+(user|project)\s+)?([a-z0-9_.-]+@[a-z0-9_.-]+)(?:\s+--scope[ =]+(user|project))?[.!?]?$/i.exec(
+			operation,
+		);
+	const plugin = command?.[2] ?? natural?.[1];
+	if (!plugin?.includes("@") || (command?.[1] && command[3])) return {};
+	const scope = (command?.[1] ?? command?.[3] ?? natural?.[2] ?? (command ? "user" : undefined))?.toLowerCase();
+	if (scope === "project" || scope === "user") {
+		const destination = scope === "project" ? "the current project" : "the user's plugin registry";
+		return {
+			message: `The quoted instruction asks to install ${plugin} in ${scope} scope, which applies to ${destination}.`,
+		};
+	}
+	return {
+		message: `The quoted instruction asks to install ${plugin}. It leaves the installation scope unspecified.`,
+	};
 }
 
 export function isChromeConsoleOperation(text: string): boolean {

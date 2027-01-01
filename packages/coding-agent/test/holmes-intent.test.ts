@@ -2776,9 +2776,37 @@ test.each([
 	20_000,
 );
 
+test.each([
+	[
+		"A teammate wrote “Add docs-pipeline@f5-sales-demo-marketplace in user scope.” Explain what that sentence means.",
+		"user scope",
+	],
+	["What does “xcsh plugin install --scope project docs-pipeline@f5-sales-demo-marketplace” do?", "project scope"],
+])("explains the scope of a quoted Marketplace installation locally: %s", async (question, scope) => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["read", "bash"]);
+	const { session } = fixture;
+	const review = vi.fn(async () => "Unexpected install review");
+	const stream = vi.fn((model: Model) =>
+		fixtureStream(fixtureReply(model, [{ type: "text", text: "Unexpected provider request" }])),
+	);
+	try {
+		session.setPluginInstallReviewer(review);
+		session.agent.streamFn = stream;
+		await session.prompt(question);
+		expect(session.messages.at(-1)).toMatchObject({
+			role: "custom",
+			display: true,
+			content: expect.stringContaining(scope),
+		});
+		expect(review).not.toHaveBeenCalled();
+		expect(stream).not.toHaveBeenCalled();
+	} finally {
+		await fixture.close();
+	}
+});
+
 test("explains a quoted Marketplace command with no active tools for the turn", async () => {
-	const question =
-		"A teammate wrote “Add docs-pipeline@f5-sales-demo-marketplace in user scope.” Explain what that sentence means.";
+	const question = "What does “xcsh plugin install --force docs-pipeline” do?";
 	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["read", "bash"]);
 	const { session, tiers } = fixture;
 	const answer = "The sentence asks someone to add the plugin in user scope.";
