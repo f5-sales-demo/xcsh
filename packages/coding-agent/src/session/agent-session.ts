@@ -129,7 +129,7 @@ import {
 	isInventoryObjectName,
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
-import type { InventoryAnalysis } from "../services/inventory-analysis";
+import { type InventoryAnalysis, inventoryAnalysisModelOptions } from "../services/inventory-analysis";
 import { readInventoryCollectionReport } from "../services/inventory-collection-report";
 import { hasInventoryResourceReader, readInventoryResourceDocument } from "../services/inventory-resource-read";
 import {
@@ -6597,13 +6597,14 @@ export class AgentSession {
 			const { model, apiKey, project } = await this.authorizeFamilyRequest(utility);
 			current();
 			const context = analysis.prepare();
+			const { maxTokens, thinkingLevel } = inventoryAnalysisModelOptions(analysis, model);
 			const options = {
 				apiKey,
 				project,
 				signal: cancellation,
-				maxTokens: 540,
+				maxTokens,
 				maxRetries: 0,
-				reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
+				reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, thinkingLevel)),
 			};
 			if (!requestFits(context, model, options))
 				return (

@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
+import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import type { ThinkingConfig } from "@f5-sales-demo/pi-ai";
 import type { ConsoleContext } from "../src/internal-urls/console-links";
-import { type AnalyzeInventory, inventoryReportText } from "../src/services/inventory-analysis";
+import {
+	type AnalyzeInventory,
+	inventoryAnalysisModelOptions,
+	inventoryReportText,
+} from "../src/services/inventory-analysis";
 import { readOriginPoolChildren } from "../src/services/origin-pool-children";
 import { XCSHApiClient } from "../src/services/xcsh-api-client";
 
@@ -620,4 +626,59 @@ test("reads probe settings only for a currently failing check", async () => {
 	expect(report).not.toContain("\n| Sites |");
 	expect(report).not.toContain("| Response timeout |");
 	expect(gets.some(path => path.startsWith("healthchecks/"))).toBeFalse();
+});
+
+test("reserves bounded completion space for reasoning Origin Pool utility routes", async () => {
+	const vertex = {
+		id: "gemini-helium",
+		provider: "google-vertex",
+		api: "google-vertex",
+		reasoning: true,
+		maxTokens: 8192,
+	} as const;
+	const flashThinking: ThinkingConfig = {
+		mode: "effort",
+		defaultLevel: "low",
+		supportedLevels: [
+			{ effort: "none", description: "No thinking" },
+			{ effort: "low", description: "Low thinking" },
+		],
+	};
+	const abliteration = {
+		...vertex,
+		id: "abliterated-model-large-flash",
+		provider: "abliteration",
+		api: "openai-completions",
+		thinking: flashThinking,
+	} as const;
+	const liteLLM = { ...vertex, provider: "litellm", api: "openai-responses" } as const;
+	const options: ReturnType<typeof inventoryAnalysisModelOptions>[] = [];
+	const doc = await fixture().document(undefined, async analysis => {
+		options.push(
+			inventoryAnalysisModelOptions({ resourceLabel: "Health Check" }, vertex),
+			inventoryAnalysisModelOptions(analysis, liteLLM),
+			inventoryAnalysisModelOptions(analysis, { ...vertex, reasoning: false }),
+			inventoryAnalysisModelOptions(analysis, vertex),
+			inventoryAnalysisModelOptions(analysis, { ...vertex, maxTokens: 900 }),
+			inventoryAnalysisModelOptions(analysis, abliteration),
+			inventoryAnalysisModelOptions(analysis, { ...abliteration, id: "abliterated-model-large-flash-v2" }),
+			inventoryAnalysisModelOptions(analysis, { ...abliteration, provider: "other-provider" }),
+			inventoryAnalysisModelOptions(analysis, { ...abliteration, thinking: undefined }),
+			inventoryAnalysisModelOptions({ resourceLabel: "Health Check" }, abliteration),
+		);
+		return analysis.fallback?.();
+	});
+	expect(await doc.analyze?.(signal)).toContain("Configured origin servers");
+	expect(options.map(option => [option.maxTokens, option.thinkingLevel])).toEqual([
+		[540, ThinkingLevel.Low],
+		[540, ThinkingLevel.Low],
+		[540, ThinkingLevel.Low],
+		[2048, ThinkingLevel.Low],
+		[900, ThinkingLevel.Low],
+		[540, ThinkingLevel.Off],
+		[540, ThinkingLevel.Low],
+		[540, ThinkingLevel.Low],
+		[540, ThinkingLevel.Low],
+		[540, ThinkingLevel.Low],
+	]);
 });
