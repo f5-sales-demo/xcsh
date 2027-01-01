@@ -10,7 +10,7 @@ const AUDITED_TOP_LEVEL_COMMANDS = [
 	"/changelog",
 	"/chrome",
 	"/compact",
-	"/login",
+	"/context",
 	"/copy",
 	"/create",
 	"/debug",
@@ -669,8 +669,8 @@ test("source-only additions are explicit and no alias or subcommand is silently 
 		ledger.entries.flatMap(entry => Object.entries(entry.surfaceClassifications)),
 	);
 	expect(classifications["/browser status"]).toBe("additive");
-	expect(classifications["/login link"]).toBe("additive");
-	expect(classifications["/login unlink"]).toBe("additive");
+	expect(classifications["/context link"]).toBe("additive");
+	expect(classifications["/context unlink"]).toBe("additive");
 	expect(Object.values(classifications)).not.toContain("removed-unapproved");
 });
 
@@ -1287,12 +1287,12 @@ test("agent, extension, and plugin surfaces retain reviewed lifecycle evidence",
 test("context and SSH preserve every registered surface with reviewed state changes", async () => {
 	const ledger = (await Bun.file(ledgerFile).json()) as { entries: ParityEntry[] };
 	const expected = {
-		"/login": {
-			"/login list": "intentional-redesign",
-			"/login create": "intentional-safety-addition",
-			"/login delete": "intentional-safety-addition",
-			"/login link": "additive",
-			"/login unlink": "additive",
+		"/context": {
+			"/context list": "intentional-redesign",
+			"/context create": "intentional-safety-addition",
+			"/context delete": "intentional-safety-addition",
+			"/context link": "additive",
+			"/context unlink": "additive",
 		},
 		"/ssh": {
 			"/ssh add": "intentional-safety-addition",
@@ -1316,7 +1316,7 @@ test("context and SSH preserve every registered surface with reviewed state chan
 		for (const classification of Object.values(entry?.surfaceClassifications ?? {}))
 			expect(classification).not.toBe("pending-differential-uat");
 	}
-	expect(ledger.entries.find(entry => entry.command === "/login")).toMatchObject({
+	expect(ledger.entries.find(entry => entry.command === "/context")).toMatchObject({
 		correctingTests: ["packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts"],
 	});
 	expect(ledger.entries.find(entry => entry.command === "/ssh")).toMatchObject({

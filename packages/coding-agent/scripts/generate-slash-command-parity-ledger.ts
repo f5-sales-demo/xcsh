@@ -295,12 +295,12 @@ const entries = names.map(command => {
 																	? !beforeSurfaces.has(surface)
 																		? "additive"
 																		: [
-																					"/login list",
-																					"/login validate",
-																					"/login show",
-																					"/login status",
-																					"/login export",
-																					"/login env",
+																					"/context list",
+																					"/context validate",
+																					"/context show",
+																					"/context status",
+																					"/context export",
+																					"/context env",
 																				].includes(surface)
 																			? "intentional-redesign"
 																			: "intentional-safety-addition"

@@ -329,14 +329,14 @@ it("expands a registered skill locally", async () => {
 	}
 });
 
-it("dispatches the previous-context shortcut locally without a provider", async () => {
+it("dispatches the previous-login shortcut locally without a provider", async () => {
 	const { ContextCommandController } = await import("../src/modes/controllers/context-command-controller");
 	const handle = vi.spyOn(ContextCommandController.prototype, "handle").mockResolvedValue(undefined);
 	try {
 		const { ctx, editor, spies } = createContext({ hasProvider: false });
 		new InputController(ctx).setupEditorSubmitHandler();
 		await editor.onSubmit?.("/login -");
-		expect(handle).toHaveBeenCalledWith(expect.objectContaining({ name: "context", args: "-" }));
+		expect(handle).toHaveBeenCalledWith(expect.objectContaining({ name: "login", args: "-" }));
 		expect(spies.showWarning).not.toHaveBeenCalled();
 		expect(spies.prompt).not.toHaveBeenCalled();
 	} finally {

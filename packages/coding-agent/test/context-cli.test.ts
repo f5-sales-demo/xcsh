@@ -53,7 +53,7 @@ describe("deterministic login CLI", () => {
 		for (const command of ["context", "logout"]) {
 			const result = await invoke(["--json"], "", undefined, root, command);
 			expect(result.code).toBe(1);
-			expect(result.stderr).toContain("Unknown command");
+			expect(result.stderr).toContain(`command ${command} not found`);
 		}
 		expect((await invoke(["openai"])).code).toBe(2);
 	});
