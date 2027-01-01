@@ -16,6 +16,7 @@ import {
 	billingUsageRoute,
 } from "./billing-usage-survey";
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
+import { cdnPerformanceNamespace, cdnPerformanceReadPath } from "./cdn-performance-survey";
 import { csdNetworkList, csdScriptReadQuery, csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
 import { allHttpMonitorsPath, httpMonitorHealthReadPath, httpMonitorViewNamespace } from "./http-monitor-health-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
@@ -638,10 +639,12 @@ async function subjectReads(target: Target): Promise<Set<string>> {
 				)?.[1];
 				if (!kind) continue;
 				const namedConfigRead = /^\/api\/(?:config|web)\/namespaces\/\{namespace\}\/[\w.-]+\/\{name\}$/.test(path);
-				const protectedApplicationRead =
-					kind === "protected_application" &&
-					path === "/api/shape/bot/namespaces/{namespace}/protected_applications/{name}";
-				if (!namedConfigRead && !protectedApplicationRead) continue;
+				const botDrawerRead =
+					(kind === "protected_application" &&
+						path === "/api/shape/bot/namespaces/{namespace}/protected_applications/{name}") ||
+					(kind === "bot_endpoint_policy" &&
+						path === "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys/{name}");
+				if (!namedConfigRead && !botDrawerRead) continue;
 				const paths = reads.get(kind) ?? new Set<string>();
 				paths.add(path);
 				reads.set(kind, paths);
@@ -863,6 +866,11 @@ export async function visitSurveyPage(target: Target) {
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
+	const cdnNamespace = cdnPerformanceNamespace(path);
+	const cdnRead = cdnNamespace ? cdnPerformanceReadPath(prefix, cdnNamespace) : undefined;
+	const defaultCdnPerformance = "/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance";
+	const defaultCdnMetrics =
+		cdnNamespace === "shared" || cdnNamespace === "system" ? cdnPerformanceReadPath(prefix, "default") : undefined;
 	const billingRead = billingSummaryDuration(path) ? prefix + BILLING_USAGE_SUMMARY_READ : undefined;
 	const billingDetailsRead = billingUsageRoute(path) ? prefix + BILLING_USAGE_DETAILS_READ : undefined;
 	const billingPaths = billingRead
@@ -897,11 +905,12 @@ export async function visitSurveyPage(target: Target) {
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const csdScriptRead = csdScope?.operation === "scripts" ? csdRead : undefined;
-	const countedReadPath = alertsAggregation ?? botReportRead ?? httpMonitorHealthRead ?? csdScriptRead;
+	const countedReadPath = cdnRead ?? alertsAggregation ?? botReportRead ?? httpMonitorHealthRead ?? csdScriptRead;
 	const countedReadPaths = atiReads ?? billingPaths ?? (countedReadPath ? [countedReadPath] : []);
 	const scopedRead = csdRead ?? botReportRead ?? httpMonitorHealthRead;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
 	const readPaths =
+		(cdnRead ? [cdnRead] : undefined) ??
 		atiReads ??
 		graphPaths ??
 		accessLogPaths ??
@@ -928,6 +937,14 @@ export async function visitSurveyPage(target: Target) {
 		drawerView !== undefined &&
 		drawerPage.endsWith("/manage/applications") &&
 		botPolicyScope(drawerPage, prefix);
+	const endpointPolicyDrawerAlias =
+		target.subject?.kind === "bot_endpoint_policy" &&
+		drawerView !== undefined &&
+		drawerPage.endsWith("/manage/bot-policies") &&
+		botPolicyScope(drawerPage, prefix);
+	const endpointPolicyDrawerPath = endpointPolicyDrawerAlias
+		? endpointPolicyDrawerAlias.landing + path.slice(drawerPage.length)
+		: undefined;
 	const protectedApplicationDrawerPath = legacyApplicationDrawer
 		? legacyApplicationDrawer.landing + path.slice(drawerPage.length)
 		: undefined;
@@ -950,12 +967,17 @@ export async function visitSurveyPage(target: Target) {
 		route === defaultHttpMonitorDashboard &&
 		httpMonitorFallbackList !== undefined &&
 		inspectedReads.has(httpMonitorFallbackList);
-	const defaultGraphRequestNavigation = new WeakMap<HTTPRequest, number>();
+	const defaultFallbackRequestNavigation = new WeakMap<HTTPRequest, number>();
 	const objectReadNavigation = new WeakMap<HTTPRequest, number>();
-	const refusedDefaultGraphs = new Set<string>();
+	const refusedDefaultReads = new Set<string>();
+	const cdnDefaultNamespaceBoundary = (route: string) =>
+		route === defaultCdnPerformance &&
+		defaultCdnMetrics !== undefined &&
+		refusedDefaultReads.has(defaultCdnMetrics) &&
+		inspectedReads.size === 0;
 	const siteMapDefaultNamespaceBoundary = (route: string) =>
 		route === defaultSiteMap &&
-		defaultGraphsOnRestrictedSiteMap?.every(graph => refusedDefaultGraphs.has(graph)) &&
+		defaultGraphsOnRestrictedSiteMap?.every(graph => refusedDefaultReads.has(graph)) &&
 		inspectedReads.size === 0;
 	let navigationId = 0;
 	const cdp = await page.createCDPSession();
@@ -1052,10 +1074,10 @@ export async function visitSurveyPage(target: Target) {
 			return;
 		if (
 			request.method() === "POST" &&
-			defaultGraphsOnRestrictedSiteMap?.includes(path) &&
+			(defaultGraphsOnRestrictedSiteMap?.includes(path) || path === defaultCdnMetrics) &&
 			new URL(request.url()).search === ""
 		)
-			defaultGraphRequestNavigation.set(request, navigationId);
+			defaultFallbackRequestNavigation.set(request, navigationId);
 		if (request.method() === "GET" && objectReads.has(path)) objectReadNavigation.set(request, navigationId);
 		if (countedReadPaths.includes(path) && request.method() === "POST") {
 			reportReadsRequested++;
@@ -1084,9 +1106,9 @@ export async function visitSurveyPage(target: Target) {
 			path &&
 			boundary === "method-refused" &&
 			reply.status() === 405 &&
-			defaultGraphRequestNavigation.get(request) === navigationId
+			defaultFallbackRequestNavigation.get(request) === navigationId
 		)
-			refusedDefaultGraphs.add(path);
+			refusedDefaultReads.add(path);
 		if (
 			path &&
 			(billingPaths?.includes(path) || transitReads?.includes(path)) &&
@@ -1276,6 +1298,7 @@ export async function visitSurveyPage(target: Target) {
 			exactObjectRead,
 			...(bootstrapScriptFailure ? { bootstrapScriptFailure: true as const } : {}),
 			...(botCoverageInventory ? { botCoverageInventory } : {}),
+			...(cdnRead ? { cdnReadsRequested: reportReadsRequested, cdnReadsInspected: reportReadsInspected } : {}),
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
@@ -1554,7 +1577,7 @@ export async function visitSurveyPage(target: Target) {
 		navigationScriptFailure = false;
 		navigationId++;
 		inspectedReads.clear();
-		refusedDefaultGraphs.clear();
+		refusedDefaultReads.clear();
 		if (botCoverageNamespace) {
 			botCoverageInventory = await readScopedInventory(target, botCoverageNamespace, protectedApplicationCollection);
 			if (botCoverageInventory?.status === 429) {
@@ -1632,7 +1655,15 @@ export async function visitSurveyPage(target: Target) {
 					);
 				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
 				if (siteMapDefaultNamespaceBoundary(route)) return true;
-				if (route === protectedApplicationDrawerPath) return hasMarker(snapshot, template, target, exactObjectRead);
+				const cdnLandingNamespace = cdnNamespace && cdnPerformanceNamespace(route);
+				if (cdnLandingNamespace && cdnLandingNamespace !== cdnNamespace)
+					return (
+						cdnDefaultNamespaceBoundary(route) &&
+						snapshot.breadcrumbs.at(-1) === "Performance" &&
+						snapshot.headings.includes("Delivery Resources")
+					);
+				if (route === protectedApplicationDrawerPath || route === endpointPolicyDrawerPath)
+					return hasMarker(snapshot, template, target, exactObjectRead);
 				if (destination === path && strippedProtectedApplicationDrawer(route))
 					return snapshot.botPolicyTableVisible;
 				if (dataReceivers)
@@ -1792,9 +1823,21 @@ export async function visitSurveyPage(target: Target) {
 				siteMapDefaultNamespaceBoundary: true,
 				current,
 			} as const;
+		if (cdnDefaultNamespaceBoundary(finalPath))
+			return {
+				outcome: "unavailable",
+				landing: defaultCdnPerformance,
+				cdnDefaultNamespaceBoundary: true,
+				current,
+			} as const;
 
 		const terminal = terminalView(current);
-		if (terminal && (finalPath === protectedApplicationDrawerPath || strippedProtectedApplicationDrawer(finalPath)))
+		if (
+			terminal &&
+			(finalPath === protectedApplicationDrawerPath ||
+				finalPath === endpointPolicyDrawerPath ||
+				strippedProtectedApplicationDrawer(finalPath))
+		)
 			return { outcome: terminal, current } as const;
 		const normalized = landingTemplate(finalPath);
 		if (normalized !== template) {

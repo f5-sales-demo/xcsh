@@ -436,11 +436,12 @@ export function isHolmesEvidenceOnly(text: string): boolean {
 }
 
 export function holmesPortRecap(question: string, evidence: readonly HolmesXcReadEvidence[]): string | undefined {
+	const includeDifference = /\b(?:by how much|numeric difference|difference between the ports)\b/i.test(question);
 	if (
 		!isHolmesEvidenceOnly(question) ||
 		!/\bports?\b/i.test(question) ||
 		!/\b(?:higher|greater|lower|smaller)\b/i.test(question) ||
-		!/\b(?:by how much|numeric difference|difference between the ports)\b/i.test(question)
+		(!includeDifference && !/\b(?:two|both) (?:reads|results|ports)\b/i.test(question))
 	)
 		return;
 
@@ -464,9 +465,10 @@ export function holmesPortRecap(question: string, evidence: readonly HolmesXcRea
 	const high = `\`${higher.namespace}/${higher.name}\``;
 	const comparison =
 		lower.port === higher.port
-			? `${low} and ${high} both use configured port ${lower.port}. The difference is 0.`
-			: `${low} has the lower configured port (${lower.port}). ${high} has the higher configured port (${higher.port}). The difference is ${higher.port - lower.port}.`;
+			? `${low} and ${high} both use configured port ${lower.port}.`
+			: `${low} has the lower configured port (${lower.port}). ${high} has the higher configured port (${higher.port}).`;
 	const observations = [
+		includeDifference && `The difference is ${higher.port - lower.port}.`,
 		/\bTLS\b/i.test(question) && "A configured port alone does not establish TLS.",
 		/\bhealth(?:y)?\b/i.test(question) && "Current health is unverified by these configuration reads.",
 	];

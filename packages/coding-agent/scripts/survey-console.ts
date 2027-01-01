@@ -17,6 +17,10 @@ import {
 } from "../src/services/chrome-console/billing-usage-survey";
 import { botReportHistoryNamespace } from "../src/services/chrome-console/bot-report-history";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
+import {
+	CDN_DISTRIBUTION_PERFORMANCE_REPORT,
+	cdnPerformanceNamespace,
+} from "../src/services/chrome-console/cdn-performance-survey";
 import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
 import { httpMonitorViewNamespace } from "../src/services/chrome-console/http-monitor-health-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
@@ -27,7 +31,11 @@ import {
 	visitSurveyPage,
 } from "../src/services/chrome-console/survey-browser";
 import { loadSurveyCatalogue } from "../src/services/chrome-console/survey-catalog-release";
-import { prepareSurveyFixtures, SurveyFixtureRateLimited } from "../src/services/chrome-console/survey-fixtures";
+import {
+	prepareSurveyFixtures,
+	qualifyCdnPerformanceFixture,
+	SurveyFixtureRateLimited,
+} from "../src/services/chrome-console/survey-fixtures";
 import {
 	NAMESPACE_DETAIL_TEMPLATE,
 	qualifyNamespaceDetail,
@@ -377,6 +385,23 @@ async function run() {
 					if (summary.status === 401 || summary.status === 403) return { result: { outcome: "access-denied" } };
 					return { result: { outcome: "inconclusive" } };
 				}
+				if (!target && job.template === CDN_DISTRIBUTION_PERFORMANCE_REPORT && values.namespace && client) {
+					const qualified = await qualifyCdnPerformanceFixture(
+						client,
+						{ namespace: values.namespace, tenant, tenantId: tenantIdentity },
+						signal,
+					);
+					assertCurrent();
+					await survey.trace({
+						mode,
+						template: job.template,
+						phase: "fixture-qualification",
+						kind: "cdn_loadbalancer",
+						outcome: "fixture" in qualified ? "verified" : qualified.result.outcome,
+					});
+					if ("result" in qualified) return { result: qualified.result };
+					return { target: catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture }) };
+				}
 				if (target || !client || !verifiedNamespaces.size) return { target };
 				const kind =
 					job.template === NAMESPACE_DETAIL_TEMPLATE
@@ -557,6 +582,7 @@ async function run() {
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
 								auditLogSurveyScope(target.path) ||
+								cdnPerformanceNamespace(target.path) ||
 								billingSummaryDuration(target.path) ||
 								alertsHistoryScope(target.path) ||
 								atiSurveyReads(prefix, target.path) ||
