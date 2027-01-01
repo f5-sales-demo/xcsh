@@ -3,6 +3,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	NAMESPACE_DETAIL_TEMPLATE,
+	qualifyNamespaceDetail,
+	qualifyVirtualSiteDetail,
+} from "../src/services/chrome-console/survey-object-bindings";
+import {
 	openSurvey,
 	retryAfterMs,
 	SurveyCatalog,
@@ -477,4 +482,98 @@ test("a namespace checkpoint resumes without Home and rejects either direction o
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+});
+
+test("namespace detail binds a name only after an exact tenant-scoped detail read", async () => {
+	const signal = new AbortController().signal;
+	const names = new Set(["example", "default"]);
+	const requested: string[] = [];
+	const result = await qualifyNamespaceDetail(
+		{
+			async readNamespace(name, actualSignal, tenantId) {
+				expect(actualSignal).toBe(signal);
+				expect(tenantId).toBe("tenant-verified");
+				requested.push(name);
+				if (name === "default") return;
+				return { metadata: { name }, description: "", spec: {}, uid: undefined };
+			},
+		},
+		names,
+		"tenant-verified",
+		signal,
+	);
+	expect(requested).toEqual(["default", "example"]);
+	expect(result.outcome).toBe("verified");
+	if (result.outcome !== "verified") return;
+	const catalogue = new SurveyCatalog(
+		{ routes: [{ template: NAMESPACE_DETAIL_TEMPLATE, kinds: [], labels: [], object_view: true }], controls: [] },
+		null,
+	);
+	expect(catalogue.plan({ template: NAMESPACE_DETAIL_TEMPLATE }, undefined, {})).toBeUndefined();
+	expect(
+		catalogue.plan({ template: NAMESPACE_DETAIL_TEMPLATE }, undefined, {
+			[NAMESPACE_DETAIL_TEMPLATE]: result.fixture,
+		}),
+	).toEqual({
+		path: NAMESPACE_DETAIL_TEMPLATE.replace("{name}", "example"),
+		subject: { name: "example", namespace: "example", kind: "namespace" },
+	});
+	expect(
+		await qualifyNamespaceDetail(
+			{
+				async readNamespace() {
+					return { metadata: { name: "other" }, description: "", spec: {}, uid: undefined };
+				},
+			},
+			names,
+			"tenant-verified",
+			signal,
+		),
+	).toEqual({ outcome: "unverified" });
+});
+
+test("a default Virtual Sites view uses only a verified same-tenant inherited object", async () => {
+	const signal = new AbortController().signal;
+	const detailReads: string[][] = [];
+	const response = {
+		status: 200,
+		body: {
+			items: [
+				{ name: "foreign", namespace: "shared", tenant: "different" },
+				{ name: "missing-owner", namespace: "shared" },
+				{ name: "verified-site", namespace: "shared", tenant: "tenant-id" },
+			],
+		},
+	};
+	const qualified = await qualifyVirtualSiteDetail(
+		{
+			async readConsoleInventory(_route, namespace) {
+				expect(namespace).toBe("default");
+				return response;
+			},
+			async readTenantVirtualSite(namespace, name) {
+				detailReads.push([namespace, name]);
+				return {
+					status: 200,
+					body: { metadata: { name, namespace }, spec: {}, system_metadata: { tenant: "tenant-id" } },
+				};
+			},
+		},
+		"managed_support",
+		new Set(["default", "shared"]),
+		"tenant",
+		"tenant-id",
+		signal,
+	);
+	expect(detailReads).toEqual([["shared", "verified-site"]]);
+	expect(qualified).toEqual({ outcome: "verified", fixture: { name: "verified-site", namespace: "shared" } });
+	if (qualified.outcome !== "verified") return;
+	const template = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/{name}/config_map";
+	const other = template.replace("virtual_sites", "unrelated");
+	const catalogue = new SurveyCatalog({ routes: [], controls: [] }, null);
+	expect(catalogue.plan({ template: other }, undefined, { [other]: qualified.fixture })).toBeUndefined();
+	expect(catalogue.plan({ template }, undefined, { [template]: qualified.fixture })).toEqual({
+		path: template.replace("{name}", "verified-site"),
+		subject: { namespace: "shared", name: "verified-site", kind: "virtual_site" },
+	});
 });

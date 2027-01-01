@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { HOME, surveyConsoleRequest, surveyFilter, withoutSurveyViewState } from "./routes";
 import type { SurveyProgress } from "./survey-browser";
+import { NAMESPACE_DETAIL_TEMPLATE, virtualSiteSubview } from "./survey-object-bindings";
 
 type Mode = "direct" | "managed_support";
 type Route = {
@@ -162,7 +163,15 @@ export class SurveyCatalog {
 
 	plan(job: SurveyJob, namespace: string | undefined, fixtures: SurveyFixtures) {
 		const route = this.routes.get(job.template);
-		const kind = route?.kinds.length === 1 ? route.kinds[0] : /;objectType=([\w.-]+)\)$/.exec(job.template)?.[1];
+		const virtualSite = virtualSiteSubview(job.template) !== undefined;
+		const kind =
+			job.template === NAMESPACE_DETAIL_TEMPLATE
+				? "namespace"
+				: virtualSite
+					? "virtual_site"
+					: route?.kinds.length === 1
+						? route.kinds[0]
+						: /;objectType=([\w.-]+)\)$/.exec(job.template)?.[1];
 		const fixtureNamespace = typeof this.scope === "string" ? this.scope : undefined;
 		const routeFixture = fixtures[job.template];
 		const fixture =
@@ -178,7 +187,8 @@ export class SurveyCatalog {
 		const fixedNamespace = pageNamespace.exec(page!)?.[1];
 		const fixedSubjectNamespace = /;namespace=([^;{}]+)/.exec(overlay ?? "")?.[1];
 		const expectedNamespace = overlay ? fixedSubjectNamespace : fixedNamespace;
-		if (object && expectedNamespace && expectedNamespace !== ns) return undefined;
+		if (object && expectedNamespace && expectedNamespace !== ns && !(virtualSite && ns === "shared"))
+			return undefined;
 		const fill = (part: string, scope: string | undefined) =>
 			part
 				.replaceAll("{ns}", scope ?? "{ns}")

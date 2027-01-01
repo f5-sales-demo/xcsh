@@ -15,6 +15,7 @@ import {
 	surveyFilterValue,
 	withoutSurveyViewState,
 } from "./routes";
+import { NAMESPACE_DETAIL_TEMPLATE, virtualSiteSubview } from "./survey-object-bindings";
 import {
 	retryAfterMs,
 	type SurveyCatalog,
@@ -792,6 +793,12 @@ async function readBotCoverageInventory(target: Target, namespace: string) {
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
+	const namespaceDetail = template === NAMESPACE_DETAIL_TEMPLATE && target.subject?.kind === "namespace";
+	const namespaceNotFound = (route: string) => namespaceDetail && route === "/web/page_not_found";
+	const virtualSubview = target.subject?.kind === "virtual_site" ? virtualSiteSubview(template) : undefined;
+	const virtualLanding = virtualSubview === "" ? path + "/site_map" : path;
+	const virtualInventory =
+		virtualSubview === undefined ? undefined : prefix + "/api/config/namespaces/default/virtual_sites";
 	const siteNamespace = siteMapNamespace(path);
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
 	const accessLogPaths =
@@ -950,6 +957,7 @@ export async function visitSurveyPage(target: Target) {
 						(!source.search &&
 							((method === "POST" && readPaths?.includes(source.pathname)) ||
 								(method === "GET" && source.pathname === botDeploymentListPath))) ||
+						(method === "GET" && source.pathname === virtualInventory) ||
 						(method === "GET" &&
 							source.pathname === botPolicy?.read &&
 							source.searchParams.size === 1 &&
@@ -1005,6 +1013,7 @@ export async function visitSurveyPage(target: Target) {
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
+			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
@@ -1257,7 +1266,13 @@ export async function visitSurveyPage(target: Target) {
 											? "bot-policy-panel-and-list"
 											: "destination-marker",
 			(snapshot, route) => {
-				if (terminalView(snapshot) !== undefined) return true;
+				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
+				if (virtualInventory)
+					return (
+						route === virtualLanding &&
+						inspectedReads.has(virtualInventory) &&
+						snapshot.controls.some(control => control.href && routePath(control.href, target) === virtualLanding)
+					);
 				if (botCoverageNamespace)
 					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
 				if (waapPaths && waapScope) {
@@ -1305,6 +1320,7 @@ export async function visitSurveyPage(target: Target) {
 		const finalPath = landing();
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
 		if (!current) return { outcome: target.subject ? "subject-unconfirmed" : "inconclusive" } as const;
+		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
 
 		const normalized = landingTemplate(finalPath);
 		if (normalized !== template) {
