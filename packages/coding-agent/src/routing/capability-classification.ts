@@ -197,6 +197,62 @@ export function unquotedCapabilityText(text: string): string {
 	return text.replace(capabilityQuotes, " ");
 }
 
+function isQuotedPluginOperation(quote: string): boolean {
+	const operation = quote.replace(/^[\x60"'“‘]+/, "").trimStart();
+	return (
+		pluginSetupLead.test(operation) ||
+		pluginInstallPreview.test(operation) ||
+		/^(?:(?:xcsh\s+plugin|\/plugins)\s+)?(?:install|uninstall|enable|disable|upgrade|remove)\s+/i.test(operation)
+	);
+}
+
+function marketplaceMatchingText(text: string): string {
+	return text.replace(capabilityQuotes, quote => (isQuotedPluginOperation(quote) ? " " : quote));
+}
+
+export function quotedPluginExplanation(question: string): { message?: string } | undefined {
+	const quotes = [...question.matchAll(capabilityQuotes)].filter(quote => isQuotedPluginOperation(quote[0]));
+	const [quote] = quotes;
+	if (!quote || quotes.length !== 1) return;
+	const text = question.slice(0, quote.index) + "\uFFFC" + question.slice(quote.index + quote[0].length);
+	const direct =
+		/^\s*(?:please\s+)?(?:what does\s+\uFFFC\s+(?:mean|do)|explain\s+(?:the meaning of\s+)?\uFFFC)[.!?]?\s*$/i.test(
+			text,
+		);
+	const speaker =
+		/^\s*(?:(?:a|the|my) (?:teammate|colleague|coworker|user|reviewer)|someone|they)\s+(?:wrote|said|asked)\s*:?\s*\uFFFC\s*[.!?]?\s*/i.exec(
+			text,
+		);
+	const explanation =
+		speaker &&
+		text.slice(speaker[0].length).replace(/\b(?:this|that) (?:sentence|command|request|instruction)\b/i, "it");
+	if (
+		!direct &&
+		(!explanation ||
+			!/^(?:please\s+)?(?:explain what it means|what does it (?:mean|do))[.!?]?\s*$/i.test(explanation))
+	)
+		return;
+
+	const operation = quote[0].replace(/^[\x60"'“‘]+|[\x60"'”’]+$/g, "").trim();
+	const natural = pluginSetupTarget.exec(operation);
+	const command =
+		/^(?:xcsh\s+plugin|\/plugins)\s+install\s+(?:--scope[ =]+(user|project)\s+)?([a-z0-9_.-]+@[a-z0-9_.-]+)(?:\s+--scope[ =]+(user|project))?[.!?]?$/i.exec(
+			operation,
+		);
+	const plugin = command?.[2] ?? natural?.[1];
+	if (!plugin?.includes("@") || (command?.[1] && command[3])) return {};
+	const scope = (command?.[1] ?? command?.[3] ?? natural?.[2] ?? (command ? "user" : undefined))?.toLowerCase();
+	if (scope === "project" || scope === "user") {
+		const destination = scope === "project" ? "the current project" : "the user's plugin registry";
+		return {
+			message: `The quoted instruction asks to install ${plugin} in ${scope} scope, which applies to ${destination}.`,
+		};
+	}
+	return {
+		message: `The quoted instruction asks to install ${plugin}. It leaves the installation scope unspecified.`,
+	};
+}
+
 export function isChromeConsoleOperation(text: string): boolean {
 	return chromeConsoleIntent(unquotedCapabilityText(text));
 }
@@ -366,15 +422,15 @@ function candidateIdentity(candidate: CapabilityCandidate): string | undefined {
 	return candidate.nativeTool ?? candidate.capability?.name ?? candidate.plugin?.name;
 }
 
-function excluded(clause: CapabilityClause, candidate: CapabilityCandidate): boolean {
+function excluded(clause: CapabilityClause, candidate: CapabilityCandidate, matchingText: string): boolean {
 	if (
 		clause.pluginInstallReview &&
 		(!candidate.plugin || candidate.capability || candidate.id !== `plugin:${clause.pluginInstallReview}`)
 	)
 		return true;
-	const positive = terms(clause.positive);
+	const positive = terms(matchingText);
 	const name = terms(candidate.plugin?.name ?? candidateIdentity(candidate) ?? "");
-	if (!catalogQualifier(clause.positive, candidate)) return true;
+	if (!catalogQualifier(matchingText, candidate)) return true;
 	if (candidate.nativeTool === CLOUDSTATUS_TOOL_NAME && !clause.cloudstatus) return true;
 	if (candidate.nativeTool === MAP_TOOL_NAME && mapExcluded(clause.text)) return true;
 	const excludedSubject = clause.constraints.some(({ text }) => {
@@ -391,13 +447,13 @@ function excluded(clause: CapabilityClause, candidate: CapabilityCandidate): boo
 		candidate.plugin &&
 		cloudProviders.has(candidate.plugin.name) &&
 		containsPhrase(positive, "terraform") &&
-		!/\b(?:in|using|through) (?:the )?(?:azure|aws|gcloud|google cloud) (?:cli|console)\b/i.test(clause.positive)
+		!/\b(?:in|using|through) (?:the )?(?:azure|aws|gcloud|google cloud) (?:cli|console)\b/i.test(matchingText)
 	)
 		return true;
 	return (
 		candidate.plugin?.name === "github" &&
-		/\b(?:local git|git history|git log)\b/i.test(clause.positive) &&
-		!/\b(?:pull requests?|PRs?|GitHub issues?|GitHub checks?)\b/i.test(clause.positive)
+		/\b(?:local git|git history|git log)\b/i.test(matchingText) &&
+		!/\b(?:pull requests?|PRs?|GitHub issues?|GitHub checks?)\b/i.test(matchingText)
 	);
 }
 
@@ -493,11 +549,17 @@ export function retrieveCapabilities(
 				chromeConsoleIntent(quote[0].replace(/^[^\w]+|[^\w]+$/g, "")),
 			);
 		const ranks = rankTools?.(clause.positive) ?? [];
+		const marketplaceText = marketplaceMatchingText(clause.positive);
+		const marketplaceRanks = marketplaceText === clause.positive ? ranks : (rankTools?.(marketplaceText) ?? []);
 		matches.set(
 			clause.id,
 			candidates
 				.flatMap(candidate => {
-					if (excluded(clause, candidate) || (candidate.nativeTool === "xcsh_docs" && !clause.documentation))
+					const matchingText = candidate.plugin ? marketplaceText : clause.positive;
+					if (
+						excluded(clause, candidate, matchingText) ||
+						(candidate.nativeTool === "xcsh_docs" && !clause.documentation)
+					)
 						return [];
 					if (consoleIntent)
 						return isInstalledChromeConsole(candidate) ||
@@ -518,10 +580,10 @@ export function retrieveCapabilities(
 					const direct =
 						candidate.nativeTool === "xcsh_docs" && clause.documentation
 							? 95
-							: anchorScore(clause.positive, candidate);
+							: anchorScore(matchingText, candidate);
 					const tool =
 						candidate.nativeTool ?? (candidate.capability?.kind === "tool" ? candidate.capability.name : "");
-					const rank = ranks.indexOf(tool);
+					const rank = (candidate.plugin ? marketplaceRanks : ranks).indexOf(tool);
 					const score = direct * 20 + (rank < 0 ? 0 : Math.max(1, candidateLimit - rank));
 					return score ? [{ candidate, score }] : [];
 				})
@@ -623,13 +685,21 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 		const console =
 			isChromeConsoleTool(candidate) ||
 			(isChromeConsoleDependency(candidate) && chromeConsoleOpenIntent(unquotedCapabilityText(clause.positive)));
-		const quotes = console ? [...clause.text.matchAll(capabilityQuotes)] : [];
+		const quotes =
+			console || candidate.plugin
+				? [...clause.text.matchAll(capabilityQuotes)].filter(quote => console || isQuotedPluginOperation(quote[0]))
+				: [];
 		let grounded = false;
 		for (let index = clause.text.indexOf(evidence); index >= 0; index = clause.text.indexOf(evidence, index + 1)) {
 			if (quotes.some(quote => index >= quote.index && index < quote.index + quote[0].length)) continue;
 			const start = clause.start + index;
 			const end = start + evidence.length;
 			let positive = evidence;
+			for (const quote of quotes) {
+				const from = Math.max(0, quote.index - index);
+				const to = Math.min(evidence.length, quote.index + quote[0].length - index);
+				if (from < to) positive = positive.slice(0, from) + " ".repeat(to - from) + positive.slice(to);
+			}
 			for (const constraint of [...clause.constraints].reverse()) {
 				if (constraint.end <= start || constraint.start >= end) continue;
 				const from = Math.max(0, constraint.start - start);
@@ -678,7 +748,7 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 						other.id !== candidate.id &&
 						other.plugin?.name === candidate.plugin?.name &&
 						!other.capability &&
-						catalogQualifier(clause.positive, other)
+						catalogQualifier(marketplaceMatchingText(clause.positive), other)
 							? [other]
 							: [],
 					)

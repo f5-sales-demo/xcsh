@@ -361,6 +361,7 @@ import {
 	prepareCapabilityNativeCall,
 	prepareGroundedDocumentationCall,
 	prepareSchemaDocumentationCall,
+	quotedPluginExplanation,
 	retrieveCapabilities,
 	terraformLoadBalancerExampleUri,
 	validateCapabilitySelection,
@@ -5216,6 +5217,7 @@ export class AgentSession {
 				projectDocsClarification(request, pending.draft, pending.missing)) ||
 			projectDocsIntent(request, this.#projectDocsReference());
 		if (intent.kind !== "other") {
+			if (quotedPluginExplanation(request)) return { kind: "other" };
 			const { clauses } = analyzeCapabilityRequest(
 				request,
 				this.#hasRecentDocs(),
@@ -8193,7 +8195,23 @@ export class AgentSession {
 				? resolveXcContextIntent(rawHumanQuestion, xcContext, xcContextTenant(execution))
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
-			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			const scopedQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			const quotedExplanation =
+				scopedQuestion &&
+				message.role === "user" &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				!this.#planModeState?.enabled &&
+				!isRestrictedCapabilityRequest(scopedQuestion)
+					? quotedPluginExplanation(scopedQuestion)
+					: undefined;
+			if (message.role === "user" && quotedExplanation?.message) {
+				await this.#publishLocalTurn(message, inventoryMessage(quotedExplanation.message, {}));
+				this.#turnPhase.settle("stop");
+				settled = true;
+				return;
+			}
+			const humanQuestion = quotedExplanation ? null : scopedQuestion;
 			const capabilityRequest = humanQuestion
 				? analyzeCapabilityRequest(
 						humanQuestion,
@@ -8761,7 +8779,7 @@ export class AgentSession {
 			// terminal for this turn so the model cannot substitute web search or a guess.
 			let apiCatalogPreflight: ApiCatalogPreflightResult | null = null;
 			let terraformPreflight: ProviderReleaseMetadata | null = null;
-			if (message.role === "user" && !tlsReviewRequested) {
+			if (message.role === "user" && !tlsReviewRequested && !quotedExplanation) {
 				const controller = new AbortController();
 				this.#terraformPreflightControllers.add(controller);
 				try {
@@ -9324,6 +9342,7 @@ export class AgentSession {
 						}
 					: undefined;
 			const agentPromptOptions =
+				quotedExplanation ||
 				toolFreeResponse ||
 				preparedResponse ||
 				poolReadAnswer ||
@@ -9335,6 +9354,7 @@ export class AgentSession {
 				options?.responseMedia?.length
 					? {
 							toolFreeResponse,
+							tools: quotedExplanation ? [] : undefined,
 							preparedResponse: routedResponse,
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
