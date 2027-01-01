@@ -202,11 +202,13 @@ export function retryAfterMs(value: string | undefined, attempt: number, now = D
 export async function surveyAttempts<T extends { result: SurveyResult }>(
 	visit: (attempt: number) => Promise<T>,
 	signal: AbortSignal,
+	options: { deferInconclusive?: boolean } = {},
 ): Promise<T> {
 	for (let attempt = 0; ; attempt++) {
 		signal.throwIfAborted();
 		const receipt = await visit(attempt);
 		const { result } = receipt;
+		if (result.outcome === "inconclusive" && options.deferInconclusive) return receipt;
 		if (result.outcome !== "rate-limited" && result.outcome !== "inconclusive") return receipt;
 		const wait = Math.max(retryAfterMs(undefined, attempt), result.retryAfterMs ?? 0);
 		if (attempt === 2 || wait > 60_000) {

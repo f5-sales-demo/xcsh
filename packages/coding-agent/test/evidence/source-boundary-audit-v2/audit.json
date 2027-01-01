@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "282ee0be3c1dac661e4dc239fe04641342afbf23",
+  "revision": "4f2e4db5f4e87092ae896ff0e9ec5f2719e83a97",
   "fingerprint": "bd3fcdbc78f7ac4e61663878e6d9875b1be614d7e00a4e264462b7a94518d767",
   "counts": {
     "total": 289,
@@ -12469,6 +12469,7 @@
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/capability-classification.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-fixtures.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
