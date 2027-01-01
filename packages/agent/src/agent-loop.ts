@@ -579,7 +579,7 @@ async function runLoop(
 					completedTools,
 					toolKey,
 				);
-				const streamingDispatch = config.model.api === "openai-codex-responses";
+				const streamingDispatch = config.model.api === "openai-codex-responses" && selectedToolChoice !== "none";
 				const responseController = new AbortController();
 				const responseSignal = signal
 					? AbortSignal.any([signal, responseController.signal])
@@ -1088,7 +1088,8 @@ async function streamAssistantResponse(
 
 	const dynamicToolChoice = config.getToolChoice?.();
 	const selectedToolChoice = dynamicToolChoice ?? config.toolChoice;
-	if (preparedAnswer) llmContext.tools = undefined;
+	const suppressToolCalls = selectedToolChoice === "none";
+	if (preparedAnswer || suppressToolCalls) llmContext.tools = undefined;
 	checkCapacity?.(llmContext, { ...config, signal, toolChoice: selectedToolChoice });
 	const requestNamedTool = async (
 		attemptContext: Context,
@@ -1328,14 +1329,8 @@ async function streamAssistantResponse(
 			message.preparedAnswerFor = localTranscriptFor;
 			message.providerPayload = undefined;
 		}
-		const content = message.content.filter(block => block.type !== "toolCall");
-		if (content.length !== message.content.length) {
-			const textOnly = {
-				...message,
-				content,
-				providerPayload: undefined,
-				stopReason: message.stopReason === "toolUse" ? ("stop" as const) : message.stopReason,
-			};
+		const textOnly = withoutToolCalls(message);
+		if (textOnly !== message) {
 			markEmptyAssistantCompletion(textOnly);
 			context.messages.push(textOnly);
 			stream.push({ type: "message_start", message: textOnly });
@@ -1352,6 +1347,7 @@ async function streamAssistantResponse(
 		return message;
 	}
 	const tAfterStream = performance.now();
+	const admittedMessage = (message: AssistantMessage) => (suppressToolCalls ? withoutToolCalls(message) : message);
 
 	let partialMessage: AssistantMessage | null = null;
 	let addedPartial = false;
@@ -1407,7 +1403,7 @@ async function streamAssistantResponse(
 
 		switch (event.type) {
 			case "start":
-				partialMessage = event.partial;
+				partialMessage = admittedMessage(event.partial);
 				assistantIndex = context.messages.length;
 				context.messages.push(partialMessage);
 				addedPartial = true;
@@ -1428,8 +1424,9 @@ async function streamAssistantResponse(
 			// hosts can render live activity instead of a silent wait.
 			case "server_tool_start":
 			case "server_tool_end":
+				if (suppressToolCalls && event.type.startsWith("toolcall_")) continue;
 				if (partialMessage) {
-					partialMessage = event.partial;
+					partialMessage = admittedMessage(event.partial);
 					context.messages[assistantIndex] = partialMessage;
 					config.onAssistantMessageEvent?.(partialMessage, event);
 					if (
@@ -1465,7 +1462,7 @@ async function streamAssistantResponse(
 
 			case "done":
 			case "error": {
-				const received = await response.result();
+				const received = admittedMessage(await response.result());
 				if (
 					checkCapacity &&
 					!unsafeServerToolActivity &&
@@ -1510,7 +1507,18 @@ async function streamAssistantResponse(
 		}
 	}
 
-	return await response.result();
+	return admittedMessage(await response.result());
+}
+
+function withoutToolCalls(message: AssistantMessage): AssistantMessage {
+	const content = message.content.filter(block => block.type !== "toolCall");
+	if (content.length === message.content.length) return message;
+	return {
+		...message,
+		content,
+		providerPayload: undefined,
+		stopReason: message.stopReason === "toolUse" ? "stop" : message.stopReason,
+	};
 }
 
 /**
