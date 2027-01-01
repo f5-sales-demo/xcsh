@@ -83,8 +83,8 @@ afterEach(() => {
 	imagePreviewCache.clear();
 });
 
-async function fixture(prefixRows = 0) {
-	const terminal = new GraphicsTerminal(12, 8);
+async function fixture(prefixRows = 0, width = 12) {
+	const terminal = new GraphicsTerminal(width, 8);
 	const ui = new TUI(terminal);
 	const viewport = new TranscriptViewport(
 		() => "image-scroll",
@@ -112,7 +112,7 @@ async function fixture(prefixRows = 0) {
 		await new Promise<void>(resolve => setImmediate(resolve));
 		await terminal.flush();
 	};
-	await image.ready(12);
+	await image.ready(width);
 	ui.start();
 	await settle();
 	return { terminal, ui, viewport, tail, settle, close: () => ui.stop() };
@@ -208,6 +208,145 @@ test("retires hidden transcript graphics in a fullscreen overlay and restores th
 		f.close();
 	}
 });
+
+test.each([1, 4])("composites a %i-row floating panel over a transcript image", async height => {
+	const f = await fixture(0, 60);
+	try {
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(true);
+		const panel = f.ui.showOverlay(new Rows(height, "picker"), { row: 0, col: 0, width: 20 });
+		await f.settle();
+		expect((await f.terminal.flushAndGetViewport()).join("\n")).toContain("picker-0");
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(false);
+		panel.setHidden(true);
+		await f.settle();
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(true);
+		panel.setHidden(false);
+		await f.settle();
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(false);
+		panel.hide();
+		await f.settle();
+		expect([...f.terminal.placements.values()].filter(id => id === IMAGE_ID)).toHaveLength(1);
+	} finally {
+		f.close();
+	}
+});
+
+test("paints panel text beside a disjoint image on a wide terminal", async () => {
+	const f = await fixture(0, 200);
+	try {
+		const panel = f.ui.showOverlay(new Rows(4, "picker"), { row: 0, col: 135, width: 35 });
+		await f.settle();
+		expect((await f.terminal.flushAndGetViewport()).join("\n")).toContain("picker-3");
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(true);
+		panel.hide();
+		await f.settle();
+		expect([...f.terminal.placements.values()].filter(id => id === IMAGE_ID)).toHaveLength(1);
+	} finally {
+		f.close();
+	}
+});
+
+test("restores a panel's own image when a higher panel closes", async () => {
+	const f = await fixture(0, 60);
+	const image = new Image(
+		fineLinePng(80, 30).toString("base64"),
+		"image/png",
+		{ fallbackColor: text => text },
+		{ imageId: 32, maxWidthCells: 8 },
+	);
+	try {
+		await image.ready(20);
+		const lower = f.ui.showOverlay(image, { row: 0, col: 0, width: 20 });
+		await f.settle();
+		expect(f.terminal.resident.has(32)).toBe(true);
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(false);
+		const upper = f.ui.showOverlay(new Rows(4, "front"), { row: 0, col: 0, width: 20 });
+		await f.settle();
+		expect(f.terminal.resident.has(32)).toBe(false);
+		upper.hide();
+		await f.settle();
+		expect(f.terminal.resident.has(32)).toBe(true);
+		lower.hide();
+		await f.settle();
+		expect(f.terminal.resident.has(32)).toBe(false);
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(true);
+	} finally {
+		f.close();
+	}
+});
+
+test("keeps multiple managed drawings that share a composited row", async () => {
+	const f = await fixture(0, 200);
+	const image = new Image(
+		fineLinePng(100, 40).toString("base64"),
+		"image/png",
+		{ fallbackColor: text => text },
+		{ imageId: 32, maxWidthCells: 10 },
+	);
+	try {
+		await image.ready(35);
+		const companion = f.ui.showOverlay(image, { row: 0, col: 135, width: 35 });
+		await f.settle();
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(true);
+		expect(f.terminal.resident.has(32)).toBe(true);
+		const front = f.ui.showOverlay(new Rows(4, "front"), { row: 0, col: 0, width: 20 });
+		await f.settle();
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(false);
+		expect(f.terminal.resident.has(32)).toBe(true);
+		front.hide();
+		companion.hide();
+		await f.settle();
+		expect([...f.terminal.placements.values()]).toEqual([IMAGE_ID]);
+	} finally {
+		f.close();
+	}
+});
+
+test("re-evaluates image coverage when a floating panel moves on resize", async () => {
+	const f = await fixture(0, 60);
+	try {
+		const panel = f.ui.showOverlay(new Rows(4, "picker"), { row: 0, col: 30, width: 20 });
+		await f.settle();
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(true);
+		f.terminal.resize(24, 8);
+		await f.settle();
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(false);
+		f.terminal.resize(60, 8);
+		await f.settle();
+		expect(f.terminal.resident.has(IMAGE_ID)).toBe(true);
+		panel.hide();
+	} finally {
+		f.close();
+	}
+});
+
+test.each([ImageProtocol.Iterm2, ImageProtocol.Sixel])(
+	"clears a covered %s raster in the visible viewport once",
+	async protocol => {
+		terminalInfo.imageProtocol = protocol;
+		const hasRaster = (output: string) =>
+			protocol === ImageProtocol.Iterm2 ? output.includes("\x1b]1337;File=") : /\x1bP[\d;]*q/u.test(output);
+		const f = await fixture(0, 60);
+		try {
+			expect(hasRaster(f.terminal.writes.join(""))).toBe(true);
+			f.terminal.writes = [];
+			const panel = f.ui.showOverlay(new Rows(1, "picker"), { row: 0, col: 0, width: 20 });
+			await f.settle();
+			expect(f.terminal.writes.join("")).toContain("\x1b[2J");
+			expect(f.terminal.writes.join("")).not.toContain("\x1b[3J");
+			expect(hasRaster(f.terminal.writes.join(""))).toBe(false);
+			f.terminal.writes = [];
+			f.ui.requestRender();
+			await f.settle();
+			expect(f.terminal.writes.join("")).not.toContain("\x1b[2J");
+			panel.hide();
+			await f.settle();
+			expect(hasRaster(f.terminal.writes.join(""))).toBe(true);
+		} finally {
+			f.close();
+		}
+	},
+);
 
 test.each([
 	[100, 8, 3],

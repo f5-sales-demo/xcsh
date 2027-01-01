@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d9b802d1c9b8a286db9524cf02c3ecfb2e5e8792",
-  "fingerprint": "f158e39701f74127f9e885f9ca2af3f7eae30aab4103a3231cfa25cb1dda4ccb",
+  "revision": "9ba002b8af0db8e215f4188bbb0b067b0bc8031f",
+  "fingerprint": "b9e67495cf889e7c93b994875a35444bce2491a8fe19c8d38f128b902be8cc21",
   "counts": {
     "total": 292,
     "components": 136,
@@ -18857,7 +18857,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "2a5b9d8c6752b6f390a51403212bba3486e61873dfbec8ae78bb7b8f55db3ccf",
+      "sha256": "6d42f61ef16bca63f87b5c8da17313a292113ad8baa5c5860a1da2a84d814d52",
       "exports": [
         "Image",
         "ImageOptions",
@@ -21123,9 +21123,11 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c477b90fa60857be7dc3ff6e882497adb6a61d21024fe60cab65a60dc873c17e",
+      "sha256": "e04d9e6c2781950b5e006147f7d51a982ab98ed794ec97475588ac7422a98279",
       "exports": [
         "imageFrameMarker",
+        "losesRasterDrawing",
+        "maskOverlayImages",
         "projectImageFrames",
         "visibleImageIds"
       ],
@@ -21920,7 +21922,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "191703ae0e7b5af37183cdb1edc5cac6636e09969f4cda4a06effc4faa950829",
+      "sha256": "73cf0c6d5a9410a22ffdb0a4a8c82ccc4c55ae6216f6519f0ec1a3e0940a9521",
       "exports": [
         "CellDimensions",
         "ImageDimensions",
@@ -22257,7 +22259,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "0ba0c04621024ddc456b44f98fb4882498f4619db29db864b7fbedb08fd4f747",
+      "sha256": "d837177b9717a18958b68181ce00e597103a9e400880377f8e6d605446eab813",
       "exports": [
         "CURSOR_MARKER",
         "Component",

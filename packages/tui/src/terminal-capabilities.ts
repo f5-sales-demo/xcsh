@@ -668,7 +668,7 @@ export function renderImage(
 	base64Data: string,
 	imageDimensions: ImageDimensions,
 	options: ImageRenderOptions = {},
-): { sequence: string; rows: number } | null {
+): { sequence: string; rows: number; columns: number } | null {
 	if (!TERMINAL.imageProtocol) {
 		return null;
 	}
@@ -687,7 +687,7 @@ export function renderImage(
 			imageId: options.imageId,
 			placementId: options.placementId,
 		});
-		return { sequence, rows: fit.rows };
+		return { sequence, rows: fit.rows, columns: fit.columns };
 	}
 
 	if (TERMINAL.imageProtocol === ImageProtocol.Sixel) {
@@ -696,7 +696,7 @@ export function renderImage(
 			const targetHeightPx = Math.max(1, fit.rows * cellDims.heightPx);
 			const decoded = new Uint8Array(Buffer.from(base64Data, "base64"));
 			const sequence = encodeSixel(decoded, targetWidthPx, targetHeightPx);
-			return { sequence, rows: fit.rows };
+			return { sequence, rows: fit.rows, columns: fit.columns };
 		} catch {
 			return null;
 		}
@@ -707,7 +707,7 @@ export function renderImage(
 			height: fit.rows,
 			preserveAspectRatio: options.preserveAspectRatio ?? true,
 		});
-		return { sequence, rows: fit.rows };
+		return { sequence, rows: fit.rows, columns: fit.columns };
 	}
 
 	return null;
