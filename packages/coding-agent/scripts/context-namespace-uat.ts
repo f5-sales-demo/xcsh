@@ -679,7 +679,12 @@ async function runInventoryNavigation(fixture: Fixture, profile: Profile) {
 	`,
 	);
 	profile.env.BUN_OPTIONS = `--preload ${preload}`;
-	const app = terminalSession(profile, ["--context", profileIds.delegated, "--model-family", "openai-codex/openai"]);
+	const app = terminalSession(profile, [
+		"--login-profile",
+		profileIds.delegated,
+		"--model-family",
+		"openai-codex/openai",
+	]);
 	const command = "/inventory waap load-balancers http-load-balancers";
 	const click = (label: string) => {
 		const lines = app.screen().split("\n");
@@ -1186,7 +1191,7 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 	receipts.push({ name: "startup transcript replay", reads: fixture.requests.length, writes: 0 });
 }
 
-async function runScenarios(fixture: Fixture, profile: Profile, contexts: string) {
+async function runScenarios(fixture: Fixture, profile: Profile, loginProfilesDir: string) {
 	let app = terminalSession(profile, []);
 	const { options, requests, objects, server } = fixture;
 	const captureView = async (name: string, columns: number, rows: number) => {
@@ -2048,7 +2053,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await list("operating", "operating-only");
 				options.discovery = "normal";
 				await Bun.write(
-					join(contexts, `${profileIds.plain}.json`),
+					join(loginProfilesDir, `${profileIds.plain}.json`),
 					JSON.stringify(savedProfile("plain", server.url.origin)),
 				);
 				await applyProfile(profileIds.plain);
@@ -2066,23 +2071,23 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		[
 			"wizard cancellation preserves outgoing scope and a saved profile can be applied later",
 			async () => {
-				const before = await readdir(contexts);
+				const before = await readdir(loginProfilesDir);
 				await app.command("/login create");
 				await app.wait("Operating tenant API URL");
 				app.send(esc);
 				await closePicker("Operating tenant API URL");
-				assert.deepEqual(await readdir(contexts), before);
+				assert.deepEqual(await readdir(loginProfilesDir), before);
 				await app.command("/login create");
 				await app.wait("Operating tenant API URL");
 				app.send(server.url.origin, enter);
 				await app.wait("API token");
 				app.send(credentials.wizard, enter);
 				await picker("alpha", "bravo");
-				assert.equal((await readdir(contexts)).length, before.length + 1);
+				assert.equal((await readdir(loginProfilesDir)).length, before.length + 1);
 				app.send(esc);
 				await closePicker("Search managed tenants:");
 				await list("operating", "operating-only", "plain");
-				const saved = (await readdir(contexts)).filter(file => !before.includes(file));
+				const saved = (await readdir(loginProfilesDir)).filter(file => !before.includes(file));
 				assert.equal(saved.length, 1);
 				wizardProfileId = saved[0].slice(0, -".json".length);
 				await app.command(`/login activate ${wizardProfileId}`);
@@ -2101,7 +2106,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"profile reports, save-only edit, same-origin rotation and endpoint changes",
 			async () => {
 				const id = wizardProfileId;
-				const file = join(contexts, `${id}.json`);
+				const file = join(loginProfilesDir, `${id}.json`);
 				const before = await journal("alpha", "alpha-only", id);
 				for (const [command, title, line] of [
 					["show", "Profile details", `API URL: ${server.url.origin}`],
@@ -2172,7 +2177,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"explicit startup selects operating and namespace hints follow verified inventory",
 			async () => {
 				const after = requests.length;
-				await replay("--context", profileIds.delegated);
+				await replay("--login-profile", profileIds.delegated);
 				await app.wait("127:default");
 				assert.equal(overviewRequests(after, "operating").length, 0);
 				assert.equal(
@@ -2246,7 +2251,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"tenant overview handles failures and repeats with mouse and keyboard at a narrow width",
 			async () => {
 				if (!app.resize) return;
-				await replay("--context", profileIds.delegated, "--tools", TENANT_OVERVIEW_TOOL);
+				await replay("--login-profile", profileIds.delegated, "--tools", TENANT_OVERVIEW_TOOL);
 				app.resize(44, 52);
 				const view = () => app.screen();
 				const click = (marker: string) => {
@@ -2646,9 +2651,9 @@ try {
 			profile.env.HOME = profile.root;
 			profile.env.PI_CONFIG_DIR = "config";
 			profile.env.NODE_EXTRA_CA_CERTS = certificate;
-			const contexts = join(profile.env.XDG_CONFIG_HOME, "xcsh", "contexts");
-			await mkdir(contexts, { recursive: true, mode: 0o700 });
-			const file = join(contexts, `${profileIds.delegated}.json`);
+			const loginProfilesDir = join(profile.env.XDG_CONFIG_HOME, "xcsh", "login-profiles");
+			await mkdir(loginProfilesDir, { recursive: true, mode: 0o700 });
+			const file = join(loginProfilesDir, `${profileIds.delegated}.json`);
 			const saved = JSON.stringify(savedProfile("delegated", fixture.server.url.origin));
 			await Bun.write(file, saved);
 			if (searchOnly) {
@@ -2660,7 +2665,7 @@ try {
 				fixture.options.familyCatalog = true;
 				await configureLiteLLM(fixture, profile);
 				const app = terminalSession(profile, [
-					"--context",
+					"--login-profile",
 					profileIds.delegated,
 					"--model-family",
 					"litellm/openai",
@@ -2687,7 +2692,7 @@ try {
 				}
 			} else if (consoleRouting) await runConsoleRouting(fixture, profile);
 			else if (startupTranscript) await runStartupTranscript(fixture, profile);
-			else await runScenarios(fixture, profile, contexts);
+			else await runScenarios(fixture, profile, loginProfilesDir);
 			assert.equal(await readFile(file, "utf8"), saved, "Session actions left the saved base profile intact");
 		} finally {
 			await rm(profile.root, { recursive: true, force: true });
