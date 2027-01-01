@@ -58,6 +58,8 @@ export interface InventoryResults {
 	unclassified: number;
 	incomplete: boolean;
 	namespaceFailures?: number;
+	/** HTTP outcome of an exact named Origin Pool read. */
+	originPoolReadStatus?: 401 | 403 | 404;
 }
 
 export interface InventoryCard extends InventoryResults {

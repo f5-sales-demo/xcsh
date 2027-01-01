@@ -1,6 +1,7 @@
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
 import { apiFields } from "../tools/xcsh-api-presentation";
 import {
+	ConsoleInventoryError,
 	type ConsoleRow,
 	type InventorySubject,
 	inventoryCollectionRows,
@@ -36,12 +37,14 @@ async function readNamedPool(
 	name: string,
 	signal: AbortSignal,
 ) {
-	const result = readNamed(
-		await client.readOriginPoolInventoryObject("pool", query.namespace, name, signal),
-		scope,
-		name,
-	);
-	return inventoryCollectionRows(result ? [result] : [], query, scope, true);
+	const response = await client.readOriginPoolInventoryObject("pool", query.namespace, name, signal);
+	if (response.status === 401 || response.status === 403)
+		throw new ConsoleInventoryError("denied", "Access to this inventory was denied.", response.status);
+	const object = readNamed(response, scope, name);
+	return {
+		...inventoryCollectionRows(object ? [object] : [], query, scope, true),
+		...(response.status === 404 && { originPoolReadStatus: 404 as const }),
+	};
 }
 
 export async function readOriginPoolInventory(
@@ -53,8 +56,11 @@ export async function readOriginPoolInventory(
 ) {
 	const name = query.filters.exactName;
 	if (isInventoryObjectName(name)) {
-		const { rows, incomplete } = await readNamedPool(client, query, scope, name, signal);
-		return projectConsoleRows(rows, query, incomplete, scope.secrets, scope.contextUsername);
+		const { rows, incomplete, originPoolReadStatus } = await readNamedPool(client, query, scope, name, signal);
+		return {
+			...projectConsoleRows(rows, query, incomplete, scope.secrets, scope.contextUsername),
+			...(originPoolReadStatus && { originPoolReadStatus }),
+		};
 	}
 	const response = await client.readConsoleInventory(route.id, query.namespace, signal, {
 		systemMetadata: query.columns.some(id => id === "creatorId" || id === "createdAt" || id === "modifiedAt"),

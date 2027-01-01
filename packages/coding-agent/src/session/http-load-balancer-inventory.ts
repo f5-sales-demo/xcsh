@@ -59,26 +59,49 @@ export function findInventoryCard(branch: readonly SessionEntry[], scope: string
 	}
 }
 
-export function findAdjacentInventoryCards(branch: readonly SessionEntry[], scope: string) {
+export function findAdjacentInventoryCards(branch: readonly SessionEntry[], scope: string, includeUnavailable = false) {
 	const cards: InventoryCard[] = [];
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index]!;
 		if (entry.type === "login_change" || (entry.type === "message" && entry.message.role === "user")) break;
 		if (entry.type !== "custom_message" || entry.customType !== INVENTORY_TRANSCRIPT) continue;
 		const card = inventoryCard(entry.details);
-		if (card?.scope === scope && !card.state && !cards.some(previous => previous.id === card.id)) cards.unshift(card);
+		if (
+			card?.scope === scope &&
+			(includeUnavailable || !card.state) &&
+			!cards.some(previous => previous.id === card.id)
+		)
+			cards.unshift(card);
 	}
 	return cards;
 }
 
-export function adjacentOriginPoolPort(
+export function adjacentOriginPoolEvidence(
 	branch: readonly SessionEntry[],
 	scope: string,
 ): HolmesXcReadEvidence | undefined {
-	const [card, other] = findAdjacentInventoryCards(branch, scope);
-	if (!card || other || card.matched !== 1 || card.examined !== 1 || card.rows.length !== 1) return;
-	const route = card.query.routeId && consoleInventoryRoute(card.query.routeId);
-	if (!route || !isOriginPoolRoute(route) || card.query.originPoolRelationship) return;
+	const [card, other] = findAdjacentInventoryCards(branch, scope, true);
+	if (!card || other) return;
+	const { filters, namespace: requestedNamespace, originPoolRelationship, routeId } = card.query;
+	const route = routeId && consoleInventoryRoute(routeId);
+	if (!route || !isOriginPoolRoute(route) || originPoolRelationship) return;
+
+	const httpStatus = card.originPoolReadStatus;
+	if (
+		isInventoryObjectName(filters?.exactName) &&
+		isNamespaceName(requestedNamespace) &&
+		card.rows.length === 0 &&
+		((httpStatus === 404 && !card.state) || ((httpStatus === 401 || httpStatus === 403) && card.state === "denied"))
+	) {
+		return {
+			name: filters.exactName,
+			namespace: requestedNamespace,
+			resource: "origin_pools",
+			outcome: httpStatus === 404 ? "not-found" : "access-denied",
+			httpStatus,
+		};
+	}
+	if (card.state || card.matched !== 1 || card.examined !== 1 || card.rows.length !== 1) return;
 
 	const name = inventoryCardRowName(card, 0);
 	const namespace = inventoryCardRowNamespace(card, 0, route);
@@ -86,7 +109,7 @@ export function adjacentOriginPoolPort(
 	const port = typeof value === "string" ? inventoryPort(value) : undefined;
 	if (
 		!isInventoryObjectName(name) ||
-		name !== card.query.filters.exactName ||
+		name !== filters?.exactName ||
 		!isNamespaceName(namespace) ||
 		namespace !== card.query.namespace ||
 		port === undefined ||
