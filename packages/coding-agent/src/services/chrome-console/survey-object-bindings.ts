@@ -35,6 +35,17 @@ export function virtualSiteSubview(template: string): string | undefined {
 	return virtualSiteSubviews.has(subview) ? subview : undefined;
 }
 
+export function virtualSiteBasePath(path: string): string | undefined {
+	const match =
+		/^\/web\/workspaces\/distributed-apps\/namespaces\/default\/applications\/virtual_sites\/([^/]+)(?:\/([a-z_]+))?$/.exec(
+			path,
+		);
+	const name = match?.[1];
+	const subview = match?.[2];
+	if (!name || !isInventoryObjectName(name) || (subview && !virtualSiteSubviews.has(subview))) return;
+	return virtualSiteDetail.replace("{name}", name);
+}
+
 type ObjectBinding =
 	| { outcome: "verified"; fixture: SurveyFixture }
 	| { outcome: "unverified" }

@@ -16,9 +16,9 @@ export function validBillingFeatureName(value: unknown): value is string {
 
 export function billingUsageFeature(path: string): string | undefined {
 	const prefix = BILLING_USAGE_DETAILS + "/";
-	const suffix = "/details";
-	if (!path.startsWith(prefix) || !path.endsWith(suffix)) return undefined;
-	const segment = path.slice(prefix.length, -suffix.length);
+	const suffix = /\/details(?:;dateTime=(?:86400|604800))?$/.exec(path);
+	if (!path.startsWith(prefix) || !suffix) return undefined;
+	const segment = path.slice(prefix.length, suffix.index);
 	try {
 		const value = decodeURIComponent(segment);
 		if (validBillingFeatureName(value) && encodeURIComponent(value) === segment) return value;
@@ -33,7 +33,8 @@ export function billingUsageRoute(path: string): boolean {
 
 export function billingSummaryDuration(path: string): number | undefined {
 	if (path === BILLING_USAGE_WEEK) return 604_800;
-	if (path === BILLING_USAGE_OVERVIEW || billingUsageRoute(path)) return 86_400;
+	if (path === BILLING_USAGE_OVERVIEW || path === BILLING_USAGE_DETAILS) return 86_400;
+	if (billingUsageFeature(path) !== undefined) return path.endsWith(";dateTime=604800") ? 604_800 : 86_400;
 }
 
 function validBillingWindow(body: Record<string, unknown>, seconds: number): boolean {
@@ -52,10 +53,10 @@ export function validBillingSummaryRead(body: Record<string, unknown>, seconds: 
 	return Object.keys(body).length === 2 && validBillingWindow(body, seconds);
 }
 
-export function validBillingDetailsRead(body: Record<string, unknown>, usageType: string): boolean {
+export function validBillingDetailsRead(body: Record<string, unknown>, usageType: string, seconds: number): boolean {
 	if (
 		Object.keys(body).length !== 3 ||
-		!validBillingWindow(body, 86_400) ||
+		!validBillingWindow(body, seconds) ||
 		!Array.isArray(body.filters) ||
 		body.filters.length !== 1
 	)

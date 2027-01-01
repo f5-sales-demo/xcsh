@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0ea45f931dde95c8ed322aa120b81e9914c4e888",
+  "revision": "52157f622cef470c18577143399bdb3d1a3697b7",
   "fingerprint": "8c4b0030fa124bc236cba314b3a38d07574b7e2eacdef392f68ad064b7a82c56",
   "counts": {
     "total": 292,
@@ -12712,6 +12712,7 @@
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-fixtures.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
@@ -13446,6 +13447,7 @@
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-fixtures.test.ts",
         "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
+        "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",
@@ -20968,6 +20970,7 @@
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
