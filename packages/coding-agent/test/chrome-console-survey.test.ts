@@ -6,7 +6,7 @@ import {
 	BILLING_USAGE_SUMMARY_READ,
 	billingSummaryTypes,
 } from "../src/services/chrome-console/billing-usage-survey";
-import { startConsoleProxy } from "../src/services/chrome-console/proxy";
+import { type ConsoleReadResponse, startConsoleProxy } from "../src/services/chrome-console/proxy";
 import {
 	ACCESS_LOG_REPORT,
 	accessLogQueryPaths,
@@ -760,5 +760,121 @@ test.each(["", prefix])("permits the exact Billing and Device Intelligence docum
 		scope + "/web/workspaces/billing/catalog/create" + billingState,
 	]) {
 		expect(surveyConsoleRequest("GET", target, scope, true)).toBeUndefined();
+	}
+});
+
+test.each(["", prefix])("qualifies ATI report queries and inspects decoded replies (%s)", async scope => {
+	const controller = new AbortController();
+	const api = scope + "/api/shape/dip/namespaces/system/";
+	const pages = "/web/workspaces/ati/monitoring/";
+	const dashboard = { _updatedAt: 1_798_794_000_000, timeSpan: "24h" };
+	const bot = {
+		_updatedAt: dashboard._updatedAt,
+		endTime: 1_798_794_000,
+		timeSpan: "1d",
+		itemUnit: "h",
+		update: true,
+		updateThreshold: 60,
+	};
+	const encode = (data: unknown) => ({ body: Buffer.from(JSON.stringify(data)).toString("base64") });
+	const envelope = { ...encode({ links: [scope + HOME, "https://outside.example.test/web/home"] }), status: "200" };
+	let response: unknown = envelope;
+	let selected = pages + "dashboard";
+	let current = selected;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: {
+			get path() {
+				return selected;
+			},
+			currentPage: (): string => proxy.origin + scope + current,
+		},
+		fetch: (async url => {
+			forwarded.push(String(url));
+			return Response.json(response);
+		}) as typeof fetch,
+	});
+	let observed = Promise.withResolvers<ConsoleReadResponse>();
+	const stop = proxy.observeResponses?.((_source, method) =>
+		method === "POST" ? view => observed.resolve(view) : undefined,
+	);
+	const send = async (path: string, body: unknown, method = "POST") => {
+		const reply = await fetch(proxy.origin + path, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		return { status: reply.status, body: await reply.text() };
+	};
+	const reads: [string, Record<string, unknown>][] = [
+		["dashboard/unique", {}],
+		["dashboard/unique", { ...dashboard, itemUnit: "h" }],
+		["dashboard/country", dashboard],
+		["dashboard/asn", { ...dashboard, numItems: 11 }],
+		["dashboard/ua", { ...dashboard, numItems: 11 }],
+		["dashboard/age", { ...dashboard, itemUnit: "w", numItems: 11 }],
+		["dashboard/session", { ...dashboard, itemUnit: "5m", numItems: 13 }],
+		["bot/asn", bot],
+		["bot/urls", bot],
+		["bot/transactions", bot],
+		["bot/transactions", { ...bot, timeSpan: "30d", itemUnit: "d" }],
+	];
+	try {
+		for (const [operation, data] of reads) {
+			selected = pages + (operation.startsWith("bot/") ? "bot-assessment" : "dashboard");
+			current = selected;
+			observed = Promise.withResolvers<ConsoleReadResponse>();
+			expect(await send(api + operation, encode({ data }))).toEqual({ status: 200, body: JSON.stringify(envelope) });
+			expect(await observed.promise).toMatchObject({ status: 200, jsonReferences: [scope + HOME] });
+		}
+		const transaction = api + "bot/transactions";
+		const query = encode({ data: bot });
+		for (const body of [
+			{ body: query.body + "=" },
+			{ ...query, extra: true },
+			encode({ data: [], other: true }),
+			encode({ data: { ...bot, timeSpan: "30d" } }),
+			encode({ data: { ...bot, endTime: "1798794000" } }),
+			encode({ data: { ...bot, unexpected: true } }),
+		])
+			expect((await send(transaction, body)).status).toBe(400);
+		expect((await send(transaction, query, "PUT")).status).toBe(405);
+		expect((await send(transaction + "?extra=true", query)).status).toBe(405);
+		expect((await send(transaction.replace("/system/", "/outside/"), query)).status).toBe(405);
+		expect(
+			(await send("/managed_tenant/outside/api/shape/dip/namespaces/system/bot/transactions", query)).status,
+		).toBe(405);
+		expect((await send(api + "dashboard/unique", encode({ data: {} }))).status).toBe(405);
+		current = HOME;
+		expect((await send(transaction, query)).status).toBe(405);
+		current = selected;
+		for (const [fixture, valid] of [
+			[encode("not an object"), false],
+			[{ body: "invalid" }, false],
+			[{ ...envelope, status: "403" }, false],
+			[encode({ data: [{}, 42] }), true],
+		] as const) {
+			response = fixture;
+			observed = Promise.withResolvers<ConsoleReadResponse>();
+			expect((await send(transaction, query)).status).toBe(200);
+			const evidence = await observed.promise;
+			if (valid) expect(evidence.jsonReferences).toEqual([]);
+			else expect(evidence.gap).toBe("parse-failed");
+		}
+		expect(forwarded).toHaveLength(reads.length + 4);
+	} finally {
+		stop?.();
+		controller.abort();
+		proxy.close();
 	}
 });

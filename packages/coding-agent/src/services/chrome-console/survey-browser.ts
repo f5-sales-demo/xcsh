@@ -4,6 +4,7 @@ import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
 import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-history-survey";
+import { atiSurveyReads } from "./ati-survey";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
 import {
 	BILLING_USAGE_DETAILS,
@@ -851,11 +852,14 @@ export async function visitSurveyPage(target: Target) {
 	const alertsHistory = alertsHistoryScope(path);
 	const historyPath = alertsHistory?.landing;
 	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
-	const countedReadPaths = billingPaths ?? (alertsAggregation ? [alertsAggregation] : []);
+	const atiPaths = atiSurveyReads(prefix, path);
+	const atiReads = atiPaths ? [...atiPaths.keys()] : undefined;
+	const countedReadPaths = atiReads ?? billingPaths ?? (alertsAggregation ? [alertsAggregation] : []);
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
 	const readPaths =
+		atiReads ??
 		graphPaths ??
 		accessLogPaths ??
 		waapPaths ??
@@ -1140,6 +1144,7 @@ export async function visitSurveyPage(target: Target) {
 			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
 			...(supportRead ? { supportDetailInspected: inspectedReads.has(supportRead) } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
+			...(atiReads ? { atiReadsRequested: reportReadsRequested, atiReadsInspected: reportReadsInspected } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
 			readiness,
@@ -1488,6 +1493,12 @@ export async function visitSurveyPage(target: Target) {
 				}
 				if (accessLogPaths)
 					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
+				if (atiReads)
+					return (
+						route === path &&
+						atiReads.every(read => inspectedReads.has(read)) &&
+						hasMarker(snapshot, template, target, exactObjectRead)
+					);
 				if (botPolicy)
 					return (
 						route === botPolicy.landing &&
