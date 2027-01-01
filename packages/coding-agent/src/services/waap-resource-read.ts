@@ -4,6 +4,7 @@ import type { InventoryResourceDocument } from "../modes/components/artifact-des
 import { apiFields, sensitiveField } from "../tools/xcsh-api-presentation";
 import {
 	consoleInventoryLink,
+	consoleInventoryRoute,
 	type InventorySubject,
 	inventoryResourceType,
 	namedInventoryItem,
@@ -21,6 +22,7 @@ import {
 	enforcementMode,
 	policyServerMatch,
 	RATE_LIMITER_POLICY_PATH,
+	WAAP_INVENTORY_ROUTES,
 } from "./waap-inventory-fields";
 import { latestOpenApiVersion, readOpenApiCatalog } from "./waap-inventory-read";
 import { readWaapUsage } from "./waap-resource-usage";
@@ -214,6 +216,7 @@ export async function readWaapResourceDocument(
 	signal: AbortSignal,
 	console?: ConsoleContext,
 	analyze?: AnalyzeInventory,
+	collectionNamespace?: string,
 ) {
 	const available = () => {
 		checkCurrent();
@@ -223,8 +226,8 @@ export async function readWaapResourceDocument(
 	const title = `${namespace}/${name}`;
 	const document = inventoryResourceDocument(secrets, console);
 	const { text, link, consoleLinks } = document;
-	const collectionTitle = () => {
-		const url = consoleInventoryLink(console, route, namespace)?.url;
+	const collectionTitle = (collection: ConsoleInventoryRoute | undefined, viewNamespace: string) => {
+		const url = collection && consoleInventoryLink(console, collection, viewNamespace)?.url;
 		if (!url || secrets.some(secret => secret && url.includes(secret))) return text(title);
 		consoleLinks.add(url);
 		return `[${text(title)}](<${url}>)`;
@@ -251,9 +254,11 @@ export async function readWaapResourceDocument(
 		const latest = latestOpenApiVersion(file.versions);
 		const usage = await readWaapUsage(client, scope, { kind: "openapi", file }, checkCurrent, signal);
 		available();
+		const viewNamespace = route.scope.kind === "namespace" ? (collectionNamespace ?? namespace) : namespace;
+		const viewRoute = viewNamespace === "shared" ? consoleInventoryRoute(WAAP_INVENTORY_ROUTES.sharedFiles) : route;
 		return report(
 			[
-				`## ${collectionTitle()}`,
+				`## ${collectionTitle(viewRoute, viewNamespace)}`,
 				latest ? `Latest version · ${text(latest.version)}` : "XC did not identify a single latest version.",
 				"### Versions",
 				inventoryDocumentTable(
@@ -277,10 +282,11 @@ export async function readWaapResourceDocument(
 	available();
 	const object = namedInventoryItem(response, scope, name);
 	if (!object) return { markdown: `## ${text(title)}\n\nXC could not find this resource.` };
-	// The Shared Configuration collection is the verified Console destination for this fixed-scope report.
-	const fixedSharedFirewall =
-		path === APP_FIREWALL_PATH && route.scope.kind === "fixed" && route.scope.namespace === "shared";
-	const heading = `## ${fixedSharedFirewall ? collectionTitle() : link(title, response.path, response.body, undefined, true)}`;
+	const heading = `## ${
+		path === APP_FIREWALL_PATH && namespace === "shared"
+			? collectionTitle(consoleInventoryRoute(WAAP_INVENTORY_ROUTES.sharedAppFirewall), namespace)
+			: link(title, response.path, response.body, undefined, true)
+	}`;
 	if (path === RATE_LIMITER_POLICY_PATH) {
 		const rules = object.spec.rules;
 		const server = policyServerMatch(object.spec);

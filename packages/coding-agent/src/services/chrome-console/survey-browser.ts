@@ -3,6 +3,7 @@ import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
+import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-history-survey";
 import { auditLogSurveyScope, auditSurveyReadPaths } from "./audit-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -803,7 +804,17 @@ export async function visitSurveyPage(target: Target) {
 	const auditPaths = auditScope ? auditSurveyReadPaths(prefix, auditScope) : undefined;
 	const transitLanding = transitUsageLanding(path);
 	const transitReads = transitLanding ? transitUsageReadPaths(prefix) : undefined;
-	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? transitReads;
+	const alertsHistory = alertsHistoryScope(path);
+	const historyPath = alertsHistory?.landing;
+	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
+	const countedReadPaths = auditPaths ?? (alertsAggregation ? [alertsAggregation] : []);
+	const readPaths =
+		graphPaths ??
+		accessLogPaths ??
+		waapPaths ??
+		auditPaths ??
+		transitReads ??
+		(alertsAggregation ? [alertsAggregation] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -849,9 +860,9 @@ export async function visitSurveyPage(target: Target) {
 	};
 	let collecting = true;
 	let action = "navigation";
-	const pendingAuditReads = new Map<HTTPRequest, string>();
-	let auditReadsRequested = 0;
-	let auditReadsInspected = 0;
+	const pendingReportReads = new Map<HTTPRequest, string>();
+	let reportReadsRequested = 0;
+	let reportReadsInspected = 0;
 	const responseGaps = new Set(progress.responseGaps);
 	let currentResponseGap = false;
 	let responseEvidenceKey = "navigation";
@@ -879,9 +890,9 @@ export async function visitSurveyPage(target: Target) {
 			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
 		)
 			return;
-		if (auditPaths?.includes(path) && request.method() === "POST") {
-			auditReadsRequested++;
-			pendingAuditReads.set(request, responseEvidenceKey);
+		if (countedReadPaths.includes(path) && request.method() === "POST") {
+			reportReadsRequested++;
+			pendingReportReads.set(request, responseEvidenceKey);
 		}
 		pending.add(request);
 		activity = performance.now();
@@ -974,12 +985,13 @@ export async function visitSurveyPage(target: Target) {
 					}
 					if (
 						request &&
+						countedReadPaths.includes(source.pathname) &&
 						matchingRead &&
 						reply.status === 200 &&
 						reply.jsonReferences &&
-						pendingAuditReads.delete(request)
+						pendingReportReads.delete(request)
 					)
-						auditReadsInspected++;
+						reportReadsInspected++;
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
 				} catch {
@@ -999,7 +1011,7 @@ export async function visitSurveyPage(target: Target) {
 		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
-		for (const key of pendingAuditReads.values()) responseGaps.add(key);
+		for (const key of pendingReportReads.values()) responseGaps.add(key);
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
 			result,
@@ -1028,7 +1040,20 @@ export async function visitSurveyPage(target: Target) {
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
-			...(auditPaths ? { exactAuditLogReads: inspectedReads.size, auditReadsRequested, auditReadsInspected } : {}),
+			...(auditPaths
+				? {
+						exactAuditLogReads: inspectedReads.size,
+						auditReadsRequested: reportReadsRequested,
+						auditReadsInspected: reportReadsInspected,
+					}
+				: {}),
+			...(alertsAggregation
+				? {
+						alertsHistoryInspected: reportReadsInspected > 0,
+						alertsReadsRequested: reportReadsRequested,
+						alertsReadsInspected: reportReadsInspected,
+					}
+				: {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
@@ -1234,8 +1259,8 @@ export async function visitSurveyPage(target: Target) {
 		return current;
 	};
 
-	const navigate = async () => {
-		action = "navigation";
+	const navigate = async (destination = path) => {
+		action = destination === path ? "navigation" : "alerts-history";
 		responseEvidenceKey = action;
 		currentResponseGap = false;
 		exactObjectRead = false;
@@ -1249,7 +1274,7 @@ export async function visitSurveyPage(target: Target) {
 			}
 		}
 		const started = performance.now();
-		const reply = await page.goto(proxy.origin + prefix + path, {
+		const reply = await page.goto(proxy.origin + prefix + destination, {
 			waitUntil: "domcontentloaded",
 			timeout: target.timeout?.navigation ?? 30_000,
 			signal,
@@ -1292,6 +1317,12 @@ export async function visitSurveyPage(target: Target) {
 					);
 				if (botCoverageNamespace)
 					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
+				if (
+					destination === historyPath &&
+					alertsAggregation &&
+					(page.url() !== proxy.origin + prefix + historyPath || !inspectedReads.has(alertsAggregation))
+				)
+					return false;
 				if (waapPaths && waapScope) {
 					if (route !== path || inspectedReads.size !== waapPaths.length) return false;
 					if (waapScope.report === "malicious-users") return snapshot.maliciousUsersVisible;
@@ -1484,9 +1515,21 @@ export async function visitSurveyPage(target: Target) {
 	try {
 		if (!consolePageLink(proxy.origin + prefix + path, proxy.origin, prefix, "survey"))
 			return finish({ outcome: "policy-blocked" });
-		const { current: initial, ...result } = await navigate();
+		let { current: initial, ...result } = await navigate();
 		if (!initial) return finish(result);
 		collect(initial, []);
+		if (result.outcome === "page-rendered" && alertsHistory?.verifyOnOpen && path !== alertsHistory.landing) {
+			const history = await navigate(alertsHistory.landing);
+			if (history.outcome !== "page-rendered" || !history.current)
+				return finish({ outcome: "inconclusive" }, "pending");
+			collect(history.current, []);
+			if (target.discover !== false) {
+				const restored = await navigate();
+				if (restored.outcome !== result.outcome || !restored.current)
+					return finish({ outcome: "inconclusive" }, "pending");
+				initial = restored.current;
+			}
+		}
 		if ((result.outcome !== "page-rendered" && result.outcome !== "subject-verified") || target.discover === false)
 			return finish(result, "complete");
 

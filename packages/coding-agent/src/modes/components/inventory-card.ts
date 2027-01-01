@@ -14,6 +14,7 @@ import {
 	consoleInventoryRoute,
 	inventoryCardRowName,
 	inventoryCardRowNamespace,
+	inventoryFileCollectionNamespace,
 	inventoryResourceRouteId,
 	inventoryResourceType,
 	inventoryTitle,
@@ -291,6 +292,7 @@ export class InventoryCardComponent implements Component {
 			route?.reader?.kind === "openapi-files" ? columns.findIndex(column => column.id === "versionCount") : -1;
 		const resourceType = inventoryResourceType(route) ?? (card.query.routeId ? undefined : "http-load-balancers");
 		const resourceRouteId = inventoryResourceRouteId(route);
+		const collectionNamespace = inventoryFileCollectionNamespace(card, route);
 		const targets = rows.map((row): InventoryResourceTarget | undefined => {
 			const name = inventoryCardRowName(card, row);
 			if (!name) return undefined;
@@ -306,6 +308,7 @@ export class InventoryCardComponent implements Component {
 				...(rowKey && { rowKey }),
 				resourceLabel: card.title,
 				namespace,
+				...(collectionNamespace && { collectionNamespace }),
 				name,
 				report: card.id,
 				row,

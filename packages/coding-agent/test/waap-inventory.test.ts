@@ -345,8 +345,16 @@ it("covers all specialized WAAP resource report routes and access modes", () => 
 	expect(waapBindings).toHaveLength(18);
 });
 
-it.each(waapBindings)("grounds the WAAP Summary for %s in %s", async (_, mode, route) => {
-	const namespace = route.scope.kind === "fixed" ? route.scope.namespace : "demo";
+const sidebarBindings = waapBindings.flatMap(binding => {
+	const [id] = binding;
+	const existing = [...binding, undefined] as const;
+	return id === "route-477c9838643e1320bf3a" || id === WAAP_INVENTORY_ROUTES.files
+		? [existing, [...binding, "shared"] as const]
+		: [existing];
+});
+
+it.each(sidebarBindings)("grounds the WAAP Summary for %s in %s", async (_, mode, route, owner) => {
+	const namespace = owner ?? (route.scope.kind === "fixed" ? route.scope.namespace : "demo");
 	const active = { ...scope, namespace, secrets: ["private-summary-sentinel"] };
 	const reader = route.reader!;
 	if (reader.kind !== "collection" && reader.kind !== "openapi-files") throw new Error("Unexpected route");
@@ -394,6 +402,7 @@ it.each(waapBindings)("grounds the WAAP Summary for %s in %s", async (_, mode, r
 	const open = () =>
 		readInventoryResourceDocument(client, route, name, active, new Map(), current, signal, {
 			console: { base, namespace, mode },
+			collectionNamespace: owner && openApi ? "demo" : namespace,
 			analyze: async analysis => {
 				if (providerFails) throw new Error("Unavailable fixture utility provider");
 				const input = JSON.stringify(analysis.prepare());
@@ -415,7 +424,12 @@ it.each(waapBindings)("grounds the WAAP Summary for %s in %s", async (_, mode, r
 	const doc = await open();
 	expect(doc?.markdown).toContain(`${namespace}/${name}`);
 	expect(doc?.markdown).not.toContain(active.secrets[0]);
-	if (!openApi && !rateLimiter && route.scope.kind === "fixed") {
+	if (openApi && owner) {
+		const collectionUrl = `${base}/web/workspaces/web-app-and-api-protection/namespaces/demo/manage/files/openapi`;
+		expect(doc?.markdown).toContain(`[shared/${name}](<${collectionUrl}>)`);
+		expect([...(doc?.consoleLinks ?? [])]).toEqual([collectionUrl]);
+	}
+	if (!openApi && !rateLimiter && namespace === "shared") {
 		const collectionUrl = `${base}/web/workspaces/shared-configuration/security/app_firewall`;
 		expect(doc?.markdown).toContain(`[shared/${name}](<${collectionUrl}>)`);
 		expect([...(doc?.consoleLinks ?? [])]).toEqual([collectionUrl]);

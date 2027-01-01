@@ -527,8 +527,22 @@ test.each([
 			["route-2e8594439a5a24fd992e", "/web/workspaces/shared-configuration/manage/files/openapi", false],
 			[
 				"route-5f4ef209291f581a64d8",
-				"/web/workspaces/web-app-and-api-protection/namespaces/shared/manage/files/openapi",
+				"/web/workspaces/web-app-and-api-protection/namespaces/test-app/manage/files/openapi",
 				false,
+				"test-app",
+			],
+			[
+				"route-5f4ef209291f581a64d8",
+				"/web/workspaces/web-app-and-api-protection/namespaces/other-app/manage/files/openapi",
+				false,
+				"other-app",
+			],
+			[
+				"route-5f4ef209291f581a64d8",
+				"/web/workspaces/shared-configuration/manage/files/openapi",
+				false,
+				"test-app",
+				"all",
 			],
 		],
 	},
@@ -539,32 +553,31 @@ test.each([
 		collection: "/api/config/namespaces/shared/app_firewalls",
 		choices: [
 			["route-037bd9895bfae913c88e", "/web/workspaces/shared-configuration/security/app_firewall", false],
-			[
-				"route-477c9838643e1320bf3a",
-				"/web/workspaces/multi-cloud-app-connect/namespaces/shared/security/app_firewall",
-				true,
-			],
+			["route-477c9838643e1320bf3a", "/web/workspaces/shared-configuration/security/app_firewall", false],
 		],
 	},
 ] as const)(
-	"keeps $resource sidebar title links separate across restored cards",
+	"binds $resource sidebar destinations to restored cards",
 	async ({ namespace, kind, collection, choices }) => {
 		const name = "shared-inventory-object";
 		const tenant = "example-corp";
 		const base = "https://example-corp.console.ves.volterra.io";
 		const scope = { namespace, tenant, tenantId: "tenant-id" };
 		const reportRoutes = new Map<string, string>();
-		const bind = (routeId: string, report: string) => {
+		const bind = (routeId: string, report: string, listNamespace: string = namespace, namespaceScope?: "all") => {
 			reportRoutes.set(report, routeId);
 			const route = consoleInventoryRoute(routeId)!;
-			// A WAAP inventory can select a shared file inherited by the active application namespace.
-			const listNamespace = kind === "openapi_file" && route.scope.kind === "namespace" ? "test-app" : namespace;
+			// A WAAP inventory can select a shared file inherited by the requested application namespace.
 			const card: InventoryCard = {
 				version: 1,
 				id: report,
 				scope: "bound-context",
 				tenant,
-				query: { ...newConsoleInventoryQuery(route, listNamespace), columns: ["name"] },
+				query: {
+					...newConsoleInventoryQuery(route, listNamespace),
+					columns: ["name"],
+					...(namespaceScope && { namespaceScope }),
+				},
 				title: route.label,
 				breadcrumbs: route.breadcrumbs.slice(),
 				rows: [[name]],
@@ -578,6 +591,7 @@ test.each([
 			component.render(120);
 			const target = component.resourceLinks[0]!.target;
 			expect(inventoryResourceMatchesRoute(route, target.route)).toBeTrue();
+			if (kind === "openapi_file" && namespaceScope === "all") expect(target.collectionNamespace).toBeUndefined();
 			expect(inventoryResourceMatchesRoute(route, undefined)).toBe(kind !== "app_setting");
 			expect(inventoryResourceMatchesRoute(route, "wrong-route")).toBeFalse();
 			return target;
@@ -635,7 +649,7 @@ test.each([
 					new Map(),
 					() => {},
 					signal,
-					{ console: { base, mode: "direct", namespace } },
+					{ console: { base, mode: "direct", namespace }, collectionNamespace: target.collectionNamespace },
 				);
 			},
 			terminalConsoleLinks: () => true,
@@ -650,7 +664,7 @@ test.each([
 			copy: async () => ({ ok: true, delivery: "copied" }),
 			requestRender: () => {},
 		});
-		const title = ([, destination, drawer]: readonly [string, string, boolean]) =>
+		const title = ([, destination, drawer]: readonly [string, string, boolean, string?, "all"?]) =>
 			"\x1b]8;;" +
 			base +
 			destination +
@@ -660,7 +674,7 @@ test.each([
 			"\x07";
 		const frame = () => reader.render(reader.width(250), 22).join("\n");
 		for (const [index, choice] of choices.entries()) {
-			reader.openResource(bind(choice[0], "restored-" + index));
+			reader.openResource(bind(choice[0], "restored-" + index, choice[3], choice[4]));
 			await Bun.sleep(0);
 			expect(frame()).toContain(title(choice));
 		}
