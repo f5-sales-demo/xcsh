@@ -1,4 +1,4 @@
-import type { Context } from "@f5-sales-demo/pi-ai";
+import type { Context, Model } from "@f5-sales-demo/pi-ai";
 import { prompt } from "@f5-sales-demo/pi-utils";
 import summaryTemplate from "../prompts/system/inventory-fact-summary.md" with { type: "text" };
 import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
@@ -12,6 +12,16 @@ export interface InventoryAnalysis {
 }
 
 export type AnalyzeInventory = (analysis: InventoryAnalysis, signal: AbortSignal) => Promise<string | undefined>;
+
+export function inventoryAnalysisMaxTokens(
+	analysis: Pick<InventoryAnalysis, "resourceLabel">,
+	model: Pick<Model, "api" | "reasoning" | "maxTokens">,
+): number {
+	// Vertex shares the output budget between reasoning and the JSON answer.
+	if (analysis.resourceLabel === "Origin Pool" && model.api === "google-vertex" && model.reasoning)
+		return Math.min(2048, model.maxTokens);
+	return 540;
+}
 
 export function inventoryReportText(markdown: string): string {
 	// The sidebar displays labels. Console destinations are transport metadata.

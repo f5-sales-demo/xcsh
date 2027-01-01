@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import type { ConsoleContext } from "../src/internal-urls/console-links";
-import { type AnalyzeInventory, inventoryReportText } from "../src/services/inventory-analysis";
+import {
+	type AnalyzeInventory,
+	inventoryAnalysisMaxTokens,
+	inventoryReportText,
+} from "../src/services/inventory-analysis";
 import { readOriginPoolChildren } from "../src/services/origin-pool-children";
 import { XCSHApiClient } from "../src/services/xcsh-api-client";
 
@@ -620,4 +624,22 @@ test("reads probe settings only for a currently failing check", async () => {
 	expect(report).not.toContain("\n| Sites |");
 	expect(report).not.toContain("| Response timeout |");
 	expect(gets.some(path => path.startsWith("healthchecks/"))).toBeFalse();
+});
+
+test("reserves bounded completion space for the reasoning Vertex Origin Pool sidebar", async () => {
+	const vertex = { api: "google-vertex", reasoning: true, maxTokens: 8192 } as const;
+	const liteLLM = { ...vertex, api: "openai-responses" } as const;
+	const budgets: number[] = [];
+	const doc = await fixture().document(undefined, async analysis => {
+		budgets.push(
+			inventoryAnalysisMaxTokens({ resourceLabel: "Health Check" }, vertex),
+			inventoryAnalysisMaxTokens(analysis, liteLLM),
+			inventoryAnalysisMaxTokens(analysis, { ...vertex, reasoning: false }),
+			inventoryAnalysisMaxTokens(analysis, vertex),
+			inventoryAnalysisMaxTokens(analysis, { ...vertex, maxTokens: 900 }),
+		);
+		return analysis.fallback?.();
+	});
+	expect(await doc.analyze?.(signal)).toContain("Configured origin servers");
+	expect(budgets).toEqual([540, 540, 540, 2048, 900]);
 });

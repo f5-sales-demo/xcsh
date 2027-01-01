@@ -115,7 +115,7 @@ import {
 	isInventoryObjectName,
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
-import type { InventoryAnalysis } from "../services/inventory-analysis";
+import { type InventoryAnalysis, inventoryAnalysisMaxTokens } from "../services/inventory-analysis";
 import { readInventoryCollectionReport } from "../services/inventory-collection-report";
 import { hasInventoryResourceReader, readInventoryResourceDocument } from "../services/inventory-resource-read";
 import {
@@ -6378,7 +6378,7 @@ export class AgentSession {
 				apiKey,
 				project,
 				signal: cancellation,
-				maxTokens: 540,
+				maxTokens: inventoryAnalysisMaxTokens(analysis, model),
 				maxRetries: 0,
 				reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
 			};
