@@ -164,9 +164,10 @@ export class SurveyCatalog {
 		const route = this.routes.get(job.template);
 		const kind = route?.kinds.length === 1 ? route.kinds[0] : /;objectType=([\w.-]+)\)$/.exec(job.template)?.[1];
 		const fixtureNamespace = typeof this.scope === "string" ? this.scope : undefined;
+		const routeFixture = fixtures[job.template];
 		const fixture =
+			(!fixtureNamespace || routeFixture?.namespace === fixtureNamespace ? routeFixture : undefined) ??
 			(fixtureNamespace && kind ? fixtures[`${fixtureNamespace}:${kind}`] : undefined) ??
-			fixtures[job.template] ??
 			(kind ? fixtures[kind] : undefined);
 		const [page, overlay] = job.template.split("(overlay:", 2);
 		const object = Boolean(route?.object_view || job.template.includes("{name}") || overlay);
@@ -201,11 +202,13 @@ export function retryAfterMs(value: string | undefined, attempt: number, now = D
 export async function surveyAttempts<T extends { result: SurveyResult }>(
 	visit: (attempt: number) => Promise<T>,
 	signal: AbortSignal,
+	options: { deferInconclusive?: boolean } = {},
 ): Promise<T> {
 	for (let attempt = 0; ; attempt++) {
 		signal.throwIfAborted();
 		const receipt = await visit(attempt);
 		const { result } = receipt;
+		if (result.outcome === "inconclusive" && options.deferInconclusive) return receipt;
 		if (result.outcome !== "rate-limited" && result.outcome !== "inconclusive") return receipt;
 		const wait = Math.max(retryAfterMs(undefined, attempt), result.retryAfterMs ?? 0);
 		if (attempt === 2 || wait > 60_000) {
@@ -260,11 +263,10 @@ export function digest(contents: string | Uint8Array): string {
 	return createHash("sha256").update(contents).digest("hex");
 }
 
-export async function openSurvey(dir: string, identity: SurveyIdentity, catalog: SurveyCatalog) {
+export async function lockSurveyDirectory(dir: string) {
 	const info = await stat(dir);
 	if (!info.isDirectory() || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.())
 		throw new Error("The survey directory must be user-owned and private (0700).");
-	const location = join(dir, "checkpoint.json");
 	const lockPath = join(dir, "survey.lock");
 	const lock = await open(lockPath, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
 		if (error.code === "EEXIST") throw new Error("The survey directory is already in use.");
@@ -276,6 +278,17 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 	};
 	try {
 		await lock.writeFile(`${String(process.pid)}\n`);
+		return close;
+	} catch (error) {
+		await close();
+		throw error;
+	}
+}
+
+export async function openSurvey(dir: string, identity: SurveyIdentity, catalog: SurveyCatalog) {
+	const close = await lockSurveyDirectory(dir);
+	const location = join(dir, "checkpoint.json");
+	try {
 		const existing = await readFile(location, "utf8").catch((error: NodeJS.ErrnoException) => {
 			if (error.code !== "ENOENT") throw error;
 			return undefined;
