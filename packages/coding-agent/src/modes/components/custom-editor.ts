@@ -5,14 +5,11 @@ import {
 	type KeyId,
 	matchesKey,
 	parseKittySequence,
-	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import type { AppKeybinding } from "../../config/keybindings";
 import { theme } from "../theme/theme";
 import type { AsyncQuestionComponent } from "./async-question";
-
-const COMMAND_CENTER_LABEL = "← Command Center";
 
 type ConfigurableEditorAction = Extract<
 	AppKeybinding,
@@ -63,9 +60,6 @@ const DEFAULT_ACTION_KEYS: Record<ConfigurableEditorAction, KeyId[]> = {
 export class CustomEditor extends Editor {
 	override inlineMouseTracking = true;
 	#prefixRows = 0;
-	#showCommandCenter = false;
-	#commandCenterPressed = false;
-	commandCenterTrigger?: { available: () => boolean; open: () => void };
 	onInput?: (data: string) => boolean;
 	onEscape?: () => void;
 	onNavigateBack?: () => void;
@@ -140,43 +134,15 @@ export class CustomEditor extends Editor {
 	}
 
 	override render(width: number): string[] {
-		this.#showCommandCenter =
-			!this.inlineQuestion && width > visibleWidth(COMMAND_CENTER_LABEL) && !!this.commandCenterTrigger?.available();
 		if (this.inlineQuestion) return this.inlineQuestion.render(width, this.focused);
 		const prompt = super.render(width);
 		const hint = this.questionHint ? wrapTextWithAnsi(theme.fg("muted", this.questionHint), width) : [];
-		if (this.#showCommandCenter) hint.push(` ${theme.fg("accent", COMMAND_CENTER_LABEL)}`);
 		this.#prefixRows = hint.length;
 		return [...hint, ...prompt];
 	}
 
-	override get hasMouseCapture(): boolean {
-		return this.#commandCenterPressed || super.hasMouseCapture;
-	}
-
-	override cancelMouseInteraction(): void {
-		this.#commandCenterPressed = false;
-		super.cancelMouseInteraction();
-	}
-
 	override routeMouse(event: SgrMouseEvent, row: number, col: number): void {
 		if (this.inlineQuestion) return;
-		const hit =
-			this.#showCommandCenter &&
-			row === this.#prefixRows - 1 &&
-			col > 0 &&
-			col <= visibleWidth(COMMAND_CENTER_LABEL);
-		if (this.#commandCenterPressed) {
-			if (event.release) {
-				this.#commandCenterPressed = false;
-				if (hit && event.button === 0 && this.commandCenterTrigger?.available()) this.commandCenterTrigger.open();
-			}
-			return;
-		}
-		if (hit && event.leftClick && event.button === 0) {
-			this.#commandCenterPressed = true;
-			return;
-		}
 		super.routeMouse(event, row - this.#prefixRows, col);
 	}
 
