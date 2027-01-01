@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { HOME, surveyConsoleRequest, surveyFilter, withoutSurveyViewState } from "./routes";
 import type { SurveyProgress } from "./survey-browser";
-import { NAMESPACE_DETAIL_TEMPLATE, virtualSiteSubview } from "./survey-object-bindings";
+import { NAMESPACE_DETAIL_TEMPLATE, SUPPORT_DETAIL_TEMPLATE, virtualSiteSubview } from "./survey-object-bindings";
 
 type Mode = "direct" | "managed_support";
 type Route = {
@@ -167,11 +167,13 @@ export class SurveyCatalog {
 		const kind =
 			job.template === NAMESPACE_DETAIL_TEMPLATE
 				? "namespace"
-				: virtualSite
-					? "virtual_site"
-					: route?.kinds.length === 1
-						? route.kinds[0]
-						: /;objectType=([\w.-]+)\)$/.exec(job.template)?.[1];
+				: job.template === SUPPORT_DETAIL_TEMPLATE
+					? "support_case"
+					: virtualSite
+						? "virtual_site"
+						: route?.kinds.length === 1
+							? route.kinds[0]
+							: /;objectType=([\w.-]+)\)$/.exec(job.template)?.[1];
 		const fixtureNamespace = typeof this.scope === "string" ? this.scope : undefined;
 		const routeFixture = fixtures[job.template];
 		const fixture =

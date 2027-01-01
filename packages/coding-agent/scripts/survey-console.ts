@@ -19,7 +19,9 @@ import { prepareSurveyFixtures, SurveyFixtureRateLimited } from "../src/services
 import {
 	NAMESPACE_DETAIL_TEMPLATE,
 	qualifyNamespaceDetail,
+	qualifySupportDetail,
 	qualifyVirtualSiteDetail,
+	SUPPORT_DETAIL_TEMPLATE,
 	virtualSiteSubview,
 } from "../src/services/chrome-console/survey-object-bindings";
 import {
@@ -328,15 +330,19 @@ async function run() {
 				const kind =
 					job.template === NAMESPACE_DETAIL_TEMPLATE
 						? "namespace"
-						: virtualSiteSubview(job.template) !== undefined
-							? "virtual_site"
-							: undefined;
+						: job.template === SUPPORT_DETAIL_TEMPLATE && verifiedNamespaces.has("system")
+							? "support_case"
+							: virtualSiteSubview(job.template) !== undefined
+								? "virtual_site"
+								: undefined;
 				if (!kind) return { target };
 				const read =
 					objectBindings.get(kind) ??
 					(kind === "namespace"
 						? qualifyNamespaceDetail(client, verifiedNamespaces, tenantIdentity, signal)
-						: qualifyVirtualSiteDetail(client, mode, verifiedNamespaces, tenant, tenantIdentity, signal));
+						: kind === "support_case"
+							? qualifySupportDetail(client, mode, tenant, tenantIdentity, signal)
+							: qualifyVirtualSiteDetail(client, mode, verifiedNamespaces, tenant, tenantIdentity, signal));
 				objectBindings.set(kind, read);
 				const qualified = await read;
 				assertCurrent();

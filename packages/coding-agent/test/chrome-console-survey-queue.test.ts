@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
 	NAMESPACE_DETAIL_TEMPLATE,
 	qualifyNamespaceDetail,
+	qualifySupportDetail,
 	qualifyVirtualSiteDetail,
 } from "../src/services/chrome-console/survey-object-bindings";
 import {
@@ -577,3 +578,46 @@ test("a default Virtual Sites view uses only a verified same-tenant inherited ob
 		subject: { namespace: "shared", name: "verified-site", kind: "virtual_site" },
 	});
 });
+
+test.each(["direct", "managed_support"] as const)(
+	"support fixture qualifies the provider ID from the matching tenant (%s)",
+	async mode => {
+		const calls: string[] = [];
+		const signal = new AbortController().signal;
+		const qualified = await qualifySupportDetail(
+			{
+				async readSupport(path) {
+					calls.push(path);
+					if (path.includes("?")) {
+						return {
+							status: 200,
+							body: {
+								items: [
+									{ tenant: "other", name: "foreign-object", get_spec: { tp_id: "CASE-66" } },
+									{ name: "unknown-owner", get_spec: { tp_id: "CASE-77" } },
+									{ tenant: "tenant-id", name: "local-object", get_spec: { tp_id: "CASE-123" } },
+								],
+							},
+						};
+					}
+					return {
+						status: 200,
+						body: { metadata: { name: "local-object", tenant: "tenant-id" }, spec: { tp_id: "CASE-123" } },
+					};
+				},
+			},
+			mode,
+			"tenant",
+			"tenant-id",
+			signal,
+		);
+		const base = "/api/web/namespaces/system";
+		expect(calls).toEqual([
+			base +
+				(mode === "direct" ? "/admin/customer_supports" : "/managed_client/customer_supports") +
+				"?report_fields=spec",
+			base + (mode === "direct" ? "/customer_supports" : "/managed_client/customer_supports") + "/CASE-123",
+		]);
+		expect(qualified).toEqual({ outcome: "verified", fixture: { name: "CASE-123", namespace: "system" } });
+	},
+);

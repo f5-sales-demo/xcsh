@@ -1,10 +1,12 @@
 import type { ConsoleAccess } from "../../internal-urls/console-link-types";
+import { apiFields } from "../../tools/xcsh-api-presentation";
 import { consoleInventoryRoutes, namedInventoryItem, scopedInventoryCollection } from "../console-inventory";
 import { isInventoryObjectName } from "../http-load-balancer-inventory";
 import { type XCSHApiClient, XCSHApiError } from "../xcsh-api-client";
 import { isNamespaceName } from "../xcsh-namespace";
 import type { SurveyFixture } from "./survey-queue";
 
+export const SUPPORT_DETAIL_TEMPLATE = "/web/workspaces/administration/support/requests/{name}";
 export const NAMESPACE_DETAIL_TEMPLATE = "/web/workspaces/administration/personal-management/namespaces/{name}";
 const virtualSiteDetail = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/{name}";
 const virtualSiteSubviews = new Set([
@@ -83,13 +85,7 @@ export async function qualifyVirtualSiteDetail(
 		const response = await client.readConsoleInventory(collection.id, "default", signal);
 		const rateLimited = (reply: typeof response): ObjectBinding | undefined => {
 			if (reply.status !== 429) return;
-			const header = reply.retryAfter;
-			const seconds = header && /^\d+$/.test(header) ? Number(header) * 1000 : NaN;
-			const date = header ? Date.parse(header) : NaN;
-			return {
-				outcome: "rate-limited",
-				retryAt: Math.max(Date.now() + 1000, Number.isFinite(seconds) ? Date.now() + seconds : date || 0),
-			};
+			return { outcome: "rate-limited", retryAt: fixtureRetryAt(reply.retryAfter) };
 		};
 		const delayed = rateLimited(response);
 		if (delayed) return delayed;
@@ -124,4 +120,67 @@ export async function qualifyVirtualSiteDetail(
 		signal.throwIfAborted();
 	}
 	return { outcome: "unverified" };
+}
+
+const supportApi = "/api/web/namespaces/system";
+
+export function supportDetailReadPath(mode: ConsoleAccess, name: string): string | undefined {
+	if (!/^[\w.-]{1,128}$/.test(name) || name === "." || name === "..") return;
+	const collection = mode === "direct" ? "/customer_supports/" : "/managed_client/customer_supports/";
+	return supportApi + collection + name;
+}
+
+export async function qualifySupportDetail(
+	client: Pick<XCSHApiClient, "readSupport">,
+	mode: ConsoleAccess,
+	tenant: string,
+	tenantId: string,
+	signal: AbortSignal,
+): Promise<ObjectBinding> {
+	const scope = mode === "direct" ? "/admin" : "/managed_client";
+	const authorities = (item: Record<string, unknown>) =>
+		[item.tenant, apiFields(item.metadata)?.tenant, apiFields(item.system_metadata)?.tenant].filter(
+			value => value != null,
+		);
+	const owned = (authorities: unknown[]) => authorities.every(owner => owner === tenant || owner === tenantId);
+	try {
+		const list = await client.readSupport(supportApi + scope + "/customer_supports?report_fields=spec", signal);
+		if (list.status === 429) return { outcome: "rate-limited", retryAt: fixtureRetryAt(list.retryAfter) };
+		const body = apiFields(list.body);
+		if (list.status !== 200 || list.invalidBody || !Array.isArray(body?.items) || !owned(authorities(body)))
+			return { outcome: "unverified" };
+		const candidates = body.items.flatMap(value => {
+			const row = apiFields(value);
+			if (!row) return [];
+			const evidence = [...authorities(body), ...authorities(row)];
+			const id = apiFields(row.get_spec)?.tp_id;
+			if (!evidence.length || !owned(evidence) || typeof id !== "string") return [];
+			const path = supportDetailReadPath(mode, id);
+			return path ? [{ id, path, objectName: row.name ?? apiFields(row.metadata)?.name }] : [];
+		});
+		for (const candidate of candidates.slice(0, 3)) {
+			const detail = await client.readSupport(candidate.path, signal);
+			if (detail.status === 429) return { outcome: "rate-limited", retryAt: fixtureRetryAt(detail.retryAfter) };
+			const body = apiFields(detail.body);
+			const spec = apiFields(body?.spec);
+			if (detail.status !== 200 || detail.invalidBody || !body || !spec || !owned(authorities(body))) continue;
+			if (
+				spec.tp_id === candidate.id ||
+				(spec.tp_id == null &&
+					typeof candidate.objectName === "string" &&
+					apiFields(body.metadata)?.name === candidate.objectName)
+			)
+				return { outcome: "verified", fixture: { namespace: "system", name: candidate.id } };
+		}
+	} catch {
+		signal.throwIfAborted();
+	}
+	return { outcome: "unverified" };
+}
+
+function fixtureRetryAt(header: string | undefined) {
+	const now = Date.now();
+	const seconds = header && /^\d+$/.test(header) ? Number(header) * 1000 : NaN;
+	const date = header ? Date.parse(header) : NaN;
+	return Math.max(now + 1000, Number.isFinite(seconds) ? now + seconds : date || 0);
 }
