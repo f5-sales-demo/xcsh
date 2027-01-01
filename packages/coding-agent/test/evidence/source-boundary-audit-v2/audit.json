@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b3c2b1efef64e9c237fd4c8116c221d2bfe02f49",
+  "revision": "62951d100adf158e798279902588c701e6f5b427",
   "fingerprint": "1463778d521f33d5319a26e8d5c9c32bf517c4b513bad672a01fb5ed7d88151a",
   "counts": {
     "total": 292,
@@ -15088,6 +15088,7 @@
         "packages/coding-agent/test/generated-index-lint.test.ts",
         "packages/coding-agent/test/highlight-languages.test.ts",
         "packages/coding-agent/test/input-controller-escape.test.ts",
+        "packages/coding-agent/test/project-docs-authoring.test.ts",
         "packages/coding-agent/test/public-citation-generator.test.ts",
         "packages/coding-agent/test/python-execution-outcome.test.ts",
         "packages/coding-agent/test/python-tool-settings.test.ts",
