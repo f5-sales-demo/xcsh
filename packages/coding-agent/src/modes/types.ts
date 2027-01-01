@@ -91,6 +91,8 @@ export interface InteractiveModeContext {
 	historyStorage?: HistoryStorage;
 	lspServers?: LspStartupServerInfo[];
 	switchTenantContext?: (selection: TenantContextSelection) => Promise<void>;
+	openProjectDocs?(page?: string): Promise<import("../project-docs/preview").DocsBuildStatus> | undefined;
+	closeProjectDocs?(): void;
 	showTenantOverview?(site?: VirtualSiteReference, loaded?: TenantOverview): void;
 
 	// State
