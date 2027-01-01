@@ -22,6 +22,7 @@ import {
 	cdnPerformanceNamespace,
 } from "../src/services/chrome-console/cdn-performance-survey";
 import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
+import { dnsPerformanceRoute } from "../src/services/chrome-console/dns-performance-survey";
 import { httpMonitorViewNamespace } from "../src/services/chrome-console/http-monitor-health-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import {
@@ -41,6 +42,7 @@ import {
 	PROTECTED_DOMAIN_DRAWER,
 	prepareSurveyFixtures,
 	qualifyCdnPerformanceFixture,
+	qualifySurveyFixture,
 	SurveyFixtureRateLimited,
 } from "../src/services/chrome-console/survey-fixtures";
 import {
@@ -49,6 +51,7 @@ import {
 	qualifySupportDetail,
 	qualifyVirtualSiteDetail,
 	SUPPORT_DETAIL_TEMPLATE,
+	virtualSiteBasePath,
 	virtualSiteSubview,
 } from "../src/services/chrome-console/survey-object-bindings";
 import {
@@ -85,6 +88,10 @@ const usage =
 	"[--fixtures PATH] [--screenshots] [--max-routes COUNT [--defer-inconclusive] | --route TEMPLATE [--route TEMPLATE ...] [--max-pages COUNT] [--rescan [--restart-controls]]]";
 
 class SurveyError extends Error {}
+
+type PlannedVisit =
+	| { target: NonNullable<ReturnType<SurveyCatalog["plan"]>>; result?: never }
+	| { target?: never; result: SurveyResult };
 
 async function privateDirectory(path: string): Promise<string> {
 	const directory = await realpath(path);
@@ -347,11 +354,10 @@ async function run() {
 				return;
 			}
 			const objectBindings = new Map<string, ReturnType<typeof qualifyNamespaceDetail>>();
+			const fixtureReads = new Map<string, ReturnType<typeof qualifySurveyFixture>>();
 			let billingSummary: ReturnType<NonNullable<typeof client>["readDailyBillingUsageSummary"]> | undefined;
 			let billingTypes = new Map<string, string>();
-			const planVisit = async (
-				job: SurveyVisit,
-			): Promise<{ target?: NonNullable<ReturnType<SurveyCatalog["plan"]>>; result?: SurveyResult }> => {
+			const planVisit = async (job: SurveyVisit): Promise<PlannedVisit> => {
 				const target = catalog.plan(job, namespace, fixtures);
 				if (!target && client && sweepScope === "default" && job.template === PROTECTED_DOMAIN_DRAWER) {
 					const boundary = await confirmProtectedDomainIdentityBoundary(
@@ -374,7 +380,11 @@ async function run() {
 					}
 					return { result: { outcome: "inconclusive" } };
 				}
-				const billingDetails = job.template === BILLING_USAGE_DETAIL || job.template === BILLING_USAGE_DETAILS;
+				const namedFeature = target ? billingUsageFeature(target.path) : undefined;
+				const billingDetails =
+					namedFeature !== undefined ||
+					job.template === BILLING_USAGE_DETAIL ||
+					job.template === BILLING_USAGE_DETAILS;
 				if (billingDetails && client && sweepScope === null) {
 					billingSummary ??= client.readDailyBillingUsageSummary(signal);
 					const summary = await billingSummary;
@@ -388,10 +398,7 @@ async function run() {
 						};
 					billingTypes =
 						summary.status === 200 && !summary.invalidBody ? billingSummaryTypes(summary.body) : new Map();
-					const name =
-						target && job.template === BILLING_USAGE_DETAIL
-							? billingUsageFeature(target.path)
-							: billingTypes.keys().next().value;
+					const name = namedFeature ?? billingTypes.keys().next().value;
 					const verified = name !== undefined && billingTypes.has(name);
 					await survey.trace({
 						mode,
@@ -400,12 +407,23 @@ async function run() {
 						kind: "billing_feature",
 						outcome: verified ? "verified" : "list-unverified",
 					});
-					if (verified)
-						return {
-							target:
-								target ??
-								catalog.plan(job, namespace, { ...fixtures, [job.template]: { name, namespace: "system" } }),
-						};
+					if (verified) {
+						const resolved =
+							target ??
+							catalog.plan(job, namespace, {
+								...fixtures,
+								[job.template]: { name, namespace: "system" },
+							});
+						if (resolved)
+							return {
+								target: namedFeature
+									? {
+											...resolved,
+											subject: { name: namedFeature, namespace: "system", kind: resolved.subject?.kind },
+										}
+									: resolved,
+							};
+					}
 					if (summary.status === 401 || summary.status === 403) return { result: { outcome: "access-denied" } };
 					return { result: { outcome: "inconclusive" } };
 				}
@@ -421,13 +439,22 @@ async function run() {
 						template: job.template,
 						phase: "fixture-qualification",
 						kind: "cdn_loadbalancer",
-						outcome: "fixture" in qualified ? "verified" : qualified.result.outcome,
+						outcome:
+							"fixture" in qualified
+								? "verified"
+								: qualified.result.outcome === "fixture-unavailable"
+									? "empty"
+									: qualified.result.outcome,
 					});
-					if ("result" in qualified) return { result: qualified.result };
-					return { target: catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture }) };
+					if ("result" in qualified)
+						return qualified.result.outcome === "fixture-unavailable"
+							? { result: { ...qualified.result, fixtureCheck: { kind: "cdn_loadbalancer", outcome: "empty" } } }
+							: { result: qualified.result };
+					const scoped = catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture });
+					return scoped ? { target: scoped } : { result: { outcome: "inconclusive" } };
 				}
-				if (target || !client || !verifiedNamespaces.size) return { target };
-				const kind =
+				if (target) return { target };
+				const objectKind =
 					job.template === NAMESPACE_DETAIL_TEMPLATE
 						? "namespace"
 						: job.template === SUPPORT_DETAIL_TEMPLATE && verifiedNamespaces.has("system")
@@ -435,31 +462,88 @@ async function run() {
 							: virtualSiteSubview(job.template) !== undefined
 								? "virtual_site"
 								: undefined;
-				if (!kind) return { target };
+				if (objectKind && client && verifiedNamespaces.size) {
+					const read =
+						objectBindings.get(objectKind) ??
+						(objectKind === "namespace"
+							? qualifyNamespaceDetail(client, verifiedNamespaces, tenantIdentity, signal)
+							: objectKind === "support_case"
+								? qualifySupportDetail(client, mode, tenant, tenantIdentity, signal)
+								: qualifyVirtualSiteDetail(client, mode, verifiedNamespaces, tenant, tenantIdentity, signal));
+					objectBindings.set(objectKind, read);
+					const qualified = await read;
+					assertCurrent();
+					await survey.trace({
+						mode,
+						template: job.template,
+						phase: "fixture-qualification",
+						kind: objectKind,
+						outcome: qualified.outcome,
+					});
+					if (qualified.outcome === "verified") {
+						const scoped = catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture });
+						if (scoped) return { target: scoped };
+					}
+					if (qualified.outcome === "rate-limited")
+						return { result: { outcome: "rate-limited", retryAt: qualified.retryAt } };
+					return { result: { outcome: "inconclusive" } };
+				}
+				const kind = catalog.fixtureKind(job.template);
+				const fixtureNamespace = catalog.fixtureNamespace(job.template);
+				if (!kind || !fixtureNamespace || !verifiedNamespaces.has(fixtureNamespace) || !client) {
+					await survey.trace({
+						mode,
+						template: job.template,
+						phase: "fixture-qualification",
+						outcome: "binding-unverified",
+					});
+					return { result: { outcome: "inconclusive" } };
+				}
+				const key = [fixtureNamespace, kind].join(":");
 				const read =
-					objectBindings.get(kind) ??
-					(kind === "namespace"
-						? qualifyNamespaceDetail(client, verifiedNamespaces, tenantIdentity, signal)
-						: kind === "support_case"
-							? qualifySupportDetail(client, mode, tenant, tenantIdentity, signal)
-							: qualifyVirtualSiteDetail(client, mode, verifiedNamespaces, tenant, tenantIdentity, signal));
-				objectBindings.set(kind, read);
-				const qualified = await read;
-				assertCurrent();
-				await survey.trace({
-					mode,
-					template: job.template,
-					phase: "fixture-qualification",
-					kind,
-					outcome: qualified.outcome,
-				});
-				if (qualified.outcome === "verified")
-					return { target: catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture }) };
-				if (qualified.outcome === "rate-limited")
-					return { result: { outcome: "rate-limited", retryAt: qualified.retryAt } };
-				return { result: { outcome: "inconclusive" } };
+					fixtureReads.get(key) ??
+					qualifySurveyFixture(
+						client,
+						kind,
+						mode,
+						{ namespace: fixtureNamespace, tenant, tenantId: tenantIdentity },
+						signal,
+					);
+				fixtureReads.set(key, read);
+				try {
+					const qualified = await read;
+					assertCurrent();
+					await survey.trace({
+						mode,
+						template: job.template,
+						phase: "fixture-qualification",
+						kind,
+						outcome: qualified.outcome,
+					});
+					if (qualified.outcome === "verified") {
+						const scopedTarget = catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture });
+						if (scopedTarget) return { target: scopedTarget };
+					}
+					if (qualified.outcome === "empty")
+						return {
+							result: {
+								outcome: "fixture-unavailable",
+								fixtureCheck: { kind, outcome: "empty" },
+							},
+						};
+					if (qualified.outcome === "access-denied")
+						return {
+							result: {
+								outcome: "access-denied",
+								fixtureCheck: { kind, outcome: "access-denied" },
+							},
+						};
+					return { result: { outcome: "inconclusive" } };
+				} catch (error) {
+					if (!(error instanceof SurveyFixtureRateLimited)) throw error;
+					return { result: { outcome: "rate-limited", retryAt: error.retryAt } };
+				}
 			};
-
 			const session = createSurveySession(
 				async report => {
 					let browser: ConsoleBrowser | undefined;
@@ -519,16 +603,15 @@ async function run() {
 						const retryAt = survey.state.results[job.template]?.retryAt;
 						if (retryAt && retryAt > Date.now())
 							throw new SurveyError("The saved rate-limit retry window has not ended.");
-						const planned = job.path ? undefined : await planVisit(job);
-						const path = job.path ?? planned?.target?.path;
-						if (!path) {
-							const result = planned?.result ?? { outcome: "fixture-unavailable" };
-							await survey.record(job.template, result);
-							if (result.outcome === "rate-limited")
+						const planned: PlannedVisit = job.path ? { target: { path: job.path } } : await planVisit(job);
+						if (planned.result) {
+							await survey.record(job.template, planned.result);
+							if (planned.result.outcome === "rate-limited")
 								throw new SurveyError(
-									"The object inventory was rate limited. Resume after the service permits reads.",
+									"The fixture inventory was rate limited. Resume after the service permits reads.",
 								);
 						} else {
+							const path = planned.target.path;
 							const receipt = await surveyAttempts(
 								async attempt =>
 									session.use(async ({ proxy }) => {
@@ -583,17 +666,16 @@ async function run() {
 					if (retryAt && retryAt > Date.now())
 						throw new SurveyError("The saved rate-limit retry window has not ended.");
 					const planned = await planVisit(job);
-					const target = planned.target;
-					if (!target) {
-						const result = planned.result ?? { outcome: "fixture-unavailable" };
-						await survey.record(job.template, result, [], job.scan);
-						if (result.outcome === "rate-limited")
+					if (planned.result) {
+						await survey.record(job.template, planned.result, [], job.scan);
+						if (planned.result.outcome === "rate-limited")
 							throw new SurveyError(
-								"The object inventory was rate limited. Resume after the service permits reads.",
+								"The fixture inventory was rate limited. Resume after the service permits reads.",
 							);
 						completed++;
 						continue;
 					}
+					const target = planned.target;
 					const visit = async (phase: "initial" | "replay" | "discovery") => {
 						const progressByRoute = job.scan ? survey.state.scanProgress : survey.state.progress;
 						const savedResult = survey.state.results[job.template];
@@ -606,14 +688,16 @@ async function run() {
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
 								auditLogSurveyScope(target.path) ||
-								cdnPerformanceNamespace(target.path) ||
 								billingSummaryDuration(target.path) ||
 								alertsHistoryScope(target.path) ||
-								atiSurveyReads(prefix, target.path) ||
 								botReportHistoryNamespace(target.path) ||
 								httpMonitorViewNamespace(target.path) ||
+								atiSurveyReads(prefix, target.path) ||
+								dnsPerformanceRoute(target.path) ||
 								csdSurveyScope(target.path) ||
+								cdnPerformanceNamespace(target.path) ||
 								transitUsageLanding(target.path) ||
+								(target.subject?.kind === "virtual_site" && virtualSiteBasePath(target.path)) ||
 								siteMapNamespace(target.path) ||
 								target.path === DEFAULT_HTTP_LOAD_BALANCERS ||
 								target.path === ACCESS_LOG_REPORT)

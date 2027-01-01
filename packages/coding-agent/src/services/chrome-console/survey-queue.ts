@@ -161,7 +161,8 @@ export class SurveyCatalog {
 	normalize(path: string): string {
 		path = withoutSurveyViewState(path);
 		if (this.routes.has(path)) return path;
-		if (this.routes.has(BILLING_USAGE_DETAIL) && billingUsageFeature(path)) return BILLING_USAGE_DETAIL;
+		if (this.routes.has(BILLING_USAGE_DETAIL) && path.endsWith("/details") && billingUsageFeature(path))
+			return BILLING_USAGE_DETAIL;
 		const known = this.#patterns.find(({ pattern }) => pattern.test(path));
 		if (known) return known.template;
 		return path
@@ -172,20 +173,26 @@ export class SurveyCatalog {
 			.replace(/(;logsFilter=)[^/;()]+/, "$1{filters}");
 	}
 
+	fixtureKind(template: string) {
+		if (template === NAMESPACE_DETAIL_TEMPLATE) return "namespace";
+		if (template === SUPPORT_DETAIL_TEMPLATE) return "support_case";
+		if (virtualSiteSubview(template) !== undefined) return "virtual_site";
+		const route = this.routes.get(template);
+		return route?.kinds.length === 1 ? route.kinds[0] : /;objectType=([\w.-]+)\)$/.exec(template)?.[1];
+	}
+
+	fixtureNamespace(template: string) {
+		const [page, overlay] = template.split("(overlay:", 2);
+		if (overlay)
+			return /;namespace=([^;{}]+)/.exec(overlay)?.[1] ?? (typeof this.scope === "string" ? this.scope : undefined);
+		return pageNamespace.exec(page!)?.[1] ?? (typeof this.scope === "string" ? this.scope : undefined);
+	}
+
 	plan(job: SurveyJob, namespace: string | undefined, fixtures: SurveyFixtures) {
 		const route = this.routes.get(job.template);
 		const billingDetail = job.template === BILLING_USAGE_DETAIL;
 		const virtualSite = virtualSiteSubview(job.template) !== undefined;
-		const kind =
-			job.template === NAMESPACE_DETAIL_TEMPLATE
-				? "namespace"
-				: job.template === SUPPORT_DETAIL_TEMPLATE
-					? "support_case"
-					: virtualSite
-						? "virtual_site"
-						: route?.kinds.length === 1
-							? route.kinds[0]
-							: /;objectType=([\w.-]+)\)$/.exec(job.template)?.[1];
+		const kind = this.fixtureKind(job.template);
 		const fixtureNamespace = typeof this.scope === "string" ? this.scope : undefined;
 		const routeFixture = fixtures[job.template];
 		const fixture =
@@ -287,6 +294,9 @@ export function surveyGap(result: SurveyResult | undefined): boolean {
 		result.outcome === "rate-limited" ||
 		result.outcome === "inconclusive" ||
 		result.outcome === "subject-unconfirmed" ||
+		(result.outcome === "fixture-unavailable" &&
+			result.coverage?.responses !== "complete" &&
+			result.fixtureCheck?.outcome !== "empty") ||
 		result.coverage?.interactions === "pending" ||
 		result.coverage?.responses === "gap" ||
 		result.replayCoverage?.responses === "gap" ||

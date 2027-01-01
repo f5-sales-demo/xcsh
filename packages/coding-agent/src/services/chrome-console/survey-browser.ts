@@ -5,7 +5,7 @@ import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-in
 import type { XCSHApiClient } from "../xcsh-api-client";
 import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-history-survey";
 import { type AtiMonthlyRead, atiMonthlyQuery, atiSurveyReads, confirmedAtiMonthlyCancellations } from "./ati-survey";
-import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
+import { auditLogSurveyScope, auditSurveyReadPaths } from "./audit-survey";
 import {
 	BILLING_USAGE_DETAILS,
 	BILLING_USAGE_DETAILS_READ,
@@ -18,6 +18,7 @@ import {
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { cdnPerformanceNamespace, cdnPerformanceReadPath } from "./cdn-performance-survey";
 import { csdNetworkList, csdScriptReadQuery, csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
+import { DNS_PERFORMANCE_REQUESTS, dnsPerformanceReadPaths, dnsPerformanceRoute } from "./dns-performance-survey";
 import { allHttpMonitorsPath, httpMonitorHealthReadPath, httpMonitorViewNamespace } from "./http-monitor-health-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -36,6 +37,7 @@ import {
 	NAMESPACE_DETAIL_TEMPLATE,
 	SUPPORT_DETAIL_TEMPLATE,
 	supportDetailReadPath,
+	virtualSiteBasePath,
 	virtualSiteSubview,
 } from "./survey-object-bindings";
 import {
@@ -49,6 +51,11 @@ import { confirmedReadCancellations, type SurveyRead } from "./survey-read-cance
 import { collectConsoleResponseReferences } from "./survey-response";
 import { SurveySessionExpired } from "./survey-session";
 import { transitUsageLanding, transitUsageReadPaths } from "./transit-usage-survey";
+import {
+	isVirtualSiteMetricsView,
+	virtualSiteMetricsPath,
+	virtualSiteMetricsPaths,
+} from "./virtual-site-metrics-survey";
 import { waapReportReads, waapReportScope } from "./waap-survey";
 
 type Subject = SurveyFixture & { kind?: string };
@@ -663,6 +670,35 @@ async function subjectReads(target: Target): Promise<Set<string>> {
 	);
 }
 
+const routedDdosWorkspace = "/web/workspaces/ddos-and-transit-services";
+const routedDdosVisibility = routedDdosWorkspace + "/infraprotect/visibility";
+const routedDdosVisibilityLanding = routedDdosVisibility + "/dashboard";
+const routedDdosManagement = new Map<string, readonly string[]>([
+	["firewall_rules/infraprotect_firewall_rule", ["Firewall Rules", "Firewall Rules"]],
+	["firewall_rules/infraprotect_firewall_rule_group", ["Firewall Rules", "Firewall Rule Groups"]],
+	["firewall_rules/infraprotect_firewall_ruleset", ["Firewall Rules", "Firewall Rulesets"]],
+	["infraprotect_asn", ["ASNs"]],
+	["infraprotect_asn_prefix", ["Prefixes"]],
+	["infraprotect_deny_list_rule", ["Deny List Rules"]],
+	["infraprotect_route_advertisement", ["Route Advertisement"]],
+	["infraprotect_tunnel", ["Tunnels"]],
+]);
+
+function routedDdosDestination(path: string) {
+	if (path === routedDdosVisibility || path === routedDdosVisibilityLanding) {
+		return {
+			landing: routedDdosVisibilityLanding,
+			breadcrumbs: ["Routed DDoS", "DDoS Protection", "Visibility"],
+			headings: ["Routed DDoS", "Traffic by Network", "Traffic by Application", "Traffic by Zone"],
+		};
+	}
+	const manage = routedDdosWorkspace + "/manage/";
+	if (!path.startsWith(manage)) return undefined;
+	const breadcrumb = routedDdosManagement.get(path.slice(manage.length));
+	if (breadcrumb)
+		return { landing: path, breadcrumbs: ["Routed DDoS", "Manage", ...breadcrumb], headings: ["Routed DDoS"] };
+}
+
 function hasMarker(
 	structure: Structure,
 	template: string,
@@ -857,17 +893,26 @@ export async function visitSurveyPage(target: Target) {
 	const virtualLanding = virtualSubview === "" ? path + "/site_map" : path;
 	const virtualInventory =
 		virtualSubview === undefined ? undefined : prefix + "/api/config/namespaces/default/virtual_sites";
+	const routedDdos = routedDdosDestination(path);
 	const siteNamespace = siteMapNamespace(path);
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
 	const defaultSiteMap = "/web/workspaces/distributed-apps/namespaces/default/sites/site_map";
 	const defaultGraphsOnRestrictedSiteMap =
 		siteNamespace === "shared" || siteNamespace === "system" ? siteMapGraphPaths(prefix, "default") : undefined;
+	const virtualSite = target.subject?.kind === "virtual_site" ? virtualSiteBasePath(path) : undefined;
+	const virtualGraph = virtualSite ? virtualSite + "/site_map" : undefined;
+	const virtualGraphPaths = virtualGraph ? siteMapGraphPaths(prefix, "default") : undefined;
+	const virtualReads = virtualGraphPaths ? [...virtualGraphPaths, ...virtualSiteMetricsPaths(prefix)] : undefined;
+	const metricsSubview = virtualSite ? path.slice(virtualSite.length + 1) : "";
+	const virtualMetricRead = isVirtualSiteMetricsView(metricsSubview)
+		? virtualSiteMetricsPath(prefix, metricsSubview)
+		: undefined;
 	const accessLogPaths =
 		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
 	const waapScope = waapReportScope(path);
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
-	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
+	const auditPaths = auditScope ? auditSurveyReadPaths(prefix, auditScope) : undefined;
 	const cdnNamespace = cdnPerformanceNamespace(path);
 	const cdnRead = cdnNamespace ? cdnPerformanceReadPath(prefix, cdnNamespace) : undefined;
 	const defaultCdnPerformance = "/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance";
@@ -886,6 +931,8 @@ export async function visitSurveyPage(target: Target) {
 	const alertsHistory = alertsHistoryScope(path);
 	const historyPath = alertsHistory?.landing;
 	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
+	const dnsPaths = dnsPerformanceRoute(path) ? dnsPerformanceReadPaths(prefix, path) : undefined;
+	const dnsControlReads = dnsPaths ? dnsPerformanceReadPaths(prefix) : undefined;
 	const atiPaths = atiSurveyReads(prefix, path);
 	const atiReads = atiPaths ? [...atiPaths.keys()] : undefined;
 	const botReportNamespace = botReportHistoryNamespace(path);
@@ -908,7 +955,13 @@ export async function visitSurveyPage(target: Target) {
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const csdScriptRead = csdScope?.operation === "scripts" ? csdRead : undefined;
 	const countedReadPath = cdnRead ?? alertsAggregation ?? botReportRead ?? httpMonitorHealthRead ?? csdScriptRead;
-	const countedReadPaths = atiReads ?? billingPaths ?? (countedReadPath ? [countedReadPath] : []);
+	const countedReadPaths =
+		atiReads ??
+		billingPaths ??
+		dnsControlReads ??
+		auditPaths ??
+		virtualReads ??
+		(countedReadPath ? [countedReadPath] : []);
 	const scopedRead = csdRead ?? botReportRead ?? httpMonitorHealthRead;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
 	const defaultCsdDashboard = "/web/workspaces/client-side-defense/namespaces/default/monitoring/dashboard";
@@ -932,6 +985,7 @@ export async function visitSurveyPage(target: Target) {
 		(cdnRead ? [cdnRead] : undefined) ??
 		atiReads ??
 		graphPaths ??
+		virtualReads ??
 		accessLogPaths ??
 		waapPaths ??
 		auditPaths ??
@@ -939,7 +993,8 @@ export async function visitSurveyPage(target: Target) {
 		(alertsAggregation ? [alertsAggregation] : undefined) ??
 		billingPaths ??
 		loadBalancerReads ??
-		(scopedRead ? [scopedRead] : undefined);
+		(scopedRead ? [scopedRead] : undefined) ??
+		dnsControlReads;
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -1357,7 +1412,13 @@ export async function visitSurveyPage(target: Target) {
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
-			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
+			...(auditPaths
+				? {
+						exactAuditLogReads: inspectedReads.size,
+						auditReadsRequested: reportReadsRequested,
+						auditReadsInspected: reportReadsInspected,
+					}
+				: {}),
 			...(alertsAggregation
 				? {
 						alertsHistoryInspected: reportReadsInspected > 0,
@@ -1375,6 +1436,7 @@ export async function visitSurveyPage(target: Target) {
 					}
 				: {}),
 			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
+			...(dnsPaths ? { dnsReadsRequested: reportReadsRequested, dnsReadsInspected: reportReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
 			...(billingRead
 				? {
@@ -1385,6 +1447,9 @@ export async function visitSurveyPage(target: Target) {
 					}
 				: {}),
 			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
+			...(virtualReads
+				? { virtualSiteReadsRequested: reportReadsRequested, virtualSiteReadsInspected: reportReadsInspected }
+				: {}),
 			...(supportRead ? { supportDetailInspected: inspectedReads.has(supportRead) } : {}),
 			...(dataReceivers ? { dataReceiversListInspected: inspectedReads.size > 0 } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
@@ -1788,8 +1853,20 @@ export async function visitSurveyPage(target: Target) {
 				if (virtualInventory)
 					return (
 						route === virtualLanding &&
+						(route !== virtualGraph || virtualGraphPaths?.every(read => inspectedReads.has(read)) === true) &&
+						(!virtualMetricRead || inspectedReads.has(virtualMetricRead)) &&
 						inspectedReads.has(virtualInventory) &&
 						snapshot.controls.some(control => control.href && routePath(control.href, target) === virtualLanding)
+					);
+				if (dnsPaths)
+					return (
+						route === path &&
+						!snapshot.loading &&
+						dnsPaths.every(read => inspectedReads.has(read)) &&
+						(path === DNS_PERFORMANCE_REQUESTS
+							? snapshot.tableHeaders.join("/") ===
+								"Time/RR Type/Response/Requested Record/Return Code/Client/Geolocation"
+							: hasMarker(snapshot, landingTemplate(route), target, exactObjectRead))
 					);
 				if (transitReads)
 					return (
@@ -1798,6 +1875,14 @@ export async function visitSurveyPage(target: Target) {
 						snapshot.breadcrumbs.slice(-3).join("/") === "Routed DDoS/Secure Backbone/Traffic Usage" &&
 						snapshot.tableHeaders.join("/") === "Name/Outbound Traffic (bps)/Inbound Traffic (bps)"
 					);
+				if (routedDdos) {
+					const breadcrumbs = snapshot.breadcrumbs.slice(-routedDdos.breadcrumbs.length);
+					return (
+						route === routedDdos.landing &&
+						routedDdos.breadcrumbs.every((label, index) => breadcrumbs[index] === label) &&
+						routedDdos.headings.every(heading => snapshot.headings.includes(heading))
+					);
+				}
 				if (botCoverageNamespace)
 					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
 				if (
@@ -1833,7 +1918,11 @@ export async function visitSurveyPage(target: Target) {
 				if (auditPaths && auditScope) {
 					return (
 						route === path &&
-						snapshot.auditLogsVisible &&
+						!snapshot.loading &&
+						(auditScope.kind === "events"
+							? snapshot.tableHeaders.join("/") ===
+								"Time/Namespace/Resource Type/Resource/Event Type/Description/User"
+							: snapshot.auditLogsVisible) &&
 						inspectedReads.size === auditPaths.length &&
 						snapshot.controls.some(
 							control => control.label.toLowerCase().replace(/^last /, "") === auditScope.range,
