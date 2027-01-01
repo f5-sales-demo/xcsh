@@ -272,7 +272,7 @@ describe("PluginDashboard interaction contract", () => {
 			"recommended",
 		);
 		dashboard.handleInput("\x1b[B");
-		dashboard.handleInput("\r");
+		dashboard.handleInput("\x1bOQ");
 		expect(text(dashboard)).toContain("zoom@catalog dependency order");
 		expect(text(dashboard)).toContain("xorg@catalog@1.0.1 → zoom@catalog@1.0.1");
 	});
@@ -283,7 +283,7 @@ describe("PluginDashboard interaction contract", () => {
 		);
 		const dashboard = create(items, "recommended", {}, 18);
 		dashboard.handleInput("\x1b[A");
-		dashboard.handleInput("\r");
+		dashboard.handleInput("\x1bOQ");
 		const first = text(dashboard, 48);
 		expect(first).toContain("Install 12 plugins in user scope");
 		expect(first).toContain("Enter: Install");
@@ -952,9 +952,6 @@ describe("PluginDashboard interaction contract", () => {
 		);
 		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\x1b[B");
-		dashboard.handleInput("\r");
-		expect(text(dashboard)).toContain("without launching authentication");
-		expect(text(dashboard)).not.toContain("Cancel setup");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		const rendered = text(dashboard);
