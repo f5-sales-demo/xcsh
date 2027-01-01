@@ -8,17 +8,21 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
-import { theme } from "../theme/theme";
+import type { DocsNavEntry } from "../../project-docs/navigation";
+import { getDocsSurface, theme } from "../theme/theme";
 import { matchesSelectorKey, selectorKeys } from "./selector-frame";
 
 const DEFAULT_WIDTH = 36;
 const MIN_WIDTH = 24;
 const MOTION_MS = 180;
 const TITLE = "Command Center";
+const DOCS = "docs";
 interface CommandCenterItem {
 	readonly label: string;
 	readonly children?: readonly CommandCenterItem[];
 	readonly inventoryArgs?: string;
+	readonly id?: string;
+	readonly path?: string;
 }
 
 interface MenuRow {
@@ -26,6 +30,10 @@ interface MenuRow {
 	parent: CommandCenterItem | undefined;
 	depth: number;
 }
+
+type ItemKey = CommandCenterItem | string;
+type MenuAction = "activate" | "expand" | "close-docs";
+type MenuControl = { item: CommandCenterItem; action: MenuAction; scope?: string };
 
 const SECTIONS: readonly CommandCenterItem[] = [
 	{ label: "Statistics" },
@@ -64,7 +72,11 @@ const SECTIONS: readonly CommandCenterItem[] = [
 ];
 
 function isExpandable(item: CommandCenterItem): boolean {
-	return SECTIONS.includes(item) || !!item.children?.length;
+	return item.id === DOCS || SECTIONS.includes(item) || !!item.children?.length;
+}
+
+function itemKey(item: CommandCenterItem): ItemKey {
+	return item.id ?? item;
 }
 
 export class CommandCenter {
@@ -79,18 +91,30 @@ export class CommandCenter {
 	#animationTimer?: ReturnType<typeof setTimeout>;
 	#drag?: { col: number; width: number };
 	#closeCol = -1;
-	#pressed?: CommandCenterItem | "close";
-	#expanded = new Set<CommandCenterItem>();
-	#selected = SECTIONS[0]!;
+	#pressed?: MenuControl | "close";
+	#expanded = new Set<ItemKey>();
+	#selected?: ItemKey;
+	#docsScope?: string;
+	#docsCloseCol = -1;
+	#followSelection = true;
 	#firstLine = 0;
 	#bodyStartRow = 2;
-	#visibleItems: CommandCenterItem[] = [];
+	#visibleRows: MenuRow[] = [];
 
 	constructor(
 		private readonly options: {
 			focus: (focused: boolean) => void;
 			requestRender: () => void;
 			openInventory?: (args: string) => void;
+			docs?: {
+				available: () => boolean;
+				active: () => boolean;
+				scope: () => string;
+				current: () => string | undefined;
+				navigation: () => readonly DocsNavEntry[];
+				open: (path: string | undefined, focus: boolean) => void;
+				close: () => void;
+			};
 		},
 	) {}
 
@@ -153,34 +177,74 @@ export class CommandCenter {
 		return theme.boxRound.vertical;
 	}
 
-	#menuRows(items = SECTIONS, parent?: CommandCenterItem, depth = 0): MenuRow[] {
-		const rows: MenuRow[] = [];
-		for (const item of items) {
-			rows.push({ item, parent, depth });
-			if (this.#expanded.has(item) && item.children) {
-				rows.push(...this.#menuRows(item.children, item, depth + 1));
+	get docsSelected(): boolean {
+		return typeof this.#selected === "string";
+	}
+
+	#menuRows(): MenuRow[] {
+		const docs = this.options.docs;
+		const scope = docs?.scope();
+		if (scope !== this.#docsScope || !docs?.active()) {
+			this.#docsScope = scope;
+			for (const key of this.#expanded) {
+				if (typeof key === "string") this.#expanded.delete(key);
 			}
+			if (this.docsSelected) this.#selected = DOCS;
 		}
+		const sections: readonly CommandCenterItem[] = docs?.available()
+			? [{ id: DOCS, label: "Docs", children: docs.navigation() }, ...SECTIONS]
+			: SECTIONS;
+		const rows: MenuRow[] = [];
+		const visit = (items: readonly CommandCenterItem[], parent?: CommandCenterItem, depth = 0) => {
+			for (const item of items) {
+				rows.push({ item, parent, depth });
+				if (this.#expanded.has(itemKey(item)) && item.children) visit(item.children, item, depth + 1);
+			}
+		};
+		visit(sections);
+		if (!rows.some(({ item }) => itemKey(item) === this.#selected)) this.#select(sections[0]!);
 		return rows;
 	}
 
+	#markerColumn(depth: number, width: number): number {
+		return Math.max(0, Math.min(1 + depth * 2, width - 4));
+	}
+
 	#renderRow({ item, depth }: MenuRow, width: number): string[] {
-		const arrow = this.#expanded.has(item) ? theme.nav.collapse : theme.nav.expand;
-		const indent = 1 + depth * 2;
-		const prefix = isExpandable(item) ? `${padding(indent)}${arrow} ` : padding(indent + visibleWidth(arrow) + 1);
+		const key = itemKey(item);
+		const arrow = this.#expanded.has(key) ? theme.nav.collapse : theme.nav.expand;
+		const closeCol = item.id === DOCS ? this.#docsCloseCol : -1;
+		const labelWidth = closeCol >= 0 ? closeCol : width;
+		const indent = item.id ? this.#markerColumn(depth, width) : 1 + depth * 2;
+		const prefix = isExpandable(item) ? padding(indent) + arrow + " " : padding(indent + visibleWidth(arrow) + 1);
 		const indentation = visibleWidth(prefix);
-		const labels = width >= MIN_WIDTH ? wrapTextWithAnsi(item.label, Math.max(1, width - indentation)) : [item.label];
+		const labels =
+			!item.id && width >= MIN_WIDTH
+				? wrapTextWithAnsi(item.label, Math.max(1, labelWidth - indentation))
+				: [item.label];
+		const selected = !!item.id && this.focused && key === this.#selected;
+		const active =
+			item.id === DOCS ? this.options.docs?.active() : item.path && item.path === this.options.docs?.current();
 		return labels.map((label, index) => {
-			const line = truncateToWidth((index === 0 ? prefix : padding(indentation)) + label, width);
-			return theme.fg("text", line);
+			const line = truncateToWidth((index === 0 ? prefix : padding(indentation)) + label, labelWidth);
+			const painted = theme.fg(active || selected ? "accent" : "text", line);
+			const focus = selected ? theme.inverse(painted) : painted;
+			const close = theme.getSymbolPreset() === "ascii" ? "x" : "×";
+			return closeCol >= 0 ? focus + padding(closeCol - visibleWidth(line)) + theme.fg("muted", close) : focus;
 		});
 	}
 
-	#footer(width: number, height: number, hasParent: boolean): string[] {
+	#footer(width: number, height: number, selected: MenuRow | undefined): string[] {
 		if (!this.focused || width < MIN_WIDTH || height < 3) return [];
 		const up = selectorKeys("up");
 		const down = selectorKeys("down");
-		const action = this.#selected.inventoryArgs ? "Open" : isExpandable(this.#selected) ? "Toggle" : undefined;
+		const item = selected?.item;
+		const action =
+			item?.inventoryArgs || item?.path || item?.id === DOCS
+				? "Open"
+				: item && isExpandable(item)
+					? "Toggle"
+					: undefined;
 		const confirm = action && selectorKeys("confirm");
 		const cancel = selectorKeys("cancel");
 		const rightCloses = getKeybindings().getKeys("tui.select.cancel").includes("right");
@@ -189,8 +253,9 @@ export class CommandCenter {
 		const controls = [
 			movement && movement !== "Up/Down" && `${movement} Move`,
 			confirm && confirm !== "Enter" && `${confirm} ${action}`,
-			hasParent && !leftMoves && "Left Parent",
-			!rightCloses && "Right Chat",
+			selected?.parent && !leftMoves && "Left Parent",
+			!rightCloses && !item?.id && "Right Chat",
+			item?.id && this.options.docs?.active() && "Tab Docs",
 			cancel && `${cancel} Close`,
 		].filter(Boolean);
 		if (!controls.length) return [];
@@ -200,53 +265,78 @@ export class CommandCenter {
 	}
 
 	render(width: number, height = Infinity): string[] {
-		if (width < this.#columns) this.#paintedWidth = width;
+		this.#paintedWidth = width < this.#columns ? width : 0;
 		this.#closeCol = width >= visibleWidth(TITLE) + 4 ? width - 2 : -1;
 		const title = theme.bold(theme.fg("text", truncateToWidth(` ${TITLE}`, width)));
 		const close = theme.getSymbolPreset() === "ascii" ? "x" : "×";
 		const header =
 			this.#closeCol < 0 ? title : title + padding(this.#closeCol - visibleWidth(title)) + theme.fg("text", close);
 		const rows = this.#menuRows();
-		const selectedRow = rows.find(row => row.item === this.#selected);
-		const footer = this.#footer(width, height, selectedRow?.parent !== undefined);
-		const lines = rows.flatMap(row => this.#renderRow(row, width).map(text => ({ item: row.item, text })));
+		this.#docsCloseCol = this.options.docs?.active() && width >= 10 ? width - 2 : -1;
+		const selectedRow = rows.find(row => itemKey(row.item) === this.#selected);
+		const footer = this.#footer(width, height, selectedRow);
+		const lines = rows.flatMap(row => this.#renderRow(row, width).map(text => ({ row, text })));
 		this.#bodyStartRow = height - 1 - footer.length > lines.length ? 2 : 1;
 		const available = Math.max(0, Math.min(lines.length, height - this.#bodyStartRow - footer.length));
-		if (available > 0) {
-			const selectedStart = lines.findIndex(line => line.item === this.#selected);
-			const selectedEnd = lines.findLastIndex(line => line.item === this.#selected);
-			this.#firstLine = Math.min(
-				selectedStart,
-				Math.max(this.#firstLine, selectedEnd - available + 1),
-				lines.length - available,
-			);
+		this.#firstLine = Math.max(0, Math.min(this.#firstLine, lines.length - available));
+		if (available > 0 && this.#followSelection) {
+			const selectedStart = lines.findIndex(line => line.row === selectedRow);
+			const selectedEnd = lines.findLastIndex(line => line.row === selectedRow);
+			this.#firstLine = Math.min(selectedStart, Math.max(this.#firstLine, selectedEnd - available + 1));
 		}
 		const shown = lines.slice(this.#firstLine, this.#firstLine + available);
-		this.#visibleItems = shown.map(line => line.item);
+		this.#visibleRows = shown.map(line => line.row);
 		const body = [header, ...(this.#bodyStartRow === 2 ? [""] : []), ...shown.map(line => line.text)];
-		if (footer.length && Number.isFinite(height)) {
-			body.push(...Array<string>(height - body.length - footer.length).fill(""));
+		const surface = this.options.docs?.available() ? getDocsSurface() : undefined;
+		if ((footer.length || surface) && Number.isFinite(height)) {
+			body.push(...Array<string>(Math.max(0, height - body.length - footer.length)).fill(""));
 		}
-		return [...body, ...footer].slice(0, height);
+		const frame = [...body, ...footer].slice(0, height);
+		return surface ? frame.map(line => surface.paint(line, width)) : frame;
+	}
+
+	#select(item: CommandCenterItem): void {
+		this.#selected = itemKey(item);
+		this.#followSelection = true;
 	}
 
 	handleInput(data: string): void {
 		const rows = this.#menuRows();
-		const selected = rows.findIndex(row => row.item === this.#selected);
-		const parent = rows[selected]?.parent;
+		const selected = rows.findIndex(row => itemKey(row.item) === this.#selected);
+		const { item, parent } = rows[selected]!;
 		const key = parseKey(data);
-		if (matchesSelectorKey(data, "up")) this.#selected = rows[Math.max(0, selected - 1)]!.item;
-		else if (matchesSelectorKey(data, "down")) this.#selected = rows[Math.min(rows.length - 1, selected + 1)]!.item;
-		else if (key === "left" && parent) this.#selected = parent;
-		else if (!isKeyRepeat(data) && (matchesSelectorKey(data, "confirm") || key === "space")) {
-			this.#activate(this.#selected);
+		if (matchesSelectorKey(data, "up")) this.#select(rows[Math.max(0, selected - 1)]!.item);
+		else if (matchesSelectorKey(data, "down")) this.#select(rows[Math.min(rows.length - 1, selected + 1)]!.item);
+		else if (key === "home") this.#select(rows[0]!.item);
+		else if (key === "end") this.#select(rows.at(-1)!.item);
+		else if (!isKeyRepeat(data)) {
+			if (key === "left" && item.id && this.#expanded.has(item.id)) this.#toggle(item);
+			else if (key === "left" && parent) this.#select(parent);
+			else if (key === "right" && item.id) {
+				const next = rows[selected + 1];
+				if (!isExpandable(item)) this.#activate(item);
+				else if (!this.#expanded.has(item.id)) this.#toggle(item);
+				else if (next?.parent === item) this.#select(next.item);
+			} else if (matchesSelectorKey(data, "confirm") || key === "space") this.#activate(item);
 		}
 	}
 
+	#toggle(item: CommandCenterItem): void {
+		const key = itemKey(item);
+		if (this.#expanded.delete(key)) return;
+		// The first expansion starts the snapshot that supplies the Docs tree.
+		if (key === DOCS && !this.options.docs?.active()) this.options.docs?.open(undefined, false);
+		this.#expanded.add(key);
+	}
+
 	#activate(item: CommandCenterItem): void {
-		this.#selected = item;
+		this.#select(item);
 		if (item.inventoryArgs) this.options.openInventory?.(item.inventoryArgs);
-		else if (isExpandable(item) && !this.#expanded.delete(item)) this.#expanded.add(item);
+		else if (item.id === DOCS || item.path) {
+			const compact = this.#columns < DEFAULT_WIDTH + this.gutterWidth + this.minPrimaryWidth;
+			this.options.docs?.open(item.path, compact);
+			if (isExpandable(item)) this.#expanded.add(itemKey(item));
+		} else if (isExpandable(item)) this.#toggle(item);
 	}
 
 	invalidate(): void {}
@@ -271,20 +361,32 @@ export class CommandCenter {
 			return;
 		}
 		const close = this.#closeCol >= 0 && row === 0 && col === this.#closeCol;
-		const item =
-			col >= 0 && col < (this.#paintedWidth || this.#columns)
-				? this.#visibleItems[row - this.#bodyStartRow]
-				: undefined;
-		const hit = close ? "close" : item;
+		const width = this.#paintedWidth || this.#columns;
+		const target = col >= 0 && col < width ? this.#visibleRows[row - this.#bodyStartRow] : undefined;
+		const hit = close ? "close" : target && this.#control(target, col, width);
 		if (this.#pressed !== undefined) {
 			if (event.release) {
 				const pressed = this.#pressed;
 				this.#pressed = undefined;
-				if (pressed === hit && event.button === 0) {
-					if (pressed === "close") this.close();
-					else this.#activate(pressed);
+				if (event.button === 0 && this.#sameControl(pressed, hit)) {
+					if (hit === "close") this.close();
+					else if (hit?.action === "close-docs") this.options.docs?.close();
+					else if (hit) {
+						this.open();
+						if (hit.action === "expand") {
+							this.#select(hit.item);
+							this.#toggle(hit.item);
+						} else this.#activate(hit.item);
+					}
+					this.options.requestRender();
 				}
 			}
+			return;
+		}
+		if (event.wheel !== null && row >= this.#bodyStartRow) {
+			this.#followSelection = false;
+			this.#firstLine += event.wheel * 3;
+			this.options.requestRender();
 			return;
 		}
 		if (!event.leftClick || event.button !== 0) return;
@@ -295,7 +397,26 @@ export class CommandCenter {
 			}
 			return;
 		}
-		if (!close) this.open();
+		if (!hit) this.open();
 		this.#pressed = hit;
+	}
+
+	#control({ item, depth }: MenuRow, col: number, width: number): MenuControl {
+		const scope = item.id ? this.#docsScope : undefined;
+		if (item.id === DOCS && col === this.#docsCloseCol) return { item, action: "close-docs", scope };
+		if (item.id && isExpandable(item) && col === this.#markerColumn(depth, width)) {
+			return { item, action: "expand", scope };
+		}
+		return { item, action: "activate", scope };
+	}
+
+	#sameControl(pressed: MenuControl | "close", hit: MenuControl | "close" | undefined): boolean {
+		if (pressed === "close" || hit === "close") return pressed === hit;
+		return (
+			!!hit &&
+			pressed.action === hit.action &&
+			itemKey(pressed.item) === itemKey(hit.item) &&
+			(!hit.item.id || (pressed.scope === hit.scope && hit.scope === this.options.docs?.scope()))
+		);
 	}
 }

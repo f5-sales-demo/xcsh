@@ -11,6 +11,7 @@ import {
 	TERMINAL,
 } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { type InspectionImage, inspectionImages } from "../src/components/image";
+import { imageFrameMarker, projectImageFrames } from "../src/image-frame";
 import { imagePreviewCache } from "../src/image-preview";
 import { fineLinePng, kittyPng } from "./image-quality-fixture";
 
@@ -287,4 +288,13 @@ describe("Windows Terminal Preview SIXEL detection", () => {
 			),
 		).toBe(false);
 	});
+});
+
+it("keeps noncroppable terminal images inside a scrolled viewport", () => {
+	for (const packet of ["\x1b]1337;File=inline=1;:encoded\x07", "\x1bPqencoded\x1b\\"]) {
+		const image = `\x1b[2A${packet}${imageFrameMarker(7, 0, 3, 480, 240)}`;
+		const lines = ["before", "", "", image, "after"];
+		expect(projectImageFrames(lines, 1, 4)).toEqual(["", "", image, "after"]);
+		expect(projectImageFrames(lines, 2, 3)).toEqual(["", "", "after"]);
+	}
 });

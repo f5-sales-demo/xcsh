@@ -1,0 +1,11 @@
+[
+	["Put together a short project guide to publishing an origin", "create"],
+	["Update the guide with a CLI example for Cloudflare", "edit", "Cloudflare", "CLI"],
+	["How would you write documentation for an HTTP load balancer?", "lookup"],
+	["Show the project documentation preview", "preview"],
+	["Run the rollout and use the docs for reference", "operation"],
+	["Please create a new report", "operation"],
+	["Please turn these notes into project documentation", "ambiguous"],
+	["Write a guide to provision the service with the Console or the API", "clarify"],
+	["Someone asked \"create a guide and then provision it\"", "other"]
+]

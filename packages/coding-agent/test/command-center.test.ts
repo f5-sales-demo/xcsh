@@ -240,3 +240,121 @@ test("activates Wide IPs on a completed click using the canonical DNS inventory 
 		`${base}/web/workspaces/dns-management/manage/dns_lb_management/dns_load_balancer`,
 	);
 });
+
+test("the Docs row opens the preview and its close button closes only Docs", async () => {
+	await initTheme(false, "unicode");
+	let active = false;
+	let opens = 0;
+	let closes = 0;
+	const center = new CommandCenter({
+		focus: () => {},
+		requestRender: () => {},
+		docs: {
+			available: () => true,
+			active: () => active,
+			scope: () => "test",
+			current: () => undefined,
+			navigation: () => [],
+			open: () => {
+				active = true;
+				opens++;
+			},
+			close: () => {
+				active = false;
+				closes++;
+			},
+		},
+	});
+	const click = { button: 0, row: 2, col: 3, motion: false, release: false, leftClick: true, wheel: null };
+	const release = { ...click, release: true, leftClick: false };
+	center.width(120);
+	expect(center.render(36, 20)[2]).not.toContain("×");
+	center.routeMouse(click, 2, 3);
+	center.routeMouse(release, 2, 3);
+	expect(opens).toBe(1);
+	expect(center.render(36, 20)[2]).toContain("×");
+	center.routeMouse(click, 2, 34);
+	center.routeMouse(release, 2, 3);
+	expect(closes).toBe(0);
+	center.routeMouse(click, 2, 34);
+	center.routeMouse(release, 2, 34);
+	expect(closes).toBe(1);
+	expect(center.render(36, 20)[2]).not.toContain("×");
+});
+
+test("Docs opens the homepage and exposes nested pages to keyboard and pointer navigation", async () => {
+	await initTheme(false, "unicode");
+	let focused = false;
+	const paths: Array<string | undefined> = [];
+	const inventory: string[] = [];
+	const center = new CommandCenter({
+		focus: active => {
+			focused = active;
+			center.focused = active;
+		},
+		requestRender() {},
+		openInventory: args => inventory.push(args),
+		docs: {
+			available: () => true,
+			active: () => true,
+			scope: () => "test",
+			current: () => paths.at(-1),
+			navigation: () => [
+				{
+					id: "group:setup",
+					label: "Setup",
+					path: "en/setup/index.mdx",
+					children: [{ id: "page:guide", label: "Start here", path: "en/setup/guide.mdx", children: [] }],
+				},
+				{ id: "page:next", label: "Next", path: "en/next.mdx", children: [] },
+			],
+			open: path => paths.push(path),
+			close() {},
+		},
+	});
+	const render = () => center.render(36, 18).map(line => Bun.stripANSI(line).trimEnd());
+	center.width(120);
+	const click = (row: number, col: number) => {
+		const event = { button: 0, row, col, motion: false, release: false, leftClick: true, wheel: null };
+		center.routeMouse(event, row, col);
+		center.routeMouse({ ...event, release: true, leftClick: false }, row, col);
+	};
+	expect(render().join("\n")).not.toContain("Setup");
+	click(2, 4);
+	expect(focused).toBe(true);
+	expect(paths).toEqual([undefined]);
+	expect(render().join("\n")).toContain("Setup");
+	expect(render().join("\n")).not.toContain("Start here");
+	center.handleInput("\x1b[B");
+	center.handleInput("\x1b[C");
+	expect(render().join("\n")).toContain("Start here");
+	center.handleInput("\x1b[B");
+	center.handleInput("\r");
+	expect(paths.at(-1)).toBe("en/setup/guide.mdx");
+	click(2, 4);
+	expect(paths.at(-1)).toBeUndefined();
+	click(2, 1);
+	expect(render().join("\n")).not.toContain("Setup");
+	const clickLabel = (label: string) => {
+		const row = render().findIndex(line => line.trim().endsWith(label));
+		expect(row).toBeGreaterThan(0);
+		click(row, 8);
+	};
+	clickLabel("DNS");
+	clickLabel("GSLB");
+	clickLabel("Wide IPs");
+	expect(parseInventoryPath(inventory[0]!)?.route?.scope).toEqual({ kind: "fixed", namespace: "system" });
+	click(2, 4);
+	expect(
+		render().join(
+			"\
+",
+		),
+	).toContain("Setup");
+	expect(
+		render().join(
+			"\
+",
+		),
+	).toContain("Wide IPs");
+});

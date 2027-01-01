@@ -43,3 +43,72 @@ themes, and with keyboard focus visible. A component must clip or wrap to the wi
 restore terminal modes after failure, and expose the same durable result to headless clients. When
 an overlay closes, focus returns to the prior owner; when the terminal disconnects, cleanup must
 remain safe to run again.
+
+## Preview project documentation
+
+Open Command Center with **Ctrl+X A** and select **Docs**. xcsh opens
+`docs/index.mdx` or `docs/en/index.mdx`, with the corresponding Markdown files as
+fallbacks. Select the arrow beside **Docs** to expand or collapse its page tree.
+The tree follows the active language edition. Directories group pages, and a
+directory's index supplies its landing page, label, and order. Pages use
+`sidebar.label` and numeric `sidebar.order` from their front matter, falling
+back to the title and alphabetical order. Pages with `sidebar.hidden: true`
+stay out of the tree. Relative media and publication configuration belong
+inside `docs/`.
+
+Ask xcsh to write a guide to create the documentation folder on demand. For
+example, enter **Create a guide on how to deploy an HTTP load balancer**.
+Unqualified product requests use F5 Distributed Cloud. Name a different
+platform or deployment method in the request when the guide should cover it.
+
+The first guide opens above the chat composer. Its tool card lists new folders,
+changed files, the diff, source links, and preview status. Follow up with **Add
+a certificate section** or **Expand the verification steps** to edit the same
+page. When the page changes during drafting, xcsh asks you to resubmit so it
+can read the latest revision. Say **Open Docs preview** or **Close Docs** to
+control the pane from chat.
+
+The Docs pane renders Markdown and static MDX directly in xcsh. It uses all
+of the panel and updates when project files change. It can show project-local
+PNG, JPEG, WebP, GIF, and SVG images from Markdown, HTML image tags, and
+static MDX image imports. Terminals without graphics and unavailable images
+show the image description. The preview also renders tables, code blocks,
+diagrams, statically readable cards and tabs, callouts, and figure captions.
+An invalid preview revision leaves the last readable page visible and reports
+the error in chat. Interactive MDX components can run in the generated website.
+
+The Docs pane and navigation paint foreground and background from the active
+xcsh theme. Transparent images use that background when their strokes have
+enough contrast. xcsh uses a contrasting neutral backdrop when it improves
+visibility. Author light and dark artwork with static `ThemeImage` props, or
+with `light:sl-hidden` and `dark:sl-hidden` on paired MDX images.
+
+Ghostty can select a paired desktop theme with
+`theme = light:Rose Pine Dawn,dark:Rose Pine`. Explicit Ghostty foreground and
+background settings override those theme colors. Inside Herdr, xcsh's auto
+slot uses the terminal background reported by OSC 11. A forced xcsh slot
+controls the Docs surface independently. Ghostty's `minimum-contrast` setting
+applies to text, while xcsh supplies the image backdrop.
+[Ghostty configuration reference](https://ghostty.org/docs/config/reference)
+
+| Control | Action |
+| --- | --- |
+| **Ctrl+X A** | Focus Command Center |
+| **Ctrl+X C** | Return to chat |
+| **Ctrl+X R** while Docs has focus | Resize with Up or Down and press Enter to finish |
+| Drag the horizontal divider | Resize Docs and chat |
+| **Up** or **Down** in Command Center | Move through the navigation tree |
+| **Right** or **Left** on a Docs entry | Open or expand the entry, or return to its parent |
+| **Enter** in Command Center | Open the selected page |
+| **Tab** in Command Center | Focus the open Docs page |
+| **Up**, **Down**, **Page Up**, **Page Down**, or mouse wheel in the Docs pane | Scroll the document |
+| **Tab** or **Shift+Tab**, then **Enter** | Follow a link |
+| **Backspace** | Return to the previous page |
+| **Ctrl+X D** or the × next to Docs in Command Center | Close Docs |
+
+To build the full website alongside the terminal preview, stage the pinned
+docs-builder companion with `bun scripts/stage-docs-runtime.ts <new-directory>`
+and set `XCSH_DOCS_RUNTIME` to its absolute path before starting xcsh. The
+companion generates HTML, static assets, and `llms.txt` from the same revision.
+On Linux, site publication uses `/usr/bin/bwrap` and requires user namespaces.
+On macOS, it uses the system sandbox.

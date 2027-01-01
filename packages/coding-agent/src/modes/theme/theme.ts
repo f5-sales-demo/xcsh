@@ -9,12 +9,19 @@ import {
 	highlightCode as nativeHighlightCode,
 	supportsLanguage as nativeSupportsLanguage,
 } from "@f5-sales-demo/pi-natives";
-import type { EditorTheme, MarkdownTheme, SelectListTheme, SymbolTheme } from "@f5-sales-demo/pi-tui";
+import {
+	type EditorTheme,
+	type MarkdownTheme,
+	type SelectListTheme,
+	type SymbolTheme,
+	visibleWidth,
+} from "@f5-sales-demo/pi-tui";
 import { adjustHsv, detectDiagramType, getCustomThemesDir, isEnoent, logger } from "@f5-sales-demo/pi-utils";
 import { mapHttpCode, normalizeCodeLanguage } from "@f5-sales-demo/pi-utils/code-presentation";
 import { type Static, Type } from "@sinclair/typebox";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
 import chalk from "chalk";
+import { contrastRatio, luminance } from "../../project-docs/image-backdrop";
 import { buildMermaidBlockOptions, diagramTypeLabel } from "../../tools/mermaid-renderer";
 import { renderOutputBlock } from "../../tui";
 // Embed theme JSON files at build time
@@ -1202,7 +1209,7 @@ export function contrastingAnsiPair(hex: string, mode: ColorMode): { bg: string;
 	const bg = bgAnsi(hex, mode);
 	const displayed = mode === "256color" ? ansi256ToHex(Number(bg.slice("\x1b[48;5;".length, -1))) : hex;
 	const rgb = Bun.color(displayed, "[rgb]");
-	if (!rgb) throw new Error("Invalid background color: " + displayed);
+	if (!rgb) throw new Error(`Invalid background color: ${displayed}`);
 	const [r, g, b] = rgb.map(channel => {
 		const value = channel / 255;
 		return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
@@ -1211,6 +1218,89 @@ export function contrastingAnsiPair(hex: string, mode: ColorMode): { bg: string;
 	const black = (luminance + 0.05) / 0.05;
 	const white = 1.05 / (luminance + 0.05);
 	return { bg, fg: fgAnsi(black >= white ? "#000000" : "#ffffff", mode) };
+}
+
+export interface DocsSurface {
+	background: string;
+	appearance: "dark" | "light";
+	paint(line: string, width: number): string;
+}
+
+const docsSurfaces = new WeakMap<Theme, DocsSurface>();
+
+function ansiColor(sequence: string): string | undefined {
+	const parts = sequence.slice(2, -1).split(";").map(Number);
+	if (parts.length === 3 && parts[1] === 5 && parts[2]! >= 16 && parts[2]! < 256) return ansi256ToHex(parts[2]!);
+	if (
+		parts.length !== 5 ||
+		parts[1] !== 2 ||
+		parts.slice(2).some(value => !Number.isInteger(value) || value < 0 || value > 255)
+	)
+		return;
+	return `#${parts
+		.slice(2)
+		.map(value => value.toString(16).padStart(2, "0"))
+		.join("")}`;
+}
+
+export function getDocsSurface(active: Theme = theme): DocsSurface {
+	const cached = docsSurfaces.get(active);
+	if (cached) return cached;
+	const mode = active.getColorMode();
+	const configured = active.getBgHex("userMessageBg", "#15191f");
+	const background = bgAnsi(configured, mode);
+	const canvas = ansiColor(background) ?? "#15191f";
+	const rgb = Bun.color(canvas, "[rgb]")!;
+	const appearance = luminance(...rgb) > 0.45 ? "light" : "dark";
+	const defaultForeground = active.getFgAnsi("text");
+	const colors = new Map<string, string>();
+	const accessible = (fg: string, bg: string): string => {
+		const key = fg + bg;
+		const existing = colors.get(key);
+		if (existing) return existing;
+		const back = ansiColor(bg) ?? canvas;
+		const front = ansiColor(fg);
+		const enough =
+			front &&
+			contrastRatio(luminance(...Bun.color(front, "[rgb]")!), luminance(...Bun.color(back, "[rgb]")!)) >= 4.5;
+		const result = enough ? fg : contrastingAnsiPair(back, mode).fg;
+		colors.set(key, result);
+		return result;
+	};
+	const surface: DocsSurface = {
+		background: canvas,
+		appearance,
+		paint(line, width) {
+			let fg = defaultForeground;
+			let bg = background;
+			const content = line.replace(/\x1b\[([0-9;]*)m/gu, (sequence, parameters: string) => {
+				if (parameters === "" || parameters === "0") {
+					fg = defaultForeground;
+					bg = background;
+					return sequence + bg + accessible(fg, bg);
+				}
+				if (parameters === "39" || parameters.startsWith("38;")) {
+					fg = parameters === "39" ? defaultForeground : sequence;
+					return accessible(fg, bg);
+				}
+				if (parameters === "49" || parameters.startsWith("48;")) {
+					bg = parameters === "49" ? background : sequence;
+					return bg + accessible(fg, bg);
+				}
+				return sequence;
+			});
+			return (
+				background +
+				accessible(defaultForeground, background) +
+				content +
+				background +
+				" ".repeat(Math.max(0, width - visibleWidth(line))) +
+				"\x1b[0m"
+			);
+		},
+	};
+	docsSurfaces.set(active, surface);
+	return surface;
 }
 
 function resolveVarRefs(
@@ -1404,8 +1494,8 @@ export class Theme {
 		// Theme styles emit separate SGR sequences. Keep emphasis and hyperlinks inside the selection.
 		const styled = text
 			.replace(/\x1b\[(?:38;(?:5;\d+|2;\d+;\d+;\d+)|39)m/g, fg)
-			.replace(/\x1b\[0m/g, "\x1b[0m" + bg + fg);
-		return bg + fg + styled + "\x1b[39m\x1b[49m";
+			.replace(/\x1b\[0m/g, `\x1b[0m${bg}${fg}`);
+		return `${bg + fg + styled}\x1b[39m\x1b[49m`;
 	}
 
 	statusText(text: string, legacy: string): string {

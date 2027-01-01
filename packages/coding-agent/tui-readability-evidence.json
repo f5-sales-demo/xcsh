@@ -152,14 +152,14 @@
       "12033c39"
     ],
     "packages/coding-agent/src/modes/components/command-center.ts": [
-      "ddcd1c24",
-      "1acdbd67",
-      "b40649dd",
-      "272584b0",
-      "4abe1e27",
-      "6f7ce593",
-      "23060f9d",
-      "75201709"
+      "e01794ec",
+      "71b307ef",
+      "000f494c",
+      "f2402d21",
+      "e9fb25d0",
+      "28af8156",
+      "d99a420f",
+      "f3a39791"
     ],
     "packages/coding-agent/src/modes/components/context-add-wizard.ts": [
       "4fc1bc64",
@@ -862,14 +862,14 @@
       "55db3ccf"
     ],
     "packages/tui/src/components/markdown.ts": [
-      "78a75d81",
-      "08ea5c23",
-      "ee5e982a",
-      "7f725b2e",
-      "614900c9",
-      "31cd2ec2",
-      "84d7c957",
-      "6bc57aeb"
+      "048df965",
+      "c0c26f9c",
+      "482d85ee",
+      "52a92336",
+      "de15bde2",
+      "bc63dfe3",
+      "b4b6bf9e",
+      "51462995"
     ],
     "packages/tui/src/components/select-list.ts": [
       "83673445",
@@ -1311,13 +1311,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/command-center.ts",
-      "line": 174,
+      "line": 229,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/command-center.ts",
-      "line": 205,
+      "line": 270,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -3237,7 +3237,7 @@
     },
     {
       "file": "packages/tui/src/components/markdown.ts",
-      "line": 859,
+      "line": 866,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

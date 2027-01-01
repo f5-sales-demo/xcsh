@@ -204,6 +204,8 @@ export interface AgentOptions {
 }
 
 export interface AgentPromptOptions {
+	/** Explicit capability set for this prompt. */
+	tools?: AgentContext["tools"];
 	signal?: AbortSignal;
 	preparedToolAnswer?: AgentLoopConfig["preparedToolAnswer"];
 	preparedAnalysis?: AgentLoopConfig["preparedAnalysis"];
@@ -831,7 +833,7 @@ export class Agent {
 	/**
 	 * Continue from current context (used for retries and resuming queued messages).
 	 */
-	async continue() {
+	async continue(options?: Pick<AgentPromptOptions, "tools">) {
 		if (this.#state.isStreaming) {
 			throw new AgentBusyError();
 		}
@@ -843,20 +845,20 @@ export class Agent {
 		if (messages[messages.length - 1].role === "assistant") {
 			const queuedSteering = this.#dequeueSteeringMessages();
 			if (queuedSteering.length > 0) {
-				await this.#runLoop(queuedSteering, { skipInitialSteeringPoll: true });
+				await this.#runLoop(queuedSteering, { ...options, skipInitialSteeringPoll: true });
 				return;
 			}
 
 			const queuedFollowUp = this.#dequeueFollowUpMessages();
 			if (queuedFollowUp.length > 0) {
-				await this.#runLoop(queuedFollowUp);
+				await this.#runLoop(queuedFollowUp, options);
 				return;
 			}
 
 			throw new Error("Cannot continue from message role: assistant");
 		}
 
-		await this.#runLoop(undefined);
+		await this.#runLoop(undefined, options);
 	}
 
 	/**
@@ -888,7 +890,7 @@ export class Agent {
 			const context: AgentContext = {
 				systemPrompt: this.#state.systemPrompt,
 				messages: this.#state.messages.slice(),
-				tools: this.#state.tools,
+				tools: options?.tools ?? this.#state.tools,
 			};
 
 			const cursorOnToolResult =
@@ -914,7 +916,8 @@ export class Agent {
 					: undefined;
 
 			const getToolChoice = () =>
-				this.#getToolChoice?.() ?? refreshToolChoiceForActiveTools(options?.toolChoice, this.#state.tools);
+				this.#getToolChoice?.() ??
+				refreshToolChoiceForActiveTools(options?.toolChoice, options?.tools ?? this.#state.tools);
 
 			const config: AgentLoopConfig = {
 				...this.#anthropicControls,
@@ -967,7 +970,7 @@ export class Agent {
 						await Bun.sleep(0);
 					}
 					context.systemPrompt = this.#state.systemPrompt;
-					context.tools = this.#state.tools;
+					context.tools = options?.tools ?? this.#state.tools;
 				},
 				cursorExecHandlers: this.#cursorExecHandlers,
 				cursorOnToolResult,
@@ -978,7 +981,9 @@ export class Agent {
 				getToolChoice,
 				getProseToolRecovery: this.#getProseToolRecovery,
 				getPreparedToolCall: this.#getPreparedToolCall,
-				getPreparedTool: this.#getPreparedTool,
+				getPreparedTool: options?.tools
+					? name => options.tools?.find(tool => tool.name === name)
+					: this.#getPreparedTool,
 				renderPreparedAnswer: this.#renderPreparedAnswer,
 				waitForSteeringMessages: signal => this.waitForSteering(signal),
 				restoreSteeringMessages: messages => {
