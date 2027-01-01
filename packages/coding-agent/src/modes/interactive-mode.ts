@@ -36,7 +36,7 @@ import { createRegionalEdgePanel } from "../map/regional-edge-panel";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
 import { MAP_TOOL_NAME } from "../routing/regional-edge-intent";
-import { namedInventoryQuery } from "../services/console-inventory";
+import { inventoryQueryForOptions, namedInventoryQuery } from "../services/console-inventory";
 import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
 import { StatuspageClient } from "../services/statuspage/statuspage";
@@ -51,6 +51,7 @@ import { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
 import type { PlanAction } from "../shared-interactions/conversation-plan";
 import { reviewInteractivePluginInstall } from "../slash-commands/builtin-registry";
+import { parseInventoryPath } from "../slash-commands/inventory-navigation";
 import { openSupportTranscriptTicket } from "../slash-commands/support";
 import { profileMark } from "../startup-profile";
 import { STTController, type SttState } from "../stt";
@@ -80,7 +81,9 @@ import {
 } from "./components/image-source-records";
 import { InventoryCardComponent } from "./components/inventory-card";
 import { PlanReviewComponent } from "./components/plan-review";
+import { ProjectDocsPane } from "./components/project-docs-pane";
 import type { PythonExecutionComponent } from "./components/python-execution";
+import { matchesSelectorKey } from "./components/selector-frame";
 
 import {
 	modelPromptBlock,
@@ -156,6 +159,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	chatContainer: TranscriptViewport;
 	#artifactReader: ArtifactReader;
 	#commandCenter: CommandCenter;
+	#commandCenterInventoryPending = false;
+	#projectDocs: ProjectDocsPane;
 	#clearTenantOverview?: () => void;
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
@@ -272,6 +277,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (eventBus) {
 			this.#eventBusUnsubscribers.push(
 				eventBus.on("cwd:changed", () => {
+					this.#projectDocs?.preview.refresh();
 					this.ui.requestRender();
 				}),
 			);
@@ -363,15 +369,30 @@ export class InteractiveMode implements InteractiveModeContext {
 			requestRender: () => this.ui.requestRender(),
 		});
 		this.ui.setInlineSidePane(this.#artifactReader, this.editor);
+		this.#projectDocs = new ProjectDocsPane({
+			cwd: () => this.sessionManager.getCwd(),
+			showStatus: message => this.showStatus(message),
+			showImages: () => this.settings.get("terminal.showImages"),
+			requestRender: () => this.ui.requestRender(),
+			focus: active => this.ui.focusOverlayOr(active ? this.#projectDocs : this.editor),
+			openExternal: url => void this.#commandController.handlePaintedLink(url),
+		});
+		this.ui.setInlineTopPane(this.#projectDocs);
 		this.#commandCenter = new CommandCenter({
 			focus: focused => this.ui.focusOverlayOr(focused ? this.#commandCenter : this.editor),
+			docs: {
+				available: () => this.#projectDocs.preview.available,
+				active: () => this.#projectDocs.preview.active,
+				scope: () => this.sessionManager.getCwd(),
+				current: () => this.#projectDocs.currentPage,
+				navigation: () => this.#projectDocs.navigation,
+				open: (page, focus) => this.#projectDocs.openNavigationPage(page, focus),
+				close: () => this.#projectDocs.close(),
+			},
 			requestRender: () => this.ui.requestRender(),
+			openInventory: args => void this.#showCommandCenterInventory(args),
 		});
 		this.ui.setInlineSidePane(this.#commandCenter, this.editor, "left");
-		this.editor.commandCenterTrigger = {
-			available: () => !this.ui.hasOverlay() && this.#composerOwnsInput(),
-			open: () => this.#commandCenter.open(),
-		};
 
 		this.imageDraft = new ImageDraft(this.editor, {
 			autoResize: () => this.settings.get("images.autoResize"),
@@ -486,6 +507,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.#startupInputReady = inputReady;
 		profileMark("init: start");
+		this.#projectDocs.preview.start();
 		logger.time("InteractiveMode.init:keybindings");
 		this.keybindings = KeybindingsManager.create();
 
@@ -501,7 +523,9 @@ export class InteractiveMode implements InteractiveModeContext {
 					if (input.draft) draft = mergeImageDrafts(input.draft, draft);
 				await this.sessionManager.saveDraftSnapshot(draft);
 			},
-			disposeSession: () => this.session.dispose(),
+			disposeSession: async () => {
+				await Promise.all([this.#projectDocs.preview.dispose(), this.session.dispose()]);
+			},
 		});
 		this.#cleanupUnsubscribe = postmortem.register("session-teardown", () => this.#signalTeardown!());
 
@@ -545,7 +569,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.setInlineViewport(
 			this.chatContainer,
 			() =>
-				(this.editor.focused || this.#artifactReader.focused || this.#commandCenter.focused) &&
+				(this.editor.focused ||
+					this.#artifactReader.focused ||
+					this.#commandCenter.focused ||
+					this.#projectDocs.focused) &&
 				this.#composerOwnsInput(),
 		);
 		const focusChangingKeys = new Set<string>();
@@ -561,8 +588,13 @@ export class InteractiveMode implements InteractiveModeContext {
 			if (release || !this.#composerOwnsInput()) return;
 			const reader = this.#artifactReader;
 			const center = this.#commandCenter;
+			const docs = this.#projectDocs;
 			const overlay = this.ui.hasOverlay();
-			if ((overlay && !reader.focused) || (!this.editor.focused && !reader.focused && !center.focused)) return;
+			if (
+				(overlay && !reader.focused) ||
+				(!this.editor.focused && !reader.focused && !center.focused && !docs.focused)
+			)
+				return;
 
 			const fromCenter = center.focused && !overlay;
 			const readerAvailable = reader.available();
@@ -576,13 +608,17 @@ export class InteractiveMode implements InteractiveModeContext {
 					data,
 					action =>
 						(action === "app.commandCenter.open" && !overlay) ||
-						(action === "app.artifacts.composer" && fromCenter) ||
+						(action === "app.artifacts.composer" && (fromCenter || docs.focused)) ||
+						(action === "app.docs.close" && docs.preview.active && !overlay) ||
+						(action === "app.artifacts.resize" && docs.focused) ||
 						(readerAvailable && action.startsWith("app.artifacts.")),
 					action => {
 						if (action === "app.commandCenter.open") changeFocus(() => center.open());
-						else if (action === "app.artifacts.composer" && fromCenter) {
+						else if (action === "app.artifacts.composer" && (fromCenter || docs.focused)) {
 							changeFocus(() => this.ui.focusOverlayOr(this.editor));
-						} else reader.action(action);
+						} else if (action === "app.docs.close") changeFocus(() => docs.close());
+						else if (action === "app.artifacts.resize" && docs.focused) docs.beginResize();
+						else reader.action(action);
 					},
 				)
 			) {
@@ -590,12 +626,24 @@ export class InteractiveMode implements InteractiveModeContext {
 				return { consume: true };
 			}
 			if (fromCenter) {
-				if (!repeat && (key === "right" || key === "escape")) {
-					changeFocus(() => (key === "escape" ? center.close() : this.ui.focusOverlayOr(this.editor)));
+				if (!key) return;
+				if (!repeat && key === "tab" && docs.preview.active) {
+					changeFocus(() => this.ui.focusOverlayOr(docs));
 					this.ui.requestRender();
+					return { consume: true };
 				}
-				return { consume: key !== undefined };
+
+				const close = matchesSelectorKey(data, "cancel");
+				if (!repeat && (close || (key === "right" && !center.docsSelected))) {
+					changeFocus(() => (close ? center.close() : this.ui.focusOverlayOr(this.editor)));
+				} else {
+					center.handleInput(data);
+					if (!center.focused && key) focusChangingKeys.add(key);
+				}
+				this.ui.requestRender();
+				return { consume: true };
 			}
+			if (docs.focused && !overlay) return;
 			if (reader.focused) return;
 			const keys = this.keybindings;
 			const viewport = this.chatContainer;
@@ -1465,6 +1513,37 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
+	async #showCommandCenterInventory(args: string): Promise<void> {
+		if (this.#commandCenterInventoryPending || this.session.isDisposing) return;
+		if (this.session.isStreaming) return this.showWarning("Wait for the current turn to finish.");
+		const selection = parseInventoryPath(args);
+		if (!selection?.route) return this.showError("The Command Center inventory route is unavailable.");
+		const sessionId = this.sessionManager.getSessionId();
+		this.#commandCenterInventoryPending = true;
+		try {
+			this.ui.focusOverlayOr(this.editor);
+			this.chatContainer.follow();
+			await this.session.showInventory(inventoryQueryForOptions(selection.route, selection));
+		} catch {
+			if (!this.session.isDisposing && this.sessionManager.getSessionId() === sessionId)
+				this.showError("Unable to open the inventory.");
+		} finally {
+			this.#commandCenterInventoryPending = false;
+		}
+	}
+
+	openProjectDocs(page?: string) {
+		if (!page) {
+			this.#projectDocs.open();
+			return;
+		}
+		return this.#projectDocs.preview.present(page);
+	}
+
+	closeProjectDocs(): void {
+		this.#projectDocs.close();
+	}
+
 	showTenantOverview(selectedSite?: VirtualSiteReference, loaded?: TenantOverview): void {
 		const service = ContextService.initialized ? ContextService.instance : undefined;
 		const activation = service?.getStatus();
@@ -1625,6 +1704,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#stopCloudstatus = undefined;
 		this.#clearTenantOverview?.();
 		this.#artifactReader.reset();
+		void this.#projectDocs.preview
+			.dispose()
+			.catch(error => logger.warn("Docs preview cleanup failed", { error: String(error) }));
 		this.#inputController.dispose();
 		TenantSelectionController.for(this).dispose();
 		NamespaceController.for(this).dispose();

@@ -11687,6 +11687,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/project-docs-pane.ts",
+        "source": "packages/coding-agent/src/modes/components/project-docs-pane.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/python-execution.ts",
         "source": "packages/coding-agent/src/modes/components/python-execution.ts",
         "kind": "component"
@@ -15745,6 +15764,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/project-docs/media.ts",
+        "source": "packages/coding-agent/src/project-docs/media.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/sdk.ts",
         "source": "packages/coding-agent/src/sdk.ts",
         "kind": "integration"
@@ -18159,6 +18197,25 @@
       "surface": {
         "id": "source:packages/coding-agent/src/tools/xcsh-iam-renderer.ts",
         "source": "packages/coding-agent/src/tools/xcsh-iam-renderer.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/tools/xcsh-project-docs-renderer.ts",
+        "source": "packages/coding-agent/src/tools/xcsh-project-docs-renderer.ts",
         "kind": "integration"
       },
       "status": "required",

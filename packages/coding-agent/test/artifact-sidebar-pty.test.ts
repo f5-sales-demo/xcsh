@@ -71,7 +71,7 @@ test.skipIf(process.platform === "win32")(
 				expect(lines()[0]).not.toContain("Command Center");
 				send("\x1b[27;1u\x1b[27;1u");
 				await until("Add Model Provider", false);
-				const center = "Command Center features are coming";
+				const center = "Statistics";
 				const left = "\x1b[D";
 				const right = "\x1b[C";
 				const chord = (key: string) => send(`\x18${key}`);
@@ -94,26 +94,47 @@ test.skipIf(process.platform === "win32")(
 				send("!");
 				await until("DRAFT-PRESERV!E");
 				send("\x7f");
-				click(await until("DRAFT-PRESERVE"), "← Command Center");
-				await until("Command Center features");
-				await waitFor(() => divider() === 36);
+				const composer = await until("DRAFT-PRESERVE");
+				expect(composer.join("\n")).not.toContain("← Command Center");
+				chord("a");
+				await until(center);
+				await waitFor(() => divider() === 18);
 				await Bun.sleep(180);
 				expect(terminal.buffer.active.type as string).toBe("alternate");
-				mouse(0, 36);
-				mouse(32, 40);
-				mouse(0, 44, true);
-				await waitFor(() => divider() === 44);
-				mouse(0, 44);
-				mouse(32, 28);
-				mouse(0, 28, true);
-				await waitFor(() => divider() === 28);
+				const marker = (section: string) => {
+					const line = lines().find(value => value.includes(section));
+					return line?.slice(0, line.indexOf(section)).trim().split(/\s+/u).at(-1);
+				};
+				const collapsed = marker("Statistics");
+				expect(collapsed).toBeDefined();
+				send("\r");
+				await waitFor(() => marker("Statistics") !== collapsed);
+				const expandedMarker = marker("Statistics");
+				expect(expandedMarker).toBeDefined();
+				click(lines(), "DNS");
+				await waitFor(() => marker("DNS") === expandedMarker);
+				expect(marker("Statistics")).toBe(expandedMarker);
+				click(lines(), "Statistics");
+				await waitFor(() => marker("Statistics") === collapsed);
+				expect(marker("DNS")).toBe(expandedMarker);
+
+				click(lines(), "System");
+				await waitFor(() => divider() === 27);
+				mouse(0, 27);
+				mouse(32, 32);
+				mouse(0, 36, true);
+				await waitFor(() => divider() === 27);
+				mouse(0, 27);
+				mouse(32, 22);
+				mouse(0, 22, true);
+				await waitFor(() => divider() === 22);
 				send(right);
 				send("\x1b[1;1:2C\x1b[1;1:3C");
 				send("!");
 				await until("DRAFT-PRESERV!E");
 				send("\x7f");
 				chord("a");
-				resize(85);
+				resize(67);
 				const narrow = await until(center);
 				expect(narrow.join("\n")).not.toContain("DRAFT-PRESERVE");
 				send("\x1b[27;1u");
@@ -127,7 +148,7 @@ test.skipIf(process.platform === "win32")(
 				await until(center, false);
 				send("/DRAFT-PRESERVE");
 				resize(COLS);
-				await waitFor(() => divider() === 28);
+				await waitFor(() => divider() === 22);
 				click(await until("DRAFT-PRESERVE"), "Artifact notes");
 				expect((await until(DOCUMENT_MARKER)).some(line => line.includes("│"))).toBeTrue();
 				expect(terminal.buffer.active.type).toBe("alternate");
@@ -149,7 +170,7 @@ test.skipIf(process.platform === "win32")(
 						.indexOf("│"),
 				).toBe(oldDivider - 1);
 				chord("a");
-				const threePanes = () => divider() === 28 && lines()[0]!.split("│").length === 3;
+				const threePanes = () => divider() === 22 && lines()[0]!.split("│").length === 3;
 				await waitFor(threePanes);
 				send(right);
 				click(lines(), "Command Center");
@@ -159,7 +180,7 @@ test.skipIf(process.platform === "win32")(
 				send("\x1b[F");
 				await until("export const line40");
 				chord("a");
-				resize(85);
+				resize(67);
 				await until(center);
 				expect(lines().join("\n")).not.toContain("export const");
 				resize(COLS);
@@ -208,6 +229,30 @@ test.skipIf(process.platform === "win32")(
 				send("\x1b");
 				await until("No matches", false);
 				expect((await until("DRAFT-PRESERVE")).join("\n")).toContain("DRAFT-PRESERVE");
+				await Bun.write(
+					join(root, "docs/index.mdx"),
+					"---\ntitle: Release notes fixture\n---\n\n[Read next step](./next.mdx)\n",
+				);
+				await Bun.write(
+					join(root, "docs/next.mdx"),
+					"---\ntitle: Deployment steps\n---\n\nDeployment step body.\n",
+				);
+				chord("a");
+				await waitFor(() => divider() === 22);
+				click(await until("Docs"), "Docs");
+				await until("Release notes fixture");
+				send("\t");
+				click(await until("Read next step"), "Read next step");
+				await until("Deployment step body");
+				click(await until("GSLB"), "GSLB");
+				click(await until("Wide IPs"), "Wide IPs");
+				const inventory = await until("DNS Load Balancers");
+				expect(inventory.some(line => line.indexOf("DNS Load Balancers") > divider())).toBeTrue();
+				await until("Select an XC context with /context");
+				await until("DRAFT-PRESERVE");
+				await until("Deployment step body");
+				chord("d");
+				await until("Deployment step body", false);
 				const journal = await Bun.file(fixture.session).text();
 				expect(journal).not.toContain(FULL_OUTPUT_MARKER);
 				expect(journal).not.toContain(DOCUMENT_MARKER);

@@ -641,6 +641,15 @@
           "purpose": "Explain the source-derived native readiness, rebuild, and fresh-process validation contract.",
           "readerQuestion": "How does a contributor keep the native addon matched to current source?",
           "text": "How are development native prerequisites kept current?"
+        },
+        {
+          "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Explain project documentation discovery, input, and terminal requirements.",
+          "readerQuestion": "How does the project documentation pane work?",
+          "text": "Preview project documentation"
         }
       ],
       "path": "docs/en/architecture-contribution/tui-runtime.mdx",
