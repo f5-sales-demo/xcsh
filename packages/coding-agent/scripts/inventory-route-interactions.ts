@@ -48,6 +48,7 @@ type Receipt = {
 	summaryRequests: number;
 	fixtureFailures: string[];
 	narrowView: boolean;
+	selectedReportIdentity?: boolean;
 	outcome: Outcome;
 };
 
@@ -82,7 +83,9 @@ function casesFromNavigation(): Case[] {
 						? "app-common"
 						: route.reader.kind === "quotas"
 							? "fixture-quota"
-							: `uat-${route.id.slice(-9)}`;
+							: route.id === wrappedFixtureRoute
+								? "uat-service-policy-rule-with-an-extra-long-name-for-wrapped-report-selection"
+								: `uat-${route.id.slice(-9)}`;
 				cases.push({ route, command, namespace, subject });
 			}
 			if (node.children) traverse(node.children, segments);
@@ -97,6 +100,7 @@ const reportValue = "Verified inventory fixture";
 const privateFixture = "inventory-fixture-secret-marker";
 const certificateIssuerKind = "acme_issuer";
 const missing = "Resource details will appear here.";
+const wrappedFixtureRoute = "route-b0956d1e2591934eea7e";
 
 function listPath(item: Case) {
 	const reader = item.route.reader;
@@ -310,7 +314,7 @@ function serviceFixture(item: Case, mode: ConsoleAccess): Handler {
 		}
 		if (received === `${path}/${item.subject}`) {
 			const report = documentedInventoryReportContract(item.route);
-			const documented = report && documentedReportFixture(report.fields, ns, tenant, credentials.delegated);
+			const documented = report && documentedReportFixture(report.operation, ns, tenant, credentials.delegated);
 			return Response.json(documented ? { ...row, ...documented.object } : row);
 		}
 		if (reader.kind === "quotas" && received === "/api/web/namespaces/system/quota/limits")
@@ -342,21 +346,16 @@ async function waitForInventory(read: () => Promise<FileEntry[]>, previous: Read
 	} while (performance.now() < limit);
 }
 
-function clickSubject(app: Terminal, subject: string) {
+function clickSubject(app: Terminal, visibleName: string, button = 0) {
 	const lines = app.screen().split("\n");
-	const row = lines.findIndex(line => line.includes(subject));
+	const row = lines.findLastIndex(line => line.includes(visibleName));
 	if (row < 0) return false;
-	const column = visibleWidth(lines[row]!.slice(0, lines[row]!.indexOf(subject))) + 1;
-	app.send(`\x1b[<0;${column};${row + 1}M`, `\x1b[<0;${column};${row + 1}m`);
+	const column = visibleWidth(lines[row]!.slice(0, lines[row]!.indexOf(visibleName))) + 1;
+	app.send(`\x1b[<${button};${column};${row + 1}M`, `\x1b[<${button};${column};${row + 1}m`);
 	return true;
 }
 
 function expectedMarkers(item: Case): string[] {
-	const documented = documentedInventoryReportContract(item.route);
-	if (documented) {
-		const { markers } = documentedReportFixture(documented.fields, item.namespace, "fixture", privateFixture);
-		return ["Resource configuration", markers[0]!.label, markers[0]!.marker];
-	}
 	const reader = item.route.reader;
 	if (reader.kind === "http-load-balancers") return ["Listener", "8080", "inventory.example.test"];
 	if (reader.kind === "openapi-files") return ["Versions", "v1-30-01-01"];
@@ -413,10 +412,12 @@ function expectedMarkers(item: Case): string[] {
 	return detailMarkers[reader.detail.objectKind] ?? [reportValue];
 }
 
+const reportCells = /[│|] ([^│|]*) [│|] ([^│|]*) [│|]\s*$/;
+
 function visibleReportColumns(view: string): string[][] {
 	const columns: string[][] = [[], []];
 	for (const line of view.split("\n")) {
-		const cells = /│ ([^│]*) │ ([^│]*) │\s*$/.exec(line);
+		const cells = reportCells.exec(line);
 		if (!cells) {
 			for (const column of columns) column.push("│");
 			continue;
@@ -425,6 +426,24 @@ function visibleReportColumns(view: string): string[][] {
 		columns[1]!.push(cells[2]!.trim());
 	}
 	return columns;
+}
+
+function reportRows(view: string) {
+	const rows: string[] = [];
+	let label = "";
+	let value = "";
+	for (const line of view.split("\n")) {
+		const cells = reportCells.exec(line);
+		if (cells) {
+			label += cells[1]!.replace(/\s+/g, "");
+			value += cells[2]!.replace(/\s+/g, "");
+		} else {
+			if (label) rows.push(`${label}│${value}`);
+			label = "";
+			value = "";
+		}
+	}
+	return rows;
 }
 
 function observedSidebar(view: string): Outcome | undefined {
@@ -556,6 +575,11 @@ export async function inventoryRouteInteractions(
 			const modelStart = fixture.modelRequests.length;
 			const supported = item.route.reader.modes.includes(mode);
 			fixture.options.inventoryInteraction = serviceFixture(item, mode);
+			const contract = documentedInventoryReportContract(item.route);
+			const documented =
+				contract && documentedReportFixture(contract.operation, item.namespace, "fixture", privateFixture);
+			const expectedRows = documented?.markers.map(({ label, marker }) => `${label}│${marker}`);
+			const visibleName = item.subject.slice(0, 16);
 			const receipt: Receipt = {
 				route: item.route.id,
 				command: item.command,
@@ -563,7 +587,7 @@ export async function inventoryRouteInteractions(
 				namespace: item.namespace,
 				list: "failed",
 				rowActivated: false,
-				expectedReportMarkers: expectedMarkers(item),
+				expectedReportMarkers: expectedRows ?? expectedMarkers(item),
 				matchedReportMarkers: [],
 				summaryRequests: 0,
 				fixtureFailures: [],
@@ -607,16 +631,17 @@ export async function inventoryRouteInteractions(
 				let visible = false;
 				if (card.rows.some(row => row.some(value => value === item.subject))) {
 					try {
-						await app.wait("fixture row painted", view => view.includes(item.subject), 1600);
+						await app.wait("fixture row painted", view => view.includes(visibleName), 1600);
 						visible = true;
 					} catch {}
 				}
 				const [first] = app.screen().split("\n");
-				if (visible && clickSubject(app, item.subject)) {
+				const forwardedControlClick = item.route.id === wrappedFixtureRoute && mode === "managed_support";
+				if (visible && clickSubject(app, visibleName, forwardedControlClick ? 16 : 0)) {
 					try {
 						await app.wait(
 							"matching sidebar tab",
-							view => view.split("\n")[0] !== first && view.split("\n")[0]!.includes(item.subject),
+							view => view.split("\n")[0] !== first && view.split("\n")[0]!.includes(visibleName),
 							1500,
 						);
 						receipt.rowActivated = true;
@@ -638,7 +663,8 @@ export async function inventoryRouteInteractions(
 						receipt.outcome = observedSidebar(app.screen()) ?? "interaction-inconclusive";
 						assert(!app.screen().includes(privateFixture), "Fixture secret appeared in the resource sidebar");
 						if (receipt.outcome !== "placeholder" && receipt.expectedReportMarkers.length && app.resize) {
-							app.resize(60, dimensions.rows);
+							const reportHeight = expectedRows ? Math.max(90, dimensions.rows) : dimensions.rows;
+							app.resize(60, reportHeight);
 							const narrowReport = (view: string) =>
 								view
 									.split("\n")
@@ -648,7 +674,8 @@ export async function inventoryRouteInteractions(
 								await app.wait(
 									"narrow resource report",
 									view =>
-										narrowReport(view).split("\n")[0]!.includes(item.subject) &&
+										view.split("\n").length === reportHeight &&
+										narrowReport(view).split("\n")[0]!.includes(visibleName) &&
 										!narrowReport(view).includes("Command Center"),
 									1100,
 								);
@@ -656,14 +683,29 @@ export async function inventoryRouteInteractions(
 							} catch {}
 							if (receipt.narrowView) {
 								const frame = narrowReport(app.screen());
-								const report = frame.replace(/[\s│]+/g, " ");
+								const report = frame.replace(/[\s│|]+/g, " ");
 								const columns = visibleReportColumns(frame);
-								const wrapped = columns.map(column => column.join("").replace(/\s+/g, ""));
-								receipt.matchedReportMarkers = receipt.expectedReportMarkers.filter(
-									marker =>
-										report.includes(marker) ||
-										wrapped.some(column => column.includes(marker.replace(/\s+/g, ""))),
-								);
+								if (expectedRows) {
+									const actualRows = new Set(reportRows(frame));
+									receipt.matchedReportMarkers = expectedRows.filter(row =>
+										actualRows.has(row.replace(/\s+/g, "")),
+									);
+									// The tab label can truncate. Check the rendered document heading independently.
+									const heading = frame.split("Resource configuration", 1)[0]!;
+									receipt.selectedReportIdentity = heading
+										.split("\n")
+										.slice(1)
+										.join("")
+										.replace(/[\s│|]/g, "")
+										.includes(`${item.namespace}/${item.subject}`);
+								} else {
+									const wrapped = columns.map(column => column.join("").replace(/\s+/g, ""));
+									receipt.matchedReportMarkers = receipt.expectedReportMarkers.filter(
+										marker =>
+											report.includes(marker) ||
+											wrapped.some(column => column.includes(marker.replace(/\s+/g, ""))),
+									);
+								}
 								assert(
 									!frame.includes(credentials.delegated) &&
 										columns.every(column => !column.join("").includes(credentials.delegated)),
@@ -674,7 +716,7 @@ export async function inventoryRouteInteractions(
 							app.resize(dimensions.columns, dimensions.rows);
 						}
 						app.send("\x18w", "\x18c");
-						await app.wait("closed fixture tab", view => !view.split("\n")[0]!.includes(item.subject), 1800);
+						await app.wait("closed fixture tab", view => !view.split("\n")[0]!.includes(visibleName), 1800);
 					} catch (cause) {
 						if (receipt.rowActivated)
 							throw new Error(`Sidebar interaction failed for ${item.route.id}`, { cause });
@@ -687,8 +729,7 @@ export async function inventoryRouteInteractions(
 			receipt.fixtureFailures = fixture.failures.slice(failureStart);
 			const reader = item.route.reader;
 			const requiresScopedReport =
-				documentedInventoryReportContract(item.route) ||
-				(reader.kind === "collection" && reader.evidence === "console-swagger");
+				contract || (reader.kind === "collection" && reader.evidence === "console-swagger");
 			if (supported && requiresScopedReport) {
 				const matched = receipt.matchedReportMarkers.length === receipt.expectedReportMarkers.length;
 				const named = fixture.requests
@@ -699,8 +740,16 @@ export async function inventoryRouteInteractions(
 							request.path === `${expectedPath}/${item.subject}` &&
 							request.route === (mode === "managed_support" ? "alpha" : "operating"),
 					);
-				if (!named || !matched || receipt.outcome !== "document-with-summary" || !receipt.summaryRequests)
-					receipt.fixtureFailures.push("Named report did not pass the scoped read, field, and Summary checks.");
+				if (
+					!named ||
+					!matched ||
+					(expectedRows && !receipt.selectedReportIdentity) ||
+					receipt.outcome !== "document-with-summary" ||
+					receipt.summaryRequests !== 1
+				)
+					receipt.fixtureFailures.push(
+						"Named report did not pass the selected identity, scoped read, fields, and Summary checks.",
+					);
 			}
 			if (receipts.length % 20 === 0 || receipts.length === planned.length * 2) {
 				await save();

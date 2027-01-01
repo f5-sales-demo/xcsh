@@ -106,7 +106,7 @@ const monitorDashboardCases = [
 			"| Expected response codes | 2 |",
 			"| Follow redirects | No |",
 		],
-		facts: ["GET probe · Configured", "Response timeout · 3200", "Expected response codes · 2"],
+		facts: ["Response timeout · 3200", "Expected response codes · 2", "Follow redirects · No"],
 	},
 ] as const;
 
@@ -385,6 +385,12 @@ test("binds all reviewed report routes to the public named GET and verifies thei
 		const schema = resolveSchemaRef(raw, api);
 		expect(contract.fields.length, id).toBeGreaterThan(0);
 		expect(new Set(contract.fields.map(field => field.label)).size, id).toBe(contract.fields.length);
+		const priorities = contract.fields.flatMap(field => field.summaryPriority ?? []);
+		expect(
+			priorities.every(value => Number.isInteger(value) && value > 0),
+			id,
+		).toBe(true);
+		expect(new Set(priorities).size, id).toBe(priorities.length);
 		for (const field of contract.fields) {
 			const label = `${entry.operation} ${field.path} ${field.format}`;
 			expect(field.label, label).toMatch(/^[^|\n]{1,100}$/);
@@ -394,6 +400,16 @@ test("binds all reviewed report routes to the public named GET and verifies thei
 			);
 			const declared = declaredField(schema, field, api);
 			expect(!!declared && matchesFormat(declared, field, api), label).toBe(true);
+			if (field.required) {
+				const parent = declaredField(schema, { ...field, path: field.path.split(".").slice(0, -1).join(".") }, api);
+				const property = apiFields(apiFields(parent?.properties)?.[field.path.split(".").at(-1)!]);
+				expect(
+					property?.["x-ves-required"] === "true" ||
+						property?.["x-ves-required"] === true ||
+						(Array.isArray(parent?.required) && parent.required.includes(field.path.split(".").at(-1))),
+					label,
+				).toBe(true);
+			}
 		}
 	}
 	expect(new Set(Object.values(documentedInventoryRoutes).map(entry => entry.operation)).size).toBe(
@@ -457,7 +473,7 @@ test.each(displayFieldCases.flatMap(fixture => modes.map(mode => [fixture, mode]
 		expect((await read())?.markdown).toContain(`| ${label} | ${value} |`);
 		for (const invalid of ["", "  ", "title\nOther row", "value\u001b[31m", "other|field", overlong, 27]) {
 			returned = invalid;
-			expect((await read())?.markdown).not.toContain(`| ${label} |`);
+			expect((await read())?.markdown).toContain(`| ${label} | Unavailable |`);
 		}
 	},
 );
@@ -470,7 +486,7 @@ test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] a
 		const contract = documentedInventoryReportContract(route)!;
 		const namespace = route.scope.kind === "fixed" ? route.scope.namespace : "test-app";
 		const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id", secrets: [secret] };
-		const fixture = documentedReportFixture(contract.fields, namespace, scope.tenant, secret);
+		const fixture = documentedReportFixture(contract.operation, namespace, scope.tenant, secret);
 		const path = entry.path.replace("{namespace}", namespace).replace("{name}", subject);
 		const requests: string[] = [];
 		const client = new XCSHApiClient({
@@ -506,7 +522,7 @@ test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] a
 			console,
 			analyze: async analysis => {
 				expect(JSON.stringify(analysis.prepare())).not.toContain(secret);
-				expect(JSON.stringify(analysis.prepare())).not.toContain("verified-reference");
+				expect(JSON.stringify(analysis.prepare())).not.toContain("/reference-");
 				return analysis.fallback?.();
 			},
 		});
@@ -514,7 +530,7 @@ test.each(entries.flatMap(([id, entry]) => modes.map(mode => [id, entry, mode] a
 		expect(document?.markdown).toContain("Resource configuration");
 		const { text } = inventoryResourceDocument([]);
 		for (const { label, marker } of fixture.markers)
-			expect(document?.markdown, label).toContain(`| ${label} | ${text(marker)}`);
+			expect(document?.markdown, label).toContain(`| ${label} | ${text(marker)} |`);
 		expect(document?.markdown).not.toContain(secret);
 		expect(document?.markdown).not.toContain("foreign-reference");
 		if (id === mcnAlertPoliciesRoute) {
@@ -610,7 +626,7 @@ test.each(qualifiedDrawerCases.flatMap(fixture => modes.map(mode => [fixture, mo
 		const prefix = mode === "managed_support" ? `/managed_tenant/${scope.tenant}` : "";
 		const base = mode === "managed_support" ? `https://example-support.console.ves.volterra.io${prefix}` : origin;
 		const path = `${prefix}/api/config/namespaces/${namespace}/${kind}s/${name}`;
-		const { object } = documentedReportFixture(contract.fields, namespace, scope.tenant, secret);
+		const { object } = documentedReportFixture(contract.operation, namespace, scope.tenant, secret);
 		const read = (metadata: object, tenant = scope.tenant) => {
 			const client = new XCSHApiClient({
 				apiUrl: base,
@@ -643,6 +659,7 @@ test.each(qualifiedDrawerCases.flatMap(fixture => modes.map(mode => [fixture, mo
 		const report = await read({ name, namespace, kind });
 		expect(report?.consoleLinks).toEqual(new Set([target]));
 		expect(report?.markdown).toContain(`## [${namespace}/${name}](<${target}>)`);
+		expect(report?.markdown?.includes("Console destination · Collection")).toBe(target === base + collection);
 		const alternateKind = await read({ name, namespace, kind: "unqualified-kind" });
 		expect(alternateKind?.consoleLinks).toEqual(new Set([base + collection]));
 		for (const mismatched of [
@@ -662,7 +679,7 @@ test("uses the verified managed Alert Policies collection when the drawer link c
 	const namespace = "system";
 	const scope = { namespace, tenant: "example-corp", tenantId: "tenant-id", secrets: [subject] };
 	const fixture = documentedReportFixture(
-		documentedInventoryReportContract(route)!.fields,
+		documentedInventoryReportContract(route)!.operation,
 		namespace,
 		scope.tenant,
 		secret,
@@ -772,7 +789,7 @@ test.each(documentedNameCases.flatMap(entry => modes.map(mode => [entry, mode] a
 				expect(init?.method).toBe("GET");
 				calls.push(new URL(String(input)).pathname);
 				const fixture = documentedReportFixture(
-					documentedInventoryReportContract(route)!.fields,
+					documentedInventoryReportContract(route)!.operation,
 					namespace,
 					scope.tenant,
 					secret,
@@ -814,3 +831,103 @@ test.each(documentedNameCases.flatMap(entry => modes.map(mode => [entry, mode] a
 		expect(await report?.analyze?.(signal)).toBeTruthy();
 	},
 );
+
+test.each(modes)("distinguishes missing required settings and invalid values in %s access", async mode => {
+	const route = consoleInventoryRoute("route-5300cfe72c58843c8c41")!;
+	const scope = { namespace: "system", tenant: "example-corp", tenantId: "tenant-id", secrets: [secret] };
+	const prefix = mode === "managed_support" ? `/managed_tenant/${scope.tenant}` : "";
+	const client = new XCSHApiClient({
+		apiUrl: origin + prefix,
+		apiToken: secret,
+		...(mode === "managed_support" && {
+			delegatedTenant: { routeName: scope.tenant, tenantId: scope.tenantId },
+		}),
+		fetch: async () =>
+			Response.json({
+				metadata: { name: subject, namespace: scope.namespace },
+				tenant: scope.tenant,
+				spec: {
+					site_state: "FAILED",
+					validation_state: "VALIDATION_FAILED",
+					tunnel_type: "TUNNEL_IPSEC",
+					aws_parameters: { total_nodes: 0 },
+					direct_connect_enabled: null,
+					vpc_attachments: { vpc_list: [] },
+					site_errors: [secret],
+					log_receiver: { name: "fixture-log-receiver" },
+				},
+			}),
+	});
+	let fallback: string | undefined;
+	let invalidSummary: string | undefined;
+	let tooManyFacts: string | undefined;
+	let prompt: Record<string, string> = {};
+	const signal = AbortSignal.timeout(1000);
+	const document = await readInventoryResourceDocument(client, route, subject, scope, new Map(), () => {}, signal, {
+		analyze: async analysis => {
+			prompt = JSON.parse(analysis.prepare().messages[0]!.content as string) as Record<string, string>;
+			fallback = analysis.fallback?.();
+			invalidSummary = analysis.render('{"order":["unknown"]}');
+			tooManyFacts = analysis.render(JSON.stringify({ order: Object.keys(prompt).slice(0, 4) }));
+			const laterFact = Object.keys(prompt).find(key => prompt[key] === "Log Receiver · 1 verified reference");
+			return analysis.render(JSON.stringify({ order: [laterFact] }));
+		},
+	});
+	expect(document?.markdown).toContain("| AWS region | Unavailable |");
+	expect(document?.markdown).toContain("| Direct Connect enabled | Unavailable |");
+	expect(document?.markdown).toContain("| Configured nodes | 0 |");
+	expect(document?.markdown).toContain("| VPC attachments | 0 |");
+	expect(document?.markdown).toContain("Some configured settings are missing or invalid.");
+	expect(document?.markdown).not.toContain(secret);
+	const summary = await document?.analyze?.(signal);
+	expect(Object.values(prompt).slice(0, 3)).toEqual([
+		"Reported errors · 1",
+		"Site state · FAILED",
+		"Validation state · VALIDATION\\_FAILED",
+	]);
+	expect(Object.values(prompt)).toContain("Log Receiver · 1 verified reference");
+	expect(Object.values(prompt)).toContain("VPC attachments · 0");
+	expect(Object.values(prompt)).toContain("Configured nodes · 0");
+	expect(JSON.stringify(prompt)).not.toContain("fixture-log-receiver");
+	expect(JSON.stringify(prompt)).not.toContain(secret);
+	expect(invalidSummary).toBe(fallback);
+	expect(tooManyFacts).toBe(fallback);
+	expect(summary).toContain("Log Receiver · 1 verified reference");
+	expect(summary).toContain("Some configured settings are missing or invalid.");
+	expect(fallback?.match(/^- /gm)).toHaveLength(3);
+});
+
+test("reports optional omissions and distinguishes incomplete references from the display limit", async () => {
+	const route = consoleInventoryRoute(mcnAlertPoliciesRoute)!;
+	const scope = { namespace: "system", tenant: "example-corp", tenantId: "tenant-id", secrets: [secret] };
+	let receivers: unknown;
+	const client = new XCSHApiClient({
+		apiUrl: origin,
+		apiToken: secret,
+		fetch: async () =>
+			Response.json({
+				metadata: { name: subject, namespace: scope.namespace },
+				tenant: scope.tenant,
+				spec: { routes: [], receivers },
+			}),
+	});
+	const read = () =>
+		readInventoryResourceDocument(client, route, subject, scope, new Map(), () => {}, AbortSignal.timeout(1000));
+	expect((await read())?.markdown).toContain("| Notification receivers | Unavailable |");
+	expect((await read())?.markdown).not.toContain("Group notification interval");
+	receivers = [];
+	expect((await read())?.markdown).toContain("| Notification receivers | None |");
+	expect((await read())?.markdown).not.toContain("display limit");
+	receivers = Array.from({ length: 7 }, (_, index) => ({ name: `receiver-${index}` }));
+	const truncated = await read();
+	expect(truncated?.markdown).toContain("Some configured references exceed the display limit.");
+	expect(truncated?.markdown).not.toContain("receiver-6");
+	expect(truncated?.markdown).not.toContain("Some configured references are unavailable.");
+	receivers = [{ name: "valid" }, { name: secret }, { name: "wrong-scope", tenant: "foreign" }];
+	const partial = await read();
+	expect(partial?.markdown).toContain("system/valid");
+	expect(partial?.markdown).toContain("Some configured references are unavailable.");
+	expect(partial?.markdown).not.toContain("wrong-scope");
+	expect(partial?.markdown).not.toContain("display limit");
+	expect(partial?.markdown).not.toContain("Redacted");
+});

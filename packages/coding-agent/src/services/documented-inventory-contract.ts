@@ -6,6 +6,10 @@ import routes from "../internal-urls/documented-inventory-routes.json";
 export type DocumentedInventoryField = {
 	path: string;
 	label: string;
+	/** Required when the enclosing configuration is present. */
+	required?: true;
+	/** Lower values rank first. Omitted fields stay out of model input. */
+	summaryPriority?: number;
 } & (
 	| {
 			format:
