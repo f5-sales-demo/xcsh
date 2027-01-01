@@ -1611,9 +1611,13 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"requires the scoped List Scripts response on the Client-Side Defense Script List",
 	async () => {
 		const controller = new AbortController();
-		const path = "/web/workspaces/client-side-defense/namespaces/default/monitoring/script-list";
+		const alias = "/web/workspaces/client-side-defense/namespaces/default/monitoring/script-list";
+		const path = alias + "/list";
 		const endpoint = "/api/shape/csd/namespaces/default/scripts";
-		const catalogue = new SurveyCatalog({ routes: [{ template: path, kinds: [], labels: [] }], controls: [] });
+		const catalogue = new SurveyCatalog({
+			routes: [alias, path].map(template => ({ template, kinds: [], labels: [] })),
+			controls: [],
+		});
 		const body = JSON.stringify({
 			start_time: "1798670100",
 			end_time: "1798756500",
@@ -1630,10 +1634,11 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			signal: controller.signal,
 			mode: "survey",
 			bootstrapReads: true,
-			scopedReport: { path, currentPage: () => currentPage() },
+			scopedReport: { path: alias, currentPage: () => currentPage() },
 			fetch: (async url => {
 				const route = new URL(String(url)).pathname;
 				if (route === endpoint) return Response.json({ scripts: [] }, { status });
+				if (route === alias) return new Response(null, { status: 302, headers: { location: path } });
 				if (route !== path) return new Response(null, { status: 404 });
 				return new Response(
 					`<nav aria-label="Breadcrumb"><a aria-current="page">Script List</a></nav>
@@ -1647,14 +1652,14 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
 			currentPage = () => browser.page.url();
 			try {
-				const visit = async () => {
+				const visit = async (target = alias) => {
 					await browser.page.goto("about:blank");
 					return visitSurveyPage({
 						page: browser.page,
 						proxy,
 						prefix: "",
-						path,
-						template: path,
+						path: target,
+						template: target,
 						catalog: catalogue,
 						mode: "direct",
 						signal: controller.signal,
@@ -1663,9 +1668,13 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					});
 				};
 				expect(await visit()).toMatchObject({
-					result: { outcome: "page-rendered" },
+					result: { outcome: "redirect", landing: path },
 					coverage: { responses: "complete" },
 					csdScriptReadsRequested: 1,
+					csdScriptReadsInspected: 1,
+				});
+				expect(await visit(path)).toMatchObject({
+					result: { outcome: "page-rendered" },
 					csdScriptReadsInspected: 1,
 				});
 				status = 503;

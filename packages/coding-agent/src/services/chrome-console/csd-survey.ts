@@ -1,12 +1,18 @@
 const view =
-	/^(\/web\/workspaces\/client-side-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/monitoring)\/(form-fields(?:\/list)?|network(?:\/all-domains)?|dashboard|script-list)$/;
+	/^(\/web\/workspaces\/client-side-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/monitoring)\/(form-fields(?:\/list)?|network(?:\/all-domains)?|dashboard|script-list(?:\/list)?)$/;
 const epochSeconds = /^[0-9]+$/;
 
 export function csdSurveyScope(path: string) {
 	const match = view.exec(path);
 	if (!match) return undefined;
-	if (match[3] === "script-list")
-		return { namespace: match[2]!, landing: path, operation: "scripts", marker: "Script List", dashboard: false };
+	if (match[3]!.startsWith("script-list"))
+		return {
+			namespace: match[2]!,
+			landing: `${match[1]}/script-list/list`,
+			operation: "scripts",
+			marker: "Script List",
+			dashboard: false,
+		};
 	const formFields = match[3]!.startsWith("form-fields");
 	const dashboard = match[3] === "dashboard";
 	return {

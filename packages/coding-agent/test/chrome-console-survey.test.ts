@@ -401,8 +401,8 @@ test.each([
 test.each([
 	["", "form-fields", "form-fields/list", "formFields"],
 	[prefix, "network", "network/all-domains", "detectedDomains"],
-	["", "script-list", "script-list", "scripts"],
-	[prefix, "script-list", "script-list", "scripts"],
+	["", "script-list", "script-list/list", "scripts"],
+	[prefix, "script-list", "script-list/list", "scripts"],
 ])("binds Client-Side Defense list reads to the active report (%s, %s)", async (scope, alias, landing, operation) => {
 	const controller = new AbortController();
 	const monitor = "/web/workspaces/client-side-defense/namespaces/fixture/monitoring";
