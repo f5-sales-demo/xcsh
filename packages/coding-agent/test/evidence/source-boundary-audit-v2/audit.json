@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b690830412b82248afddce9e95695c10a470f26d",
+  "revision": "f437de87a79e69eecd37f084c77f95c77799a116",
   "fingerprint": "d8197e54e1a5fbdc8e3ed990192eeceb786b8aad6b8cdebb449edb14cb778ed0",
   "counts": {
     "total": 292,
@@ -4839,6 +4839,7 @@
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/certificate-repair.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/compaction-hooks.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
@@ -10324,6 +10325,8 @@
         "packages/coding-agent/test/blindfold-process.test.ts",
         "packages/coding-agent/test/blindfold-retrieval.test.ts",
         "packages/coding-agent/test/capability-classification.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/ci-release-current-interactions.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cloudstatus-anomalies.test.ts",

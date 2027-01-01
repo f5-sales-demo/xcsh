@@ -19,13 +19,23 @@ import {
 import { loadSurveyCatalogue } from "../src/services/chrome-console/survey-catalog-release";
 import { prepareSurveyFixtures, SurveyFixtureRateLimited } from "../src/services/chrome-console/survey-fixtures";
 import {
+	NAMESPACE_DETAIL_TEMPLATE,
+	qualifyNamespaceDetail,
+	qualifySupportDetail,
+	qualifyVirtualSiteDetail,
+	SUPPORT_DETAIL_TEMPLATE,
+	virtualSiteSubview,
+} from "../src/services/chrome-console/survey-object-bindings";
+import {
 	digest,
 	lockSurveyDirectory,
 	openSurvey,
 	SurveyCatalog,
 	type SurveyFixtures,
 	type SurveyIdentity,
+	type SurveyResult,
 	type SurveyScope,
+	type SurveyVisit,
 	surveyAttempts,
 	surveyGap,
 	surveySeedTemplates,
@@ -212,6 +222,7 @@ async function run() {
 			}
 		};
 		let tenantIdentity = managed?.tenantId ?? selected.name;
+		const verifiedNamespaces = new Set<string>();
 		const client = service.getApiClient();
 		if (values.inventory || sweepScope !== undefined) {
 			if (!client) throw new SurveyError("The verified tenant has no namespace inventory client.");
@@ -220,6 +231,7 @@ async function run() {
 			if (!inventory.tenantId || (managed && inventory.tenantId !== managed.tenantId))
 				throw new SurveyError("The namespace inventory does not match the verified tenant identity.");
 			tenantIdentity = inventory.tenantId;
+			for (const name of inventory.names) verifiedNamespaces.add(name);
 			if (values.namespace !== undefined && !inventory.names.includes(values.namespace))
 				throw new SurveyError("The requested namespace is absent from the verified inventory.");
 			if (values["prepare-fixtures"] && values.namespace) {
@@ -308,6 +320,44 @@ async function run() {
 				);
 				return;
 			}
+			const objectBindings = new Map<string, ReturnType<typeof qualifyNamespaceDetail>>();
+			const planVisit = async (
+				job: SurveyVisit,
+			): Promise<{ target?: NonNullable<ReturnType<SurveyCatalog["plan"]>>; result?: SurveyResult }> => {
+				const target = catalog.plan(job, namespace, fixtures);
+				if (target || !client || !verifiedNamespaces.size) return { target };
+				const kind =
+					job.template === NAMESPACE_DETAIL_TEMPLATE
+						? "namespace"
+						: job.template === SUPPORT_DETAIL_TEMPLATE && verifiedNamespaces.has("system")
+							? "support_case"
+							: virtualSiteSubview(job.template) !== undefined
+								? "virtual_site"
+								: undefined;
+				if (!kind) return { target };
+				const read =
+					objectBindings.get(kind) ??
+					(kind === "namespace"
+						? qualifyNamespaceDetail(client, verifiedNamespaces, tenantIdentity, signal)
+						: kind === "support_case"
+							? qualifySupportDetail(client, mode, tenant, tenantIdentity, signal)
+							: qualifyVirtualSiteDetail(client, mode, verifiedNamespaces, tenant, tenantIdentity, signal));
+				objectBindings.set(kind, read);
+				const qualified = await read;
+				assertCurrent();
+				await survey.trace({
+					mode,
+					template: job.template,
+					phase: "fixture-qualification",
+					kind,
+					outcome: qualified.outcome,
+				});
+				if (qualified.outcome === "verified")
+					return { target: catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture }) };
+				if (qualified.outcome === "rate-limited")
+					return { result: { outcome: "rate-limited", retryAt: qualified.retryAt } };
+				return { result: { outcome: "inconclusive" } };
+			};
 			const session = createSurveySession(
 				async report => {
 					let browser: ConsoleBrowser | undefined;
@@ -366,9 +416,15 @@ async function run() {
 						const retryAt = survey.state.results[job.template]?.retryAt;
 						if (retryAt && retryAt > Date.now())
 							throw new SurveyError("The saved rate-limit retry window has not ended.");
-						const path = job.path ?? catalog.plan(job, namespace, fixtures)?.path;
+						const planned = job.path ? undefined : await planVisit(job);
+						const path = job.path ?? planned?.target?.path;
 						if (!path) {
-							await survey.record(job.template, { outcome: "fixture-unavailable" });
+							const result = planned?.result ?? { outcome: "fixture-unavailable" };
+							await survey.record(job.template, result);
+							if (result.outcome === "rate-limited")
+								throw new SurveyError(
+									"The object inventory was rate limited. Resume after the service permits reads.",
+								);
 						} else {
 							const receipt = await surveyAttempts(
 								async attempt =>
@@ -423,9 +479,15 @@ async function run() {
 					const retryAt = survey.state.results[job.template]?.retryAt;
 					if (retryAt && retryAt > Date.now())
 						throw new SurveyError("The saved rate-limit retry window has not ended.");
-					const target = catalog.plan(job, namespace, fixtures);
+					const planned = await planVisit(job);
+					const target = planned.target;
 					if (!target) {
-						await survey.record(job.template, { outcome: "fixture-unavailable" }, [], job.scan);
+						const result = planned.result ?? { outcome: "fixture-unavailable" };
+						await survey.record(job.template, result, [], job.scan);
+						if (result.outcome === "rate-limited")
+							throw new SurveyError(
+								"The object inventory was rate limited. Resume after the service permits reads.",
+							);
 						completed++;
 						continue;
 					}
