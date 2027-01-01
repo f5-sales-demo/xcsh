@@ -43,7 +43,11 @@ export type SurveyCoverage = {
 	interactions: "complete" | "pending" | "unavailable";
 	responses: "complete" | "gap";
 };
+export type SurveyFixtureCheck = { kind: string; outcome: "empty" | "access-denied" };
 export type SurveyResult = {
+	botDefaultNamespaceBoundary?: true;
+	botInfrastructureSuggestPolicyBoundary?: true;
+	protectedDomainInventoryIdentityBoundary?: true;
 	cdnDefaultNamespaceBoundary?: true;
 	csdDefaultNamespaceBoundary?: true;
 	siteMapDefaultNamespaceBoundary?: true;
@@ -55,6 +59,7 @@ export type SurveyResult = {
 	replayConflict?: true;
 	replayCoverage?: SurveyCoverage;
 	coverage?: SurveyCoverage;
+	fixtureCheck?: SurveyFixtureCheck;
 	rescan?: SurveyOutcome;
 	rescanLanding?: string;
 	rescanCoverage?: SurveyCoverage;
@@ -468,6 +473,15 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 			state,
 			next,
 			pendingDiscovery,
+			selectVisits(templates: readonly string[], scan = false): SurveyVisit[] | undefined {
+				const visits: SurveyVisit[] = [];
+				for (const template of new Set(templates)) {
+					const visit = scan ? pendingDiscovery(template) : queued.get(template);
+					if (!visit) return undefined;
+					visits.push(visit);
+				}
+				return visits;
+			},
 			trace: (entry: object) => appendFile(join(dir, "trace.jsonl"), `${JSON.stringify(entry)}\n`, { mode: 0o600 }),
 			async saveProgress(job: SurveyVisit, progress: SurveyProgress, discovered: SurveyJob[]) {
 				(job.scan ? state.scanProgress : state.progress)[job.template] = structuredClone(progress);
