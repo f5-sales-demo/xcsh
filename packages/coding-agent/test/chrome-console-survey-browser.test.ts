@@ -2048,3 +2048,118 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	15_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"reopens the dashboard and the All Monitors view with inspected HTTP Monitor Health reads",
+	async () => {
+		const controller = new AbortController();
+		const template = "/web/workspaces/observability/namespaces/{ns}/synthetic-monitors/http-monitors/dashboard";
+		const listTemplate = template.replace(/dashboard$/, "all-monitors");
+		const path = template.replace("{ns}", "default");
+		const allMonitors = listTemplate.replace("{ns}", "default");
+		const read = "/api/observability/synthetic_monitor/namespaces/default/http-monitors-health";
+		const catalog = new SurveyCatalog(
+			{
+				routes: [
+					{ template, labels: ["HTTP Monitors"], kinds: [] },
+					{ template: listTemplate, labels: ["All Monitors"], kinds: [] },
+				],
+				controls: [],
+			},
+			"default",
+		);
+		let currentPage: () => string | undefined = () => undefined;
+		let healthQueries = 0;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path, currentPage: () => currentPage() },
+			fetch: (async (url, init) => {
+				const pathname = new URL(String(url)).pathname;
+				if (pathname === read) {
+					expect(init?.method).toBe("POST");
+					healthQueries++;
+					return Response.json({ items: [{ monitor_name: "monitor-a", health: "healthy" }] });
+				}
+				if (pathname !== path && pathname !== allMonitors) return new Response(null, { status: 404 });
+				const listOpen = pathname === allMonitors;
+				return new Response(
+					`<main><h1>HTTP Monitors</h1><button id="monitors" role="tab" aria-selected="${listOpen}"
+					aria-controls="monitor-list">All Monitors All Monitors</button>
+					<section id="monitor-list" role="tabpanel" hidden></section>
+					<script>
+						const showHealth = async () => {
+							const response = await fetch(${JSON.stringify(read)}, {
+								method: "POST",
+								headers: { "content-type": "application/json" },
+								body: JSON.stringify({ monitor_names: ["monitor-a"] }),
+							});
+							if (!response.ok) return;
+							const body = await response.json();
+							monitors.setAttribute("aria-selected", "true");
+							const list = document.getElementById("monitor-list");
+							list.textContent = body.items[0].health;
+							list.hidden = false;
+						};
+						monitors.onclick = () => {
+							history.pushState(null, "", ${JSON.stringify(allMonitors)});
+							showHealth();
+						};
+						if (${listOpen}) showHealth();
+					</script></main>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				currentPage = () => browser.page.url();
+				const visit = await visitSurveyPage({
+					page: browser.page,
+					proxy,
+					prefix: "",
+					path,
+					template,
+					catalog,
+					mode: "direct",
+					discover: false,
+					signal: controller.signal,
+				});
+				expect(visit.result.outcome).toBe("page-rendered");
+				expect(visit.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(visit.httpMonitorHealthReadsRequested).toBe(1);
+				expect(visit.httpMonitorHealthReadsInspected).toBe(1);
+				expect(healthQueries).toBe(1);
+				expect(browser.page.url()).toBe(proxy.origin + allMonitors);
+
+				await browser.page.goto("about:blank");
+				const directList = await visitSurveyPage({
+					page: browser.page,
+					proxy,
+					prefix: "",
+					path: allMonitors,
+					template: listTemplate,
+					catalog,
+					mode: "direct",
+					discover: false,
+					signal: controller.signal,
+				});
+				expect(directList.result.outcome).toBe("page-rendered");
+				expect(directList.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(directList.httpMonitorHealthReadsInspected).toBe(1);
+				expect(healthQueries).toBe(2);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);

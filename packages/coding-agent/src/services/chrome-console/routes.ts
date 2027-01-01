@@ -1,4 +1,5 @@
 import { billingUsageFeature } from "./billing-usage-survey";
+import { isHttpMonitorHealthReadPath } from "./http-monitor-health-survey";
 
 // The browser and the proxy share this initial Console route policy.
 export const HOME = "/web/home";
@@ -168,6 +169,12 @@ export function consoleRequestForMode(
 	}
 	if (method === "GET" || method === "HEAD") {
 		const request = surveyConsoleRequest(method, target, prefix, acceptsHtml);
+		if (
+			mode === "survey" &&
+			request?.kind === "api" &&
+			isHttpMonitorHealthReadPath(request.path.slice(prefix.length))
+		)
+			return "method-refused";
 		if (mode === "preview" && method === "GET" && request?.kind === "api") {
 			const loadBalancer = loadBalancerRead.exec(request.path.slice(prefix.length));
 			if (loadBalancer) {

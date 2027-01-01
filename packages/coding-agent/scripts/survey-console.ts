@@ -18,6 +18,7 @@ import {
 import { botReportHistoryNamespace } from "../src/services/chrome-console/bot-report-history";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
+import { httpMonitorViewNamespace } from "../src/services/chrome-console/http-monitor-health-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { ACCESS_LOG_REPORT, HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
 import {
@@ -560,6 +561,7 @@ async function run() {
 								alertsHistoryScope(target.path) ||
 								atiSurveyReads(prefix, target.path) ||
 								botReportHistoryNamespace(target.path) ||
+								httpMonitorViewNamespace(target.path) ||
 								csdSurveyScope(target.path) ||
 								transitUsageLanding(target.path) ||
 								siteMapNamespace(target.path) ||

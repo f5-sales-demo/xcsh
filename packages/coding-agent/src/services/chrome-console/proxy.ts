@@ -19,6 +19,12 @@ import {
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
 import {
+	allHttpMonitorsPath,
+	httpMonitorHealthReadPath,
+	httpMonitorViewNamespace,
+	validHttpMonitorHealthRead,
+} from "./http-monitor-health-survey";
+import {
 	ACCESS_LOG_NAMESPACE,
 	ACCESS_LOG_REPORT,
 	accessLogQueryPaths,
@@ -315,6 +321,14 @@ async function forward(
 			? scopedReport?.path
 			: undefined;
 	const atiRead = activePath ? atiSurveyReads(options.prefix, activePath)?.get(target) : undefined;
+	const httpMonitorNamespace = surveyQuery && scopedReport ? httpMonitorViewNamespace(scopedReport.path) : undefined;
+	const httpMonitorActive = () =>
+		httpMonitorNamespace !== undefined &&
+		scopedReport?.currentPage() === origin + options.prefix + allHttpMonitorsPath(httpMonitorNamespace);
+	const httpMonitorHealthRead =
+		httpMonitorNamespace !== undefined &&
+		target === httpMonitorHealthReadPath(options.prefix, httpMonitorNamespace) &&
+		httpMonitorActive();
 	const graphNamespace = activePath ? siteMapNamespace(activePath) : undefined;
 	const graphRead = graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
 	const accessLogRead = activePath === ACCESS_LOG_REPORT && accessLogQueryPaths(options.prefix).includes(target);
@@ -328,7 +342,7 @@ async function forward(
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
 	const request = transitRequest
 		? { ...transitRequest, jsonBody: "required" as const }
-		: alertsRead || billingRequest || billingType || csdRead || atiRead || botReportRead
+		: alertsRead || billingRequest || billingType || csdRead || atiRead || botReportRead || httpMonitorHealthRead
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
 			: waapRead || auditRead
 				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
@@ -418,6 +432,8 @@ async function forward(
 						value.include_all !== true)
 				)
 					return refuse(res, 400, "Bot Defense Report History requires the verified namespace and report query.");
+				if (httpMonitorHealthRead && !validHttpMonitorHealthRead(value as Record<string, unknown>))
+					return refuse(res, 400, "HTTP Monitor Health requires the selected namespace’s monitor names.");
 				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
 					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
 				if (
@@ -478,6 +494,8 @@ async function forward(
 		return refuse(res, 405, "The selected ATI report is no longer active.", "method-refused");
 	if (botReportRead && !botReportActive())
 		return refuse(res, 405, "The selected Bot Defense Report History view is no longer active.", "method-refused");
+	if (httpMonitorHealthRead && !httpMonitorActive())
+		return refuse(res, 405, "The All Monitors view is no longer active.", "method-refused");
 	if (transitRequest && !transitActive())
 		return refuse(res, 405, "The selected Transit Usage report is no longer active.", "method-refused");
 	if (waapRead && !reportActive())
