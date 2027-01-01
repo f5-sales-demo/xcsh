@@ -34,7 +34,9 @@ export class ContextProfileList implements Component {
 		];
 		if (!this.#lines.length)
 			this.#lines.push(
-				status.credentialSource === "environment" ? "Using environment credentials." : t("context.list.noneFound"),
+				status.credentialSource === "environment"
+					? "Using environment credentials."
+					: t("loginProfile.list.noneFound"),
 			);
 	}
 

@@ -150,8 +150,10 @@ export class ContextCommandController {
 							? { env: parseSlashEnvAssignments(values.join(" ")) }
 							: { unset: parseSlashEnvKeys(values.join(" ")) };
 					if (Object.keys(change.env ?? {}).length === 0 && !change.unset?.length)
-						throw new ContextError(t(action === "set" ? "context.env.set.usage" : "context.env.unset.usage"));
-					if (!service.activeTarget) throw new ContextError(t("context.env.noActive"));
+						throw new ContextError(
+							t(action === "set" ? "loginProfile.env.set.usage" : "loginProfile.env.unset.usage"),
+						);
+					if (!service.activeTarget) throw new ContextError(t("loginProfile.env.noActive"));
 					return await this.#reviewOperation(() => {
 						const target = service.activeTarget;
 						if (!target) return undefined;
@@ -504,7 +506,7 @@ export class ContextCommandController {
 	async #reviewImport(source: string): Promise<void> {
 		await this.#reviewOperation(() => {
 			const imported = readContextImport(source);
-			if (!imported) throw new ContextError(t("context.import.usage"));
+			if (!imported) throw new ContextError(t("loginProfile.import.usage"));
 			return { action: "import", ...imported };
 		});
 	}
