@@ -699,7 +699,7 @@ def case_pane(args, lab, root, *, journal_fallback=False):
     startup = [
         str(args.executable),
         "--login-profile",
-        args.context,
+        args.login_profile,
         "--model",
         args.model,
         f"--cd={root}",
@@ -844,7 +844,8 @@ def parse_arguments(argv):
     ):
         parser.error("run this LiteLLM gate in a managed MacBook Herdr pane")
     if not all(
-        NAME.fullmatch(value) for value in (args.context, args.tenant, args.namespace)
+        NAME.fullmatch(value)
+        for value in (args.login_profile, args.tenant, args.namespace)
     ):
         parser.error("context, tenant and namespace must be concrete names")
     if bool(args.start) != bool(args.end):
