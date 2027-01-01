@@ -40,7 +40,7 @@ const preview =
 const meta =
 	/^(?:review|audit|critique|check|summari[sz]e|evaluate|explain|compare|discuss|find|search|look up|read|what|which|why|should|how|does|is|where|when|tell me|show me how)\b/i;
 const contextualEdit =
-	/^(?:add|include|expand|insert|append|remove|update|also\s+add)\b.{0,120}\b(?:prerequisit\w*|section|note|verification|example|steps?|heading|sources?|link|references?|FAQ|intro|conclusion|paragraph|table|troubleshooting)\b/i;
+	/^(?:add|include|expand|insert|append|remove|update|also\s+add)\b.{0,120}\b(?:prerequisit\w*|section|note|verification|example|steps?|heading|sources?|link|references?|FAQ|intro|conclusion|paragraph|table|troubleshooting)\b/i; // codespell:ignore prerequisit
 const methodFollowup = /^(?:show|do|write|give)\s+(?:me\s+)?(?:it|that|the same)\s+(?:in|with|using|for)\b/i;
 const operation =
 	/^(?:and\s+)?(?:deploy|provision|apply|execute|run|list|delete|remove|modify|open|restart|create|show|check)\b/i;
@@ -137,7 +137,7 @@ export function projectDocsIntent(
 		return separateOperation;
 	const methods = docsMethods(first);
 	const deployment =
-		/\b(?:deploy(?:ment|ing)?|provision(?:ing)?|set(?:ting)? up|install(?:ing|ation)?|rollout)\b/i.test(first);
+		/\b(?:deploy(?:ment|ing)?|provision(?:ing)?|set(?:ting)? up|install(?:ing|ation)?|rollout)\b/i.test(first); // codespell:ignore ment
 	const continuation = kind === "edit" && (!file || file === prior?.path);
 	const usePriorPlatform = continuation || /\b(?:same|that) (?:platform|cloud|provider)\b/iu.test(first);
 	const draft: ProjectDocsAuthoringIntent = {
