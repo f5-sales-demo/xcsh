@@ -434,6 +434,15 @@ export async function openSurvey(dir: string, identity: SurveyIdentity, catalog:
 			state,
 			next,
 			pendingDiscovery,
+			selectVisits(templates: readonly string[], scan = false): SurveyVisit[] | undefined {
+				const visits: SurveyVisit[] = [];
+				for (const template of new Set(templates)) {
+					const visit = scan ? pendingDiscovery(template) : queued.get(template);
+					if (!visit) return undefined;
+					visits.push(visit);
+				}
+				return visits;
+			},
 			trace: (entry: object) => appendFile(join(dir, "trace.jsonl"), `${JSON.stringify(entry)}\n`, { mode: 0o600 }),
 			async saveProgress(job: SurveyVisit, progress: SurveyProgress, discovered: SurveyJob[]) {
 				(job.scan ? state.scanProgress : state.progress)[job.template] = structuredClone(progress);

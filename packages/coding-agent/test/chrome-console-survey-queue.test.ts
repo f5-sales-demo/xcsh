@@ -49,6 +49,31 @@ test("the queue resumes independently per access mode and retains discoveries fo
 	}
 });
 
+test("selects only distinct queued visits in the requested order", async () => {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
+	try {
+		const survey = await openSurvey(
+			root,
+			{ mode: "direct", target: "fixture", baseline: "fixture", fixtureRevision: "fixture" },
+			catalog,
+		);
+		try {
+			await survey.record(home, { outcome: "page-rendered" }, [{ template: discovered, path: discovered }]);
+			expect(survey.selectVisits([discovered, list, discovered])).toEqual([
+				{ template: discovered, path: discovered },
+				{ template: list },
+			]);
+			expect(survey.selectVisits([list, "/web/workspaces/example/missing"])).toBeUndefined();
+			expect(survey.selectVisits([list], true)).toBeUndefined();
+			expect(survey.next()).toEqual({ template: list });
+		} finally {
+			await survey.close();
+		}
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 test("known shapes normalize without concrete identifiers and object views require a compatible fixture", () => {
 	const concrete = "/web/workspaces/example/namespaces/private/items";
 	const overlay = `${concrete}(overlay:object-editor;mode=view;name=sample;namespace=sample-space;objectType=example)`;
