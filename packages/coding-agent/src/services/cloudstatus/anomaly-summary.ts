@@ -124,7 +124,7 @@ function deterministicOrder(findings: CloudstatusFinding[]): PickedFinding[] {
 }
 
 function markdown(value: string): string {
-	return value.replace(/[\\`*_[\]<>~&|]/g, "\\$&");
+	return value.replace(/[\\`*_[\]<>~&|#]/g, "\\$&");
 }
 
 function formatTime(time: number): string {
@@ -136,28 +136,39 @@ function formatTime(time: number): string {
 
 function renderFindings(evidence: CloudstatusEvidence, picks: PickedFinding[]): string {
 	const items = new Map(evidence.findings.map(item => [item.id, item]));
-	const rows = picks.map(pick => {
+	const expandedCount = picks.length > bulletLimit ? bulletLimit - 1 : picks.length;
+	const rows = picks.map((pick, index) => {
 		const item = items.get(pick.id)!;
 		const window = item.start !== undefined ? formatTime(item.start) : undefined;
 		const end = item.end !== undefined ? formatTime(item.end) : undefined;
 		const time = window && end ? `${window} → ${end}` : (window ?? end);
 		const details = pick.details ?? [];
 		const excerpt = pick.excerpt ? item.excerpt?.text : undefined;
-		const separateExcerpt = excerpt && !details.some(detail => detail.includes(excerpt)) ? excerpt : undefined;
-		return [
-			`**${markdown(item.status)}**`,
-			...[item.title, item.scope, time, separateExcerpt, ...details]
-				.filter((value): value is string => Boolean(value))
-				.map(markdown),
-			`[F5 source](<${item.source}>)`,
-		].join(" · ");
+		const body = excerpt && !details.some(detail => detail.includes(excerpt)) ? [excerpt, ...details] : details;
+		const source = `[F5 source](<${item.source}>)`;
+		if (index >= expandedCount || (!item.title && body.length === 0)) {
+			return [
+				`**${markdown(item.status)}**`,
+				...[item.title, item.scope, time].filter((value): value is string => Boolean(value)).map(markdown),
+				source,
+			].join(" · ");
+		}
+
+		const heading = markdown(item.title ?? item.status);
+		const metadata = [...(item.title ? [markdown(item.status)] : []), ...(time ? [time] : []), source].join(" · ");
+		const bullets = body.map(detail => {
+			const text = detail.replace(/^(?:[-*+–•]\s+)+/, "");
+			const escaped = markdown(text).replace(/^(\d{1,9})([.)])(?=\s)/, "$1\\$2");
+			return `  - ${escaped}`;
+		});
+		return [`**${heading}**  `, `  ${metadata}  `, `  ${markdown(item.scope)}`, ...bullets].join("\n");
 	});
 	if (rows.length > bulletLimit) {
-		const overflow = rows.splice(bulletLimit - 1);
-		rows.push(`**Additional active disruptions** · ${overflow.join(" / ")}`);
+		const overflow = rows.splice(bulletLimit - 1).map(row => `  - ${row}`);
+		rows.push(["**Additional active disruptions**", ...overflow].join("\n"));
 	}
 	const blocks = [];
-	if (rows.length) blocks.push(rows.map(row => `- ${row}`).join("\n"));
+	if (rows.length) blocks.push(rows.map(row => `- ${row}`).join("\n\n"));
 	if (evidence.coverage.length) blocks.push(evidence.coverage.join(" "));
 	return blocks.join("\n\n");
 }

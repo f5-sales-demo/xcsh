@@ -51,6 +51,7 @@ import { createTextGutter } from "../src/modes/components/gutter-block";
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
+import { summarizeCloudstatusEvidence } from "../src/services/cloudstatus/anomaly-summary";
 import { type CloudstatusReport, cloudstatusSummary } from "../src/services/cloudstatus/briefing";
 import {
 	F5_STATUSPAGE,
@@ -456,8 +457,25 @@ test.each([42, 74])("leaves one blank line around the Cloudstatus summary at %i 
 		() => {},
 		async () => ({}),
 	);
+	const { text } = await summarizeCloudstatusEvidence(
+		{
+			coverage: [],
+			findings: [
+				{
+					id: "notice:capacity",
+					topic: "change",
+					status: "Operational change",
+					title: "Capacity expansion",
+					scope: "Regional Edges",
+					source: F5_STATUSPAGE,
+					excerpt: { id: "action", text: "Update the allowlist before midnight UTC." },
+				},
+			],
+		},
+		new AbortController().signal,
+	);
 	const summary = new AssistantMessageComponent({
-		...assistantMsg("- **Operational change** · Capacity expansion.\n- **Maintenance** · Ends at midnight UTC."),
+		...assistantMsg(text),
 		preparedAnswerFor: "xcsh_cloudstatus",
 	});
 	const render = () => viewport.render(width).map(line => Bun.stripANSI(line).trim());
@@ -470,7 +488,11 @@ test.each([42, 74])("leaves one blank line around the Cloudstatus summary at %i 
 		const rows = render();
 		const uptime = rows.findIndex(row => row.includes("Uptime") && !row.includes("uptime"));
 		expect(rows[uptime + 1]).toBe("");
-		expect(rows[uptime + 2]).toContain("Operational change");
+		expect(rows[uptime + 2]).toContain("Capacity expansion");
+		expect(rows[uptime + 3]).toContain("Operational change");
+		const scope = rows.indexOf("Regional Edges", uptime + 3);
+		expect(scope).toBeGreaterThan(uptime + 3);
+		expect(rows[scope + 1]).toMatch(/^[-–] Update the allowlist/);
 		expect(rows.at(-2)).toContain("UTC.");
 		expect(rows.at(-1)).toBe("");
 	} finally {
