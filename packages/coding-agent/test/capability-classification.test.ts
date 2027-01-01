@@ -99,6 +99,21 @@ test.each([
 	expect(retrieve(request, [selected, namesake]).candidates).toEqual([selected]);
 });
 
+test.each([".\n", ".\r\n", "!\n\n", ". \r\n\t\r\n", ". Then "])("binds adjacent setup guidance across %j", boundary => {
+	const question =
+		"We need to add docs-pipeline@first-party in project scope" +
+		boundary +
+		"Provide the required next step.\nRead status.txt.";
+	const request = analyzeCapabilityRequest(question);
+	expect(request.clauses).toHaveLength(2);
+	expect(request.clauses[0]).toMatchObject({
+		pluginInstallPreview: true,
+		pluginInstallReview: "docs-pipeline@first-party",
+		scope: "project",
+	});
+	expect(request.clauses[1]?.positive).toBe("Read status.txt.");
+});
+
 test("does not interpret F5 in a qualified Marketplace setup preview as a status request", () => {
 	const request = analyzeCapabilityRequest(
 		"Set up sales-engineer@f5-sales-demo-marketplace in project scope. Give the installation command first.",
