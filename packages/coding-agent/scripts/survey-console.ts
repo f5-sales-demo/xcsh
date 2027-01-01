@@ -8,6 +8,7 @@ import { consoleContext } from "../src/internal-urls/console-links";
 import { alertsHistoryScope } from "../src/services/chrome-console/alerts-history-survey";
 import { auditLogSurveyScope } from "../src/services/chrome-console/audit-survey";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
+import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { ACCESS_LOG_REPORT, HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
 import {
@@ -507,6 +508,7 @@ async function run() {
 							(waapReportScope(target.path) ||
 								auditLogSurveyScope(target.path) ||
 								alertsHistoryScope(target.path) ||
+								csdSurveyScope(target.path) ||
 								transitUsageLanding(target.path) ||
 								siteMapNamespace(target.path) ||
 								target.path === ACCESS_LOG_REPORT)
