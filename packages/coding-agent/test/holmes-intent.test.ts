@@ -2776,6 +2776,32 @@ test.each([
 	20_000,
 );
 
+test("explains a quoted Marketplace command with no active tools for the turn", async () => {
+	const question =
+		"A teammate wrote “Add docs-pipeline@f5-sales-demo-marketplace in user scope.” Explain what that sentence means.";
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["read", "bash"]);
+	const { session } = fixture;
+	const answer = "The sentence asks someone to add the plugin in user scope.";
+	let calls = 0;
+	try {
+		expect(session.getActiveToolNames()).toContain("bash");
+		session.agent.streamFn = (model, context) => {
+			calls++;
+			expect(context.tools?.map(tool => tool.name) ?? []).toEqual([]);
+			return fixtureStream(fixtureReply(model, [{ type: "text", text: answer }]));
+		};
+		await session.prompt(question);
+		expect(calls).toBe(1);
+		expect(session.messages.at(-1)).toMatchObject({
+			role: "assistant",
+			content: [{ type: "text", text: answer }],
+		});
+		expect(session.getActiveToolNames()).toContain("bash");
+	} finally {
+		await fixture.close();
+	}
+});
+
 test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
 	"a missing Chrome dependency handles %s install review in the original turn",
 	async outcome => {

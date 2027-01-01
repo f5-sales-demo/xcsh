@@ -210,6 +210,26 @@ function marketplaceMatchingText(text: string): string {
 	return text.replace(capabilityQuotes, quote => (isQuotedPluginOperation(quote) ? " " : quote));
 }
 
+export function isQuotedPluginExplanation(question: string): boolean {
+	const text = question.replace(capabilityQuotes, quote => (isQuotedPluginOperation(quote) ? "\uFFFC" : quote));
+	if (text === question) return false;
+	if (
+		/^\s*(?:please\s+)?(?:what does\s+\uFFFC\s+(?:mean|do)|explain\s+(?:the meaning of\s+)?\uFFFC)[.!?]?\s*$/i.test(
+			text,
+		)
+	)
+		return true;
+	const speaker =
+		/^\s*(?:(?:a|the|my) (?:teammate|colleague|coworker|user|reviewer)|someone|they)\s+(?:wrote|said|asked)\s*:?\s*\uFFFC\s*[.!?]?\s*/i.exec(
+			text,
+		);
+	if (!speaker) return false;
+	const explanation = text
+		.slice(speaker[0].length)
+		.replace(/\b(?:this|that) (?:sentence|command|request|instruction)\b/i, "it");
+	return /^(?:please\s+)?(?:explain what it means|what does it (?:mean|do))[.!?]?\s*$/i.test(explanation);
+}
+
 export function isChromeConsoleOperation(text: string): boolean {
 	return chromeConsoleIntent(unquotedCapabilityText(text));
 }

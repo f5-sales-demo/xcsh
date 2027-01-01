@@ -357,6 +357,7 @@ import {
 	isChromeConsoleDependency,
 	isChromeConsoleOperation,
 	isInstalledChromeConsole,
+	isQuotedPluginExplanation,
 	isRestrictedCapabilityRequest,
 	prepareCapabilityNativeCall,
 	prepareGroundedDocumentationCall,
@@ -5216,6 +5217,7 @@ export class AgentSession {
 				projectDocsClarification(request, pending.draft, pending.missing)) ||
 			projectDocsIntent(request, this.#projectDocsReference());
 		if (intent.kind !== "other") {
+			if (isQuotedPluginExplanation(request)) return { kind: "other" };
 			const { clauses } = analyzeCapabilityRequest(
 				request,
 				this.#hasRecentDocs(),
@@ -8194,6 +8196,24 @@ export class AgentSession {
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			if (
+				humanQuestion &&
+				message.role === "user" &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				!this.#planModeState?.enabled &&
+				!isRestrictedCapabilityRequest(humanQuestion) &&
+				isQuotedPluginExplanation(humanQuestion)
+			) {
+				agentLoopStarted = true;
+				await this.#promptAgentWithIdleRetry([message], { signal: options?.signal, tools: [] }, () => {
+					if (!this.#isPromptCurrent(generation))
+						throw new Error("The quoted command explanation was superseded.");
+					options?.signal?.throwIfAborted();
+				});
+				if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
+				return;
+			}
 			const capabilityRequest = humanQuestion
 				? analyzeCapabilityRequest(
 						humanQuestion,
