@@ -2702,6 +2702,11 @@ test.each([
 		undefined,
 	],
 	[
+		"We need to add docs-pipeline@f5-sales-demo-marketplace in project scope.\r\n\r\nProvide the required next step.",
+		"xcsh plugin install --scope project docs-pipeline@f5-sales-demo-marketplace",
+		undefined,
+	],
+	[
 		"I want to add chart-ledger@unlisted-market in user scope. Provide the next step.",
 		"Marketplace plugin chart-ledger@unlisted-market is unavailable in the current catalog.",
 		undefined,

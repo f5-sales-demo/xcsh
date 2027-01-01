@@ -289,8 +289,14 @@ export function analyzeCapabilityRequest(
 			continue;
 		for (const join of cloudstatusServiceJoins(boundaryText.slice(segmentStart, boundary.index)))
 			boundaries.push({ index: segmentStart + join.index!, 0: join[0] });
-		boundaries.push(boundary);
-		segmentStart = boundary.index + boundary[0].length;
+		const end = boundary.index + boundary[0].length;
+		const previous = boundaries.at(-1);
+		if (previous && boundary[0] && !question.slice(previous.index + previous[0].length, boundary.index).trim()) {
+			boundaries[boundaries.length - 1] = { index: previous.index, 0: question.slice(previous.index, end) };
+		} else {
+			boundaries.push(boundary);
+		}
+		segmentStart = end;
 	}
 	for (let index = 0; index < boundaries.length; index++) {
 		const boundary = boundaries[index]!;
