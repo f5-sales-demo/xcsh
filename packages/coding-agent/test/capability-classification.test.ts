@@ -137,6 +137,40 @@ test("a scoped setup preview never substitutes a different catalog identity", ()
 	expect(retrieve(request, [namesake, unrelated]).candidates).toEqual([]);
 });
 
+test.each([
+	"A teammate wrote “Add docs-pipeline@first-party in user scope.” Explain what that sentence means.",
+	"Someone wrote: `xcsh plugin install docs-pipeline@first-party`. What does that command mean?",
+	"What does 'Please set up docs-pipeline@first-party in project scope' mean?",
+])("does not retrieve a Marketplace plugin from quoted operational text: %s", question => {
+	const candidate = plugin("docs-pipeline", ["docs pipeline"]);
+	expect(retrieveCapabilities(question, [candidate])).toEqual([]);
+});
+
+test("keeps a separate operation and a quoted plugin argument", () => {
+	const question =
+		"A teammate wrote “Add docs-pipeline@first-party in user scope.” Then " +
+		"set up `chart-ledger@first-party` in project scope. Show the exact command.";
+	const reported = plugin("docs-pipeline", ["docs pipeline"]);
+	const requested = plugin("chart-ledger", ["chart ledger"]);
+	const result = retrieve(analyzeCapabilityRequest(question), [reported, requested]);
+	expect(result.candidates).toEqual([requested]);
+	expect(result.clauses[0]?.clause).toMatchObject({
+		pluginInstallReview: "chart-ledger@first-party",
+		scope: "project",
+	});
+});
+
+test("rejects evidence taken only from a quoted Marketplace command while preserving an actual read", () => {
+	const question = "Check docs-pipeline readiness with the note “Add docs-pipeline@first-party in user scope.”";
+	const candidate = plugin("docs-pipeline", ["docs pipeline"]);
+	const result = retrieve(analyzeCapabilityRequest(question), [candidate]);
+	expect(result.candidates).toEqual([candidate]);
+	const proposal = (evidence: string) =>
+		validateCapabilitySelection(result, JSON.stringify({ operations: [{ clause: 1, id: candidate.id, evidence }] }));
+	expect(proposal("Add docs-pipeline@first-party in user scope.").reason).toBe("ungrounded");
+	expect(proposal("Check docs-pipeline readiness").reason).toBe("accepted");
+});
+
 function retrieveCapabilities(question: string, candidates: readonly CapabilityCandidate[]) {
 	return retrieve(analyzeCapabilityRequest(question), candidates).candidates;
 }
