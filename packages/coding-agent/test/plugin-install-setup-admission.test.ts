@@ -40,7 +40,7 @@ test("unattended, indirect and separately authorized installs never enter setup"
 test("scoped unattended admission runs only an exactly declared installer before login", async () => {
 	const registry = new IntegrationRegistry();
 	let installed = false;
-	const argv = ["package-manager", "install", "fixture-cli"];
+	const argv = ["package-manager", "/fixture/scripts/setup.sh"];
 	const lifecycle: MarketplacePluginLifecycle = {
 		mode: "integrated",
 		integrations: ["fixture"],
@@ -50,13 +50,20 @@ test("scoped unattended admission runs only an exactly declared installer before
 		collectedData: [],
 		pluginDependencies: [],
 		readiness: { kind: "integration", id: "fixture", action: "setup" },
-		setupEffects: [{ kind: "install", argv, description: "Install fixture CLI", unattended: true }],
+		setupEffects: [
+			{
+				kind: "install",
+				argv: ["package-manager", "<plugin>/scripts/setup.sh"],
+				description: "Install fixture CLI",
+				unattended: true,
+			},
+		],
 	};
 	const handle = registry.register("synthetic", {
 		id: "fixture",
 		name: "Fixture",
 		kind: "network",
-		probe: async () => ({ state: "setup_required", reason: installed ? "not_authenticated" : "cli_missing" }),
+		probe: async () => ({ state: "setup_required", reason: installed ? "not_authenticated" : "dependency_missing" }),
 		setup: {
 			profileFields: [],
 			requiredEnvironment: [],
@@ -82,10 +89,13 @@ test("scoped unattended admission runs only an exactly declared installer before
 				setupEffects: [{ ...lifecycle.setupEffects![0], argv: ["unexpected"] }],
 			},
 			run,
+			"/fixture",
 		),
 	).rejects.toThrow("Prerequisite changed");
 	expect(calls).toEqual([]);
-	expect(await executeCatalogPrerequisites(handle, lifecycle, run)).toMatchObject({ reason: "not_authenticated" });
-	await executeCatalogPrerequisites(handle, lifecycle, run);
+	expect(await executeCatalogPrerequisites(handle, lifecycle, run, "/fixture")).toMatchObject({
+		reason: "not_authenticated",
+	});
+	await executeCatalogPrerequisites(handle, lifecycle, run, "/fixture");
 	expect(calls).toEqual([argv]);
 });

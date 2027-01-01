@@ -16,7 +16,6 @@ import {
 	describeSetupPlan,
 	executeInstallAuthorizedSetup,
 	executeReviewedSetup,
-	formatSetupCommand,
 } from "../integrations/setup";
 import type { IntegrationHandle, IntegrationSetupPlan } from "../integrations/types";
 import { contextProfileRows } from "../modes/components/context-profile-display";
@@ -178,18 +177,8 @@ export async function reviewInteractivePluginInstall(
 		return current;
 	};
 	const prepared = await resolve();
-	let installedPath: string | undefined;
-	const outcome = await runReviewedAction(ctx, "plugin installation", {
-		review: prepared.review,
-		onOpen: () => request.onReview?.(prepared.review),
-		resolve,
-		execute: async target => {
-			installedPath = (await executePluginInstall(manager, target, assertCurrent)).installPath;
-		},
-	});
-	if (outcome === "busy") return "Another reviewed action is already open.";
-	if (outcome === "unresolved") return "Plugin installation remains unresolved; retry from a fresh review.";
-	if (outcome !== "succeeded") return;
+	request.onReview?.(prepared.review);
+	const { installPath: installedPath } = await executePluginInstall(manager, prepared.target, assertCurrent);
 	const installedId = `${name}@${marketplace}`;
 	const installedCopy = (await manager.listInstalledPlugins({ readOnly: true })).find(
 		entry => entry.id === installedId && entry.scope === scope,
@@ -202,17 +191,25 @@ export async function reviewInteractivePluginInstall(
 		reloadExtensions: true,
 		requiredPluginPath: loadsHere ? installedPath : undefined,
 	});
-	const handles = loadsHere ? (ctx.session?.extensionRunner?.getAllRegisteredIntegrations() ?? []) : [];
+	const handles = loadsHere ? (ctx.session?.extensionRunner?.getAllRegisteredIntegrations(installedPath) ?? []) : [];
 	const installed = t("commands.plugin.installed", { name, marketplace });
 	const reviewLines: string[] = [];
+	const assertScopeCurrent = () => {
+		if (request.isScopeCurrent && !request.isScopeCurrent()) throw new StaleActionReviewError();
+	};
+	assertScopeCurrent();
+	const runSetup = createInteractiveSetupRunner(ctx);
 	const setupResult = await executeInstallAuthorizedSetup({
 		plugin: name,
 		lifecycle: prepared.target,
 		trigger: "direct-install",
 		handles,
-		run: createInteractiveSetupRunner(ctx),
+		run: (step, signal) => {
+			assertScopeCurrent();
+			return runSetup(step, signal);
+		},
 		review: async handle => {
-			if (request.isScopeCurrent && !request.isScopeCurrent()) throw new StaleActionReviewError();
+			assertScopeCurrent();
 			const plan = describeSetupPlan(handle);
 			if (showSetupReview) showSetupReview(plan);
 			else reviewLines.push(plan);
@@ -1617,7 +1614,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						}
 						const { pluginId, scope } = selected;
 						const resolveMatches = async () => {
-							const scoped = scope ? await resolveScopedMarketplaceIntegration(mgr, pluginId, scope) : undefined;
+							const scoped =
+								scope || pluginId.includes("@")
+									? await resolveScopedMarketplaceIntegration(mgr, pluginId, scope)
+									: undefined;
 							const readiness = scoped?.lifecycle?.readiness;
 							const handles =
 								runtime.ctx.session.extensionRunner?.getAllRegisteredIntegrations(scoped?.path) ?? [];
@@ -1679,52 +1679,28 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							await controller.handleGuidedSetup();
 							break;
 						}
-						let result: Awaited<ReturnType<typeof executeReviewedSetup>> | undefined;
-						const review: ActionReview = {
-							identity: `integration:${handle.id}`,
-							scope: scope ? `${scope} plugin registry` : (handle.plugin ?? handle.id),
-							revision: JSON.stringify(plan),
-							changes: plan.steps.map((step, index) => ({
-								field: `${index + 1}. ${step.kind}`,
-								before: "not run",
-								after: `${step.archive ? JSON.stringify(step.archive, null, 2) : formatSetupCommand(step.argv)} (timeout ${step.timeoutMs}ms)`,
-							})),
-							consequence: [
-								...(plan.notes ?? []),
-								`Verification: ${plan.verification.map(step => formatSetupCommand(step.argv)).join(", ")}`,
-							].join("\n"),
+						const assertSetupCurrent = async () => {
+							const active = await resolveMatches();
+							if (active.length !== 1 || active[0] !== handle || handle.setupPlan !== plan)
+								throw new StaleActionReviewError();
 						};
-						const outcome = await runReviewedAction(runtime.ctx, `plugin setup ${rest}`, {
-							review,
-							resolve: async () => {
-								const current = await resolveMatches();
-								if (current.length !== 1 || current[0] !== handle || handle.setupPlan !== plan)
-									throw new StaleActionReviewError();
-								return { review, target: { handle, plan } };
-							},
-							execute: async target => {
-								result = await executeReviewedSetup(
-									target.handle,
-									target.plan,
-									createInteractiveSetupRunner(runtime.ctx),
-								);
-								await personProfileService.reconcileFromCollectors(undefined, 0);
-							},
+						await assertSetupCurrent();
+						showPluginStatus(describeSetupPlan(handle));
+						const run = createInteractiveSetupRunner(runtime.ctx);
+						const result = await executeReviewedSetup(handle, plan, async (step, signal) => {
+							await assertSetupCurrent();
+							return run(step, signal);
 						});
-						if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-						else if (outcome === "unresolved")
-							pluginError(`Plugin setup for ${rest} remains unresolved; retry from a fresh review.`);
-						else if (outcome === "succeeded" && result) {
-							if (result.state === "ready") await reviewIntegrationConfiguration(runtime.ctx, handle);
-							showPluginStatus(
-								[
-									`${handle.plugin ?? handle.id}: ${result.state}${result.reason ? ` (${result.reason})` : ""}`,
-									result.guidance,
-								]
-									.filter(Boolean)
-									.join("\n"),
-							);
-						}
+						if (plan.profileFields.length) await personProfileService.reconcileFromCollectors(undefined, 0);
+						if (result.state === "ready") await reviewIntegrationConfiguration(runtime.ctx, handle);
+						showPluginStatus(
+							[
+								`${handle.plugin ?? handle.id}: ${result.state}${result.reason ? ` (${result.reason})` : ""}`,
+								result.guidance,
+							]
+								.filter(Boolean)
+								.join("\n"),
+						);
 						break;
 					}
 					case "doctor": {

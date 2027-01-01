@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "37ba6da0cf3f98954f9243a65ff35e5c32ec1717",
-  "fingerprint": "18098175c2695d557413ad4cf18895159dd7ab73e43171c296ab94b1220e138b",
+  "revision": "6118db5497bc85d7e2113bdb43237d75014a461b",
+  "fingerprint": "f158e39701f74127f9e885f9ca2af3f7eae30aab4103a3231cfa25cb1dda4ccb",
   "counts": {
     "total": 292,
     "components": 136,
@@ -1088,6 +1088,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -3044,6 +3045,7 @@
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
         "packages/coding-agent/test/plan-mode-thinking-level.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/plugin-extensions-discovery.test.ts",
@@ -3580,7 +3582,6 @@
         "packages/coding-agent/test/login-prompt-input.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/marketplace-presentation.test.ts",
-        "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/media-message-component.test.ts",
         "packages/coding-agent/test/media-transport.test.ts",
@@ -4116,6 +4117,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -4893,7 +4895,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-dump.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-fork.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/plan-mode-thinking-level.test.ts",
         "packages/coding-agent/test/plugin-integration-loading.test.ts",
@@ -5194,6 +5195,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -6128,6 +6130,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -6290,9 +6293,9 @@
     {
       "source": "packages/coding-agent/src/modes/components/integration-configuration.ts",
       "kind": "component",
-      "ownership": "reviewed-mutation-adapter",
+      "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "c964a46ddb0237488f515a9cb7c900fd56d5a56e002b77aebe3b1d52ced55249",
+      "sha256": "1a3b2e10505c36e9df5b1c5778ad7dde071bc4a3a5e10fe93ce49a4f4bdadf95",
       "exports": [
         "reviewIntegrationConfiguration"
       ],
@@ -6301,7 +6304,7 @@
       "testCandidates": [
         "packages/coding-agent/test/integration-configuration.test.ts"
       ],
-      "classification": "packages/coding-agent/src/modes/components/integration-configuration.ts is individually classified as reviewed-mutation-adapter in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+      "classification": "packages/coding-agent/src/modes/components/integration-configuration.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/inventory-card.ts",
@@ -6795,6 +6798,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -6959,7 +6963,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "7d64591b36efa09b73bd7457ef077ec0a87f7115e71259a9cff995e8b76ab632",
+      "sha256": "02f859cb3fbbe5da05fb02406ea750e1d9c4be4fc491f48d9de7df8c1f47a354",
       "exports": [
         "PluginDashboard"
       ],
@@ -7719,7 +7723,6 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
         "packages/coding-agent/test/reviewed-action-dialog.test.ts",
         "packages/coding-agent/test/tenant-quota-report.test.ts"
       ],
@@ -8344,6 +8347,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -9423,11 +9427,10 @@
     {
       "source": "packages/coding-agent/src/modes/controllers/dashboard-plugin-setup.ts",
       "kind": "integration",
-      "ownership": "reviewed-mutation-adapter",
+      "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "4cd327cc5cf88661745e620d84cc1beb89c991eb86b82f9efca793c542d5fe81",
+      "sha256": "bb9212585b9917de4f83c1d0ce9cc114e6a76999f623e1dd7b7c9037128eef5a",
       "exports": [
-        "catalogCoversSetup",
         "createInteractiveSetupRunner",
         "dashboardPluginReadiness",
         "runDashboardPluginSetup"
@@ -9439,7 +9442,7 @@
       "testCandidates": [
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts"
       ],
-      "classification": "packages/coding-agent/src/modes/controllers/dashboard-plugin-setup.ts is individually classified as reviewed-mutation-adapter in the settings domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+      "classification": "packages/coding-agent/src/modes/controllers/dashboard-plugin-setup.ts is individually classified as runtime-lifecycle in the settings domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/controllers/event-controller.ts",
@@ -9840,6 +9843,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/presentation-progress-cleanup.test.ts",
@@ -10649,6 +10653,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -10970,7 +10975,6 @@
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/marketplace-presentation.test.ts",
-        "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/media-message-component.test.ts",
         "packages/coding-agent/test/mermaid-cache.test.ts",
@@ -12282,7 +12286,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "cedf50ddade981ef6046500885ef20122fc63def63e68df31b020608cddca757",
+      "sha256": "45be441c69afb5fa85447662fbef0a2e383baf4e4fb3ba6b2a5034e71e1dad1b",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -13028,6 +13032,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/plugin-link-cli.test.ts",
@@ -13731,7 +13736,6 @@
         "packages/coding-agent/test/login-prompt-input.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/marketplace-presentation.test.ts",
-        "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/media-message-component.test.ts",
         "packages/coding-agent/test/media-transport.test.ts",
@@ -15434,6 +15438,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/plugin-install-setup-admission.test.ts",
@@ -16024,7 +16029,6 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
         "packages/coding-agent/test/input-controller-images.test.ts",
-        "packages/coding-agent/test/integration-configuration.test.ts",
         "packages/coding-agent/test/integration-registry.test.ts",
         "packages/coding-agent/test/integration/bridge-roundtrip.test.ts",
         "packages/coding-agent/test/integration/chat-roundtrip.test.ts",
@@ -17863,7 +17867,6 @@
         "packages/coding-agent/test/login-prompt-input.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/marketplace-presentation.test.ts",
-        "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/media-message-component.test.ts",
         "packages/coding-agent/test/media-transport.test.ts",
@@ -18205,7 +18208,6 @@
         "packages/coding-agent/test/login-prompt-input.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/marketplace-presentation.test.ts",
-        "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/media-message-component.test.ts",
         "packages/coding-agent/test/media-transport.test.ts",
@@ -18457,6 +18459,7 @@
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
+        "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -19185,7 +19188,6 @@
         "packages/coding-agent/test/manager-core.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/map-tile-cache.test.ts",
-        "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/parse-internal-url.test.ts",
         "packages/coding-agent/test/marketplace/substitute-plugin-root.test.ts",
@@ -21335,6 +21337,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -21635,7 +21638,6 @@
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
         "packages/coding-agent/test/linux-self-update.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
-        "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/model-family-selector.test.ts",
@@ -22079,7 +22081,6 @@
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/loader-bundled-extensions.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
-        "packages/coding-agent/test/marketplace/classification-lifecycle.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/media-message-component.test.ts",
         "packages/coding-agent/test/mermaid-renderer.test.ts",
@@ -23052,6 +23053,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",

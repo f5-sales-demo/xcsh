@@ -18,7 +18,7 @@ The built-in marketplace cannot be removed because xcsh reconciles its canonical
 
 Open `/plugins` and type a name to search installed and available plugins. Use ↑ or ↓ to focus the results. ← and → or Shift+Tab and Tab cycle through All, Recommended and Updates while preserving the query. In the search field, ← and → move the text cursor.
 
-The selected row shows its setup effects and dependencies. Enter installs the plugin in user scope and starts setup. For catalogs without setup effects, xcsh shows the installed plan for review. After an interruption, select **Finish setup**. F2 opens **Details** with commands, project installation when available, and scoped uninstall.
+The selected row shows its setup effects and dependencies. Enter installs the plugin in user scope and starts setup. After an interruption, select **Finish setup**. F2 opens **Details** with commands, project installation when available, and scoped uninstall.
 
 ## How do I inspect before installing?
 
@@ -26,23 +26,26 @@ Run `xcsh plugin discover` or the marketplace action shown by `xcsh plugin --hel
 
 ## Install a plugin from a chat request
 
-When a request needs one missing plugin, xcsh opens its install review in the TUI. Include “in this project
-only” to review a project installation. If more than one plugin matches, reply with the full plugin identifier
-shown in the question. In clients without an install dialog, xcsh provides the equivalent terminal command.
-After installation, resubmit the request.
+When a request needs one missing plugin, the TUI installs it and starts any declared setup. Include “in this project
+only” to select project scope. If more than one plugin matches, reply with its full identifier.
+Clients without an interactive plugin session show the equivalent terminal command.
+
+Direct installations and explicit setup commands run without a confirmation prompt.
+In a script, run `xcsh plugin setup <plugin> --json` to execute declared unattended prerequisites
+and read the resulting readiness state. Complete any requested provider sign-in in a terminal.
 
 A plugin can ship `.xcsh-plugin/classifications.json` with `version` set to `1` and an `entries` array. Each
 entry has an `id`, an `intent`, example `examples` and a `capability` with a registered `kind` and `name`.
 Supported kinds are `tool`, `command`, `skill` and `integration`. xcsh uses the library from the active
 installed copy and checks its references against the capabilities available in the current workspace.
 
-## How does reviewed configuration setup work?
+## How does configuration setup work?
 
 Integrations may declare `prepareConfiguration(signal)` alongside their authentication setup plan. It returns a title, summary, questions with optional defaults or choices, a validation callback, and an apply callback. Discovery prepares a proposal without writing configuration.
 
 Both `xcsh plugin setup <plugin>` and `/plugins setup <plugin>` verify authentication before this stage. A ready
 integration reuses its authentication and still refreshes configuration discovery. The terminal and TUI collect answers,
-validate them, and review the proposed private changes before calling apply. Cancellation, invalid answers and
+validate them, and apply them when the final answer is submitted. Cancellation, invalid answers and
 superseded discovery plans do not call apply. A failed apply remains an error.
 
 The plugin owns its private storage and must revalidate its target and reject concurrent file changes before replacing configuration. Integration probes and model-callable tools do not perform configuration setup. Integrations without this optional callback retain their existing setup behavior.

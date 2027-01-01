@@ -27,6 +27,7 @@ import { resolveScopedMarketplaceIntegration } from "../extensibility/plugins/ma
 import type { MarketplacePluginLifecycle } from "../extensibility/plugins/marketplace/types";
 import type { ConfigurationReviewer } from "../integrations/setup";
 import {
+	createSetupStepRunner,
 	describeIntegrationSetupNextAction,
 	describeSetupPlan,
 	executeCatalogPrerequisites,
@@ -368,16 +369,7 @@ export async function reviewAndExecuteIntegrationSetup(
 		throw new Error(
 			`Plugin ${handle.plugin ?? handle.id} setup requires interactive xcsh; run /plugins setup ${handle.plugin ?? handle.id} in the xcsh TUI.`,
 		);
-	if (plan.steps.length) {
-		process.stdout.write(`${describeSetupPlan(handle)}\n`);
-		const prompt = createInterface({ input: process.stdin, output: process.stdout });
-		try {
-			const answer = await prompt.question('Type "setup" to run this exact plan: ');
-			if (answer !== "setup") throw new Error("Plugin setup cancelled");
-		} finally {
-			prompt.close();
-		}
-	}
+	if (plan.steps.length) process.stdout.write(`${describeSetupPlan(handle)}\n`);
 	const result = await executeReviewedSetup(handle, plan);
 	if (result.state === "ready") {
 		if (options.reviewConfiguration) await executeConfigurationSetup(handle, options.reviewConfiguration);
@@ -398,11 +390,7 @@ async function reviewIntegrationConfiguration(handle: IntegrationHandle<unknown>
 				const answer = await prompt.question(`${question.prompt}${choices} [${question.defaultValue ?? ""}]: `);
 				answers[question.id] = answer || question.defaultValue || "";
 			}
-			await plan.validate(answers);
-			process.stdout.write(`${JSON.stringify(answers, null, 2)}\n`);
-			return (await prompt.question('Type "save" to apply this private configuration: ')) === "save"
-				? answers
-				: undefined;
+			return answers;
 		} finally {
 			prompt.close();
 		}
@@ -413,21 +401,19 @@ async function handleIntegrationSetup(
 	args: string[],
 	flags: { json?: boolean; loginProfile?: string; force?: boolean; scope?: "user" | "project" },
 ): Promise<void> {
-	if (flags.json) throw new CliUsageError("plugin setup is human-only and does not accept --json");
 	if (args.length !== 1)
 		throw new CliUsageError(`Usage: ${APP_NAME} plugin setup <plugin> [--login-profile <selector>] [--force]`);
-	const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-	if (!interactive && (!flags.scope || flags.force))
-		throw new CliUsageError("Plugin setup requires an interactive terminal");
+	const interactive = !flags.json && Boolean(process.stdin.isTTY && process.stdout.isTTY);
+	if (!interactive && flags.force) throw new CliUsageError("Plugin setup requires an interactive terminal");
 	try {
-		const scoped = flags.scope
-			? await resolveScopedMarketplaceIntegration(await makeMarketplaceManager(), args[0], flags.scope)
-			: undefined;
+		const scoped =
+			flags.scope || !interactive
+				? await resolveScopedMarketplaceIntegration(await makeMarketplaceManager(), args[0], flags.scope)
+				: undefined;
 		const readiness = scoped?.lifecycle?.readiness;
 		let prerequisiteLifecycle: MarketplacePluginLifecycle | undefined;
 		if (!interactive) {
-			if (!scoped?.lifecycle?.setupEffects?.some(effect => effect.unattended))
-				throw new Error("Plugin setup requires an interactive terminal");
+			if (!scoped?.lifecycle) throw new Error("Plugin setup requires an interactive terminal");
 			const [plugin, marketplace] = scoped.id.split("@");
 			const catalog = await (await makeMarketplaceManager()).getPluginInfo(plugin, marketplace);
 			if (
@@ -435,7 +421,7 @@ async function handleIntegrationSetup(
 				JSON.stringify(catalog.lifecycle) !== JSON.stringify(scoped.lifecycle)
 			)
 				throw new Error(
-					"Installed prerequisites differ from the catalog. Review plugin setup in an interactive terminal.",
+					"Installed prerequisites differ from the catalog. Update the plugin before running unattended setup.",
 				);
 			prerequisiteLifecycle = catalog.lifecycle;
 		}
@@ -443,11 +429,23 @@ async function handleIntegrationSetup(
 		await withPluginContext(flags.loginProfile, async () => {
 			const handle = selectSetupIntegration(handles, readiness?.kind === "integration" ? readiness.id : args[0]);
 			if (prerequisiteLifecycle) {
-				const result = await executeCatalogPrerequisites(handle, prerequisiteLifecycle);
+				const result = await executeCatalogPrerequisites(
+					handle,
+					prerequisiteLifecycle,
+					flags.json
+						? createSetupStepRunner(name => process.env[name], { nonInteractiveOutput: "ignore" })
+						: undefined,
+					scoped?.path,
+				);
+				if (flags.json) {
+					const { value: _, ...status } = result;
+					process.stdout.write(`${JSON.stringify({ integration: status })}\n`);
+					return;
+				}
 				writeIntegrationReadiness(handle.plugin ?? handle.id, result);
 				if (result.state === "setup_required")
 					process.stdout.write(
-						`Continue in a terminal with ${APP_NAME} plugin setup ${scoped!.id} --scope ${flags.scope}\n`,
+						`Continue in a terminal with ${APP_NAME} plugin setup ${scoped!.id} --scope ${scoped!.scope}\n`,
 					);
 				return;
 			}
@@ -563,8 +561,6 @@ async function reportMarketplaceInstallation(
 		!setupFailure &&
 		!interactive &&
 		direct &&
-		flags.scope &&
-		!flags.json &&
 		entry.catalogLifecycle?.setupAuthorization === "install" &&
 		entry.catalogLifecycle.setupEffects?.some(
 			effect => effect.unattended && (!effect.platform || effect.platform === process.platform),
@@ -574,11 +570,29 @@ async function reportMarketplaceInstallation(
 		const handle = readiness?.kind === "integration" && handles.find(candidate => candidate.id === readiness.id);
 		if (handle) {
 			try {
-				await executeCatalogPrerequisites(handle, entry.catalogLifecycle);
+				await executeCatalogPrerequisites(
+					handle,
+					entry.catalogLifecycle,
+					flags.json
+						? createSetupStepRunner(name => process.env[name], { nonInteractiveOutput: "ignore" })
+						: undefined,
+					entry.installPath,
+				);
 			} catch (error) {
 				setupFailure = error instanceof Error ? error.message : "Prerequisite installation failed";
 			}
 		}
+	}
+	if (setupFailure && flags.json) {
+		process.stdout.write(
+			`${JSON.stringify({
+				installation: { plugin, marketplace, scope: entry.scope, version: entry.version, state: "installed" },
+				dependencyPlan,
+				readiness: { state: "setup_required", guidance: setupFailure },
+				nextAction: `${APP_NAME} plugin setup ${plugin}@${marketplace} --scope ${entry.scope}`,
+			})}\n`,
+		);
+		return;
 	}
 	if (setupFailure) {
 		process.stdout.write(`${theme.status.success} Installed ${plugin} from ${marketplace} (${entry.version})\n`);
