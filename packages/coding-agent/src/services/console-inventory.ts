@@ -590,8 +590,10 @@ export class ConsoleInventoryError extends InventoryReadError {
 	constructor(
 		readonly state: "denied" | "failed",
 		message: string,
+		/** The exact named Origin Pool lookup supplied this status. */
+		readonly originPoolReadStatus?: 401 | 403 | 404,
 	) {
-		super(message);
+		super(message, originPoolReadStatus);
 	}
 }
 
