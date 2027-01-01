@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "00b92bae7b5b5c0e62bae3c2cd9e10773c78c72e",
-  "fingerprint": "b59d66e9b1e7cb2f78c21b4f46b1fcf21078bdcd171a4659e67627a6a0612223",
+  "revision": "16d5b50f5bbee9d1054aec4a3dc883a35f9d4585",
+  "fingerprint": "69f942a5b414afed4ced2dba74298825147fb20341b975d6fc652918690ce735",
   "counts": {
     "total": 292,
     "components": 136,
@@ -4584,7 +4584,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "e01794ec71b307ef000f494cf2402d21e9fb25d028af8156d99a420ff3a39791",
+      "sha256": "7dcc4916cc0740e3fac74004c77b60592234499ffaabbc203f4463d8422086fc",
       "exports": [
         "CommandCenter"
       ],
@@ -21996,6 +21996,7 @@
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",

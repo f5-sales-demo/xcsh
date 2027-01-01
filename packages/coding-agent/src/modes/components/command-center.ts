@@ -12,10 +12,9 @@ import type { DocsNavEntry } from "../../project-docs/navigation";
 import { getDocsSurface, theme } from "../theme/theme";
 import { matchesSelectorKey, selectorKeys } from "./selector-frame";
 
-const DEFAULT_WIDTH = 36;
-const MIN_WIDTH = 24;
 const MOTION_MS = 180;
 const TITLE = "Command Center";
+const MIN_WIDTH = visibleWidth(TITLE) + 4;
 const DOCS = "docs";
 interface CommandCenterItem {
 	readonly label: string;
@@ -84,7 +83,7 @@ export class CommandCenter {
 	readonly gutterWidth = 2;
 	readonly minPrimaryWidth = 48;
 	#open = false;
-	#preferredWidth = DEFAULT_WIDTH;
+	#widthLimit?: number;
 	#columns = 0;
 	#paintedWidth = 0;
 	#motion?: { at: number; from: number };
@@ -137,19 +136,29 @@ export class CommandCenter {
 		this.cancelMouseInteraction();
 	}
 
-	#constrain(width: number): number {
-		return Math.max(MIN_WIDTH, Math.min(width, this.#columns - this.gutterWidth - this.minPrimaryWidth));
+	get #availableWidth(): number {
+		return this.#columns - this.gutterWidth - this.minPrimaryWidth;
+	}
+
+	#contentWidth(): number {
+		const markerWidth = Math.max(visibleWidth(theme.nav.expand), visibleWidth(theme.nav.collapse));
+		return this.#menuRows().reduce(
+			(longest, { item, depth }) => Math.max(longest, 2 + depth * 2 + markerWidth + visibleWidth(item.label)),
+			MIN_WIDTH,
+		);
 	}
 
 	width(columns: number): number {
 		this.#columns = columns;
-		const canDock = columns >= DEFAULT_WIDTH + this.gutterWidth + this.minPrimaryWidth;
-		const target = this.#open ? this.#constrain(this.#preferredWidth) : 0;
-		if (!canDock) {
+		if (!this.#open && !this.#motion) return 0;
+		if (this.#availableWidth < MIN_WIDTH) {
 			this.#motion = undefined;
 			this.#paintedWidth = 0;
 			return this.#open && this.focused ? columns : 0;
 		}
+		const target = this.#open
+			? Math.min(this.#contentWidth(), this.#availableWidth, this.#widthLimit ?? Infinity)
+			: 0;
 		const motion = this.#motion;
 		if (!motion) return target;
 		const elapsed = performance.now() - motion.at;
@@ -166,10 +175,7 @@ export class CommandCenter {
 			Math.min(16, MOTION_MS - elapsed),
 		).unref();
 		const progress = 1 - (1 - elapsed / MOTION_MS) ** 3;
-		return Math.max(
-			1,
-			Math.min(this.#constrain(Infinity), Math.round(motion.from + (target - motion.from) * progress)),
-		);
+		return Math.max(1, Math.min(this.#availableWidth, Math.round(motion.from + (target - motion.from) * progress)));
 	}
 
 	/** The dock compositor draws the resizable edge of this panel. */
@@ -333,7 +339,7 @@ export class CommandCenter {
 		this.#select(item);
 		if (item.inventoryArgs) this.options.openInventory?.(item.inventoryArgs);
 		else if (item.id === DOCS || item.path) {
-			const compact = this.#columns < DEFAULT_WIDTH + this.gutterWidth + this.minPrimaryWidth;
+			const compact = this.#availableWidth < MIN_WIDTH;
 			this.options.docs?.open(item.path, compact);
 			if (isExpandable(item)) this.#expanded.add(itemKey(item));
 		} else if (isExpandable(item)) this.#toggle(item);
@@ -355,7 +361,9 @@ export class CommandCenter {
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
 		if (this.#drag) {
 			if (event.motion || event.release) {
-				this.#preferredWidth = this.#constrain(this.#drag.width + event.col - this.#drag.col);
+				const desired = Math.max(MIN_WIDTH, this.#drag.width + event.col - this.#drag.col);
+				const automatic = Math.min(this.#contentWidth(), this.#availableWidth);
+				this.#widthLimit = desired < automatic ? desired : undefined;
 			}
 			if (event.release) this.#drag = undefined;
 			return;

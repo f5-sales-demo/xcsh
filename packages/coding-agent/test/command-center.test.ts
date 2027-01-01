@@ -6,7 +6,7 @@ import { initTheme, theme } from "../src/modes/theme/theme";
 import { consoleInventoryLink } from "../src/services/console-inventory";
 import { parseInventoryPath } from "../src/slash-commands/inventory-navigation";
 
-test("reverses slide motion from the displayed divider and preserves the chosen width", async () => {
+test("reverses slide motion from the displayed divider and restores the content width", async () => {
 	await initTheme(false, "unicode");
 	let now = 0;
 	const clock = spyOn(performance, "now").mockImplementation(() => now);
@@ -27,7 +27,7 @@ test("reverses slide motion from the displayed divider and preserves the chosen 
 		now = 45;
 		const openingWidth = measure();
 		expect(openingWidth).toBeGreaterThan(1);
-		expect(openingWidth).toBeLessThan(36);
+		expect(openingWidth).toBeLessThan(18);
 		now = 60;
 		center.close();
 		expect(measure()).toBe(openingWidth);
@@ -38,16 +38,60 @@ test("reverses slide motion from the displayed divider and preserves the chosen 
 		center.open();
 		expect(measure()).toBe(closingWidth);
 		now = 280;
-		expect(measure()).toBe(36);
+		expect(measure()).toBe(18);
 
-		expect(center.width(85)).toBe(85);
+		expect(center.width(67)).toBe(67);
 		center.focused = false;
-		expect(center.width(85)).toBe(0);
-		expect(measure()).toBe(36);
+		expect(center.width(67)).toBe(0);
+		expect(measure()).toBe(18);
 		now = 300;
 		center.close();
 		now = 480;
 		expect(measure()).toBe(0);
+	} finally {
+		clock.mockRestore();
+	}
+});
+
+test("sizes the dock to the longest expanded row in terminal cells", async () => {
+	await initTheme(false, "unicode");
+	const clock = spyOn(performance, "now").mockReturnValue(0);
+	let active = false;
+	const center = new CommandCenter({
+		focus: focused => {
+			center.focused = focused;
+		},
+		requestRender() {},
+		docs: {
+			available: () => true,
+			active: () => active,
+			scope: () => "width",
+			current: () => undefined,
+			navigation: () => [
+				{
+					id: "group:setup",
+					label: "Setup",
+					children: [{ id: "page:wide", label: "界".repeat(12), path: "setup.mdx", children: [] }],
+				},
+			],
+			open: () => {
+				active = true;
+			},
+			close() {},
+		},
+	});
+	try {
+		center.open();
+		clock.mockReturnValue(200);
+		expect(center.width(120)).toBe(18);
+		center.handleInput("\r");
+		expect(center.width(120)).toBe(18);
+		center.handleInput("\x1b[B");
+		center.handleInput("\x1b[C");
+		expect(center.width(120)).toBe(31);
+		expect(center.width(74)).toBe(24);
+		center.handleInput("\x1b[D");
+		expect(center.width(120)).toBe(18);
 	} finally {
 		clock.mockRestore();
 	}

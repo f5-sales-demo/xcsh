@@ -75,7 +75,7 @@ static MDX image imports. Terminals without graphics and unavailable images
 show the image description. The preview also renders tables, code blocks,
 diagrams, statically readable cards and tabs, callouts, and figure captions.
 An invalid preview revision leaves the last readable page visible and reports
-the error in chat. Interactive MDX components can run in the generated website.
+the error in chat. Interactive MDX components can run in the generated site.
 
 The Docs pane and navigation paint foreground and background from the active
 xcsh theme. Transparent images use that background when their strokes have
@@ -106,7 +106,7 @@ applies to text, while xcsh supplies the image backdrop.
 | **Backspace** | Return to the previous page |
 | **Ctrl+X D** or the × next to Docs in Command Center | Close Docs |
 
-To build the full website alongside the terminal preview, stage the pinned
+To build the full site alongside the terminal preview, stage the pinned
 docs-builder companion with `bun scripts/stage-docs-runtime.ts <new-directory>`
 and set `XCSH_DOCS_RUNTIME` to its absolute path before starting xcsh. The
 companion generates HTML, static assets, and `llms.txt` from the same revision.

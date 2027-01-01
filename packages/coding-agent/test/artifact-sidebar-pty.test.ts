@@ -98,7 +98,7 @@ test.skipIf(process.platform === "win32")(
 				expect(composer.join("\n")).not.toContain("← Command Center");
 				chord("a");
 				await until(center);
-				await waitFor(() => divider() === 36);
+				await waitFor(() => divider() === 18);
 				await Bun.sleep(180);
 				expect(terminal.buffer.active.type as string).toBe("alternate");
 				const marker = (section: string) => {
@@ -118,21 +118,23 @@ test.skipIf(process.platform === "win32")(
 				await waitFor(() => marker("Statistics") === collapsed);
 				expect(marker("DNS")).toBe(expandedMarker);
 
-				mouse(0, 36);
-				mouse(32, 40);
-				mouse(0, 44, true);
-				await waitFor(() => divider() === 44);
-				mouse(0, 44);
-				mouse(32, 28);
-				mouse(0, 28, true);
-				await waitFor(() => divider() === 28);
+				click(lines(), "System");
+				await waitFor(() => divider() === 27);
+				mouse(0, 27);
+				mouse(32, 32);
+				mouse(0, 36, true);
+				await waitFor(() => divider() === 27);
+				mouse(0, 27);
+				mouse(32, 22);
+				mouse(0, 22, true);
+				await waitFor(() => divider() === 22);
 				send(right);
 				send("\x1b[1;1:2C\x1b[1;1:3C");
 				send("!");
 				await until("DRAFT-PRESERV!E");
 				send("\x7f");
 				chord("a");
-				resize(85);
+				resize(67);
 				const narrow = await until(center);
 				expect(narrow.join("\n")).not.toContain("DRAFT-PRESERVE");
 				send("\x1b[27;1u");
@@ -146,7 +148,7 @@ test.skipIf(process.platform === "win32")(
 				await until(center, false);
 				send("/DRAFT-PRESERVE");
 				resize(COLS);
-				await waitFor(() => divider() === 28);
+				await waitFor(() => divider() === 22);
 				click(await until("DRAFT-PRESERVE"), "Artifact notes");
 				expect((await until(DOCUMENT_MARKER)).some(line => line.includes("│"))).toBeTrue();
 				expect(terminal.buffer.active.type).toBe("alternate");
@@ -168,7 +170,7 @@ test.skipIf(process.platform === "win32")(
 						.indexOf("│"),
 				).toBe(oldDivider - 1);
 				chord("a");
-				const threePanes = () => divider() === 28 && lines()[0]!.split("│").length === 3;
+				const threePanes = () => divider() === 22 && lines()[0]!.split("│").length === 3;
 				await waitFor(threePanes);
 				send(right);
 				click(lines(), "Command Center");
@@ -178,7 +180,7 @@ test.skipIf(process.platform === "win32")(
 				send("\x1b[F");
 				await until("export const line40");
 				chord("a");
-				resize(85);
+				resize(67);
 				await until(center);
 				expect(lines().join("\n")).not.toContain("export const");
 				resize(COLS);
@@ -236,7 +238,7 @@ test.skipIf(process.platform === "win32")(
 					"---\ntitle: Deployment steps\n---\n\nDeployment step body.\n",
 				);
 				chord("a");
-				await waitFor(() => divider() === 28);
+				await waitFor(() => divider() === 22);
 				click(await until("Docs"), "Docs");
 				await until("Release notes fixture");
 				send("\t");
