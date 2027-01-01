@@ -24,7 +24,9 @@ import {
 	ACCESS_LOG_REPORT,
 	accessLogQueryPaths,
 	consolePageLink,
+	DEFAULT_HTTP_LOAD_BALANCERS,
 	HOME,
+	httpLoadBalancerBootstrapPaths,
 	siteMapGraphPaths,
 	siteMapNamespace,
 	surveyFilterValue,
@@ -914,6 +916,11 @@ export async function visitSurveyPage(target: Target) {
 		csdScope?.dashboard && (csdScope.namespace === "shared" || csdScope.namespace === "system")
 			? csdSurveyReadPath(prefix, csdSurveyScope(defaultCsdDashboard)!)
 			: undefined;
+	const loadBalancerReads =
+		path === DEFAULT_HTTP_LOAD_BALANCERS ? Object.values(httpLoadBalancerBootstrapPaths(prefix)) : undefined;
+	const loadBalancerList = loadBalancerReads
+		? `${prefix}/api/config/namespaces/default/http_loadbalancers`
+		: undefined;
 	const readPaths =
 		(cdnRead ? [cdnRead] : undefined) ??
 		atiReads ??
@@ -924,6 +931,7 @@ export async function visitSurveyPage(target: Target) {
 		transitReads ??
 		(alertsAggregation ? [alertsAggregation] : undefined) ??
 		billingPaths ??
+		loadBalancerReads ??
 		(scopedRead ? [scopedRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
@@ -1210,6 +1218,9 @@ export async function visitSurveyPage(target: Target) {
 						(method === "GET" &&
 							(source.pathname === virtualInventory ||
 								source.pathname === supportRead ||
+								(source.pathname === loadBalancerList &&
+									(!source.search ||
+										(source.searchParams.size === 1 && source.searchParams.has("report_fields")))) ||
 								source.pathname === csdList?.read ||
 								((source.pathname === httpMonitorList || source.pathname === httpMonitorFallbackList) &&
 									(!source.search ||
@@ -1345,6 +1356,13 @@ export async function visitSurveyPage(target: Target) {
 			...(supportRead ? { supportDetailInspected: inspectedReads.has(supportRead) } : {}),
 			...(dataReceivers ? { dataReceiversListInspected: inspectedReads.size > 0 } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
+			...(loadBalancerReads && loadBalancerList
+				? {
+						loadBalancerBootstrapReadsInspected: loadBalancerReads.filter(read => inspectedReads.has(read))
+							.length,
+						loadBalancerListInspected: inspectedReads.has(loadBalancerList),
+					}
+				: {}),
 			...(atiReads
 				? {
 						atiReadsRequested: reportReadsRequested,
@@ -1656,7 +1674,9 @@ export async function visitSurveyPage(target: Target) {
 											? "bot-policy-panel-and-list"
 											: dataReceivers
 												? "data-receivers-panel-and-list"
-												: "destination-marker",
+												: loadBalancerReads
+													? "http-load-balancer-list-and-reads"
+													: "destination-marker",
 			(snapshot, route) => {
 				const monitorLandingNamespace = httpMonitorNamespace && httpMonitorViewNamespace(route);
 				if (monitorLandingNamespace && monitorLandingNamespace !== httpMonitorNamespace)
@@ -1684,6 +1704,14 @@ export async function visitSurveyPage(target: Target) {
 					return hasMarker(snapshot, template, target, exactObjectRead);
 				if (destination === path && strippedProtectedApplicationDrawer(route))
 					return snapshot.botPolicyTableVisible;
+				if (loadBalancerReads && loadBalancerList)
+					return (
+						route === path &&
+						inspectedReads.has(loadBalancerList) &&
+						loadBalancerReads.every(read => inspectedReads.has(read)) &&
+						(snapshot.controls.some(control => comparable(control.label) === "add http load balancer") ||
+							hasMarker(snapshot, template, target, exactObjectRead))
+					);
 				if (dataReceivers)
 					return (
 						route === dataReceiversPath &&
