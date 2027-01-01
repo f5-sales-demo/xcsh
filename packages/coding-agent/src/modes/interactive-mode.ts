@@ -1548,7 +1548,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const service = ContextService.initialized ? ContextService.instance : undefined;
 		const activation = service?.getStatus();
 		if (!service || activation?.credentialSource !== "context") {
-			this.showStatus("Choose an F5 XC profile with /context first.");
+			this.showStatus("Choose an F5 XC profile with /login first.");
 			return;
 		}
 		const execution = captureNextContextExecution(this.settings);

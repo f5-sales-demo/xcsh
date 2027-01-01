@@ -179,10 +179,10 @@ test("keeps Blindfold scope and warnings visible and discloses only public evide
 });
 
 test("keeps both built-in help routes visible in a transcript tool call", () => {
-	const routes = ["xcsh://cli/context/validate", "xcsh://cli/blindfold/certificate"];
+	const routes = ["xcsh://cli/login/validate", "xcsh://cli/blindfold/certificate"];
 	const card = new ToolExecutionComponent(
 		"bash",
-		{ command: "xcsh context validate --help && xcsh blindfold certificate --help" },
+		{ command: "xcsh login validate --help && xcsh blindfold certificate --help" },
 		{},
 		undefined,
 		ui,

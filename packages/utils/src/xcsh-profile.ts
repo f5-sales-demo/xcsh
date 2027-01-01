@@ -28,7 +28,7 @@ export interface KnowledgeSource {
 	type?: "llms-txt" | "skill-dir" | "docs-site";
 }
 
-export const SAVED_CONNECTION_VERSION = 4;
+export const SAVED_CONNECTION_VERSION = 5;
 
 export interface SavedXcConnection
 	extends Omit<XCSHContextData, "name" | "defaultNamespace" | "id" | "kind" | "version"> {

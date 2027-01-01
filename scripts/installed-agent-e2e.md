@@ -1,7 +1,7 @@
 # Installed-agent release acceptance
 
 The release harness runs the supplied executable through a real PTY. General sessions
-exercise production `xcsh_context`, `xcsh_api`, `bash`, and native `grep`. Tenant workspace
+exercise production `xcsh_login`, `xcsh_api`, `bash`, and native `grep`. Tenant workspace
 cases verify the restricted provider tool list and run `xcsh_api` against synthetic
 tenant endpoints. The harness checks actual tool results, tenant requests, conversation
 journals, saved connection bytes, and resource markers withheld from the prompt.

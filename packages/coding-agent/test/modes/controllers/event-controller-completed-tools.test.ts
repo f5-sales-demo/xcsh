@@ -10,7 +10,7 @@ import type { InteractiveModeContext } from "../../../src/modes/types";
 import { UiHelpers } from "../../../src/modes/utils/ui-helpers";
 import type { AgentSessionEvent } from "../../../src/session/agent-session";
 
-function call(id: string, name = "xcsh_context"): ToolCall {
+function call(id: string, name = "xcsh_login"): ToolCall {
 	return { type: "toolCall", id, name, arguments: name === "read" ? { path: `${id}.txt` } : { action: "status" } };
 }
 
@@ -52,7 +52,7 @@ function fixture() {
 		sessionManager: { getCwd: () => "/test-project", getSessionName: () => undefined, getBranch: () => [] },
 		addMessageToChat: vi.fn(),
 		session: {
-			getToolByName: (name: string) => ({ name, label: name === "xcsh_context" ? "Tenant context" : name }),
+			getToolByName: (name: string) => ({ name, label: name === "xcsh_login" ? "Tenant context" : name }),
 			isTtsrAbortPending: false,
 		},
 	} as unknown as InteractiveModeContext;
@@ -83,7 +83,7 @@ async function end(
 	options: { isError?: boolean; isWarning?: boolean; asyncState?: string } = {},
 ) {
 	const text =
-		tool.name === "xcsh_context" && !options.isError
+		tool.name === "xcsh_login" && !options.isError
 			? JSON.stringify({
 					authStatus: options.isWarning ? "offline" : "connected",
 					isConfigured: true,

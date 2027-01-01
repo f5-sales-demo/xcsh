@@ -85,6 +85,6 @@ export function suggestHistoricalContext(
 	if (!entry) return undefined;
 	return choices.find(
 		({ context, target, error }) =>
-			!error && context && target.name === entry.contextName && entry.contextBinding?.origin === context.apiUrl,
+			!error && context && target.name === entry.contextName && entry.loginBinding?.origin === context.apiUrl,
 	)?.target;
 }

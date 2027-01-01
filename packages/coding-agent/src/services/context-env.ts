@@ -1,7 +1,7 @@
 import { SECRET_ENV_PATTERNS } from "../secrets/index";
 import { captureContextExecution } from "./context-execution";
 import { isF5ContextEnvKey } from "./effective-f5-config";
-import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE, XCSH_TENANT } from "./xcsh-env";
+import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_LOGIN_PROFILE, XCSH_NAMESPACE, XCSH_TENANT } from "./xcsh-env";
 
 /** Keys excluded from the system prompt context variables listing. */
 const PROMPT_HIDDEN: ReadonlySet<string> = new Set([
@@ -9,7 +9,7 @@ const PROMPT_HIDDEN: ReadonlySet<string> = new Set([
 	XCSH_API_URL,
 	XCSH_TENANT,
 	XCSH_NAMESPACE,
-	XCSH_CONTEXT_NAME,
+	XCSH_LOGIN_PROFILE,
 ]);
 /** Keys never expanded in payloads — credentials that must not leak into request bodies. */
 const PAYLOAD_HIDDEN: ReadonlySet<string> = new Set([XCSH_API_TOKEN, XCSH_API_URL]);
@@ -44,7 +44,7 @@ export function createContextEnv(settings: { get(key: string): unknown }, option
 			return bashEnv()[key];
 		},
 		getContextName(): string | undefined {
-			return bashEnv()[XCSH_CONTEXT_NAME] || undefined;
+			return bashEnv()[XCSH_LOGIN_PROFILE] || undefined;
 		},
 
 		resolvePath(path: string, explicitParams?: Record<string, string>): string {

@@ -87,12 +87,6 @@ function requestsHelp(args: readonly string[]): boolean {
 
 /** Run the CLI with the given argv (no `process.argv` prefix). */
 export function runCli(argv: string[]): Promise<void> {
-	// Keep retired command spellings from falling through to the implicit prompt.
-	if (argv[0] === "login" || argv[0] === "logout") {
-		writeCliOutput(process.stderr, "Error: Manage model providers with xcsh models.\n");
-		process.exitCode = 2;
-		return Promise.resolve();
-	}
 	if (argv[0] === "models" && requestsHelp(argv.slice(1))) {
 		return import("./commands/models").then(m => {
 			const action = argv[1]?.startsWith("-") ? undefined : argv[1];
@@ -100,9 +94,9 @@ export function runCli(argv: string[]): Promise<void> {
 			writeCliOutput(process.stdout, `${output || m.formatModelsHelp(APP_NAME)}\n`);
 		});
 	}
-	if (argv[0] === "context" && argv[1] === "validate" && requestsHelp(argv.slice(2))) {
+	if (argv[0] === "login" && argv[1] === "validate" && requestsHelp(argv.slice(2))) {
 		return import("./cli/built-in-help").then(async m => {
-			writeCliOutput(process.stdout, await m.getBuiltInHelp(["context", "validate"]));
+			writeCliOutput(process.stdout, await m.getBuiltInHelp(["login", "validate"]));
 		});
 	}
 	if (["blindfold", "request"].includes(argv[0] ?? "")) {
@@ -174,7 +168,7 @@ export function runCli(argv: string[]): Promise<void> {
 			? ["chrome-host", ...argv]
 			: first === "--help" || first === "-h" || first === "--version" || first === "-v" || first === "help"
 				? argv
-				: isSubcommand(first)
+				: isSubcommand(first) || first === "context" || first === "logout"
 					? argv
 					: ["launch", ...argv];
 	return run({ bin: APP_NAME, version: VERSION, argv: runArgv, commands, help: showHelp });

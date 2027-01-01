@@ -51,8 +51,8 @@ export default class Plugin extends Command {
 			description: 'Install scope: "user" (default) or "project"',
 			options: ["user", "project"],
 		}),
-		context: Flags.string({
-			description: "Use a saved context for integration status or setup",
+		"login-profile": Flags.string({
+			description: "Use a saved F5 login profile for integration status or setup",
 		}),
 	};
 
@@ -74,7 +74,7 @@ export default class Plugin extends Command {
 				disable: flags.disable,
 				set: flags.set,
 				scope: flags.scope as "user" | "project" | undefined,
-				context: flags.context,
+				loginProfile: flags["login-profile"],
 			},
 		};
 

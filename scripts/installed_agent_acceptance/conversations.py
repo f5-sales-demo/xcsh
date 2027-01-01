@@ -146,7 +146,7 @@ def check_calls(
             require(
                 not scripted
                 and actual["name"]
-                in ("read", "grep", "find", "search_tool_bm25", "xcsh_context"),
+                in ("read", "grep", "find", "search_tool_bm25", "xcsh_login"),
                 "unexpected tool action or tool result",
             )
             continue
@@ -423,7 +423,7 @@ class ConversationRun:
         )
         index = args.index("--tools")
         if isinstance(self.fixture, CatalogFixture):
-            args[index + 1] = "xcsh_api,read,xcsh_context"
+            args[index + 1] = "xcsh_api,read,xcsh_login"
             if self.case.fault == "auto-cert-job":
                 args[index + 1] += ",domain_challenge_pending"
         else:
@@ -482,7 +482,7 @@ class ConversationRun:
         elif command == "switch":
             start = len(self.fixture.events.requests)
             input_start = len(terminal.raw)
-            terminal.send(f"/context activate {CONTEXT_B}\r")
+            terminal.send(f"/login activate {CONTEXT_B}\r")
             terminal.wait(
                 lambda: any(
                     event["endpoint"] == "context-b"

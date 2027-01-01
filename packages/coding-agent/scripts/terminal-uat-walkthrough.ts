@@ -1473,16 +1473,17 @@ try {
 		const globalActiveBytes = await Bun.file(globalActivePath).text();
 		const localPointerBytes = await Bun.file(localPointerPath).text();
 		const localActiveBytes = await Bun.file(connectionLocalActivePath).text();
-		send("/context list\r", "Inspect isolated saved contexts and active runtime state");
+		send("/login list\r", "Inspect isolated saved contexts and active runtime state");
 		await wait(
-			() => screen().includes("F5 XC contexts") && screen().includes("primary") && screen().includes("secondary"),
+			() =>
+				screen().includes("F5 XC login profiles") && screen().includes("primary") && screen().includes("secondary"),
 			"context list",
 		);
 		await capture("context-list", true);
 		send("\x1b", "Close the context report");
-		await wait(() => !screen().includes("F5 XC contexts"), "closed context list");
+		await wait(() => !screen().includes("F5 XC login profiles"), "closed context list");
 
-		send("/context validate primary\r", "Validate credentials against the disposable loopback tenant");
+		send("/login validate primary\r", "Validate credentials against the disposable loopback tenant");
 		await wait(
 			() => screen().includes("primary (validation only)") && screen().toLowerCase().includes("connected"),
 			"context validation report",
@@ -1491,14 +1492,14 @@ try {
 		send("\x1b", "Close context validation without changing saved credentials");
 		await wait(() => !screen().includes("primary (validation only)"), "closed context validation");
 
-		send("/context activate secondary\r", "Review runtime context activation");
+		send("/login activate secondary\r", "Review runtime context activation");
 		await wait(() => screen().includes("Review context change"), "context activation review");
 		await capture("context-activation-review", true);
 		send("\r", "Cancel activation from the initially selected action");
 		await wait(() => !screen().includes("Review context change"), "cancelled context activation");
 		if ((await Bun.file(globalActivePath).text()) !== globalActiveBytes)
 			throw new Error("Cancelled context activation changed startup selection");
-		send("/context activate secondary\r", "Reopen context activation review");
+		send("/login activate secondary\r", "Reopen context activation review");
 		await wait(() => screen().includes("Review context change"), "second context activation review");
 		send("\x1b[B\r", "Confirm runtime-only context activation");
 		await wait(() => screen().includes("secondary") && screen().includes("XCSH_API_URL"), "activated context status");
@@ -1506,7 +1507,7 @@ try {
 		if ((await Bun.file(globalActivePath).text()) !== globalActiveBytes)
 			throw new Error("Runtime context activation changed startup selection");
 
-		send("/context unlink\r", "Review removal of project-local context pointers");
+		send("/login unlink\r", "Review removal of project-local context pointers");
 		await wait(
 			() => screen().includes("Review context change") && screen().includes("Local active context"),
 			"unlink review",
@@ -1519,7 +1520,7 @@ try {
 			(await Bun.file(localPointerPath).text()) !== localPointerBytes
 		)
 			throw new Error("Cancelled context unlink changed project-local pointers");
-		send("/context unlink\r", "Review project-local context unlink again");
+		send("/login unlink\r", "Review project-local context unlink again");
 		await wait(
 			() => screen().includes("Review context change") && screen().includes("Local active context"),
 			"second unlink review",

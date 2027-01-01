@@ -22,7 +22,7 @@ export interface TenantContextSelection {
 
 function recentFile(project: string, agentDir: string): string {
 	const projectId = createHash("sha256").update(normalizePathForComparison(project)).digest("hex");
-	return path.join(getSessionsDir(agentDir), ".tenant-workspaces", `project-${projectId}.json`);
+	return path.join(getSessionsDir(agentDir), ".tenant-workspaces", `login-project-${projectId}.json`);
 }
 
 export type RecentTenantSelection = Pick<TenantContextSelection, "target" | "scope"> & { origin: string };

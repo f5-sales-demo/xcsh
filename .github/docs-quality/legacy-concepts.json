@@ -555,7 +555,7 @@
         "legacy-enrichment"
       ],
       "id": "lc-db62fc59bf4174cd",
-      "knowledgeSummary": "Covers provider-specific runtime configuration for environment variables. When `CLAUDECODEUSEFOUNDRY` is active, Anthropic requests route to Foundry mode: `ANTHROPICFOUNDRYAPIKEY` \u2014> `ANTHROPICOAUTHTOKEN` \u2014> `ANTHROPICAPIKEY`. Key interfaces include `CLAUDE_CODE_USE_FOUNDRY`, `FOUNDRY_BASE_URL`, `anthropic`.",
+      "knowledgeSummary": "Covers provider-specific runtime configuration for environment variables. When `CLAUDECODEUSEFOUNDRY` is active, Anthropic requests route to Foundry mode: `ANTHROPICFOUNDRYAPIKEY` —> `ANTHROPICOAUTHTOKEN` —> `ANTHROPICAPIKEY`. Key interfaces include `CLAUDE_CODE_USE_FOUNDRY`, `FOUNDRY_BASE_URL`, `anthropic`.",
       "legacyBlob": "02928628931a5f8aa4c389d3c0a1850664c4223b",
       "legacyHeading": "Provider-specific runtime configuration",
       "legacyPath": "docs/en/configuration/environment-variables.md",
@@ -6418,8 +6418,8 @@
         "packages/coding-agent/src/resource-management",
         "packages/coding-agent/test"
       ],
-      "destinationHeading": "Where is context data stored?",
-      "destinationPage": "docs/en/f5-distributed-cloud/contexts-namespaces.mdx",
+      "destinationHeading": "Where are login profiles stored?",
+      "destinationPage": "docs/en/f5-distributed-cloud/login-profiles-namespaces.mdx",
       "disposition": "corrected",
       "evidenceIdentifiers": [
         "source-authority",
@@ -6442,8 +6442,8 @@
         "packages/coding-agent/src/resource-management",
         "packages/coding-agent/test"
       ],
-      "destinationHeading": "Where is context data stored?",
-      "destinationPage": "docs/en/f5-distributed-cloud/contexts-namespaces.mdx",
+      "destinationHeading": "Where are login profiles stored?",
+      "destinationPage": "docs/en/f5-distributed-cloud/login-profiles-namespaces.mdx",
       "disposition": "corrected",
       "evidenceIdentifiers": [
         "source-authority",
@@ -6466,8 +6466,8 @@
         "packages/coding-agent/src/resource-management",
         "packages/coding-agent/test"
       ],
-      "destinationHeading": "Where is context data stored?",
-      "destinationPage": "docs/en/f5-distributed-cloud/contexts-namespaces.mdx",
+      "destinationHeading": "Where are login profiles stored?",
+      "destinationPage": "docs/en/f5-distributed-cloud/login-profiles-namespaces.mdx",
       "disposition": "retained",
       "evidenceIdentifiers": [
         "source-authority",
@@ -6489,8 +6489,8 @@
         "packages/coding-agent/src/resource-management",
         "packages/coding-agent/test"
       ],
-      "destinationHeading": "Where is context data stored?",
-      "destinationPage": "docs/en/f5-distributed-cloud/contexts-namespaces.mdx",
+      "destinationHeading": "Where are login profiles stored?",
+      "destinationPage": "docs/en/f5-distributed-cloud/login-profiles-namespaces.mdx",
       "disposition": "retained",
       "evidenceIdentifiers": [
         "source-authority",
@@ -6512,8 +6512,8 @@
         "packages/coding-agent/src/resource-management",
         "packages/coding-agent/test"
       ],
-      "destinationHeading": "Where is context data stored?",
-      "destinationPage": "docs/en/f5-distributed-cloud/contexts-namespaces.mdx",
+      "destinationHeading": "Where are login profiles stored?",
+      "destinationPage": "docs/en/f5-distributed-cloud/login-profiles-namespaces.mdx",
       "disposition": "retained",
       "evidenceIdentifiers": [
         "source-authority",
@@ -7848,7 +7848,7 @@
         "legacy-build-browser"
       ],
       "id": "lc-3d1f1b81f8d9ce71",
-      "knowledgeSummary": "Covers navigation and selection semantics for tree. Key interfaces include `\u2022`.",
+      "knowledgeSummary": "Covers navigation and selection semantics for tree. Key interfaces include `•`.",
       "legacyBlob": "d9a5e3c43e15d18dec0d005b8655f5ce5075d8a1",
       "legacyHeading": "Navigation and selection semantics",
       "legacyPath": "docs/en/tui/tree.md",

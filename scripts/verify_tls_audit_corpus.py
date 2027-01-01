@@ -334,7 +334,7 @@ def _listener_source_failures(
     )
     while parent and parent != source_id:
         entry = actual["entries"].get(parent, {})
-        if entry.get("type") == "context_change":
+        if entry.get("type") == "login_change":
             return ["reused proof crosses a context change"]
         parent = entry.get("parentId")
     return (

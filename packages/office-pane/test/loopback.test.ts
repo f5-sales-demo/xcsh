@@ -452,9 +452,9 @@ describe("LoopbackBridgeTransport — multi-port discovery", () => {
 		const t = new LoopbackBridgeTransport({ _webSocketFactory: factory, discoveryTimeoutMs: 50 });
 		const p = t.connect();
 		driveScan(byPort, {
-			19342: { contextBound: false },
-			19344: { contextBound: true },
-			19346: { contextBound: false },
+			19342: { loginBound: false },
+			19344: { loginBound: true },
+			19346: { loginBound: false },
 		});
 		await p;
 		expect(t.state).toBe("open");
@@ -469,7 +469,7 @@ describe("LoopbackBridgeTransport — multi-port discovery", () => {
 		const { factory, byPort } = makeDiscoveryFactory();
 		const t = new LoopbackBridgeTransport({ _webSocketFactory: factory, discoveryTimeoutMs: 50 });
 		const p = t.connect();
-		driveScan(byPort, { 19350: { contextBound: true } });
+		driveScan(byPort, { 19350: { loginBound: true } });
 		await p;
 		expect(t.state).toBe("open");
 		t.send({ type: "chat_stop", id: "y" });
@@ -481,12 +481,12 @@ describe("LoopbackBridgeTransport — multi-port discovery", () => {
 		const { factory, byPort } = makeDiscoveryFactory();
 		const t = new LoopbackBridgeTransport({ _webSocketFactory: factory, discoveryTimeoutMs: 50 });
 		const p = t.connect();
-		// A browser-kind worker (contextBound + would-win) and a legacy no-serveKind bridge
+		// A browser-kind worker (loginBound + would-win) and a legacy no-serveKind bridge
 		// both answer; only the office bridge is eligible.
 		driveScan(byPort, {
-			19343: { serveKind: "browser", contextBound: true },
-			19344: { serveKind: null, contextBound: true },
-			19345: { serveKind: "office", contextBound: false },
+			19343: { serveKind: "browser", loginBound: true },
+			19344: { serveKind: null, loginBound: true },
+			19345: { serveKind: "office", loginBound: false },
 		});
 		await p;
 		expect(t.state).toBe("open");
@@ -500,7 +500,7 @@ describe("LoopbackBridgeTransport — multi-port discovery", () => {
 		const { factory, byPort } = makeDiscoveryFactory();
 		const t = new LoopbackBridgeTransport({ _webSocketFactory: factory, discoveryTimeoutMs: 50 });
 		const p = t.connect();
-		driveScan(byPort, { 19348: { serveKind: "browser", contextBound: true } });
+		driveScan(byPort, { 19348: { serveKind: "browser", loginBound: true } });
 		await expect(p).rejects.toThrow(/no .*office bridge/i);
 		expect(t.state).toBe("closed");
 	});
@@ -527,7 +527,7 @@ describe("LoopbackBridgeTransport — multi-port discovery", () => {
 				orig();
 			};
 		}
-		driveScan(byPort, { 19343: { contextBound: true }, 19345: { contextBound: true } });
+		driveScan(byPort, { 19343: { loginBound: true }, 19345: { loginBound: true } });
 		await p;
 		// Identify the winner by which socket a post-connect send reaches.
 		t.send({ type: "chat_stop", id: "z" });
@@ -625,7 +625,7 @@ describe("LoopbackBridgeTransport — bridge drop mid-turn", () => {
 		const { factory, byPort } = makeDiscoveryFactory();
 		const t = new LoopbackBridgeTransport({ _webSocketFactory: factory, discoveryTimeoutMs: 50 });
 		const p = t.connect();
-		driveScan(byPort, { 19347: { contextBound: true } });
+		driveScan(byPort, { 19347: { loginBound: true } });
 		await p;
 		const seen = collect(t);
 		t.send(REQUEST("turn-4"));

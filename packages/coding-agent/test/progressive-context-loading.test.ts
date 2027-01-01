@@ -157,11 +157,11 @@ describe("progressive context loading", () => {
 	});
 
 	function applyFixtureContext(session: Awaited<ReturnType<typeof create>>["session"]) {
-		session.settings.override("xcsh.contextAuthority", "context");
+		session.settings.override("xcsh.loginAuthority", "profile");
 		session.settings.override("bash.environment", {
 			XCSH_API_URL: "https://fixture.example.test",
 			XCSH_API_TOKEN: "synthetic-token",
-			XCSH_CONTEXT_NAME: "fixture",
+			XCSH_LOGIN_PROFILE: "fixture",
 			XCSH_TENANT: "fixture",
 			XCSH_NAMESPACE: "default",
 		});
@@ -696,7 +696,7 @@ describe("progressive context loading", () => {
 		const environment = {
 			XCSH_API_URL: "https://support-fixture.console.ves.volterra.io",
 			XCSH_API_TOKEN: "synthetic-support-token",
-			XCSH_CONTEXT_NAME: "fixture",
+			XCSH_LOGIN_PROFILE: "fixture",
 			XCSH_TENANT: "support-fixture",
 			XCSH_NAMESPACE: "default",
 		};
@@ -714,7 +714,7 @@ describe("progressive context loading", () => {
 				extensions,
 			);
 			session.settings.set("bash.environment", environment);
-			session.settings.set("xcsh.contextAuthority", "context");
+			session.settings.set("xcsh.loginAuthority", "profile");
 			mockAuthenticatedFixtureStatus(session.contextService!, session.settings);
 			session.settings.set("retry.enabled", false);
 			session.modelRegistry.authStorage.setRuntimeApiKey("openai", "synthetic-key");
@@ -828,7 +828,7 @@ describe("progressive context loading", () => {
 				expect(fetch).not.toHaveBeenCalled();
 				expect(session.messages.at(-1)).toMatchObject({
 					role: "custom",
-					content: expect.stringContaining("/context"),
+					content: expect.stringContaining("/login"),
 				});
 			} finally {
 				fetch.mockRestore();

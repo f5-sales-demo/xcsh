@@ -25,7 +25,7 @@ import {
 	VERSION,
 } from "@f5-sales-demo/pi-utils";
 import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
-import { CONTEXT_HANDOFF_ENV, parseContextHandoff, verifyProfileSelection } from "@f5-sales-demo/xcsh-f5-core/contexts";
+import { LOGIN_HANDOFF_ENV, parseLoginHandoff, verifyProfileSelection } from "@f5-sales-demo/xcsh-f5-core/login";
 import chalk from "chalk";
 import { LOCALIP_HOST, resolveBridgeTls } from "./browser/bridge-cert";
 import { ChatHandler } from "./browser/chat-handler";
@@ -520,7 +520,7 @@ async function buildSessionOptions(
 ): Promise<{ options: CreateAgentSessionOptions }> {
 	const options: CreateAgentSessionOptions = {
 		cwd: getProjectDir(),
-		contextName: parsed.context,
+		contextName: parsed.loginProfile,
 	};
 
 	// Auto-discover SYSTEM.md if no CLI system prompt provided
@@ -653,23 +653,23 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	let startupTenantSelection: import("./services/tenant-session").RecentTenantSelection | undefined;
 	let startupTenantSession: SessionManager | undefined;
 	let startupTenantUnavailable = false;
-	const rawEditorContext = process.env[CONTEXT_HANDOFF_ENV];
-	const editorHandoff = rawEditorContext === undefined ? undefined : parseContextHandoff(rawEditorContext);
-	const editorContext = editorHandoff?.selection;
-	delete process.env[CONTEXT_HANDOFF_ENV];
+	const rawEditorLogin = process.env[LOGIN_HANDOFF_ENV];
+	const editorHandoff = rawEditorLogin === undefined ? undefined : parseLoginHandoff(rawEditorLogin);
+	const editorLogin = editorHandoff?.selection;
+	delete process.env[LOGIN_HANDOFF_ENV];
 	const resolved = await resolveLaunchArgs(
 		rawArgs,
 		async bootstrap => {
 			bootstrapArgs = parseArgs(rawArgs, undefined, resumeCommand);
 			if (
 				editorHandoff &&
-				(bootstrapArgs.context ||
+				(bootstrapArgs.loginProfile ||
 					bootstrapArgs.resume ||
 					bootstrapArgs.continue ||
 					bootstrapArgs.fork ||
 					bootstrapArgs.noSession)
 			)
-				throw new CliUsageError("The editor context binding owns the session selection.");
+				throw new CliUsageError("The editor login binding owns the session selection.");
 			if (bootstrapArgs.all && !bootstrapArgs.resume) throw new CliUsageError("--all requires session resume");
 			// Resume scopes are relative to where the user invoked the command, including from home.
 			await logger.time("maybeAutoChdir", maybeAutoChdir, {
@@ -711,15 +711,15 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			}
 			initializeWithSettings(settings);
 
-			if (editorContext) {
+			if (editorLogin) {
 				const service = ContextService.init(getXCSHConfigDir());
-				const verified = await verifyProfileSelection(service, editorContext);
+				const verified = await verifyProfileSelection(service, editorLogin);
 				const staged = await prepareTenantSession({
-					target: { name: editorContext.profileId },
+					target: { name: editorLogin.profileId },
 					scope: verified.context.delegatedTenant
 						? { kind: "managed", ...verified.context.delegatedTenant }
 						: { kind: "operating" },
-					expectedOrigin: editorContext.origin,
+					expectedOrigin: editorLogin.origin,
 					service,
 					project: cwd,
 					agentDir: settings.getAgentDir(),
@@ -739,7 +739,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			const tenantResume = startupResume?.kind === "resume" ? startupResume.tenant : undefined;
 			if (
 				tenantResume ||
-				(editorContext === undefined &&
+				(editorLogin === undefined &&
 					isInteractiveTerminal(bootstrapArgs) &&
 					!startupResume &&
 					!bootstrapArgs.continue &&
@@ -748,7 +748,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			) {
 				const agentDir = settings.getAgentDir();
 				const remembered = latestTenantSelection(cwd, agentDir);
-				const explicit = bootstrapArgs.context;
+				const explicit = bootstrapArgs.loginProfile;
 				if (tenantResume || explicit || remembered !== undefined) {
 					const service = ContextService.init(getXCSHConfigDir());
 					const profile = explicit ? service.selectProfile(explicit) : undefined;
@@ -1000,10 +1000,10 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	sessionOptions.enableCertificateJobs = isInteractive || mode === "rpc" || mode === "acp";
 	sessionOptions.contextService = ContextService.instance;
 	sessionOptions.useDefaultContext =
-		editorContext === undefined && !isInteractive && process.env.XCSH_BROWSER_PROVIDER?.toLowerCase() !== "extension";
+		editorLogin === undefined && !isInteractive && process.env.XCSH_BROWSER_PROVIDER?.toLowerCase() !== "extension";
 	const inputReady = Promise.withResolvers<void>();
 	if (isInteractive) sessionOptions.inputReady = inputReady.promise;
-	if (editorContext === undefined && isInteractive && isInteractiveTerminal(parsedArgs)) {
+	if (editorLogin === undefined && isInteractive && isInteractiveTerminal(parsedArgs)) {
 		sessionOptions.interactiveStartup =
 			startupResume?.kind === "resume" || parsedArgs.fork || sessionManager?.hasPersistedSessionFile()
 				? "restore"
@@ -1025,17 +1025,17 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		}
 		const readInfo = () => {
 			let apiUrl: string | null = null;
-			let contextBound = false;
+			let loginBound = false;
 			try {
 				apiUrl = ContextService.instance.activeApiUrl;
-				contextBound = ContextService.instance.getStatus().activeContextName != null;
+				loginBound = ContextService.instance.getStatus().activeContextName != null;
 			} catch {
 				/* ContextService not initialized */
 			}
 			apiUrl = apiUrl ?? process.env.XCSH_API_URL ?? null;
 			const tenantKey = process.env.XCSH_SESSION_TENANT ?? null;
 			const { tenant, env } = deriveTenantEnv(apiUrl, tenantKey);
-			return { tenant, env, contextBound, sessionId };
+			return { tenant, env, loginBound, sessionId };
 		};
 		// Provision the wss cert before binding (network path is provision-once-cached).
 		// `undefined` (offline / local-ip.sh unreachable) → the bridge starts ws-only.
@@ -1164,7 +1164,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	const createAcpSession = async (cwd: string) => {
 		const nextSettings = await session.settings.cloneForCwd(cwd);
 		nextSettings.clearOverride("bash.environment");
-		nextSettings.clearOverride("xcsh.contextAuthority");
+		nextSettings.clearOverride("xcsh.loginAuthority");
 		nextSettings.clearOverride("xcsh.sensitiveKeys");
 		const nextSessionManager = SessionManager.create(cwd, parsedArgs.sessionDir);
 		const nextSessionOptions = { ...sessionOptions };

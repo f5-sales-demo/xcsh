@@ -8,7 +8,7 @@ import type { AttachCategory, InteractionMode, SlashCommand, ToolItem } from "..
 
 const COMMANDS: SlashCommand[] = [
 	{ command: "/status", label: "Status", description: "Show integration health" },
-	{ command: "/context", label: "Context" },
+	{ command: "/login", label: "Context" },
 ];
 const TOOLS: ToolItem[] = [
 	{ name: "vscode_read_file", label: "Read file", description: "Read a workspace file" },
@@ -64,7 +64,7 @@ test("Composer: slashCommands render the '/' menu; selecting fires onSlashSelect
 		fireEvent.click(screen.getByRole("button", { name: /slash commands/i }));
 	});
 	fireEvent.click(screen.getByRole("menuitem", { name: /context/i }));
-	expect(picked).toBe("/context");
+	expect(picked).toBe("/login");
 });
 
 test("Composer: picking the 'tools' category opens the tools picker (not onRequestAttachment)", () => {

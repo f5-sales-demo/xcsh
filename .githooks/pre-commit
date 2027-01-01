@@ -5,7 +5,7 @@
 # To bypass in emergencies: git commit --no-verify
 
 # Block F5 XC context files from being committed
-BLOCKED_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.xcsh/contexts/' || true)
+BLOCKED_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.xcsh/(contexts|login-profiles)/' || true)
 if [ -n "$BLOCKED_FILES" ]; then
   echo "ERROR: Refusing to commit F5 XC context files." >&2
   echo "These files may contain API tokens and must not be checked in." >&2

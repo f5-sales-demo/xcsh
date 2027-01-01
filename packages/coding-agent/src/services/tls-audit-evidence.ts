@@ -93,7 +93,7 @@ export function reuseListenerEvidence(
 			: content.flatMap(item => (item.type === "text" ? [item.text] : [])).join("\n");
 	if (prompt.trim() !== question) return;
 
-	const context = branch.findLastIndex(entry => entry.type === "context_change");
+	const context = branch.findLastIndex(entry => entry.type === "login_change");
 	for (let index = turn - 1; index > context; index--) {
 		const entry = branch[index]!;
 		if (

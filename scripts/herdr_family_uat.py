@@ -244,7 +244,7 @@ def launch_command(root: Path, source: Path, family: str, launcher: list[str]) -
         "-u",
         "XCSH_API_TOKEN",
         "-u",
-        "XCSH_CONTEXT_NAME",
+        "XCSH_LOGIN_PROFILE",
         *[f"{key}={value}" for key, value in env.items()],
         *launcher,
         "--cd",

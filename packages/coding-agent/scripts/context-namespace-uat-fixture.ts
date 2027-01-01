@@ -618,7 +618,7 @@ export function savedProfile(kind: keyof typeof profileIds, origin: string) {
 	return {
 		id: profileIds[kind],
 		kind: "connection",
-		version: 4,
+		version: 5,
 		apiUrl: origin,
 		apiToken: credentials[kind],
 		...(kind === "delegated" ? { delegatedAccess: true } : {}),

@@ -32,11 +32,10 @@ function setup() {
 		XCSH_API_URL: origin,
 		XCSH_API_TOKEN: "synthetic-token",
 		XCSH_NAMESPACE: "apps",
-		XCSH_CONTEXT_NAME: "synthetic",
+		XCSH_LOGIN_PROFILE: "synthetic",
 	};
 	const settings = {
-		get: (key: string) =>
-			key === "bash.environment" ? env : key === "xcsh.contextAuthority" ? "context" : undefined,
+		get: (key: string) => (key === "bash.environment" ? env : key === "xcsh.loginAuthority" ? "profile" : undefined),
 	};
 	const session = { settings, hasUI: true, getSessionManager: () => owner } as unknown as ToolSession;
 	return { owner, settings, session };

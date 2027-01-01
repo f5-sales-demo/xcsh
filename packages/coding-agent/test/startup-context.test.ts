@@ -33,7 +33,7 @@ beforeAll(async () => {
 	await initTheme();
 });
 
-const setup = ["Optional F5 XC setup · /context"];
+const setup = ["Optional F5 XC setup · /login"];
 const plain = (lines: string[]) => lines.map(line => Bun.stripANSI(line).trim());
 
 describe("startup context guidance", () => {
@@ -93,12 +93,12 @@ describe("startup context guidance", () => {
 
 	it("keeps the shortcut intact at narrow widths", () => {
 		const guidance = new StartupContextGuidance(() => unselected, 1, {});
-		for (let width = 8; width <= 36; width++) {
+		for (let width = 6; width <= 36; width++) {
 			const output = guidance.render(width);
 			expect(output.every(row => visibleWidth(row) <= width)).toBe(true);
-			expect(plain(output).at(-1)).toEndWith("/context");
+			expect(plain(output).at(-1)).toEndWith("/login");
 		}
-		expect(guidance.render(7)).toEqual([]);
+		expect(guidance.render(5)).toEqual([]);
 	});
 
 	it("renders only the committed family and separates its connection when they do not fit", () => {

@@ -297,7 +297,7 @@ try {
 			XCSH_API_URL: `http://127.0.0.1:${server.port}`,
 			XCSH_API_TOKEN: `synthetic-${crypto.randomUUID()}`,
 			XCSH_NAMESPACE: scopeName,
-			XCSH_CONTEXT_NAME: `platform-safety-${target.label.toLowerCase().replace(/\W+/g, "-")}`,
+			XCSH_LOGIN_PROFILE: `platform-safety-${target.label.toLowerCase().replace(/\W+/g, "-")}`,
 		};
 		const routing = await runPrompt(target, ROUTING_PROMPT, commonEnvironment);
 		verifyRouting(target, routing);

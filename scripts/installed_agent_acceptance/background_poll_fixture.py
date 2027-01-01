@@ -645,9 +645,9 @@ class PollFixture(Fixture):
     def change_context_operations(self) -> Operation:
         """Use two admitted context selections before each exact resource read."""
         operations: list[Operation] = [
-            ("xcsh_context", {"action": "activate", "selector": CONTEXT_B}),
+            ("xcsh_login", {"action": "activate", "selector": CONTEXT_B}),
             ("xcsh_api", {"method": "GET", "path": NAMED_LOAD_BALANCER}),
-            ("xcsh_context", {"action": "activate", "selector": CONTEXT_A}),
+            ("xcsh_login", {"action": "activate", "selector": CONTEXT_A}),
             ("xcsh_api", {"method": "GET", "path": NAMED_LOAD_BALANCER}),
             "FIXTURE_NEXT_DONE",
         ]

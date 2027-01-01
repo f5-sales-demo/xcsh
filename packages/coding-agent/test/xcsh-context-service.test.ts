@@ -27,7 +27,7 @@ const TEST_CONTEXT_ENV: XCSHContext = { ...TEST_CONTEXT_WITH_ENV, name: fixtureC
 const TEST_CONTEXT_INCOMPAT: XCSHContext = {
 	...TEST_CONTEXT_INCOMPATIBLE,
 	name: fixtureContextId(TEST_CONTEXT_INCOMPATIBLE.name),
-	version: 5,
+	version: 4,
 };
 
 const writeContext = writeContextFixture;
@@ -60,7 +60,7 @@ describe("ContextService", () => {
 
 		testDir = path.join(os.tmpdir(), "test-xcsh-context", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 
@@ -207,7 +207,7 @@ describe("ContextService", () => {
 			// Must return null — no the saved default pointer means no global default.
 			expect(result).toBeNull();
 			// the saved default must NOT have been written.
-			expect(fs.existsSync(path.join(xcshConfigDir, "default_context.json"))).toBe(false);
+			expect(fs.existsSync(path.join(xcshConfigDir, "default-login-profile.json"))).toBe(false);
 		});
 
 		it("does not auto-activate when multiple contexts exist", async () => {
@@ -265,7 +265,7 @@ describe("ContextService", () => {
 
 			expect(result).toBeNull();
 			// the saved default should NOT have been written
-			expect(fs.existsSync(path.join(xcshConfigDir, "default_context.json"))).toBe(false);
+			expect(fs.existsSync(path.join(xcshConfigDir, "default-login-profile.json"))).toBe(false);
 		});
 
 		it("rejects a default referencing a missing profile", async () => {
@@ -355,7 +355,7 @@ describe("ContextService", () => {
 			expect(result.name).toBe(TEST_CONTEXT_2.name);
 
 			// the default file must NOT be updated — session log is now the sole binding record
-			const onDisk = fs.readFileSync(path.join(xcshConfigDir, "default_context.json"), "utf-8");
+			const onDisk = fs.readFileSync(path.join(xcshConfigDir, "default-login-profile.json"), "utf-8");
 			expect(JSON.parse(onDisk).id).toBe(TEST_CONTEXT.name);
 
 			// in-memory state reflects the new context
@@ -393,7 +393,7 @@ describe("ContextService", () => {
 			await expect(service.activate("missing")).rejects.toThrow(ContextError);
 
 			// the saved default should still point to original context
-			const active = fs.readFileSync(path.join(xcshConfigDir, "default_context.json"), "utf-8");
+			const active = fs.readFileSync(path.join(xcshConfigDir, "default-login-profile.json"), "utf-8");
 			expect(JSON.parse(active).id).toBe(TEST_CONTEXT.name);
 		});
 
@@ -422,17 +422,17 @@ describe("ContextService", () => {
 			expect(process.env.XCSH_API_URL).toBe("https://env.console.ves.volterra.io");
 		});
 
-		it("context not found error cites /context list", async () => {
+		it("context not found error cites /login list", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			const service = ContextService.init(xcshConfigDir);
 			const err = await service.activate("ghost").catch(e => e);
 			expect(err.message).toContain("not found");
-			expect(err.message).toContain("/context list");
+			expect(err.message).toContain("/login list");
 		});
 	});
 
 	describe("setNamespace", () => {
-		it("setNamespace error cites /context activate", () => {
+		it("setNamespace error cites /login activate", () => {
 			const service = ContextService.init(xcshConfigDir);
 			let err: Error | null = null;
 			try {
@@ -440,7 +440,7 @@ describe("ContextService", () => {
 			} catch (e) {
 				err = e as Error;
 			}
-			expect(err?.message).toContain("/context activate");
+			expect(err?.message).toContain("/login activate");
 		});
 	});
 
@@ -544,7 +544,7 @@ describe("ContextService", () => {
 				sensitiveKeys: draft.sensitiveKeys,
 				apiUrl: "https://new.console.ves.volterra.io",
 				id: first.name,
-				version: 4,
+				version: 5,
 				kind: "connection",
 			});
 			expect(stored).not.toHaveProperty("name");
@@ -592,7 +592,7 @@ describe("ContextService", () => {
 			await service.deleteContext(TEST_CONTEXT_2.name);
 
 			// the saved default still points to production
-			const active = fs.readFileSync(path.join(xcshConfigDir, "default_context.json"), "utf-8");
+			const active = fs.readFileSync(path.join(xcshConfigDir, "default-login-profile.json"), "utf-8");
 			expect(JSON.parse(active).id).toBe(TEST_CONTEXT.name);
 		});
 	});
@@ -746,7 +746,7 @@ describe("ContextService", () => {
 
 		it("setNamespace throws when no active context", () => {
 			const service = ContextService.init(xcshConfigDir);
-			expect(() => service.setNamespace("test")).toThrow(/No active context/);
+			expect(() => service.setNamespace("test")).toThrow(/No active login profile/);
 		});
 
 		it("contexts without env field work unchanged (backward compat)", async () => {
@@ -788,7 +788,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = await ContextService.getOrInit(xcshConfigDir);
-			expect(service.contextsDir).toBe(xcshContextsDir);
+			expect(service.loginProfilesDir).toBe(xcshContextsDir);
 			expect(service.getStatus().activeContextName).toBeNull();
 			expect(service.listContextNamesCached()).toContain(TEST_CONTEXT.name);
 		});
@@ -796,7 +796,7 @@ describe("ContextService", () => {
 		it("falls back to getXCSHConfigDir() when configDir is omitted", async () => {
 			process.env.XDG_CONFIG_HOME = testDir;
 			const service = await ContextService.getOrInit();
-			expect(service.contextsDir.startsWith(testDir)).toBe(true);
+			expect(service.loginProfilesDir.startsWith(testDir)).toBe(true);
 		});
 
 		it("is idempotent under concurrent callers", async () => {
@@ -846,7 +846,7 @@ describe("ContextService", () => {
 			await service.listContexts();
 			await expect(
 				service.setEnvVars(TEST_CONTEXT.name, { XCSH_API_URL: "https://other.example.com" }),
-			).rejects.toThrow(/Use \/context edit SELECTOR/);
+			).rejects.toThrow(/Use \/login edit SELECTOR/);
 		});
 
 		it("throws ContextError for XCSH_API_TOKEN", async () => {
@@ -854,7 +854,7 @@ describe("ContextService", () => {
 			const service = ContextService.init(xcshConfigDir);
 			await service.listContexts();
 			await expect(service.setEnvVars(TEST_CONTEXT.name, { XCSH_API_TOKEN: "new-token" })).rejects.toThrow(
-				/Use \/context edit SELECTOR/,
+				/Use \/login edit SELECTOR/,
 			);
 		});
 
@@ -1210,7 +1210,7 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			// A stray file (copied/synced manually) whose basename has a space — can
 			// never be activated because #validateContextName would reject it, so
-			// /context list and /context activate <tab> must also hide it.
+			// /login list and /login activate <tab> must also hide it.
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			fs.writeFileSync(
 				path.join(xcshContextsDir, "bad name.json"),
@@ -1526,7 +1526,7 @@ describe("ContextService", () => {
 		});
 
 		it("does not overwrite the active context's cached auth state when called in ad-hoc mode", async () => {
-			// Regression test for cross-context cache clobber: /context show <other> calls
+			// Regression test for cross-context cache clobber: /login show <other> calls
 			// validateToken with explicit apiUrl/apiToken to check a context that is NOT active.
 			// The cached fields (#lastAuthLatencyMs, #lastAuthCheckedAt, #authStatus) are reported
 			// by getStatus() as the ACTIVE context's auth state, so ad-hoc validation must not
@@ -1562,7 +1562,7 @@ describe("ContextService", () => {
 		});
 
 		it("updates the cache when called with explicit creds that match the active context", async () => {
-			// Regression test: /context show (with no name, or with the active context's name)
+			// Regression test: /login show (with no name, or with the active context's name)
 			// passes explicit apiUrl/apiToken to validateToken via handleShow — but those creds
 			// still match the active/effective ones. A naive ad-hoc check that triggers on
 			// `options.apiUrl !== undefined` would incorrectly skip the cache refresh, leaving
@@ -1578,7 +1578,7 @@ describe("ContextService", () => {
 
 			const before = Date.now();
 			// Call validateToken with explicit creds that match the active context — this is
-			// exactly what handleShow(ctx, service) does for a `/context show` on the active context.
+			// exactly what handleShow(ctx, service) does for a `/login show` on the active context.
 			await service.validateToken({
 				apiUrl: TEST_CONTEXT.apiUrl,
 				apiToken: TEST_CONTEXT.apiToken,
@@ -1602,11 +1602,11 @@ describe("ContextService", () => {
 			await service.listContexts();
 
 			const bundle = await service.exportContexts({ names: [TEST_CONTEXT.name], includeToken: false });
-			expect(bundle.version).toBe(2);
+			expect(bundle.version).toBe(3);
 			expect(bundle.tokensMasked).toBe(true);
-			expect(bundle.contexts.length).toBe(1);
-			expect(bundle.contexts[0].id).toBe(TEST_CONTEXT.name);
-			expect(bundle.contexts[0].apiToken).toBe("••••");
+			expect(bundle.profiles.length).toBe(1);
+			expect(bundle.profiles[0].id).toBe(TEST_CONTEXT.name);
+			expect(bundle.profiles[0].apiToken).toBe("••••");
 			// ISO 8601 UTC format with `Z` suffix — pins the contract so a future
 			// refactor to e.g. toLocaleDateString() would fail this test.
 			expect(bundle.exportedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/);
@@ -1619,8 +1619,8 @@ describe("ContextService", () => {
 			await service.listContexts();
 
 			const bundle = await service.exportContexts({ includeToken: false });
-			expect(bundle.contexts.length).toBe(2);
-			expect(bundle.contexts.map(p => p.id).sort()).toEqual([TEST_CONTEXT.name, TEST_CONTEXT_2.name].sort());
+			expect(bundle.profiles.length).toBe(2);
+			expect(bundle.profiles.map(p => p.id).sort()).toEqual([TEST_CONTEXT.name, TEST_CONTEXT_2.name].sort());
 		});
 
 		it("preserves raw token when includeToken: true and sets tokensMasked: false", async () => {
@@ -1630,7 +1630,7 @@ describe("ContextService", () => {
 
 			const bundle = await service.exportContexts({ includeToken: true });
 			expect(bundle.tokensMasked).toBe(false);
-			expect(bundle.contexts[0].apiToken).toBe(TEST_CONTEXT.apiToken);
+			expect(bundle.profiles[0].apiToken).toBe(TEST_CONTEXT.apiToken);
 		});
 
 		it("masks sensitiveKeys env values when includeToken: false", async () => {
@@ -1644,7 +1644,7 @@ describe("ContextService", () => {
 				names: [TEST_CONTEXT_ENV.name],
 				includeToken: false,
 			});
-			const password = bundle.contexts[0].env?.XCSH_CONSOLE_PASSWORD;
+			const password = bundle.profiles[0].env?.XCSH_CONSOLE_PASSWORD;
 			expect(password).toBeTruthy();
 			expect(password).toBe("••••");
 		});
@@ -1659,11 +1659,11 @@ describe("ContextService", () => {
 				names: [TEST_CONTEXT_ENV.name],
 				includeToken: true,
 			});
-			expect(bundle.contexts[0].env?.XCSH_CONSOLE_PASSWORD).toBe("secret123");
+			expect(bundle.profiles[0].env?.XCSH_CONSOLE_PASSWORD).toBe("secret123");
 		});
 
 		it("masks secret-looking env keys even when sensitiveKeys is absent", async () => {
-			// Regression: `/context show` masks env values whose key matches
+			// Regression: `/login show` masks env values whose key matches
 			// SECRET_ENV_PATTERNS (e.g. XCSH_CONSOLE_PASSWORD, SOMETHING_TOKEN).
 			// Export must match that contract — a context edited directly on
 			// disk with a secret-looking key but no sensitiveKeys entry must
@@ -1688,7 +1688,7 @@ describe("ContextService", () => {
 				names: [fixtureContextId(contextWithBareSecret.name)],
 				includeToken: false,
 			});
-			const env = bundle.contexts[0].env ?? {};
+			const env = bundle.profiles[0].env ?? {};
 			// Both secret-shaped keys must be masked
 			expect(env.XCSH_CONSOLE_PASSWORD).toBe("••••");
 			expect(env.XCSH_EXTRA_TOKEN).toBe("••••");
@@ -1790,7 +1790,7 @@ describe("ContextService", () => {
 
 		it("activatePrevious throws when no previous exists", async () => {
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.activatePrevious()).rejects.toThrow(/No previous context/);
+			await expect(service.activatePrevious()).rejects.toThrow(/No previous login profile/);
 		});
 
 		it("deleteContext clears previousContextName when deleting the previous context", async () => {
@@ -1811,10 +1811,10 @@ describe("ContextService", () => {
 	describe("importContexts", () => {
 		function makeBundle(contexts: XCSHContext[], tokensMasked = false): unknown {
 			return {
-				version: 2,
+				version: 3,
 				exportedAt: new Date().toISOString(),
 				tokensMasked,
-				contexts: contexts.map(savedContextFixture),
+				profiles: contexts.map(savedContextFixture),
 			};
 		}
 
@@ -1865,7 +1865,7 @@ describe("ContextService", () => {
 
 		it("rejects envelope with wrong version", async () => {
 			const service = ContextService.init(xcshConfigDir);
-			const bundle = { version: 999, exportedAt: "", tokensMasked: false, contexts: [TEST_CONTEXT] };
+			const bundle = { version: 999, exportedAt: "", tokensMasked: false, profiles: [TEST_CONTEXT] };
 			await expect(service.importContexts(bundle, { overwrite: false })).rejects.toThrow(/version/);
 		});
 
@@ -2019,9 +2019,9 @@ describe("ContextService", () => {
 				defaultNamespace: "default",
 			};
 			const bundle = {
-				version: 2,
+				version: 3,
 				tokensMasked: false,
-				contexts: [{ ...savedContextFixture(reserved), id: "delete" }],
+				profiles: [{ ...savedContextFixture(reserved), id: "delete" }],
 			};
 
 			await expect(service.importContexts(bundle, { overwrite: false })).rejects.toThrow(/invalid profile/);

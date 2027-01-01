@@ -171,7 +171,7 @@ export function observeCertificate(
 			method: "GET",
 			path: target.path,
 			expectedCertificateUid: expectedUid ?? uid,
-			guidance: "Use a named GET in the same XC context when you next check certificate status.",
+			guidance: "Use a named GET in the same XC login profile when you next check certificate status.",
 		},
 	};
 	const lifecycle = evidence.lifecycle;
@@ -351,7 +351,7 @@ export function certificateEvidenceLines(evidence: CertificateProvisioning): str
 				]
 			: []),
 		recheck.guidance,
-		`Next check in the same XC context: ${recheck.method} ${recheck.path}${
+		`Next check in the same XC login profile: ${recheck.method} ${recheck.path}${
 			recheck.expectedCertificateUid ? ` with expectedCertificateUid "${recheck.expectedCertificateUid}"` : ""
 		}.`,
 	];

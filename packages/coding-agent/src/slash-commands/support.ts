@@ -293,7 +293,7 @@ class SupportPanel {
 					: ((await detail)?.case ?? item);
 			if (signal.aborted) return;
 			if (!supportCase) {
-				update({ header: undefined, status: "Could not verify this ticket in the active XC context." });
+				update({ header: undefined, status: "Could not verify this ticket in the active XC login profile." });
 				return;
 			}
 			try {
@@ -368,7 +368,7 @@ class SupportPanel {
 			selection.tenant !== this.#service.tenant ||
 			(this.#session && !this.#session.getPreparedTool("xcsh_support"))
 		) {
-			this.ctx.showError("This ticket cannot be opened from the active XC context.");
+			this.ctx.showError("This ticket cannot be opened from the active XC login profile.");
 			return;
 		}
 		const watch = watchSupportScope(this.#service, () => this.#isCurrent());

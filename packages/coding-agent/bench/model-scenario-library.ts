@@ -1304,7 +1304,7 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 	},
 	{
 		id: "authenticated-context",
-		label: "Authenticated F5 XC context",
+		label: "Authenticated F5 XC login profile",
 		suite: "authenticated",
 		tier: 4,
 		prompt: authenticatedContextPrompt.trim(),

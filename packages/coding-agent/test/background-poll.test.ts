@@ -376,9 +376,9 @@ describe("background polling", () => {
 			},
 		});
 		const settings = Settings.isolated({
-			"xcsh.contextAuthority": "context",
+			"xcsh.loginAuthority": "profile",
 			"bash.environment": {
-				XCSH_CONTEXT_NAME: "fixture",
+				XCSH_LOGIN_PROFILE: "fixture",
 				XCSH_NAMESPACE: "fixture",
 				XCSH_API_URL: server.url.origin,
 				XCSH_API_TOKEN: "fixture-credential",

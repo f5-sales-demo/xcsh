@@ -48,7 +48,7 @@
           },
           {
             "not": {
-              "enum": ["XCSH_NAMESPACE", "XCSH_API_URL", "XCSH_API_TOKEN", "XCSH_TENANT", "XCSH_CONTEXT_NAME"]
+              "enum": ["XCSH_NAMESPACE", "XCSH_API_URL", "XCSH_API_TOKEN", "XCSH_TENANT", "XCSH_LOGIN_PROFILE"]
             },
             "description": "Reserved keys are supplied by the connection or session and must not appear in env."
           }
@@ -93,8 +93,8 @@
     },
     "version": {
       "type": "integer",
-      "const": 4,
-      "description": "Saved context schema version."
+      "const": 5,
+      "description": "Saved login profile schema version."
     },
     "metadata": {
       "type": "object",

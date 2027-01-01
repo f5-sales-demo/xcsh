@@ -9,7 +9,7 @@ const dir = mkdtempSync(join(tmpdir(), "blindfold-retrieval-"));
 const env = {
 	XCSH_API_URL: "https://example-tenant.console.ves.volterra.io",
 	XCSH_API_TOKEN: "synthetic-token",
-	XCSH_CONTEXT_NAME: "selected",
+	XCSH_LOGIN_PROFILE: "selected",
 	XCSH_NAMESPACE: "unrelated",
 };
 const documents = {
@@ -43,7 +43,7 @@ describe("Blindfold retrieval contracts", () => {
 				writeFileSync(file, artifact);
 				expect(await readBlindfoldDocument(file, operation)).toEqual(documents[operation]);
 				expect(report.materialSource).toBe("retrieved");
-				expect(report.target.contextName).toBe("selected");
+				expect(report.target.expectLoginProfile).toBe("selected");
 				if (operation === "policy") expect(calls[0]).toContain("namespaces/shared/secret_policys/custom/");
 			}
 	});
@@ -56,7 +56,9 @@ describe("Blindfold retrieval contracts", () => {
 				throw new Error();
 			},
 		});
-		await expect(service.run({ operation: "public-key", contextName: "other" })).rejects.toThrow("context mismatch");
+		await expect(service.run({ operation: "public-key", expectLoginProfile: "other" })).rejects.toThrow(
+			"context mismatch",
+		);
 		expect(calls).toBe(0);
 	});
 });

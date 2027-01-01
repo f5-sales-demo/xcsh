@@ -81,7 +81,7 @@ export class TenantSelectionController {
 			if (connection.apiUrl === applied.apiUrl && connection.apiToken === applied.apiToken)
 				return { connection, generation: status.activationGeneration };
 		} catch {
-			// A removed or unreadable profile must be reselected through /context.
+			// A removed or unreadable profile must be reselected through /login.
 		}
 	}
 
@@ -160,7 +160,7 @@ export class TenantSelectionController {
 			if (this.ctx.sessionManager && !this.ctx.sessionManager.isPersisted())
 				throw new ContextError("Tenant switching requires a saved session. Restart xcsh without --no-session.");
 			const profile = this.#appliedProfile();
-			if (!profile) throw new ContextError("Select or reapply a saved profile in /context first.");
+			if (!profile) throw new ContextError("Select or reapply a saved profile in /login first.");
 			const service = ContextService.instance;
 			const { connection } = profile;
 			const target = { name: connection.name };

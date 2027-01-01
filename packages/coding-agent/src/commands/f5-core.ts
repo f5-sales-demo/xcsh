@@ -1,7 +1,7 @@
 import { Args, Command, Flags } from "@f5-sales-demo/pi-utils/cli";
 import { writeCliOutput } from "@f5-sales-demo/pi-utils/cli-output";
 import { getCapabilities, kindResolver } from "@f5-sales-demo/xcsh-f5-core";
-import { CONTEXT_HANDOFF_VERSION } from "@f5-sales-demo/xcsh-f5-core/contexts";
+import { LOGIN_HANDOFF_VERSION } from "@f5-sales-demo/xcsh-f5-core/login";
 
 /** Optional editor enrichment handshake. No profile, credentials or model initialization. */
 export default class F5CoreCapabilities extends Command {
@@ -14,7 +14,7 @@ export default class F5CoreCapabilities extends Command {
 		const capabilities = {
 			...getCapabilities(),
 			capabilities: ["discovery"],
-			editorContextVersion: CONTEXT_HANDOFF_VERSION,
+			editorLoginVersion: LOGIN_HANDOFF_VERSION,
 		};
 		if (args.operation === "discover") {
 			const kinds = kindResolver.getAllKnownKinds();

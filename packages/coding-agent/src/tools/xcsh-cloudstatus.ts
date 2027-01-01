@@ -34,7 +34,7 @@ export class XcshCloudstatusTool implements AgentTool<typeof schema, unknown> {
 	readonly description =
 		"Read F5 public service status, current incidents, maintenance, component health or explicit notice history. " +
 		"Use locations for Regional Edge facts. When authenticated_inventory is available, report those API coordinates " +
-		"and cite the active F5 context separately from supporting public evidence. Use xcsh_map for requested maps. " +
+		"and cite the active F5 login profile separately from supporting public evidence. Use xcsh_map for requested maps. " +
 		"Inspect performs DNS and RDAP " +
 		"with routing evidence, route reads BGP and RPKI, peering accepts an ASN, and path requires an explicit active diagnostic request. " +
 		"Use provider=configured only for the locally configured alternative Statuspage.";

@@ -27,7 +27,7 @@ export class XcshBackupTool implements AgentTool<typeof backupRequestSchema, Bac
 			cwd: getWorkspace(),
 			signal: signal ?? new AbortController().signal,
 			bind: () => {
-				if (!context) throw new Error("Select a saved F5 XC context before running backup.");
+				if (!context) throw new Error("Select a saved F5 XC login profile before running backup.");
 				return bindBackup(session.settings, () => context.getStatus(), getWorkspace);
 			},
 		});

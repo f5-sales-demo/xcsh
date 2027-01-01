@@ -185,7 +185,7 @@ def validate_arguments(
     """Check validate arguments independently."""
     for call in calls:
         args = call["arguments"]
-        if call["name"] == "xcsh_context":
+        if call["name"] == "xcsh_login":
             require(
                 args.get("action") == "status", "context status action was not executed"
             )
@@ -229,7 +229,7 @@ def validate_context_results(expected: Json, results: list[Json]) -> None:
                 result.get("details", {}).get("contextName") == expected["profileId"],
                 "tenant workspace API result has a different connection identity",
             )
-        if result.get("toolName") == "xcsh_context":
+        if result.get("toolName") == "xcsh_login":
             status = result.get("details") or json.loads(text_content(result))
             require(
                 status.get("activeContextName")
@@ -250,7 +250,7 @@ def validate_context_results(expected: Json, results: list[Json]) -> None:
                 require(
                     value in text_content(result), "shell state disagrees: " + value
                 )
-        if result.get("toolName") == "xcsh_context":
+        if result.get("toolName") == "xcsh_login":
             authority = (
                 "context"
                 if expected["context"]

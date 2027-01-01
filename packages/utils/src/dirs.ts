@@ -459,17 +459,17 @@ export function getXCSHConfigDir(): string {
 	return path.join(xdgConfig, XCSH_DIR_NAME);
 }
 
-/** Get the F5 XC contexts directory (~/.config/xcsh/contexts). */
-export function getXCSHContextsDir(): string {
-	return path.join(getXCSHConfigDir(), "contexts");
+/** Get the F5 XC login profiles directory (~/.config/xcsh/login-profiles). */
+export function getXCSHLoginProfilesDir(): string {
+	return path.join(getXCSHConfigDir(), "login-profiles");
 }
 
 /** Get the path to the saved standalone default. */
-export function getXCSHDefaultContextPath(configDir = getXCSHConfigDir()): string {
-	return path.join(configDir, "default_context.json");
+export function getXCSHDefaultLoginProfilePath(configDir = getXCSHConfigDir()): string {
+	return path.join(configDir, "default-login-profile.json");
 }
 
-/** Get the path to a specific context JSON file (~/.config/xcsh/contexts/<name>.json). */
-export function getXCSHContextPath(name: string): string {
-	return path.join(getXCSHContextsDir(), `${name}.json`);
+/** Get the path to a specific context JSON file (~/.config/xcsh/login-profiles/<name>.json). */
+export function getXCSHLoginProfilePath(name: string): string {
+	return path.join(getXCSHLoginProfilesDir(), `${name}.json`);
 }

@@ -66,11 +66,9 @@ export async function handleContextCommand(
 		case "status":
 			return handleStatus(ctx, service);
 		case "create":
-			return ctx.showError("Use /context create for the wizard or xcsh context create URL --token-stdin.");
-		case "rename":
-			return ctx.showError("Selectors are derived from saved settings. Use /context edit SELECTOR.");
+			return ctx.showError("Use /login create for the wizard or xcsh login create URL --token-stdin.");
 		case "delete":
-			return ctx.showError("Use /context delete SELECTOR --confirm.");
+			return ctx.showError("Use /login delete SELECTOR --confirm.");
 		case "export":
 			return handleExport(ctx, service, rest);
 		case "import": {
@@ -85,7 +83,7 @@ export async function handleContextCommand(
 		case "env":
 			return handleEnvSubcommand(ctx, service, rest);
 		default:
-			ctx.showError("Use /context to choose a saved context or /context activate SELECTOR to select it directly.");
+			ctx.showError("Use /login to choose a saved login profile or /login activate SELECTOR to select it directly.");
 	}
 }
 
@@ -263,7 +261,7 @@ async function handleImport(ctx: CommandContext, service: ContextService, rawArg
 		const imported = readContextImport(rawArgs);
 		if (!imported) return ctx.showError(t("context.import.usage"));
 		const result = await executeContextOperation(service, { action: "import", ...imported });
-		if (!("imported" in result)) throw new ContextError("Import returned no saved contexts.");
+		if (!("imported" in result)) throw new ContextError("Import returned no saved login profiles.");
 		const bodyLines: string[] = [];
 		bodyLines.push(`Imported ${result.imported.length} context${result.imported.length === 1 ? "" : "s"}:`);
 		for (const name of result.imported) bodyLines.push(`  + ${name}`);
@@ -292,7 +290,7 @@ async function handleEnvSubcommand(ctx: CommandContext, service: ContextService,
 		case "unset":
 			return handleEnvUnset(ctx, service, arg);
 		default:
-			ctx.showError("Usage: /context env [list | set KEY=VALUE | unset KEY]");
+			ctx.showError("Usage: /login env [list | set KEY=VALUE | unset KEY]");
 	}
 }
 
