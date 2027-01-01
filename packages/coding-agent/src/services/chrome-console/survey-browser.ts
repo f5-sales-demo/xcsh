@@ -839,6 +839,9 @@ export async function visitSurveyPage(target: Target) {
 		virtualSubview === undefined ? undefined : prefix + "/api/config/namespaces/default/virtual_sites";
 	const siteNamespace = siteMapNamespace(path);
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
+	const defaultSiteMap = "/web/workspaces/distributed-apps/namespaces/default/sites/site_map";
+	const defaultGraphsOnRestrictedSiteMap =
+		siteNamespace === "shared" || siteNamespace === "system" ? siteMapGraphPaths(prefix, "default") : undefined;
 	const accessLogPaths =
 		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
 	const waapScope = waapReportScope(path);
@@ -901,6 +904,12 @@ export async function visitSurveyPage(target: Target) {
 		: undefined;
 	let botCoverageInventory: Awaited<ReturnType<typeof readBotCoverageInventory>>;
 	const inspectedReads = new Set<string>();
+	const defaultGraphRequestNavigation = new WeakMap<HTTPRequest, number>();
+	const refusedDefaultGraphs = new Set<string>();
+	const siteMapDefaultNamespaceBoundary = (route: string) =>
+		route === defaultSiteMap &&
+		defaultGraphsOnRestrictedSiteMap?.every(graph => refusedDefaultGraphs.has(graph)) &&
+		inspectedReads.size === 0;
 	let navigationId = 0;
 	const cdp = await page.createCDPSession();
 	const requests: RequestStatus[] = [];
@@ -971,6 +980,12 @@ export async function visitSurveyPage(target: Target) {
 			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
 		)
 			return;
+		if (
+			request.method() === "POST" &&
+			defaultGraphsOnRestrictedSiteMap?.includes(path) &&
+			new URL(request.url()).search === ""
+		)
+			defaultGraphRequestNavigation.set(request, navigationId);
 		if (countedReadPaths.includes(path) && request.method() === "POST") {
 			reportReadsRequested++;
 			pendingReportReads.set(request, responseEvidenceKey);
@@ -1011,6 +1026,13 @@ export async function visitSurveyPage(target: Target) {
 		const request = reply.request();
 		const path = privatePath(request);
 		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
+		if (
+			path &&
+			boundary === "method-refused" &&
+			reply.status() === 405 &&
+			defaultGraphRequestNavigation.get(request) === navigationId
+		)
+			refusedDefaultGraphs.add(path);
 		if (
 			path &&
 			(billingPaths?.includes(path) || transitReads?.includes(path)) &&
@@ -1441,6 +1463,7 @@ export async function visitSurveyPage(target: Target) {
 		exactObjectRead = false;
 		navigationId++;
 		inspectedReads.clear();
+		refusedDefaultGraphs.clear();
 		if (botCoverageNamespace) {
 			botCoverageInventory = await readBotCoverageInventory(target, botCoverageNamespace);
 			if (botCoverageInventory?.status === 429) {
@@ -1508,6 +1531,7 @@ export async function visitSurveyPage(target: Target) {
 											: "destination-marker",
 			(snapshot, route) => {
 				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
+				if (siteMapDefaultNamespaceBoundary(route)) return true;
 				if (billingRead && billingOverview)
 					return (
 						route === path &&
@@ -1631,6 +1655,13 @@ export async function visitSurveyPage(target: Target) {
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
 		if (!current) return { outcome: target.subject ? "subject-unconfirmed" : "inconclusive" } as const;
 		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
+		if (siteMapDefaultNamespaceBoundary(finalPath))
+			return {
+				outcome: "unavailable",
+				landing: defaultSiteMap,
+				siteMapDefaultNamespaceBoundary: true,
+				current,
+			} as const;
 
 		const normalized = landingTemplate(finalPath);
 		if (normalized !== template) {
