@@ -212,6 +212,15 @@ export class XCSHApiClient {
 		);
 	}
 
+	/** Read the documented CDN distribution collection or one exact object. */
+	readCdnDistributionInventory(namespace: string, signal: AbortSignal, name?: string) {
+		if (!isNamespaceName(namespace) || (name !== undefined && !isInventoryObjectName(name)))
+			throw new Error("An exact CDN distribution namespace and name are required.");
+		const collection = `/api/config/namespaces/${namespace}/cdn_loadbalancers`;
+		const path = name === undefined ? collection : `${collection}/${name}`;
+		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
 	/** Read the fixed Regional Edge projection in the active tenant. */
 	readRegionalEdgeInventory(signal?: AbortSignal) {
 		return this.#jsonOnce(regionalEdgesPath, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);

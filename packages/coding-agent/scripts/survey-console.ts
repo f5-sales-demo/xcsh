@@ -7,7 +7,7 @@ import { Settings } from "../src/config/settings";
 import { consoleContext } from "../src/internal-urls/console-links";
 import { auditLogSurveyScope } from "../src/services/chrome-console/audit-survey";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
-import { cdnPerformanceNamespace } from "../src/services/chrome-console/cdn-performance-survey";
+import { CDN_PERFORMANCE_REPORT, cdnPerformanceNamespace } from "../src/services/chrome-console/cdn-performance-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { ACCESS_LOG_REPORT, HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
 import {
@@ -16,7 +16,11 @@ import {
 	visitSurveyPage,
 } from "../src/services/chrome-console/survey-browser";
 import { loadSurveyCatalogue } from "../src/services/chrome-console/survey-catalog-release";
-import { prepareSurveyFixtures, SurveyFixtureRateLimited } from "../src/services/chrome-console/survey-fixtures";
+import {
+	prepareSurveyFixtures,
+	qualifyCdnPerformanceFixture,
+	SurveyFixtureRateLimited,
+} from "../src/services/chrome-console/survey-fixtures";
 import {
 	digest,
 	lockSurveyDirectory,
@@ -311,6 +315,24 @@ async function run() {
 				);
 				return;
 			}
+			const planVisit = async (job: SurveyVisit) => {
+				const planned = catalog.plan(job, namespace, fixtures);
+				if (planned || job.template !== CDN_PERFORMANCE_REPORT || !values.namespace || !client) return { planned };
+				const qualified = await qualifyCdnPerformanceFixture(
+					client,
+					{ namespace: values.namespace, tenant, tenantId: tenantIdentity },
+					signal,
+				);
+				assertCurrent();
+				await survey.trace({
+					mode,
+					template: job.template,
+					phase: "fixture-qualification",
+					outcome: "fixture" in qualified ? "verified" : qualified.result.outcome,
+				});
+				if ("result" in qualified) return { result: qualified.result };
+				return { planned: catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture }) };
+			};
 			const session = createSurveySession(
 				async report => {
 					let browser: ConsoleBrowser | undefined;
@@ -369,9 +391,15 @@ async function run() {
 						const retryAt = survey.state.results[job.template]?.retryAt;
 						if (retryAt && retryAt > Date.now())
 							throw new SurveyError("The saved rate-limit retry window has not ended.");
-						const path = job.path ?? catalog.plan(job, namespace, fixtures)?.path;
+						const planned = job.path ? undefined : await planVisit(job);
+						const path = job.path ?? planned?.planned?.path;
 						if (!path) {
-							await survey.record(job.template, { outcome: "fixture-unavailable" });
+							const result = planned?.result ?? { outcome: "fixture-unavailable" };
+							await survey.record(job.template, result);
+							if (result.outcome === "rate-limited")
+								throw new SurveyError(
+									"The fixture inventory was rate limited. Resume after the service permits reads.",
+								);
 						} else {
 							const receipt = await surveyAttempts(
 								async attempt =>
@@ -426,9 +454,14 @@ async function run() {
 					const retryAt = survey.state.results[job.template]?.retryAt;
 					if (retryAt && retryAt > Date.now())
 						throw new SurveyError("The saved rate-limit retry window has not ended.");
-					const target = catalog.plan(job, namespace, fixtures);
+					const { planned: target, result: fixtureResult } = await planVisit(job);
 					if (!target) {
-						await survey.record(job.template, { outcome: "fixture-unavailable" }, [], job.scan);
+						const result = fixtureResult ?? { outcome: "fixture-unavailable" };
+						await survey.record(job.template, result, [], job.scan);
+						if (result.outcome === "rate-limited")
+							throw new SurveyError(
+								"The fixture inventory was rate limited. Resume after the service permits reads.",
+							);
 						completed++;
 						continue;
 					}
