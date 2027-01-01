@@ -402,10 +402,12 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 		`\\b(?:is|are|does|would|can)\\s+(?:(?:the|my|our|this|these)\\s+)*${resource}\\s+${listenerType}\\s+${action}\\b`,
 		"i",
 	).exec(text);
-	const listenerBeforeName = new RegExp(`\\b${listenerType}\\s+(?:named\\s+)?${resource}\\s+${action}\\b`, "i").exec(
-		text,
-	);
+	const listenerBeforeName = new RegExp(
+		`\\b${listenerType}\\s+(?:named\\s+|(?!and\\s|or\\s))${resource}\\s+${action}\\b`,
+		"i",
+	).exec(text);
 	const listener = new RegExp(`\\b${listenerType}\\b`, "i").exec(text);
+	const listenerAction = new RegExp(`\\b${listenerType}\\s+(?:(?:is|are)\\s+)?${action}\\b`, "i").exec(text);
 	const comparison = /^compare WAF coverage on ([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)?) for (.+)$/i.exec(text);
 	const policyQuestion = /\bwhat does that mean for (.+) on ([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)?)$/i.exec(text);
 	const defaultPolicy =
@@ -423,7 +425,12 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 		listenerAfterName?.[1] ?? listenerBeforeName?.[2] ?? comparison?.[1] ?? policyQuestion?.[2] ?? named?.[1];
 	const application =
 		name && !/^(?:the|my|our|this|these|it|them|all|http|cdn|f5|xc|waf|load)$/i.test(name) ? name : undefined;
-	const kind = (listenerAfterName?.[2] ?? listenerBeforeName?.[1] ?? listener?.[1])?.toLowerCase();
+	const kind = (
+		listenerAfterName?.[2] ??
+		listenerBeforeName?.[1] ??
+		listenerAction?.[1] ??
+		listener?.[1]
+	)?.toLowerCase();
 	const scope: CoverageScope | undefined =
 		kind === "http" || kind === "cdn"
 			? kind
@@ -431,7 +438,7 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 				? "load-balancers"
 				: undefined;
 	const coverage =
-		Boolean(application || (listener && new RegExp(`\\b${action}\\b`, "i").test(text))) ||
+		Boolean(application || listenerAction) ||
 		/\b(?:am I|are (?:we|my (?:apps|applications)|our (?:apps|applications))) (?:protected|covered)\b|\b(?:my|our) (?:WAF|applications?|apps?) (?:protect|block)/i.test(
 			text,
 		);
