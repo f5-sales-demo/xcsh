@@ -21,6 +21,7 @@ import {
 	NAMESPACE_DETAIL_TEMPLATE,
 	SUPPORT_DETAIL_TEMPLATE,
 	supportDetailReadPath,
+	virtualSiteBasePath,
 	virtualSiteSubview,
 } from "./survey-object-bindings";
 import {
@@ -33,6 +34,11 @@ import {
 import { collectConsoleResponseReferences } from "./survey-response";
 import { SurveySessionExpired } from "./survey-session";
 import { transitUsageLanding, transitUsageReadPaths } from "./transit-usage-survey";
+import {
+	isVirtualSiteMetricsView,
+	virtualSiteMetricsPath,
+	virtualSiteMetricsPaths,
+} from "./virtual-site-metrics-survey";
 import { waapReportReads, waapReportScope } from "./waap-survey";
 
 type Subject = SurveyFixture & { kind?: string };
@@ -823,6 +829,14 @@ export async function visitSurveyPage(target: Target) {
 		virtualSubview === undefined ? undefined : prefix + "/api/config/namespaces/default/virtual_sites";
 	const siteNamespace = siteMapNamespace(path);
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
+	const virtualSite = target.subject?.kind === "virtual_site" ? virtualSiteBasePath(path) : undefined;
+	const virtualGraph = virtualSite ? virtualSite + "/site_map" : undefined;
+	const virtualGraphPaths = virtualGraph ? siteMapGraphPaths(prefix, "default") : undefined;
+	const virtualReads = virtualGraphPaths ? [...virtualGraphPaths, ...virtualSiteMetricsPaths(prefix)] : undefined;
+	const metricsSubview = virtualSite ? path.slice(virtualSite.length + 1) : "";
+	const virtualMetricRead = isVirtualSiteMetricsView(metricsSubview)
+		? virtualSiteMetricsPath(prefix, metricsSubview)
+		: undefined;
 	const accessLogPaths =
 		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
 	const waapScope = waapReportScope(path);
@@ -837,8 +851,10 @@ export async function visitSurveyPage(target: Target) {
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
+	const countedReportReads = virtualReads ?? (alertsAggregation ? [alertsAggregation] : []);
 	const readPaths =
 		graphPaths ??
+		virtualReads ??
 		accessLogPaths ??
 		waapPaths ??
 		auditPaths ??
@@ -891,9 +907,9 @@ export async function visitSurveyPage(target: Target) {
 	let collecting = true;
 	let widenedViewport = false;
 	let action = "navigation";
-	const pendingAlertsReads = new Map<HTTPRequest, string>();
-	let alertsReadsRequested = 0;
-	let alertsReadsInspected = 0;
+	const pendingReportReads = new Map<HTTPRequest, string>();
+	let reportReadsRequested = 0;
+	let reportReadsInspected = 0;
 	const uninspectedCsdDashboardReads = new Map<HTTPRequest, string>();
 	let csdDashboardReadsRequested = 0;
 	let csdDashboardReadsInspected = 0;
@@ -924,9 +940,9 @@ export async function visitSurveyPage(target: Target) {
 			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
 		)
 			return;
-		if (path === alertsAggregation && request.method() === "POST") {
-			alertsReadsRequested++;
-			pendingAlertsReads.set(request, responseEvidenceKey);
+		if (countedReportReads.includes(path) && request.method() === "POST") {
+			reportReadsRequested++;
+			pendingReportReads.set(request, responseEvidenceKey);
 		}
 		if (path === csdDashboardRead && request.method() === "POST") {
 			csdDashboardReadsRequested++;
@@ -1028,13 +1044,13 @@ export async function visitSurveyPage(target: Target) {
 					}
 					if (
 						request &&
-						source.pathname === alertsAggregation &&
+						countedReportReads.includes(source.pathname) &&
 						matchingRead &&
 						reply.status === 200 &&
 						reply.jsonReferences &&
-						pendingAlertsReads.delete(request)
+						pendingReportReads.delete(request)
 					)
-						alertsReadsInspected++;
+						reportReadsInspected++;
 					if (
 						request &&
 						source.pathname === csdDashboardRead &&
@@ -1065,7 +1081,7 @@ export async function visitSurveyPage(target: Target) {
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
 		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
 		progress.responseGaps = [...responseGaps];
-		for (const key of pendingAlertsReads.values()) responseGaps.add(key);
+		for (const key of pendingReportReads.values()) responseGaps.add(key);
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
 			result,
@@ -1096,12 +1112,19 @@ export async function visitSurveyPage(target: Target) {
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
 			...(alertsAggregation
-				? { alertsHistoryInspected: alertsReadsInspected > 0, alertsReadsRequested, alertsReadsInspected }
+				? {
+						alertsHistoryInspected: reportReadsInspected > 0,
+						alertsReadsRequested: reportReadsRequested,
+						alertsReadsInspected: reportReadsInspected,
+					}
 				: {}),
 			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
 			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
 			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
+			...(virtualReads
+				? { virtualSiteReadsRequested: reportReadsRequested, virtualSiteReadsInspected: reportReadsInspected }
+				: {}),
 			...(supportRead ? { supportDetailInspected: inspectedReads.has(supportRead) } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
@@ -1387,6 +1410,8 @@ export async function visitSurveyPage(target: Target) {
 				if (virtualInventory)
 					return (
 						route === virtualLanding &&
+						(route !== virtualGraph || virtualGraphPaths?.every(read => inspectedReads.has(read)) === true) &&
+						(!virtualMetricRead || inspectedReads.has(virtualMetricRead)) &&
 						inspectedReads.has(virtualInventory) &&
 						snapshot.controls.some(control => control.href && routePath(control.href, target) === virtualLanding)
 					);

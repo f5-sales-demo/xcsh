@@ -24,6 +24,7 @@ import {
 	qualifySupportDetail,
 	qualifyVirtualSiteDetail,
 	SUPPORT_DETAIL_TEMPLATE,
+	virtualSiteBasePath,
 	virtualSiteSubview,
 } from "../src/services/chrome-console/survey-object-bindings";
 import {
@@ -510,6 +511,7 @@ async function run() {
 								alertsHistoryScope(target.path) ||
 								csdSurveyScope(target.path) ||
 								transitUsageLanding(target.path) ||
+								(target.subject?.kind === "virtual_site" && virtualSiteBasePath(target.path)) ||
 								siteMapNamespace(target.path) ||
 								target.path === ACCESS_LOG_REPORT)
 								? target.path

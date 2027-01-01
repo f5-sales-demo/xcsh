@@ -518,3 +518,136 @@ test("binds the Client-Side Defense dashboard's high-risk read to its active nam
 		proxy.close();
 	}
 });
+
+test.each(["", prefix])("binds Virtual Site graphs to the verified object's Site Map (%s)", async scope => {
+	const controller = new AbortController();
+	const detail = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/fixture";
+	const siteMap = detail + "/site_map";
+	const endpoint = "/api/data/namespaces/default/graph/site";
+	const body = {
+		field_selector: { node: { metric: { upstream: ["REQUEST_RATE"] } } },
+		start_time: "2026-12-31T16:00:00Z",
+		end_time: "2026-12-31T17:00:00Z",
+		step: "300s",
+	};
+	let current = detail;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path: detail, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ nodes: [], edges: [] });
+		}) as typeof fetch,
+	});
+	const send = async (path: string, payload: unknown = body, method = "POST") => {
+		const reply = await fetch(proxy.origin + scope + path, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(payload),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(endpoint)).toBe(405);
+		current = siteMap;
+		expect(await send(endpoint)).toBe(200);
+		expect(await send(endpoint.replace(/site$/, "service"), { ...body, group_by: ["SERVICE", "SITE"] })).toBe(200);
+		expect(await send(endpoint, { ...body, namespace: "outside" })).toBe(400);
+		expect(await send(endpoint, { ...body, field_selector: "invalid" })).toBe(400);
+		expect(await send(endpoint + "?outside=true")).toBe(405);
+		expect(await send(endpoint.replace("/default/", "/outside/"))).toBe(405);
+		expect(await send(endpoint, body, "PUT")).toBe(405);
+		current = detail + "/config_map";
+		expect(await send(endpoint)).toBe(405);
+		current = siteMap.replace("/fixture/", "/other/");
+		expect(await send(endpoint)).toBe(405);
+		expect(forwarded).toEqual([
+			`POST ${upstream}${scope}${endpoint}`,
+			`POST ${upstream}${scope}${endpoint.replace(/site$/, "service")}`,
+		]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each(["", prefix])("binds Virtual Site metrics to the verified object's selected subview (%s)", async scope => {
+	const controller = new AbortController();
+	const detail = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/fixture";
+	const pod = "/api/data/namespaces/default/workloads/usage";
+	const pvc = "/api/data/namespaces/default/virtual_k8s/pvc/metrics";
+	const end = Math.floor(Date.now() / 1000);
+	const window = { start_time: String(end - 3600), end_time: String(end), step: "5m", filter: "" };
+	const workload = {
+		...window,
+		group_by: ["POD"],
+		include_system_workloads: false,
+		field_selector: ["CPU_USAGE", "MEMORY_USAGE"],
+	};
+	const volume = {
+		...window,
+		namespace: "default",
+		group_by: ["PVC"],
+		field_selector: ["PVC_USAGE", "PVC_CAPACITY"],
+	};
+	let current = detail + "/config_map";
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path: current, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ metrics: [] });
+		}) as typeof fetch,
+	});
+	const send = async (path: string, body: unknown, method = "POST") => {
+		const reply = await fetch(proxy.origin + scope + path, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(pod, workload)).toBe(405);
+		current = detail + "/pod";
+		expect(await send(pod, workload)).toBe(200);
+		expect(await send(pod, { ...workload, include_system_workloads: true })).toBe(400);
+		expect(await send(pod, { ...workload, group_by: ["OTHER"] })).toBe(400);
+		expect(await send(pod.replace("/default/", "/outside/"), workload)).toBe(405);
+		expect(await send(pvc, volume)).toBe(405);
+		current = detail + "/persistent_volume_claim";
+		expect(await send(pvc, { ...volume, step: "3600s" })).toBe(200);
+		expect(await send(pvc, { ...volume, start_time: String(end - 7200) })).toBe(400);
+		expect(await send(pvc, { ...volume, namespace: "outside" })).toBe(400);
+		expect(await send(pvc, volume, "PUT")).toBe(405);
+		expect(await send(pvc + "?outside=true", volume)).toBe(405);
+		current = current.replace("/fixture/", "/other/");
+		expect(await send(pvc, volume)).toBe(405);
+		expect(forwarded).toEqual([`POST ${upstream}${scope}${pod}`, `POST ${upstream}${scope}${pvc}`]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});

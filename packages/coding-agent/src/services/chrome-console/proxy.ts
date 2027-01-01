@@ -19,8 +19,14 @@ import {
 	siteMapGraphPaths,
 	siteMapNamespace,
 } from "./routes";
+import { virtualSiteBasePath } from "./survey-object-bindings";
 import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
 import { transitUsageLanding, transitUsageReadPaths, validTransitUsageRead } from "./transit-usage-survey";
+import {
+	isVirtualSiteMetricsView,
+	validVirtualSiteMetricsRead,
+	virtualSiteMetricsPath,
+} from "./virtual-site-metrics-survey";
 import { validWaapDashboardRead, waapReportReads, waapReportScope } from "./waap-survey";
 
 const MAX_BODY = 1024 * 1024;
@@ -274,7 +280,19 @@ async function forward(
 		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
 			? scopedReport?.path
 			: undefined;
-	const graphNamespace = activePath ? siteMapNamespace(activePath) : undefined;
+	const virtualSite = surveyQuery && scopedReport ? virtualSiteBasePath(scopedReport.path) : undefined;
+	const virtualBase = virtualSite ? origin + options.prefix + virtualSite : undefined;
+	const virtualPage = virtualBase ? scopedReport?.currentPage() : undefined;
+	const virtualSubview =
+		virtualBase && virtualPage?.startsWith(virtualBase + "/") ? virtualPage.slice(virtualBase.length + 1) : undefined;
+	const virtualMetric =
+		virtualSubview &&
+		isVirtualSiteMetricsView(virtualSubview) &&
+		target === virtualSiteMetricsPath(options.prefix, virtualSubview)
+			? virtualSubview
+			: undefined;
+	const virtualGraphActive = () => virtualBase && scopedReport?.currentPage() === virtualBase + "/site_map";
+	const graphNamespace = virtualGraphActive() ? "default" : activePath ? siteMapNamespace(activePath) : undefined;
 	const graphRead = graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
 	const accessLogRead = activePath === ACCESS_LOG_REPORT && accessLogQueryPaths(options.prefix).includes(target);
 	const selected = options.waapReport;
@@ -287,7 +305,7 @@ async function forward(
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
 	const request = transitRequest
 		? { ...transitRequest, jsonBody: "required" as const }
-		: alertsRead || csdRead
+		: alertsRead || csdRead || virtualMetric
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
 			: waapRead || auditRead
 				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
@@ -366,6 +384,8 @@ async function forward(
 				const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 				if (!value || typeof value !== "object" || Array.isArray(value))
 					return refuse(res, 400, "Console read requests require a JSON object.");
+				if (virtualMetric && !validVirtualSiteMetricsRead(value as Record<string, unknown>, virtualMetric))
+					return refuse(res, 400, "Virtual Site metrics read does not match the active view or query window.");
 				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
 					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
 				if (
@@ -406,6 +426,10 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
+	if (virtualMetric && scopedReport?.currentPage() !== virtualPage)
+		return refuse(res, 405, "The selected Virtual Site workload view is no longer active.", "method-refused");
+	if (graphRead && virtualBase && !virtualGraphActive())
+		return refuse(res, 405, "The selected Virtual Site map is no longer active.", "method-refused");
 	if (alertsRead && !alertsActive())
 		return refuse(res, 405, "The selected Alerts History view is no longer active.", "method-refused");
 	if (csdRead && !csdActive())
