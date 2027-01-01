@@ -1,0 +1,846 @@
+{
+	"ves.io.schema.address_allocator.API.Get": [
+		["spec.mode", "LOCAL", "Allocation mode", "LOCAL"],
+		["spec.address_pool", ["{secret}", "{secret}", "{secret}"], "Address pool entries", "3"],
+		["spec.address_allocation_scheme.local_interface_address_offset", 733, "Local interface address offset", "733"],
+		["spec.address_allocation_scheme.allocation_unit", 734, "Allocated subnet prefix length", "734"]
+	],
+	"ves.io.schema.advertise_policy.API.Get": [
+		["spec.protocol", "TCP", "Transport protocol", "TCP"],
+		["spec.port", 732, "Published port", "732"],
+		["spec.address", "192.0.2.33", "Published address", "192.0.2.33"],
+		["spec.public_ip", [{"name": "reference-4", "namespace": "{namespace}", "tenant": "{tenant}"}], "Public IP references", "{namespace}/reference-4"],
+		["spec.where.site", {"write_only_secret": "{secret}"}, "Site placement", "Configured"],
+		["spec.where.virtual_site", {"write_only_secret": "{secret}"}, "Virtual Site placement", "Configured"],
+		["spec.where.virtual_network", {"write_only_secret": "{secret}"}, "Virtual Network placement", "Configured"]
+	],
+	"ves.io.schema.alert_policy.API.Get": [
+		["spec.receivers", [{"name": "reference-1", "namespace": "{namespace}", "tenant": "{tenant}"}], "Notification receivers", "{namespace}/reference-1"],
+		["spec.routes", ["{secret}", "{secret}", "{secret}"], "Alert routes", "3"],
+		["spec.notification_parameters.group_interval", "923s", "Group notification interval", "923s"],
+		["spec.notification_parameters.group_wait", "924s", "Initial group wait", "924s"],
+		["spec.notification_parameters.repeat_interval", "925s", "Repeat notification interval", "925s"],
+		["spec.notification_parameters.individual", {"write_only_secret": "{secret}"}, "Individual alerts", "Configured"]
+	],
+	"ves.io.schema.alert_receiver.API.Get": [
+		["spec.email", {"write_only_secret": "{secret}"}, "Email", "Configured"],
+		["spec.opsgenie", {"write_only_secret": "{secret}"}, "Opsgenie", "Configured"],
+		["spec.pagerduty", {"write_only_secret": "{secret}"}, "PagerDuty", "Configured"],
+		["spec.slack", {"write_only_secret": "{secret}"}, "Slack", "Configured"],
+		["spec.sms", {"write_only_secret": "{secret}"}, "SMS", "Configured"],
+		["spec.webhook", {"write_only_secret": "{secret}"}, "Webhook", "Configured"]
+	],
+	"ves.io.schema.views.api_definition.API.Get": [
+		["spec.api_groups", ["{secret}", "{secret}"], "API Groups", "2"],
+		["spec.swagger_specs", ["{secret}", "{secret}", "{secret}"], "OpenAPI specifications", "3"],
+		["spec.api_inventory_inclusion_list", ["{secret}", "{secret}", "{secret}", "{secret}"], "Inventory inclusions", "4"],
+		["spec.api_inventory_exclusion_list", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Inventory exclusions", "5"],
+		["spec.strict_schema_origin", {"write_only_secret": "{secret}"}, "Strict schema origin", "Configured"],
+		["spec.mixed_schema_origin", {"write_only_secret": "{secret}"}, "Mixed schema origin", "Configured"],
+		["spec.non_api_endpoints", ["{secret}", "{secret}", "{secret}"], "Non-API endpoint entries", "3"]
+	],
+	"ves.io.schema.api_sec.api_discovery.API.Get": [
+		["spec.custom_auth_types", ["{secret}", "{secret}"], "Custom authentication types", "2"],
+		["spec.user_defined_api_discovery_policy.discovery_rules", ["{secret}", "{secret}", "{secret}"], "Discovery rules", "3"],
+		["spec.user_defined_api_discovery_policy.inclusive", {"write_only_secret": "{secret}"}, "Inclusive discovery", "Configured"],
+		["spec.user_defined_api_discovery_policy.exclusive", {"write_only_secret": "{secret}"}, "Exclusive discovery", "Configured"]
+	],
+	"ves.io.schema.views.app_api_group.API.Get": [
+		["spec.api_endpoints_count", 731, "API endpoints", "731"],
+		["spec.elements", ["{secret}", "{secret}", "{secret}"], "Elements", "3"],
+		["spec.http_loadbalancer.http_loadbalancer", {"name": "reference-3", "namespace": "{namespace}", "tenant": "{tenant}"}, "HTTP Load Balancer", "{namespace}/reference-3"],
+		["spec.cdn_loadbalancer.cdn_loadbalancer", {"name": "reference-4", "namespace": "{namespace}", "tenant": "{tenant}"}, "CDN distribution", "{namespace}/reference-4"],
+		["spec.bigip_virtual_server.bigip_virtual_server", {"name": "reference-5", "namespace": "{namespace}", "tenant": "{tenant}"}, "BIG-IP virtual server", "{namespace}/reference-5"]
+	],
+	"ves.io.schema.app_setting.API.Get": [
+		["spec.app_type_settings", ["{secret}", "{secret}"], "App type settings", "2"]
+	],
+	"ves.io.schema.authorization_server.API.Get": [
+		["spec.last_fetch_status", "STATUS_UNKNOWN", "Last JWKS fetch status", "STATUS_UNKNOWN"],
+		["spec.last_successful_fetch", "2032-03-04T05:06:02Z", "Last successful JWKS fetch", "2032-03-04T05:06:02Z"],
+		["spec.issuer_disable", {"write_only_secret": "{secret}"}, "Issuer validation disabled", "Configured"]
+	],
+	"ves.io.schema.views.aws_tgw_site.API.Get": [
+		["spec.site_state", "ONLINE", "Site state", "ONLINE"],
+		["spec.validation_state", "VALIDATION_STATE_NONE", "Validation state", "VALIDATION_STATE_NONE"],
+		["spec.tunnel_type", "TUNNEL_IPSEC", "Tunnel type", "TUNNEL_IPSEC"],
+		["spec.aws_parameters.aws_region", "setting-4", "AWS region", "setting-4"],
+		["spec.aws_parameters.total_nodes", 735, "Configured nodes", "735"],
+		["spec.direct_connect_enabled", {"write_only_secret": "{secret}"}, "Direct Connect enabled", "Configured"],
+		["spec.vpc_attachments.vpc_list", ["{secret}", "{secret}", "{secret}"], "VPC attachments", "3"],
+		["spec.site_errors", ["{secret}", "{secret}", "{secret}", "{secret}"], "Reported errors", "4"],
+		["spec.log_receiver", {"name": "reference-9", "namespace": "{namespace}", "tenant": "{tenant}"}, "Log Receiver", "{namespace}/reference-9"]
+	],
+	"ves.io.schema.bgp_asn_set.API.Get": [
+		["spec.as_numbers", ["{secret}", "{secret}"], "Autonomous systems", "2"]
+	],
+	"ves.io.schema.views.bigip_virtual_server.API.Get": [
+		["spec.type", "INVALID_VIRTUAL_SERVER", "Virtual server type", "INVALID_VIRTUAL_SERVER"],
+		["spec.bigip_hostname", "setting-2.example.test", "BIG-IP host", "setting-2.example.test"],
+		["spec.enable_api_discovery", {"write_only_secret": "{secret}"}, "API discovery enabled", "Configured"],
+		["spec.disable_api_discovery", {"write_only_secret": "{secret}"}, "API discovery disabled", "Configured"],
+		["spec.service_discovery", {"name": "reference-5", "namespace": "{namespace}", "tenant": "{tenant}"}, "Service Discovery", "{namespace}/reference-5"],
+		["spec.api_specification.api_definition", {"name": "reference-6", "namespace": "{namespace}", "tenant": "{tenant}"}, "API Definition", "{namespace}/reference-6"]
+	],
+	"ves.io.schema.shape.bot_defense.threat_intelligence.bot_detection_rule.API.Get": [
+		["spec.rule_type", "BOT_DETECTION_RULE_TYPE_UNKNOWN", "Rule type", "BOT_DETECTION_RULE_TYPE_UNKNOWN"],
+		["spec.traffic_type", "WEB", "Traffic type", "WEB"],
+		["spec.version", 733, "Rule version", "733"],
+		["spec.created_at", "2032-03-04T05:06:04Z", "Created", "2032-03-04T05:06:04Z"],
+		["spec.last_modified_at", "2032-03-04T05:06:05Z", "Last modified", "2032-03-04T05:06:05Z"],
+		["spec.cluster_groups", ["{secret}", "{secret}"], "Cluster groups", "2"],
+		["spec.classification", ["{secret}", "{secret}", "{secret}"], "Classifications", "3"]
+	],
+	"ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.Get": [
+		["spec.deployment_mode", "REVERSE_PROXY", "Deployment mode", "REVERSE_PROXY"],
+		["spec.endpoint_policy_content.protected_web_endpoints.protected_web_endpoints", ["{secret}", "{secret}", "{secret}"], "Protected web endpoints", "3"],
+		["spec.endpoint_policy_content.protected_mobile_endpoints.protected_mobile_endpoints", ["{secret}", "{secret}", "{secret}", "{secret}"], "Protected mobile endpoints", "4"],
+		["spec.endpoint_policy_content.mobile_config_fetch_paths", {"write_only_secret": "{secret}"}, "Mobile configuration paths", "Configured"]
+	],
+	"ves.io.schema.cdn_cache_rule.API.Get": [
+		["spec.cache_rules.rule_expression_list", ["{secret}", "{secret}"], "Rule expressions", "2"],
+		["spec.cache_rules.cache_bypass", {"write_only_secret": "{secret}"}, "Cache bypass", "Configured"],
+		["spec.cache_rules.eligible_for_cache", {"write_only_secret": "{secret}"}, "Eligible for cache", "Configured"]
+	],
+	"ves.io.schema.views.cdn_loadbalancer.API.Get": [
+		["spec.state", "VIRTUAL_HOST_READY", "Deployment state", "VIRTUAL_HOST_READY"],
+		["spec.cert_state", "AutoCertDisabled", "Certificate state", "AutoCertDisabled"],
+		["spec.domains", ["{secret}", "{secret}", "{secret}", "{secret}"], "Configured domains", "4"],
+		["spec.http.port", 734, "HTTP listener port", "734"],
+		["spec.https", {"write_only_secret": "{secret}"}, "HTTPS listener", "Configured"],
+		["spec.https_auto_cert", {"write_only_secret": "{secret}"}, "Automatic certificate", "Configured"],
+		["spec.origin_pool.origin_servers", ["{secret}", "{secret}", "{secret}"], "Origin servers", "3"],
+		["spec.active_service_policies.policies", [{"name": "reference-8", "namespace": "{namespace}", "tenant": "{tenant}"}], "Service Policies", "{namespace}/reference-8"],
+		["spec.app_firewall", {"name": "reference-9", "namespace": "{namespace}", "tenant": "{tenant}"}, "App Firewall", "{namespace}/reference-9"],
+		["spec.default_cache_action.cache_disabled", {"write_only_secret": "{secret}"}, "Default caching disabled", "Configured"],
+		["spec.custom_cache_rule.cdn_cache_rules", [{"name": "reference-11", "namespace": "{namespace}", "tenant": "{tenant}"}], "CDN Cache Rules", "{namespace}/reference-11"]
+	],
+	"ves.io.schema.certificate.API.Get": [
+		["spec.infos", ["{secret}", "{secret}"], "Reported certificates", "2"],
+		["spec.manual", {"write_only_secret": "{secret}"}, "Manual certificate", "Configured"],
+		["spec.auto_cert", {"write_only_secret": "{secret}"}, "Automatic certificate", "Configured"],
+		["spec.auto_cert.domains", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Automatic certificate domains", "5"],
+		["spec.auto_cert.renew_before_days", 735, "Renewal lead time in days", "735"],
+		["spec.certificate_chain", {"name": "reference-6", "namespace": "{namespace}", "tenant": "{tenant}"}, "Certificate chain", "{namespace}/reference-6"],
+		["spec.http_loadbalancers", [{"name": "reference-7", "namespace": "{namespace}", "tenant": "{tenant}"}], "HTTP Load Balancers", "{namespace}/reference-7"],
+		["spec.tcp_loadbalancers", [{"name": "reference-8", "namespace": "{namespace}", "tenant": "{tenant}"}], "TCP Load Balancers", "{namespace}/reference-8"]
+	],
+	"ves.io.schema.certificate_chain.API.Get": [
+		["spec.infos", ["{secret}", "{secret}"], "Reported intermediate certificates", "2"]
+	],
+	"ves.io.schema.certified_hardware.API.Get": [
+		["spec.certified_hardware_type", "VOLTMESH", "Deployment type", "VOLTMESH"],
+		["spec.devices", ["{secret}", "{secret}", "{secret}"], "Devices", "3"],
+		["spec.image_list", ["{secret}", "{secret}", "{secret}", "{secret}"], "Images", "4"],
+		["spec.vendor_model_list", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Vendor models", "5"],
+		["spec.numa_nodes", 735, "NUMA nodes", "735"],
+		["spec.mem_page_size", "HARDWARE_MEM_PAGE_SIZE_INVALID", "Memory page size", "HARDWARE_MEM_PAGE_SIZE_INVALID"],
+		["spec.mem_page_number", 737, "Memory page count", "737"]
+	],
+	"ves.io.schema.tenant_management.child_tenant.API.Get": [
+		["spec.status", "StateInitializing", "Provisioning state", "StateInitializing"],
+		["spec.child_tenant_manager", {"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}, "Child Tenant Manager", "{namespace}/reference-2"],
+		["spec.tenant_profile", {"name": "reference-3", "namespace": "{namespace}", "tenant": "{tenant}"}, "Tenant Profile", "{namespace}/reference-3"],
+		["spec.domain", "setting-4.example.test", "Tenant domain", "setting-4.example.test"]
+	],
+	"ves.io.schema.tenant_management.child_tenant_manager.API.Get": [
+		["spec.group_assignments", ["{secret}", "{secret}"], "Group assignments", "2"],
+		["spec.tenant_owner_group", {"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}, "Tenant owner group", "{namespace}/reference-2"],
+		["spec.banner_message", {"write_only_secret": "{secret}"}, "Banner configured", "Configured"]
+	],
+	"ves.io.schema.cloud_credentials.API.Get": [
+		["spec.aws_assume_role", {"write_only_secret": "{secret}"}, "AWS assume role", "Configured"],
+		["spec.aws_secret_key", {"write_only_secret": "{secret}"}, "AWS access key authentication", "Configured"],
+		["spec.azure_pfx_certificate", {"write_only_secret": "{secret}"}, "Azure PFX certificate", "Configured"],
+		["spec.azure_client_secret", {"write_only_secret": "{secret}"}, "Azure client secret authentication", "Configured"],
+		["spec.gcp_cred_file", {"write_only_secret": "{secret}"}, "Google Cloud credential file", "Configured"]
+	],
+	"ves.io.schema.cloud_elastic_ip.API.Get": [
+		["spec.count", 731, "Requested Elastic IPs", "731"],
+		["spec.site_ref", [{"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}], "Attached sites", "{namespace}/reference-2"]
+	],
+	"ves.io.schema.cloud_link.API.Get": [
+		["spec.cloud_link_state", "UP", "Connection state", "UP"],
+		["spec.status", "IN_PROGRESS", "Deployment status", "IN_PROGRESS"],
+		["spec.sites", 733, "Connected sites", "733"],
+		["spec.aws", {"write_only_secret": "{secret}"}, "Amazon Web Services", "Configured"],
+		["spec.gcp", {"write_only_secret": "{secret}"}, "Google Cloud", "Configured"],
+		["spec.disabled", {"write_only_secret": "{secret}"}, "Link disabled", "Configured"],
+		["spec.enabled", {"write_only_secret": "{secret}"}, "Link enabled", "Configured"]
+	],
+	"ves.io.schema.cloud_user_account.API.Get": [
+		["spec.aws_provider", {"write_only_secret": "{secret}"}, "Amazon Web Services provider", "Configured"],
+		["spec.aws_provider.aws_assume_role", {"write_only_secret": "{secret}"}, "AWS assume role", "Configured"]
+	],
+	"ves.io.schema.cluster.API.Get": [
+		["spec.loadbalancer_algorithm", "ROUND_ROBIN", "Load-balancer algorithm", "ROUND_ROBIN"],
+		["spec.endpoint_selection", "DISTRIBUTED", "Endpoint selection", "DISTRIBUTED"],
+		["spec.fallback_policy", "NO_FALLBACK", "Fallback policy", "NO_FALLBACK"],
+		["spec.endpoints", [{"name": "reference-4", "namespace": "{namespace}", "tenant": "{tenant}"}], "Endpoints", "{namespace}/reference-4"],
+		["spec.health_checks", [{"name": "reference-5", "namespace": "{namespace}", "tenant": "{tenant}"}], "Health Checks", "{namespace}/reference-5"],
+		["spec.endpoint_subsets", ["{secret}", "{secret}"], "Endpoint subsets", "2"],
+		["spec.connection_timeout", 737, "Connect timeout", "737"],
+		["spec.http_idle_timeout", 738, "HTTP idle timeout", "738"],
+		["spec.http2_options.enabled", false, "HTTP/2 enabled", "No"],
+		["spec.circuit_breaker.connection_limit", 740, "Circuit breaker connection limit", "740"]
+	],
+	"ves.io.schema.api_sec.code_base_integration.API.Get": [
+		["spec.integration_health.health_status", "INITIALIZING", "Integration health", "INITIALIZING"],
+		["spec.number_of_repos", 732, "Repositories", "732"],
+		["spec.number_of_api_repos", 733, "API repositories", "733"],
+		["spec.updated_at", "2032-03-04T05:06:04Z", "Last updated", "2032-03-04T05:06:04Z"],
+		["spec.code_base_integration.github", {"write_only_secret": "{secret}"}, "GitHub", "Configured"],
+		["spec.code_base_integration.github_enterprise", {"write_only_secret": "{secret}"}, "GitHub Enterprise", "Configured"],
+		["spec.code_base_integration.gitlab", {"write_only_secret": "{secret}"}, "GitLab", "Configured"],
+		["spec.code_base_integration.gitlab_enterprise", {"write_only_secret": "{secret}"}, "GitLab Enterprise", "Configured"],
+		["spec.code_base_integration.azure_repos", {"write_only_secret": "{secret}"}, "Azure Repos", "Configured"],
+		["spec.code_base_integration.bitbucket", {"write_only_secret": "{secret}"}, "Bitbucket", "Configured"],
+		["spec.code_base_integration.bitbucket_server", {"write_only_secret": "{secret}"}, "Bitbucket Server", "Configured"]
+	],
+	"ves.io.schema.container_registry.API.Get": [
+		["spec.registry", "setting-1.example.test", "Registry hostname", "setting-1.example.test"]
+	],
+	"ves.io.schema.crl.API.Get": [
+		["spec.server_address", "setting-1.example.test", "Revocation list server", "setting-1.example.test"],
+		["spec.server_port", 732, "Server port", "732"],
+		["spec.refresh_interval", 733, "Refresh interval", "733"],
+		["spec.timeout", 734, "Request timeout", "734"],
+		["spec.http_access", {"write_only_secret": "{secret}"}, "HTTP access", "Configured"]
+	],
+	"ves.io.schema.data_type.API.Get": [
+		["spec.is_pii", false, "Personally identifiable data", "No"],
+		["spec.is_sensitive_data", true, "Sensitive data", "Yes"],
+		["spec.compliances", ["{secret}", "{secret}", "{secret}", "{secret}"], "Compliance categories", "4"],
+		["spec.rules", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Matching rules", "5"],
+		["spec.type.custom", {"write_only_secret": "{secret}"}, "Custom data type", "Configured"],
+		["spec.type.predefined", {"write_only_secret": "{secret}"}, "Predefined data type", "Configured"]
+	],
+	"ves.io.schema.dc_cluster_group.API.Get": [
+		["spec.type.control_and_data_plane_mesh", {"write_only_secret": "{secret}"}, "Control and data plane mesh", "Configured"],
+		["spec.type.data_plane_mesh", {"write_only_secret": "{secret}"}, "Data plane mesh", "Configured"]
+	],
+	"ves.io.schema.discovery.API.Get": [
+		["spec.discovery_consul", {"write_only_secret": "{secret}"}, "Consul discovery", "Configured"],
+		["spec.discovery_k8s", {"write_only_secret": "{secret}"}, "Kubernetes discovery", "Configured"],
+		["spec.discovery_k8s.namespace_mapping.items", ["{secret}", "{secret}", "{secret}", "{secret}"], "Kubernetes namespace mappings", "4"],
+		["spec.where.site", {"write_only_secret": "{secret}"}, "Site placement", "Configured"],
+		["spec.where.virtual_site", {"write_only_secret": "{secret}"}, "Virtual Site placement", "Configured"],
+		["spec.where.virtual_network", {"write_only_secret": "{secret}"}, "Virtual Network placement", "Configured"]
+	],
+	"ves.io.schema.dns_domain.API.Get": [
+		["spec.domain", "setting-1.example.test", "DNS domain", "setting-1.example.test"],
+		["spec.dnssec_mode", "DNSSEC_DISABLE", "DNSSEC mode", "DNSSEC_DISABLE"],
+		["spec.volterra_managed", {"write_only_secret": "{secret}"}, "XC-managed domain", "Configured"]
+	],
+	"ves.io.schema.dns_lb_health_check.API.Get": [
+		["spec.dns_lb_pools", [{"name": "reference-1", "namespace": "{namespace}", "tenant": "{tenant}"}], "DNS Load Balancer Pools", "{namespace}/reference-1"],
+		["spec.http_health_check", {"write_only_secret": "{secret}"}, "HTTP probe", "Configured"],
+		["spec.http_health_check.health_check_port", 733, "HTTP probe port", "733"],
+		["spec.https_health_check", {"write_only_secret": "{secret}"}, "HTTPS probe", "Configured"],
+		["spec.https_health_check.health_check_port", 735, "HTTPS probe port", "735"],
+		["spec.icmp_health_check", {"write_only_secret": "{secret}"}, "ICMP probe", "Configured"],
+		["spec.tcp_health_check", {"write_only_secret": "{secret}"}, "TCP probe", "Configured"],
+		["spec.tcp_health_check.health_check_port", 738, "TCP probe port", "738"],
+		["spec.tcp_hex_health_check", {"write_only_secret": "{secret}"}, "TCP hex probe", "Configured"],
+		["spec.udp_health_check", {"write_only_secret": "{secret}"}, "UDP probe", "Configured"]
+	],
+	"ves.io.schema.dns_lb_pool.API.Get": [
+		["spec.load_balancing_mode", "ROUND_ROBIN", "Load-balancing mode", "ROUND_ROBIN"],
+		["spec.ttl", 732, "TTL in seconds", "732"],
+		["spec.use_rrset_ttl", {"write_only_secret": "{secret}"}, "Inherit record-set TTL", "Configured"],
+		["spec.a_pool.members", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "A members", "5"],
+		["spec.aaaa_pool.members", ["{secret}"], "AAAA members", "1"],
+		["spec.cname_pool.members", ["{secret}", "{secret}"], "CNAME members", "2"],
+		["spec.mx_pool.members", ["{secret}", "{secret}", "{secret}"], "MX members", "3"],
+		["spec.srv_pool.members", ["{secret}", "{secret}", "{secret}", "{secret}"], "SRV members", "4"],
+		["spec.dns_load_balancers", [{"name": "reference-9", "namespace": "{namespace}", "tenant": "{tenant}"}], "DNS Load Balancers", "{namespace}/reference-9"]
+	],
+	"ves.io.schema.dns_load_balancer.API.Get": [
+		["spec.record_type", "A", "DNS record type", "A"],
+		["spec.dns_zones", [{"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}], "DNS zones", "{namespace}/reference-2"],
+		["spec.fallback_pool", {"name": "reference-3", "namespace": "{namespace}", "tenant": "{tenant}"}, "Fallback pool", "{namespace}/reference-3"],
+		["spec.rule_list.rules", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Routing rules", "5"],
+		["spec.response_cache.default_response_cache_parameters", {"write_only_secret": "{secret}"}, "Default cache settings", "Configured"],
+		["spec.response_cache.disable", {"write_only_secret": "{secret}"}, "Response caching disabled", "Configured"]
+	],
+	"ves.io.schema.dns_zone.API.Get": [
+		["spec.domain", "setting-1.example.test", "DNS zone", "setting-1.example.test"],
+		["spec.num_of_dns_records", 732, "DNS records", "732"],
+		["spec.primary", {"write_only_secret": "{secret}"}, "Primary zone", "Configured"],
+		["spec.secondary", {"write_only_secret": "{secret}"}, "Secondary zone", "Configured"],
+		["spec.primary.serial", 735, "Zone serial", "735"],
+		["spec.primary.dnssec_mode.enable", {"write_only_secret": "{secret}"}, "DNSSEC enabled", "Configured"],
+		["spec.primary.dnssec_mode.disable", {"write_only_secret": "{secret}"}, "DNSSEC disabled", "Configured"],
+		["spec.secondary.primary_servers", ["{secret}", "{secret}", "{secret}", "{secret}"], "Primary servers", "4"],
+		["spec.secondary.last_axfr_timestamp", "2032-03-04T05:06:09Z", "Last AXFR", "2032-03-04T05:06:09Z"]
+	],
+	"ves.io.schema.endpoint.API.Get": [
+		["spec.protocol", "TCP", "Transport protocol", "TCP"],
+		["spec.port", 732, "Endpoint port", "732"],
+		["spec.health_check_port", 733, "Health Check port", "733"],
+		["spec.ip", "192.0.2.34", "Endpoint IP", "192.0.2.34"],
+		["spec.dns_name", "setting-5.example.test", "Endpoint DNS name", "setting-5.example.test"],
+		["spec.dns_name_advanced.name", "setting-6.example.test", "Advanced DNS name", "setting-6.example.test"],
+		["spec.dns_name_advanced.refresh_interval", 737, "DNS refresh interval", "737"],
+		["spec.where.site", {"write_only_secret": "{secret}"}, "Site placement", "Configured"],
+		["spec.where.virtual_site", {"write_only_secret": "{secret}"}, "Virtual Site placement", "Configured"]
+	],
+	"ves.io.schema.enhanced_firewall_policy.API.Get": [
+		["spec.rule_list.rules", ["{secret}", "{secret}"], "Firewall rules", "2"],
+		["spec.allow_all", {"write_only_secret": "{secret}"}, "Allow all", "Configured"],
+		["spec.deny_all", {"write_only_secret": "{secret}"}, "Deny all", "Configured"],
+		["spec.allowed_sources.prefix", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Allowed source prefixes", "5"],
+		["spec.denied_sources.prefix", ["{secret}"], "Denied source prefixes", "1"],
+		["spec.allowed_destinations.prefix", ["{secret}", "{secret}"], "Allowed destination prefixes", "2"],
+		["spec.denied_destinations.prefix", ["{secret}", "{secret}", "{secret}"], "Denied destination prefixes", "3"]
+	],
+	"ves.io.schema.views.external_connector.API.Get": [
+		["spec.ce_site_reference", {"name": "reference-1", "namespace": "{namespace}", "tenant": "{tenant}"}, "Customer Edge Site", "{namespace}/reference-1"],
+		["spec.ipsec", {"write_only_secret": "{secret}"}, "IPsec connection", "Configured"],
+		["spec.ipsec.ipsec_tunnel_parameters.tunnel_eps", ["{secret}", "{secret}", "{secret}", "{secret}"], "Tunnel endpoint entries", "4"],
+		["spec.ipsec.ipsec_tunnel_parameters.tunnel_mtu", 734, "Tunnel MTU", "734"]
+	],
+	"ves.io.schema.fast_acl.API.Get": [
+		["spec.protocol_policer", {"name": "reference-1", "namespace": "{namespace}", "tenant": "{tenant}"}, "Protocol Policer", "{namespace}/reference-1"],
+		["spec.re_acl.fast_acl_rules", ["{secret}", "{secret}", "{secret}"], "Regional Edge ACL rules", "3"],
+		["spec.site_acl.fast_acl_rules", ["{secret}", "{secret}", "{secret}", "{secret}"], "Site ACL rules", "4"],
+		["spec.site_acl.inside_network", {"write_only_secret": "{secret}"}, "Inside network", "Configured"],
+		["spec.site_acl.outside_network", {"write_only_secret": "{secret}"}, "Outside network", "Configured"],
+		["spec.re_acl.all_public_vips", {"write_only_secret": "{secret}"}, "All public VIPs", "Configured"]
+	],
+	"ves.io.schema.fleet.API.Get": [
+		["spec.volterra_software_version", "setting-1", "XC software version", "setting-1"],
+		["spec.operating_system_version", "9.2024.2", "Operating system version", "9.2024.2"],
+		["spec.dc_cluster_group", {"name": "reference-3", "namespace": "{namespace}", "tenant": "{tenant}"}, "DC Cluster Group", "{namespace}/reference-3"],
+		["spec.log_receiver", {"name": "reference-4", "namespace": "{namespace}", "tenant": "{tenant}"}, "Log Receiver", "{namespace}/reference-4"],
+		["spec.usb_policy", {"name": "reference-5", "namespace": "{namespace}", "tenant": "{tenant}"}, "USB Policy", "{namespace}/reference-5"],
+		["spec.network_connectors", [{"name": "reference-6", "namespace": "{namespace}", "tenant": "{tenant}"}], "Network Connectors", "{namespace}/reference-6"],
+		["spec.network_firewall", [{"name": "reference-7", "namespace": "{namespace}", "tenant": "{tenant}"}], "Network Firewalls", "{namespace}/reference-7"],
+		["spec.device_list.devices", ["{secret}", "{secret}", "{secret}", "{secret}"], "Devices", "4"],
+		["spec.inside_virtual_network", [{"name": "reference-9", "namespace": "{namespace}", "tenant": "{tenant}"}], "Inside Virtual Networks", "{namespace}/reference-9"],
+		["spec.outside_virtual_network", [{"name": "reference-10", "namespace": "{namespace}", "tenant": "{tenant}"}], "Outside Virtual Networks", "{namespace}/reference-10"],
+		["spec.logs_streaming_disabled", {"write_only_secret": "{secret}"}, "Log streaming disabled", "Configured"]
+	],
+	"ves.io.schema.views.forward_proxy_policy.API.Get": [
+		["spec.rule_list.rules", ["{secret}", "{secret}"], "Proxy rules", "2"],
+		["spec.allow_all", {"write_only_secret": "{secret}"}, "Allow all", "Configured"],
+		["spec.allow_list", {"write_only_secret": "{secret}"}, "Allow list", "Configured"],
+		["spec.deny_list", {"write_only_secret": "{secret}"}, "Deny list", "Configured"],
+		["spec.network_connector", {"name": "reference-5", "namespace": "{namespace}", "tenant": "{tenant}"}, "Network Connector", "{namespace}/reference-5"],
+		["spec.proxy_label_selector.expressions", ["{secret}", "{secret}"], "Proxy selector expressions", "2"],
+		["spec.drp_http_connect", {"write_only_secret": "{secret}"}, "HTTP CONNECT", "Configured"]
+	],
+	"ves.io.schema.geo_location_set.API.Get": [
+		["spec.global", {"write_only_secret": "{secret}"}, "Global location matching", "Configured"],
+		["spec.custom_geo_location_selector.expressions", ["{secret}", "{secret}", "{secret}"], "Location selector expressions", "3"],
+		["spec.dns_load_balancers", [{"name": "reference-3", "namespace": "{namespace}", "tenant": "{tenant}"}], "DNS Load Balancers", "{namespace}/reference-3"]
+	],
+	"ves.io.schema.global_log_receiver.API.Get": [
+		["spec.ns_all", {"write_only_secret": "{secret}"}, "All namespaces", "Configured"],
+		["spec.ns_current", {"write_only_secret": "{secret}"}, "Current namespace", "Configured"],
+		["spec.ns_list.namespaces", ["{secret}", "{secret}", "{secret}", "{secret}"], "Selected namespaces", "4"],
+		["spec.audit_logs", {"write_only_secret": "{secret}"}, "Audit logs", "Configured"],
+		["spec.dns_logs", {"write_only_secret": "{secret}"}, "DNS logs", "Configured"],
+		["spec.request_logs", {"write_only_secret": "{secret}"}, "Request logs", "Configured"],
+		["spec.security_events", {"write_only_secret": "{secret}"}, "Security events", "Configured"],
+		["spec.http_receiver", {"write_only_secret": "{secret}"}, "HTTP destination", "Configured"],
+		["spec.kafka_receiver", {"write_only_secret": "{secret}"}, "Kafka destination", "Configured"],
+		["spec.splunk_receiver", {"write_only_secret": "{secret}"}, "Splunk destination", "Configured"],
+		["spec.s3_receiver", {"write_only_secret": "{secret}"}, "Amazon S3 destination", "Configured"],
+		["spec.aws_cloud_watch_receiver", {"write_only_secret": "{secret}"}, "AWS CloudWatch destination", "Configured"],
+		["spec.azure_receiver", {"write_only_secret": "{secret}"}, "Azure destination", "Configured"],
+		["spec.azure_event_hubs_receiver", {"write_only_secret": "{secret}"}, "Azure Event Hubs destination", "Configured"],
+		["spec.datadog_receiver", {"write_only_secret": "{secret}"}, "Datadog destination", "Configured"],
+		["spec.gcp_bucket_receiver", {"write_only_secret": "{secret}"}, "Google Cloud Storage destination", "Configured"],
+		["spec.new_relic_receiver", {"write_only_secret": "{secret}"}, "New Relic destination", "Configured"],
+		["spec.qradar_receiver", {"write_only_secret": "{secret}"}, "QRadar destination", "Configured"],
+		["spec.sumo_logic_receiver", {"write_only_secret": "{secret}"}, "Sumo Logic destination", "Configured"]
+	],
+	"ves.io.schema.infraprotect_asn.API.Get": [
+		["spec.asn", 731, "Autonomous system number", "731"],
+		["spec.bgp_session_enabled", {"write_only_secret": "{secret}"}, "BGP session enabled", "Configured"],
+		["spec.bgp_session_disabled", {"write_only_secret": "{secret}"}, "BGP session disabled", "Configured"],
+		["spec.review_type_pending", {"write_only_secret": "{secret}"}, "Review pending", "Configured"],
+		["spec.review_type_approved", {"write_only_secret": "{secret}"}, "Review approved", "Configured"],
+		["spec.review_type_rejected", {"write_only_secret": "{secret}"}, "Review rejected", "Configured"]
+	],
+	"ves.io.schema.infraprotect_asn_prefix.API.Get": [
+		["spec.customer_asn", 731, "Customer ASN", "731"],
+		["spec.asn", {"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}, "ASN resource", "{namespace}/reference-2"],
+		["spec.prefix", "198.51.3.0/24", "Announced prefix", "198.51.3.0/24"],
+		["spec.review_type_pending", {"write_only_secret": "{secret}"}, "Review pending", "Configured"],
+		["spec.review_type_approved", {"write_only_secret": "{secret}"}, "Review approved", "Configured"],
+		["spec.review_type_rejected", {"write_only_secret": "{secret}"}, "Review rejected", "Configured"],
+		["spec.review_type_grace", {"write_only_secret": "{secret}"}, "Review grace period", "Configured"],
+		["spec.rpki_status_valid", {"write_only_secret": "{secret}"}, "RPKI valid", "Configured"],
+		["spec.rpki_status_invalid", {"write_only_secret": "{secret}"}, "RPKI invalid", "Configured"],
+		["spec.rpki_status_unknown", {"write_only_secret": "{secret}"}, "RPKI unknown", "Configured"],
+		["spec.rpki_status_unverified", {"write_only_secret": "{secret}"}, "RPKI unverified", "Configured"],
+		["spec.irr_status_valid", {"write_only_secret": "{secret}"}, "IRR valid", "Configured"],
+		["spec.irr_status_missing", {"write_only_secret": "{secret}"}, "IRR missing", "Configured"],
+		["spec.irr_status_unverified", {"write_only_secret": "{secret}"}, "IRR unverified", "Configured"],
+		["spec.state_change_timestamp", "2032-03-04T05:06:15Z", "Last state change", "2032-03-04T05:06:15Z"]
+	],
+	"ves.io.schema.infraprotect_deny_list_rule.API.Get": [
+		["spec.prefix", "198.51.1.0/24", "Denied prefix", "198.51.1.0/24"],
+		["spec.expiration_timestamp", "2032-03-04T05:06:02Z", "Expires", "2032-03-04T05:06:02Z"],
+		["spec.expiration_never", {"write_only_secret": "{secret}"}, "Permanent entry", "Configured"]
+	],
+	"ves.io.schema.infraprotect_firewall_rule.API.Get": [
+		["spec.state_on", {"write_only_secret": "{secret}"}, "Rule enabled", "Configured"],
+		["spec.state_off", {"write_only_secret": "{secret}"}, "Rule disabled", "Configured"],
+		["spec.action_allow", {"write_only_secret": "{secret}"}, "Allow action", "Configured"],
+		["spec.action_deny", {"write_only_secret": "{secret}"}, "Deny action", "Configured"],
+		["spec.version_ipv4", {"write_only_secret": "{secret}"}, "IPv4 rule", "Configured"],
+		["spec.version_ipv6", {"write_only_secret": "{secret}"}, "IPv6 rule", "Configured"],
+		["spec.protocol_all", {"write_only_secret": "{secret}"}, "All protocols", "Configured"],
+		["spec.protocol_tcp", {"write_only_secret": "{secret}"}, "TCP", "Configured"],
+		["spec.protocol_udp", {"write_only_secret": "{secret}"}, "UDP", "Configured"],
+		["spec.protocol_icmp", {"write_only_secret": "{secret}"}, "ICMP", "Configured"],
+		["spec.protocol_icmp6", {"write_only_secret": "{secret}"}, "ICMPv6", "Configured"],
+		["spec.protocol_ah", {"write_only_secret": "{secret}"}, "AH", "Configured"],
+		["spec.protocol_esp", {"write_only_secret": "{secret}"}, "ESP", "Configured"],
+		["spec.protocol_gre", {"write_only_secret": "{secret}"}, "GRE", "Configured"],
+		["spec.protocol_ipv6", {"write_only_secret": "{secret}"}, "IPv6 protocol", "Configured"],
+		["spec.source_prefix_single", "198.51.16.0/24", "Source prefix", "198.51.16.0/24"],
+		["spec.destination_prefix_single", "198.51.17.0/24", "Destination prefix", "198.51.17.0/24"],
+		["spec.source_prefix_all", {"write_only_secret": "{secret}"}, "All sources", "Configured"],
+		["spec.destination_prefix_all", {"write_only_secret": "{secret}"}, "All destinations", "Configured"],
+		["spec.fragments_allow", {"write_only_secret": "{secret}"}, "Allow fragments", "Configured"],
+		["spec.fragments_deny", {"write_only_secret": "{secret}"}, "Deny fragments", "Configured"]
+	],
+	"ves.io.schema.infraprotect_firewall_rule_group.API.Get": [
+		["spec.firewall_rule_group_name", "Example Group 1", "Rule group name", "Example Group 1"],
+		["spec.firewall_ruleset", [{"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}], "Attached rulesets", "{namespace}/reference-2"]
+	],
+	"ves.io.schema.infraprotect_firewall_ruleset.API.Get": [
+		["spec.version_ipv4", {"write_only_secret": "{secret}"}, "IPv4 ruleset", "Configured"],
+		["spec.version_ipv6", {"write_only_secret": "{secret}"}, "IPv6 ruleset", "Configured"],
+		["spec.firewall_rule", [{"name": "reference-3", "namespace": "{namespace}", "tenant": "{tenant}"}], "Ordered firewall rules", "{namespace}/reference-3"]
+	],
+	"ves.io.schema.infraprotect_tunnel.API.Get": [
+		["spec.tunnel_status", "TUNNEL_STATUS_INACTIVE", "Tunnel status", "TUNNEL_STATUS_INACTIVE"],
+		["spec.customer_asn", 732, "Customer ASN", "732"],
+		["spec.f5_peer_asn", 733, "F5 peer ASN", "733"],
+		["spec.bandwidth.bandwidth_max_mb", 734, "Bandwidth limit", "734"],
+		["spec.bgp_information.holddown_timer_seconds", 735, "BGP hold-down in seconds", "735"],
+		["spec.firewall_rule_group", {"name": "reference-6", "namespace": "{namespace}", "tenant": "{tenant}"}, "Firewall Rule Group", "{namespace}/reference-6"],
+		["spec.gre_ipv4", {"write_only_secret": "{secret}"}, "GRE over IPv4", "Configured"],
+		["spec.gre_ipv6", {"write_only_secret": "{secret}"}, "GRE over IPv6", "Configured"],
+		["spec.ip_in_ip", {"write_only_secret": "{secret}"}, "IP-in-IP", "Configured"],
+		["spec.ipv6_to_ipv6", {"write_only_secret": "{secret}"}, "IPv6-in-IPv6", "Configured"],
+		["spec.l2_direct_connect", {"write_only_secret": "{secret}"}, "Layer 2 Direct Connect", "Configured"],
+		["spec.l2_equinix", {"write_only_secret": "{secret}"}, "Layer 2 Equinix", "Configured"],
+		["spec.l2_megaport", {"write_only_secret": "{secret}"}, "Layer 2 Megaport", "Configured"],
+		["spec.l2_packet_fabric", {"write_only_secret": "{secret}"}, "Layer 2 PacketFabric", "Configured"]
+	],
+	"ves.io.schema.ip_prefix_set.API.Get": [
+		["spec.ipv4_prefixes", ["{secret}", "{secret}"], "IPv4 prefixes", "2"]
+	],
+	"ves.io.schema.k8s_cluster.API.Get": [
+		["spec.global_access_enable", {"write_only_secret": "{secret}"}, "Global access enabled", "Configured"],
+		["spec.no_global_access", {"write_only_secret": "{secret}"}, "Global access disabled", "Configured"],
+		["spec.local_access_config", {"write_only_secret": "{secret}"}, "Local access configured", "Configured"],
+		["spec.local_access_config.port", 734, "Local access port", "734"],
+		["spec.no_local_access", {"write_only_secret": "{secret}"}, "Local access disabled", "Configured"],
+		["spec.cluster_wide_app_list.cluster_wide_apps", ["{secret}", "{secret}"], "Cluster-wide apps", "2"],
+		["spec.insecure_registry_list.insecure_registries", ["{secret}", "{secret}", "{secret}"], "Insecure registry entries", "3"],
+		["spec.use_custom_cluster_role_list.cluster_roles", ["{secret}", "{secret}", "{secret}", "{secret}"], "Custom cluster roles", "4"],
+		["spec.use_custom_cluster_role_bindings.cluster_role_bindings", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Custom role bindings", "5"],
+		["spec.cluster_scoped_access_deny", {"write_only_secret": "{secret}"}, "Cluster-scoped access denied", "Configured"],
+		["spec.cluster_scoped_access_permit", {"write_only_secret": "{secret}"}, "Cluster-scoped access permitted", "Configured"]
+	],
+	"ves.io.schema.log_receiver.API.Get": [
+		["spec.site_local", {"write_only_secret": "{secret}"}, "Site-local receiver", "Configured"],
+		["spec.syslog", {"write_only_secret": "{secret}"}, "Syslog receiver", "Configured"],
+		["spec.syslog.tcp_server", {"write_only_secret": "{secret}"}, "TCP transport", "Configured"],
+		["spec.syslog.tls_server", {"write_only_secret": "{secret}"}, "TLS transport", "Configured"],
+		["spec.syslog.udp_server", {"write_only_secret": "{secret}"}, "UDP transport", "Configured"],
+		["spec.syslog.syslog_rfc5424", 736, "RFC 5424 maximum message size", "736"]
+	],
+	"ves.io.schema.malicious_user_mitigation.API.Get": [
+		["spec.mitigation_type.rules", ["{secret}", "{secret}"], "Mitigation rules", "2"]
+	],
+	"ves.io.schema.tenant_management.managed_tenant.API.Get": [
+		["spec.status", "UNKNOWN", "Delegated access status", "UNKNOWN"],
+		["spec.groups", ["{secret}", "{secret}", "{secret}"], "Delegated group mappings", "3"]
+	],
+	"ves.io.schema.shape.bot_defense.mobile_base_config.API.Get": [
+		["spec.os", "MOBILE_OS_UNDEFINED", "Mobile operating system", "MOBILE_OS_UNDEFINED"],
+		["spec.fqdn", "setting-2.example.test", "Application hostname", "setting-2.example.test"]
+	],
+	"ves.io.schema.nat_policy.API.Get": [
+		["spec.rules", ["{secret}", "{secret}"], "Ordered NAT rules", "2"],
+		["spec.site.refs", [{"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}], "Sites", "{namespace}/reference-2"]
+	],
+	"ves.io.schema.network_connector.API.Get": [
+		["spec.disable_forward_proxy", {"write_only_secret": "{secret}"}, "Forward proxy disabled", "Configured"],
+		["spec.enable_forward_proxy", {"write_only_secret": "{secret}"}, "Forward proxy enabled", "Configured"],
+		["spec.enable_forward_proxy.connection_timeout", 733, "Proxy connection timeout", "733"],
+		["spec.enable_forward_proxy.max_connect_attempts", 734, "Maximum connect attempts", "734"],
+		["spec.enable_forward_proxy.white_listed_ports", ["{secret}"], "Allowlisted proxy ports", "1"],
+		["spec.sli_to_global_dr", {"write_only_secret": "{secret}"}, "Inside to global direct routing", "Configured"],
+		["spec.sli_to_slo_snat", {"write_only_secret": "{secret}"}, "Inside to outside source NAT", "Configured"],
+		["spec.slo_to_global_dr", {"write_only_secret": "{secret}"}, "Outside to global direct routing", "Configured"]
+	],
+	"ves.io.schema.network_firewall.API.Get": [
+		["spec.active_enhanced_firewall_policies.enhanced_firewall_policies", [{"name": "reference-1", "namespace": "{namespace}", "tenant": "{tenant}"}], "Enhanced Firewall Policies", "{namespace}/reference-1"],
+		["spec.active_fast_acls.fast_acls", [{"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}], "Fast ACLs", "{namespace}/reference-2"],
+		["spec.active_forward_proxy_policies.forward_proxy_policies", [{"name": "reference-3", "namespace": "{namespace}", "tenant": "{tenant}"}], "Forward Proxy Policies", "{namespace}/reference-3"],
+		["spec.active_network_policies.network_policies", [{"name": "reference-4", "namespace": "{namespace}", "tenant": "{tenant}"}], "Network Policies", "{namespace}/reference-4"],
+		["spec.disable_fast_acl", {"write_only_secret": "{secret}"}, "Fast ACLs disabled", "Configured"],
+		["spec.disable_forward_proxy_policy", {"write_only_secret": "{secret}"}, "Forward Proxy Policies disabled", "Configured"],
+		["spec.disable_network_policy", {"write_only_secret": "{secret}"}, "Network Policies disabled", "Configured"]
+	],
+	"ves.io.schema.network_interface.API.Get": [
+		["spec.type", "NETWORK_INTERFACE_ETHERNET", "Interface type", "NETWORK_INTERFACE_ETHERNET"],
+		["spec.device_name", "setting-2", "Device", "setting-2"],
+		["spec.is_primary", false, "Primary interface", "No"],
+		["spec.mtu", 734, "MTU", "734"],
+		["spec.priority", 735, "Priority", "735"],
+		["spec.vlan_tag", 736, "VLAN tag", "736"],
+		["spec.vlan_tagging", "NETWORK_INTERFACE_VLAN_TAGGING_DISABLE", "VLAN tagging", "NETWORK_INTERFACE_VLAN_TAGGING_DISABLE"],
+		["spec.DHCP_server", "NETWORK_INTERFACE_DHCP_SERVER_DISABLE", "DHCP server mode", "NETWORK_INTERFACE_DHCP_SERVER_DISABLE"],
+		["spec.dhcp_address", "NETWORK_INTERFACE_DHCP_DISABLE", "DHCP address mode", "NETWORK_INTERFACE_DHCP_DISABLE"],
+		["spec.static_addresses", ["{secret}"], "Static addresses", "1"],
+		["spec.virtual_network", [{"name": "reference-11", "namespace": "{namespace}", "tenant": "{tenant}"}], "Virtual Networks", "{namespace}/reference-11"],
+		["spec.ethernet_interface.vlan_id", 742, "Ethernet VLAN ID", "742"]
+	],
+	"ves.io.schema.network_policy.API.Get": [
+		["spec.rules.ingress_rules", ["{secret}", "{secret}"], "Ingress rules", "2"],
+		["spec.rules.egress_rules", ["{secret}", "{secret}", "{secret}"], "Egress rules", "3"],
+		["spec.endpoint.any", {"write_only_secret": "{secret}"}, "Any endpoint", "Configured"],
+		["spec.endpoint.inside_endpoints", {"write_only_secret": "{secret}"}, "Inside endpoints", "Configured"],
+		["spec.endpoint.outside_endpoints", {"write_only_secret": "{secret}"}, "Outside endpoints", "Configured"],
+		["spec.endpoint.label_selector", {"write_only_secret": "{secret}"}, "Endpoint label selector", "Configured"],
+		["spec.endpoint.prefix_list", {"write_only_secret": "{secret}"}, "Endpoint prefix list", "Configured"]
+	],
+	"ves.io.schema.network_policy_rule.API.Get": [
+		["spec.action", "DENY", "Rule action", "DENY"],
+		["spec.protocol", "ALL", "Transport protocol", "ALL"],
+		["spec.ports", ["{secret}", "{secret}", "{secret}", "{secret}"], "Port entries", "4"],
+		["spec.ip_prefix_set.ref", [{"name": "reference-4", "namespace": "{namespace}", "tenant": "{tenant}"}], "IP Prefix Sets", "{namespace}/reference-4"],
+		["spec.prefix.prefix", ["{secret}"], "IP prefixes", "1"],
+		["spec.prefix_selector.expressions", ["{secret}", "{secret}"], "Prefix selector expressions", "2"]
+	],
+	"ves.io.schema.nfv_service.API.Get": [
+		["spec.f5_big_ip_aws_service", {"write_only_secret": "{secret}"}, "BIG-IP on AWS", "Configured"],
+		["spec.palo_alto_fw_service", {"write_only_secret": "{secret}"}, "Palo Alto firewall", "Configured"],
+		["spec.forwarding_service", {"write_only_secret": "{secret}"}, "Forwarding service", "Configured"],
+		["spec.transparent_service", {"write_only_secret": "{secret}"}, "Transparent service", "Configured"],
+		["spec.node_info", ["{secret}"], "Service nodes", "1"],
+		["spec.endpoint_service", {"write_only_secret": "{secret}"}, "Endpoint service", "Configured"],
+		["spec.endpoint_service.http_port", {"write_only_secret": "{secret}"}, "HTTP service port", "Configured"],
+		["spec.endpoint_service.https_port", {"write_only_secret": "{secret}"}, "HTTPS service port", "Configured"],
+		["spec.https_management", {"write_only_secret": "{secret}"}, "HTTPS management", "Configured"],
+		["spec.disable_https_management", {"write_only_secret": "{secret}"}, "HTTPS management disabled", "Configured"],
+		["spec.enabled_ssh_access", {"write_only_secret": "{secret}"}, "SSH access enabled", "Configured"],
+		["spec.disable_ssh_access", {"write_only_secret": "{secret}"}, "SSH access disabled", "Configured"]
+	],
+	"ves.io.schema.policer.API.Get": [
+		["spec.policer_type", "POLICER_SINGLE_RATE_TWO_COLOR", "Policer type", "POLICER_SINGLE_RATE_TWO_COLOR"],
+		["spec.policer_mode", "POLICER_MODE_NOT_SHARED", "Sharing mode", "POLICER_MODE_NOT_SHARED"],
+		["spec.committed_information_rate", 733, "Committed information rate", "733"],
+		["spec.burst_size", 734, "Burst size", "734"]
+	],
+	"ves.io.schema.shape.bot_defense.protected_application.API.Get": [
+		["spec.region", "US", "Deployment region", "US"],
+		["spec.xc_mesh", {"write_only_secret": "{secret}"}, "XC connector", "Configured"],
+		["spec.xc_mesh.http_load_balancer", {"name": "reference-3", "namespace": "{namespace}", "tenant": "{tenant}"}, "HTTP Load Balancer", "{namespace}/reference-3"],
+		["spec.f5_big_ip", {"write_only_secret": "{secret}"}, "F5 BIG-IP connector", "Configured"],
+		["spec.cloudflare", {"write_only_secret": "{secret}"}, "Cloudflare connector", "Configured"],
+		["spec.cloudfront", {"write_only_secret": "{secret}"}, "CloudFront connector", "Configured"],
+		["spec.custom_connector", {"write_only_secret": "{secret}"}, "Custom connector", "Configured"],
+		["spec.big_ip_iapp", {"write_only_secret": "{secret}"}, "BIG-IP iApp connector", "Configured"],
+		["spec.adobe_commerce_connector", {"write_only_secret": "{secret}"}, "Adobe Commerce connector", "Configured"],
+		["spec.salesforce_commerce_connector", {"write_only_secret": "{secret}"}, "Salesforce Commerce connector", "Configured"],
+		["spec.not_applicable_connector", {"write_only_secret": "{secret}"}, "Connector not applicable", "Configured"]
+	],
+	"ves.io.schema.shape.client_side_defense.protected_domain.API.Get": [
+		["spec.protected_domain", "setting-1.example.test", "Protected domain", "setting-1.example.test"],
+		["spec.date_added", "2032-03-04T05:06:02Z", "Date added", "2032-03-04T05:06:02Z"]
+	],
+	"ves.io.schema.protocol_policer.API.Get": [
+		["spec.protocol_policer", ["{secret}", "{secret}"], "Protocol policers", "2"]
+	],
+	"ves.io.schema.views.proxy.API.Get": [
+		["spec.connection_timeout", 731, "Connect timeout", "731"],
+		["spec.active_forward_proxy_policies.forward_proxy_policies", [{"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}], "Forward Proxy Policies", "{namespace}/reference-2"],
+		["spec.no_forward_proxy_policy", {"write_only_secret": "{secret}"}, "No Forward Proxy Policies", "Configured"],
+		["spec.dynamic_proxy", {"write_only_secret": "{secret}"}, "Dynamic proxy", "Configured"],
+		["spec.http_proxy", {"write_only_secret": "{secret}"}, "HTTP proxy", "Configured"],
+		["spec.tls_intercept", {"write_only_secret": "{secret}"}, "TLS interception", "Configured"],
+		["spec.no_interception", {"write_only_secret": "{secret}"}, "Interception disabled", "Configured"],
+		["spec.site_virtual_sites", {"write_only_secret": "{secret}"}, "Virtual Site placement", "Configured"],
+		["spec.site_local_inside_network", {"write_only_secret": "{secret}"}, "Site-local inside placement", "Configured"],
+		["spec.site_local_network", {"write_only_secret": "{secret}"}, "Site-local placement", "Configured"],
+		["spec.do_not_advertise", {"write_only_secret": "{secret}"}, "Advertising disabled", "Configured"]
+	],
+	"ves.io.schema.public_ip.API.Get": [
+		["spec.ip", "192.0.2.31", "IPv4 address", "192.0.2.31"],
+		["spec.ipv6", "192.0.2.32", "IPv6 address", "192.0.2.32"],
+		["spec.virtual_sites", [{"name": "reference-3", "namespace": "{namespace}", "tenant": "{tenant}"}], "Virtual Sites", "{namespace}/reference-3"]
+	],
+	"ves.io.schema.quota.API.Get": [
+		["spec.api_limits", {"fixture": "{secret}", "{secret}": "{secret}"}, "API limits", "2"],
+		["spec.object_limits", {"fixture": "{secret}", "{secret}": "{secret}"}, "Object limits", "2"],
+		["spec.resource_limits", {"fixture": "{secret}", "{secret}": "{secret}"}, "Resource limits", "2"]
+	],
+	"ves.io.schema.rate_limiter.API.Get": [
+		["spec.limits", ["{secret}", "{secret}"], "Rate-limit entries", "2"],
+		["spec.user_identification", [{"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}], "User Identifications", "{namespace}/reference-2"]
+	],
+	"ves.io.schema.registration.CustomAPI.Get": [
+		["spec.passport.cluster_name", "setting-1", "Requested site name", "setting-1"],
+		["spec.passport.cluster_size", 732, "Requested cluster size", "732"],
+		["spec.passport.cluster_type", "setting-3", "Requested cluster type", "setting-3"],
+		["spec.infra.provider", "UNKNOWN", "Infrastructure provider", "UNKNOWN"],
+		["spec.infra.certified_hw", "setting-5", "Certified Hardware", "setting-5"],
+		["spec.infra.interfaces", {"write_only_secret": "{secret}"}, "Interface configuration received", "Configured"]
+	],
+	"ves.io.schema.report_config.API.Get": [
+		["spec.report_recipients.user_groups", [{"name": "reference-1", "namespace": "{namespace}", "tenant": "{tenant}"}], "Recipient groups", "{namespace}/reference-1"],
+		["spec.waap.current_namespace", {"write_only_secret": "{secret}"}, "Current namespace scope", "Configured"],
+		["spec.waap.namespaces.namespaces", ["{secret}", "{secret}", "{secret}", "{secret}"], "Selected namespaces", "4"],
+		["spec.waap.daily", {"write_only_secret": "{secret}"}, "Daily schedule", "Configured"],
+		["spec.waap.weekly", {"write_only_secret": "{secret}"}, "Weekly schedule", "Configured"],
+		["spec.waap.monthly", {"write_only_secret": "{secret}"}, "Monthly schedule", "Configured"]
+	],
+	"ves.io.schema.route.API.Get": [
+		["spec.routes", ["{secret}", "{secret}"], "Ordered routes", "2"]
+	],
+	"ves.io.schema.secret_management_access.API.Get": [
+		["spec.provider_name", "setting-1", "Provider name", "setting-1"],
+		["spec.access_info.scheme", "HTTP", "Access scheme", "HTTP"],
+		["spec.access_info.tls_config", {"write_only_secret": "{secret}"}, "TLS configured", "Configured"],
+		["spec.where.site", {"write_only_secret": "{secret}"}, "Site placement", "Configured"],
+		["spec.where.virtual_site", {"write_only_secret": "{secret}"}, "Virtual Site placement", "Configured"],
+		["spec.where.virtual_network", {"write_only_secret": "{secret}"}, "Virtual Network placement", "Configured"]
+	],
+	"ves.io.schema.secret_policy.API.Get": [
+		["spec.rule_list.rules", ["{secret}", "{secret}"], "Ordered rules", "2"],
+		["spec.allow_f5xc", true, "F5 XC decryption access", "Yes"],
+		["spec.deletion_time", "2032-03-04T05:06:03Z", "Deletion time", "2032-03-04T05:06:03Z"],
+		["spec.marked_for_delete", true, "Scheduled for deletion", "Yes"],
+		["spec.decrypt_cache_timeout", "925s", "Decrypt cache timeout", "925s"]
+	],
+	"ves.io.schema.secret_policy_rule.API.Get": [
+		["spec.action", "DENY", "Rule action", "DENY"],
+		["spec.client_selector.expressions", ["{secret}", "{secret}", "{secret}"], "Client selector expressions", "3"],
+		["spec.client_name_matcher.exact_values", ["{secret}", "{secret}", "{secret}", "{secret}"], "Exact client matches", "4"],
+		["spec.client_name_matcher.regex_values", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Client regular expressions", "5"]
+	],
+	"ves.io.schema.views.securemesh_site_v2.API.Get": [
+		["spec.site_state", "ONLINE", "Site state", "ONLINE"],
+		["spec.tunnel_type", "SITE_TO_SITE_TUNNEL_IPSEC_OR_SSL", "Tunnel type", "SITE_TO_SITE_TUNNEL_IPSEC_OR_SSL"],
+		["spec.volterra_software_version", "setting-3", "XC software version", "setting-3"],
+		["spec.enable_ha", {"write_only_secret": "{secret}"}, "High availability enabled", "Configured"],
+		["spec.disable_ha", {"write_only_secret": "{secret}"}, "High availability disabled", "Configured"],
+		["spec.aws", {"write_only_secret": "{secret}"}, "AWS deployment", "Configured"],
+		["spec.azure", {"write_only_secret": "{secret}"}, "Azure deployment", "Configured"],
+		["spec.gcp", {"write_only_secret": "{secret}"}, "Google Cloud deployment", "Configured"],
+		["spec.baremetal", {"write_only_secret": "{secret}"}, "Bare-metal deployment", "Configured"],
+		["spec.vmware", {"write_only_secret": "{secret}"}, "VMware deployment", "Configured"],
+		["spec.kvm", {"write_only_secret": "{secret}"}, "KVM deployment", "Configured"],
+		["spec.nutanix", {"write_only_secret": "{secret}"}, "Nutanix deployment", "Configured"],
+		["spec.openstack", {"write_only_secret": "{secret}"}, "OpenStack deployment", "Configured"],
+		["spec.hyper_v", {"write_only_secret": "{secret}"}, "Hyper-V deployment", "Configured"],
+		["spec.equinix", {"write_only_secret": "{secret}"}, "Equinix deployment", "Configured"],
+		["spec.oci", {"write_only_secret": "{secret}"}, "OCI deployment", "Configured"],
+		["spec.aks_k8s", {"write_only_secret": "{secret}"}, "AKS deployment", "Configured"],
+		["spec.eks_k8s", {"write_only_secret": "{secret}"}, "EKS deployment", "Configured"],
+		["spec.gke_k8s", {"write_only_secret": "{secret}"}, "GKE deployment", "Configured"],
+		["spec.oci_k8s", {"write_only_secret": "{secret}"}, "OCI Kubernetes deployment", "Configured"],
+		["spec.openshift_virtualization", {"write_only_secret": "{secret}"}, "OpenShift virtualization deployment", "Configured"],
+		["spec.segment_vrf", ["{secret}", "{secret}", "{secret}"], "Segment VRFs", "3"],
+		["spec.site_errors", ["{secret}", "{secret}", "{secret}", "{secret}"], "Reported errors", "4"]
+	],
+	"ves.io.schema.segment.API.Get": [
+		["spec.enable", {"write_only_secret": "{secret}"}, "Segment enabled", "Configured"],
+		["spec.disable", {"write_only_secret": "{secret}"}, "Segment disabled", "Configured"],
+		["spec.attachments", ["{secret}", "{secret}", "{secret}", "{secret}"], "Attachments", "4"]
+	],
+	"ves.io.schema.segment_connection.API.Get": [
+		["spec.connections", ["{secret}", "{secret}"], "Segment connections", "2"]
+	],
+	"ves.io.schema.sensitive_data_policy.API.Get": [
+		["spec.compliances", ["{secret}", "{secret}"], "Compliance categories", "2"],
+		["spec.custom_data_types", ["{secret}", "{secret}", "{secret}"], "Custom data types", "3"],
+		["spec.disabled_predefined_data_types", ["{secret}", "{secret}", "{secret}", "{secret}"], "Disabled predefined data types", "4"]
+	],
+	"ves.io.schema.service_policy.API.Get": [
+		["spec.rule_list.rules", ["{secret}", "{secret}"], "Ordered rules", "2"],
+		["spec.allow_all_requests", {"write_only_secret": "{secret}"}, "Allow all requests", "Configured"],
+		["spec.deny_all_requests", {"write_only_secret": "{secret}"}, "Deny all requests", "Configured"],
+		["spec.allow_list", {"write_only_secret": "{secret}"}, "Allow-list matching", "Configured"],
+		["spec.deny_list", {"write_only_secret": "{secret}"}, "Deny-list matching", "Configured"],
+		["spec.any_server", {"write_only_secret": "{secret}"}, "Any server", "Configured"],
+		["spec.server_selector.expressions", ["{secret}", "{secret}", "{secret}"], "Server selector expressions", "3"],
+		["spec.server_name_matcher.exact_values", ["{secret}", "{secret}", "{secret}", "{secret}"], "Exact server matches", "4"],
+		["spec.server_name_matcher.regex_values", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Server regular expressions", "5"]
+	],
+	"ves.io.schema.service_policy_rule.API.Get": [
+		["spec.action", "DENY", "Rule action", "DENY"],
+		["spec.log_rule_evaluation", true, "Rule evaluation logging", "Yes"],
+		["spec.expiration_timestamp", "2032-03-04T05:06:03Z", "Expires", "2032-03-04T05:06:03Z"],
+		["spec.any_client", {"write_only_secret": "{secret}"}, "Any client", "Configured"],
+		["spec.any_ip", {"write_only_secret": "{secret}"}, "Any client IP", "Configured"],
+		["spec.client_selector.expressions", ["{secret}", "{secret}"], "Client selector expressions", "2"],
+		["spec.http_method.methods", ["{secret}", "{secret}", "{secret}"], "HTTP method entries", "3"],
+		["spec.path", {"write_only_secret": "{secret}"}, "Path matcher", "Configured"],
+		["spec.port_matcher.ports", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Port entries", "5"],
+		["spec.headers", ["{secret}"], "Header matchers", "1"],
+		["spec.query_params", ["{secret}", "{secret}"], "Query parameter matchers", "2"]
+	],
+	"ves.io.schema.site.API.Get": [
+		["spec.site_state", "ONLINE", "Site state", "ONLINE"],
+		["spec.site_type", "INVALID", "Site type", "INVALID"],
+		["spec.site_subtype", "NO_SUBTYPE", "Site subtype", "NO_SUBTYPE"],
+		["spec.ce_site_mode", "CE_SITE_MODE_INGRESS_EGRESS_GW", "Customer Edge mode", "CE_SITE_MODE_INGRESS_EGRESS_GW"],
+		["spec.tunnel_type", "SITE_TO_SITE_TUNNEL_IPSEC_OR_SSL", "Tunnel type", "SITE_TO_SITE_TUNNEL_IPSEC_OR_SSL"],
+		["spec.volterra_software_version", "setting-6", "XC software version", "setting-6"],
+		["spec.operating_system_version", "9.2024.7", "Operating system version", "9.2024.7"],
+		["spec.main_nodes", ["{secret}", "{secret}", "{secret}", "{secret}"], "Configured nodes", "4"],
+		["spec.connected_re", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Connected Regional Edges", "5"],
+		["spec.local_k8s_access_enabled", true, "Local Kubernetes access", "Yes"],
+		["spec.global_access_k8s_enabled", false, "Global Kubernetes access", "No"]
+	],
+	"ves.io.schema.site_mesh_group.API.Get": [
+		["spec.full_mesh", {"write_only_secret": "{secret}"}, "Full-mesh topology", "Configured"],
+		["spec.hub_mesh", {"write_only_secret": "{secret}"}, "Hub topology", "Configured"],
+		["spec.spoke_mesh", {"write_only_secret": "{secret}"}, "Spoke topology", "Configured"],
+		["spec.spoke_mesh.hub_mesh_group", {"name": "reference-4", "namespace": "{namespace}", "tenant": "{tenant}"}, "Hub Site Mesh Group", "{namespace}/reference-4"],
+		["spec.virtual_site", [{"name": "reference-5", "namespace": "{namespace}", "tenant": "{tenant}"}], "Virtual Sites", "{namespace}/reference-5"],
+		["spec.bfd_enabled", {"write_only_secret": "{secret}"}, "BFD enabled", "Configured"],
+		["spec.bfd_disabled", {"write_only_secret": "{secret}"}, "BFD disabled", "Configured"],
+		["spec.bfd_enabled.multiplier", 738, "BFD multiplier", "738"],
+		["spec.enable_re_fallback", {"write_only_secret": "{secret}"}, "Regional Edge fallback enabled", "Configured"]
+	],
+	"ves.io.schema.subnet.API.Get": [
+		["spec.connect_to_layer2", {"write_only_secret": "{secret}"}, "Layer 2 connection", "Configured"],
+		["spec.connect_to_layer2.layer2_intf_ref", {"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}, "Layer 2 interface", "{namespace}/reference-2"],
+		["spec.connect_to_slo", {"write_only_secret": "{secret}"}, "Site Local Outside connection", "Configured"],
+		["spec.isolated_nw", {"write_only_secret": "{secret}"}, "Isolated network", "Configured"],
+		["spec.site_subnet_params", ["{secret}"], "Site-specific subnet entries", "1"]
+	],
+	"ves.io.schema.tenant_management.tenant_profile.API.Get": [
+		["spec.enable_support_access", false, "Support access enabled", "No"],
+		["spec.ct_groups", ["{secret}", "{secret}", "{secret}"], "Child tenant groups", "3"],
+		["spec.plan", {"name": "reference-3", "namespace": "{namespace}", "tenant": "{tenant}"}, "Plan", "{namespace}/reference-3"]
+	],
+	"ves.io.schema.views.third_party_application.API.Get": [
+		["spec.api_specification.api_definition", {"name": "reference-1", "namespace": "{namespace}", "tenant": "{tenant}"}, "API Definition", "{namespace}/reference-1"],
+		["spec.enable_api_discovery", {"write_only_secret": "{secret}"}, "API discovery enabled", "Configured"],
+		["spec.disable_api_discovery", {"write_only_secret": "{secret}"}, "API discovery disabled", "Configured"],
+		["spec.disable_api_definition", {"write_only_secret": "{secret}"}, "API definition disabled", "Configured"],
+		["spec.sensitive_data_policy.sensitive_data_policy_ref", {"name": "reference-5", "namespace": "{namespace}", "tenant": "{tenant}"}, "Sensitive Data Policy", "{namespace}/reference-5"],
+		["spec.default_sensitive_data_policy", {"write_only_secret": "{secret}"}, "Default Sensitive Data Policy", "Configured"]
+	],
+	"ves.io.schema.token.API.Get": [
+		["spec.state", "UNKNOWN", "Token state", "UNKNOWN"],
+		["spec.type", 732, "Token type code", "732"],
+		["spec.site_name", "setting-3", "Site name", "setting-3"]
+	],
+	"ves.io.schema.trusted_ca_list.API.Get": [
+		["spec.infos", ["{secret}", "{secret}"], "Reported Root CA certificates", "2"]
+	],
+	"ves.io.schema.tunnel.API.Get": [
+		["spec.tunnel_type", "IPSEC_PSK", "Tunnel type", "IPSEC_PSK"],
+		["spec.local_ip.ip_address.auto", {"write_only_secret": "{secret}"}, "Automatic local address", "Configured"],
+		["spec.local_ip.ip_address.ip_address", {"write_only_secret": "{secret}"}, "Configured local address", "Configured"],
+		["spec.local_ip.intf", {"write_only_secret": "{secret}"}, "Local interface", "Configured"],
+		["spec.remote_ip.ip.ipv4", {"write_only_secret": "{secret}"}, "IPv4 remote endpoint", "Configured"],
+		["spec.remote_ip.ip.ipv6", {"write_only_secret": "{secret}"}, "IPv6 remote endpoint", "Configured"],
+		["spec.remote_ip.ip.dual_stack", {"write_only_secret": "{secret}"}, "Dual-stack remote endpoint", "Configured"],
+		["spec.remote_ip.endpoints.endpoints", {"fixture": "{secret}", "{secret}": "{secret}"}, "Remote endpoint mappings", "2"]
+	],
+	"ves.io.schema.usb_policy.API.Get": [
+		["spec.allowed_devices", ["{secret}", "{secret}"], "Allowed device entries", "2"]
+	],
+	"ves.io.schema.user_identification.API.Get": [
+		["spec.rules", ["{secret}", "{secret}"], "Identification rules", "2"]
+	],
+	"ves.io.schema.observability.synthetic_monitor.v1_dns_monitor.API.Get": [
+		["spec.domain", "setting-1.example.test", "Monitored DNS domain", "setting-1.example.test"],
+		["spec.protocol", "UDP", "DNS transport", "UDP"],
+		["spec.record_type", "A", "DNS record type", "A"],
+		["spec.lookup_timeout", 734, "Lookup timeout", "734"],
+		["spec.name_servers", ["{secret}"], "Name servers", "1"],
+		["spec.external_sources", ["{secret}", "{secret}"], "Monitoring sources", "2"],
+		["spec.on_failure_count", 737, "Failure threshold", "737"],
+		["spec.interval_30_secs", {"write_only_secret": "{secret}"}, "30-second interval", "Configured"],
+		["spec.interval_1_min", {"write_only_secret": "{secret}"}, "1-minute interval", "Configured"],
+		["spec.interval_5_mins", {"write_only_secret": "{secret}"}, "5-minute interval", "Configured"],
+		["spec.interval_15_mins", {"write_only_secret": "{secret}"}, "15-minute interval", "Configured"],
+		["spec.interval_30_mins", {"write_only_secret": "{secret}"}, "30-minute interval", "Configured"],
+		["spec.interval_1_hour", {"write_only_secret": "{secret}"}, "1-hour interval", "Configured"],
+		["spec.interval_6_hours", {"write_only_secret": "{secret}"}, "6-hour interval", "Configured"],
+		["spec.interval_12_hours", {"write_only_secret": "{secret}"}, "12-hour interval", "Configured"],
+		["spec.interval_1_day", {"write_only_secret": "{secret}"}, "1-day interval", "Configured"]
+	],
+	"ves.io.schema.observability.synthetic_monitor.v1_http_monitor.API.Get": [
+		["spec.get", {"write_only_secret": "{secret}"}, "GET probe", "Configured"],
+		["spec.head", {"write_only_secret": "{secret}"}, "HEAD probe", "Configured"],
+		["spec.options", {"write_only_secret": "{secret}"}, "OPTIONS probe", "Configured"],
+		["spec.post", {"write_only_secret": "{secret}"}, "POST probe", "Configured"],
+		["spec.put", {"write_only_secret": "{secret}"}, "PUT probe", "Configured"],
+		["spec.patch", {"write_only_secret": "{secret}"}, "PATCH probe", "Configured"],
+		["spec.delete", {"write_only_secret": "{secret}"}, "DELETE probe", "Configured"],
+		["spec.response_timeout", 738, "Response timeout", "738"],
+		["spec.response_codes", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Expected response codes", "5"],
+		["spec.follow_redirects", true, "Follow redirects", "Yes"],
+		["spec.ignore_cert_errors", false, "Ignore certificate errors", "No"],
+		["spec.sni_host", "setting-12.example.test", "TLS SNI host", "setting-12.example.test"],
+		["spec.external_sources", ["{secret}", "{secret}", "{secret}", "{secret}"], "Monitoring sources", "4"],
+		["spec.on_failure_count", 744, "Failure threshold", "744"],
+		["spec.interval_30_secs", {"write_only_secret": "{secret}"}, "30-second interval", "Configured"],
+		["spec.interval_1_min", {"write_only_secret": "{secret}"}, "1-minute interval", "Configured"],
+		["spec.interval_5_mins", {"write_only_secret": "{secret}"}, "5-minute interval", "Configured"],
+		["spec.interval_15_mins", {"write_only_secret": "{secret}"}, "15-minute interval", "Configured"],
+		["spec.interval_30_mins", {"write_only_secret": "{secret}"}, "30-minute interval", "Configured"],
+		["spec.interval_1_hour", {"write_only_secret": "{secret}"}, "1-hour interval", "Configured"],
+		["spec.interval_6_hours", {"write_only_secret": "{secret}"}, "6-hour interval", "Configured"],
+		["spec.interval_12_hours", {"write_only_secret": "{secret}"}, "12-hour interval", "Configured"],
+		["spec.interval_1_day", {"write_only_secret": "{secret}"}, "1-day interval", "Configured"]
+	],
+	"ves.io.schema.virtual_host.API.Get": [
+		["spec.state", "VIRTUAL_HOST_READY", "Deployment state", "VIRTUAL_HOST_READY"],
+		["spec.type", "VIRTUAL_SERVICE", "Virtual Host type", "VIRTUAL_SERVICE"],
+		["spec.proxy", "UDP_PROXY", "Proxy type", "UDP_PROXY"],
+		["spec.domains", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "Configured domains", "5"],
+		["spec.routes", [{"name": "reference-5", "namespace": "{namespace}", "tenant": "{tenant}"}], "Routes", "{namespace}/reference-5"],
+		["spec.advertise_policies", [{"name": "reference-6", "namespace": "{namespace}", "tenant": "{tenant}"}], "Advertise Policies", "{namespace}/reference-6"],
+		["spec.idle_timeout", 737, "Idle timeout", "737"],
+		["spec.connection_idle_timeout", 738, "Connection idle timeout", "738"],
+		["spec.max_requests_per_connection", 739, "Maximum requests per connection", "739"],
+		["spec.auto_cert_info.auto_cert_expiry", "2032-03-04T05:06:10Z", "Automatic certificate expiry", "2032-03-04T05:06:10Z"]
+	],
+	"ves.io.schema.virtual_k8s.API.Get": [
+		["spec.default_flavor_ref", {"name": "reference-1", "namespace": "{namespace}", "tenant": "{tenant}"}, "Default Workload Flavor", "{namespace}/reference-1"],
+		["spec.vsite_refs", [{"name": "reference-2", "namespace": "{namespace}", "tenant": "{tenant}"}], "Virtual Sites", "{namespace}/reference-2"],
+		["spec.disabled", {"write_only_secret": "{secret}"}, "Virtual Kubernetes disabled", "Configured"],
+		["spec.isolated", {"write_only_secret": "{secret}"}, "Isolation configured", "Configured"]
+	],
+	"ves.io.schema.virtual_network.API.Get": [
+		["spec.global_network", {"write_only_secret": "{secret}"}, "Global network", "Configured"],
+		["spec.site_local_network", {"write_only_secret": "{secret}"}, "Site-local network", "Configured"],
+		["spec.site_local_inside_network", {"write_only_secret": "{secret}"}, "Site-local inside network", "Configured"],
+		["spec.static_routes", ["{secret}", "{secret}", "{secret}", "{secret}", "{secret}"], "IPv4 static routes", "5"],
+		["spec.static_v6_routes", ["{secret}"], "IPv6 static routes", "1"]
+	],
+	"ves.io.schema.virtual_site.API.Get": [
+		["spec.site_type", "INVALID", "Site type", "INVALID"],
+		["spec.site_selector.expressions", ["{secret}", "{secret}", "{secret}"], "Selector expressions", "3"]
+	],
+	"ves.io.schema.voltshare_admin_policy.API.Get": [
+		["spec.author_restrictions.allow_all", {"write_only_secret": "{secret}"}, "Allow all authors", "Configured"],
+		["spec.max_validity_duration", "922s", "Maximum validity duration", "922s"],
+		["spec.author_restrictions.allow_list", {"write_only_secret": "{secret}"}, "Author allow list", "Configured"],
+		["spec.author_restrictions.deny_all", {"write_only_secret": "{secret}"}, "Deny all authors", "Configured"],
+		["spec.author_restrictions.deny_list", {"write_only_secret": "{secret}"}, "Author deny list", "Configured"],
+		["spec.user_restrictions", ["{secret}", "{secret}"], "User restrictions", "2"]
+	],
+	"ves.io.schema.waf_exclusion_policy.API.Get": [
+		["spec.waf_exclusion_rules", ["{secret}", "{secret}"], "WAF exclusion rules", "2"]
+	]
+}
