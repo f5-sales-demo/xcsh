@@ -1328,3 +1328,74 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	25_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies current Routed DDoS breadcrumbs and the exact visibility dashboard redirect",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/fixture";
+		const workspace = "/web/workspaces/ddos-and-transit-services";
+		const visibility = workspace + "/infraprotect/visibility";
+		const dashboard = visibility + "/dashboard";
+		const management = workspace + "/manage/firewall_rules/infraprotect_firewall_rule_group";
+		const catalog = new SurveyCatalog({
+			routes: [visibility, dashboard, management].map(template => ({ template, labels: [], kinds: [] })),
+			controls: [],
+		});
+		let marker = "Firewall Rule Groups";
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname.slice(prefix.length);
+				if (path === visibility)
+					return new Response(null, { status: 302, headers: { location: prefix + dashboard } });
+				const links = path === dashboard ? ["DDoS Protection", "Visibility"] : ["Manage", "Firewall Rules", marker];
+				const breadcrumbs = ["Home", "Routed DDoS", ...links]
+					.map(label => '<a href="' + prefix + path + '">' + label + "</a>")
+					.join("");
+				const charts =
+					path === dashboard
+						? "<h2>Traffic by Network</h2><h2>Traffic by Application</h2><h2>Traffic by Zone</h2>"
+						: "";
+				return new Response(
+					'<nav aria-label="Breadcrumb">' + breadcrumbs + "</nav><main><h1>Routed DDoS</h1>" + charts + "</main>",
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async (path: string) => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 3000, action: 1500 },
+					});
+				};
+				expect((await visit(visibility)).result).toMatchObject({ outcome: "redirect", landing: dashboard });
+				expect((await visit(management)).result.outcome).toBe("page-rendered");
+				marker = "Firewall Rulesets";
+				expect((await visit(management)).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
+);

@@ -614,6 +614,35 @@ async function subjectReads(target: Target): Promise<Set<string>> {
 	);
 }
 
+const routedDdosWorkspace = "/web/workspaces/ddos-and-transit-services";
+const routedDdosVisibility = routedDdosWorkspace + "/infraprotect/visibility";
+const routedDdosVisibilityLanding = routedDdosVisibility + "/dashboard";
+const routedDdosManagement = new Map<string, readonly string[]>([
+	["firewall_rules/infraprotect_firewall_rule", ["Firewall Rules", "Firewall Rules"]],
+	["firewall_rules/infraprotect_firewall_rule_group", ["Firewall Rules", "Firewall Rule Groups"]],
+	["firewall_rules/infraprotect_firewall_ruleset", ["Firewall Rules", "Firewall Rulesets"]],
+	["infraprotect_asn", ["ASNs"]],
+	["infraprotect_asn_prefix", ["Prefixes"]],
+	["infraprotect_deny_list_rule", ["Deny List Rules"]],
+	["infraprotect_route_advertisement", ["Route Advertisement"]],
+	["infraprotect_tunnel", ["Tunnels"]],
+]);
+
+function routedDdosDestination(path: string) {
+	if (path === routedDdosVisibility || path === routedDdosVisibilityLanding) {
+		return {
+			landing: routedDdosVisibilityLanding,
+			breadcrumbs: ["Routed DDoS", "DDoS Protection", "Visibility"],
+			headings: ["Routed DDoS", "Traffic by Network", "Traffic by Application", "Traffic by Zone"],
+		};
+	}
+	const manage = routedDdosWorkspace + "/manage/";
+	if (!path.startsWith(manage)) return undefined;
+	const breadcrumb = routedDdosManagement.get(path.slice(manage.length));
+	if (breadcrumb)
+		return { landing: path, breadcrumbs: ["Routed DDoS", "Manage", ...breadcrumb], headings: ["Routed DDoS"] };
+}
+
 function hasMarker(
 	structure: Structure,
 	template: string,
@@ -792,6 +821,7 @@ async function readBotCoverageInventory(target: Target, namespace: string) {
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
+	const routedDdos = routedDdosDestination(path);
 	const siteNamespace = siteMapNamespace(path);
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
 	const accessLogPaths =
@@ -1258,6 +1288,14 @@ export async function visitSurveyPage(target: Target) {
 											: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
+				if (routedDdos) {
+					const breadcrumbs = snapshot.breadcrumbs.slice(-routedDdos.breadcrumbs.length);
+					return (
+						route === routedDdos.landing &&
+						routedDdos.breadcrumbs.every((label, index) => breadcrumbs[index] === label) &&
+						routedDdos.headings.every(heading => snapshot.headings.includes(heading))
+					);
+				}
 				if (botCoverageNamespace)
 					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
 				if (waapPaths && waapScope) {
