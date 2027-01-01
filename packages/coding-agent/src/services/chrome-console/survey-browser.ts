@@ -16,6 +16,7 @@ import {
 } from "./billing-usage-survey";
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
+import { allHttpMonitorsPath, httpMonitorHealthReadPath, httpMonitorViewNamespace } from "./http-monitor-health-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -686,6 +687,10 @@ function hasMarker(
 	return !template.includes(";logsFilter=") || structure.filterRestored;
 }
 
+function isAllMonitorsTab(control: Control): boolean {
+	return control.role === "tab" && /^All Monitors(?: All Monitors)?$/i.test(control.label);
+}
+
 function routePath(href: string, target: Target): string | undefined {
 	const origin = target.proxy.origin;
 	const absolute = href.startsWith("/") && !href.startsWith("//") ? origin + href : href;
@@ -854,10 +859,16 @@ export async function visitSurveyPage(target: Target) {
 	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
 	const botReportNamespace = botReportHistoryNamespace(path);
 	const botReportRead = botReportNamespace ? botReportHistoryReadPath(prefix, botReportNamespace) : undefined;
-	const countedReadPaths =
-		billingPaths ?? (alertsAggregation ? [alertsAggregation] : botReportRead ? [botReportRead] : []);
+	const httpMonitorNamespace = httpMonitorViewNamespace(path);
+	const allMonitors = httpMonitorNamespace ? allHttpMonitorsPath(httpMonitorNamespace) : undefined;
+	const httpMonitorHealthRead = httpMonitorNamespace
+		? httpMonitorHealthReadPath(prefix, httpMonitorNamespace)
+		: undefined;
+	const countedReadPath = alertsAggregation ?? botReportRead ?? httpMonitorHealthRead;
+	const countedReadPaths = billingPaths ?? (countedReadPath ? [countedReadPath] : []);
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
+	const scopedRead = csdRead ?? botReportRead ?? httpMonitorHealthRead;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
 	const readPaths =
 		graphPaths ??
@@ -867,7 +878,7 @@ export async function visitSurveyPage(target: Target) {
 		transitReads ??
 		(alertsAggregation ? [alertsAggregation] : undefined) ??
 		billingPaths ??
-		(csdRead ? [csdRead] : botReportRead ? [botReportRead] : undefined);
+		(scopedRead ? [scopedRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -1144,6 +1155,12 @@ export async function visitSurveyPage(target: Target) {
 			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
 			...(supportRead ? { supportDetailInspected: inspectedReads.has(supportRead) } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
+			...(httpMonitorHealthRead
+				? {
+						httpMonitorHealthReadsRequested: reportReadsRequested,
+						httpMonitorHealthReadsInspected: reportReadsInspected,
+					}
+				: {}),
 			...(botReportRead
 				? {
 						botReportHistoryReadsRequested: reportReadsRequested,
@@ -1498,6 +1515,10 @@ export async function visitSurveyPage(target: Target) {
 				}
 				if (accessLogPaths)
 					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
+				if (allMonitors === path)
+					return (
+						route === path && snapshot.controls.some(control => control.selected && isAllMonitorsTab(control))
+					);
 				if (botReportRead)
 					return (
 						route === path &&
@@ -1693,6 +1714,13 @@ export async function visitSurveyPage(target: Target) {
 					return finish({ outcome: "inconclusive" }, "pending");
 				initial = restored.current;
 			}
+		}
+		if (result.outcome === "page-rendered" && target.discover === false && allMonitors && path !== allMonitors) {
+			const tabs = initial.controls.filter(control => control.action === "select" && isAllMonitorsTab(control));
+			const tab = tabs.length === 1 ? tabs[0] : undefined;
+			const selected = tab && (await activate(tab, initial, [{ control: tab, key: controlKey(tab) }]));
+			if (!selected || landing() !== allMonitors) return finish({ outcome: "inconclusive" }, "pending");
+			collect(selected, []);
 		}
 		if ((result.outcome !== "page-rendered" && result.outcome !== "subject-verified") || target.discover === false)
 			return finish(result, "complete");

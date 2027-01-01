@@ -814,3 +814,58 @@ test.each(["", prefix])("scopes the Bot Defense report history read (%s)", async
 		proxy.close();
 	}
 });
+
+test.each(["", prefix])("binds HTTP Monitor Health to the active All Monitors view (%s)", async scope => {
+	const controller = new AbortController();
+	const dashboard = "/web/workspaces/observability/namespaces/default/synthetic-monitors/http-monitors/dashboard";
+	const monitors = dashboard.replace(/dashboard$/, "all-monitors");
+	const read = scope + "/api/observability/synthetic_monitor/namespaces/default/http-monitors-health";
+	const query = { monitor_names: ["monitor-a", "monitor-b"] };
+	let current = dashboard;
+	const forwarded: Array<{ method: string | undefined; url: string }> = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path: dashboard, currentPage: (): string => proxy.origin + scope + current },
+		fetch: (async (url, init) => {
+			forwarded.push({ method: init?.method, url: String(url) });
+			return Response.json({ items: [{ monitor_name: "monitor-a", health: "healthy" }] });
+		}) as typeof fetch,
+	});
+	const send = async (path = read, value: unknown = query, method = "POST", contentType = "application/json") => {
+		const reply = await fetch(proxy.origin + path, {
+			method,
+			headers: { origin: proxy.origin, cookie: `${SESSION_COOKIE}=${proxy.cookie}`, "content-type": contentType },
+			body: method === "GET" || method === "HEAD" ? undefined : JSON.stringify(value),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send()).toBe(405);
+		current = monitors;
+		expect(await send()).toBe(200);
+		expect(await send(read, { monitor_names: [] })).toBe(400);
+		expect(await send(read, { monitor_names: [1] })).toBe(400);
+		expect(await send(read, { monitor_names: ["outside/path"] })).toBe(400);
+		expect(await send(read, { ...query, namespace: "foreign" })).toBe(400);
+		expect(await send(read, query, "POST", "text/plain")).toBe(415);
+		expect(await send(read, query, "GET")).toBe(405);
+		expect(await send(read, query, "HEAD")).toBe(405);
+		expect(await send(read, query, "PUT")).toBe(405);
+		expect(await send(read + "?extra=true")).toBe(405);
+		expect(await send(read + "/")).toBe(405);
+		expect(await send(read.replace("/default/", "/foreign/"))).toBe(405);
+		expect(await send(read.replace(scope, "/managed_tenant/other"))).toBe(405);
+		current = monitors.replace("/default/", "/foreign/");
+		expect(await send()).toBe(405);
+		expect(forwarded).toEqual([{ method: "POST", url: upstream + read }]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
