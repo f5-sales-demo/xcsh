@@ -74,6 +74,7 @@ import {
 	inventoryBreadcrumbs,
 	inventoryCardRowName,
 	inventoryCardRowNamespace,
+	inventoryFileCollectionNamespace,
 	inventoryObjectPath,
 	inventoryResourceMatchesRoute,
 	inventoryResourceType,
@@ -6491,6 +6492,7 @@ export class AgentSession {
 		const row = card?.rows[target.row];
 		const name = card && inventoryCardRowName(card, target.row);
 		const namespace = card && inventoryCardRowNamespace(card, target.row, route);
+		const collectionNamespace = card && inventoryFileCollectionNamespace(card, route);
 		if (
 			!client ||
 			!context ||
@@ -6505,6 +6507,7 @@ export class AgentSession {
 			!inventoryResourceMatchesRoute(route, target.route) ||
 			(collectionReport && target.rowKey !== (card.rowKeys?.[target.row] ?? undefined)) ||
 			target.namespace !== namespace ||
+			(target.collectionNamespace !== undefined && target.collectionNamespace !== collectionNamespace) ||
 			!name ||
 			!(collectionReport
 				? route.scope.kind === "tenant" || !!namespace
@@ -6565,7 +6568,7 @@ export class AgentSession {
 			new Map(columns.map((column, index) => [column, row?.[index] ?? null])),
 			checkCurrent,
 			signal,
-			options,
+			{ ...options, collectionNamespace },
 		);
 	}
 

@@ -82,12 +82,14 @@ export async function readInventoryResourceDocument(
 	signal: AbortSignal,
 	{
 		console,
+		collectionNamespace,
 		site,
 		siteSummary = false,
 		analyze,
 		title = `${scope.namespace}/${name}`,
 	}: {
 		console?: ConsoleContext;
+		collectionNamespace?: string;
 		site?: string;
 		title?: string;
 		siteSummary?: boolean;
@@ -100,7 +102,17 @@ export async function readInventoryResourceDocument(
 		route.reader?.kind === "openapi-files" ||
 		(route.reader?.kind === "collection" && isWaapProfilePath(route.reader.path))
 	)
-		return readWaapResourceDocument(client, route, name, scope, checkCurrent, signal, console, analyze);
+		return readWaapResourceDocument(
+			client,
+			route,
+			name,
+			scope,
+			checkCurrent,
+			signal,
+			console,
+			analyze,
+			collectionNamespace,
+		);
 	if (route.reader?.kind !== "collection") return;
 	const { path } = route.reader;
 	if (path === TCP_LOAD_BALANCER_COLLECTION_PATH || path === UDP_LOAD_BALANCER_COLLECTION_PATH)
