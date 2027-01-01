@@ -7,6 +7,7 @@ import {
 	HOME,
 	SESSION_COOKIE,
 	siteMapGraphPaths,
+	surveyConsoleRequest,
 } from "../src/services/chrome-console/routes";
 import {
 	TRANSIT_USAGE,
@@ -516,5 +517,37 @@ test("binds the Client-Side Defense dashboard's high-risk read to its active nam
 	} finally {
 		controller.abort();
 		proxy.close();
+	}
+});
+
+test.each(["", prefix])("permits the exact Billing and Device Intelligence document state (%s)", scope => {
+	const billing = "/web/workspaces/billing/catalog/workspaces";
+	const device = "/web/workspaces/bot-defense/namespaces/example/overview/device-intelligence";
+	const billingState = ";id=distributed-cloud";
+	const trafficFilter = ";trafficTypeFilter=%5B%22Human%22%5D";
+	for (const [page, state] of [
+		[billing, billingState],
+		[device, trafficFilter],
+	]) {
+		expect(surveyConsoleRequest("GET", scope + page + state, scope, true)).toEqual({
+			path: scope + page,
+			query: "",
+			kind: "page",
+		});
+		expect(surveyConsoleRequest("HEAD", scope + page + state, scope, true)?.path).toBe(scope + page);
+		expect(surveyConsoleRequest("GET", scope + page + state, scope, false)).toBeUndefined();
+		expect(surveyConsoleRequest("POST", scope + page + state, scope, true)).toBeUndefined();
+		expect(surveyConsoleRequest("GET", "/managed_tenant/foreign" + page + state, scope, true)).toBeUndefined();
+		expect(surveyConsoleRequest("GET", scope + page + state + ";other=true", scope, true)).toBeUndefined();
+	}
+	for (const target of [
+		scope + billing + ";id=../other",
+		scope + billing + ";id=%2Fweb",
+		scope + device + ";trafficTypeFilter=%5B%22other%22%5D",
+		scope + device + billingState,
+		scope + billing + trafficFilter,
+		scope + "/web/workspaces/billing/catalog/create" + billingState,
+	]) {
+		expect(surveyConsoleRequest("GET", target, scope, true)).toBeUndefined();
 	}
 });
