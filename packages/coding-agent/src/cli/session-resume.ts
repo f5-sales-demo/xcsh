@@ -76,7 +76,7 @@ async function tenantResume(file: string, expected?: Pick<SessionInfo, "id" | "f
 	) {
 		throw new CliUsageError("The selected tenant session changed. Select it again.");
 	}
-	const binding = header.contextBinding;
+	const binding = header.loginBinding;
 	if (isPreviousManagedTenantLayout(header)) {
 		throw new CliUsageError("This managed tenant journal belongs to the previous alpha workspace layout.");
 	}
@@ -89,7 +89,7 @@ async function tenantResume(file: string, expected?: Pick<SessionInfo, "id" | "f
 	) {
 		throw new CliUsageError("The saved tenant session has an invalid profile binding.");
 	}
-	const routeName = entries.findLast(entry => entry.type === "context_change")?.managedRoute;
+	const routeName = entries.findLast(entry => entry.type === "login_change")?.managedRoute;
 	const managed = {
 		kind: "managed" as const,
 		routeName,

@@ -55,7 +55,7 @@ describe("xcsh security: token never in output", () => {
 
 		testDir = path.join(os.tmpdir(), "test-xcsh-security", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 
@@ -95,7 +95,7 @@ describe("xcsh security: token never in output", () => {
 		}
 	});
 
-	it("/context show output never contains full token (128-char token)", async () => {
+	it("/login show output never contains full token (128-char token)", async () => {
 		const longTokenContext = { ...TEST_CONTEXT, name: "long-tok", apiToken: TEST_LONG_TOKEN };
 		writeContext(xcshContextsDir, longTokenContext);
 		writeActiveContext(xcshConfigDir, "long-tok");
@@ -104,7 +104,7 @@ describe("xcsh security: token never in output", () => {
 		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
+		await handleContextCommand({ name: "context", args: "show", text: "/login show" }, ctx);
 
 		expect(ctx.messages[0].type).toBe("status");
 		expect(ctx.messages[0].text).not.toContain(TEST_LONG_TOKEN);
@@ -112,7 +112,7 @@ describe("xcsh security: token never in output", () => {
 		expect(ctx.messages[0].text).toContain("••••");
 	});
 
-	it("/context status output never contains full token", async () => {
+	it("/login status output never contains full token", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
@@ -120,13 +120,13 @@ describe("xcsh security: token never in output", () => {
 		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "status", text: "/context status" }, ctx);
+		await handleContextCommand({ name: "context", args: "status", text: "/login status" }, ctx);
 
 		expect(ctx.messages[0].type).toBe("status");
 		expect(ctx.messages[0].text).not.toContain(TEST_CONTEXT.apiToken);
 	});
 
-	it("/context list output never contains any token", async () => {
+	it("/login list output never contains any token", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
@@ -134,7 +134,7 @@ describe("xcsh security: token never in output", () => {
 		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
+		await handleContextCommand({ name: "context", args: "list", text: "/login list" }, ctx);
 
 		expect(ctx.messages[0].text).not.toContain(TEST_CONTEXT.apiToken);
 	});
@@ -190,7 +190,7 @@ describe("xcsh security: sensitive env var masking", () => {
 
 		testDir = path.join(os.tmpdir(), "test-xcsh-mask", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 
@@ -212,7 +212,7 @@ describe("xcsh security: sensitive env var masking", () => {
 		}
 	});
 
-	it("XCSH_CONSOLE_PASSWORD is masked in /context show output", async () => {
+	it("XCSH_CONSOLE_PASSWORD is masked in /login show output", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT_WITH_ENV);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT_WITH_ENV.name);
 
@@ -220,7 +220,7 @@ describe("xcsh security: sensitive env var masking", () => {
 		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
+		await handleContextCommand({ name: "context", args: "show", text: "/login show" }, ctx);
 
 		const output = ctx.messages[0].text;
 		// Full password must NOT appear
@@ -232,7 +232,7 @@ describe("xcsh security: sensitive env var masking", () => {
 		expect(output).toContain("test-lb");
 	});
 
-	it("/context show displays tenant derived from URL", async () => {
+	it("/login show displays tenant derived from URL", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT_WITH_ENV);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT_WITH_ENV.name);
 
@@ -240,7 +240,7 @@ describe("xcsh security: sensitive env var masking", () => {
 		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
+		await handleContextCommand({ name: "context", args: "show", text: "/login show" }, ctx);
 
 		const output = ctx.messages[0].text;
 		const plain = Bun.stripANSI(output);
@@ -265,7 +265,7 @@ describe("xcsh security: TUI sanitization", () => {
 
 		testDir = path.join(os.tmpdir(), "test-xcsh-tui", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 
@@ -287,7 +287,7 @@ describe("xcsh security: TUI sanitization", () => {
 		}
 	});
 
-	it("/context show reports invalid context fields without control characters", async () => {
+	it("/login show reports invalid context fields without control characters", async () => {
 		// Write context with embedded control characters via direct file write
 		const malicious = {
 			name: "evil",
@@ -307,7 +307,7 @@ describe("xcsh security: TUI sanitization", () => {
 		await expect(service.activateSavedSelection()).rejects.toThrow("invalid");
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "show evil", text: "/context show evil" }, ctx);
+		await handleContextCommand({ name: "context", args: "show evil", text: "/login show evil" }, ctx);
 
 		const output = ctx.messages[0].text;
 		// Control characters should be stripped — no tabs or carriage returns
@@ -315,7 +315,7 @@ describe("xcsh security: TUI sanitization", () => {
 		expect(output).toContain("not found or invalid");
 	});
 
-	it("/context list strips control characters from context fields", async () => {
+	it("/login list strips control characters from context fields", async () => {
 		const malicious = {
 			name: "evil",
 			apiUrl: "https://evil.io\r\nINJECTED",
@@ -334,7 +334,7 @@ describe("xcsh security: TUI sanitization", () => {
 		await expect(service.activateSavedSelection()).rejects.toThrow("invalid");
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
+		await handleContextCommand({ name: "context", args: "list", text: "/login list" }, ctx);
 
 		const output = ctx.messages[0].text;
 		const plain = output.replace(/\x1b\[[0-9;]*m/g, "");
@@ -359,7 +359,7 @@ describe("xcsh security: path traversal prevention", () => {
 
 		testDir = path.join(os.tmpdir(), "test-xcsh-security-pt", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		_xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		_xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 

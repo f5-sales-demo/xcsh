@@ -136,7 +136,7 @@ Secret protection is active. They appear as `#XXXX#` tokens. Pass placeholders t
 {{/if}}
 
 {{#if context}}
-Active F5 XC context: tenant {{context.tenant}}, namespace {{context.namespace}}, credentials
+Active F5 XC login profile: tenant {{context.tenant}}, namespace {{context.namespace}}, credentials
 {{context.credentialSource}} ({{context.authStatus}}). Keep every API operation anchored to this context.
 {{/if}}
 

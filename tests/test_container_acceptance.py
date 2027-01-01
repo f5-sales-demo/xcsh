@@ -308,7 +308,7 @@ class AcceptanceTests(unittest.TestCase):
         assert acceptance.live_evidence(calls, results, "f5")
         calls["inventory"]["args"]["command"] = "printf LIVE_F5_OK"
         assert not acceptance.live_evidence(calls, results, "f5")
-        calls["inventory"] = {"toolName": "xcsh_context", "args": {"action": "show"}}
+        calls["inventory"] = {"toolName": "xcsh_login", "args": {"action": "show"}}
         assert not acceptance.live_evidence(calls, results, "f5")
         calls["inventory"] = {
             "toolName": "xcsh_api",

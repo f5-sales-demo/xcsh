@@ -14,7 +14,7 @@ export function formatBlindfoldHelp(argv: readonly string[], bin: string): strin
 	if (compatibility && argv[1] && !["secrets", "-h", "--help"].includes(argv[1]))
 		throw new CliUsageError("Only request secrets is supported");
 	if (!operation || ["--help", "-h"].includes(operation)) {
-		return `${bin} ${compatibility ? "request secrets" : "blindfold"} ${compatibility ? "get-public-key | get-policy-document | encrypt" : "public-key | policy | encrypt | certificate | create | replace | ensure"}\nUse an operation followed by --help. Authentication uses xcsh context.\n`;
+		return `${bin} ${compatibility ? "request secrets" : "blindfold"} ${compatibility ? "get-public-key | get-policy-document | encrypt" : "public-key | policy | encrypt | certificate | create | replace | ensure"}\nUse an operation followed by --help. Authentication uses xcsh login.\n`;
 	}
 	if (
 		!["public-key", "policy", "encrypt", "certificate", "create", "replace", "ensure"].includes(operation) ||

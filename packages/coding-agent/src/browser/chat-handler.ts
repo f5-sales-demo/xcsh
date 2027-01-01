@@ -792,7 +792,7 @@ export function requireHttpsUrl(raw: string): string {
  * provider-5xx instead of crossing the runtime boundary as raw text. */
 export function classifyChatErrorReason(message: string): ChatErrorReason {
 	const m = message.toLowerCase();
-	if (/\btoken\b[^.]*\b(expir|invalid)|\b(expir|invalid)[^.]*\btoken\b|aws sso|\/context (create|validate)/.test(m)) {
+	if (/\btoken\b[^.]*\b(expir|invalid)|\b(expir|invalid)[^.]*\btoken\b|aws sso|\/login (create|validate)/.test(m)) {
 		return "token-expired";
 	}
 	if (

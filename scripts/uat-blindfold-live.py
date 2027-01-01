@@ -23,7 +23,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", required=True, type=Path)
     parser.add_argument("--run-dir", required=True, type=Path)
-    parser.add_argument("--context", required=True)
+    parser.add_argument("--login-profile", required=True)
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--retain-hours", type=int, default=0)
@@ -39,7 +39,7 @@ def main():
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith(("XCSH_API_", "XCSH_CONTEXT_", "VES_"))
+        if not k.startswith(("XCSH_API_", "XCSH_LOGIN_", "XCSH_CONTEXT_", "VES_"))
     }
     name = "xcsh-bf-4803-" + secrets.token_hex(6)
     domain = name + ".example.test"
@@ -84,7 +84,10 @@ def main():
 
     # Inspect a selected native context privately; assert native retrieval before resource writes.
     context = json.loads(
-        run("context", ["context", "export", args.context, "--json", "--include-token"])
+        run(
+            "context",
+            ["login", "export", args.login_profile, "--json", "--include-token"],
+        )
     )
 
     def find(value, key):
@@ -120,19 +123,15 @@ def main():
         "XCSH_API_TOKEN": token,
         "XCSH_NAMESPACE": args.namespace,
     }
-    run(
-        "context-link",
-        [
-            "context",
-            "link",
-            "blindfold-4803",
-            args.context,
-            "--source",
-            "local",
-            "--json",
-        ],
-    )
-    selected = ["--context-name", "blindfold-4803"]
+    profile_id = find(context, "id")
+    if not profile_id:
+        raise RuntimeError("Login export did not identify the selected profile")
+    selected = [
+        "--login-profile",
+        args.login_profile,
+        "--expect-login-profile",
+        profile_id,
+    ]
     headers = {"Authorization": "APIToken " + token, "Content-Type": "application/json"}
 
     def get(kind):

@@ -164,12 +164,12 @@ for (const capability of ["agent", "chat"] as const) {
 		const environment = {
 			XCSH_API_URL: "https://example-corp.example.test",
 			XCSH_API_TOKEN: "synthetic-token",
-			XCSH_CONTEXT_NAME: "example-corp",
+			XCSH_LOGIN_PROFILE: "example-corp",
 			XCSH_TENANT: "example-corp",
 			XCSH_NAMESPACE: "demo-app",
 		};
 		const settings = Settings.isolated({
-			"xcsh.contextAuthority": "context",
+			"xcsh.loginAuthority": "profile",
 			"bash.environment": environment,
 			"retry.enabled": false,
 		});

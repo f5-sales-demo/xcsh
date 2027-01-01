@@ -8,7 +8,7 @@ import { dnsName } from "../services/certificate-dns-wire";
 import { shouldRetryCertificateTls, verifyCertificateTls } from "../services/certificate-tls";
 import { type ContextExecutionSnapshot, captureNextContextExecution } from "../services/context-execution";
 import { XCSHApiClient } from "../services/xcsh-api-client";
-import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "../services/xcsh-env";
+import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_LOGIN_PROFILE, XCSH_NAMESPACE } from "../services/xcsh-env";
 import type { ToolSession } from ".";
 import { CertificateRepairs } from "./certificate-repair";
 import {
@@ -234,7 +234,7 @@ function scopeKey(snapshot: ContextExecutionSnapshot) {
 				snapshot.delegatedTenant?.tenantId,
 				env[XCSH_API_URL]?.replace(/\/+$/, ""),
 				env[XCSH_API_TOKEN],
-				env[XCSH_CONTEXT_NAME],
+				env[XCSH_LOGIN_PROFILE],
 				env[XCSH_NAMESPACE],
 			]),
 		)
@@ -441,7 +441,7 @@ export class CertificateWorkflow {
 		const env = snapshot.environment;
 		const apiUrl = env[XCSH_API_URL];
 		const apiToken = env[XCSH_API_TOKEN];
-		if (!apiUrl || !apiToken) throw new Error("Connect an XC context before checking a certificate.");
+		if (!apiUrl || !apiToken) throw new Error("Connect an XC login profile before checking a certificate.");
 		const url = URL.parse(apiUrl);
 		if (url?.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash)
 			throw new Error("The XC certificate workflow requires a valid HTTPS API origin.");
@@ -450,7 +450,7 @@ export class CertificateWorkflow {
 			readScope &&
 			(snapshot.authority !== "context" ||
 				snapshot.delegatedTenant ||
-				!readScope.matches(apiUrl, env[XCSH_CONTEXT_NAME], env[XCSH_NAMESPACE], apiToken))
+				!readScope.matches(apiUrl, env[XCSH_LOGIN_PROFILE], env[XCSH_NAMESPACE], apiToken))
 		)
 			throw new Error(readScope.explanation);
 		const client = new XCSHApiClient({
@@ -474,7 +474,7 @@ export class CertificateWorkflow {
 		const scope = {
 			apiBase,
 			tenantId,
-			contextName: env[XCSH_CONTEXT_NAME],
+			contextName: env[XCSH_LOGIN_PROFILE],
 			stateDir: process.env.XCSH_REPLACEMENT_STATE_DIR,
 		};
 		const headers = { Authorization: `APIToken ${env[XCSH_API_TOKEN]}`, Accept: "application/json" };
@@ -520,7 +520,7 @@ export class CertificateWorkflow {
 			loadReplacement: (target, id) => loadCertificateReplacement({ ...scope, resourcePath: target.path }, id),
 			recreate: async (target, preview, prepared, signal) => {
 				if (!current() || XcApiReadScope.load() || !apiBase || !env[XCSH_API_TOKEN]) {
-					throw new Error("Certificate replacement requires an active mutation-capable XC context.");
+					throw new Error("Certificate replacement requires an active mutation-capable XC login profile.");
 				}
 				const result = await checkImmutableMutation({
 					...scope,
@@ -689,7 +689,7 @@ export class CertificateWorkflow {
 			elapsedSeconds: 0,
 			requests,
 			timeline,
-			next: "Check the active XC context and retry.",
+			next: "Check the active XC login profile and retry.",
 		};
 		const read: CertificateRequest = async (path, readSignal, payload) => {
 			if (!this.#current(admission)) throw new Error("The active XC scope changed.");

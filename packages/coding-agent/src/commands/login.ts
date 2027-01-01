@@ -10,11 +10,11 @@ import {
 } from "../services/context-operations";
 import { ContextError, ContextService } from "../services/xcsh-context";
 
-export default class Context extends Command {
-	static description = "Manage saved F5 XC contexts without menus or model inference";
+export default class Login extends Command {
+	static description = "Manage saved F5 XC login profiles without menus or model inference";
 	static args = {
 		action: Args.string({ description: `Action (${[...CONTEXT_ACTIONS, "scim"].join(", ")})` }),
-		target: Args.string({ description: "Context selector (create: HTTPS URL, import: file or - for stdin)" }),
+		target: Args.string({ description: "Login profile selector (create: HTTPS URL, import: file or - for stdin)" }),
 		value: Args.string({ description: "Environment or SCIM action" }),
 		values: Args.string({ multiple: true, description: "Environment assignments or names" }),
 	};
@@ -28,23 +28,23 @@ export default class Context extends Command {
 		"include-token": Flags.boolean({ description: "Explicitly include secrets in exported bundle" }),
 	};
 	async run(): Promise<void> {
-		const { args, flags } = await this.parse(Context);
+		const { args, flags } = await this.parse(Login);
 		const action = (args.action ?? "list") as ContextAction | "scim";
 		if (action !== "scim" && !CONTEXT_ACTIONS.includes(action))
-			throw new CliUsageError("Unknown context action. Run xcsh context --help.");
+			throw new CliUsageError("Unknown login action. Run xcsh login --help.");
 		if (action === "create" && (!args.target || args.value || flags.url || !flags["token-stdin"]))
-			throw new CliUsageError("Use context create URL --token-stdin");
+			throw new CliUsageError("Use xcsh login create URL --token-stdin");
 		if (flags.url !== undefined && action !== "edit") throw new CliUsageError("--url applies only to edit.");
 		if (flags.confirm && action !== "delete") throw new CliUsageError("--confirm applies only to delete.");
 		if (flags.clear && (action !== "default" || args.target))
-			throw new CliUsageError("Use context default --clear without a selector.");
+			throw new CliUsageError("Use xcsh login default --clear without a selector.");
 		if (!["list", "import", "export", "default"].includes(action) && !args.target)
-			throw new CliUsageError(`context ${action} requires a selector`);
-		if (action === "list" && args.target) throw new CliUsageError("Use context list [--json].");
+			throw new CliUsageError(`xcsh login ${action} requires a selector`);
+		if (action === "list" && args.target) throw new CliUsageError("Use xcsh login list [--json].");
 		if (action === "edit" && !flags.url && !flags["token-stdin"])
-			throw new CliUsageError("context edit requires --url or --token-stdin");
-		if (action === "delete" && !flags.confirm) throw new CliUsageError("context delete requires --confirm");
-		if (action === "import" && !args.target) throw new CliUsageError("context import requires FILE or -");
+			throw new CliUsageError("xcsh login edit requires --url or --token-stdin");
+		if (action === "delete" && !flags.confirm) throw new CliUsageError("xcsh login delete requires --confirm");
+		if (action === "import" && !args.target) throw new CliUsageError("xcsh login import requires FILE or -");
 		const scimAction = args.value;
 		if (action === "scim") {
 			if (
@@ -53,7 +53,7 @@ export default class Context extends Command {
 				flags.url !== undefined ||
 				flags.confirm
 			)
-				throw new CliUsageError("Use context scim SELECTOR set --token-stdin, validate, or remove.");
+				throw new CliUsageError("Use xcsh login scim SELECTOR set --token-stdin, validate, or remove.");
 		}
 		if (flags["token-stdin"] && !["create", "edit", "scim"].includes(action))
 			throw new CliUsageError("--token-stdin applies only to create, edit, or scim set");
@@ -66,7 +66,7 @@ export default class Context extends Command {
 		let unset: string[] | undefined;
 		if (action === "env" && args.value) {
 			if (args.value === "set") {
-				if (!args.values?.length) throw new CliUsageError("context env SELECTOR set requires KEY=VALUE");
+				if (!args.values?.length) throw new CliUsageError("xcsh login env SELECTOR set requires KEY=VALUE");
 				env = {};
 				for (const assignment of args.values) {
 					const index = assignment.indexOf("=");
@@ -74,9 +74,9 @@ export default class Context extends Command {
 					env[assignment.slice(0, index)] = assignment.slice(index + 1);
 				}
 			} else if (args.value === "unset") {
-				if (!args.values?.length) throw new CliUsageError("context env SELECTOR unset requires keys");
+				if (!args.values?.length) throw new CliUsageError("xcsh login env SELECTOR unset requires keys");
 				unset = args.values;
-			} else if (args.value !== "list") throw new CliUsageError("context env action must be list, set or unset");
+			} else if (args.value !== "list") throw new CliUsageError("xcsh login env action must be list, set or unset");
 		}
 		try {
 			let bundle: unknown;
@@ -137,9 +137,9 @@ export default class Context extends Command {
 	}
 }
 
-export class ContextValidateHelp extends Command {
-	static description = "Check connectivity of a saved context without switching the active context";
-	static args = { selector: Context.args.target };
-	static flags = { json: Context.flags.json };
+export class LoginValidateHelp extends Command {
+	static description = "Check connectivity of a saved F5 login profile without switching the active login profile";
+	static args = { selector: Login.args.target };
+	static flags = { json: Login.flags.json };
 	async run(): Promise<void> {}
 }

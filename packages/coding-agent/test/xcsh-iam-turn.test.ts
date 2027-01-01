@@ -101,11 +101,11 @@ async function fixture(
 			slashCommands: [],
 			enableLsp: false,
 		}));
-		settings.override("xcsh.contextAuthority", "context");
+		settings.override("xcsh.loginAuthority", "profile");
 		settings.override("bash.environment", {
 			XCSH_API_URL: host,
 			XCSH_API_TOKEN: "synthetic-api-token",
-			XCSH_CONTEXT_NAME: "fixture",
+			XCSH_LOGIN_PROFILE: "fixture",
 			XCSH_TENANT: "fixture",
 			XCSH_NAMESPACE: "default",
 		});

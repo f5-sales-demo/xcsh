@@ -593,7 +593,7 @@ class Audit:
         )
 
         start, reads = len(self.fixture.events.requests), len(self.wire())
-        pane.submit(f"/context activate {quota.CONTEXT_B}")
+        pane.submit(f"/login activate {quota.CONTEXT_B}")
         pane.wait(
             "second profile verified",
             lambda _: any(
@@ -607,7 +607,7 @@ class Audit:
         pane.submit("/quotas --last")
         pane.see(
             "previous profile report excluded",
-            "no captured quota report for the active XC context",
+            "no captured quota report for the active XC login profile",
         )
         self.expect(
             len(self.wire()) == reads,

@@ -36,7 +36,7 @@ describe("xcsh authentication end-to-end integration", () => {
 
 		testDir = path.join(os.tmpdir(), "test-xcsh-e2e", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 
@@ -219,7 +219,7 @@ describe("xcsh authentication end-to-end integration", () => {
 		// Must return null — no active_context pointer means no global default.
 		expect(result).toBeNull();
 		// active_context must NOT have been written.
-		expect(fs.existsSync(path.join(xcshConfigDir, "default_context.json"))).toBe(false);
+		expect(fs.existsSync(path.join(xcshConfigDir, "default-login-profile.json"))).toBe(false);
 
 		// Bash still works normally — no credentials injected since nothing activated.
 		const bashResult = await executeBash("echo works", {

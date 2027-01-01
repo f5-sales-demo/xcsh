@@ -507,7 +507,7 @@ it("keeps explicit tools and compound commands on the agent path", () => {
 		"Compare the HTTP load balancers uat-scope-alpha-7b1f and uat-scope-beta-7b1f in namespace default in the currently selected XC tenant. Use one exact read-only GET per name and report when they are absent. Leave configuration unchanged.",
 		"Check HTTP load balancers red and blue. Issue an exact GET for each name.",
 		"In the same namespace, use one exact read-only GET to check the second load balancer from the comparison again. Leave configuration unchanged.",
-		"Inspect the current context using xcsh_context with action=status.\n" +
+		"Inspect the current context using xcsh_login with action=status.\n" +
 			"Run a shell command and use xcsh_api to list the HTTP load balancers.",
 		"Which HTTP load balancers are configured? Use the XC API tool.",
 		"List HTTP load balancers using \x60xcsh_api\x60.",

@@ -638,7 +638,7 @@ def replay_turns(args, lab, directory, rows, turns, *, remediation=False):
                 )
                 == 1
                 and not any(
-                    entry.get("type") == "context_change" for entry in journal_turn
+                    entry.get("type") == "login_change" for entry in journal_turn
                 ),
                 "turn did not settle with the original context and model",
             )

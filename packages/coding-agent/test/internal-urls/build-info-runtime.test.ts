@@ -385,9 +385,9 @@ describe("renderAboutDoc platform context section", () => {
 	it("renders the unconfigured message when context is null", () => {
 		const doc = renderAboutDoc(fakeBuildInfo(), null, null, null);
 		expect(doc).toContain("## Current Platform Context");
-		expect(doc).toContain("No F5 XC context active");
-		expect(doc).toContain("/context create");
-		expect(doc).toContain("/context activate");
+		expect(doc).toContain("No F5 XC login profile active");
+		expect(doc).toContain("/login create");
+		expect(doc).toContain("/login activate");
 	});
 
 	it("renders tenant/namespace/status/source when a context is active with fresh latency", () => {
@@ -437,7 +437,7 @@ describe("renderAboutDoc platform context section", () => {
 			isConfigured: false,
 		};
 		const doc = renderAboutDoc(fakeBuildInfo(), context, null, null);
-		expect(doc).toContain("No F5 XC context active");
+		expect(doc).toContain("No F5 XC login profile active");
 	});
 
 	it("omits '(name: ...)' suffix when credential source is not 'context'", () => {
@@ -458,7 +458,7 @@ describe("renderAboutDoc platform context section", () => {
 	it("renders platform context for env-backed sessions with no activeContextName", () => {
 		// Regression test: xcsh launched with XCSH_API_URL / XCSH_API_TOKEN has isConfigured=true,
 		// credentialSource='environment', a derived tenant, and activeContextName=null. Previously
-		// the guard rejected this case and printed "the guard rejected this case and printed "No F5 XC context active"; now it should render
+		// the guard rejected this case and printed "the guard rejected this case and printed "No F5 XC login profile active"; now it should render
 		// the configured section so users see the tenant/namespace they're actually connected to.
 		const context: ContextStatus = {
 			activeContextName: null,
@@ -477,7 +477,7 @@ describe("renderAboutDoc platform context section", () => {
 		// No `(name: ...)` suffix for env-only, since there's no context name to show.
 		expect(doc).not.toContain("environment (name:");
 		// Must NOT fall through to the unconfigured message.
-		expect(doc).not.toContain("No F5 XC context active");
+		expect(doc).not.toContain("No F5 XC login profile active");
 	});
 });
 

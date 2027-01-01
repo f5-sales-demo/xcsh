@@ -16,7 +16,7 @@ import {
 	type TenantOverviewReport,
 } from "../services/tenant-overview";
 import { formatOverviewScalar, tenantOverviewFieldIds, tenantOverviewFields } from "../services/tenant-overview-fields";
-import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME } from "../services/xcsh-env";
+import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_LOGIN_PROFILE } from "../services/xcsh-env";
 import type { ToolSession } from "./index";
 
 const fieldId = Type.Union(tenantOverviewFieldIds.map(id => Type.Literal(id)));
@@ -47,7 +47,7 @@ export function takeTenantOverviewPresentation(details: unknown): TenantOverview
 export function tenantOverviewBinding(snapshot: Parameters<typeof contextExecutionScope>[0]): string | undefined {
 	const scope = contextExecutionScope(snapshot);
 	if (!scope || !snapshot) return;
-	return JSON.stringify([snapshot.environment[XCSH_CONTEXT_NAME], scope, snapshot.delegatedTenant?.tenantId]);
+	return JSON.stringify([snapshot.environment[XCSH_LOGIN_PROFILE], scope, snapshot.delegatedTenant?.tenantId]);
 }
 
 function markdownValue(text: string): string {
@@ -102,7 +102,7 @@ export class XcshTenantOverviewTool implements AgentTool<typeof parameters> {
 		const binding = tenantOverviewBinding(snapshot);
 		if (!binding || !snapshot.environment[XCSH_API_URL] || !snapshot.environment[XCSH_API_TOKEN]) {
 			return {
-				content: [{ type: "text", text: "Choose an F5 XC profile with /context first." }],
+				content: [{ type: "text", text: "Choose an F5 XC profile with /login first." }],
 				details: undefined,
 			};
 		}

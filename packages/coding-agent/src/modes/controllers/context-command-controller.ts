@@ -106,14 +106,14 @@ export class ContextCommandController {
 		if (sub === "-" && tokens.length === 1) return this.#activate(undefined, true);
 		const readSelector = () => {
 			const [, selector] = tokens;
-			if (!selector || tokens.length !== 2) throw new ContextError(`Usage: /context ${sub} SELECTOR`);
+			if (!selector || tokens.length !== 2) throw new ContextError(`Usage: /login ${sub} SELECTOR`);
 			return selector;
 		};
 		const select = () => service.selectTarget(readSelector());
 		try {
 			if (sub === "create" || sub === "wizard") {
 				if (tokens.length !== 1)
-					throw new ContextError("Use /context create for the wizard or xcsh context create URL --token-stdin.");
+					throw new ContextError("Use /login create for the wizard or xcsh login create URL --token-stdin.");
 				void this.#handleWizard();
 				return;
 			}
@@ -196,7 +196,7 @@ export class ContextCommandController {
 			this.#ctx.showStatus([row.summary, ...row.details].join(" · "));
 		if (!available.length) return undefined;
 		const index = await this.#menu(
-			"Choose a profile",
+			"Choose an F5 login profile",
 			available.map(row => row.summary),
 		);
 		return index === undefined ? undefined : available[index]?.choice.target;
@@ -305,7 +305,7 @@ export class ContextCommandController {
 				this.#draftActivated = false;
 				const recalled = previous ? service.previousTenantSelection() : undefined;
 				const selected = recalled?.target ?? target;
-				if (!selected) throw new ContextError("No previous context. Select a connection first.");
+				if (!selected) throw new ContextError("No previous login profile. Select a connection first.");
 				this.#draftActivated = await TenantSelectionController.for(this.#ctx).applyProfile(
 					service,
 					selected,
@@ -388,7 +388,7 @@ export class ContextCommandController {
 		if (index === 0 || index === 1) {
 			const context = service.resolveTarget(target);
 			if (context.apiUrl !== origin)
-				throw new ContextError("The profile changed. Reopen /context and select it again.");
+				throw new ContextError("The profile changed. Reopen /login and select it again.");
 			return this.#profileReport(index === 0 ? "show" : "validate", target, managed);
 		}
 		if (index === 2) return this.#edit(target);
@@ -397,7 +397,7 @@ export class ContextCommandController {
 
 	async #profileReport(args: "show" | "validate", target: ContextTarget, managed?: DelegatedTenant): Promise<void> {
 		const { handleContextCommand } = await import("../../services/xcsh-context-command");
-		await this.#runReportCommand({ name: "context", args, text: `/context ${args}` }, (command, ctx) =>
+		await this.#runReportCommand({ name: "login", args, text: `/login ${args}` }, (command, ctx) =>
 			handleContextCommand(command, ctx, this.#launchProject(), target, managed),
 		);
 	}
@@ -479,7 +479,7 @@ export class ContextCommandController {
 			this.#ctx.ui.requestRender();
 		} else if (outcome === "busy") this.#ctx.showStatus("Another reviewed action is already open.");
 		else if (outcome === "unresolved")
-			this.#ctx.showError("The context change remains unresolved. Reopen /context to review and retry it.");
+			this.#ctx.showError("The context change remains unresolved. Reopen /login to review and retry it.");
 	}
 
 	#importChanges(bundle: unknown, saved: XCSHContext[], overwrite?: boolean) {
@@ -583,7 +583,8 @@ export class ContextCommandController {
 					savedDraft = digest(draft);
 					savedRaw = service.reviewTarget(target).raw;
 				}
-				if (service.reviewTarget(target).raw !== savedRaw) throw new Error("Saved context changed. Reopen Edit.");
+				if (service.reviewTarget(target).raw !== savedRaw)
+					throw new Error("Saved login profile changed. Reopen Edit.");
 
 				if (activate && this.#ctx.switchTenantContext) applyAfterEdit = true;
 				else if (activate) await this.#activate(target, false, false);
@@ -648,7 +649,7 @@ export class ContextCommandController {
 			(ui, _theme, _keys, done) =>
 				new ReportDetailsComponent(
 					title ?? "Saved profiles",
-					title ? "" : `/context ${action}`,
+					title ? "" : `/login ${action}`,
 					report!,
 					() => done(false),
 					() => ui.terminal.rows,
@@ -712,11 +713,11 @@ export class ContextCommandController {
 		const existing = await this.#openDraft(undefined, "", async (context, shouldActivate) => {
 			if (!saved) await saveVerifiedConnection(service, { name: context.name }, context, null);
 			if (savedDraft && savedDraft !== digest(context))
-				throw new Error("Draft changed after saving. Reopen Edit to review the saved context.");
+				throw new Error("Draft changed after saving. Reopen Edit to review the saved login profile.");
 			savedDraft ??= digest(context);
 			saved ??= service.reviewTarget({ name: context.name }).raw;
 			if (service.reviewTarget({ name: context.name }).raw !== saved)
-				throw new Error("Saved context changed. Reopen the editor.");
+				throw new Error("Saved login profile changed. Reopen the editor.");
 			if (shouldActivate) {
 				const target = { name: context.name };
 				if (this.#ctx.switchTenantContext) applySaved = target;

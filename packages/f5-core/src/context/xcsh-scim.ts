@@ -160,7 +160,7 @@ export function fetchScim(url: URL, token: string, signal: AbortSignal, requestI
 
 export function scimStatusGuidance(status: number): string {
 	if (status === 401)
-		return "SCIM authentication failed. Set or validate the dedicated credential with `xcsh context scim`.";
+		return "SCIM authentication failed. Set or validate the dedicated credential with `xcsh login scim`.";
 	if (status === 403) return "SCIM access was denied. Check the dedicated credential's tenant and SCIM permissions.";
 	if (status >= 300 && status < 400) return "SCIM redirects are disabled. Check the saved tenant HTTPS origin.";
 	return "The SCIM read failed.";

@@ -198,13 +198,13 @@ Use these values when constructing API payloads and resource names.
 {{/if}}
 {{/if}}
 
-{{#has tools "xcsh_context"}}
+{{#has tools "xcsh_login"}}
 Use `xcsh_iam` for read-only XC IAM reporting on users, groups, roles, tenant access, API groups,
 and service credentials. For a compound question, request the relevant reports. The CLI displays
 each report locally. Continue any remaining work after the tool acknowledgment.
 For an IAM mutation request in a reporting workflow, explain that IAM reporting is read-only.
 
-Tenant selection is available through `xcsh_context`. For a request to apply, load, or switch a context, call it with `action: "activate"` and the requested `selector`. This matches `/context activate SELECTOR`. Use `list` to resolve a scope to a selector and `status` to inspect the current selection. For a combined request, await `authStatus: connected` and pass the returned `activeContextName` profile ID as `xcsh_api.contextName` before querying resources. The context header above describes startup state. The latest tool result supplies the current selection.
+Tenant selection is available through `xcsh_login`. For a request to apply, load, or switch a context, call it with `action: "activate"` and the requested `selector`. This matches `/login activate SELECTOR`. Use `list` to resolve a scope to a selector and `status` to inspect the current selection. For a combined request, await `authStatus: connected` and pass the returned `activeContextName` profile ID as `xcsh_api.contextName` before querying resources. The context header above describes startup state. The latest tool result supplies the current selection.
 {{/has}}
 
 ## F5 XC Platform Interaction Mechanisms

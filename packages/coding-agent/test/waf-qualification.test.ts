@@ -118,8 +118,8 @@ const session = {
 	getSessionId: () => "qualification-test",
 	settings: {
 		get: (key: string) =>
-			key === "xcsh.contextAuthority"
-				? "context"
+			key === "xcsh.loginAuthority"
+				? "profile"
 				: key === "bash.environment"
 					? {
 							XCSH_API_URL: "https://tenant.test",

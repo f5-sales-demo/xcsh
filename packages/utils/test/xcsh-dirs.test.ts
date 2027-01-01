@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getXCSHConfigDir, getXCSHContextPath, getXCSHContextsDir, getXCSHDefaultContextPath } from "../src/dirs";
+import {
+	getXCSHConfigDir,
+	getXCSHDefaultLoginProfilePath,
+	getXCSHLoginProfilePath,
+	getXCSHLoginProfilesDir,
+} from "../src/dirs";
 
 describe("XCSH XDG path helpers", () => {
 	const originalXdgConfig = process.env.XDG_CONFIG_HOME;
@@ -31,27 +36,27 @@ describe("XCSH XDG path helpers", () => {
 		});
 	});
 
-	describe("getXCSHContextsDir", () => {
+	describe("getXCSHLoginProfilesDir", () => {
 		it("returns config dir + /contexts", () => {
 			delete process.env.XDG_CONFIG_HOME;
-			const expected = path.join(os.homedir(), ".config", "xcsh", "contexts");
-			expect(getXCSHContextsDir()).toBe(expected);
+			const expected = path.join(os.homedir(), ".config", "xcsh", "login-profiles");
+			expect(getXCSHLoginProfilesDir()).toBe(expected);
 		});
 	});
 
-	describe("getXCSHDefaultContextPath", () => {
-		it("returns config dir + /default_context.json", () => {
+	describe("getXCSHDefaultLoginProfilePath", () => {
+		it("returns config dir + /default-login-profile.json", () => {
 			delete process.env.XDG_CONFIG_HOME;
-			const expected = path.join(os.homedir(), ".config", "xcsh", "default_context.json");
-			expect(getXCSHDefaultContextPath()).toBe(expected);
+			const expected = path.join(os.homedir(), ".config", "xcsh", "default-login-profile.json");
+			expect(getXCSHDefaultLoginProfilePath()).toBe(expected);
 		});
 	});
 
-	describe("getXCSHContextPath", () => {
+	describe("getXCSHLoginProfilePath", () => {
 		it("returns contexts dir + /<name>.json", () => {
 			delete process.env.XDG_CONFIG_HOME;
-			const expected = path.join(os.homedir(), ".config", "xcsh", "contexts", "production.json");
-			expect(getXCSHContextPath("production")).toBe(expected);
+			const expected = path.join(os.homedir(), ".config", "xcsh", "login-profiles", "production.json");
+			expect(getXCSHLoginProfilePath("production")).toBe(expected);
 		});
 	});
 });

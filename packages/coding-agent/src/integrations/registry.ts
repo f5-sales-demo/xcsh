@@ -79,7 +79,7 @@ function validatePlan(plan: IntegrationSetupPlan | undefined): void {
 		plan.guidedAction === undefined ||
 		(typeof plan.guidedAction === "object" &&
 			plan.guidedAction !== null &&
-			plan.guidedAction.kind === "context_wizard" &&
+			plan.guidedAction.kind === "login_wizard" &&
 			Object.keys(plan.guidedAction).length === 1);
 	const hasExecutablePlan =
 		Array.isArray(plan.steps) &&

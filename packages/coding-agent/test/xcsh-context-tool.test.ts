@@ -6,7 +6,7 @@ import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { applyRemotePermissionProfile } from "../src/sandbox/remote-permissions";
 import { ContextService } from "../src/services/xcsh-context";
 import { XcshApiTool } from "../src/tools/xcsh-api";
-import { XcshContextTool } from "../src/tools/xcsh-context";
+import { XcshContextTool } from "../src/tools/xcsh-login";
 
 let root: string;
 let settings: Settings;
@@ -282,7 +282,7 @@ test("a scoped resource question can retain creator metadata without expanding u
 test("a resource query bound to the requested context cannot run against the previous tenant", async () => {
 	await service.activate("alpha");
 	const api = new XcshApiTool(
-		{ settings, getActiveTools: () => ["xcsh_api", "xcsh_context"] } as never,
+		{ settings, getActiveTools: () => ["xcsh_api", "xcsh_login"] } as never,
 		join(root, "cache"),
 	);
 	requests.length = 0;
@@ -296,7 +296,7 @@ test("a resource query bound to the requested context cannot run against the pre
 	expect(requests).toHaveLength(0);
 	const message = result.content.find(c => c.type === "text")?.text;
 	expect(message).toContain("This request uses `alpha:default`.");
-	expect(message).toContain("Complete xcsh_context activation");
+	expect(message).toContain("Complete xcsh_login activation");
 });
 
 test("Ask without an approval owner cannot activate", async () => {

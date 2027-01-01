@@ -10,7 +10,7 @@ import { generateSpecification } from "./generate-specification";
 const directory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 generateSpecification();
 mkdirSync(path.join(directory, "dist"), { recursive: true });
-const entries = ["index", "contexts"] as const;
+const entries = ["index", "login"] as const;
 for (const entry of entries) {
 	for (const [format, extension] of [
 		["esm", "js"],

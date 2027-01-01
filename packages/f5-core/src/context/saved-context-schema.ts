@@ -22,7 +22,7 @@ export function isSavedContextToken(value: string): boolean {
 	return /^[!-~]+$/.test(value) && normalizeXcshCredentialInput(value, "XCSH_API_TOKEN") === value;
 }
 
-/** Validate a complete v4 record. Diagnostics deliberately omit field values. */
+/** Validate a complete login profile. Diagnostics deliberately omit field values. */
 export function validateSavedContextRecord(value: unknown, id: string): SavedXcConnection | undefined {
 	if (!isContextId(id) || !matchesSchema(value) || value.id !== id) return;
 	const apiUrl = savedContextOrigin(value.apiUrl);

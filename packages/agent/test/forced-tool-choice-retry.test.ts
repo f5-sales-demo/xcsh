@@ -7,7 +7,7 @@ import { agentLoop } from "../src/agent-loop";
 import type { AgentContext, AgentEvent, AgentLoopConfig, AgentMessage, AgentTool } from "../src/types";
 
 const model = getBundledModel("openai", "gpt-4o-mini")!;
-const forcedChoice = { type: "function", name: "xcsh_context" } as const;
+const forcedChoice = { type: "function", name: "xcsh_login" } as const;
 
 function assistant(content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"]): AssistantMessage {
 	return {
@@ -80,7 +80,7 @@ function createHarness(
 	const context: AgentContext = {
 		systemPrompt: "Test",
 		messages: [],
-		tools: [tool("xcsh_context"), tool("xcsh_api")],
+		tools: [tool("xcsh_login"), tool("xcsh_api")],
 	};
 	const config: AgentLoopConfig = {
 		model,
@@ -128,7 +128,7 @@ describe("exact named tool choice", () => {
 		const first: ToolCall = {
 			type: "toolCall",
 			id: "prepared",
-			name: "xcsh_context",
+			name: "xcsh_login",
 			arguments: { name: "selected" },
 		};
 		const sibling: ToolCall = { type: "toolCall", id: "sibling", name: "xcsh_api", arguments: {} };
@@ -139,7 +139,7 @@ describe("exact named tool choice", () => {
 			true,
 		);
 		await harness.run();
-		expect(harness.invocations).toEqual([{ name: "xcsh_context", contextName: "selected" }, { name: "xcsh_api" }]);
+		expect(harness.invocations).toEqual([{ name: "xcsh_login", contextName: "selected" }, { name: "xcsh_api" }]);
 		expect(harness.offeredTools).toEqual([1, 1]);
 	});
 
@@ -147,12 +147,12 @@ describe("exact named tool choice", () => {
 		const harness = createHarness([assistant([{ type: "text", text: "done" }], "stop")], undefined, {
 			type: "toolCall",
 			id: "call_prepared",
-			name: "xcsh_context",
+			name: "xcsh_login",
 			arguments: { name: "bound-context" },
 		});
 		const result = await harness.run();
 		expect(harness.calls).toHaveLength(1);
-		expect(harness.invocations).toEqual([{ name: "xcsh_context", contextName: "bound-context" }]);
+		expect(harness.invocations).toEqual([{ name: "xcsh_login", contextName: "bound-context" }]);
 		expect(
 			result.some(message => message.role === "toolResult" && message.toolCallId === "call_prepared"),
 		).toBeTrue();
@@ -163,7 +163,7 @@ describe("exact named tool choice", () => {
 		const prepared: ToolCall = {
 			type: "toolCall",
 			id: "call_inventory",
-			name: "xcsh_context",
+			name: "xcsh_login",
 			arguments: { name: "bound-context" },
 		};
 		const harness = createHarness(
@@ -173,7 +173,7 @@ describe("exact named tool choice", () => {
 		);
 		const result = await harness.run();
 		expect(harness.offeredTools).toEqual([0]);
-		expect(harness.invocations).toEqual([{ name: "xcsh_context", contextName: "bound-context" }]);
+		expect(harness.invocations).toEqual([{ name: "xcsh_login", contextName: "bound-context" }]);
 		expect(JSON.stringify(result)).not.toContain("call_repeated");
 		expect(result.at(-1)).toMatchObject({
 			role: "assistant",
@@ -185,7 +185,7 @@ describe("exact named tool choice", () => {
 		const harness = createHarness([
 			assistant([{ type: "text", text: "PRIVATE_INCOMPLETE" }], "length"),
 			assistant(
-				[{ type: "toolCall", id: "context-call", name: "xcsh_context", arguments: { name: "intended" } }],
+				[{ type: "toolCall", id: "context-call", name: "xcsh_login", arguments: { name: "intended" } }],
 				"toolUse",
 			),
 			assistant([{ type: "text", text: "done" }], "stop"),
@@ -196,12 +196,12 @@ describe("exact named tool choice", () => {
 		expect(harness.calls.slice(0, 2)).toEqual([forcedChoice, forcedChoice]);
 		expect(harness.calls[1]).toBe(harness.calls[0]);
 		expect(harness.requestMessages[0]).not.toContain(
-			"The previous response ended before the required tool call. Call xcsh_context now without explanatory text.",
+			"The previous response ended before the required tool call. Call xcsh_login now without explanatory text.",
 		);
 		expect(harness.requestMessages[1]).toContain(
-			"The previous response ended before the required tool call. Call xcsh_context now without explanatory text.",
+			"The previous response ended before the required tool call. Call xcsh_login now without explanatory text.",
 		);
-		expect(harness.invocations).toEqual([{ name: "xcsh_context", contextName: "intended" }]);
+		expect(harness.invocations).toEqual([{ name: "xcsh_login", contextName: "intended" }]);
 		expect(JSON.stringify(harness.events)).not.toContain("PRIVATE_INCOMPLETE");
 		expect(JSON.stringify(harness.interceptedUpdates)).not.toContain("PRIVATE_INCOMPLETE");
 		expect(JSON.stringify(result)).not.toContain("PRIVATE_INCOMPLETE");

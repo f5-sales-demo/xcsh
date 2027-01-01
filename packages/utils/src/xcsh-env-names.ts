@@ -1,5 +1,5 @@
 /**
- * Canonical F5 XC context environment-variable names and the secret-detection
+ * Canonical F5 XC login profile environment-variable names and the secret-detection
  * rule, shared by every host (the xcsh shell and the VS Code extension) so both
  * agree on which keys are reserved, which are recognized auth credentials, and
  * which values must be masked.
@@ -17,12 +17,13 @@ export const XCSH_TENANT = "XCSH_TENANT" as const;
 export const XCSH_USERNAME = "XCSH_USERNAME" as const;
 export const XCSH_CONSOLE_PASSWORD = "XCSH_CONSOLE_PASSWORD" as const;
 /** Active context profile name. Read-only metadata injected by ContextService. */
-export const XCSH_CONTEXT_NAME = "XCSH_CONTEXT_NAME" as const;
+export const XCSH_LOGIN_PROFILE = "XCSH_LOGIN_PROFILE" as const;
+export const LOGIN_HANDOFF_ENV = "XCSH_EDITOR_LOGIN" as const;
 
 /**
  * Control env vars owned by the context itself (apiUrl/apiToken/defaultNamespace
  * → XCSH_API_URL/XCSH_API_TOKEN/XCSH_NAMESPACE), derived (XCSH_TENANT), or
- * injected at activation (XCSH_CONTEXT_NAME). A context's custom `env` map must
+ * injected at activation (XCSH_LOGIN_PROFILE). A context's custom `env` map must
  * never set these — they would be ignored or clobbered by the resolver.
  */
 export const RESERVED_ENV_KEYS: ReadonlySet<string> = new Set([
@@ -30,7 +31,8 @@ export const RESERVED_ENV_KEYS: ReadonlySet<string> = new Set([
 	XCSH_API_URL,
 	XCSH_API_TOKEN,
 	XCSH_TENANT,
-	XCSH_CONTEXT_NAME,
+	XCSH_LOGIN_PROFILE,
+	LOGIN_HANDOFF_ENV,
 ]);
 
 /**
@@ -55,13 +57,13 @@ export const XCSH_ENV_PREFIX = "XCSH_";
  * True iff a context's `env` entry may be injected into a spawned subprocess.
  *
  * This is an allowlist (default-deny): only `XCSH_`-namespaced, non-reserved keys
- * are injectable. A project-local `.xcsh/contexts/*.json` is untrusted input, so a
+ * are injectable. A saved login profile is untrusted input, so a
  * denylist of "dangerous" names is unsafe — it is impossible to enumerate every
  * process/interpreter-hijacking variable (LD_PRELOAD, DYLD_INSERT_LIBRARIES,
  * NODE_OPTIONS, NODE_PATH, PATH, PYTHONHOME, JAVA_TOOL_OPTIONS, CLASSPATH, …).
  * Restricting injection to the `XCSH_` namespace blocks all of them by
  * construction, since none are `XCSH_`-prefixed. Reserved keys (XCSH_API_URL,
- * XCSH_API_TOKEN, XCSH_NAMESPACE, XCSH_TENANT, XCSH_CONTEXT_NAME) are excluded too —
+ * XCSH_API_TOKEN, XCSH_NAMESPACE, XCSH_TENANT, XCSH_LOGIN_PROFILE) are excluded too —
  * the host sets those itself from the context's typed fields.
  */
 export function isInjectableContextEnvKey(key: string): boolean {

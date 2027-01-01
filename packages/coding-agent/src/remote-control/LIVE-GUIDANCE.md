@@ -52,7 +52,7 @@ against a different selected context. Structured response phase metadata routes
 progress and final output; private reasoning is excluded. Native result chunks
 remain bounded by the pinned transport contract.
 
-When the backend explicitly requires `xcsh_context`, it treats that named choice as
+When the backend explicitly requires `xcsh_login`, it treats that named choice as
 an execution boundary. The response stays private until the matching call is
 complete. A pre-invocation output-limit stop receives one retry with the same named
 choice; cancellation is not retried, and substituted tools are never dispatched.
@@ -114,7 +114,7 @@ attached terminal. The phone may request a cwd only when it is normalized,
 absolute, and already exists; otherwise the host selects the exposed terminal cwd
 and then the saved `/remote enable` cwd.
 
-The voice model must invoke `xcsh_context` for context changes. `/context` remains
+The voice model must invoke `xcsh_login` for context changes. `/login` remains
 a TUI command and is not reimplemented in voice prose. A host disconnect leaves
 the worker and active turn running; a replacement host reconnects to that exact
 worker and replays only its bounded unacknowledged events. Intentional disable is

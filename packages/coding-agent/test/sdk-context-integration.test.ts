@@ -172,7 +172,7 @@ describe("createAgentSession context tracking", () => {
 			expect(ContextService.instance.getStatus().authStatus).toBe(authStatus);
 			expect(session.sessionManager.getEntries()).toContainEqual(
 				expect.objectContaining({
-					type: "context_change",
+					type: "login_change",
 					contextName: fixtureContextId("fixture-a"),
 					namespace: "default",
 				}),
@@ -222,7 +222,7 @@ describe("createAgentSession context tracking", () => {
 				contextService: ContextService.instance,
 				disableExtensionDiscovery: true,
 				enableLsp: false,
-				toolNames: ["xcsh_context", "xcsh_api"],
+				toolNames: ["xcsh_login", "xcsh_api"],
 			}));
 			await service.activate(
 				{ name: fixtureContextId("managed") },
@@ -328,7 +328,7 @@ describe("createAgentSession context tracking", () => {
 		}
 	});
 
-	it("scenario 1: emits context_change only at session start when a context is active", async () => {
+	it("scenario 1: emits login_change only at session start when a context is active", async () => {
 		await saveContextFixture(ContextService.instance, {
 			name: "prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
@@ -352,12 +352,12 @@ describe("createAgentSession context tracking", () => {
 
 		try {
 			const entries = session.sessionManager.getEntries();
-			const contextChanges = entries.filter(e => e.type === "context_change");
+			const contextChanges = entries.filter(e => e.type === "login_change");
 			const customMessages = entries.filter(e => e.type === "custom_message");
 
 			expect(contextChanges).toHaveLength(1);
 			expect(contextChanges[0]).toMatchObject({
-				type: "context_change",
+				type: "login_change",
 				contextName: fixtureContextId("prod"),
 				tenant: "example-corp",
 				namespace: "default",
@@ -385,14 +385,14 @@ describe("createAgentSession context tracking", () => {
 
 		try {
 			const entries = session.sessionManager.getEntries();
-			expect(entries.filter(e => e.type === "context_change")).toHaveLength(0);
+			expect(entries.filter(e => e.type === "login_change")).toHaveLength(0);
 			expect(entries.filter(e => e.type === "custom_message")).toHaveLength(0);
 		} finally {
 			await session.dispose();
 		}
 	});
 
-	it("scenario 2: session starts with context A; mid-session activate emits both context_change and custom_message", async () => {
+	it("scenario 2: session starts with context A; mid-session activate emits both login_change and custom_message", async () => {
 		await saveContextFixture(ContextService.instance, {
 			name: "prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
@@ -427,14 +427,14 @@ describe("createAgentSession context tracking", () => {
 
 			const entriesAfter = session.sessionManager.getEntries();
 			const added = entriesAfter.slice(entriesBefore);
-			const contextChanges = added.filter(e => e.type === "context_change");
+			const contextChanges = added.filter(e => e.type === "login_change");
 			const customMessages = added.filter(
-				e => e.type === "custom_message" && (e as { customType?: string }).customType === "context_change_notice",
+				e => e.type === "custom_message" && (e as { customType?: string }).customType === "login_change_notice",
 			);
 
 			expect(contextChanges).toHaveLength(1);
 			expect(contextChanges[0]).toMatchObject({
-				type: "context_change",
+				type: "login_change",
 				contextName: fixtureContextId("staging"),
 				tenant: "example-partners",
 				namespace: "default",
@@ -451,10 +451,10 @@ describe("createAgentSession context tracking", () => {
 		}
 	});
 
-	it("scenario 4: session starts with NO context; mid-session activate emits both context_change and custom_message", async () => {
+	it("scenario 4: session starts with NO context; mid-session activate emits both login_change and custom_message", async () => {
 		// Two contexts → bootstrap resolveAutoBind returns needsSelection (not bind),
 		// so the session genuinely starts with no active context.  This lets us verify
-		// that a mid-session activate() correctly emits both context_change (for replay)
+		// that a mid-session activate() correctly emits both login_change (for replay)
 		// and custom_message (so the LLM gains context it never had at startup).
 		await saveContextFixture(ContextService.instance, {
 			name: "prod",
@@ -491,18 +491,18 @@ describe("createAgentSession context tracking", () => {
 
 			const entriesAfter = session.sessionManager.getEntries();
 			const added = entriesAfter.slice(entriesBefore);
-			const contextChanges = added.filter(e => e.type === "context_change");
+			const contextChanges = added.filter(e => e.type === "login_change");
 			const customMessages = added.filter(
-				e => e.type === "custom_message" && (e as { customType?: string }).customType === "context_change_notice",
+				e => e.type === "custom_message" && (e as { customType?: string }).customType === "login_change_notice",
 			);
 
 			// Regression test for the guard-bug flagged during brainstorming.
 			// The session started without a context → the system prompt has no context block.
-			// Mid-session activate MUST emit both a context_change (for replay) and a custom_message
+			// Mid-session activate MUST emit both a login_change (for replay) and a custom_message
 			// (so the LLM gains context context it never had at startup).
 			expect(contextChanges).toHaveLength(1);
 			expect(contextChanges[0]).toMatchObject({
-				type: "context_change",
+				type: "login_change",
 				contextName: fixtureContextId("prod"),
 				tenant: "example-corp",
 				namespace: "default",
@@ -549,9 +549,9 @@ describe("createAgentSession context tracking", () => {
 			await ContextService.instance.activate({ name: fixtureContextId("prod") });
 
 			const added = session.sessionManager.getEntries().slice(entriesBefore);
-			const contextChanges = added.filter(e => e.type === "context_change");
+			const contextChanges = added.filter(e => e.type === "login_change");
 			const customMessages = added.filter(
-				e => e.type === "custom_message" && (e as { customType?: string }).customType === "context_change_notice",
+				e => e.type === "custom_message" && (e as { customType?: string }).customType === "login_change_notice",
 			);
 
 			expect(contextChanges).toHaveLength(0);
@@ -606,7 +606,7 @@ describe("createAgentSession context tracking", () => {
 			const customMessages = added.filter(
 				m =>
 					(m as { role?: string; customType?: string }).role === "custom" &&
-					(m as { customType?: string }).customType === "context_change_notice",
+					(m as { customType?: string }).customType === "login_change_notice",
 			);
 
 			expect(customMessages).toHaveLength(1);
@@ -621,7 +621,7 @@ describe("createAgentSession context tracking", () => {
 	it("scenario 7: disposing a session unregisters its context-change listener", async () => {
 		// Regression test for the listener-leak bug. Each createAgentSession registered a listener
 		// that closed over that session's sessionManager; disposing the session didn't remove it,
-		// so a later /context activate in ANY session would mutate disposed sessions' logs.
+		// so a later /login activate in ANY session would mutate disposed sessions' logs.
 		// addDisposeHook + ContextService.offContextChange should prevent this.
 		await saveContextFixture(ContextService.instance, {
 			name: "prod",
@@ -756,7 +756,7 @@ describe("createAgentSession context tracking", () => {
 		}
 	});
 
-	it("scenario 8: mid-session /namespace emits context_change + custom_message", async () => {
+	it("scenario 8: mid-session /namespace emits login_change + custom_message", async () => {
 		// Regression test for the name-only guard bug. /namespace staging fires the
 		// listener but keeps the same context name; previous guard (name-only) skipped emission,
 		// leaving the LLM anchored on the old namespace. New guard (name-or-namespace) emits.
@@ -788,14 +788,14 @@ describe("createAgentSession context tracking", () => {
 			await Promise.resolve();
 
 			const added = session.sessionManager.getEntries().slice(entriesBefore);
-			const contextChanges = added.filter(e => e.type === "context_change");
+			const contextChanges = added.filter(e => e.type === "login_change");
 			const customMessages = added.filter(
-				e => e.type === "custom_message" && (e as { customType?: string }).customType === "context_change_notice",
+				e => e.type === "custom_message" && (e as { customType?: string }).customType === "login_change_notice",
 			);
 
 			expect(contextChanges).toHaveLength(1);
 			expect(contextChanges[0]).toMatchObject({
-				type: "context_change",
+				type: "login_change",
 				contextName: fixtureContextId("prod"),
 				tenant: "example-corp",
 				namespace: "staging",
@@ -891,7 +891,7 @@ describe("createAgentSession context tracking", () => {
 				slashCommands: [],
 				enableLsp: false,
 			}),
-		).rejects.toThrow("Context not found");
+		).rejects.toThrow("Login profile not found");
 	});
 
 	it("bootstrap: XCSH_SESSION_TENANT with no matching context → contextless (unbound)", async () => {

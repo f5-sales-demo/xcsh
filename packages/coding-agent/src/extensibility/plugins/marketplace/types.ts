@@ -101,7 +101,7 @@ export interface MarketplacePluginLifecycle {
 	setupInput?: string[];
 	setupNotes?: string[];
 	setupEnvironment?: string[];
-	guidedSetup?: "context_wizard";
+	guidedSetup?: "login_wizard";
 	persistentChanges?: string[];
 	setupEffects?: PluginSetupEffect[];
 	mode: PluginLifecycleMode;

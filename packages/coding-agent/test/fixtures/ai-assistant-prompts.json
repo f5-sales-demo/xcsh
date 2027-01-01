@@ -607,7 +607,7 @@
 				},
 				"fixture": "delayed",
 				"afterPost": {
-					"prompt": "/context namespace example-other-lab"
+					"prompt": "/login namespace example-other-lab"
 				}
 			}
 		]

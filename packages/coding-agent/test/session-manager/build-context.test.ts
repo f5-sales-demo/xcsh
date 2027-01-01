@@ -345,8 +345,8 @@ describe("buildSessionContext", () => {
 		});
 	});
 
-	describe("context_change replay", () => {
-		it("derives activeContextName and activeContextTenant from the only context_change entry", () => {
+	describe("login_change replay", () => {
+		it("derives activeContextName and activeContextTenant from the only login_change entry", () => {
 			const session = SessionManager.inMemory();
 			session.appendContextChange("prod", "example-corp", "production");
 
@@ -356,7 +356,7 @@ describe("buildSessionContext", () => {
 			expect(ctx.activeContextTenant).toBe("example-corp");
 		});
 
-		it("uses the most recent context_change when multiple are present", () => {
+		it("uses the most recent login_change when multiple are present", () => {
 			const session = SessionManager.inMemory();
 			session.appendContextChange("prod", "example-corp", "production");
 			session.appendContextChange("staging", "example-partners", "staging");
@@ -367,7 +367,7 @@ describe("buildSessionContext", () => {
 			expect(ctx.activeContextTenant).toBe("example-partners");
 		});
 
-		it("leaves both fields undefined when no context_change entries exist", () => {
+		it("leaves both fields undefined when no login_change entries exist", () => {
 			const session = SessionManager.inMemory();
 			session.appendMessage({ role: "user", content: "hi", timestamp: 1 });
 

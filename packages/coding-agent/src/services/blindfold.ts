@@ -37,7 +37,7 @@ export interface BlindfoldArgs {
 	name?: string;
 	namespace?: string;
 	policy?: string;
-	contextName?: string;
+	expectLoginProfile?: string;
 	outputFile?: string;
 	resultFile?: string;
 	dryRun?: "client";
@@ -55,7 +55,7 @@ export interface BlindfoldReport {
 		| "deleted";
 	operation: BlindfoldOperation;
 	materialSource?: "retrieved" | "supplied";
-	target: { apiUrl?: string; tenant: string; namespace?: string; name?: string; contextName?: string };
+	target: { apiUrl?: string; tenant: string; namespace?: string; name?: string; expectLoginProfile?: string };
 	fingerprint?: string;
 	expiresAt?: string;
 	algorithm?: string;
@@ -161,7 +161,7 @@ export class BlindfoldService {
 			throw new Error("Public key and policy document files must be supplied together");
 		if ((args.publicKey || args.policyDocument) && !["encrypt", "certificate"].includes(args.operation))
 			throw new Error("Supplied public material is supported only for encrypt and certificate preparation");
-		if (offline && args.contextName) throw new Error("Offline preparation does not select a context");
+		if (offline && args.expectLoginProfile) throw new Error("Offline preparation does not select a context");
 		if (args.output && !["public-key", "policy"].includes(args.operation))
 			throw new Error("Output format applies only to public material retrieval");
 		if (args.output && !["json", "yaml"].includes(args.output))
@@ -182,9 +182,10 @@ export class BlindfoldService {
 		const token = env.XCSH_API_TOKEN;
 		if (!offline && (!apiUrl || !token)) throw new Error("Blindfold requires tenant API credentials");
 		const tenant = offline ? "" : tenantOf(apiUrl!);
-		if (args.contextName && args.contextName !== env.XCSH_CONTEXT_NAME) throw new Error("Blindfold context mismatch");
+		if (args.expectLoginProfile && args.expectLoginProfile !== env.XCSH_LOGIN_PROFILE)
+			throw new Error("Blindfold context mismatch");
 		const fetcher = this.#options.fetch ?? ((url, init) => fetch(url, init));
-		const target: BlindfoldReport["target"] = { apiUrl, tenant, contextName: env.XCSH_CONTEXT_NAME };
+		const target: BlindfoldReport["target"] = { apiUrl, tenant, expectLoginProfile: env.XCSH_LOGIN_PROFILE };
 
 		const request = async (
 			method: string,

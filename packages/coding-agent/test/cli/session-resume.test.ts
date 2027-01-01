@@ -703,7 +703,7 @@ console.log(JSON.stringify({ id: journal.getSessionId(), file: journal.getSessio
 				expect(printedResume(output())).toBe(command);
 			});
 			const header = JSON.parse((await Bun.file(saved.file).text()).split("\n")[0]);
-			expect(header.contextBinding).toEqual(saved.binding);
+			expect(header.loginBinding).toEqual(saved.binding);
 			expect(header.title).toBe("Settings journal");
 		} finally {
 			profile.stop();

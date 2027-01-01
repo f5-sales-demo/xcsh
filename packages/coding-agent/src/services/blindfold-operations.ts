@@ -103,11 +103,11 @@ export function validateBlindfoldToolArguments(
 	if (has("publicKey") !== has("policyDocument"))
 		throw new Error("Public key and policy document paths must be supplied together");
 	if (offline && has("policy")) throw new Error("Offline preparation uses the supplied policy document");
-	if (offline && has("contextName")) throw new Error("Offline preparation does not select a context");
+	if (offline && has("expectLoginProfile")) throw new Error("Offline preparation does not select a context");
 	if (offline && definition.resource && !has("namespace"))
 		throw new Error("Offline certificate preparation requires namespace");
 	for (const [key, value] of Object.entries(args)) {
-		if (key !== "operation" && key !== "contextName" && !definition.arguments.includes(key))
+		if (key !== "operation" && key !== "expectLoginProfile" && !definition.arguments.includes(key))
 			throw new Error(`Argument ${key} is unsupported for Blindfold ${args.operation}`);
 		if (value === "") throw new Error(`Blindfold argument ${key} must be nonempty`);
 	}
@@ -138,7 +138,7 @@ export function describeBlindfoldOperation(operation: BlindfoldOperation): strin
 			? `Supply exactly one input combination: ${definition.exclusiveInputs.map(group => group.join(" + ")).join(" or ")}.`
 			: "",
 		definition.offline
-			? `For offline preparation supply both publicKey and policyDocument paths and omit contextName.${definition.resource ? " Set namespace explicitly." : ""}`
+			? `For offline preparation supply both publicKey and policyDocument paths and omit expectLoginProfile.${definition.resource ? " Set namespace explicitly." : ""}`
 			: "",
 		definition.resource ? "Online resource namespace must match the admitted namespace." : "",
 		definition.mutates ? "Plan Mode blocks this operation." : "Plan Mode permits reads without artifact writes.",
@@ -147,7 +147,7 @@ export function describeBlindfoldOperation(operation: BlindfoldOperation): strin
 	return [
 		`# xcsh_blindfold operation: ${operation}`,
 		definition.effect,
-		`Arguments: operation, contextName (optional active context ID assertion), ${definition.arguments.join(", ")}.`,
+		`Arguments: operation, expectLoginProfile (optional active login profile ID assertion), ${definition.arguments.join(", ")}.`,
 		"Online calls use the admitted tenant credentials. Select and verify the intended context first.",
 		...requirements,
 		"Use file paths for material and a variable name for passphraseEnv. Output paths must be new. Keep private inputs and ciphertext out of conversation.",

@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 METHODS = {"HEAD", "GET", "POST", "PUT", "PATCH", "DELETE"}
 TOOLS = {
     "xcsh_api",
-    "xcsh_context",
+    "xcsh_login",
     "read",
     "grep",
     "find",
