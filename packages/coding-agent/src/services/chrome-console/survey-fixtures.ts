@@ -9,7 +9,43 @@ import {
 } from "../console-inventory";
 import { isInventoryObjectName } from "../http-load-balancer-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
-import type { SurveyCatalog, SurveyFixtures } from "./survey-queue";
+import { retryAfterMs, type SurveyCatalog, type SurveyFixtures, type SurveyResult } from "./survey-queue";
+
+export async function qualifyCdnPerformanceFixture(
+	client: Pick<XCSHApiClient, "readCdnDistributionInventory">,
+	subject: InventorySubject & { namespace: string },
+	signal: AbortSignal,
+): Promise<{ fixture: { name: string; namespace: string } } | { result: SurveyResult }> {
+	const failure = (response: { status: number; retryAfter?: string }) => {
+		if (response.status === 429) {
+			const wait = Math.max(1000, retryAfterMs(response.retryAfter, 0));
+			return { result: { outcome: "rate-limited", retryAt: Date.now() + wait } } as const;
+		}
+		if (response.status === 401 || response.status === 403) return { result: { outcome: "access-denied" } } as const;
+	};
+	const inconclusive = { result: { outcome: "inconclusive" } } as const;
+	try {
+		const list = await client.readCdnDistributionInventory(subject.namespace, signal);
+		const rejected = failure(list);
+		if (rejected) return rejected;
+		const collection = scopedInventoryCollection(list, subject, signal);
+		if (!collection.incomplete && collection.verified.length === 0)
+			return { result: { outcome: "fixture-unavailable" } };
+		const names = collection.verified
+			.map(row => row.name)
+			.filter(isInventoryObjectName)
+			.sort();
+		for (const name of names.slice(0, 3)) {
+			const detail = await client.readCdnDistributionInventory(subject.namespace, signal, name);
+			const rejected = failure(detail);
+			if (rejected) return rejected;
+			if (namedInventoryItem(detail, subject, name)) return { fixture: { name, namespace: subject.namespace } };
+		}
+	} catch {
+		signal.throwIfAborted();
+	}
+	return inconclusive;
+}
 
 type FixtureClient = Pick<
 	XCSHApiClient,

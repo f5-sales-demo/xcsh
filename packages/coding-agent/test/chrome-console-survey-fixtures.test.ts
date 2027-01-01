@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { prepareSurveyFixtures } from "../src/services/chrome-console/survey-fixtures";
+import { prepareSurveyFixtures, qualifyCdnPerformanceFixture } from "../src/services/chrome-console/survey-fixtures";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { inventoryObjectPath } from "../src/services/console-inventory";
 
@@ -94,3 +94,49 @@ test("a documented collection shares its named GET mapping with the inventory cl
 	expect(namedPaths).toEqual(["/api/config/namespaces/scope/healthchecks/existing"]);
 	expect(result.fixtures).toEqual({ "scope:healthcheck": { namespace: "scope", name: "existing" } });
 });
+
+test("qualifies a CDN Performance fixture using a scoped collection followed by a verified named read", async () => {
+	const calls: [string, string | undefined][] = [];
+	const client = {
+		async readCdnDistributionInventory(namespace: string, _signal: AbortSignal, name?: string) {
+			calls.push([namespace, name]);
+			return name
+				? {
+						status: 200,
+						body: { metadata: { namespace, name }, system_metadata: { tenant: scope.tenantId }, spec: {} },
+					}
+				: { status: 200, body: { items: [{ namespace, name: "distribution" }] } };
+		},
+	};
+	expect(await qualifyCdnPerformanceFixture(client, scope, new AbortController().signal)).toEqual({
+		fixture: { namespace: scope.namespace, name: "distribution" },
+	});
+	expect(calls).toEqual([
+		[scope.namespace, undefined],
+		[scope.namespace, "distribution"],
+	]);
+});
+
+test.each([
+	[{ status: 200, body: { items: [] } }, "fixture-unavailable"],
+	[{ status: 200, body: { items: [], has_more: true } }, "inconclusive"],
+	[{ status: 200, body: { items: [{ namespace: "foreign", name: "distribution" }] } }, "inconclusive"],
+	[{ status: 200, body: { items: [], tenant: "foreign" } }, "inconclusive"],
+	[{ status: 403, body: null }, "access-denied"],
+	[{ status: 429, body: null, retryAfter: "600" }, "rate-limited"],
+] as const)(
+	"records missing CDN fixtures only after a complete authorized inventory (%j)",
+	async (response, outcome) => {
+		const client = {
+			async readCdnDistributionInventory(_namespace: string, _signal: AbortSignal, name?: string) {
+				expect(name).toBeUndefined();
+				return response;
+			},
+		};
+		const started = Date.now();
+		const qualified = await qualifyCdnPerformanceFixture(client, scope, new AbortController().signal);
+		expect(qualified).toMatchObject({ result: { outcome } });
+		if ("result" in qualified && outcome === "rate-limited")
+			expect(qualified.result.retryAt).toBeGreaterThanOrEqual(started + 600_000);
+	},
+);
