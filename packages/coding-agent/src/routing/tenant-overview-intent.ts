@@ -122,7 +122,7 @@ function resolveClause(
 		(fields.length || domain.test(text))
 	) {
 		return {
-			clarification: "Select the requested tenant with /context, then ask the Tenant Overview question again.",
+			clarification: "Select the requested tenant with /login, then ask the Tenant Overview question again.",
 		};
 	}
 	if (unrelated.test(base)) return;

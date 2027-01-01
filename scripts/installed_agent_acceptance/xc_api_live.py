@@ -70,13 +70,11 @@ def bound_journal(root, lab):
             (
                 entry
                 for entry in reversed(entries)
-                if entry.get("type") == "context_change"
+                if entry.get("type") == "login_change"
             ),
             {},
         )
-        binding = (
-            selected.get("contextBinding") or entries[0].get("contextBinding") or {}
-        )
+        binding = selected.get("loginBinding") or entries[0].get("loginBinding") or {}
         if (
             binding.get("profileId") == lab.profile_id
             and binding.get("origin") == lab.origin
@@ -200,7 +198,7 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
         ):
             if certificate and not (
                 "Automatic certificate" in text
-                and "Next check in the same XC context" in text
+                and "Next check in the same XC login profile" in text
                 and all(item["field"] in text for item in certificate["observations"])
             ):
                 return False
@@ -432,7 +430,7 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
         "journal did not record exactly the submitted prompt",
     )
     require(
-        not any(entry.get("type") == "context_change" for entry in entries),
+        not any(entry.get("type") == "login_change" for entry in entries),
         "journal changed scope during the turn",
     )
     require(
@@ -700,7 +698,7 @@ def case_pane(args, lab, root, *, journal_fallback=False):
 
     startup = [
         str(args.executable),
-        "--context",
+        "--login-profile",
         args.context,
         "--model",
         args.model,
@@ -825,7 +823,7 @@ def parse_arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", type=Path, required=True)
     parser.add_argument("--commit", required=True)
-    parser.add_argument("--context", default="f5-amer-ent")
+    parser.add_argument("--login-profile", default="f5-amer-ent")
     parser.add_argument("--tenant", default="f5-amer-ent")
     parser.add_argument("--namespace", default="r-mordasiewicz")
     parser.add_argument("--model", default="litellm/gpt-6.2-sol")

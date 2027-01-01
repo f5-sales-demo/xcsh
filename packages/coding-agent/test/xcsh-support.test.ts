@@ -39,9 +39,9 @@ function fixture(handler: (url: URL) => Response | Promise<Response>) {
 			XCSH_API_URL: base,
 			XCSH_API_TOKEN: token,
 			XCSH_NAMESPACE: "default",
-			XCSH_CONTEXT_NAME: "synthetic",
+			XCSH_LOGIN_PROFILE: "synthetic",
 		},
-		"xcsh.contextAuthority": "context",
+		"xcsh.loginAuthority": "context",
 	});
 	const calls: URL[] = [];
 	const fetch: FetchFn = async (input, init) => {
@@ -659,7 +659,7 @@ describe("Support tool", () => {
 			setContextExecutionDelegatedTenant(settings, base);
 			setContextExecutionDelegatedTenant(settings, base);
 			response.resolve(Response.json({ items: [] }));
-			await expect(request).rejects.toThrow("XC context changed");
+			await expect(request).rejects.toThrow("XC login profile changed");
 		}
 	});
 
@@ -768,7 +768,9 @@ describe("latest Support reply follow-up", () => {
 		expect(tool[kPrepareLatestSupportReply]("What did F5 Support say most recently on case 456?")).toBeUndefined();
 		expect(calls).toHaveLength(2);
 		setContextExecutionDelegatedTenant(settings, base);
-		expect(tool[kPrepareLatestSupportReply](question)?.()).toContain("Open a Support case in the active XC context");
+		expect(tool[kPrepareLatestSupportReply](question)?.()).toContain(
+			"Open a Support case in the active XC login profile",
+		);
 	});
 
 	it("shows a recent F5-domain comment separately and qualifies partial coverage", async () => {
@@ -970,7 +972,7 @@ describe("/support", () => {
 		};
 		await handleSupport("draft", context, fetch);
 		expect(screens.join("\n")).not.toContain("Support draft preview");
-		expect(errors).toEqual([expect.stringContaining("XC context changed")]);
+		expect(errors).toEqual([expect.stringContaining("XC login profile changed")]);
 		expect(calls).toHaveLength(0);
 	});
 

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d062ff5a989c7641b6c722dba49f09f9da00e60f",
-  "fingerprint": "1463778d521f33d5319a26e8d5c9c32bf517c4b513bad672a01fb5ed7d88151a",
+  "revision": "661e09ad346ca45f3b0d96c4a8512a006db67de9",
+  "fingerprint": "97e5ac79a2f3f2e8979ac752f97e51e65b3a4f260d3a72efaf549bc10f4d88b4",
   "counts": {
     "total": 292,
     "components": 136,
@@ -1737,7 +1737,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "extensions",
-      "sha256": "c0ba19ab9db6bf0cb248da52368c25722add79caececc93ebcefb37b6f8b3a11",
+      "sha256": "ad5861a2c4a4c24c167f7e757c8586f85d5111cdd1d65b683f99b52a8bce1806",
       "exports": [
         "BranchHandler",
         "ExtensionErrorListener",
@@ -4659,7 +4659,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "57df2ef73d4486d5a55dad31b90eda498c7f8f47a517a0c925b0dddd8dc311fa",
+      "sha256": "bfee02cf6d199e24db432c32e4af511ef5a0e52edcf53d12ce060df1f2fa7dd7",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -8052,7 +8052,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "7dac7f917c43dfa43cb81e70917138ce28a591d6300c1ee0fc8b9cc3e122ed92",
+      "sha256": "f54925383a0394a8e278bd875f46d595a3a45d170c1287e1b441c95cdb83d066",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -9000,7 +9000,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "5e1ffec887b16b607dc3bb7704edab2a67fa3c43aea85091f30790f3e3d273b5",
+      "sha256": "aa2864954ba8b4b7ec0aa2e9ddb0442e8e8ee279853a591d44db2981c26ebf69",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -9254,7 +9254,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "02f7f83e2e6c5b577a03c2af3c80006fce609a2deebd0f2e7859418fdde460c4",
+      "sha256": "34e51475b1985e17d3d6be05325e153a5ca375f2ba830eb565211bb906d043de",
       "exports": [
         "ContextCheckState",
         "ModelCheckState",
@@ -9289,7 +9289,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "5b40dcb4826c3a0b9859c82139617fb0bd90e1c40c9917ddd7dd30245502bf44",
+      "sha256": "9dec0457d02b8c075f91fdcbfac12dc7c4d3a6930aebca57b9668fdd973dd79d",
       "exports": [
         "F5_LOGO_ROWS",
         "WelcomeComponent"
@@ -9400,7 +9400,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "26b1cde292180589e9e692b020d366255408c825919c7c3c50620575d617c26b",
+      "sha256": "90b4f52b0d9feb28b81754aa37f08a7334e93e6cbb900e28ab6854b9e5dd276d",
       "exports": [
         "ContextCommandController"
       ],
@@ -9420,7 +9420,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "settings",
-      "sha256": "5bea27f540bc35851930a14248026b2d18bd12285a44d39799b9b67bc9fbd0bb",
+      "sha256": "4cd327cc5cf88661745e620d84cc1beb89c991eb86b82f9efca793c542d5fe81",
       "exports": [
         "catalogCoversSetup",
         "createInteractiveSetupRunner",
@@ -9528,7 +9528,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "50194a2a309dcabc18e887f2d68bb110b6e2e3b27e52b32f9e9bc86496aec10c",
+      "sha256": "686bf89d41dedcfce255dae7f8457e3b7f254616a297f549aed1334c7e6e015c",
       "exports": [
         "NamespaceController",
         "namespaceGuidance"
@@ -9614,7 +9614,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "1ea2b88fe7ad028c0c65ee5d1b6f69a6be1d66fd5ddd51e7e55bd176ee2109bd",
+      "sha256": "27ec56ee0bd5ba51417ca23ad21f883da22ed3d11e87e5b53a11e7343135b293",
       "exports": [
         "TenantSelectionController",
         "activeTenantScope"
@@ -10022,7 +10022,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "2c301fecc8bca71278d1ec02d27d515b5993532e9ac32bd0d470c04f733cc2d5",
+      "sha256": "be596086e2837024208632f2a90ae98ba160e7de3365234710964b778d9dd6ec",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11653,7 +11653,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "ee641170571a0e0b0cf66312a5be102345f29691004de98b9e58b974431dce93",
+      "sha256": "ad1f4b5e334486aeed8874d4fb8492dbb68a4d2c22c9578045a107c68684c3b4",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12004,7 +12004,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "8e131e34c29e00be4d566dbd4025eab63e0f383bbb14f2a023be5709612744c3",
+      "sha256": "eedfc1d740722d6345463179cdec3a924a7fd5212893d0a3a037c24a1b4504df",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",
@@ -12273,7 +12273,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "aaf5dbd0c1ea82693f33dee1d8b3ffb4d2e40a19206151635521d1111359014f",
+      "sha256": "fc83813b2a087fad7c0b90082921c2a5a37032da724787d83d2a9a750f6f0745",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -12620,7 +12620,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "resources",
-      "sha256": "3184359993a1491d07a79ab107ccc3380fad6d04968682357026d8eb7d805590",
+      "sha256": "03d988dca8d537ac5bbad662c327cf515ede0553269ba61a93b89248e6e812ca",
       "exports": [
         "getExportKindCompletions",
         "handleExportResourceCommand"
@@ -12681,7 +12681,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "5aaaca0dcf234a27fd6fe4f9debf5f00ec94e65a9a72159e862f74604817fe8f",
+      "sha256": "16d5ece6a0e71e4608d6b60446497ed349f4e2a07e28d96627b1e840dc8286c3",
       "exports": [
         "handleInventoryCommand"
       ],
@@ -13355,7 +13355,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "resources",
-      "sha256": "e8c7dbef02f84ca7e532ebb282c3578eb26bddd9af8e90f7caf2f5c4a2604f39",
+      "sha256": "801743f07d798b8222801169c266842c32b6b48dedb0cb5e1bd29bcc904894f0",
       "exports": [
         "getKindCompletions",
         "handleResourceCommand"
@@ -13373,7 +13373,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "13a5422c524c0fa35186ba3e6463f9fd043c664a07a21b59dfcb76a69f9e1114",
+      "sha256": "b29a9d8a2470a66bededc59da980c424dd3297c94bb3c09df87f8dbf1b73ad6d",
       "exports": [
         "runSignatureCommand"
       ],
@@ -13404,7 +13404,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "e037984d281054f67a8b60fc6d459139d6c3ee886abd6268394b74d56a881e2a",
+      "sha256": "fc7ca4347686d8b9cc94f6c9e717963d41f1727654a105e185e544c8c835517b",
       "exports": [
         "handleSupport",
         "openSupportTranscriptTicket",
@@ -13566,6 +13566,7 @@
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
+        "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/coding-agent/test/xcsh-support-analysis.test.ts",
@@ -13585,7 +13586,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "db9e10fb9f90a00d4650dfbde9d81373daa8b0537328a2e302ece6186ee5c0b9",
+      "sha256": "592f0e0940898275c80d744a918178c55eaeccf23b4d50f54f20a99be28ff662",
       "exports": [
         "handleTenantQuotas"
       ],
@@ -15825,7 +15826,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "e4448c57bda1291f0fb7f52c90b0786b0135059c4d21b470ee33fdad3d67b8d7",
+      "sha256": "3da6e5bbae03170dc9f0dc11e4a0fcdeec29a4942f17de3bdaf01589eaf904b6",
       "exports": [
         "toolRenderers"
       ],
@@ -17215,22 +17216,6 @@
       "classification": "packages/coding-agent/src/tools/xcsh-api-renderer.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
-      "source": "packages/coding-agent/src/tools/xcsh-context-renderer.ts",
-      "kind": "integration",
-      "ownership": "tool-authority-boundary",
-      "domain": "connections",
-      "sha256": "e9b11edbc5b8eeb4180351100cd1ae1acb38a5742b8aada14dbf142cf975ce41",
-      "exports": [
-        "xcshContextToolRenderer"
-      ],
-      "interactionSignals": [
-        "render"
-      ],
-      "persistenceSignals": [],
-      "testCandidates": [],
-      "classification": "packages/coding-agent/src/tools/xcsh-context-renderer.ts is individually classified as tool-authority-boundary in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
-    },
-    {
       "source": "packages/coding-agent/src/tools/xcsh-iam-renderer.ts",
       "kind": "integration",
       "ownership": "tool-authority-boundary",
@@ -17252,6 +17237,22 @@
       "classification": "packages/coding-agent/src/tools/xcsh-iam-renderer.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/tools/xcsh-login-renderer.ts",
+      "kind": "integration",
+      "ownership": "tool-authority-boundary",
+      "domain": "foundation",
+      "sha256": "f322585bfc027be4db639ec56f9c5bd9b005ae83c8e8a552efe1182989cc3196",
+      "exports": [
+        "xcshContextToolRenderer"
+      ],
+      "interactionSignals": [
+        "render"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/tools/xcsh-login-renderer.ts is individually classified as tool-authority-boundary in the foundation domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/tools/xcsh-project-docs-renderer.ts",
       "kind": "integration",
       "ownership": "tool-authority-boundary",
@@ -17270,7 +17271,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "a6645e1fdfa2330738f97e1068a634e1b8e09376324d51b1537b535f9f418148",
+      "sha256": "fbfb977df50f71de70e710c3b86b695e44446d7b5208e82f605a18b2b34f238e",
       "exports": [
         "XcshTenantOverviewTool",
         "formatTenantOverviewReport",
@@ -20101,7 +20102,6 @@
         "packages/coding-agent/test/bash-result-preview.test.ts",
         "packages/coding-agent/test/bench-instant-extension.test.ts",
         "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
-        "packages/coding-agent/test/blindfold-cli.test.ts",
         "packages/coding-agent/test/blindfold-ensure.test.ts",
         "packages/coding-agent/test/blindfold-intent.test.ts",
         "packages/coding-agent/test/blindfold-interchangeability.test.ts",
@@ -20117,7 +20117,6 @@
         "packages/coding-agent/test/browser-screenshots-pty.test.ts",
         "packages/coding-agent/test/browser-screenshots.test.ts",
         "packages/coding-agent/test/browser/ax.test.ts",
-        "packages/coding-agent/test/browser/bridge-authenticated-client.test.ts",
         "packages/coding-agent/test/browser/bridge-cert.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
@@ -20627,7 +20626,6 @@
         "packages/coding-agent/test/slash-command-discovery.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
         "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
-        "packages/coding-agent/test/slash-commands.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
         "packages/coding-agent/test/slash-commands/btw.test.ts",

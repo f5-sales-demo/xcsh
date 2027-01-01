@@ -694,7 +694,7 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 		sections.push({ kind: "code", text: report.clarification });
 	if (
 		report.catalogUnavailable &&
-		![...warnings].some(warning => /F5 catalog|F5 context to check signature associations/i.test(warning))
+		![...warnings].some(warning => /F5 catalog|F5 login profile to check signature associations/i.test(warning))
 	)
 		warnings.add("F5 catalog unavailable; signature counts unknown.");
 	if (searchEvidence.size) diagnostics.unshift(referenceList("Search evidence", [...searchEvidence]));
@@ -786,7 +786,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			this.session.getSessionId?.(),
 			url,
 			ns,
-			environment.XCSH_CONTEXT_NAME,
+			environment.XCSH_LOGIN_PROFILE,
 			authority,
 			delegatedTenant?.tenantId,
 		];
@@ -803,7 +803,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			);
 		const read: ReadApi = async (path, body) => {
 			if (!url || !transport)
-				throw Error("Select an F5 context with /context before reading the catalog or application inventory.");
+				throw Error("Select an F5 login profile with /login before reading the catalog or application inventory.");
 			const response = await transport.request({ url: url + path, method: body ? "POST" : "GET", body });
 			if (response.httpStatus < 200 || response.httpStatus >= 300)
 				throw Error(`F5 read failed for ${path} (HTTP ${response.httpStatus})`);
@@ -812,7 +812,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 		const revision = ++this.invocation;
 		const notes: string[] = [];
 		const branch = this.session.getSessionManager?.().getBranch() ?? [];
-		const contextChange = branch.findLastIndex(entry => entry.type === "context_change");
+		const contextChange = branch.findLastIndex(entry => entry.type === "login_change");
 		const contextChangeId = branch[contextChange]?.id;
 		let query = args.query?.trim() ?? "";
 		let scope = args.scope;
@@ -885,7 +885,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 				"A public CVE lookup accepts vulnerability terms only. Use coverage for application configuration.",
 			);
 		const readObserved = async (qualifiedApplication: string, request: NonNullable<typeof args.evidence>) => {
-			if (!url || !token) throw Error("Select an F5 context to verify request evidence.");
+			if (!url || !token) throw Error("Select an F5 login profile to verify request evidence.");
 			const api = new XCSHApiClient({ apiUrl: url, apiToken: token, delegatedTenant });
 			return lookupWafEvidence(
 				ns,
@@ -908,7 +908,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			(observed || (!args.operation && (!args.query?.trim() || hasEvidenceValues(args.evidence))))
 		) {
 			if (!url || !token || !application)
-				return clarificationResult("Select an F5 context and supply an application for request evidence.");
+				return clarificationResult("Select an F5 login profile and supply an application for request evidence.");
 			if (!application.includes("/") && (scope === "http" || scope === "cdn"))
 				application = `${scope}_loadbalancers/${application}`;
 			const evidence = await readObserved(application, args.evidence);
@@ -951,10 +951,10 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 		if (args.applicationRequired && !application && !kindSwitch)
 			return clarificationResult("Which application should I check? Specify HTTP or CDN if the name is shared.");
 		if (kindSwitch && (!ns || !url || !transport))
-			return clarificationResult("Select an F5 context and namespace to resolve the application.");
+			return clarificationResult("Select an F5 login profile and namespace to resolve the application.");
 		if (policy) {
 			if (!ns || !url || !transport)
-				return clarificationResult("Select an F5 context and namespace to inspect application policy.");
+				return clarificationResult("Select an F5 login profile and namespace to inspect application policy.");
 			const full = await assessApplications(
 				ns,
 				[],
@@ -1015,7 +1015,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 						hostname,
 						hostname?.split(".")[0],
 						token,
-						environment.XCSH_CONTEXT_NAME,
+						environment.XCSH_LOGIN_PROFILE,
 						delegatedTenant?.routeName,
 					])
 				: "";
@@ -1192,7 +1192,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 					kindSwitch,
 				);
 			} else if (coverage)
-				report.notes.push("Select an F5 context and default namespace to check application configuration.");
+				report.notes.push("Select an F5 login profile and default namespace to check application configuration.");
 			saveLookup(
 				report,
 				candidates

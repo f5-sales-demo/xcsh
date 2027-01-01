@@ -356,7 +356,7 @@ describe("AgentSession concurrent prompt guard", () => {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 		const settings = Settings.isolated({
 			"bash.environment": {
-				XCSH_CONTEXT_NAME: "a",
+				XCSH_LOGIN_PROFILE: "a",
 				XCSH_API_URL: "https://a.example.test",
 				XCSH_API_TOKEN: "synthetic-a",
 			},
@@ -367,7 +367,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			getApiKey: () => "test-key",
 			initialState: { model, systemPrompt: "Test", tools: [] },
 			streamFn: () => {
-				targets.push(settings.get("bash.environment").XCSH_CONTEXT_NAME);
+				targets.push(settings.get("bash.environment").XCSH_LOGIN_PROFILE);
 				const stream = new MockAssistantStream();
 				if (targets.length === 1) firstStream = stream;
 				else
@@ -389,7 +389,7 @@ describe("AgentSession concurrent prompt guard", () => {
 		const first = session.prompt("First");
 		await waitFor(() => targets.length === 1);
 		settings.override("bash.environment", {
-			XCSH_CONTEXT_NAME: "b",
+			XCSH_LOGIN_PROFILE: "b",
 			XCSH_API_URL: "https://b.example.test",
 			XCSH_API_TOKEN: "synthetic-b",
 		});

@@ -100,7 +100,7 @@ describe("pickBridge()", () => {
 			tenant: null,
 			env: null,
 			sessionId: null,
-			contextBound: false,
+			loginBound: false,
 			serveKind: "office",
 			lastSeen: Date.now(),
 			...overrides,
@@ -128,31 +128,31 @@ describe("pickBridge()", () => {
 		expect(pickBridge([a], { tenant: "example-nobody" })).toBeUndefined();
 	});
 
-	it("(5) prefers contextBound=true over false by default (even with older lastSeen)", () => {
-		const unbound = makeBridge({ port: 19222, contextBound: false, lastSeen: 1000 });
-		const bound = makeBridge({ port: 19223, contextBound: true, lastSeen: 500 });
+	it("(5) prefers loginBound=true over false by default (even with older lastSeen)", () => {
+		const unbound = makeBridge({ port: 19222, loginBound: false, lastSeen: 1000 });
+		const bound = makeBridge({ port: 19223, loginBound: true, lastSeen: 500 });
 		const result = pickBridge([unbound, bound]);
 		expect(result?.port).toBe(19223);
 	});
 
-	it("(6) does not prefer contextBound when preferContextBound: false", () => {
-		const unbound = makeBridge({ port: 19222, contextBound: false, lastSeen: 1000 });
-		const bound = makeBridge({ port: 19223, contextBound: true, lastSeen: 500 });
+	it("(6) does not prefer loginBound when preferContextBound: false", () => {
+		const unbound = makeBridge({ port: 19222, loginBound: false, lastSeen: 1000 });
+		const bound = makeBridge({ port: 19223, loginBound: true, lastSeen: 500 });
 		const result = pickBridge([unbound, bound], { preferContextBound: false });
 		expect(result?.port).toBe(19222); // higher lastSeen wins
 	});
 
-	it("(7) among equal contextBound, prefers most recently seen", () => {
-		const older = makeBridge({ port: 19222, contextBound: true, lastSeen: 100 });
-		const newer = makeBridge({ port: 19223, contextBound: true, lastSeen: 999 });
+	it("(7) among equal loginBound, prefers most recently seen", () => {
+		const older = makeBridge({ port: 19222, loginBound: true, lastSeen: 100 });
+		const newer = makeBridge({ port: 19223, loginBound: true, lastSeen: 999 });
 		const result = pickBridge([older, newer]);
 		expect(result?.port).toBe(19223);
 	});
 
-	it("(8) respects tenant filter and contextBound preference together", () => {
-		const a = makeBridge({ port: 19222, tenant: "example-alpha", contextBound: false, lastSeen: 999 });
-		const b = makeBridge({ port: 19223, tenant: "example-alpha", contextBound: true, lastSeen: 1 });
-		const c = makeBridge({ port: 19224, tenant: "example-beta", contextBound: true, lastSeen: 9999 });
+	it("(8) respects tenant filter and loginBound preference together", () => {
+		const a = makeBridge({ port: 19222, tenant: "example-alpha", loginBound: false, lastSeen: 999 });
+		const b = makeBridge({ port: 19223, tenant: "example-alpha", loginBound: true, lastSeen: 1 });
+		const c = makeBridge({ port: 19224, tenant: "example-beta", loginBound: true, lastSeen: 9999 });
 		const result = pickBridge([a, b, c], { tenant: "example-alpha" });
 		expect(result?.port).toBe(19223); // Candidate b matches the tenant and is context-bound; c is excluded.
 	});
@@ -182,10 +182,10 @@ describe("pickBridge()", () => {
 	});
 
 	it("(13) among mixed candidates, requireServeKind adopts ONLY the office one", () => {
-		const browser = makeBridge({ port: 19343, serveKind: "browser", contextBound: true, lastSeen: 9999 });
-		const legacy = makeBridge({ port: 19344, serveKind: null, contextBound: true, lastSeen: 9998 });
-		const office = makeBridge({ port: 19345, serveKind: "office", contextBound: false, lastSeen: 1 });
-		// The browser bridge is contextBound + most-recent — it would win WITHOUT the filter.
+		const browser = makeBridge({ port: 19343, serveKind: "browser", loginBound: true, lastSeen: 9999 });
+		const legacy = makeBridge({ port: 19344, serveKind: null, loginBound: true, lastSeen: 9998 });
+		const office = makeBridge({ port: 19345, serveKind: "office", loginBound: false, lastSeen: 1 });
+		// The browser bridge is loginBound + most-recent — it would win WITHOUT the filter.
 		const result = pickBridge([browser, legacy, office], { requireServeKind: "office" });
 		expect(result?.port).toBe(19345);
 	});

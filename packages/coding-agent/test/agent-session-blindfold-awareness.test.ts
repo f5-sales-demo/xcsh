@@ -63,11 +63,11 @@ async function create(available = true, active = false, withTenant = false) {
 	const settings = Settings.isolated({
 		"compaction.enabled": false,
 		...(withTenant && {
-			"xcsh.contextAuthority": "context",
+			"xcsh.loginAuthority": "context",
 			"bash.environment": {
 				XCSH_API_URL: "https://fixture.example.test",
 				XCSH_API_TOKEN: "synthetic-token",
-				XCSH_CONTEXT_NAME: "fixture",
+				XCSH_LOGIN_PROFILE: "fixture",
 				XCSH_TENANT: "fixture",
 				XCSH_NAMESPACE: "default",
 			},

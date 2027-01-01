@@ -130,9 +130,9 @@ for (const mode of ["progressive", "eager"] as const) {
 				let bookmark: string | null = null;
 				const settings = Settings.isolated({
 					"context.loadingMode": mode,
-					"xcsh.contextAuthority": "context",
+					"xcsh.loginAuthority": "context",
 					"bash.environment": {
-						XCSH_CONTEXT_NAME: "fixture",
+						XCSH_LOGIN_PROFILE: "fixture",
 						XCSH_API_URL: "https://tenant.example.test",
 						XCSH_API_TOKEN: "synthetic-api-token",
 						XCSH_NAMESPACE: namespace,

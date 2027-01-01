@@ -143,11 +143,11 @@ export async function handleExportResourceCommand(
 			try {
 				svc = ContextService.instance;
 			} catch {
-				throw new Error("No F5 XC context active. Run /context create to configure one first.");
+				throw new Error("No F5 XC login profile active. Run /login create to configure one first.");
 			}
 			const status = svc.getStatus();
 			if (!status.isConfigured)
-				throw new Error("No F5 XC context active. Run /context create to configure one first.");
+				throw new Error("No F5 XC login profile active. Run /login create to configure one first.");
 			const contextEnv = createContextEnv(settings);
 			const { delegatedTenant } = captureContextExecution(settings);
 			const apiUrl = contextEnv.get("XCSH_API_URL");

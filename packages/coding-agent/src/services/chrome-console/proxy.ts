@@ -523,7 +523,7 @@ async function forward(
 			return refuse(
 				res,
 				upstream.status,
-				"XC refused this Console request. Check the active /context and its API token permissions.",
+				"XC refused this Console request. Check the active /login and its API token permissions.",
 				"upstream-authorization",
 			);
 		}

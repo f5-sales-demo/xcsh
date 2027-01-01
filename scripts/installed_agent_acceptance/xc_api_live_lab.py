@@ -221,7 +221,7 @@ class Lab:
             command(
                 args.executable, "context", "export", args.context, "--include-token"
             )
-        )["contexts"]
+        )["profiles"]
         require_live(len(profiles) == 1, "expected one saved context")
         profile = profiles[0]
         origin = urlsplit(profile["apiUrl"])

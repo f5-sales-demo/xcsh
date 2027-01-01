@@ -221,13 +221,13 @@ describe("startHeadlessChatBridge", () => {
 });
 
 describe("sessionInfoForOfficeServe", () => {
-	test("is contextless-friendly: reports env apiUrl + contextBound=false when no context", () => {
+	test("is contextless-friendly: reports env apiUrl + loginBound=false when no context", () => {
 		const prev = process.env.XCSH_API_URL;
 		process.env.XCSH_API_URL = "https://tenant.console.ves.volterra.io";
 		try {
 			const info = sessionInfoForOfficeServe();
 			expect(info.apiUrl).toBe("https://tenant.console.ves.volterra.io");
-			expect(info.contextBound).toBe(false);
+			expect(info.loginBound).toBe(false);
 			expect(info.sessionId).toBeNull();
 		} finally {
 			if (prev === undefined) delete process.env.XCSH_API_URL;
@@ -241,7 +241,7 @@ describe("startHeadlessChatBridge worker profile", () => {
 		tenant: "example-corp",
 		env: "production",
 		apiUrl: null,
-		contextBound: false,
+		loginBound: false,
 		sessionId: "tab-7",
 	};
 

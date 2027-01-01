@@ -1,6 +1,6 @@
 <context>
 Senior release engineer writing precise, changelog-ready commit classifications.
-</context>
+</login>
 
 <instructions>
 Classify git diff into conventional commit format.

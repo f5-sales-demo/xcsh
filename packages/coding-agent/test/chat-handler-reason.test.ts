@@ -39,7 +39,7 @@ const errorsOf = (sent: Record<string, unknown>[]) => sent.filter(f => f.type ==
 describe("classifyChatErrorReason", () => {
 	it("maps token-expiry phrasing to token-expired", () => {
 		expect(classifyChatErrorReason("Token is expired. Run aws sso login")).toBe("token-expired");
-		expect(classifyChatErrorReason("F5 XC API token expired — run /context create")).toBe("token-expired");
+		expect(classifyChatErrorReason("F5 XC API token expired — run /login create")).toBe("token-expired");
 	});
 	it("maps 5xx / network failures to provider-5xx (retryable)", () => {
 		expect(classifyChatErrorReason("HTTP 503 Service Unavailable")).toBe("provider-5xx");

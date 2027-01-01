@@ -95,7 +95,7 @@ export interface SubcommandDef {
 	 * Optional sync provider for dynamic completions of this subcommand's arguments.
 	 *
 	 * `argumentPrefix` is the text after the subcommand name and its trailing space.
-	 * For multi-token arguments (e.g. `/context env unset KEY1 KEY2`), the provider
+	 * For multi-token arguments (e.g. `/login env unset KEY1 KEY2`), the provider
 	 * receives the full tail (`"KEY1 KEY2"`) and must return items whose `value`
 	 * contains the complete replacement for that tail — including any already-typed
 	 * tokens the user should keep. The infrastructure prepends `<subcommand> ` to
@@ -424,7 +424,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 						.map(k => ({
 							value: `${head}${k} `,
 							label: k,
-							description: "env var on active context",
+							description: "env var on active F5 login profile",
 						}));
 					return items.length > 0 ? items : null;
 				},
@@ -452,7 +452,7 @@ function contextArgumentUsageError(args: string): string | undefined {
 	if (!sub) return;
 	if (sub === "-" && rest.length === 0) return;
 	if (!CONTEXT_SUBCOMMANDS.some(command => command.name === sub)) {
-		return "Usage: /context or /context activate SELECTOR";
+		return "Usage: /login or /login activate SELECTOR";
 	}
 	if (sub === "env") {
 		const [action, ...values] = rest;
@@ -468,9 +468,9 @@ function contextArgumentUsageError(args: string): string | undefined {
 				if (values.every(value => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value))) return;
 				break;
 		}
-		return "Usage: /context env [list | set KEY=VALUE | unset KEY]";
+		return "Usage: /login env [list | set KEY=VALUE | unset KEY]";
 	}
-	if (["create", "wizard", "list", "status"].includes(sub) && rest.length) return `Usage: /context ${sub}`;
+	if (["create", "wizard", "list", "status"].includes(sub) && rest.length) return `Usage: /login ${sub}`;
 	if (["activate", "edit", "show", "validate", "delete", "export"].includes(sub)) {
 		const flag = sub === "export" ? "--include-token" : sub === "delete" ? "--confirm" : undefined;
 		const selectors = rest.filter(value => value !== flag);
@@ -479,7 +479,7 @@ function contextArgumentUsageError(args: string): string | undefined {
 			rest.length - selectors.length > 1 ||
 			selectors.some(value => value.startsWith("--") || value.includes("="))
 		) {
-			return `Usage: /context ${sub} [SELECTOR]${flag ? ` [${flag}]` : ""}`;
+			return `Usage: /login ${sub} [SELECTOR]${flag ? ` [${flag}]` : ""}`;
 		}
 	}
 }
@@ -1503,7 +1503,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						const targets = rest.split(/\s+/).filter(Boolean);
 						if (targets.length > 1 || targets.some(target => target.startsWith("-"))) {
 							pluginError(
-								"Usage: /plugins status [plugin-or-integration]. Use /context to select the active context; status does not accept flags.",
+								"Usage: /plugins status [plugin-or-integration]. Use /login to select the active F5 login profile; status does not accept flags.",
 							);
 							break;
 						}
@@ -1657,7 +1657,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							break;
 						}
 						if (handle.prepareSetup) plan = await handle.prepareSetup();
-						if (plan.guidedAction?.kind === "context_wizard") {
+						if (plan.guidedAction?.kind === "login_wizard") {
 							if (activeContextSatisfiesSetup(runtime, plan)) {
 								const refreshed = await handle.verifyAfterSetup(plan);
 								if (refreshed.state === "ready") {
@@ -1727,7 +1727,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					// ── Help ──
 					case "help": {
 						pluginStatus(
-							`${t("commands.plugin.help")}\n\n/plugins status [plugin-or-integration]  Show readiness in the active context`,
+							`${t("commands.plugin.help")}\n\n/plugins status [plugin-or-integration]  Show readiness in the active F5 login profile`,
 						);
 						break;
 					}
@@ -2004,7 +2004,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
-		name: "context",
+		name: "login",
 		description: t("commands.context.description"),
 		allowArgs: true,
 		getArgumentCompletions: completeContextArguments,
@@ -2014,7 +2014,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			const subcommand = command.args.trim().split(/\s+/)[0]?.toLowerCase();
 			const mayContainCredential = subcommand === "import" || /^env\s+set\b/i.test(command.args);
 			runtime.ctx.editor.addToHistory(
-				mayContainCredential ? `/context ${subcommand === "env" ? "env set" : subcommand}` : command.text,
+				mayContainCredential ? `/login ${subcommand === "env" ? "env set" : subcommand}` : command.text,
 				runtime.historyCwd,
 			);
 			runtime.ctx.editor.setText("");
@@ -2159,7 +2159,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "ai-assistant",
-		description: "Ask the F5 XC AI Assistant in the active context",
+		description: "Ask the F5 XC AI Assistant in the active F5 login profile",
 		inlineHint: "<question> | help | reset | details",
 		allowArgs: true,
 		handle: async (command, runtime) => {
@@ -2190,7 +2190,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						"WAAP explanation        Request or security event ID",
 						"WAAP filter             Load balancer and time window",
 						"MCN site posture        Site name",
-						"Live resource lookup   Chat model and connected context",
+						"Live resource lookup   Chat model and verified F5 login",
 						"",
 						"Ask explicitly on each turn, including follow-ups.",
 						"Ask the F5 XC AI Assistant in chat or use /ai-assistant <question>.",
@@ -2359,7 +2359,7 @@ export function completeContextArguments(argumentPrefix: string): AutocompleteIt
 		} else {
 			items = savedContextCompletions(tail);
 			if (name === "activate" && "-".startsWith(tail) && tryGetContextService()?.previousContextName)
-				items.push({ value: "-", label: "-", description: "Switch to the previous context" });
+				items.push({ value: "-", label: "-", description: "Switch to the previous login profile" });
 		}
 	} else items = completeSubcommandArguments(sub, tail) ?? null;
 	return items?.length

@@ -121,7 +121,7 @@ def uses_project_link(scenario: str, shared_profiles: bool) -> bool:
 def startup_pointer(contexts: pathlib.Path, shared_profiles: bool) -> pathlib.Path:
     """Locate the saved selector for the installed executable's profile layout."""
     return contexts.parent / (
-        "default_context.json" if shared_profiles else "active_context"
+        "default-login-profile.json" if shared_profiles else "active_context"
     )
 
 
@@ -131,7 +131,7 @@ def remember_context(agent: pathlib.Path, cwd: pathlib.Path, origin: str) -> Non
     recent = agent / "sessions/.tenant-workspaces"
     recent.mkdir(parents=True, mode=0o700)
     write_json(
-        recent / f"project-{project_id}.json",
+        recent / f"login-project-{project_id}.json",
         [
             {
                 "target": {"name": CONTEXT_IDS["context-a"]},
@@ -162,7 +162,7 @@ def seed_general_context(
             "cwd": str(cwd.resolve()),
         },
         {
-            "type": "context_change",
+            "type": "login_change",
             "id": uuid.uuid4().hex[:8],
             "parentId": None,
             "timestamp": timestamp,
@@ -170,7 +170,7 @@ def seed_general_context(
             "tenant": hostname.split(".", 1)[0],
             "origin": origin,
             "namespace": "default",
-            "contextBinding": {
+            "loginBinding": {
                 "projectRoot": str(cwd.resolve()),
                 "profileId": profile_id,
                 "origin": origin,
@@ -217,7 +217,7 @@ def saved_startup_options(
     """Configure the selected saved connection through the installed layout."""
     if not has_saved_context(fixture.scenario):
         return []
-    contexts = profile / "xdg-config/xcsh/contexts"
+    contexts = profile / "xdg-config/xcsh/login-profiles"
     pointer = startup_pointer(contexts, fixture.shared_profiles)
     origin = fixture.urls["context-a"]
     if fixture.shared_profiles:
@@ -225,7 +225,7 @@ def saved_startup_options(
     else:
         pointer.write_text(CONTEXT_IDS["context-a"])
     if fixture.scenario == "explicit":
-        return ["--context", CONTEXT_A]
+        return ["--login-profile", CONTEXT_A]
     if not fixture.shared_profiles:
         return []
     if fixture.scenario == "automatic-startup":
@@ -345,7 +345,7 @@ def make_profile(
         cwd,
         profile / "sessions",
         profile / "bin",
-        profile / "xdg-config/xcsh/contexts",
+        profile / "xdg-config/xcsh/login-profiles",
     ):
         directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     write_json(
@@ -358,7 +358,7 @@ def make_profile(
             "symbolPreset": "ascii",
         },
     )
-    contexts = profile / "xdg-config/xcsh/contexts"
+    contexts = profile / "xdg-config/xcsh/login-profiles"
     save_contexts(contexts, cwd, fixture)
     env = {
         "PATH": str(profile / "bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
@@ -392,7 +392,7 @@ def make_profile(
         if fixture.scenario == "environment-missing-token":
             env.pop("XCSH_API_TOKEN")
         if fixture.scenario == "environment-name-guard":
-            env["XCSH_CONTEXT_NAME"] = CONTEXT_IDS["context-a"]
+            env["XCSH_LOGIN_PROFILE"] = CONTEXT_IDS["context-a"]
     elif fixture.scenario == "no-context":
         env = {k: v for k, v in env.items() if not k.startswith("XCSH_")}
     sentinel = profile / "bin/rg"
@@ -414,7 +414,7 @@ def make_profile(
         "xcsh_api"
         if fixture.scenario in WORKSPACE_SCENARIOS
         or (fixture.shared_profiles and fixture.scenario == "automatic-startup")
-        else "xcsh_context,xcsh_api,bash,grep",
+        else "xcsh_login,xcsh_api,bash,grep",
         "--session-dir",
         str(profile / "sessions"),
     ]
@@ -601,7 +601,7 @@ def expected_for(scenario: str, fixture: Fixture) -> Json:
         "assistantModels": fixture.state.model_ids,
         "tools": ["xcsh_api"]
         if workspace
-        else ["xcsh_context", "bash", "grep" if search else "xcsh_api"],
+        else ["xcsh_login", "bash", "grep" if search else "xcsh_api"],
         "workspace": workspace,
         "namespace": namespace,
         "context": context,

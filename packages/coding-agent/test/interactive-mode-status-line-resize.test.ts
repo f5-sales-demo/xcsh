@@ -125,7 +125,7 @@ describe("interactive input status line", () => {
 		});
 	}
 
-	it("keeps the active XC context in the composer border when the sidebar reduces its width", () => {
+	it("keeps the active XC login profile in the composer border when the sidebar reduces its width", () => {
 		const label = configureContext();
 		mode.updateEditorTopBorder();
 
@@ -137,7 +137,7 @@ describe("interactive input status line", () => {
 		expect(topBorder()).toContain(label);
 	});
 
-	it("keeps an abbreviated XC context when a narrow border also has an active turn", () => {
+	it("keeps an abbreviated XC login profile when a narrow border also has an active turn", () => {
 		configureContext();
 		mode.statusLine.setTurnPhase("tool_call");
 		const border = mode.statusLine.getTopBorder(10);

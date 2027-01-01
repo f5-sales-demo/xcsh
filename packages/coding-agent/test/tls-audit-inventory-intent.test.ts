@@ -128,13 +128,13 @@ for (const mode of ["progressive", "eager"] as const) {
 				const environment = {
 					XCSH_API_URL: apiOrigin,
 					XCSH_API_TOKEN: "synthetic-token",
-					XCSH_CONTEXT_NAME: "fixture",
+					XCSH_LOGIN_PROFILE: "fixture",
 					XCSH_TENANT: "tenant",
 					XCSH_NAMESPACE: namespace,
 				};
 				const settings = Settings.isolated({
 					"context.loadingMode": mode,
-					"xcsh.contextAuthority": "context",
+					"xcsh.loginAuthority": "context",
 					"bash.environment": environment,
 				});
 				const contextService = authenticatedFixtureContext(settings, join(dir, "contexts"));

@@ -47,7 +47,7 @@ describe("ContextService API client integration", () => {
 
 		testDir = path.join(os.tmpdir(), "test-xcsh-api-client-integration", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 

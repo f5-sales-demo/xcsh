@@ -48,7 +48,7 @@ export async function runSignatureCommand(
 			session.sessionId !== sessionId ||
 			ctx.session !== session ||
 			binding.environment.XCSH_API_URL !== current.environment.XCSH_API_URL ||
-			binding.environment.XCSH_CONTEXT_NAME !== current.environment.XCSH_CONTEXT_NAME ||
+			binding.environment.XCSH_LOGIN_PROFILE !== current.environment.XCSH_LOGIN_PROFILE ||
 			binding.environment.XCSH_NAMESPACE !== current.environment.XCSH_NAMESPACE ||
 			binding.delegatedTenant?.tenantId !== current.delegatedTenant?.tenantId
 		)

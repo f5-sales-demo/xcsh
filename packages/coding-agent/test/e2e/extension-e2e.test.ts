@@ -127,7 +127,7 @@ describe.skipIf(isCI || !hasExtensionBuild)("Extension E2E (real Chrome via Pupp
 			sessionInfo: () => ({
 				tenant: "demo",
 				env: "staging",
-				contextBound: false,
+				loginBound: false,
 				sessionId: boundTabId === null ? "spare" : `tab-${boundTabId}`,
 			}),
 		});

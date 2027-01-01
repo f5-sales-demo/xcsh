@@ -5,7 +5,7 @@ import { sanitizeStatusText } from "../shared";
 import { theme } from "../theme/theme";
 
 const MODEL_COMMAND = "/model";
-const CONTEXT_COMMAND = "/context";
+const CONTEXT_COMMAND = "/login";
 
 type StartupHint = { description: string; compact: string; command?: string; blocked?: string };
 

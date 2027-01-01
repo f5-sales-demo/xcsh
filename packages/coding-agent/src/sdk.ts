@@ -209,7 +209,7 @@ interface AgentSessionBootstrapOptions {
 	cwd?: string;
 	/** Global config directory. Default: ~/.omp/agent */
 	agentDir?: string;
-	/** Named F5 XC context to bind explicitly for this session. */
+	/** Named F5 XC login profile to bind explicitly for this session. */
 	contextName?: string;
 	/** Startup context policy for an interactive terminal launch. */
 	interactiveStartup?: "fresh" | "restore";
@@ -711,7 +711,7 @@ async function createAgentSessionInternal(
 				if (
 					!sameTenantSessionBinding(workspace.binding, options.contextService?.getStatus().activeContextBinding)
 				) {
-					throw new Error("The selected XC context does not own this tenant session.");
+					throw new Error("The selected XC login profile does not own this tenant session.");
 				}
 			}
 		: undefined;
@@ -1222,7 +1222,7 @@ async function createAgentSessionInternal(
 				createTenantReadPathResolver(
 					workspace,
 					operatorAgentDir,
-					options.contextService && path.dirname(options.contextService.contextsDir),
+					options.contextService && path.dirname(options.contextService.loginProfilesDir),
 				),
 			hasUI: options.hasUI ?? false,
 			enableLsp,
@@ -1817,8 +1817,8 @@ async function createAgentSessionInternal(
 				workspace ? "inline" : "read",
 			);
 
-			// Resolve F5 XC context for the prompt. Read fresh each rebuild so tool-triggered
-			// rebuilds reflect the most recent /context activate. Mid-session context changes without a
+			// Resolve F5 XC login profile for the prompt. Read fresh each rebuild so tool-triggered
+			// rebuilds reflect the most recent /login activate. Mid-session context changes without a
 			// tool change are handled via custom_message injection in the onContextChange listener.
 			let contextForPrompt:
 				| {
@@ -1974,7 +1974,7 @@ async function createAgentSessionInternal(
 			"edit",
 			"write",
 			"xcsh_api",
-			"xcsh_context",
+			"xcsh_login",
 			"xcsh_tenant-overview",
 			"xcsh_quotas",
 			"xcsh_cloudstatus",
@@ -2182,7 +2182,7 @@ async function createAgentSessionInternal(
 					workspace &&
 					!sameTenantSessionBinding(workspace.binding, contextServiceRef.getStatus().activeContextBinding)
 				) {
-					throw new Error("The selected XC context does not own this tenant session.");
+					throw new Error("The selected XC login profile does not own this tenant session.");
 				}
 				requestOptions?.signal?.throwIfAborted();
 				assertCurrentConversationContext();
@@ -2454,7 +2454,7 @@ async function createAgentSessionInternal(
 						currentNamespace !== lastEmittedContext.namespace;
 					if (!changed) return;
 
-					// Append the context_change entry for replay/resume state reconstruction.
+					// Append the login_change entry for replay/resume state reconstruction.
 					sessionManager.appendContextChange(
 						currentName,
 						currentTenant,
@@ -2475,11 +2475,11 @@ async function createAgentSessionInternal(
 					const prefix = selectionChanged
 						? currentStatus.activeContextScope
 							? `[Context switched to ${currentStatus.activeContextScope}]`
-							: "[F5 XC context switched]"
+							: "[F5 XC login profile switched]"
 						: `[F5 XC namespace changed to ${currentNamespace}]`;
 					void session.sendCustomMessage(
 						{
-							customType: "context_change_notice",
+							customType: "login_change_notice",
 							content:
 								`${prefix} Tenant: ${currentTenant}` +
 								(currentStatus.activeManagedTenant ? ` → ${currentStatus.activeManagedTenant}` : "") +
@@ -2543,7 +2543,7 @@ async function createAgentSessionInternal(
 				const isDegradation = current === "auth_error" || current === "offline";
 				if (!isDegradation && prev === "unknown") return;
 				const content = isDegradation
-					? `[Auth status: ${prev} → ${current}] F5 XC credentials may be stale. Run /context validate to check.`
+					? `[Auth status: ${prev} → ${current}] F5 XC credentials may be stale. Run /login validate to check.`
 					: `[Auth status: ${current}] F5 XC credentials are valid again.`;
 				void session.sendCustomMessage({
 					customType: "auth_status_change",
@@ -2558,14 +2558,14 @@ async function createAgentSessionInternal(
 				if (current === "expiring") {
 					void session.sendCustomMessage({
 						customType: "token_health_change",
-						content: "[Token expiring] F5 XC API token expires soon. Run /context create to rotate.",
+						content: "[Token expiring] F5 XC API token expires soon. Run /login create to rotate.",
 						display: true,
 						attribution: "agent",
 					});
 				} else if (current === "expired") {
 					void session.sendCustomMessage({
 						customType: "token_health_change",
-						content: "[Token expired] F5 XC API token has expired. Run /context create to replace it.",
+						content: "[Token expired] F5 XC API token has expired. Run /login create to replace it.",
 						display: true,
 						attribution: "agent",
 					});

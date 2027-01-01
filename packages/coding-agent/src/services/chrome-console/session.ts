@@ -205,10 +205,10 @@ export class ChromeConsoleSession {
 		const context = consoleContext(execution);
 		const token = execution.environment[XCSH_API_TOKEN];
 		if (!context || !token || (execution.delegatedAccess && !execution.delegatedTenant)) {
-			throw new Error("Select a token-backed operating profile or a verified managed tenant with /context.");
+			throw new Error("Select a token-backed operating profile or a verified managed tenant with /login.");
 		}
 		if (!isUnchangedConsoleExecution(this.settings, execution))
-			throw new Error("The active /context changed. Reopen the Console.");
+			throw new Error("The active /login changed. Reopen the Console.");
 		const upstream = new URL(context.base);
 		const prefix = upstream.pathname === "/" ? "" : upstream.pathname;
 		const view = action.view ?? "home";
@@ -347,7 +347,7 @@ export class ChromeConsoleSession {
 			session.contextSignal.aborted ||
 			!isUnchangedConsoleExecution(this.settings, session.execution)
 		)
-			throw new Error("The active /context changed or the Chrome window closed. Reopen the Console.");
+			throw new Error("The active /login changed or the Chrome window closed. Reopen the Console.");
 	}
 
 	async #navigate(session: OpenSession, href: string, signal?: AbortSignal): Promise<void> {
@@ -363,7 +363,7 @@ export class ChromeConsoleSession {
 		});
 		this.#assertCurrent(session, signal);
 		if (response && [401, 403].includes(response.status())) {
-			throw new Error("XC refused this Console page. Check the selected profile and tenant with /context.");
+			throw new Error("XC refused this Console page. Check the selected profile and tenant with /login.");
 		}
 		if (response && response.status() >= 400) throw new Error(`XC Console page returned HTTP ${response.status()}.`);
 		await page.waitForNetworkIdle({ idleTime: 400, timeout: 4500, signal }).catch(() => {});

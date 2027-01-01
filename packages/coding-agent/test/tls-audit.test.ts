@@ -971,7 +971,7 @@ test("keeps sampled group selection separate from anonymous acceptance on an mTL
 
 test("treats provider-supplied blank optional arguments as omitted", async () => {
 	const session = {
-		settings: { get: (key: string) => (key === "xcsh.contextAuthority" ? "context" : undefined) },
+		settings: { get: (key: string) => (key === "xcsh.loginAuthority" ? "context" : undefined) },
 	} as unknown as ToolSession;
 	const args = { endpoint: "", originEndpoint: "", loadBalancer: "sample", namespace: " " };
 	const report = await new TlsAuditTool(session).execute("audit", args);
@@ -1103,7 +1103,7 @@ describe("human TLS target binding", () => {
 
 	const settings = {
 		get: (key: string) => {
-			if (key === "xcsh.contextAuthority") return "context";
+			if (key === "xcsh.loginAuthority") return "context";
 			if (key === "bash.environment")
 				return {
 					XCSH_API_URL: "https://tenant.example.test",
@@ -1231,7 +1231,7 @@ describe("human TLS target binding", () => {
 		const session = {
 			settings: {
 				get(key: string) {
-					if (key === "xcsh.contextAuthority") return "context";
+					if (key === "xcsh.loginAuthority") return "context";
 					if (key === "bash.environment") return { XCSH_NAMESPACE: "example-apps" };
 				},
 			},
@@ -1253,7 +1253,7 @@ describe("human TLS target binding", () => {
 		manager.appendContextChange("second", "example-tenant", "example-next");
 		const args = { loadBalancer: "shop", namespace: "example-next", activeNamespace: "example-next" };
 		expect(clarifyTlsAuditTarget("Check that same load balancer again.", manager.getBranch(), args)).toContain(
-			"current XC context",
+			"current XC login profile",
 		);
 		expect(clarifyTlsAuditTarget("Check shop.", manager.getBranch(), args)).toBeUndefined();
 	});
@@ -1302,7 +1302,7 @@ describe("human TLS target binding", () => {
 		expect(otherTlsAuthority(question, manager.getBranch())).toBeUndefined();
 	});
 
-	test("uses a single user-named load balancer from the active branch until its XC context changes", () => {
+	test("uses a single user-named load balancer from the active branch until its XC login profile changes", () => {
 		const manager = SessionManager.inMemory();
 		manager.appendContextChange("lab", "example-tenant", "example-apps");
 		const binding = record(manager, "I'm looking at shop in example-apps.");
@@ -1311,7 +1311,7 @@ describe("human TLS target binding", () => {
 		expect(clarifyTlsAuditTarget("Is my load balancer PQC enabled?", manager.getBranch(), args)).toBeUndefined();
 		manager.appendContextChange("lab-new", "example-tenant", "example-next");
 		expect(clarifyTlsAuditTarget("Check that same load balancer again.", manager.getBranch(), args)).toContain(
-			"current XC context",
+			"current XC login profile",
 		);
 		expect(clarifyTlsAuditTarget("Check shop in example-apps.", manager.getBranch(), args)).toBeUndefined();
 		manager.branch(binding);

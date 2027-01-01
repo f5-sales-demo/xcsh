@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveF5Environment } from "./effective-f5-config";
 import { type ConnectedAccountLookup, discoverConnectedAccount } from "./xcsh-connected-account";
 import type { DelegatedTenant } from "./xcsh-delegated-access";
-import { contextScope, XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "./xcsh-env";
+import { contextScope, XCSH_API_TOKEN, XCSH_API_URL, XCSH_LOGIN_PROFILE, XCSH_NAMESPACE } from "./xcsh-env";
 
 export interface ContextExecutionSnapshot {
 	readonly environment: Readonly<Record<string, string>>;
@@ -18,7 +18,7 @@ export function contextExecutionScope(snapshot: ContextExecutionSnapshot | undef
 	const env = snapshot.environment;
 	const apiUrl = env[XCSH_API_URL];
 	const defaultNamespace = env[XCSH_NAMESPACE];
-	if (!env[XCSH_CONTEXT_NAME] || !apiUrl || !URL.canParse(apiUrl) || defaultNamespace === undefined) return undefined;
+	if (!env[XCSH_LOGIN_PROFILE] || !apiUrl || !URL.canParse(apiUrl) || defaultNamespace === undefined) return undefined;
 	return contextScope({ apiUrl, defaultNamespace, delegatedTenant: snapshot.delegatedTenant });
 }
 
@@ -54,7 +54,7 @@ export function refreshConnectedAccount(
 ): void {
 	const apiBase = environment[XCSH_API_URL]?.replace(/\/+$/, "");
 	const apiToken = environment[XCSH_API_TOKEN];
-	const contextName = environment[XCSH_CONTEXT_NAME];
+	const contextName = environment[XCSH_LOGIN_PROFILE];
 	const previous = activeAccounts.get(settings);
 	if (
 		!reapplied &&
@@ -121,12 +121,12 @@ export function currentContextExecution(): ContextExecutionSnapshot | undefined 
 export function captureContextExecution(settings: {
 	get(key: "bash.environment"): unknown;
 	get(key: "xcsh.sensitiveKeys"): unknown;
-	get(key: "xcsh.contextAuthority"): unknown;
+	get(key: "xcsh.loginAuthority"): unknown;
 }): ContextExecutionSnapshot {
 	const inherited = execution.getStore();
 	if (inherited) return inherited;
 	const owner = contextSettingsOwner(settings);
-	const authority = settings.get("xcsh.contextAuthority") === "context" ? "context" : "environment";
+	const authority = settings.get("xcsh.loginAuthority") === "profile" ? "context" : "environment";
 	const environment = resolveF5Environment(
 		(settings.get("bash.environment") ?? {}) as Record<string, string>,
 		authority,
@@ -147,7 +147,7 @@ export function captureContextExecution(settings: {
 		authority === "context" &&
 		account?.apiBase === environment[XCSH_API_URL]?.replace(/\/+$/, "") &&
 		account?.apiToken === environment[XCSH_API_TOKEN] &&
-		account?.contextName === environment[XCSH_CONTEXT_NAME]
+		account?.contextName === environment[XCSH_LOGIN_PROFILE]
 	)
 		admittedAccounts.set(snapshot, account);
 	return snapshot;
@@ -194,7 +194,7 @@ export function isCurrentXcshExecution(
 	return (
 		current.authority === admitted.authority &&
 		current.delegatedTenant?.tenantId === admitted.delegatedTenant?.tenantId &&
-		[XCSH_API_URL, XCSH_API_TOKEN, XCSH_CONTEXT_NAME, XCSH_NAMESPACE].every(
+		[XCSH_API_URL, XCSH_API_TOKEN, XCSH_LOGIN_PROFILE, XCSH_NAMESPACE].every(
 			key => current.environment[key] === admitted.environment[key],
 		)
 	);

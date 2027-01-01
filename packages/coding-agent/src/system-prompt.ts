@@ -493,7 +493,7 @@ export interface BuildSystemPromptOptions {
 	alwaysApplyRules?: AlwaysApplyRule[];
 	/** Whether secret obfuscation is active. When true, explains the redaction format in the prompt. */
 	secretsEnabled?: boolean;
-	/** Active F5 XC context for the `{{#if context}}` template block. Omit when no context is active. */
+	/** Active F5 XC login profile for the `{{#if context}}` template block. Omit when no context is active. */
 	context?: {
 		tenant: string;
 		namespace: string;

@@ -11,7 +11,7 @@ function mockSession(bashEnv?: Record<string, string>, authority = "environment"
 	return {
 		settings: {
 			get: (key: string) =>
-				key === "bash.environment" ? (bashEnv ?? {}) : key === "xcsh.contextAuthority" ? authority : undefined,
+				key === "bash.environment" ? (bashEnv ?? {}) : key === "xcsh.loginAuthority" ? authority : undefined,
 		},
 	};
 }
@@ -19,7 +19,7 @@ function mockSession(bashEnv?: Record<string, string>, authority = "environment"
 describe("XcshApiTool", () => {
 	let cacheDir: string;
 	let originalEnv: Record<string, string | undefined>;
-	const envKeys = ["XCSH_API_URL", "XCSH_API_TOKEN", "XCSH_NAMESPACE", "XCSH_CONTEXT_NAME"];
+	const envKeys = ["XCSH_API_URL", "XCSH_API_TOKEN", "XCSH_NAMESPACE", "XCSH_LOGIN_PROFILE"];
 	beforeEach(async () => {
 		originalEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
 		for (const key of envKeys) delete process.env[key];
@@ -829,7 +829,7 @@ describe("XcshApiTool", () => {
 			const tool = new XcshApiTool(
 				mockSession(
 					{
-						XCSH_CONTEXT_NAME: profileId,
+						XCSH_LOGIN_PROFILE: profileId,
 						XCSH_API_URL: "https://operating.example.test",
 						XCSH_API_TOKEN: "synthetic",
 						XCSH_NAMESPACE: "active",
@@ -851,7 +851,7 @@ describe("XcshApiTool", () => {
 		async reason => {
 			const currentId = "12345678-1234-4234-9234-123456789abc";
 			const requestedId = "87654321-4321-4321-a321-987654321abc";
-			const env: Record<string, string> = { XCSH_CONTEXT_NAME: currentId, XCSH_NAMESPACE: "example" };
+			const env: Record<string, string> = { XCSH_LOGIN_PROFILE: currentId, XCSH_NAMESPACE: "example" };
 			if (reason !== "missing URL") env.XCSH_API_URL = "https://operating.example.test";
 			if (reason !== "missing token") env.XCSH_API_TOKEN = "synthetic";
 			const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ items: [] }));
@@ -899,7 +899,7 @@ describe("XcshApiTool", () => {
 			Object.assign(bashEnv, {
 				XCSH_API_URL: "https://target.example.test",
 				XCSH_API_TOKEN: "invalid-test-token",
-				XCSH_CONTEXT_NAME: profileId,
+				XCSH_LOGIN_PROFILE: profileId,
 				XCSH_NAMESPACE: "default",
 			});
 
@@ -1530,7 +1530,7 @@ describe("XcshApiTool", () => {
 				XCSH_API_URL: "https://scope-default.example.test",
 				XCSH_API_TOKEN: `default-token-${crypto.randomUUID()}`,
 				XCSH_NAMESPACE: scopeName,
-				XCSH_CONTEXT_NAME: `context-${crypto.randomUUID()}`,
+				XCSH_LOGIN_PROFILE: `context-${crypto.randomUUID()}`,
 			});
 			const concrete = await new XcshApiTool(session, cacheDir).execute("context-default", {
 				method: "GET",
@@ -1616,7 +1616,7 @@ describe("XcshApiTool", () => {
 				XCSH_API_URL: apiBase,
 				XCSH_API_TOKEN: token,
 				XCSH_NAMESPACE: scopeName,
-				XCSH_CONTEXT_NAME: contextName,
+				XCSH_LOGIN_PROFILE: contextName,
 				...overrides,
 			};
 			return new XcshApiTool(mockSession(env), cacheDir).execute("cache-isolation", { method: "GET", paths });
@@ -1627,7 +1627,7 @@ describe("XcshApiTool", () => {
 			await run({});
 			expect(collectionFetches).toBe(1);
 			await run({ XCSH_API_URL: `${apiBase}/alternate` });
-			await run({ XCSH_CONTEXT_NAME: `${contextName}-alternate` });
+			await run({ XCSH_LOGIN_PROFILE: `${contextName}-alternate` });
 			await run({ XCSH_API_TOKEN: `${token}-alternate` });
 			await run({ XCSH_NAMESPACE: `${scopeName}-alternate` });
 			await run({}, [pathOne, pathTwo]);

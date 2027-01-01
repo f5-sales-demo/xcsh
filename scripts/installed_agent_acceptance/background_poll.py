@@ -703,8 +703,8 @@ def submit_saved_journal_request(
     """Inspect an actual request from the persisted journal after the TUI closes."""
     journal = session_files(profile)[0]
     resumed = launch[:]
-    if "--context" in resumed:
-        option = resumed.index("--context")
+    if "--login-profile" in resumed:
+        option = resumed.index("--login-profile")
         del resumed[option : option + 2]
     resumed.extend([f"--resume={journal}", "--print", "Reply after reopening."])
     started, stopped = run_fixture_in_pane(pane, profile.parent, cwd, env, resumed)

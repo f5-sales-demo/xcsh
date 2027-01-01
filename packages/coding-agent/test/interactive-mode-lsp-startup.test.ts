@@ -149,7 +149,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 	it("keeps the family beneath the welcome logo and scrolls it with the transcript", async () => {
 		await mode.init(contextGuidance());
 		expect(startupBanner(76)).toEqual(["Anthropic · LiteLLM"]);
-		expect(render(76)).toContain("Optional F5 XC setup · /context");
+		expect(render(76)).toContain("Optional F5 XC setup · /login");
 		mode.chatContainer.addChild(new Text("Fixture transcript\n".repeat(60), 0, 0));
 		const lines = render(76).split("\n");
 		const modelLine = lines.findIndex(line => line.trim() === "Anthropic · LiteLLM");
@@ -177,12 +177,12 @@ describe("InteractiveMode welcome banner status checks", () => {
 		const inspect = vi.spyOn(service, "inspectChoices");
 		await mode.init(StartupContextGuidance.create(service, {}));
 		const start = render();
-		expect(start).toContain("Optional F5 XC setup · /context");
+		expect(start).toContain("Optional F5 XC setup · /login");
 		expect(start).not.toContain("demo.example.test");
 		render(90);
 		expect(inspect).not.toHaveBeenCalled();
 
-		const listing = executeBuiltinSlashCommand("/context list", {
+		const listing = executeBuiltinSlashCommand("/login list", {
 			ctx: mode,
 			historyCwd: cwd,
 			handleBackgroundCommand: () => {},
@@ -190,7 +190,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		mode.editor.handleInput("/");
 		await listing;
 		const after = render();
-		expect(after).toContain("Optional F5 XC setup · /context");
+		expect(after).toContain("Optional F5 XC setup · /login");
 		expect(after.match(/demo · demo\.example\.test/g)).toHaveLength(1);
 		expect(after).not.toContain("https://demo.example.test");
 		expect(mode.editor.focused).toBe(true);
@@ -212,7 +212,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		const input = mode.getUserInput();
 		inputReady.resolve();
 		expect(render()).toContain("Checking model families…");
-		expect(render()).not.toContain("/context");
+		expect(render()).not.toContain("/login");
 		for (const key of ["x", "\x1b[200~pasted text\x1b[201~", "\x16", "\r"]) mode.editor.handleInput(key);
 		expect(mode.editor.getText()).toBe("keep this draft");
 
@@ -223,7 +223,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(mode.editor.focused).toBe(false);
 		mode.editorContainer.children[0].handleInput?.("\x1b");
 		expect(render()).toContain("Model setup required · Enter to reopen setup · Ctrl+D to quit");
-		expect(render()).not.toContain("/context");
+		expect(render()).not.toContain("/login");
 		for (const key of ["x", "\x1b[200~pasted text\x1b[201~"]) mode.editor.handleInput(key);
 		expect(mode.editor.getText()).toBe("keep this draft");
 
@@ -231,7 +231,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(mode.editor.focused).toBe(false);
 		familyState("litellm/openai");
 		mode.editorContainer.children[0].handleInput?.("\x1b");
-		expect(render()).toContain("Optional F5 XC setup · /context");
+		expect(render()).toContain("Optional F5 XC setup · /login");
 		setKittyProtocolActive(true);
 		try {
 			mode.editor.handleInput("\x1b[13;1:2u");
@@ -285,7 +285,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		mode.getUserInput();
 		await Bun.sleep(0);
 		expect(render()).not.toContain("xcsh vtest");
-		expect(render()).not.toContain("/context");
+		expect(render()).not.toContain("/login");
 		expect(mode.editor.focused).toBe(false);
 		mode.editorContainer.children[0].handleInput?.("\x1b");
 		expect(render()).not.toContain("Enter to reopen setup");
@@ -333,7 +333,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			await mode.init(StartupContextGuidance.create(service, {}));
 			expect(startupBanner()).toEqual(["Anthropic · LiteLLM"]);
 			expect(inspect).not.toHaveBeenCalled();
-			expect(render()).toContain("Optional F5 XC setup · /context");
+			expect(render()).toContain("Optional F5 XC setup · /login");
 			expect(render()).not.toContain("https://demo.example.test");
 		} finally {
 			if (originalUrl === undefined) delete process.env.XCSH_API_URL;
@@ -345,17 +345,17 @@ describe("InteractiveMode welcome banner status checks", () => {
 
 	it("defers a profile directory read error until an explicit list", async () => {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
-		fs.mkdirSync(path.dirname(service.contextsDir), { recursive: true });
-		fs.writeFileSync(service.contextsDir, "fixture");
+		fs.mkdirSync(path.dirname(service.loginProfilesDir), { recursive: true });
+		fs.writeFileSync(service.loginProfilesDir, "fixture");
 		await mode.init(StartupContextGuidance.create(service, {}));
 		expect(render()).not.toContain("profile directory");
-		expect(render()).toContain("Optional F5 XC setup · /context");
-		await executeBuiltinSlashCommand("/context list", {
+		expect(render()).toContain("Optional F5 XC setup · /login");
+		await executeBuiltinSlashCommand("/login list", {
 			ctx: mode,
 			historyCwd: tempDir.path(),
 			handleBackgroundCommand: () => {},
 		});
-		expect(render(240)).toContain(service.contextsDir);
+		expect(render(240)).toContain(service.loginProfilesDir);
 	});
 
 	it.each([401, 503, 200])("repaints the current environment credential state after HTTP %s", async httpStatus => {
@@ -373,14 +373,14 @@ describe("InteractiveMode welcome banner status checks", () => {
 			mode.watchStartupContextValidation(validation);
 			expect(validateToken).not.toHaveBeenCalled();
 			expect(mode.editor.focused).toBe(true);
-			expect(render()).toContain("Optional F5 XC setup · /context");
-			expect(render()).not.toContain("/context wizard");
+			expect(render()).toContain("Optional F5 XC setup · /login");
+			expect(render()).not.toContain("/login wizard");
 			inputReady.resolve();
 			await validation;
 			expect(validateToken).toHaveBeenCalledTimes(1);
 			const view = render();
 			expect(view.includes("The tenant rejected XCSH_API_TOKEN")).toBe(httpStatus === 401);
-			expect(view).toContain("Optional F5 XC setup · /context");
+			expect(view).toContain("Optional F5 XC setup · /login");
 			expect(view.includes("XC offline")).toBe(httpStatus === 503);
 			expect(view).not.toContain("synthetic-credential");
 			expect(mode.editor.focused).toBe(true);
@@ -406,17 +406,17 @@ describe("InteractiveMode welcome banner status checks", () => {
 			});
 			await service.activate({ name: fixtureContextId("demo") }, undefined, cwd);
 			await mode.init(StartupContextGuidance.create(service, {}));
-			expect(render()).not.toContain("/context");
+			expect(render()).not.toContain("/login");
 			if (missing) session.sessionManager.appendContextChange("gone", "gone", "historical");
 			await mode.restoreStartupContext();
 			expect(service.activeTarget).toBeNull();
 			const view = render(240);
 			if (missing) {
 				expect(view).toContain("Saved profile “gone” is unavailable. Choose another profile.");
-				expect(view).toContain("/context");
+				expect(view).toContain("/login");
 				expect(mode.editor.focused).toBe(true);
 			} else {
-				expect(view).toContain("Optional F5 XC setup · /context");
+				expect(view).toContain("Optional F5 XC setup · /login");
 				expect(view).not.toContain("https://demo.example.test");
 				expect(view).not.toContain("is unavailable.");
 			}

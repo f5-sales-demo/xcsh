@@ -91,9 +91,9 @@ function settingsForFixture() {
 			XCSH_API_URL: api,
 			XCSH_API_TOKEN: token,
 			XCSH_NAMESPACE: "default",
-			XCSH_CONTEXT_NAME: "fixture",
+			XCSH_LOGIN_PROFILE: "fixture",
 		},
-		"xcsh.contextAuthority": "context",
+		"xcsh.loginAuthority": "context",
 	});
 }
 

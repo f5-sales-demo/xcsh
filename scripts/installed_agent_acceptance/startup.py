@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from .scenarios import RunOptions
 
 MODEL_LABEL = "Anthropic · LiteLLM"
-PROFILE = "Optional F5 XC setup · /context"
+PROFILE = "Optional F5 XC setup · /login"
 DOWN = "\x1b[B"
 WIDTHS = (36, 76, 120)
 MODEL_SETUP_CASES = ("startup-family-submit", "startup-family-focused-card")
@@ -116,7 +116,7 @@ class StartupJourney:
                 scripted_family=True,
             )
             env["COLORTERM"] = "truecolor"
-            contexts = profile / "xdg-config/xcsh/contexts"
+            contexts = profile / "xdg-config/xcsh/login-profiles"
             local = cwd / ".xcsh/contexts"
             first_run_config = self.configure_provider(profile, fixture)
             project_cases = (
@@ -187,7 +187,7 @@ class StartupJourney:
         fixture: Fixture,
     ) -> Json | None:
         """Select a synthetic provider profile for the startup case."""
-        contexts = profile / "xdg-config/xcsh/contexts"
+        contexts = profile / "xdg-config/xcsh/login-profiles"
         if self.case in (*MODEL_SETUP_CASES, *PROVIDER_RECOVERY_CASES):
             qualify_scripted_family(profile, fixture, select_family=True)
         if self.case in PROVIDER_RECOVERY_CASES:
@@ -281,7 +281,7 @@ class StartupJourney:
                 }
             entries.append(
                 {
-                    "type": "context_change",
+                    "type": "login_change",
                     "id": "e0000002",
                     "parentId": "e0000001",
                     "timestamp": timestamp,
@@ -291,7 +291,7 @@ class StartupJourney:
                     "namespace": "demo-app",
                     **(
                         {
-                            "contextBinding": {
+                            "loginBinding": {
                                 "projectRoot": str(cwd.resolve()),
                                 "profileId": profile_id,
                                 "origin": fixture.urls["context-a"],
@@ -557,7 +557,7 @@ class StartupJourney:
             self.capture_ready(
                 "profiles",
                 PROFILE,
-                absent=("API URL", "/context activate <selector>", "Saved profiles"),
+                absent=("API URL", "/login activate <selector>", "Saved profiles"),
                 startup=True,
             )
             self.list_profiles(fixture)
@@ -637,10 +637,10 @@ class StartupJourney:
 
     def list_profiles(self, fixture: Fixture) -> None:
         """Read profile summaries and type in the editor after the explicit list."""
-        self.terminal.send("/context list\r/help")
+        self.terminal.send("/login list\r/help")
         warnings = (
             (
-                ("invalid v4 profile",)
+                ("invalid login profile",)
                 if fixture.shared_profiles
                 else ("project profile directory", "Could not read global profile")
             )
@@ -700,7 +700,7 @@ class StartupJourney:
         self.terminal.send("\r")
         self.capture("family-saved", "Model family saved.", absent=("Model families",))
         self.capture_ready("model-active", PROFILE)
-        self.terminal.send("/context create\r")
+        self.terminal.send("/login create\r")
         self.capture("wizard-url", "Operating tenant API URL")
         self.terminal.send(fixture.urls["context-a"] + "\r")
         self.capture("wizard-token", "API token")
@@ -708,7 +708,7 @@ class StartupJourney:
         self.capture("wizard-applied", "127:default", absent=(PROFILE,))
         connections = [
             json.loads(file.read_text())
-            for file in (profile / "xdg-config/xcsh/contexts").glob("*.json")
+            for file in (profile / "xdg-config/xcsh/login-profiles").glob("*.json")
         ]
         require(
             len(connections) == 1

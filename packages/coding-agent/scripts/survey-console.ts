@@ -2,7 +2,7 @@ import { link, readFile, realpath, stat, unlink, writeFile } from "node:fs/promi
 import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { type DelegatedTenant, discoverManagedTenants } from "@f5-sales-demo/xcsh-f5-core/contexts";
+import { type DelegatedTenant, discoverManagedTenants } from "@f5-sales-demo/xcsh-f5-core/login";
 import { Settings } from "../src/config/settings";
 import { consoleContext } from "../src/internal-urls/console-links";
 import { alertsHistoryScope } from "../src/services/chrome-console/alerts-history-survey";

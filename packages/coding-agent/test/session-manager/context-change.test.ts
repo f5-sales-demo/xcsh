@@ -2,16 +2,16 @@ import { describe, expect, it } from "bun:test";
 import { SessionManager } from "../../src/session/session-manager";
 
 describe("SessionManager.appendContextChange", () => {
-	it("writes a context_change entry with the given fields", () => {
+	it("writes a login_change entry with the given fields", () => {
 		const session = SessionManager.inMemory();
 
 		const id = session.appendContextChange("prod", "example-corp", "demo-app");
 
 		const entries = session.getEntries();
-		const entry = entries.find(e => e.type === "context_change");
+		const entry = entries.find(e => e.type === "login_change");
 		expect(entry).toBeDefined();
 		expect(entry).toMatchObject({
-			type: "context_change",
+			type: "login_change",
 			contextName: "prod",
 			tenant: "example-corp",
 			namespace: "demo-app",

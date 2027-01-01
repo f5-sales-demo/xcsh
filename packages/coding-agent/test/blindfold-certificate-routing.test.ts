@@ -53,7 +53,7 @@ test("Bash stops the entire compound help call before touching the working direc
 	const { BashTool } = await import("../src/tools/bash");
 	const bash = new BashTool({ cwd: "/missing-xcsh-test-directory", settings: { get: () => undefined } } as never);
 	const result = await bash.execute("help", {
-		command: "touch marker && xcsh context validate --help && xcsh blindfold certificate --help",
+		command: "touch marker && xcsh login validate --help && xcsh blindfold certificate --help",
 	});
 	expect(result).toMatchObject({
 		details: { helpRoutes: ["xcsh://cli/context/validate", "xcsh://cli/blindfold/certificate"] },

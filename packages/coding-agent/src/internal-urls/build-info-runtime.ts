@@ -129,7 +129,7 @@ function renderPlatformContext(context: ContextStatus | null, nowMs: number): st
 		return [
 			"## Current Platform Context",
 			"",
-			"No F5 XC context active. Run `/context create` or `/context activate` to connect.",
+			"No F5 XC login profile active. Run `/login create` or `/login activate` to connect.",
 			"",
 		].join("\n");
 	}

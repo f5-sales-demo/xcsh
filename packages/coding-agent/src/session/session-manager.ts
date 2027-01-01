@@ -90,7 +90,7 @@ export interface SessionHeader {
 	titleSource?: "auto" | "user";
 	timestamp: string;
 	cwd: string;
-	contextBinding?: TenantSessionBinding;
+	loginBinding?: TenantSessionBinding;
 	tenantWorkspace?: true;
 	tenantWorkspaceLayout?: TenantWorkspace["layout"];
 	parentSession?: string;
@@ -101,25 +101,37 @@ export interface SessionHeader {
 export function isPreviousManagedTenantLayout(header: SessionHeader): boolean {
 	return (
 		header.tenantWorkspace === true &&
-		header.contextBinding?.tenant?.kind === "managed" &&
+		header.loginBinding?.tenant?.kind === "managed" &&
 		header.tenantWorkspaceLayout !== MANAGED_TENANT_WORKSPACE_LAYOUT
+	);
+}
+
+class RetiredF5SessionError extends Error {}
+
+function hasRetiredF5Binding(entries: readonly object[]): boolean {
+	return entries.some(
+		entry =>
+			entry != null &&
+			typeof entry === "object" &&
+			("contextBinding" in entry || ("type" in entry && entry.type === "context_change")),
 	);
 }
 
 function sessionWorkspaceMatches(entries: readonly FileEntry[], workspace?: TenantWorkspace): boolean {
 	const header = entries[0];
+	if (hasRetiredF5Binding(entries)) return false;
 	if (!workspace) return header?.type !== "session" || header.tenantWorkspace !== true;
 	if (
 		header?.type !== "session" ||
 		header.tenantWorkspace !== true ||
 		isPreviousManagedTenantLayout(header) ||
 		header.cwd !== workspace.cwd ||
-		!sameTenantSessionBinding(header.contextBinding, workspace.binding)
+		!sameTenantSessionBinding(header.loginBinding, workspace.binding)
 	) {
 		return false;
 	}
 	return entries.every(
-		entry => entry.type !== "context_change" || sameTenantSessionBinding(entry.contextBinding, workspace.binding),
+		entry => entry.type !== "login_change" || sameTenantSessionBinding(entry.loginBinding, workspace.binding),
 	);
 }
 
@@ -180,14 +192,14 @@ export interface ModelChangeEntry extends SessionEntryBase {
 }
 
 export interface ContextChangeEntry extends SessionEntryBase {
-	type: "context_change";
+	type: "login_change";
 	/** Context name from ContextStatus.activeContextName. */
 	contextName: string;
 	/** Tenant derived from the active context's apiUrl. */
 	tenant: string;
 	/** Tenant endpoint origin or managed tenant restore identity. Older logs record only the tenant label. */
 	origin?: string;
-	contextBinding?: TenantSessionBinding;
+	loginBinding?: TenantSessionBinding;
 	managedRoute?: string;
 	/** Effective namespace from the applied context, or environment when no context is applied. */
 	namespace: string;
@@ -344,9 +356,9 @@ export interface SessionContext {
 	serviceTier?: ServiceTier;
 	/** Model roles: { default: "provider/modelId", small: "provider/modelId", ... } */
 	models: Record<string, string>;
-	/** Active context name from the last context_change entry, or undefined if none. */
+	/** Active context name from the last login_change entry, or undefined if none. */
 	activeContextName?: string;
-	/** Active context tenant from the last context_change entry, or undefined if none. */
+	/** Active context tenant from the last login_change entry, or undefined if none. */
 	activeContextTenant?: string;
 	activeContextOrigin?: string;
 	activeContextBinding?: TenantSessionBinding;
@@ -729,11 +741,11 @@ export function buildSessionContext(
 				// can infer it. This session-local slot does not change saved role settings.
 				if (role === "temporary" || role === "routing_switch") models.default = entry.model;
 			}
-		} else if (entry.type === "context_change") {
+		} else if (entry.type === "login_change") {
 			activeContextName = entry.contextName;
 			activeContextTenant = entry.tenant;
 			activeContextOrigin = entry.origin;
-			activeContextBinding = entry.contextBinding;
+			activeContextBinding = entry.loginBinding;
 			activeContextRoute = entry.managedRoute;
 			activeContextNamespace = entry.namespace;
 		} else if (entry.type === "service_tier_change") {
@@ -993,6 +1005,9 @@ export async function loadEntriesFromFile(
 		return [];
 	}
 
+	if (hasRetiredF5Binding(entries)) {
+		throw new RetiredF5SessionError("This session uses a retired F5 login binding. Start a new session with /login.");
+	}
 	return entries;
 }
 
@@ -1145,7 +1160,7 @@ async function getSortedSessions(
 				try {
 					const content = await storage.readTextPrefix(path, 4096);
 					const entries = parseJsonlLenient<Record<string, unknown>>(content);
-					if (entries.length === 0) return;
+					if (entries.length === 0 || hasRetiredF5Binding(entries)) return;
 					const header = entries[0] as Record<string, unknown>;
 					if (header.type !== "session" || typeof header.id !== "string") return;
 					if (cwd !== undefined && !sessionCwdMatches(header.cwd, cwd)) return;
@@ -1168,7 +1183,15 @@ export async function findMostRecentSession(
 	cwd?: string,
 ): Promise<string | null> {
 	const sessions = await getSortedSessions(sessionDir, storage, cwd);
-	return sessions[0]?.path || null;
+	for (const session of sessions) {
+		try {
+			const entries = await loadEntriesFromFile(session.path, storage);
+			if (entries.length > 0 && sessionWorkspaceMatches(entries)) return session.path;
+		} catch (error) {
+			if (!(error instanceof RetiredF5SessionError)) throw error;
+		}
+	}
+	return null;
 }
 
 /** Format a time difference as a human-readable string */
@@ -1495,7 +1518,7 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 				const before = storage.statSync(file);
 				const content = await storage.readText(file);
 				const entries = parseJsonlLenient<Record<string, unknown>>(content);
-				if (entries.length === 0) return;
+				if (entries.length === 0 || hasRetiredF5Binding(entries)) return;
 
 				// Check first entry for valid session header
 				type SessionHeaderShape = {
@@ -1551,8 +1574,8 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 					id: header.id,
 					cwd: typeof header.cwd === "string" ? header.cwd : "",
 					...((header as SessionHeader).tenantWorkspace &&
-					typeof (header as SessionHeader).contextBinding?.projectRoot === "string"
-						? { tenantProjectRoot: (header as SessionHeader).contextBinding!.projectRoot }
+					typeof (header as SessionHeader).loginBinding?.projectRoot === "string"
+						? { tenantProjectRoot: (header as SessionHeader).loginBinding!.projectRoot }
 						: {}),
 					...(isPreviousManagedTenantLayout(header as SessionHeader) ? { previousTenantLayout: true } : {}),
 					title: header.title ?? shortSummary,
@@ -1945,7 +1968,7 @@ export class SessionManager {
 			automaticTitle: oldHeader?.automaticTitle,
 			timestamp,
 			cwd: this.cwd,
-			contextBinding: this.getContextBinding(),
+			loginBinding: this.getContextBinding(),
 			tenantWorkspace: this.tenantWorkspace ? true : undefined,
 			tenantWorkspaceLayout: this.tenantWorkspace?.layout,
 			parentSession: oldSessionId,
@@ -2123,7 +2146,7 @@ export class SessionManager {
 			id: this.#sessionId,
 			timestamp,
 			cwd: this.cwd,
-			contextBinding: this.tenantWorkspace?.binding,
+			loginBinding: this.tenantWorkspace?.binding,
 			tenantWorkspace: this.tenantWorkspace ? true : undefined,
 			tenantWorkspaceLayout: this.tenantWorkspace?.layout,
 			title: this.#sessionName,
@@ -3198,21 +3221,21 @@ export class SessionManager {
 		if (
 			binding &&
 			header &&
-			!header.contextBinding &&
+			!header.loginBinding &&
 			this.getEntries().every(entry => entry.type === "model_change" || entry.type === "thinking_level_change")
 		) {
-			header.contextBinding = binding.owner;
+			header.loginBinding = binding.owner;
 			if (this.#flushed) this.#needsFullRewriteOnNextPersist = true;
 		}
 		const entry: ContextChangeEntry = {
-			type: "context_change",
+			type: "login_change",
 			id: generateId(this.#byId),
 			parentId: this.#leafId,
 			timestamp: new Date().toISOString(),
 			contextName,
 			tenant,
 			origin,
-			contextBinding: binding?.owner,
+			loginBinding: binding?.owner,
 			managedRoute: binding?.managedRoute,
 			namespace,
 		};
@@ -3572,10 +3595,10 @@ export class SessionManager {
 	 */
 	/** Only journals whose recorded context never changed ownership are eligible. */
 	getContextBinding(): TenantSessionBinding | undefined {
-		const owner = this.getHeader()?.contextBinding;
+		const owner = this.getHeader()?.loginBinding;
 		if (!owner) return undefined;
 		const compatible = this.getEntries().every(
-			entry => entry.type !== "context_change" || sameTenantSessionBinding(entry.contextBinding, owner),
+			entry => entry.type !== "login_change" || sameTenantSessionBinding(entry.loginBinding, owner),
 		);
 		return compatible ? owner : undefined;
 	}
@@ -3750,7 +3773,7 @@ export class SessionManager {
 			id: newSessionId,
 			timestamp,
 			cwd: this.cwd,
-			contextBinding: this.getContextBinding(),
+			loginBinding: this.getContextBinding(),
 			tenantWorkspace: this.tenantWorkspace ? true : undefined,
 			tenantWorkspaceLayout: this.tenantWorkspace?.layout,
 			parentSession: this.persist ? previousSessionFile : undefined,
@@ -3854,7 +3877,10 @@ export class SessionManager {
 		if (!workspace) return;
 		for (const candidate of await getSortedSessions(this.sessionDir, this.storage, workspace.cwd)) {
 			if (!pathIsWithin(this.sessionDir, candidate.path)) continue;
-			const entries = await loadEntriesFromFile(candidate.path, this.storage);
+			const entries = await loadEntriesFromFile(candidate.path, this.storage).catch(error => {
+				if (error instanceof RetiredF5SessionError) return [];
+				throw error;
+			});
 			const header = entries[0];
 			if (header?.type !== "session" || !sessionWorkspaceMatches(entries, workspace)) continue;
 			const marker = sessionArchivePath(candidate.path);
@@ -3913,7 +3939,7 @@ export class SessionManager {
 		newHeader.title = sourceHeader?.title;
 		newHeader.titleSource = sourceHeader?.titleSource;
 		newHeader.automaticTitle = sourceHeader?.automaticTitle;
-		newHeader.contextBinding = sourceHeader?.contextBinding;
+		newHeader.loginBinding = sourceHeader?.loginBinding;
 		manager.#fileEntries = [newHeader, ...historyEntries];
 		manager.#sessionName = newHeader.title;
 		manager.#titleSource = newHeader.titleSource;
@@ -3945,7 +3971,7 @@ export class SessionManager {
 		newHeader.title = sourceHeader?.title;
 		newHeader.titleSource = sourceHeader?.titleSource;
 		newHeader.automaticTitle = sourceHeader?.automaticTitle;
-		newHeader.contextBinding = sourceHeader?.contextBinding;
+		newHeader.loginBinding = sourceHeader?.loginBinding;
 		manager.#fileEntries = [newHeader, ...historyEntries];
 		manager.#sessionName = newHeader.title;
 		manager.#titleSource = newHeader.titleSource;
@@ -4042,7 +4068,16 @@ export class SessionManager {
 		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
 		// Prefer terminal-scoped breadcrumb (handles concurrent sessions correctly)
 		const terminalSession = await readTerminalBreadcrumb(cwd, dir);
-		const mostRecent = terminalSession ?? (await findMostRecentSession(dir, storage, cwd));
+		const recentTerminal = terminalSession
+			? await loadEntriesFromFile(terminalSession, storage).then(
+					entries => (entries.length > 0 && sessionWorkspaceMatches(entries) ? terminalSession : null),
+					error => {
+						if (error instanceof RetiredF5SessionError) return null;
+						throw error;
+					},
+				)
+			: null;
+		const mostRecent = recentTerminal ?? (await findMostRecentSession(dir, storage, cwd));
 		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
 		if (mostRecent) {
 			await manager.#initSessionFile(mostRecent);
@@ -4100,7 +4135,7 @@ export class SessionManager {
 				const header = entries[0];
 				if (header?.type !== "session" || !sessionCwdMatches(header.cwd, cwd)) continue;
 				for (const entry of entries) {
-					if (entry.type !== "context_change") continue;
+					if (entry.type !== "login_change") continue;
 					const timestamp = Date.parse(entry.timestamp);
 					if (timestamp < latestTimestamp || !Number.isFinite(timestamp)) continue;
 					latest = entry;

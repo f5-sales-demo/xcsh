@@ -595,7 +595,7 @@ def select_scope(
     if tenant != previous_tenant:
         context = CONTEXT_A if tenant == "example-alpha" else CONTEXT_B
         start = len(fixture.events.requests)
-        terminal.send(f"/context activate {context}\r")
+        terminal.send(f"/login activate {context}\r")
         terminal.wait(
             lambda: any(
                 r["endpoint"] == label
@@ -851,7 +851,7 @@ def conversation(
             args[-4:] = ["--provider", "litellm", "--model", live_model]
             del env["ANTHROPIC_API_KEY"]
             configure_litellm(profile / "config/agent", env, live_model)
-        contexts = profile / "xdg-config/xcsh/contexts"
+        contexts = profile / "xdg-config/xcsh/login-profiles"
         saved = {p.name: p.read_bytes() for p in contexts.glob("*.json")}
         rows = 56 if case["id"] in REPORT_CASES else 40
         terminal = Terminal(args, env, cwd, private, rows=rows)

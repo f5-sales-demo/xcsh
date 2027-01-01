@@ -174,7 +174,7 @@ describe("directory context", () => {
 		}
 		await activateInteractiveStartupContext(service, cwd, { restored: unbound, remembered: recent(global) });
 		expect(service.activeTarget).toBeNull();
-		expect(Settings.instance.get("xcsh.contextAuthority")).toBe("environment");
+		expect(Settings.instance.get("xcsh.loginAuthority")).toBe("environment");
 		expect(Settings.instance.get("bash.environment")).not.toHaveProperty("XCSH_API_TOKEN");
 		await Promise.all([session.close(), resumed.close(), fork.close()]);
 	});

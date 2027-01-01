@@ -2,7 +2,7 @@
 {{SECTION_SEPERATOR "Background"}}
 <context>
 {{context}}
-</context>
+</login>
 {{/if}}
 
 {{SECTION_SEPERATOR "Task"}}

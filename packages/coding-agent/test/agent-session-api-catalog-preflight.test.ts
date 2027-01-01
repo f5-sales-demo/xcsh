@@ -172,11 +172,11 @@ describe("AgentSession API catalog preflight", () => {
 		const settings = Settings.isolated({
 			"compaction.enabled": false,
 			...(xcshApi && {
-				"xcsh.contextAuthority": "context",
+				"xcsh.loginAuthority": "context",
 				"bash.environment": {
 					XCSH_API_URL: "https://fixture.example.test",
 					XCSH_API_TOKEN: "synthetic",
-					XCSH_CONTEXT_NAME: "fixture",
+					XCSH_LOGIN_PROFILE: "fixture",
 					XCSH_TENANT: "fixture",
 					XCSH_NAMESPACE: tlsAudit ? "same-name" : "example",
 				},

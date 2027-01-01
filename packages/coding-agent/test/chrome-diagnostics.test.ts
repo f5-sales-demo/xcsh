@@ -341,13 +341,13 @@ test("deployment CSD correlates first-party instrumentation and windowed XC inve
 	);
 	const settings = {
 		get(key: string) {
-			if (key === "xcsh.contextAuthority") return "context";
+			if (key === "xcsh.loginAuthority") return "context";
 			if (key === "bash.environment")
 				return {
 					XCSH_API_URL: "https://xc.example.test",
 					XCSH_API_TOKEN: "fixture-token",
 					XCSH_NAMESPACE: namespace,
-					XCSH_CONTEXT_NAME: "fixture",
+					XCSH_LOGIN_PROFILE: "fixture",
 				};
 		},
 	};

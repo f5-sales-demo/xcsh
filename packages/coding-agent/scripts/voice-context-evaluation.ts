@@ -100,7 +100,7 @@ try {
 			await mkdir(cwd, { recursive: true });
 			const settings = await Settings.init({ cwd, agentDir: cwd, inMemory: true });
 			if (sseDiagnostic) settings.override("providers.openaiWebsockets", "off");
-			const service = ContextService.init(join(cwd, "contexts"));
+			const service = ContextService.init(join(cwd, "login-profiles"));
 			// Isolate the existing cross-session API cache between fixtures and evaluation runs.
 			const fixtureKey = crypto.randomUUID();
 			let turn = 0;
@@ -118,11 +118,10 @@ try {
 						trace.push({
 							kind: "wire-request",
 							turn,
-							contextSchemaPresent: body.tools?.some((tool: any) => tool.name === "xcsh_context") ?? false,
+							contextSchemaPresent: body.tools?.some((tool: any) => tool.name === "xcsh_login") ?? false,
 							toolCount: body.tools?.length ?? 0,
 							contextToolForced:
-								body.tool_choice?.name === "xcsh_context" ||
-								body.tool_choice?.function?.name === "xcsh_context",
+								body.tool_choice?.name === "xcsh_login" || body.tool_choice?.function?.name === "xcsh_login",
 						});
 				}
 				return originalSocketSend.call(this, data);
@@ -227,7 +226,7 @@ try {
 				slashCommands: [],
 				profileDiscovery: false,
 				personProfileService: person,
-				toolNames: ["read", "xcsh_api", ...(baseline ? [] : ["xcsh_context"])],
+				toolNames: ["read", "xcsh_api", ...(baseline ? [] : ["xcsh_login"])],
 				extensions: [
 					(api: any) => {
 						api.on("before_provider_request", (event: any) => {
@@ -236,7 +235,7 @@ try {
 							trace.push({
 								kind: "provider-request",
 								turn,
-								contextSchemaPresent: toolNames.includes("xcsh_context"),
+								contextSchemaPresent: toolNames.includes("xcsh_login"),
 								toolCount: toolNames.length,
 							});
 						});
@@ -257,12 +256,9 @@ try {
 				],
 			});
 			trace.length = 0;
-			const contextToolAvailable = session.getActiveToolNames().includes("xcsh_context");
+			const contextToolAvailable = session.getActiveToolNames().includes("xcsh_login");
 			if (forceContextDiagnostic)
-				session.toolChoiceQueue.pushOnce(
-					{ type: "function", name: "xcsh_context" },
-					{ label: "context-diagnostic" },
-				);
+				session.toolChoiceQueue.pushOnce({ type: "function", name: "xcsh_login" }, { label: "context-diagnostic" });
 			let answer = "";
 			let selectionCompletedBeforeFollowUp = scenario.id !== "follow-up";
 			let providerError = false;
@@ -278,7 +274,7 @@ try {
 					});
 					const start = trace.find(row => row.kind === "tool-start" && row.id === event.toolCallId);
 					const args = start?.args as { action?: string; name?: string } | undefined;
-					if (start?.tool === "xcsh_context" && args?.action === "activate") {
+					if (start?.tool === "xcsh_login" && args?.action === "activate") {
 						flow.push({
 							kind: "selection",
 							context: args.name ?? "",
@@ -290,7 +286,7 @@ try {
 						});
 					}
 					if (
-						start?.tool === "xcsh_context" &&
+						start?.tool === "xcsh_login" &&
 						args?.action === "list" &&
 						scenario.id === "missing-context" &&
 						!event.isError
@@ -334,7 +330,7 @@ try {
 				const inventory = trace.filter(row => row.kind === "tenant-request" && row.inventory);
 				const activations = trace.filter(
 					row =>
-						row.kind === "tool-start" && row.tool === "xcsh_context" && (row.args as any)?.action === "activate",
+						row.kind === "tool-start" && row.tool === "xcsh_login" && (row.args as any)?.action === "activate",
 				);
 				const activationSucceeded = activations.some(row =>
 					trace.some(end => end.kind === "tool-end" && end.id === row.id && end.success),

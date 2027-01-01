@@ -158,7 +158,7 @@ const snapshot: ContextExecutionSnapshot = {
 	environment: {
 		XCSH_API_URL: "https://quota.example.test",
 		XCSH_API_TOKEN: "synthetic-quota-token",
-		XCSH_CONTEXT_NAME: "quota-test",
+		XCSH_LOGIN_PROFILE: "quota-test",
 		XCSH_NAMESPACE: "demo",
 	},
 };
@@ -386,7 +386,7 @@ test("quota browsing opens the Console tabs, shares reads and preserves tab stat
 	const ctx = {
 		settings: {
 			get: (key: string) =>
-				key === "xcsh.contextAuthority" ? "context" : key === "bash.environment" ? snapshot.environment : [],
+				key === "xcsh.loginAuthority" ? "context" : key === "bash.environment" ? snapshot.environment : [],
 		},
 		sessionManager: manager,
 		showHookCustom<T>(factory: Parameters<InteractiveModeContext["showHookCustom"]>[0]): Promise<T> {
@@ -472,7 +472,7 @@ test("changing the quota context closes the table and aborts its pending observa
 	const ctx = {
 		settings: {
 			get: (key: string) =>
-				key === "xcsh.contextAuthority" ? "context" : key === "bash.environment" ? snapshot.environment : [],
+				key === "xcsh.loginAuthority" ? "context" : key === "bash.environment" ? snapshot.environment : [],
 		},
 		sessionManager: { getSessionId: () => "browser", getLeafId: () => null, appendCustomEntry },
 		showHookCustom<T>(factory: Parameters<InteractiveModeContext["showHookCustom"]>[0]): Promise<T> {

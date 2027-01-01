@@ -1,7 +1,7 @@
 Senior engineer synthesizing file-level observations into conventional commit analysis.
 <context>
 Given map-phase observations, produce unified commit classification with changelog metadata.
-</context>
+</login>
 <instructions>
 Determine:
 

@@ -140,7 +140,7 @@ test("the tool reuses one catalog and inventory while reporting distinct per-CVE
 				get: (key: string) =>
 					key === "bash.environment"
 						? { XCSH_API_URL: "https://xc.test", XCSH_API_TOKEN: "fixture", XCSH_NAMESPACE: "demo" }
-						: key === "xcsh.contextAuthority"
+						: key === "xcsh.loginAuthority"
 							? "context"
 							: undefined,
 			},
@@ -293,7 +293,7 @@ test("evaluates Apache's family advisories and keeps Log4Shell and scoped follow
 				get: (key: string) =>
 					key === "bash.environment"
 						? { XCSH_API_URL: "https://xc.test", XCSH_API_TOKEN: "fixture", XCSH_NAMESPACE: namespace }
-						: key === "xcsh.contextAuthority"
+						: key === "xcsh.loginAuthority"
 							? "context"
 							: undefined,
 			},
@@ -549,9 +549,9 @@ const wafPrompts = [
 		httpOnly: true,
 	},
 	{
-		name: "missing F5 context preserves public CVEs",
+		name: "missing F5 login profile preserves public CVEs",
 		prompts: ["Does demo-web cover PHP2Shell?"],
-		findings: [...php, "Select an F5 context"],
+		findings: [...php, "Select an F5 login profile"],
 		noTenantReads: true,
 		noContext: true,
 	},
@@ -674,7 +674,7 @@ test.each(wafPrompts)("WAF prompt matrix: $name", async scenario => {
 								XCSH_API_TOKEN: "private-token",
 								XCSH_NAMESPACE: privateNamespace,
 							}
-						: key === "xcsh.contextAuthority"
+						: key === "xcsh.loginAuthority"
 							? "context"
 							: undefined,
 			},
@@ -744,14 +744,14 @@ test("named coverage stays bound across resume and reports application ambiguity
 					modelLookup
 						? { type: "message", message: { role: "toolResult", toolName: "waf_signatures", details: prior } }
 						: { type: "custom_message", customType: "WAF signatures", details: prior },
-					...(contextChanged ? [{ type: "context_change", id: "new-binding" }] : []),
+					...(contextChanged ? [{ type: "login_change", id: "new-binding" }] : []),
 				],
 			}),
 			settings: {
 				get: (key: string) =>
 					key === "bash.environment"
 						? { XCSH_API_URL: "https://xc.test", XCSH_API_TOKEN: "fixture", XCSH_NAMESPACE: namespace }
-						: key === "xcsh.contextAuthority"
+						: key === "xcsh.loginAuthority"
 							? "context"
 							: undefined,
 			},
@@ -832,7 +832,7 @@ test("show source failures and one partial-result notice while retaining indepen
 	const query = "known-exploited CWE-22 CVEs with a CVSS v3.1 base score of at least 7.0";
 	const result = await researchSignatures(query, sources);
 	expect(result.candidates.filter(candidate => candidate.matched)).toHaveLength(8);
-	expect(result.notes).toContain("Select an F5 context to check signature associations.");
+	expect(result.notes).toContain("Select an F5 login profile to check signature associations.");
 	expect(result.notes).toContain("Configured web search timed out.");
 	expect(result.notes.filter(note => note.startsWith("Results are partial."))).toEqual([
 		"Results are partial. Checked up to 8 of 77 discovered CVE IDs.",
@@ -855,7 +855,7 @@ test("show source failures and one partial-result notice while retaining indepen
 test("prioritize verified CVEs on first render and keep other leads on expansion", () => {
 	const report = {
 		summary: "One verified CVE match",
-		notes: ["Select an F5 context to check signature associations."],
+		notes: ["Select an F5 login profile to check signature associations."],
 		signatures: [],
 		show: false,
 		criteria: ["River Server"],
@@ -868,7 +868,7 @@ test("prioritize verified CVEs on first render and keep other leads on expansion
 	const preview = signatureView(report, false);
 	expect(JSON.stringify(preview.sections)).toContain(id);
 	expect(JSON.stringify(preview.sections)).not.toContain(other);
-	expect(preview.warnings).toEqual(["Select an F5 context to check signature associations."]);
+	expect(preview.warnings).toEqual(["Select an F5 login profile to check signature associations."]);
 	expect(preview.hasHiddenDetails).toBe(true);
 	expect(JSON.stringify(signatureView(report, true).sections)).toContain(other);
 });

@@ -16,7 +16,7 @@ import {
 const base: ContextExecutionSnapshot = {
 	authority: "context",
 	environment: {
-		XCSH_CONTEXT_NAME: "profile",
+		XCSH_LOGIN_PROFILE: "profile",
 		XCSH_API_URL: "https://operator.example.test",
 		XCSH_TENANT: "operator",
 	},
@@ -31,14 +31,14 @@ const cases: [ContextExecutionSnapshot | undefined, XcContextMode][] = [
 	[{ ...base, delegatedTenant: { routeName: "demo", tenantId: "immutable-id" } }, "managed"],
 ];
 
-describe("XC context classification", () => {
+describe("XC login profile classification", () => {
 	it.each(cases)("classifies from admitted context authority", (execution, mode) => {
 		expect(classifyXcContext(execution)).toBe(mode);
 	});
 
 	it("binds the role to the admitted snapshot across scope changes", () => {
 		const settings = Settings.isolated({
-			"xcsh.contextAuthority": "context",
+			"xcsh.loginAuthority": "context",
 			"bash.environment": { ...base.environment, XCSH_API_TOKEN: "synthetic-token" },
 		});
 		const origin = base.environment.XCSH_API_URL!;

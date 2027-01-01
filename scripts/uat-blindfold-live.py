@@ -23,7 +23,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", required=True, type=Path)
     parser.add_argument("--run-dir", required=True, type=Path)
-    parser.add_argument("--context", required=True)
+    parser.add_argument("--login-profile", required=True)
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--retain-hours", type=int, default=0)
@@ -84,7 +84,10 @@ def main():
 
     # Inspect a selected native context privately; assert native retrieval before resource writes.
     context = json.loads(
-        run("context", ["context", "export", args.context, "--json", "--include-token"])
+        run(
+            "context",
+            ["login", "export", args.login_profile, "--json", "--include-token"],
+        )
     )
 
     def find(value, key):
@@ -126,13 +129,13 @@ def main():
             "context",
             "link",
             "blindfold-4803",
-            args.context,
+            args.login_profile,
             "--source",
             "local",
             "--json",
         ],
     )
-    selected = ["--context-name", "blindfold-4803"]
+    selected = ["--expect-login-profile", "blindfold-4803"]
     headers = {"Authorization": "APIToken " + token, "Content-Type": "application/json"}
 
     def get(kind):

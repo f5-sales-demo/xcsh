@@ -48,8 +48,8 @@ test("xcsh worker binds the forced port and advertises its tenant via hello_ack"
 	expect(ack.tenant).toBe("example-corp");
 	// Worker echoes XCSH_SESSION_ID so the extension can correlate it to the provisioned tab.
 	expect(ack.sessionId).toBe("tab-probe");
-	// A contextless worker has no active context, so contextBound is false.
-	expect(ack.contextBound).toBe(false);
+	// A contextless worker has no active context, so loginBound is false.
+	expect(ack.loginBound).toBe(false);
 }, 30_000);
 
 test("concurrent contextless workers advertise their own sessions on independent ports", async () => {
@@ -60,7 +60,7 @@ test("concurrent contextless workers advertise their own sessions on independent
 		expect(ack).toMatchObject({
 			type: "hello_ack",
 			tenant: "example-corp",
-			contextBound: false,
+			loginBound: false,
 			sessionId: index === 0 ? "tab-first" : "tab-second",
 		});
 	}

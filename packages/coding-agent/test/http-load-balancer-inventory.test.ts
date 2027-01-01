@@ -504,7 +504,7 @@ it("only prepares inventory analysis when the request grounds its purpose and fi
 
 it("keeps explicit tools and compound commands on the agent path", () => {
 	const prompts = [
-		"Inspect the current context using xcsh_context with action=status.\n" +
+		"Inspect the current context using xcsh_login with action=status.\n" +
 			"Run a shell command and use xcsh_api to list the HTTP load balancers.",
 		"Which HTTP load balancers are configured? Use the XC API tool.",
 		"List HTTP load balancers using \x60xcsh_api\x60.",

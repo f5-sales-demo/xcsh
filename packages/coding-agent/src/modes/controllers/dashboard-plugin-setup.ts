@@ -218,7 +218,7 @@ export async function runDashboardPluginSetup(
 					after: step.archive ? JSON.stringify(step.archive) : formatSetupCommand(step.argv),
 				})),
 				consequence: [
-					...(plan.guidedAction ? ["Open the native xcsh context wizard."] : []),
+					...(plan.guidedAction ? ["Open the native xcsh login wizard."] : []),
 					...(plan.notes ?? []),
 					`Step environment: ${[...new Set(plan.steps.flatMap(step => step.environment ?? []))].join(", ") || "none"}`,
 					`Plugin dependencies: ${plan.pluginDependencies.join(", ") || "none"}`,

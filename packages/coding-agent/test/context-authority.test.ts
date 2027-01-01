@@ -99,7 +99,7 @@ test("cached shell runtime controls survive context changes when absent from the
 });
 
 test("automatic saved context wins conflicting F5 inputs and preserves runtime controls", async () => {
-	writeDefaultContextFixture(dirname(ContextService.instance.contextsDir), fixtureContextId("a"));
+	writeDefaultContextFixture(dirname(ContextService.instance.loginProfilesDir), fixtureContextId("a"));
 	conflictingEnvironment();
 	const inherited = { ...process.env };
 	expect((await ContextService.instance.activateSavedSelection(directory))?.name).toBe(fixtureContextId("a"));
@@ -148,7 +148,7 @@ test("matching environment values and supplied context name do not apply a saved
 		XCSH_NAMESPACE: "default",
 		XCSH_TENANT: "tenant-a",
 		XCSH_REGION: "region-a",
-		XCSH_CONTEXT_NAME: fixtureContextId("a"),
+		XCSH_LOGIN_PROFILE: fixtureContextId("a"),
 	});
 	delete process.env.XCSH_USERNAME;
 	delete process.env.XCSH_CONSOLE_PASSWORD;
@@ -239,7 +239,7 @@ test("actual API and PTY targeting use the applied context and command overrides
 });
 
 test("R5 fresh process preserves context authority for absent empty nonempty and dotenv inputs", async () => {
-	writeDefaultContextFixture(dirname(ContextService.instance.contextsDir), fixtureContextId("b"));
+	writeDefaultContextFixture(dirname(ContextService.instance.loginProfilesDir), fixtureContextId("b"));
 	const script = [
 		`import { Settings } from ${JSON.stringify(join(import.meta.dir, "../src/config/settings.ts"))};`,
 		`import { ContextService } from ${JSON.stringify(join(import.meta.dir, "../src/services/xcsh-context.ts"))};`,
@@ -321,7 +321,7 @@ test("R10 plugin context replaces inherited F5 values and restores absent empty 
 	for (const fail of [false, true]) {
 		conflictingEnvironment();
 		process.env.XCSH_REGION = "";
-		delete process.env.XCSH_CONTEXT_NAME;
+		delete process.env.XCSH_LOGIN_PROFILE;
 		const before = { ...process.env };
 		const run = withPluginContext("tenant-b", async () => {
 			expect(process.env.XCSH_API_TOKEN).toBe("synthetic-b");

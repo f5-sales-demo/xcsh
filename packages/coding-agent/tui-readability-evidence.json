@@ -172,14 +172,14 @@
       "5079ec71"
     ],
     "packages/coding-agent/src/modes/components/context-picker.ts": [
-      "57df2ef7",
-      "3d4486d5",
-      "a55dad31",
-      "b90eda49",
-      "8c7f8f47",
-      "a517a0c9",
-      "25b0dddd",
-      "8dc311fa"
+      "bfee02cf",
+      "6d199e24",
+      "db432c32",
+      "e4af511e",
+      "f5a0e52e",
+      "dcf53d12",
+      "ce060df1",
+      "f2fa7dd7"
     ],
     "packages/coding-agent/src/modes/components/copy-selector.ts": [
       "a6db56bc",
@@ -542,14 +542,14 @@
       "c4fd3c74"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
-      "5e1ffec8",
-      "87b16b60",
-      "7dc3bb77",
-      "04edab2a",
-      "67fa3c43",
-      "aea85091",
-      "f30790f3",
-      "e3d273b5"
+      "aa286495",
+      "4ba8b4b7",
+      "ec0aa2e9",
+      "ddb0442e",
+      "8e8ee279",
+      "853a591d",
+      "44db2981",
+      "c26ebf69"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
@@ -602,14 +602,14 @@
       "65b86c73"
     ],
     "packages/coding-agent/src/modes/components/welcome.ts": [
-      "5b40dcb4",
-      "826c3a0b",
-      "9859c821",
-      "39617fb0",
-      "bd90e1c4",
-      "0c9917dd",
-      "d7dd3024",
-      "5502bf44"
+      "9dec0457",
+      "d02b8c07",
+      "5f91fdcb",
+      "fac12dc7",
+      "c4d3a693",
+      "0aebca57",
+      "b9668fdd",
+      "973dd79d"
     ],
     "packages/coding-agent/src/modes/utils/sanitize-error-message.ts": [
       "71c7f289",
@@ -801,15 +801,15 @@
       "fe884632",
       "172d7055"
     ],
-    "packages/coding-agent/src/tools/xcsh-context-renderer.ts": [
-      "e9b11edb",
-      "c5b8eeb4",
-      "18035110",
-      "0cd1ae1a",
-      "cb38a574",
-      "2b8aada1",
-      "4dbf142c",
-      "f975ce41"
+    "packages/coding-agent/src/tools/xcsh-login-renderer.ts": [
+      "f322585b",
+      "fc027be4",
+      "db639ec5",
+      "6f9c5bd9",
+      "b005ae83",
+      "c8e8a552",
+      "efe11829",
+      "89cc3196"
     ],
     "packages/coding-agent/src/tui/output-block.ts": [
       "9ba70ab1",
@@ -3104,7 +3104,7 @@
       "entry": "tool-output-previews"
     },
     {
-      "file": "packages/coding-agent/src/tools/xcsh-context-renderer.ts",
+      "file": "packages/coding-agent/src/tools/xcsh-login-renderer.ts",
       "line": 155,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"

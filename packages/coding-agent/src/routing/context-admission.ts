@@ -31,11 +31,11 @@ import { resolveTenantOverviewIntent } from "./tenant-overview-intent";
 import { resolveXcContextIntent, xcContextTenant } from "./xc-context-classification";
 
 export const contextRequiredMessage =
-	"Select an authenticated F5 XC context with /context, then resubmit your request.";
+	"Select an authenticated F5 XC login profile with /login, then resubmit your request.";
 export const contextChangedMessage =
-	"The active F5 XC context or namespace changed. Resubmit the request in the intended scope.";
+	"The active F5 XC login profile or namespace changed. Resubmit the request in the intended scope.";
 export const tenantReferenceChangedMessage =
-	"The previous result belongs to a different F5 XC scope. Specify the resource again in the active context.";
+	"The previous result belongs to a different F5 XC scope. Specify the resource again in the active login profile.";
 
 export function authenticatedClassificationContext(
 	status: ContextStatus | undefined,
@@ -50,7 +50,7 @@ export function authenticatedClassificationContext(
 		!!env.XCSH_API_TOKEN &&
 		!!scope &&
 		status.activeContextScope === scope &&
-		status.activeContextName === env.XCSH_CONTEXT_NAME &&
+		status.activeContextName === env.XCSH_LOGIN_PROFILE &&
 		!!status.activeContextTenant &&
 		(status.activeManagedTenant ?? status.activeContextTenant) === xcContextTenant(execution) &&
 		!!status.activeContextNamespace &&
@@ -190,12 +190,12 @@ export function canReadFreshHttpInventory(
 ): boolean {
 	const namespace = explicitHttpInventoryFollowupNamespace(question);
 	if (!namespace || namespace !== verifiedNamespace) return false;
-	const previous = branch.slice(0, resultIndex).findLast(entry => entry.type === "context_change");
-	const changes = branch.slice(resultIndex + 1).filter(entry => entry.type === "context_change");
+	const previous = branch.slice(0, resultIndex).findLast(entry => entry.type === "login_change");
+	const changes = branch.slice(resultIndex + 1).filter(entry => entry.type === "login_change");
 	return (
-		sameTenantSessionBinding(previous?.contextBinding, verifiedBinding) &&
+		sameTenantSessionBinding(previous?.loginBinding, verifiedBinding) &&
 		changes.at(-1)?.namespace === namespace &&
-		changes.every(entry => sameTenantSessionBinding(verifiedBinding, entry.contextBinding))
+		changes.every(entry => sameTenantSessionBinding(verifiedBinding, entry.loginBinding))
 	);
 }
 

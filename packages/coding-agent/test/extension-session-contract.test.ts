@@ -23,7 +23,7 @@ interface HelloAck {
 	contractVersion?: string;
 	tenant: string | null;
 	env: string | null;
-	contextBound: boolean;
+	loginBound: boolean;
 	host?: string | null;
 	serveKind?: string;
 	version?: string;
@@ -103,7 +103,7 @@ describe("extension session contract", () => {
 			expect(info.tenant).toBe("example-corp");
 			expect(info.env).toBe("staging");
 			expect(info.apiUrl).toBeNull();
-			expect(info.contextBound).toBe(false);
+			expect(info.loginBound).toBe(false);
 		});
 
 		it("advertises the 'spare' sentinel sessionId when unbound (no env, no bind)", () => {
@@ -113,7 +113,7 @@ describe("extension session contract", () => {
 			expect(info.sessionId).toBe("spare");
 			expect(info.tenant).toBeNull();
 			expect(info.env).toBeNull();
-			expect(info.contextBound).toBe(false);
+			expect(info.loginBound).toBe(false);
 		});
 
 		it("reports the bound identity after setWorkerIdentity (late-bind)", () => {
@@ -161,7 +161,7 @@ describe("extension session contract", () => {
 			expect(ack.sessionId).toBe("tab-7");
 			expect(ack.tenant).toBe("example-corp");
 			expect(ack.env).toBe("staging");
-			expect(ack.contextBound).toBe(false);
+			expect(ack.loginBound).toBe(false);
 			// The clean-break extension requires contract major 2 to bind and route.
 			expect(Number(ack.contractVersion?.split(".")[0])).toBe(2);
 			expect(ack).not.toHaveProperty("pid");

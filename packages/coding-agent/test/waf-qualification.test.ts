@@ -118,7 +118,7 @@ const session = {
 	getSessionId: () => "qualification-test",
 	settings: {
 		get: (key: string) =>
-			key === "xcsh.contextAuthority"
+			key === "xcsh.loginAuthority"
 				? "context"
 				: key === "bash.environment"
 					? {

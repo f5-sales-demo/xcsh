@@ -59,7 +59,7 @@ class InstalledProviderClassifierTest(unittest.TestCase):
                 events = response(
                     fixture,
                     self.request(
-                        "General agent", "List fixture resources", ["xcsh_context"]
+                        "General agent", "List fixture resources", ["xcsh_login"]
                     ),
                 )
                 block = next(
@@ -68,7 +68,7 @@ class InstalledProviderClassifierTest(unittest.TestCase):
                     if name == "content_block_start"
                 )
                 assert block["type"] == "tool_use"
-                assert block["name"] == "xcsh_context"
+                assert block["name"] == "xcsh_login"
 
     def test_capability_classifier_uses_its_own_response_schema(self):
         system = (
@@ -147,7 +147,7 @@ class InstalledProviderClassifierTest(unittest.TestCase):
     def test_user_text_does_not_turn_an_agent_request_into_classification(self):
         events = response(
             Mock(workspace_active=False, scenario="explicit"),
-            self.request("General agent", self.classifier, ["xcsh_context"]),
+            self.request("General agent", self.classifier, ["xcsh_login"]),
         )
         block = next(
             value["content_block"]
@@ -155,7 +155,7 @@ class InstalledProviderClassifierTest(unittest.TestCase):
             if name == "content_block_start"
         )
         assert block["type"] == "tool_use"
-        assert block["name"] == "xcsh_context"
+        assert block["name"] == "xcsh_login"
 
     def test_an_unavailable_agent_tool_is_still_rejected(self):
         with self.assertRaisesRegex(  # noqa: PT027 - keep the stdlib runner
@@ -242,7 +242,7 @@ class InstalledProviderClassifierTest(unittest.TestCase):
             with self.subTest(scenario=scenario, shared=shared):
                 assert (
                     self.profile_tools(scenario, shared)
-                    == "xcsh_context,xcsh_api,bash,grep"
+                    == "xcsh_login,xcsh_api,bash,grep"
                 )
 
     def handler(self, root, scenario, body):
@@ -284,7 +284,7 @@ class InstalledProviderClassifierTest(unittest.TestCase):
                 tempfile.TemporaryDirectory() as directory,
             ):
                 body = self.request(
-                    "General agent", "List fixture resources", ["xcsh_context"]
+                    "General agent", "List fixture resources", ["xcsh_login"]
                 )
                 handler, owner = self.handler(pathlib.Path(directory), scenario, body)
                 handler.post()
@@ -298,7 +298,7 @@ class InstalledProviderClassifierTest(unittest.TestCase):
                     handler.send_response.assert_called_once_with(200)
 
     def test_admission_surface_matches_the_explicitly_requested_probe_tools(self):
-        tools = ["xcsh_context", "xcsh_api", "bash", "grep"]
+        tools = ["xcsh_login", "xcsh_api", "bash", "grep"]
         scenario = self.surface(
             [
                 self.request(self.classifier, "List fixture resources", []),

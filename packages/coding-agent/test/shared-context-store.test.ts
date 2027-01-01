@@ -21,11 +21,11 @@ function fixture() {
 }
 
 function profile(id: string, apiToken: string, apiUrl = origin) {
-	return { id, kind: "connection", version: 4, apiUrl, apiToken };
+	return { id, kind: "connection", version: 5, apiUrl, apiToken };
 }
 
 function bundle(...contexts: ReturnType<typeof profile>[]) {
-	return { version: CURRENT_EXPORT_VERSION, tokensMasked: false, contexts };
+	return { version: CURRENT_EXPORT_VERSION, tokensMasked: false, profiles: contexts };
 }
 
 afterEach(() => {
@@ -37,7 +37,7 @@ describe("shared profile inventory", () => {
 	test("lists the same profiles in two projects and ignores project-local credentials", async () => {
 		const { service, projects } = fixture();
 		await service.importContexts(bundle(profile(first, "saved-key")), { overwrite: false });
-		const local = path.join(projects[0], ".xcsh", "contexts");
+		const local = path.join(projects[0], ".xcsh", "login-profiles");
 		fs.mkdirSync(local, { recursive: true });
 		fs.writeFileSync(path.join(local, `${first}.json`), JSON.stringify(profile(first, "project-key")));
 		fs.writeFileSync(path.join(local, "active_context"), first);

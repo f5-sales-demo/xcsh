@@ -142,11 +142,11 @@ test("uses only the public source without an authenticated context", async () =>
 
 test("reports public status before tenant metadata and discards a late result after context reactivation", async () => {
 	const settings = Settings.isolated({
-		"xcsh.contextAuthority": "context",
+		"xcsh.loginAuthority": "context",
 		"bash.environment": {
 			XCSH_API_URL: "https://tenant.example",
 			XCSH_API_TOKEN: "synthetic",
-			XCSH_CONTEXT_NAME: "demo",
+			XCSH_LOGIN_PROFILE: "demo",
 			XCSH_NAMESPACE: "system",
 		},
 	});

@@ -1,3 +1,4 @@
+import { LOGIN_HANDOFF_ENV } from "@f5-sales-demo/pi-utils/xcsh-env-names";
 import type { XCSHContext } from "./profile-store";
 import { delegatedApiBase } from "./xcsh-delegated-access";
 import {
@@ -5,12 +6,12 @@ import {
 	isInjectableContextEnvKey,
 	XCSH_API_TOKEN,
 	XCSH_API_URL,
-	XCSH_CONTEXT_NAME,
+	XCSH_LOGIN_PROFILE,
 	XCSH_NAMESPACE,
 	XCSH_TENANT,
 } from "./xcsh-env";
 
-/** Runtime controls keep their process precedence, independently of F5 context authority. */
+/** Runtime controls keep their process precedence, independently of F5 login profile authority. */
 export const RUNTIME_ENV_KEYS: ReadonlySet<string> = new Set([
 	"XCSH_BIN",
 	"XCSH_LOCALE",
@@ -80,7 +81,7 @@ export function contextEnvironment(context: XCSHContext): Record<string, string>
 		[XCSH_API_URL]: delegatedApiBase(context.apiUrl, context.delegatedTenant),
 		[XCSH_API_TOKEN]: context.apiToken,
 		[XCSH_NAMESPACE]: context.defaultNamespace,
-		[XCSH_CONTEXT_NAME]: context.name,
+		[XCSH_LOGIN_PROFILE]: context.name,
 	})) {
 		if (typeof value === "string") environment[key] = value;
 	}
@@ -98,7 +99,9 @@ export function resolveF5Environment(
 	inherited: Record<string, string | undefined> = process.env,
 ): Record<string, string> {
 	const environment = { ...configured };
+	delete environment[LOGIN_HANDOFF_ENV];
 	for (const [key, value] of Object.entries(inherited)) {
+		if (key === LOGIN_HANDOFF_ENV) continue;
 		if (value !== undefined && key.startsWith("XCSH_") && (authority === "environment" || !isF5ContextEnvKey(key)))
 			environment[key] = value;
 	}

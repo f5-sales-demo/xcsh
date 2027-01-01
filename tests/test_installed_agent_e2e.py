@@ -415,7 +415,7 @@ def evidence():
                 {
                     "type": "toolCall",
                     "id": "context-1",
-                    "name": "xcsh_context",
+                    "name": "xcsh_login",
                     "arguments": {"action": "status"},
                 },
                 {
@@ -433,7 +433,7 @@ def evidence():
         {
             "role": "toolResult",
             "toolCallId": "context-1",
-            "toolName": "xcsh_context",
+            "toolName": "xcsh_login",
             "isError": False,
             "details": {
                 "activeContextName": CONTEXT_IDS["context-a"],
@@ -489,7 +489,7 @@ def evidence():
         }
     ]
     expected = {
-        "tools": ["xcsh_context", "xcsh_api"],
+        "tools": ["xcsh_login", "xcsh_api"],
         "namespace": "default",
         "context": "context-a",
         "profileId": CONTEXT_IDS["context-a"],
@@ -712,7 +712,7 @@ class EvidenceValidationTests(unittest.TestCase):
             },
         )
         value[3].update(
-            tools=["xcsh_context", "bash", "xcsh_api"], shellValues=["NS=default"]
+            tools=["xcsh_login", "bash", "xcsh_api"], shellValues=["NS=default"]
         )
         with expected_rejection():
             e2e.validate_evidence(*value)
@@ -739,7 +739,7 @@ class EvidenceValidationTests(unittest.TestCase):
             },
         )
         value[3].update(
-            tools=["xcsh_context", "bash", "xcsh_api"], shellValues=["NS=default"]
+            tools=["xcsh_login", "bash", "xcsh_api"], shellValues=["NS=default"]
         )
         with expected_rejection():
             e2e.validate_evidence(*value)
@@ -816,7 +816,7 @@ class EvidenceValidationTests(unittest.TestCase):
         )
         value[2] = []
         value[3].update(
-            tools=["xcsh_context", "grep"],
+            tools=["xcsh_login", "grep"],
             requestCount=0,
             markers=[],
             grep="no-match",
@@ -841,7 +841,7 @@ class EvidenceValidationTests(unittest.TestCase):
         )
         value[2] = []
         value[3].update(
-            tools=["xcsh_context", "grep"],
+            tools=["xcsh_login", "grep"],
             requestCount=0,
             markers=[],
             grep="invalid",

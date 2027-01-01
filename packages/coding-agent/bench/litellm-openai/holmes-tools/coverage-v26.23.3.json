@@ -1040,9 +1040,9 @@
     "live": "pending",
     "runtime": "pending"
   },
-  "xcsh/xcsh_context": {
+  "xcsh/xcsh_login": {
     "fixture_cases": [
-      "contract/xcsh/xcsh_context"
+      "contract/xcsh/xcsh_login"
     ],
     "live": "pending",
     "runtime": "pending"

@@ -590,11 +590,16 @@ def run_sample(  # pylint: disable=too-many-locals
             args.append(f"--resume={journals[0]}")
         if tenant is not None:
             fixture, cert = tenant
-            contexts = root / "config/xcsh/contexts"
+            contexts = root / "config/xcsh/login-profiles"
             contexts.mkdir(parents=True, mode=0o700)
             save_contexts(contexts, root / "project", fixture)
             env["NODE_EXTRA_CA_CERTS"] = str(cert)
-            args = ["--context", CONTEXT_A, "--session-dir", str(root / "sessions")]
+            args = [
+                "--login-profile",
+                CONTEXT_A,
+                "--session-dir",
+                str(root / "sessions"),
+            ]
         result = replay(
             binary, root, env, server, args, local=LOCAL_QUESTIONS.get(cohort)
         )

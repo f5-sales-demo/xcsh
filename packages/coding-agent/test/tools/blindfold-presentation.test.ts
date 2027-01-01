@@ -102,7 +102,7 @@ describe.each(["xcsh-dark", "xcsh-light"])("Blindfold presentation in %s", theme
 				{ content: [], details: { helpRoutes: routes } } as never,
 				{ expanded: false, isPartial: false },
 				theme,
-				{ command: "xcsh context validate --help && xcsh blindfold certificate --help" },
+				{ command: "xcsh login validate --help && xcsh blindfold certificate --help" },
 			)
 			.render(60);
 		const text = strip(rows.join("\n"));
@@ -140,7 +140,7 @@ it("shows a readable Plan Mode rejection without dumping unrecognized error payl
 it("shows saved profile validation without presenting it as an active selection", async () => {
 	const theme = (await getThemeByName("xcsh-dark"))!;
 	const details = { selector: "test-tenant@profile", namespace: "default", authStatus: "connected" };
-	const result = toolRenderers.xcsh_context.renderResult(
+	const result = toolRenderers.xcsh_login.renderResult(
 		{ content: [], details },
 		{ expanded: false, isPartial: false },
 		theme,

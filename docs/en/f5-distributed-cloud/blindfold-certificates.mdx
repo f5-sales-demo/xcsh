@@ -8,14 +8,14 @@ sidebar:
 
 Use `xcsh blindfold` to encrypt private keys with your tenant's public key before creating a certificate resource. RSA and EC keys, encrypted PEM, and single-key PKCS#12 bundles are parsed inside the native module. The installed command requires neither vesctl nor an OpenSSL executable.
 
-[Choose the context and namespace](/xcsh/en/f5-distributed-cloud/contexts-namespaces/) first. Commands use the existing xcsh context and environment rules; certificate namespace
+[Choose the context and namespace](/xcsh/en/f5-distributed-cloud/login-profiles-namespaces/) first. Commands use the existing xcsh login and environment rules; certificate namespace
 defaults to `XCSH_NAMESPACE`, and secret policy defaults to `shared/ves-io-allow-volterra`. The policy and public key must identify the same canonical tenant.
 
 ## Replace the vesctl secrets procedure
 
 Use [immutable xcsh v23.0.0](https://github.com/f5-sales-demo/xcsh/releases/tag/v23.0.0) or later for this interchangeability contract. Earlier v22.15.0 compatibility output has different defaults.
 
-After native [context setup](/xcsh/en/f5-distributed-cloud/contexts-namespaces/), replace only `vesctl` with `xcsh` in the [frozen BYOC
+After native [context setup](/xcsh/en/f5-distributed-cloud/login-profiles-namespaces/), replace only `vesctl` with `xcsh` in the [frozen BYOC
 article](https://github.com/A-Haines/xc-lb-byoc-demo-automation/blob/e7acf7fd53b2f19d9aca7ca43f23e47c2187ab9e/examples/blindfold/README.md). Keep this work in a private directory
 and set an owner-only umask before shell redirection:
 
@@ -57,7 +57,7 @@ Encryption accepts one positional filename, `--input FILE`, `-` for redirected s
 Interactive missing input fails immediately. Native bounded, zeroizing reads preserve binary plaintext and support cancellation; Ctrl-C exits 130, usage errors exit 2, and
 operational failures exit 1. Diagnostics go to stderr.
 
-Canonical `--policy namespace/name` and modern `-n` remain available. Do not combine canonical policy with explicit policy namespace/name. `--context-name` asserts the selected
+Canonical `--policy namespace/name` and modern `-n` remain available. Do not combine canonical policy with explicit policy namespace/name. `--expect-login-profile` asserts the selected
 online context without activating another context. Compatibility covers only these three secrets commands: native authentication remains required, and `.vesconfig`, VES
 credentials, legacy authentication, request abbreviations and output-directory routing remain unsupported.
 

@@ -47,20 +47,20 @@ function reviewReport(message: ToolResultMessage, scope: XcshRequestScope | unde
 	return report;
 }
 
-function contextBoundary(branch: readonly SessionEntry[]): number {
-	let boundary = branch.findLastIndex(entry => entry.type === "context_change");
+function loginBoundary(branch: readonly SessionEntry[]): number {
+	let boundary = branch.findLastIndex(entry => entry.type === "login_change");
 	const current = branch[boundary];
-	if (current?.type === "context_change") {
+	if (current?.type === "login_change") {
 		for (let index = boundary - 1; index >= 0; index--) {
 			const earlier = branch[index];
-			if (earlier?.type !== "context_change") continue;
+			if (earlier?.type !== "login_change") continue;
 			if (
 				earlier.contextName !== current.contextName ||
 				earlier.tenant !== current.tenant ||
 				earlier.namespace !== current.namespace ||
 				earlier.origin !== current.origin ||
 				earlier.managedRoute !== current.managedRoute ||
-				!isDeepStrictEqual(earlier.contextBinding, current.contextBinding)
+				!isDeepStrictEqual(earlier.loginBinding, current.loginBinding)
 			)
 				break;
 			boundary = index;
@@ -75,12 +75,12 @@ export function prepareTlsAuditStatus(
 	scope: XcshRequestScope | undefined,
 ): string | undefined {
 	if (!/^(?:please )?(?:what remains|what(?:['’]s| is) left)[.!? ]*$/i.test(question.trim())) return;
-	const boundary = contextBoundary(branch);
+	const boundary = loginBoundary(branch);
 	for (const [index, entry] of precedingTlsTurnEntries(branch)) {
 		if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
 		if (entry.message.toolName !== TLS_AUDIT_NAME) return;
 		const report = index > boundary ? reviewReport(entry.message, scope) : undefined;
-		if (!report) return "There is no applicable saved TLS audit in the current XC context. No new checks ran.";
+		if (!report) return "There is no applicable saved TLS audit in the current XC login profile. No new checks ran.";
 		return tlsAuditStatus(report);
 	}
 }
@@ -135,7 +135,7 @@ export function prepareTlsAuditReview(
 	branch: readonly SessionEntry[],
 	scope: XcshRequestScope | undefined,
 ): PreparedAnalysis | undefined {
-	const boundary = contextBoundary(branch);
+	const boundary = loginBoundary(branch);
 	const calls = new Map<string, AssistantMessage>();
 	const evidence: { result: ToolResultMessage; call: AssistantMessage; text: string }[] = [];
 	for (const entry of branch.slice(boundary + 1)) {
@@ -176,7 +176,7 @@ export function prepareTlsAuditReview(
 			if (model.litellmAudit?.capability === "chat")
 				return [{ ...reference, content: evidence.map(({ text }) => text).join("\n\n") }, user];
 			return [
-				{ ...reference, content: "Recorded TLS audit results from the current XC context, oldest first." },
+				{ ...reference, content: "Recorded TLS audit results from the current XC login profile, oldest first." },
 				...evidence.flatMap(({ call, result, text }) => [
 					call,
 					{

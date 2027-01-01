@@ -1,7 +1,7 @@
 import type { ContextExecutionSnapshot } from "./context-execution";
 import { object, type StatusComponent, type StatusGroup, text } from "./statuspage/statuspage";
 import { XCSHApiClient } from "./xcsh-api-client";
-import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME } from "./xcsh-env";
+import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_LOGIN_PROFILE } from "./xcsh-env";
 
 export interface RegionalEdge {
 	name: string;
@@ -156,7 +156,7 @@ export function readRegionalEdges(
 	const { authority, environment, delegatedTenant } = snapshot;
 	const apiUrl = environment[XCSH_API_URL];
 	const apiToken = environment[XCSH_API_TOKEN];
-	if (authority !== "context" || !environment[XCSH_CONTEXT_NAME] || !apiUrl || !apiToken) return undefined;
+	if (authority !== "context" || !environment[XCSH_LOGIN_PROFILE] || !apiUrl || !apiToken) return undefined;
 	const client = new XCSHApiClient({ apiUrl, apiToken, delegatedTenant });
 	return client.readRegionalEdgeInventory(signal).then(result => {
 		if (result.status !== 200 || result.invalidBody)

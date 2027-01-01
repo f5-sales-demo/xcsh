@@ -1,5 +1,5 @@
 import type { ContextExecutionSnapshot } from "../services/context-execution";
-import { XCSH_API_URL, XCSH_CONTEXT_NAME } from "../services/xcsh-env";
+import { XCSH_API_URL, XCSH_LOGIN_PROFILE } from "../services/xcsh-env";
 import { type IamQuery, type IamToolReport, isIamToolReport, validateIamQuery } from "../services/xcsh-iam";
 import type { IamCollection } from "../services/xcsh-iam-paths";
 import type { SessionEntry } from "./session-manager";
@@ -15,7 +15,7 @@ export function iamBinding(execution: ContextExecutionSnapshot): string | undefi
 	return JSON.stringify([
 		execution.authority,
 		new URL(url).origin,
-		execution.environment[XCSH_CONTEXT_NAME] ?? null,
+		execution.environment[XCSH_LOGIN_PROFILE] ?? null,
 		execution.delegatedTenant?.tenantId ?? null,
 	]);
 }
@@ -38,7 +38,7 @@ export function hasLegacyIamResults(entries: readonly SessionEntry[]): boolean {
 export function findIamReport(branch: readonly SessionEntry[], binding: string): IamToolReport | undefined {
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index];
-		if (entry?.type === "context_change") return;
+		if (entry?.type === "login_change") return;
 		if (entry?.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== IAM_TOOL)
 			continue;
 		const report = entry.message.details;

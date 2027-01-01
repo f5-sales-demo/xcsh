@@ -22,7 +22,7 @@ import * as natives from "@f5-sales-demo/pi-natives";
 import {
 	getMemoriesDir,
 	getSessionsDir,
-	getXCSHContextsDir,
+	getXCSHLoginProfilesDir,
 	normalizePathForComparison,
 	pathIsWithin,
 } from "@f5-sales-demo/pi-utils";
@@ -540,7 +540,8 @@ export function buildContainmentFence(options: ContainmentOptions): ContainmentF
 	const leaks = options.leakRoots ?? [
 		getMemoriesDir(),
 		getSessionsDir(),
-		getXCSHContextsDir(),
+		getXCSHLoginProfilesDir(),
+		path.join(path.dirname(getXCSHLoginProfilesDir()), "contexts"),
 		...sharedTempLeakRoots(),
 	];
 	const explicitlyReadable = [...extraResolved, ...readOnlyResolved];

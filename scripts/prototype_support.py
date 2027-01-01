@@ -55,6 +55,7 @@ BLOCKED_PARTS = {
     "sessions",
     "credentials",
     "contexts",
+    "login-profiles",
     "backups",
     "downloads",
 }

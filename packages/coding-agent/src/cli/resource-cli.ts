@@ -20,7 +20,7 @@ import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
 
 export interface ResourceCliArgs {
 	operation: ResourceOperation;
-	context?: string;
+	loginProfile?: string;
 	filenames?: string[];
 	kind?: string;
 	name?: string;
@@ -75,7 +75,7 @@ export async function runResourceCli(args: ResourceCliArgs): Promise<void> {
 			const { ContextService } = await import("../services/xcsh-context");
 			const cwd = getProjectDir();
 			const settings = await Settings.init({ cwd, inMemory: true });
-			await ContextService.init(getXCSHConfigDir()).activateSavedSelection(cwd, args.context);
+			await ContextService.init(getXCSHConfigDir()).activateSavedSelection(cwd, args.loginProfile);
 			snapshot = captureContextExecution(settings);
 		}
 		const env = resolveResourceEnvironment(snapshot?.environment);
