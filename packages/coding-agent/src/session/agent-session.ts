@@ -9252,8 +9252,23 @@ export class AgentSession {
 									}
 								: undefined
 					: undefined;
+			const poolRead = holmes?.plan.recipe === "origin_pool" && planned.length === 1 ? planned[0] : undefined;
+			const poolCall = calls.length === 1 ? calls[0] : undefined;
+			const poolReadAnswer: AgentPromptOptions["preparedToolAnswer"] =
+				poolRead?.name === "xcsh_api" && poolCall
+					? result => {
+							if (result.toolCallId !== poolCall.id || !holmes?.isCurrent()) return;
+							const evidence = summarizeHolmesXcRead(poolRead, result);
+							if (
+								(evidence?.outcome === "not-found" && evidence.httpStatus === 404) ||
+								(evidence?.outcome === "access-denied" && evidence.httpStatus === 403)
+							) {
+								return formatHolmesXcOutcome(evidence);
+							}
+						}
+					: undefined;
 			const preparedToolAnswer =
-				cloudstatusAnswer ?? consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer ?? docsAnswer;
+				cloudstatusAnswer ?? consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer ?? docsAnswer ?? poolReadAnswer;
 			const routedContextProblem = () =>
 				this.#conversationContextProblem(execution) ??
 				(!capabilityRoute?.isCurrent() ? contextChangedMessage : undefined);
@@ -9274,6 +9289,7 @@ export class AgentSession {
 				nativeCall?.name === "xcsh_api";
 			const agentPromptOptions =
 				preparedResponse ||
+				poolReadAnswer ||
 				tlsReview ||
 				preparedCallsOnChat ||
 				options?.signal ||

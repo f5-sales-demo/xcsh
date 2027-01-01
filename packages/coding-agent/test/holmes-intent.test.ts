@@ -3172,6 +3172,45 @@ test.each(["verified", "denied", "missing", "context switch", "handoff"] as cons
 	},
 );
 
+test.each([
+	[404, "Named resource not found"],
+	[403, "Access denied"],
+] as const)("publishes a prepared Origin Pool failure for HTTP %i without answer inference", async (status, label) => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_api"]);
+	const { session } = fixture;
+	const origin = "https://synthetic.console.ves.volterra.io";
+	const path = "/api/config/namespaces/demo/origin_pools/iris";
+	applySavedFixture(session, origin, "synthetic-token");
+	vi.spyOn(session.contextService!, "getStatus").mockReturnValue({
+		...authenticatedFixtureStatus("fixture", "synthetic", "demo"),
+		activeContextScope: contextExecutionScope(captureNextContextExecution(session.settings)),
+	});
+	const requests: string[] = [];
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+				const url = new URL(input instanceof Request ? input.url : input);
+				expect(url.origin).toBe(origin);
+				if (init?.method === "HEAD") return new Response(null);
+				requests.push(`${init?.method ?? "GET"} ${url.pathname}`);
+				return Response.json({ error: { message: "PRIVATE_FIXTURE_ERROR" } }, { status });
+			},
+			{ preconnect() {} },
+		),
+	);
+	const dispatch = vi.fn<StreamFn>(model => fixtureStream(fixtureReply(model, [])));
+	session.agent.streamFn = dispatch;
+	try {
+		await session.prompt("Read origin pool iris in namespace demo.");
+		expect(requests).toEqual([`GET ${path}`]);
+		expect(session.getLastAssistantText()).toBe(`${label} (HTTP ${status}) for origin pool iris in namespace demo.`);
+		expect(dispatch).not.toHaveBeenCalled();
+	} finally {
+		fetch.mockRestore();
+		await fixture.close();
+	}
+});
+
 test("ordered context regression observes tool dispatch, scope, and visible results", async () => {
 	const { conversation } = contextRegression;
 	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, conversation.tools);
