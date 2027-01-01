@@ -308,14 +308,10 @@ async function run() {
 				);
 				return;
 			}
-			// Data reads are scoped to the explicitly selected matching report.
-			const selectedReadPath =
-				selectedJob && values["bootstrap-reads"] ? catalog.plan(selectedJob, namespace, fixtures)?.path : undefined;
-			const siteNamespace = selectedReadPath ? siteMapNamespace(selectedReadPath) : undefined;
-			const accessLogReport = selectedJob?.template === ACCESS_LOG_REPORT && selectedReadPath === ACCESS_LOG_REPORT;
 			const session = createSurveySession(
 				async report => {
 					let browser: ConsoleBrowser | undefined;
+					const activeReport = report ? { path: report, currentPage: () => browser?.page.url() } : undefined;
 					const proxy = await startConsoleProxy({
 						upstream: root.origin,
 						prefix,
@@ -323,12 +319,12 @@ async function run() {
 						signal,
 						mode: "survey",
 						...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
-						siteMapNamespace: siteNamespace,
-						...(report &&
-							(auditLogSurveyScope(report)
-								? { auditLogReport: { path: report, currentPage: () => browser?.page.url() } }
-								: { waapReport: { path: report, currentPage: () => browser?.page.url() } })),
-						...(accessLogReport ? { accessLogReportReads: true as const } : {}),
+						...(activeReport &&
+							(auditLogSurveyScope(activeReport.path)
+								? { auditLogReport: activeReport }
+								: waapReportScope(activeReport.path)
+									? { waapReport: activeReport }
+									: { scopedReport: activeReport })),
 					});
 					let closing = false;
 					try {
@@ -442,7 +438,11 @@ async function run() {
 								savedResult?.coverage?.responses === "gap" &&
 								savedResult.coverage.interactions === "complete");
 						const report =
-							values["bootstrap-reads"] && (waapReportScope(target.path) || auditLogSurveyScope(target.path))
+							values["bootstrap-reads"] &&
+							(waapReportScope(target.path) ||
+								auditLogSurveyScope(target.path) ||
+								siteMapNamespace(target.path) ||
+								target.path === ACCESS_LOG_REPORT)
 								? target.path
 								: undefined;
 						return surveyAttempts(
