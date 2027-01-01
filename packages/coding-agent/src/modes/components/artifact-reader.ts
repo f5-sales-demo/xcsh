@@ -379,6 +379,7 @@ export class ArtifactReader implements Focusable {
 		this.#sync();
 		const { context, tenant, resourceType, namespace, name, report, row } = target;
 		const identity = [context, tenant, resourceType, namespace, name, target.route, target.rowKey];
+		if (target.collectionNamespace) identity.push(target.collectionNamespace);
 		if (!context || !tenant || !resourceType || namespace === undefined) identity.push(report, String(row));
 		this.#open(target, `resource:${JSON.stringify(identity)}`, safeDocumentText(name));
 	}

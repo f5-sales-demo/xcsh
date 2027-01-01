@@ -13,7 +13,7 @@ from scripts.installed_agent_acceptance.quota_assessment import (
     uses_prepared_compound_card,
     verify_prepared_compound_completion,
 )
-from scripts.installed_agent_acceptance.terminal import INPUT_READY, Terminal
+from scripts.installed_agent_acceptance.terminal import INPUT_READY, Screen, Terminal
 
 
 class ConversationReadinessTest(unittest.TestCase):
@@ -39,6 +39,15 @@ class ConversationReadinessTest(unittest.TestCase):
                 continue
             else:
                 self.fail("The verifier accepted an invalid prepared quota completion")
+
+    def test_screen_honors_dec_autowrap_mode_at_right_margin(self):
+        screen = Screen(rows=3, cols=8)
+
+        screen.feed("\x1b[?7l123456789\r\n1234")
+        assert screen.text().splitlines() == ["12345679", "1234"]
+
+        screen.feed("\x1b[?7h5678x")
+        assert screen.text().splitlines() == ["12345679", "12345678", "x"]
 
     def test_context_transition_requires_a_fresh_input_handler_marker(self):
         terminal = Terminal.__new__(Terminal)

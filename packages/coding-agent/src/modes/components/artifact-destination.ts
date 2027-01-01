@@ -21,6 +21,8 @@ export interface InventoryResourceTarget {
 	rowKey?: string;
 	resourceLabel: string;
 	namespace?: string | null;
+	/** Originating collection scope for an OpenAPI row whose file owner may differ. */
+	collectionNamespace?: string;
 	name: string;
 	report: string;
 	row: number;
