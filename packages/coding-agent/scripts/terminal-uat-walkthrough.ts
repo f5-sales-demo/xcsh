@@ -151,7 +151,7 @@ if (sessionsFixture) {
 	await Bun.write(config, `${await config.text()}branchSummary:\n  enabled: true\n`);
 }
 // These walkthroughs use a disposable loopback provider. The launch CLI now selects model families.
-const useFixtureFamily = exitFixture || sessionsFixture;
+const useFixtureFamily = exitFixture || sessionsFixture || pluginFixture;
 const foundationClaudeModels = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 const fixtureClaudeModels = ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"];
 if (useFixtureFamily) profile.args.splice(profile.args.indexOf("--provider"), 4, "--model-family", "litellm/anthropic");
@@ -1976,25 +1976,10 @@ try {
 			catalog.plugins[0]!.version = version;
 			await Bun.write(file, `${JSON.stringify(catalog, null, 2)}\n`);
 		};
-		const pageReview = async (prefix: string, finalText: string) => {
-			let pages = 0;
-			while (!screen().includes(finalText) && screen().includes("review details") && pages < 16) {
-				const before = screen();
-				send("\x1b[6~", `Page down through ${prefix} review details`);
-				await wait(() => screen() !== before, `${prefix} review page ${pages + 2}`);
-				await capture(`${prefix}-paged-${++pages}`, true);
-			}
-			if (!screen().includes(finalText)) throw new Error(`${prefix} did not expose ${finalText}`);
-			for (let page = 0; page < pages; page++) {
-				const before = screen();
-				send("\x1b[5~", `Page up to restore ${prefix} review`);
-				await wait(() => screen() !== before, `${prefix} previous review page`);
-			}
-		};
 
 		send("/plugins\r", "Open the actual plugin manager against the disposable local marketplace");
 		await wait(
-			() => screen().includes("Plugin manager") && screen().includes("Discover (1)"),
+			() => screen().includes("Plugin manager") && screen().includes("All ("),
 			"loaded local plugin catalog",
 		);
 		await capture("plugin-empty-installed-before-lifecycle", true);
@@ -2002,7 +1987,7 @@ try {
 		await Bun.sleep(100);
 		await writes;
 		if (!screen().includes("Plugin manager")) throw new Error("Ctrl+C acted as Back in the plugin manager");
-		send("\t\t", "Switch through stable tabs to the Discover catalog");
+		send("\t\t", "Switch through stable tabs to the All catalog");
 		await wait(() => screen().includes("hello-plugin"), "discoverable local plugin");
 		await capture("plugin-browse", true);
 		send("\x1b[200~no such 工具\x1b[201~", "Bracketed-paste Unicode into editable plugin search");
@@ -2014,18 +1999,18 @@ try {
 			"cleared plugin search",
 		);
 		send("hello", "Search the catalog by plugin identity");
-		await wait(() => screen().includes("Search plugins (1/1)"), "filtered plugin catalog");
+		await wait(() => /Search plugins:[^\n]*hello/.test(screen()), "filtered plugin catalog");
 		await capture("plugin-search");
-		send("\r", "Open plugin details without mutating it");
+		send("\x1bOQ", "Open plugin details without mutating it");
 		await wait(
-			() => screen().includes("Plugin details") && screen().includes("Review installation"),
+			() => screen().includes("Plugin details") && screen().includes("Install in user scope"),
 			"plugin details",
 		);
 		await capture("plugin-details", true);
 		if ((await installed()).length) throw new Error("Opening plugin details mutated installed state");
 		send("\x1b", "Return to the retained filtered plugin list");
 		await wait(
-			() => screen().includes("Plugin manager") && screen().includes("Search plugins (1/1)"),
+			() => screen().includes("Plugin manager") && /Search plugins:[^\n]*hello/.test(screen()),
 			"retained plugin search",
 		);
 		await capture("plugin-search-retained");
@@ -2035,49 +2020,34 @@ try {
 				screen().includes("Plugin manager") &&
 				screen()
 					.split("\n")
-					.some(line => /^\s*[│|]\s*>\s*[│|]\s*$/.test(line)),
+					.some(line => /Search plugins:\s*[│|]\s*$/.test(line)),
 			"cleared retained search",
 		);
 		await capture("plugin-search-cleared");
 		send("\x1b", "Close the plugin manager one level after search is clear");
 		await wait(() => !screen().includes("Plugin manager"), "plugin editor return");
 
-		const beforeInstall = await registryBytes();
-		send("/plugins install hello-plugin@test-marketplace\r", "Resolve a typed install and open its shared review");
-		await wait(() => screen().includes("Review plugin installation"), "typed plugin installation review");
-		await capture("plugin-install-review", true);
-		await pageReview("plugin-install-review", "required.");
-		if ((await registryBytes()) !== beforeInstall || (await installed()).length)
-			throw new Error("Plugin install mutated state before review confirmation");
-		send("\r", "Cancel installation from the initially selected action");
-		await wait(() => !screen().includes("Review plugin installation"), "cancelled plugin installation");
-		if ((await registryBytes()) !== beforeInstall || (await installed()).length)
-			throw new Error("Cancelled plugin install changed persistent state");
-
-		send("/plugins install hello-plugin@test-marketplace\r", "Reopen the typed plugin installation review");
-		await wait(() => screen().includes("Review plugin installation"), "second plugin installation review");
-		send("\x1b[B\r", "Confirm the reviewed user-scoped installation");
+		send("/plugins install hello-plugin@test-marketplace\r", "Install the exact plugin in user scope");
 		await wait(
 			() => screen().includes("Installed hello-plugin from test-marketplace"),
 			"plugin installation completion",
 		);
+		if (screen().includes("Review plugin installation")) throw new Error("Unexpected installation confirmation");
 		await capture("plugin-install-success", true);
 		let state = await installed();
 		if (state.length !== 1 || state[0]?.scope !== "user" || state[0].entries[0]?.version !== "1.0.0")
 			throw new Error("Reopened registry did not retain the reviewed 1.0.0 user installation");
 
-		const installedBytes = await registryBytes();
-		send(
-			"/plugins install --force hello-plugin@test-marketplace\r",
-			"Open a force-reinstall review without treating --force as consent",
+		const beforeForce = await registryBytes();
+		send("/plugins install --force hello-plugin@test-marketplace\r", "Reinstall the exact plugin");
+		await wait(
+			async () =>
+				(await registryBytes()) !== beforeForce &&
+				screen().includes("Installed hello-plugin from test-marketplace"),
+			"force reinstall completion",
 		);
-		await wait(() => screen().includes("Review plugin installation"), "force reinstall review");
-		await capture("plugin-force-reinstall-review", true);
-		if (!screen().includes("Reinstalls") && !screen().includes("--force"))
-			throw new Error("Force reinstall review did not explain force semantics");
-		send("\r", "Cancel the force reinstall from the initially selected action");
-		await wait(() => !screen().includes("Review plugin installation"), "cancelled force reinstall");
-		if ((await registryBytes()) !== installedBytes) throw new Error("--force bypassed review or cancellation");
+		if (screen().includes("Review plugin installation")) throw new Error("Unexpected reinstall confirmation");
+		await capture("plugin-force-reinstall-success", true);
 
 		send("/plugins disable hello-plugin@test-marketplace\r", "Review disabling the exact user-scoped plugin");
 		await wait(() => screen().includes("Review plugin disable"), "plugin disable review");
@@ -2129,7 +2099,7 @@ try {
 			"reopened installed plugin manager",
 		);
 		await capture("plugin-reopened-installed", true);
-		send("\r", "Inspect the reopened installed plugin details");
+		send("\x1bOQ", "Inspect the reopened installed plugin details");
 		await wait(
 			() => screen().includes("Plugin details") && screen().includes("Installed version: 2.0.0"),
 			"reopened plugin details",
@@ -2160,15 +2130,12 @@ try {
 
 		send("/plugins\r", "Reopen the plugin manager after removal");
 		await wait(
-			() => screen().includes("Plugin manager") && screen().includes("No plugins are installed"),
+			() => screen().includes("Plugin manager") && screen().includes("Installed Plugins (0)"),
 			"empty installed tab",
 		);
 		await capture("plugin-empty-installed", true);
-		send("\t\t", "Switch through stable tabs to Discover after removal");
-		await wait(
-			() => screen().includes("Discover (1)") && screen().includes("hello-plugin"),
-			"discover tab after removal",
-		);
+		send("\t\t", "Switch through stable tabs to All after removal");
+		await wait(() => screen().includes("All (") && screen().includes("hello-plugin"), "discover tab after removal");
 		await capture("plugin-discover-after-removal", true);
 		send("\x1b", "Close plugin manager after persistence verification");
 		await wait(() => !screen().includes("Plugin manager"), "closed plugin manager after removal");
@@ -2186,13 +2153,13 @@ try {
 		send("\x1b[B\r", "Confirm reviewed marketplace removal");
 		await wait(() => screen().includes("Removed marketplace: test-marketplace"), "marketplace removal completion");
 		await capture("marketplace-removal-success", true);
-		if ((await reopen().listMarketplaces()).length)
+		if ((await reopen().listMarketplaces()).some(marketplace => marketplace.name === "test-marketplace"))
 			throw new Error("Marketplace removal did not persist after reopen");
 
 		persistence = {
 			pluginId: "hello-plugin@test-marketplace",
-			installCancelBytesUnchanged: true,
-			forceIsReplacementNotConsent: true,
+			installationRunsWithoutConfirmation: true,
+			forceReinstallationRunsWithoutConfirmation: true,
 			disableCancelUnchanged: true,
 			disableNoopNoWrite: true,
 			installedVersionReopened: "1.0.0",

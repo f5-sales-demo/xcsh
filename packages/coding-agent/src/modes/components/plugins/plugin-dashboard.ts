@@ -859,7 +859,7 @@ export class PluginDashboard extends Container {
 		} catch (error) {
 			this.#feedback = {
 				kind: "failure",
-				message: `Recommended setup failed: ${error instanceof Error ? error.message : String(error)}. Retry from the review.`,
+				message: `Recommended setup failed: ${error instanceof Error ? error.message : String(error)}. Retry the installation.`,
 			};
 		} finally {
 			this.#operationInFlight = false;
@@ -1577,7 +1577,7 @@ export class PluginDashboard extends Container {
 				if (this.#browseFocus === "upgrade-all") void this.#runUpgradeAll(this.#upgradeTargets());
 				else if (this.#browseFocus === "uninstall" && plugin?.installed)
 					this.#runInstalledAction(plugin, this.#installedAction(`Uninstall from ${pluginScope(plugin)} scope`)!);
-				else if (this.#browseFocus === "recommended") this.#openDetails();
+				else if (this.#browseFocus === "recommended") void this.#runBulkInstall();
 				else if (plugin && !plugin.installed) this.#install(plugin, "user");
 				else if (plugin && canUpgrade(plugin))
 					this.#runInstalledAction(plugin, this.#installedAction(UPGRADE_PLUGIN)!);

@@ -55,23 +55,16 @@ test("terminal setup refreshes configuration on a ready integration without runn
 	expect(events).toEqual(["discover", "validate", "apply"]);
 });
 
-test("TUI configuration collects answers and reviews them before applying", async () => {
+test("TUI configuration validates and applies the submitted answers directly", async () => {
 	const { handle, events } = fixture();
-	let prompts = 0;
 	const ctx = {
 		showHookCustom: async () => {
-			events.push(++prompts === 1 ? "input" : "review");
-			return prompts === 1 ? "Amount" : "succeeded";
+			events.push("input");
+			return "Amount";
 		},
 	} as unknown as InteractiveModeContext;
-	await reviewIntegrationConfiguration(ctx, handle, async (_ctx, _title, action) => {
-		events.push("review");
-		const current = await action.resolve();
-		if (!current) throw new Error("Missing review");
-		await action.execute(current.target, AbortSignal.timeout(1000));
-		return "succeeded";
-	});
-	expect(events).toEqual(["discover", "input", "validate", "review", "validate", "apply"]);
+	await reviewIntegrationConfiguration(ctx, handle);
+	expect(events).toEqual(["discover", "input", "validate", "apply"]);
 });
 
 test("TUI cancellation and failed writes do not report success", async () => {
