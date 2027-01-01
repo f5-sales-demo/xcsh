@@ -359,6 +359,7 @@ import {
 	isInstalledChromeConsole,
 	isRestrictedCapabilityRequest,
 	prepareCapabilityNativeCall,
+	prepareExactWorkspaceFind,
 	prepareGroundedDocumentationCall,
 	prepareSchemaDocumentationCall,
 	quotedPluginExplanation,
@@ -9299,8 +9300,24 @@ export class AgentSession {
 							}
 						}
 					: undefined;
+			const findCall = nativeCall?.name === "find" ? calls[0] : undefined;
+			const findAnswer: AgentPromptOptions["preparedToolAnswer"] = findCall
+				? result =>
+						result.toolCallId === findCall.id && result.toolName === "find"
+							? result.content
+									.filter(part => part.type === "text")
+									.map(part => part.text)
+									.join("\\n")
+							: undefined
+				: undefined;
 			const preparedToolAnswer =
-				cloudstatusAnswer ?? consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer ?? docsAnswer ?? poolReadAnswer;
+				findAnswer ??
+				cloudstatusAnswer ??
+				consoleReceipt ??
+				catalogWithDocs ??
+				walkthroughAnswer ??
+				docsAnswer ??
+				poolReadAnswer;
 			const routedContextProblem = () =>
 				this.#conversationContextProblem(execution) ??
 				(!capabilityRoute?.isCurrent() ? contextChangedMessage : undefined);
@@ -9313,6 +9330,7 @@ export class AgentSession {
 					? () => routedContextProblem() ?? preparedResponse?.()
 					: preparedResponse;
 			const preparedCallsOnChat =
+				!!findCall ||
 				nativeCall?.name === CLOUDSTATUS_TOOL_NAME ||
 				!!consoleCall ||
 				!!schemaDocumentation ||
@@ -10574,6 +10592,10 @@ export class AgentSession {
 	): { name: string; arguments: Record<string, unknown> } | undefined {
 		if (isExplicitDeferredToolDiscovery(question)) return;
 		const tools = this.getActiveToolNames();
+		if (tools.includes("find") && !this.#extensionToolNames.has("find")) {
+			const find = prepareExactWorkspaceFind(question);
+			if (find) return find;
+		}
 		const execution = captureContextExecution(this.settings);
 		if (tools.includes(MAP_TOOL_NAME)) {
 			const map = regionalEdgeMapIntent(question);
