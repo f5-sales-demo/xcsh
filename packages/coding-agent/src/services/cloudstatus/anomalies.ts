@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
 import {
 	currentFeeds,
@@ -57,6 +58,7 @@ export interface CloudstatusFinding {
 	end?: number;
 	source: string;
 	excerpt?: { id: string; text: string; required?: boolean };
+	snatSubnets?: { site: string; subnet: string }[];
 }
 
 export interface CloudstatusEvidence {
@@ -155,6 +157,32 @@ function resolveNoticeTime(notice: StatusNotice): number | undefined {
 			return time === undefined ? latest : Math.max(latest ?? time, time);
 		}, undefined)
 	);
+}
+
+function siteName(component: string): string {
+	return component.split(/\s*[(,]/, 1)[0] ?? "";
+}
+
+function publishedSnatSubnets(body: string, sites?: ReadonlySet<string>): CloudstatusFinding["snatSubnets"] {
+	const heading = /^[ \t]*(?:The )?published SNAT (?:IP )?subnets(?: for [^\r\n:]+)?:[ \t]*\r?$/im.exec(body);
+	if (!heading) return;
+	const entries = new Map<string, { site: string; subnet: string }>();
+	for (const line of body
+		.slice(heading.index + heading[0].length)
+		.trimStart()
+		.split(/\r?\n/, 8)) {
+		const row = /^([\p{L}][\p{L}\p{M}\d.'’ -]{0,63})[ \t]+IP Subnet:[ \t]+([a-f0-9:.]+)\/(\d{1,3})$/iu.exec(
+			line.trim(),
+		);
+		if (!row) break;
+		const [, site, address, prefix] = row;
+		const key = site!.trim().toLowerCase();
+		const family = isIP(address!);
+		if (!family || Number(prefix) > (family === 4 ? 32 : 128) || (sites && !sites.has(key))) continue;
+		const subnet = `${address}/${prefix}`;
+		entries.set(`${key}:${subnet}`, { site: site!.trim(), subnet });
+	}
+	if (entries.size) return [...entries.values()];
 }
 
 function noticeExcerpt(notice: StatusNotice, topic: CloudstatusTopic): CloudstatusFinding["excerpt"] {
@@ -258,6 +286,7 @@ export function selectCloudstatusEvidence(
 	}
 
 	const currentIncidents = new Set(briefing.incidents.map(notice => notice.id));
+	const scopedSites = scopeQuery ? new Set([...scope.values()].map(name => siteName(name).toLowerCase())) : undefined;
 	const allComponents = new Map(
 		briefing.groups.flatMap(group => [group, ...group.members]).map(item => [item.id, item]),
 	);
@@ -266,7 +295,7 @@ export function selectCloudstatusEvidence(
 		const ids = notice.affectedIds ?? [];
 		const capacitySites = /\bcapacity expansion\b/i.test(notice.name)
 			? ids.filter(id => {
-					const city = allComponents.get(id)?.name.split(/\s*[(,]/, 1)[0];
+					const city = siteName(allComponents.get(id)?.name ?? "");
 					return city && includesWords(notice.name, city);
 				})
 			: [];
@@ -344,6 +373,8 @@ export function selectCloudstatusEvidence(
 			scope: affectedScope,
 			source: noticeLink(notice),
 			excerpt: noticeExcerpt(notice, item.topic),
+			snatSubnets:
+				item.topic === "change" ? publishedSnatSubnets(notice.updates[0]?.body ?? "", scopedSites) : undefined,
 		});
 	}
 

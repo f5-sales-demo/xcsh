@@ -112,9 +112,12 @@ function renderFindings(evidence: CloudstatusEvidence, picks: PickedFinding[]): 
 		const end = item.end !== undefined ? formatTime(item.end) : undefined;
 		const time = window && end ? `${window} → ${end}` : (window ?? end);
 		const excerpt = pick.excerpt ? item.excerpt?.text : undefined;
+		const subnets = item.snatSubnets?.map(({ site, subnet }) => `${site} ${subnet}`).join(", ");
 		return [
 			`**${markdown(item.status)}**`,
-			...[item.title, item.scope, time, excerpt].filter((value): value is string => Boolean(value)).map(markdown),
+			...[item.title, subnets && `Published SNAT subnets · ${subnets}`, item.scope, time, excerpt]
+				.filter((value): value is string => Boolean(value))
+				.map(markdown),
 			`[F5 source](<${item.source}>)`,
 		].join(" · ");
 	});
@@ -165,7 +168,7 @@ export async function summarizeCloudstatusEvidence(
 								content: JSON.stringify({
 									revision: CLOUDSTATUS_SEED_REVISION,
 									count: Math.min(eligible.length, bulletLimit),
-									findings: eligible.map(({ source: _source, ...finding }) => ({
+									findings: eligible.map(({ source: _source, snatSubnets: _snatSubnets, ...finding }) => ({
 										...finding,
 										start: finding.start === undefined ? undefined : formatTime(finding.start),
 										end: finding.end === undefined ? undefined : formatTime(finding.end),
