@@ -41,6 +41,9 @@ const meta =
 	/^(?:review|audit|critique|check|summari[sz]e|evaluate|explain|compare|discuss|find|search|look up|read|what|which|why|should|how|does|is|where|when|tell me|show me how)\b/i;
 const contextualEdit =
 	/^(?:add|include|expand|insert|append|remove|update|also\s+add)\b.{0,120}(?<!-)\b(?:prerequisit\w*|section|note|verification|example|steps?|heading|sources?|link|references?|FAQ|intro|conclusion|paragraph|table|troubleshooting)\b(?!-)/i; // codespell:ignore prerequisit
+const samePageReference =
+	/\b(?:(?:that|this)(?:\s+same)?|same)\s+(?:guide|page|document|article|tutorial|walkthrough|runbook)\b/i;
+const genericPageName = /^(?:docs?|documentation|guide|page|document|article|tutorial|walkthrough|runbook)$/i;
 const methodFollowup = /^(?:show|do|write|give)\s+(?:me\s+)?(?:it|that|the same)\s+(?:in|with|using|for)\b/i;
 const operation =
 	/^(?:and\s+)?(?:deploy|provision|apply|execute|run|list|delete|remove|modify|open|restart|create|show|check)\b/i;
@@ -211,7 +214,7 @@ export function selectProjectDocsPage(
 	intent: ProjectDocsAuthoringIntent,
 	question: string,
 ): string | undefined {
-	if (intent.explicitPath) return intent.path;
+	if (intent.explicitPath || samePageReference.test(unquotedCapabilityText(question))) return intent.path;
 	const normalize = (value: string) =>
 		` ${value
 			.toLowerCase()
@@ -226,7 +229,10 @@ export function selectProjectDocsPage(
 				.replace(/\.mdx?$/iu, "")
 				.replace(/[-_](?:guide|tutorial)$/iu, "");
 			const phrase = normalize(basename);
-			return basename.length >= 4 && basename !== "index" && request.includes(phrase)
+			return basename.length >= 4 &&
+				basename !== "index" &&
+				!genericPageName.test(basename) &&
+				request.includes(phrase)
 				? [{ path, length: phrase.length }]
 				: [];
 		})

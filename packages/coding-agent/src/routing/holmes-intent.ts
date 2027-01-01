@@ -507,12 +507,15 @@ export type HolmesReceiptStatus = "completed" | "failed" | "superseded" | "unver
 export function holmesHistoryContext(
 	receipts: { callId: string; tool: string; status: HolmesReceiptStatus | "unknown" }[],
 	evidence?: { callId: string; evidence: HolmesXcReadEvidence; description: string }[],
+	inventory?: readonly HolmesXcReadEvidence[],
 ): string {
 	return JSON.stringify({
 		holmesHistory: receipts,
 		...(evidence?.length && { priorConfigurationEvidence: evidence }),
-		note: evidence
-			? "Use the prior scoped configuration evidence. Report denied or unavailable values as unknown. Configuration alone cannot establish current health or TLS."
-			: "xcsh omits prior prepared tool exchanges from the context after their turn. Earlier replies could use the verified evidence on their own turn. The receipt status records what actually happened. Answer the current user request.",
+		...(inventory?.length && { priorInventoryEvidence: inventory }),
+		note:
+			evidence || inventory?.length
+				? "Use the prior scoped configuration evidence. Report denied or unavailable values as unknown. Configuration alone cannot establish current health or TLS."
+				: "xcsh omits prior prepared tool exchanges from the context after their turn. Earlier replies could use the verified evidence on their own turn. The receipt status records what actually happened. Answer the current user request.",
 	});
 }

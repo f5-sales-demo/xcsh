@@ -291,3 +291,17 @@ test("an exact guide title takes precedence over an implicit previous page", () 
 		selectProjectDocsPage([...pages, "fr/onboarding-guide.mdx"], prior, "Revise the onboarding guide"),
 	).toBeUndefined();
 });
+
+test("a same-guide edit preserves the previous authored page", () => {
+	const authored = "en/python-hello.mdx";
+	const unrelated = "en/setup/guide.mdx";
+	const pages = [authored, unrelated, "en/deployment.mdx"];
+	const question = "Add a Verification section to that same guide explaining the expected console output.";
+	const intent = projectDocsIntent(question, { path: authored, platform: "F5 Distributed Cloud", sources: [] });
+	if (intent.kind !== "edit") throw new Error("Expected a Docs edit");
+	expect(selectProjectDocsPage(pages, intent, question)).toBe(authored);
+	expect(selectProjectDocsPage(pages, intent, "Add deployment notes to the same guide")).toBe(authored);
+	expect(selectProjectDocsPage(pages, intent, "Add a Verification section to the guide")).toBe(authored);
+	expect(selectProjectDocsPage([unrelated], { ...intent, path: undefined }, question)).toBeUndefined();
+	expect(selectProjectDocsPage(pages, { ...intent, path: unrelated, explicitPath: true }, question)).toBe(unrelated);
+});

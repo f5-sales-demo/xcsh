@@ -3041,7 +3041,7 @@ test("answers the catalog part when a compound turn has no verified documentatio
 	}
 });
 
-test.each(["verified", "denied", "context switch"] as const)(
+test.each(["verified", "denied", "context switch", "handoff"] as const)(
 	"recaps two native reads of a same-named origin pool with %s evidence without another request",
 	async scenario => {
 		const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_api"]);
@@ -3064,7 +3064,10 @@ test.each(["verified", "denied", "context switch"] as const)(
 						return Response.json({ name: namespace, metadata: { name: namespace }, spec: {} });
 					if (path === `/api/config/namespaces/${namespace}/origin_pools/iris`) {
 						if (namespace === "mirror" && scenario === "denied") return new Response(null, { status: 403 });
-						return Response.json({ metadata: { name: "iris", namespace }, spec: { port } });
+						return Response.json({
+							metadata: { name: "iris", namespace, description: "PRIVATE_INVENTORY_SENTINEL" },
+							spec: { port },
+						});
 					}
 				}
 				return new Response(null, { status: 404 });
@@ -3108,7 +3111,35 @@ test.each(["verified", "denied", "context switch"] as const)(
 
 			const recap =
 				"From the two reads above, list each namespace beside its iris port and say which port is greater. Use only the values already shown.";
-			await session.prompt(recap);
+			await session.prompt(
+				scenario === "handoff"
+					? "Use only the values already shown. Write a handoff listing both configured ports by namespace."
+					: recap,
+			);
+			if (scenario === "handoff") {
+				expect(requests).toEqual([]);
+				expect(dispatch).toHaveBeenCalledTimes(1);
+				const messages = dispatch.mock.calls[0]?.[1].messages ?? [];
+				const evidence = messages.flatMap(message =>
+					typeof message.content === "string"
+						? []
+						: message.content.flatMap(part =>
+								part.type === "text" && part.text.startsWith('{"holmesHistory":')
+									? [JSON.parse(part.text)]
+									: [],
+							),
+				);
+				expect(evidence).toMatchObject([
+					{
+						priorInventoryEvidence: [
+							{ name: "iris", namespace: "demo", port: 8080 },
+							{ name: "iris", namespace: "mirror", port: 9443 },
+						],
+					},
+				]);
+				expect(JSON.stringify(messages)).not.toContain("PRIVATE_INVENTORY_SENTINEL");
+				return;
+			}
 
 			expect(requests).toEqual([]);
 			if (scenario !== "verified") {

@@ -9445,16 +9445,31 @@ export class AgentSession {
 		const preparedRecap = holmesPortRecap(question, evidence);
 		if (preparedRecap) return preparedRecap;
 
+		return holmesPortRecap(question, this.#recentNativePortEvidence(branch, execution));
+	}
+
+	#recentNativePortEvidence(
+		branch: ReturnType<SessionManager["getBranch"]>,
+		execution: ContextExecutionSnapshot,
+	): HolmesXcReadEvidence[] {
 		const status = this.contextService?.getStatus();
-		const cardScope = inventoryScope(status);
-		if (!cardScope || !authenticatedClassificationContext(status, execution)) return;
-		const earlier = branch.findLastIndex(
-			(entry, index) => index < previous && entry.type === "message" && entry.message.role === "user",
-		);
-		if (earlier < 0 || branch.slice(earlier + 1).some(entry => entry.type === "login_change")) return;
-		const first = adjacentOriginPoolPort(branch.slice(earlier + 1, previous), cardScope);
-		const second = adjacentOriginPoolPort(branch.slice(previous + 1), cardScope);
-		if (first && second) return holmesPortRecap(question, [first, second]);
+		const scope = inventoryScope(status);
+		const evidence: HolmesXcReadEvidence[] = [];
+		if (!scope || !authenticatedClassificationContext(status, execution)) return evidence;
+
+		let end = branch.length;
+		for (let turn = 0; turn < 2; turn++) {
+			const previous = branch.findLastIndex(
+				(entry, index) => index < end && entry.type === "message" && entry.message.role === "user",
+			);
+			if (previous < 0) break;
+			const entries = branch.slice(previous + 1, end);
+			if (entries.some(entry => entry.type === "login_change")) break;
+			const result = adjacentOriginPoolPort(entries, scope);
+			if (result) evidence.unshift(result);
+			end = previous;
+		}
+		return evidence;
 	}
 
 	#historicalHolmesReads(): HolmesHistory {
@@ -9490,7 +9505,23 @@ export class AgentSession {
 
 	/** Project prepared evidence only for the turn and scope that admitted it. */
 	projectHolmesIntentContext(messages: AgentMessage[]): AgentMessage[] {
+		const humanQuestion = this.getActiveHumanQuestion();
+		const execution =
+			humanQuestion && isHolmesEvidenceOnly(humanQuestion) ? captureXcshToolExecution(this.settings) : undefined;
+		const submitted = execution && this.getActiveHumanInput();
+		const branch = submitted ? this.sessionManager.getBranch() : [];
+		const current = branch.findLastIndex(
+			entry =>
+				entry.type === "message" &&
+				entry.message.role === "user" &&
+				entry.message.timestamp === submitted?.timestamp,
+		);
+		const inventory =
+			execution && submitted
+				? this.#recentNativePortEvidence(current < 0 ? branch : branch.slice(0, current), execution)
+				: [];
 		if (
+			!inventory.length &&
 			!messages.some(
 				message =>
 					(message.role === "custom" &&
@@ -9507,11 +9538,9 @@ export class AgentSession {
 			message.role === "toolResult" && historical(message.toolCallId, index) ? [message] : [],
 		);
 		const history = prior.length ? this.#historicalHolmesReads() : undefined;
-		const humanQuestion = this.getActiveHumanQuestion();
-		const scope =
-			humanQuestion && isHolmesEvidenceOnly(humanQuestion)
-				? holmesEvidenceScope(this.sessionId, this.sessionManager.getCwd(), captureXcshToolExecution(this.settings))
-				: undefined;
+		const scope = execution
+			? holmesEvidenceScope(this.sessionId, this.sessionManager.getCwd(), execution)
+			: undefined;
 		const priorEvidence = scope
 			? prior.slice(-16).flatMap(message => {
 					const receipt = history?.get(message.toolCallId);
@@ -9576,7 +9605,7 @@ export class AgentSession {
 				});
 				continue;
 			}
-			if (index === question && message.role === "user" && receipts.length) {
+			if (index === question && message.role === "user" && (receipts.length || inventory.length)) {
 				projected.push({
 					role: "custom",
 					customType: "holmes-history",
@@ -9584,7 +9613,7 @@ export class AgentSession {
 					display: false,
 					attribution: "agent",
 					timestamp: message.timestamp,
-					content: holmesHistoryContext(receipts, priorEvidence),
+					content: holmesHistoryContext(receipts, priorEvidence, inventory),
 				});
 			}
 			projected.push(message);
