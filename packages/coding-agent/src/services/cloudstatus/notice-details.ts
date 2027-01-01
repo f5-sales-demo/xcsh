@@ -75,6 +75,26 @@ export function collectNoticeDetails(findings: CloudstatusFinding[]): Map<string
 	return details;
 }
 
+/** Rank model input by question overlap and specificity. Keep the original evidence for rendering. */
+export function rankNoticeDetails(updates: Update[] | undefined, question: string): Update[] | undefined {
+	if (!updates) return;
+	const terms = new Set(question.toLowerCase().match(/\b[\p{L}\d]{3,}\b/gu));
+	const score = (text: string) => {
+		const words = new Set(text.toLowerCase().match(/\b[\p{L}\d]{3,}\b/gu));
+		const overlap = [...terms].filter(term => words.has(term)).length;
+		const values = new Set(text.match(/\d+/g)).size;
+		const action = /\b(?:before|after|by|must|need to|required|recommend|ensure|expect|may experience)\b/i.test(text);
+		return Math.min(4, overlap) + Math.min(4, values) * 2 + Number(action) * 3;
+	};
+	return updates.map(update => ({
+		...update,
+		spans: update.spans
+			.map(span => ({ span, score: score(span.text) }))
+			.sort((left, right) => right.score - left.score)
+			.map(({ span }) => span),
+	}));
+}
+
 export function selectNoticeDetails(updates: Update[], ids: unknown): string[] | undefined {
 	if (!Array.isArray(ids) || !ids.length || ids.length > selectionLimit || new Set(ids).size !== ids.length) return;
 	const spans = updates.flatMap(update => update.spans).filter(span => ids.includes(span.id));

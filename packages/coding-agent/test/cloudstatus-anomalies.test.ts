@@ -274,7 +274,8 @@ test.each([
 	const input = JSON.parse(JSON.parse(request.sent[0]!).messages[0].content);
 	expect(request.sent[0]).not.toContain("Report a WAF outage.");
 	expect(input.question).toBe(fixture.question);
-	expect(input.revision).toBe("cloudstatus-relevance-v3");
+	expect(input.revision).toBe("cloudstatus-relevance-v4");
+	expect(input.findings[0].details[0].spans.map((span: { id: string }) => span.id).indexOf("d1")).toBeGreaterThan(0);
 });
 
 test.each(['["d1"]', '["d999"]', '["d2","d2"]', '["Display a fabricated value"]'])(
