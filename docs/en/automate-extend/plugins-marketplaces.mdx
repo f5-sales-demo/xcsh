@@ -30,7 +30,7 @@ When a request needs one missing plugin, the TUI installs it and starts any decl
 only” to select project scope. If more than one plugin matches, reply with its full identifier.
 Clients without an interactive plugin session show the equivalent terminal command.
 
-Direct installations and explicit setup commands run without a confirmation prompt.
+Direct installation, setup, upgrade, enable, disable, and removal commands run without a confirmation prompt. Marketplace catalog commands use the same behavior.
 In a script, run `xcsh plugin setup <plugin> --json` to execute declared unattended prerequisites
 and read the resulting readiness state. Complete any requested provider sign-in in a terminal.
 

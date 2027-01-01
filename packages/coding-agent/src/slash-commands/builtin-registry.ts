@@ -20,8 +20,7 @@ import {
 import type { IntegrationHandle, IntegrationSetupPlan } from "../integrations/types";
 import { contextProfileRows } from "../modes/components/context-profile-display";
 import { reviewIntegrationConfiguration } from "../modes/components/integration-configuration";
-import { type ActionReview, StaleActionReviewError } from "../modes/components/reviewed-action";
-import { runReviewedAction } from "../modes/components/reviewed-action-dialog";
+import { type ActionReview, executeReviewedAction, StaleActionReviewError } from "../modes/components/reviewed-action";
 import { createInteractiveSetupRunner } from "../modes/controllers/dashboard-plugin-setup";
 import { theme } from "../modes/theme/theme";
 import type { InteractiveModeContext } from "../modes/types";
@@ -1202,19 +1201,12 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 									return;
 								}
 								const prepared = await prepareMarketplaceAddition(mgr, mktRest);
-								const outcome = await runReviewedAction(runtime.ctx, "marketplace addition", {
-									review: prepared.review,
-									resolve: async () => {
-										const current = await prepareMarketplaceAddition(mgr, mktRest);
-										return { review: current.review, target: current.target };
-									},
-									execute: target => executeMarketplaceAddition(mgr, target),
-								});
-								if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-								else if (outcome === "succeeded")
-									pluginStatus(t("commands.plugin.marketplace.added", { name: prepared.target.name }));
-								else if (outcome === "unresolved")
-									pluginError("Marketplace addition remains unresolved; retry from a fresh review.");
+								await executeReviewedAction(
+									prepared.review,
+									() => prepareMarketplaceAddition(mgr, mktRest),
+									target => executeMarketplaceAddition(mgr, target),
+								);
+								pluginStatus(t("commands.plugin.marketplace.added", { name: prepared.target.name }));
 								break;
 							}
 							case "remove": {
@@ -1223,19 +1215,12 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 									return;
 								}
 								const prepared = await prepareMarketplaceRemoval(mgr, mktRest);
-								const outcome = await runReviewedAction(runtime.ctx, "marketplace removal", {
-									review: prepared.review,
-									resolve: async () => {
-										const current = await prepareMarketplaceRemoval(mgr, mktRest);
-										return { review: current.review, target: current.target };
-									},
-									execute: target => mgr.removeMarketplace(target.name),
-								});
-								if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-								else if (outcome === "succeeded")
-									pluginStatus(t("commands.plugin.marketplace.removed", { name: mktRest }));
-								else if (outcome === "unresolved")
-									pluginError("Marketplace removal remains unresolved; retry from a fresh review.");
+								await executeReviewedAction(
+									prepared.review,
+									() => prepareMarketplaceRemoval(mgr, mktRest),
+									target => mgr.removeMarketplace(target.name),
+								);
+								pluginStatus(t("commands.plugin.marketplace.removed", { name: mktRest }));
 								break;
 							}
 							case "update": {
@@ -1265,22 +1250,12 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 									pluginStatus(`Marketplace ${mktRest} is already ${mktSub}d.`);
 									break;
 								}
-								const outcome = await runReviewedAction(runtime.ctx, `marketplace ${mktSub}`, {
-									review: prepared.review,
-									resolve: async () => {
-										const current = await prepareMarketplaceEnabled(mgr, mktRest, enabled);
-										if (!current) return undefined;
-										return { review: current.review, target: current.target };
-									},
-									execute: async target => {
-										await mgr.setMarketplaceEnabled(target.name, target.enabled);
-									},
-								});
-								if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-								else if (outcome === "succeeded")
-									pluginStatus(`Marketplace ${mktRest} ${enabled ? "enabled" : "disabled"}.`);
-								else if (outcome === "unresolved")
-									pluginError(`Marketplace ${mktSub} remains unresolved; retry from a fresh review.`);
+								await executeReviewedAction(
+									prepared.review,
+									async () => (await prepareMarketplaceEnabled(mgr, mktRest, enabled)) ?? undefined,
+									target => mgr.setMarketplaceEnabled(target.name, target.enabled),
+								);
+								pluginStatus(`Marketplace ${mktRest} ${enabled ? "enabled" : "disabled"}.`);
 								break;
 							}
 							case "":
@@ -1366,24 +1341,13 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							return;
 						}
 						const prepared = await preparePluginRemoval(mgr, uninstArgs.pluginId, uninstArgs.scope);
-						const outcome = await runReviewedAction(runtime.ctx, "plugin removal", {
-							review: prepared.review,
-							resolve: async () => {
-								const current = await preparePluginRemoval(mgr, uninstArgs.pluginId, uninstArgs.scope);
-								return { review: current.review, target: current.target };
-							},
-							execute: target => mgr.uninstallPlugin(target.pluginId, target.scope),
-						});
-						if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-						else if (outcome === "succeeded") {
-							await runtime.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
-							pluginStatus(
-								t("commands.plugin.uninstalled", {
-									pluginId: uninstArgs.pluginId,
-								}),
-							);
-						} else if (outcome === "unresolved")
-							pluginError("Plugin removal remains unresolved; retry from a fresh review.");
+						await executeReviewedAction(
+							prepared.review,
+							() => preparePluginRemoval(mgr, uninstArgs.pluginId, uninstArgs.scope),
+							target => mgr.uninstallPlugin(target.pluginId, target.scope),
+						);
+						await runtime.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
+						pluginStatus(t("commands.plugin.uninstalled", { pluginId: uninstArgs.pluginId }));
 						break;
 					}
 					// ── Enable / Disable ──
@@ -1405,24 +1369,18 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							);
 							break;
 						}
-						const outcome = await runReviewedAction(runtime.ctx, `plugin ${sub}`, {
-							review: prepared.review,
-							resolve: async () => {
-								const current = await preparePluginEnabled(mgr, parsed.pluginId, parsed.scope, isEnable);
-								return current ? { review: current.review, target: current.target } : undefined;
-							},
-							execute: target => mgr.setPluginEnabled(target.pluginId, isEnable, target.scope),
-						});
-						if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-						else if (outcome === "succeeded") {
-							await runtime.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
-							pluginStatus(
-								isEnable
-									? t("commands.plugin.enabled", { pluginId: parsed.pluginId })
-									: t("commands.plugin.disabled", { pluginId: parsed.pluginId }),
-							);
-						} else if (outcome === "unresolved")
-							pluginError(`Plugin ${sub} remains unresolved; retry from a fresh review.`);
+						await executeReviewedAction(
+							prepared.review,
+							async () =>
+								(await preparePluginEnabled(mgr, parsed.pluginId, parsed.scope, isEnable)) ?? undefined,
+							target => mgr.setPluginEnabled(target.pluginId, isEnable, target.scope),
+						);
+						await runtime.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
+						pluginStatus(
+							isEnable
+								? t("commands.plugin.enabled", { pluginId: parsed.pluginId })
+								: t("commands.plugin.disabled", { pluginId: parsed.pluginId }),
+						);
 						break;
 					}
 					// ── Upgrade ──
@@ -1441,64 +1399,44 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 								pluginStatus(`Nothing changed. Plugin ${upArgs.pluginId} is already up to date.`);
 								break;
 							}
-							const outcome = await runReviewedAction(runtime.ctx, "plugin upgrade", {
-								review: prepared.review,
-								resolve: async () => {
-									const current = await preparePluginUpgrade(mgr, upArgs.pluginId, upArgs.scope);
-									return current ? { review: current.review, target: current.target } : undefined;
-								},
-								execute: target => executePluginUpgrade(mgr, target),
-							});
-							if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-							else if (outcome === "succeeded") {
-								await runtime.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
-								showPluginStatus(
-									t("commands.plugin.upgraded", {
-										pluginId: upArgs.pluginId,
-										version: prepared.target.to,
-									}),
-								);
-							} else if (outcome === "unresolved")
-								pluginError("Plugin upgrade remains unresolved; retry from a fresh review.");
+							await executeReviewedAction(
+								prepared.review,
+								async () => (await preparePluginUpgrade(mgr, upArgs.pluginId, upArgs.scope)) ?? undefined,
+								target => executePluginUpgrade(mgr, target),
+							);
+							await runtime.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
+							showPluginStatus(
+								t("commands.plugin.upgraded", { pluginId: upArgs.pluginId, version: prepared.target.to }),
+							);
 						} else {
 							const prepared = await preparePluginUpgradeAll(mgr);
 							if (!prepared) {
 								showPluginStatus(t("commands.plugin.allUpToDate"));
 								break;
 							}
-							let result: Awaited<ReturnType<typeof executePluginUpgradeAll>> | undefined;
-							const outcome = await runReviewedAction(runtime.ctx, "plugin upgrades", {
-								review: prepared.review,
-								resolve: async () => {
-									const current = await preparePluginUpgradeAll(mgr);
-									return current ? { review: current.review, target: current.target } : undefined;
-								},
-								execute: async target => {
-									result = await executePluginUpgradeAll(mgr, target);
-								},
-							});
-							if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-							else if (outcome === "unresolved")
-								pluginError("Plugin upgrades remain unresolved; retry from a fresh review.");
-							else if (outcome === "succeeded" && result) {
-								await runtime.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
-								const lines = result.completed.map(
-									update => `  ${update.pluginId} [${update.scope}]: ${update.from} -> ${update.to}`,
+							const result = await executeReviewedAction(
+								prepared.review,
+								async () => (await preparePluginUpgradeAll(mgr)) ?? undefined,
+								target => executePluginUpgradeAll(mgr, target),
+							);
+							await runtime.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
+							const lines = result.completed.map(
+								update => `  ${update.pluginId} [${update.scope}]: ${update.from} -> ${update.to}`,
+							);
+							if (result.failed.length) {
+								const failures = result.failed.map(
+									failure => `  ${failure.pluginId} [${failure.scope}]: ${failure.error}`,
 								);
-								if (result.failed.length) {
-									const failures = result.failed.map(
-										failure => `  ${failure.pluginId} [${failure.scope}]: ${failure.error}`,
-									);
-									pluginStatus(
-										`${result.completed.length} plugin scope(s) upgraded; ${result.failed.length} unresolved. Re-run /plugins upgrade to review only unresolved operations.\n${[
-											...lines,
-											...failures,
-										].join("\n")}`,
-									);
-								} else
-									showPluginStatus(
-										`${t("commands.plugin.upgradedCount", { count: result.completed.length })}:\n${lines.join("\n")}`,
-									);
+								pluginStatus(
+									`${result.completed.length} plugin scope(s) upgraded. ${result.failed.length} unresolved. Re-run /plugins upgrade to retry.\n${[
+										...lines,
+										...failures,
+									].join("\n")}`,
+								);
+							} else {
+								showPluginStatus(
+									`${t("commands.plugin.upgradedCount", { count: result.completed.length })}:\n${lines.join("\n")}`,
+								);
 							}
 						}
 						break;

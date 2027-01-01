@@ -71,6 +71,163 @@ function identityConverter(messages: AgentMessage[]): Message[] {
 	return messages.filter(m => m.role === "user" || m.role === "assistant" || m.role === "toolResult") as Message[];
 }
 
+const textOnlyPlan = {
+	instructions: "Plan in text without tools.",
+	correction: "Return the plan in text.",
+	isCurrent: () => true,
+};
+
+describe("tool-free completion correction", () => {
+	it.each([
+		"answer",
+		"authentication",
+		"credits",
+		"streamed text",
+		"local tool",
+		"hosted tool",
+		"payload tool",
+		"superseded",
+	])("makes only the original request after %s", async kind => {
+		let current = true;
+		let requests = 0;
+		const loop = agentLoop(
+			[createUserMessage("Plan for a synthetic backup.")],
+			{ systemPrompt: "", messages: [], tools: [] },
+			{
+				model: createModel(),
+				convertToLlm: identityConverter,
+				toolFreeResponse: { ...textOnlyPlan, isCurrent: () => current },
+			},
+			undefined,
+			async (model, _context, options) => {
+				requests++;
+				const response = new MockAssistantStream();
+				const blank = createAssistantMessage([{ type: "thinking", thinking: "Thinking." }]);
+				response.push({ type: "start", partial: blank });
+				if (kind === "authentication" || kind === "credits") {
+					const error = {
+						...blank,
+						stopReason: "error" as const,
+						errorMessage: kind === "credits" ? "Insufficient credits" : "Authentication denied",
+					};
+					response.push({ type: "error", reason: "error", error });
+					return response;
+				}
+				if (kind === "streamed text") {
+					response.push({ type: "text_delta", contentIndex: 0, delta: "Plan text", partial: blank });
+				}
+				if (kind === "local tool") response.push({ type: "toolcall_start", contentIndex: 0, partial: blank });
+				if (kind === "hosted tool")
+					response.push({ type: "server_tool_start", toolName: "search", toolId: "hosted-1", partial: blank });
+				if (kind === "payload tool") await options?.onPayload?.({ tools: [{ type: "web_search" }] }, model);
+				if (kind === "superseded") current = false;
+				const message = kind === "answer" ? createAssistantMessage([{ type: "text", text: "A plan." }]) : blank;
+				response.push({ type: "done", reason: "stop", message });
+				return response;
+			},
+		);
+		const results = await loop.result();
+		expect(requests).toBe(1);
+		if (kind === "answer")
+			expect(results.at(-1)).toMatchObject({ stopReason: "stop", content: [{ text: "A plan." }] });
+		else expect(results.at(-1)).toMatchObject({ stopReason: "error" });
+	});
+
+	it("starts no correction when the Plan request has a local tool", async () => {
+		let requests = 0;
+		const tool: AgentTool = {
+			name: "read_fixture",
+			label: "Read fixture",
+			description: "Read a synthetic report",
+			parameters: Type.Object({}),
+			execute: async () => ({ content: [], details: undefined }),
+		};
+		const loop = agentLoop(
+			[createUserMessage("Plan a verification.")],
+			{ systemPrompt: "", messages: [], tools: [tool] },
+			{ model: createModel(), convertToLlm: identityConverter, toolFreeResponse: textOnlyPlan },
+			undefined,
+			(_model, context) => {
+				requests++;
+				expect(context.tools?.map(item => item.name)).toEqual(["read_fixture"]);
+				expect(JSON.stringify(context.messages)).not.toContain(textOnlyPlan.instructions);
+				const response = new MockAssistantStream();
+				response.push({ type: "done", reason: "stop", message: createAssistantMessage([]) });
+				return response;
+			},
+		);
+		expect((await loop.result()).at(-1)).toMatchObject({ stopReason: "error" });
+		expect(requests).toBe(1);
+	});
+
+	it("reports a provider error from the correction once", async () => {
+		let requests = 0;
+		const loop = agentLoop(
+			[createUserMessage("Plan a verification.")],
+			{ systemPrompt: "", messages: [], tools: [] },
+			{ model: createModel(), convertToLlm: identityConverter, toolFreeResponse: textOnlyPlan },
+			undefined,
+			() => {
+				const response = new MockAssistantStream();
+				if (requests++ === 0) {
+					response.push({ type: "done", reason: "stop", message: createAssistantMessage([]) });
+				} else {
+					response.push({
+						type: "error",
+						reason: "error",
+						error: {
+							...createAssistantMessage([], "error"),
+							errorMessage: "Insufficient credits for this request.",
+							providerFailureCode: "insufficient_credits",
+						},
+					});
+				}
+				return response;
+			},
+		);
+		const messages = await loop.result();
+		expect(requests).toBe(2);
+		expect(messages.filter(message => message.role === "assistant")).toEqual([
+			expect.objectContaining({
+				stopReason: "error",
+				providerFailureCode: "insufficient_credits",
+				errorMessage: "Insufficient credits for this request.",
+				recoveryFailure: expect.objectContaining({ kind: "terminal" }),
+			}),
+		]);
+	});
+
+	it("discards the correction when the original turn is cancelled", async () => {
+		const controller = new AbortController();
+		const correcting = Promise.withResolvers<void>();
+		let requests = 0;
+		const loop = agentLoop(
+			[createUserMessage("Plan a verification.")],
+			{ systemPrompt: "", messages: [], tools: [] },
+			{ model: createModel(), convertToLlm: identityConverter, toolFreeResponse: textOnlyPlan },
+			controller.signal,
+			() => {
+				const response = new MockAssistantStream();
+				if (requests++ === 0) response.push({ type: "done", reason: "stop", message: createAssistantMessage([]) });
+				else {
+					controller.signal.addEventListener(
+						"abort",
+						() =>
+							response.push({ type: "error", reason: "aborted", error: createAssistantMessage([], "aborted") }),
+						{ once: true },
+					);
+					correcting.resolve();
+				}
+				return response;
+			},
+		);
+		await correcting.promise;
+		controller.abort();
+		expect((await loop.result()).at(-1)).toMatchObject({ stopReason: "aborted" });
+		expect(requests).toBe(2);
+	});
+});
+
 describe("agentLoop with AgentMessage", () => {
 	it.each([
 		["openai-codex-responses", true],
