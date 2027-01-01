@@ -841,6 +841,97 @@ describe("InteractiveMode plan review rendering", () => {
 		},
 	);
 
+	it.each([
+		["empty", []],
+		["reasoning only", [{ type: "thinking", thinking: "I considered the request." }]],
+		["whitespace", [{ type: "text", text: "\n  " }]],
+	] satisfies [string, AssistantMessage["content"]][])(
+		"recovers a tool-free Plan response with %s output in the same turn",
+		async (_kind, blank) => {
+			await mode.handlePlanModeCommand();
+			const planModel = session.model;
+			const plans: string[] = [];
+			const unsubscribe = session.subscribe(event => {
+				if (event.type === "plan_available") plans.push(event.plan.markdown);
+			});
+			const stream = vi
+				.fn<typeof session.agent.streamFn>()
+				.mockImplementationOnce(() => complete(assistant(blank)))
+				.mockImplementationOnce(() => complete(answer("Compare the backup checksum.")));
+			session.agent.streamFn = stream;
+			try {
+				await session.prompt("Plan a verification for this synthetic backup.");
+				await session.waitForIdle();
+			} finally {
+				unsubscribe();
+			}
+
+			expect(stream).toHaveBeenCalledTimes(2);
+			for (const [model, context] of stream.mock.calls) {
+				expect(model).toBe(planModel!);
+				expect(context.tools ?? []).toEqual([]);
+				expect(JSON.stringify(context.messages)).toContain("This Plan turn has no tools");
+				expect(context.messages.filter(message => message.role === "assistant")).toHaveLength(0);
+			}
+			expect(stream.mock.calls[1]?.[2]?.reasoning).toBe(stream.mock.calls[0]?.[2]?.reasoning);
+			expect(JSON.stringify(stream.mock.calls[1]?.[1].messages)).toContain("without a visible answer");
+			expect(plans).toEqual(["Compare the backup checksum."]);
+			expect(session.agent.state.messages.filter(message => message.role === "user")).toHaveLength(1);
+			expect(session.agent.state.messages.filter(message => message.role === "assistant")).toHaveLength(1);
+		},
+	);
+
+	it("retains one terminal error after a second blank Plan response", async () => {
+		await mode.handlePlanModeCommand();
+		const stream = vi.fn(() => complete(assistant([{ type: "thinking", thinking: "No plan." }])));
+		session.agent.streamFn = stream;
+		await session.prompt("Plan a synthetic verification.");
+		await session.waitForIdle();
+
+		expect(stream).toHaveBeenCalledTimes(2);
+		expect(session.conversationPlans.current).toBeUndefined();
+		const responses = session.agent.state.messages.filter(message => message.role === "assistant");
+		expect(responses).toHaveLength(1);
+		expect(responses[0]).toMatchObject({
+			stopReason: "error",
+			errorMessage: "The provider completed without an answer.",
+		});
+	});
+
+	it("discards a corrected proposal when a newer Plan input is queued", async () => {
+		await mode.handlePlanModeCommand();
+		const correcting = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const plans: string[] = [];
+		const unsubscribe = session.subscribe(event => {
+			if (event.type === "plan_available") plans.push(event.plan.markdown);
+		});
+		const stream = vi
+			.fn<typeof session.agent.streamFn>()
+			.mockImplementationOnce(() => complete(assistant([])))
+			.mockImplementationOnce(async () => {
+				correcting.resolve();
+				await release.promise;
+				return complete(answer("Stale proposal."));
+			})
+			.mockImplementation(() => complete(answer("Current proposal.")));
+		session.agent.streamFn = stream;
+		const turn = session.prompt("Plan a synthetic verification.");
+		try {
+			await correcting.promise;
+			await session.followUp("Use the updated report.");
+		} finally {
+			release.resolve();
+			await turn;
+			await session.waitForIdle();
+			unsubscribe();
+		}
+		expect(plans).not.toContain("Stale proposal.");
+		expect(session.agent.state.messages).not.toContainEqual(
+			expect.objectContaining({ content: [{ type: "text", text: expect.stringContaining("Stale proposal.") }] }),
+		);
+	});
+
 	it("retains the terminal error for an unrelated reasoning-only turn", async () => {
 		const stream = vi.fn(() => complete(assistant([{ type: "thinking", thinking: "Consider the request." }])));
 		session.agent.streamFn = stream;

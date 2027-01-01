@@ -207,6 +207,7 @@ export interface AgentPromptOptions {
 	/** Explicit capability set for this prompt. */
 	tools?: AgentContext["tools"];
 	signal?: AbortSignal;
+	toolFreeResponse?: AgentLoopConfig["toolFreeResponse"];
 	preparedToolAnswer?: AgentLoopConfig["preparedToolAnswer"];
 	preparedAnalysis?: AgentLoopConfig["preparedAnalysis"];
 	preparedCallsOnChat?: AgentLoopConfig["preparedCallsOnChat"];
@@ -979,6 +980,7 @@ export class Agent {
 				onAssistantMessageEvent: this.#onAssistantMessageEvent,
 				onAssistantCheckpoint: this.#onAssistantCheckpoint,
 				getToolChoice,
+				toolFreeResponse: options?.serverTools?.length ? undefined : options?.toolFreeResponse,
 				getProseToolRecovery: this.#getProseToolRecovery,
 				getPreparedToolCall: this.#getPreparedToolCall,
 				getPreparedTool: options?.tools

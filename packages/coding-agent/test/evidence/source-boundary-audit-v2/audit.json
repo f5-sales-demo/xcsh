@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d9b802d1c9b8a286db9524cf02c3ecfb2e5e8792",
-  "fingerprint": "f158e39701f74127f9e885f9ca2af3f7eae30aab4103a3231cfa25cb1dda4ccb",
+  "revision": "75d112301a7d2f9ba8c6afd674f108e6c848945a",
+  "fingerprint": "a929c396f468e1457b0b3015f5f0452bd0c69b5410f099b26cf462dbb91932f4",
   "counts": {
     "total": 292,
     "components": 136,
@@ -7735,7 +7735,7 @@
       "kind": "component",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "6bf9c5d71229174af96943d42ab8ffdaa46e08df7c7bad6ca2166047c33db16c",
+      "sha256": "e7fba9e6b6625dc9117b06f28e153369af8933b00c45591e53767eafbe70b896",
       "exports": [
         "ActionReview",
         "StaleActionReviewError",
@@ -12286,9 +12286,9 @@
     {
       "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
       "kind": "integration",
-      "ownership": "reviewed-mutation-adapter",
+      "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "45be441c69afb5fa85447662fbef0a2e383baf4e4fb3ba6b2a5034e71e1dad1b",
+      "sha256": "e7bc673e5216a93998b6b996fa7709188790907d19798d623855e01cc799e01f",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -12334,7 +12334,7 @@
         "packages/coding-agent/test/slash-commands/session.test.ts",
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts"
       ],
-      "classification": "packages/coding-agent/src/slash-commands/builtin-registry.ts is individually classified as reviewed-mutation-adapter in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+      "classification": "packages/coding-agent/src/slash-commands/builtin-registry.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/slash-commands/cloud-status.ts",
