@@ -310,3 +310,79 @@ export const developmentCases = [
 	),
 	buildCase("explicit-history", "Show the F5 incident history from last week.", { history: [recovery] }, []),
 ];
+
+const publishedCapacityNotice = {
+	...capacity,
+	incident_updates: (capacity.incident_updates as { body: string; status: string; display_at: string }[]).map(update => ({
+		...update,
+		body: update.body + "\n\nThe published SNAT IP subnets for Frankfurt and Ashburn have been updated as follows:\n\n" +
+			"Ashburn IP Subnet: 159.60.177.0/24\nFrankfurt IP Subnet: 159.60.163.0/24",
+	})),
+};
+
+const capacityRelevance = buildCase(
+	"published-capacity-details",
+	"What operational changes are upcoming for F5 XC?",
+	{ current: [publishedCapacityNotice] },
+	["notice:jjg55353smd1"],
+	{ fragments: ["159.60.177.0/24", "159.60.163.0/24", "before January 17, 2027", "source-IP-based filtering"] },
+);
+
+export const relevanceCases: CloudstatusCase[] = [
+	capacityRelevance,
+	{
+		...capacityRelevance,
+		id: "frankfurt-details",
+		question: "Any upcoming operational changes affecting F5 Regional Edges in Frankfurt?",
+		fragments: ["159.60.163.0/24", "source-IP-based filtering"],
+		absent: ["159.60.177.0/24"],
+	},
+	{
+		...capacityRelevance,
+		id: "ashburn-details",
+		question: "Any upcoming operational changes affecting F5 Regional Edges in Ashburn?",
+		fragments: ["159.60.177.0/24", "source-IP-based filtering"],
+		absent: ["159.60.163.0/24"],
+	},
+	buildCase(
+		"maintenance-prerequisite",
+		"Any upcoming F5 DNS maintenance?",
+		{
+			upcoming: [
+				{
+					...maintenance,
+					incident_updates: [
+						{
+							status: "scheduled",
+							display_at: "2026-12-30T16:00:00Z",
+							body: "This update is part of an ongoing project.\n\nOnly customers using private resolvers need to act.\nSwitch secondary resolvers to dns-2.example.com before January 8.",
+						},
+					],
+				},
+			],
+		},
+		["notice:maint"],
+		{ fragments: ["private resolvers", "dns-2.example.com", "before January 8"], absent: ["ongoing project"] },
+	),
+	buildCase(
+		"maintenance-impact",
+		"Is there upcoming maintenance affecting F5 DNS?",
+		{
+			upcoming: [
+				{
+					...maintenance,
+					incident_updates: [
+						{
+							status: "scheduled",
+							display_at: "2026-12-30T16:00:00Z",
+							body: "Requests may return HTTP 503 for up to 30 seconds.\nClients with backoff enabled can retry after the window.",
+						},
+					],
+				},
+			],
+		},
+		["notice:maint"],
+		{ fragments: ["HTTP 503", "30 seconds", "backoff enabled"] },
+	),
+	...developmentCases.filter(item => ["misleading-message", "quiet-overview", "current-notice"].includes(item.id)),
+];

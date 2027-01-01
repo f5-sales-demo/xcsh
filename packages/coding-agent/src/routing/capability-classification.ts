@@ -7,7 +7,12 @@ import {
 import { consoleWalkthroughQuestion } from "../services/chrome-console/load-balancer-walkthrough";
 import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
 import { chromeConsoleFollowup, chromeConsoleIntent } from "./chrome-console-intent";
-import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "./cloudstatus-intent";
+import {
+	CLOUDSTATUS_TOOL_NAME,
+	type CloudstatusRequest,
+	cloudstatusServiceJoins,
+	resolveCloudstatusRequest,
+} from "./cloudstatus-intent";
 import {
 	apiSchemaQuestionField,
 	docsCitationDirective,
@@ -90,11 +95,13 @@ export interface CapabilityClause {
 	consoleNavigationCandidates?: readonly ConsoleNavigationCandidate[];
 	consoleWalkthrough?: ReturnType<typeof consoleWalkthroughQuestion>;
 	chromeConsoleFollowup?: "audit-logs";
+	cloudstatus?: CloudstatusRequest;
 }
 
 export interface CapabilityConversation {
 	consoleNavigation?: ConsoleNavigation;
 	previousChromeView?: string;
+	cloudstatus?: CloudstatusRequest;
 }
 
 export interface CapabilityRequest {
@@ -186,9 +193,17 @@ export function analyzeCapabilityRequest(
 	)
 		return { reason: "explicit-command", clauses: [] };
 	const clauses: CapabilityClause[] = [];
+	let previousCloudstatus = conversation?.cloudstatus;
 	let offset = 0;
 	const boundaryText = question.replace(capabilityQuotes, quote => " ".repeat(quote.length));
-	const boundaries = [...boundaryText.matchAll(separators), { index: question.length, 0: "" }];
+	const boundaries = [];
+	let segmentStart = 0;
+	for (const boundary of [...boundaryText.matchAll(separators), { index: question.length, 0: "" }]) {
+		for (const join of cloudstatusServiceJoins(boundaryText.slice(segmentStart, boundary.index)))
+			boundaries.push({ index: segmentStart + join.index!, 0: join[0] });
+		boundaries.push(boundary);
+		segmentStart = boundary.index + boundary[0].length;
+	}
 	for (const boundary of boundaries) {
 		const segment = question.slice(offset, boundary.index);
 		const start = offset + segment.length - segment.trimStart().length;
@@ -209,19 +224,22 @@ export function analyzeCapabilityRequest(
 		const consoleWalkthrough = consoleWalkthroughQuestion(positive);
 		const chromeFollowup = chromeConsoleFollowup(positive, conversation?.previousChromeView);
 		const chromeOperation = !!chromeFollowup || isChromeConsoleOperation(positive);
-		const navigationCandidates =
-			!consoleNavigation && !consoleWalkthrough && !chromeOperation
-				? consoleNavigationCandidates(positive, positive.replace(capabilityQuotes, " "))
-				: [];
-		const documentation =
-			!consoleNavigation && !consoleWalkthrough && !chromeOperation
-				? isDocsQuestion(positive)
-					? "question"
-					: docsContext && isDocsFollowup(positive)
-						? "follow-up"
-						: undefined
+		const hasConsoleIntent = !!(consoleNavigation || consoleWalkthrough || chromeOperation);
+		const navigationCandidates = hasConsoleIntent
+			? []
+			: consoleNavigationCandidates(positive, unquotedCapabilityText(positive));
+		const documentationQuestion = !hasConsoleIntent && isDocsQuestion(positive);
+		const cloudstatus =
+			!hasConsoleIntent && !documentationQuestion && !navigationCandidates.length
+				? resolveCloudstatusRequest(unquotedCapabilityText(positive), previousCloudstatus)
+				: undefined;
+		const documentation = documentationQuestion
+			? "question"
+			: !hasConsoleIntent && !cloudstatus && docsContext && isDocsFollowup(positive)
+				? "follow-up"
 				: undefined;
 		if (
+			!cloudstatus &&
 			!operationalText(positive) &&
 			!documentation &&
 			!consoleNavigation &&
@@ -244,7 +262,9 @@ export function analyzeCapabilityRequest(
 			...(consoleWalkthrough && { consoleWalkthrough }),
 			...(navigationCandidates.length && { consoleNavigationCandidates: navigationCandidates }),
 			...(chromeFollowup && { chromeConsoleFollowup: chromeFollowup }),
+			...(cloudstatus && { cloudstatus }),
 		});
+		previousCloudstatus = cloudstatus;
 	}
 	return { reason: clauses.length ? "admitted" : "no-operation", clauses };
 }
@@ -291,7 +311,7 @@ function excluded(clause: CapabilityClause, candidate: CapabilityCandidate): boo
 	const positive = terms(clause.positive);
 	const name = terms(candidate.plugin?.name ?? candidateIdentity(candidate) ?? "");
 	if (!catalogQualifier(clause.positive, candidate)) return true;
-	if (candidate.nativeTool === CLOUDSTATUS_TOOL_NAME && !cloudstatusIntent(clause.text)) return true;
+	if (candidate.nativeTool === CLOUDSTATUS_TOOL_NAME && !clause.cloudstatus) return true;
 	if (candidate.nativeTool === MAP_TOOL_NAME && mapExcluded(clause.text)) return true;
 	const excludedSubject = clause.constraints.some(({ text }) => {
 		const subject = text
@@ -413,6 +433,11 @@ export function retrieveCapabilities(
 					if (clause.consoleNavigationCandidates?.length && candidate.nativeTool === "xcsh_console")
 						return [{ candidate, score: 2000 }];
 					if (candidate.plugin?.name === "chrome" && !candidate.capability && reportedConsoleIntent) return [];
+					if (
+						(clause.cloudstatus && candidate.nativeTool === CLOUDSTATUS_TOOL_NAME) ||
+						(candidate.nativeTool === MAP_TOOL_NAME && regionalEdgeMapIntent(clause.text))
+					)
+						return [{ candidate, score: 2000 }];
 					const direct =
 						candidate.nativeTool === "xcsh_docs" && clause.documentation
 							? 95
@@ -544,6 +569,12 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 				if (grounded) break;
 				continue;
 			}
+			const regionalMap = tool === MAP_TOOL_NAME && regionalEdgeMapIntent(clause.text);
+			if (tool === CLOUDSTATUS_TOOL_NAME || regionalMap) {
+				grounded = evidence === clause.text && !!(clause.cloudstatus || regionalMap);
+				if (grounded) break;
+				continue;
+			}
 			const docsEvidence =
 				tool === "xcsh_docs" &&
 				(isDocsQuestion(positive) || (clause.documentation === "follow-up" && isDocsFollowup(positive)));
@@ -551,9 +582,7 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 				docsEvidence ||
 				(tool !== "xcsh_docs" &&
 					operationalText(positive) &&
-					((tool === CLOUDSTATUS_TOOL_NAME && cloudstatusIntent(positive)) ||
-						(tool === MAP_TOOL_NAME && regionalEdgeMapIntent(positive)) ||
-						directive.test(positive) ||
+					(directive.test(positive) ||
 						indirect.test(positive) ||
 						collectionQuestion.test(positive) ||
 						(definition.test(positive) && present.test(positive))) &&
@@ -626,14 +655,28 @@ const arithmeticOperators: Record<string, string> = {
 	"divided by": "/",
 };
 
-export function prepareCapabilityNativeCall(
-	selection: CapabilitySelection,
-):
-	| { name: "read" | "calc" | "xcsh_docs" | "xcsh_api" | "xcsh_console"; arguments: Record<string, unknown> }
+export function prepareCapabilityNativeCall(selection: CapabilitySelection):
+	| {
+			name:
+				| "read"
+				| "calc"
+				| "xcsh_docs"
+				| "xcsh_api"
+				| "xcsh_console"
+				| typeof CLOUDSTATUS_TOOL_NAME
+				| typeof MAP_TOOL_NAME;
+			arguments: Record<string, unknown>;
+	  }
 	| undefined {
 	const { candidate, clause } = selection;
 	const text = clause.positive.replace(/^(?:please\s+)?also\s+/i, "");
 	if (clause.constraints.some(constraint => /\b(?:tools?|tool calls?)\b/i.test(constraint.text))) return;
+	if (candidate.nativeTool === CLOUDSTATUS_TOOL_NAME && clause.cloudstatus)
+		return { name: CLOUDSTATUS_TOOL_NAME, arguments: { ...clause.cloudstatus.intent } };
+	if (candidate.nativeTool === MAP_TOOL_NAME) {
+		const map = regionalEdgeMapIntent(clause.text);
+		return map && { name: MAP_TOOL_NAME, arguments: map };
+	}
 	if (candidate.nativeTool === "xcsh_console" && clause.consoleWalkthrough)
 		return { name: "xcsh_console", arguments: { action: "walkthrough", query: clause.consoleWalkthrough } };
 	const navigation = selection.navigation ?? clause.consoleNavigation;

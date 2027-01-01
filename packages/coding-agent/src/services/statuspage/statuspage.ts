@@ -38,6 +38,17 @@ function webLink(value: unknown): string {
 	return url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : "";
 }
 
+export function f5StatuspageSourceUrl(value: string): string | undefined {
+	const url = URL.canParse(value) ? new URL(value) : undefined;
+	if (
+		url?.protocol === "https:" &&
+		!url.username &&
+		!url.password &&
+		(url.origin === F5_STATUSPAGE || url.origin === "https://stspg.io")
+	)
+		return url.href;
+}
+
 export interface StatusComponent {
 	id: string;
 	name: string;

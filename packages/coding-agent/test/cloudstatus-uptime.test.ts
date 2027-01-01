@@ -51,6 +51,7 @@ import { createTextGutter } from "../src/modes/components/gutter-block";
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
+import { summarizeCloudstatusEvidence } from "../src/services/cloudstatus/anomaly-summary";
 import { type CloudstatusReport, cloudstatusSummary } from "../src/services/cloudstatus/briefing";
 import {
 	F5_STATUSPAGE,
@@ -456,8 +457,25 @@ test.each([42, 74])("leaves one blank line around the Cloudstatus summary at %i 
 		() => {},
 		async () => ({}),
 	);
+	const { text } = await summarizeCloudstatusEvidence(
+		{
+			coverage: [],
+			findings: [
+				{
+					id: "notice:capacity",
+					topic: "change",
+					status: "Operational change",
+					title: "Capacity expansion",
+					scope: "Regional Edges",
+					source: F5_STATUSPAGE,
+					excerpt: { id: "action", text: "Update the allowlist before midnight UTC." },
+				},
+			],
+		},
+		new AbortController().signal,
+	);
 	const summary = new AssistantMessageComponent({
-		...assistantMsg("- **Operational change** · Capacity expansion.\n- **Maintenance** · Ends at midnight UTC."),
+		...assistantMsg(text),
 		preparedAnswerFor: "xcsh_cloudstatus",
 	});
 	const render = () => viewport.render(width).map(line => Bun.stripANSI(line).trim());
@@ -470,7 +488,11 @@ test.each([42, 74])("leaves one blank line around the Cloudstatus summary at %i 
 		const rows = render();
 		const uptime = rows.findIndex(row => row.includes("Uptime") && !row.includes("uptime"));
 		expect(rows[uptime + 1]).toBe("");
-		expect(rows[uptime + 2]).toContain("Operational change");
+		expect(rows[uptime + 2]).toContain("Capacity expansion");
+		expect(rows[uptime + 3]).toContain("Operational change");
+		const scope = rows.indexOf("Regional Edges", uptime + 3);
+		expect(scope).toBeGreaterThan(uptime + 3);
+		expect(rows[scope + 1]).toMatch(/^[-–] Update the allowlist/);
 		expect(rows.at(-2)).toContain("UTC.");
 		expect(rows.at(-1)).toBe("");
 	} finally {
@@ -2545,4 +2567,20 @@ test("wraps long notice titles and exposes an incident's separately published im
 	const expanded = view();
 	expect(expanded).toContain("Impact · Major");
 	expect(expanded.split(major.name)).toHaveLength(2);
+});
+
+test("omits undated trailing cells from the published uptime calendar", async () => {
+	const fixture = calendarResponse("dns", 1);
+	const month = fixture.months[2]!;
+	const future = { color: "#ebedf0" };
+	const calendar = {
+		...fixture,
+		months: [...fixture.months.slice(0, 2), { ...month, days: [...month.days.slice(0, 2), future, future] }],
+	};
+	const client = new StatuspageClient(undefined, { fetch: async () => Response.json(calendar) });
+	const result = await client.uptimeCalendar("dns", 1);
+	expect(result.months[2]?.days.map(day => day.date)).toEqual(["2026-12-01", "2026-12-02"]);
+
+	calendar.months[2]!.days.splice(0, 1, future);
+	await expect(client.uptimeCalendar("dns", 1)).rejects.toThrow("invalid uptime calendar data");
 });
