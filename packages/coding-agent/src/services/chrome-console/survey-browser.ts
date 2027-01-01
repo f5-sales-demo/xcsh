@@ -15,6 +15,7 @@ import {
 	billingUsageFeature,
 	billingUsageRoute,
 } from "./billing-usage-survey";
+import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -854,7 +855,10 @@ export async function visitSurveyPage(target: Target) {
 	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
 	const atiPaths = atiSurveyReads(prefix, path);
 	const atiReads = atiPaths ? [...atiPaths.keys()] : undefined;
-	const countedReadPaths = atiReads ?? billingPaths ?? (alertsAggregation ? [alertsAggregation] : []);
+	const botReportNamespace = botReportHistoryNamespace(path);
+	const botReportRead = botReportNamespace ? botReportHistoryReadPath(prefix, botReportNamespace) : undefined;
+	const countedReadPaths =
+		atiReads ?? billingPaths ?? (alertsAggregation ? [alertsAggregation] : botReportRead ? [botReportRead] : []);
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
@@ -867,7 +871,7 @@ export async function visitSurveyPage(target: Target) {
 		transitReads ??
 		(alertsAggregation ? [alertsAggregation] : undefined) ??
 		billingPaths ??
-		(csdRead ? [csdRead] : undefined);
+		(csdRead ? [csdRead] : botReportRead ? [botReportRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -1182,6 +1186,12 @@ export async function visitSurveyPage(target: Target) {
 						atiReadsRequested: reportReadsRequested,
 						atiReadsInspected: reportReadsInspected,
 						atiReadsCancelled: cancelledAtiReads.size,
+					}
+				: {}),
+			...(botReportRead
+				? {
+						botReportHistoryReadsRequested: reportReadsRequested,
+						botReportHistoryReadsInspected: reportReadsInspected,
 					}
 				: {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
@@ -1536,6 +1546,12 @@ export async function visitSurveyPage(target: Target) {
 					return (
 						route === path &&
 						atiReads.every(read => inspectedReads.has(read)) &&
+						hasMarker(snapshot, template, target, exactObjectRead)
+					);
+				if (botReportRead)
+					return (
+						route === path &&
+						inspectedReads.has(botReportRead) &&
 						hasMarker(snapshot, template, target, exactObjectRead)
 					);
 				if (botPolicy)
