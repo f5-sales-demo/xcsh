@@ -1,4 +1,4 @@
-import { readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { link, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -15,8 +15,10 @@ import {
 	visitSurveyPage,
 } from "../src/services/chrome-console/survey-browser";
 import { loadSurveyCatalogue } from "../src/services/chrome-console/survey-catalog-release";
+import { prepareSurveyFixtures, SurveyFixtureRateLimited } from "../src/services/chrome-console/survey-fixtures";
 import {
 	digest,
+	lockSurveyDirectory,
 	openSurvey,
 	SurveyCatalog,
 	type SurveyFixtures,
@@ -41,7 +43,7 @@ import { XCSH_API_TOKEN } from "../src/services/xcsh-env";
 const usage =
 	"bun packages/coding-agent/scripts/survey-console.ts --profile SELECTOR --tenant SLUG " +
 	"--mode direct|managed_support --state-dir PRIVATE_DIRECTORY [--catalog PATH] " +
-	"[--namespace NAME | --tenant-wide | --inventory] [--seed-file PATH] [--responses | --bootstrap-reads] " +
+	"[--namespace NAME [--prepare-fixtures] | --tenant-wide | --inventory] [--seed-file PATH] [--responses | --bootstrap-reads] " +
 	"[--fixtures PATH] [--screenshots] [--max-routes COUNT [--defer-inconclusive] | --route TEMPLATE [--max-pages COUNT] [--rescan [--restart-controls]]]";
 
 class SurveyError extends Error {}
@@ -97,6 +99,7 @@ async function run() {
 			"state-dir": { type: "string" },
 			fixtures: { type: "string" },
 			namespace: { type: "string" },
+			"prepare-fixtures": { type: "boolean" },
 			"tenant-wide": { type: "boolean" },
 			"seed-file": { type: "string" },
 			inventory: { type: "boolean" },
@@ -128,6 +131,13 @@ async function run() {
 		(values.namespace !== undefined && !/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(values.namespace)) ||
 		(values.namespace !== undefined && values["tenant-wide"]) ||
 		(values.inventory && (values.route || limit || values.namespace !== undefined || values["tenant-wide"])) ||
+		(values["prepare-fixtures"] &&
+			(!values.namespace ||
+				values.route ||
+				limit ||
+				values.inventory ||
+				values.responses ||
+				values["bootstrap-reads"])) ||
 		(values.screenshots && (!values.route || values.responses)) ||
 		(values.route && limit) ||
 		(values["defer-inconclusive"] && (!limit || values.responses)) ||
@@ -200,8 +210,8 @@ async function run() {
 			}
 		};
 		let tenantIdentity = managed?.tenantId ?? selected.name;
+		const client = service.getApiClient();
 		if (values.inventory || sweepScope !== undefined) {
-			const client = service.getApiClient();
 			if (!client) throw new SurveyError("The verified tenant has no namespace inventory client.");
 			const inventory = await client.readNamespaceInventory(signal);
 			assertCurrent();
@@ -210,6 +220,43 @@ async function run() {
 			tenantIdentity = inventory.tenantId;
 			if (values.namespace !== undefined && !inventory.names.includes(values.namespace))
 				throw new SurveyError("The requested namespace is absent from the verified inventory.");
+			if (values["prepare-fixtures"] && values.namespace) {
+				const close = await lockSurveyDirectory(dir).catch(error => {
+					if (error instanceof Error && error.message.startsWith("The survey directory"))
+						throw new SurveyError(error.message);
+					throw error;
+				});
+				try {
+					const existing = await stat(resolve(dir, "checkpoint.json")).catch((error: NodeJS.ErrnoException) => {
+						if (error.code !== "ENOENT") throw error;
+						return undefined;
+					});
+					if (existing) throw new SurveyError("Prepare namespace fixtures before creating its survey checkpoint.");
+					const { fixtures: verified, outcomes } = await prepareSurveyFixtures(
+						client,
+						catalog,
+						mode,
+						{ namespace: values.namespace, tenant, tenantId: tenantIdentity },
+						fixtures,
+						signal,
+					);
+					assertCurrent();
+					const file = resolve(dir, "survey-fixtures.json");
+					const pending = `${file}.${crypto.randomUUID()}.next`;
+					try {
+						await writeFile(pending, `${JSON.stringify(verified)}\n`, { mode: 0o600, flag: "wx" });
+						await link(pending, file);
+					} finally {
+						await unlink(pending).catch((error: NodeJS.ErrnoException) => {
+							if (error.code !== "ENOENT") throw error;
+						});
+					}
+					console.log(JSON.stringify({ mode, fixtureQualification: outcomes }));
+					return;
+				} finally {
+					await close();
+				}
+			}
 			if (values.inventory) {
 				await writeFile(resolve(dir, "namespace-inventory.json"), `${JSON.stringify(inventory)}\n`, {
 					mode: 0o600,
@@ -415,6 +462,9 @@ async function run() {
 										catalog,
 										mode,
 										signal,
+										...(client && sweepScope !== undefined
+											? { botCoverageContext: { client, tenant, tenantId: tenantIdentity } }
+											: {}),
 										discover: phase !== "replay",
 										maxPages,
 										...(values.screenshots &&
@@ -450,9 +500,14 @@ async function run() {
 					const discoveries = [...first.discovered];
 					const needsReplay =
 						!job.scan &&
-						["page-rendered", "subject-verified", "subject-unconfirmed", "redirect", "unavailable"].includes(
-							first.result.outcome,
-						);
+						[
+							"page-rendered",
+							"subject-verified",
+							"subject-unconfirmed",
+							"redirect",
+							"unavailable",
+							"fixture-unavailable",
+						].includes(first.result.outcome);
 					if (needsReplay) {
 						const replay = await visit("replay");
 						first.result.replay = replay.result.outcome;
@@ -516,6 +571,11 @@ function counts(results: Record<string, { outcome: string }>) {
 }
 
 await run().catch(error => {
+	if (error instanceof SurveyFixtureRateLimited) {
+		console.error("Namespace fixture qualification is rate-limited.");
+		process.exitCode = 75;
+		return;
+	}
 	console.error(
 		error instanceof SurveyError ? error.message : "Console survey stopped. Check the private inputs and trace.",
 	);

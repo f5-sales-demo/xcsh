@@ -1147,3 +1147,184 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	20_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies Bot Policy markers and an alias using the exact scoped list",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/example";
+		const base = "/web/workspaces/bot-defense/namespaces/default/manage";
+		const alias = `${base}/applications`;
+		const endpoint = `${base}/bot-policies/endpoint-policy`;
+		const list = `${prefix}/api/shape/bot/namespaces/default/bot_endpoint_policys?report_fields=`;
+		let landing = endpoint;
+		let hasPanel = true;
+		let read = list;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname;
+				if (path.startsWith(`${prefix}/api/`)) return Response.json({ items: [] });
+				if (path === prefix + alias)
+					return new Response(null, { status: 302, headers: { Location: prefix + landing } });
+				const panel = hasPanel
+					? "<volterra-bot-defense-bot-policies><volterra-common-bot-policy-table-wrapper>Scope panel</volterra-common-bot-policy-table-wrapper></volterra-bot-defense-bot-policies>"
+					: "";
+				return new Response(
+					`<main><h1>Bot and Risk Management</h1>${panel}<script>fetch("${read}");</script></main>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const check = async (path: string) => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2500, action: 1000 },
+					});
+				};
+				expect((await check(endpoint)).result.outcome).toBe("page-rendered");
+				expect((await check(alias)).result).toMatchObject({ outcome: "redirect", landing: endpoint });
+				hasPanel = false;
+				expect((await check(endpoint)).result.outcome).toBe("inconclusive");
+				hasPanel = true;
+				read = list.replace("default", "elsewhere");
+				expect((await check(endpoint)).result.outcome).toBe("inconclusive");
+				read = `${list}&namespace=elsewhere`;
+				expect((await check(endpoint)).result.outcome).toBe("inconclusive");
+				read = list;
+				landing = endpoint.replace("default", "elsewhere");
+				expect((await check(alias)).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"records missing Bot Coverage fixtures only on an exact empty report with a verified inventory",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/fixture";
+		const path = "/web/workspaces/bot-defense/namespaces/default/report/protection-coverage-report";
+		const alternate = path.replace("/default/", "/other/");
+		let inventory: { status: number; body: unknown; retryAfter?: string } = { status: 200, body: { items: [] } };
+		let showPanel = true;
+		let redirect = false;
+		let documents = 0;
+		let refusedPath: string | undefined;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				const pathname = new URL(String(url)).pathname;
+				if (pathname === prefix + path && redirect)
+					return new Response(null, { status: 302, headers: { Location: prefix + alternate } });
+				if (pathname !== prefix + path && pathname !== prefix + alternate)
+					return new Response(null, { status: 404 });
+				documents++;
+				const panel = showPanel
+					? "<vs-stellar-bot-defense-protection-coverage-report><volterra-bot-defense-no-applications>No applications</volterra-bot-defense-no-applications></vs-stellar-bot-defense-protection-coverage-report>"
+					: "<h2>No applications</h2>";
+				const refusal = refusedPath
+					? `<script>
+						fetch(${JSON.stringify(refusedPath)}, {method:"POST"}).then(response => {
+							if (response.status === 405) document.body.insertAdjacentHTML("beforeend",
+								"<vs-stellar-error-notification><vsui-toast-notification>405 Method Not Allowed Console survey request method refused.</vsui-toast-notification></vs-stellar-error-notification>");
+						});
+					</script>`
+					: "";
+				return new Response(`<main><h1>Bot Defense</h1>${panel}</main>${refusal}`, {
+					headers: { "content-type": "text/html" },
+				});
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const open = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2000, action: 1000 },
+						botCoverageContext: {
+							tenant: "fixture",
+							tenantId: "private-tenant",
+							client: {
+								readConsoleInventory: async (_id, namespace) => {
+									expect(namespace).toBe("default");
+									return inventory;
+								},
+							},
+						},
+					});
+				};
+				const missing = await open();
+				expect(missing.result.outcome).toBe("fixture-unavailable");
+				expect(missing.botCoverageInventory).toMatchObject({ status: 200, empty: true });
+				refusedPath = `${prefix}/api/shape/bot/namespaces/default/reporting/endpoint/categories`;
+				const expectedRefusal = await open();
+				expect(expectedRefusal.result.outcome).toBe("fixture-unavailable");
+				expect(expectedRefusal.coverage.responses).toBe("complete");
+				refusedPath = `${prefix}/api/config/namespaces/default/unrelated`;
+				const unexpectedRefusal = await open();
+				expect(unexpectedRefusal.result.outcome).toBe("inconclusive");
+				expect(unexpectedRefusal.coverage.responses).toBe("gap");
+				refusedPath = undefined;
+				showPanel = false;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				showPanel = true;
+				redirect = true;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				redirect = false;
+				inventory = { status: 200, body: { items: [{ name: "eligible", namespace: "default" }] } };
+				expect((await open()).result.outcome).toBe("inconclusive");
+				inventory = { status: 200, body: { items: [], partial: true } };
+				expect((await open()).result.outcome).toBe("inconclusive");
+				inventory = { status: 403, body: null };
+				expect((await open()).result.outcome).toBe("inconclusive");
+				const priorDocuments = documents;
+				inventory = { status: 429, body: null, retryAfter: "120" };
+				expect((await open()).result).toMatchObject({ outcome: "rate-limited", retryAfterMs: 120_000 });
+				expect(documents).toBe(priorDocuments);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	25_000,
+);

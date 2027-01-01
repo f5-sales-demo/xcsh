@@ -1,6 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
+import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
+import type { XCSHApiClient } from "../xcsh-api-client";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -64,6 +66,9 @@ type Structure = {
 	auditLogsVisible: boolean;
 	auditFilterRestored: boolean;
 	maliciousUsersVisible: boolean;
+	botPolicyTableVisible: boolean;
+	botDetectionRulesVisible: boolean;
+	botCoverageNoApplications: boolean;
 	vsuiListboxCount: number;
 	loading: boolean;
 };
@@ -85,6 +90,11 @@ type Target = {
 	catalog: SurveyCatalog;
 	mode: "direct" | "managed_support";
 	subject?: Subject;
+	botCoverageContext?: {
+		client: Pick<XCSHApiClient, "readConsoleInventory">;
+		tenant: string;
+		tenantId: string;
+	};
 	signal: AbortSignal;
 	discover?: boolean;
 	maxPages?: number;
@@ -99,6 +109,10 @@ const noAction =
 	/^(?:add|create|edit|new|delete|remove|clone|duplicate|import|apply|submit|save|reset|log out|sign out|update|deploy|enable|disable|rotate|revoke|approve|publish)\b/i;
 const controlSelector =
 	"volterra-table-pager .pager-buttons > button.pager-btn,datatable-pager a[title],vsui-pagination a[title],a[href],button,[role=link],[role=button],[role=tab],[role=treeitem],[role=menuitem],summary,[aria-expanded],[aria-haspopup],[rel~=next],vsui-overlay [role=option]";
+const botCoverageRoute =
+	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/report\/protection-coverage-report$/;
+const protectedApplicationCollection = "/api/shape/bot/namespaces/{namespace}/protected_applications";
+const botCoverageReadiness = "bot-report-inventory-and-panel";
 const botDeploymentStatusRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
 const botDeploymentStatusHeaders = [
@@ -495,6 +509,17 @@ function inspectDocument(
 		),
 		tableHeaders,
 		maliciousUsersVisible,
+		botPolicyTableVisible: Array.from(
+			document.querySelectorAll("volterra-bot-defense-bot-policies volterra-common-bot-policy-table-wrapper"),
+		).some(visible),
+		botDetectionRulesVisible: Array.from(
+			document.querySelectorAll("volterra-bot-defense-bot-policies volterra-bot-detection-rules"),
+		).some(visible),
+		botCoverageNoApplications: Array.from(
+			document.querySelectorAll(
+				"vs-stellar-bot-defense-protection-coverage-report volterra-bot-defense-no-applications",
+			),
+		).some(visible),
 		fields: fields
 			.map(element => ({
 				label: element.getAttribute("aria-label") || (element.labels?.[0] ? label(element.labels[0]) : ""),
@@ -718,6 +743,52 @@ function isHeartbeat(path: string, prefix: string): boolean {
 	return /^\/api\/web\/namespaces\/system\/(?:heartbeat|keepalive)\/?$/.test(path.slice(prefix.length));
 }
 
+const botPolicyCollections = {
+	"endpoint-policy": "bot_endpoint_policys",
+	"network-policy": "bot_network_policys",
+	"allowlist-policy": "bot_allowlist_policys",
+	"bot-detection-rule": "bot_detection_rules",
+} as const;
+
+function botPolicyScope(path: string, prefix: string) {
+	const match =
+		/^(\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage)\/(?:applications|bot-policies(?:\/(endpoint-policy|network-policy|allowlist-policy|bot-detection-rule))?)$/.exec(
+			path,
+		);
+	if (!match) return undefined;
+	const policy = (match[3] ?? "endpoint-policy") as keyof typeof botPolicyCollections;
+	return {
+		landing: `${match[1]}/bot-policies/${policy}`,
+		read: `${prefix}/api/shape/bot/namespaces/${match[2]}/${botPolicyCollections[policy]}`,
+		detection: policy === "bot-detection-rule",
+	};
+}
+
+async function readBotCoverageInventory(target: Target, namespace: string) {
+	const context = target.botCoverageContext;
+	if (!context) return;
+	const reader = consoleInventoryRoutes().find(
+		route =>
+			route.scope.kind === "namespace" &&
+			route.reader?.kind === "collection" &&
+			route.reader.path === protectedApplicationCollection &&
+			route.reader.modes.includes(target.mode),
+	);
+	if (!reader) return;
+	const { client, tenant, tenantId } = context;
+	const { signal } = target;
+	try {
+		const response = await client.readConsoleInventory(reader.id, namespace, signal);
+		if (response.status === 429) return { status: 429, empty: false, retryAfter: response.retryAfter };
+		if (response.status !== 200) return { status: response.status, empty: false };
+		const { verified, incomplete } = scopedInventoryCollection(response, { namespace, tenant, tenantId }, signal);
+		return { status: 200, empty: !incomplete && verified.length === 0 };
+	} catch {
+		signal.throwIfAborted();
+		return undefined;
+	}
+}
+
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
@@ -734,6 +805,12 @@ export async function visitSurveyPage(target: Target) {
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
 		: undefined;
+	const botPolicy = botPolicyScope(path, prefix);
+	const botCoverageNamespace = botCoverageRoute.exec(path)?.[1];
+	const categoriesPath = botCoverageNamespace
+		? `${prefix}/api/shape/bot/namespaces/${botCoverageNamespace}/reporting/endpoint/categories`
+		: undefined;
+	let botCoverageInventory: Awaited<ReturnType<typeof readBotCoverageInventory>>;
 	const inspectedReads = new Set<string>();
 	let navigationId = 0;
 	const cdp = await page.createCDPSession();
@@ -869,14 +946,15 @@ export async function visitSurveyPage(target: Target) {
 						reply.jsonReferences,
 					);
 					if (!collecting) return;
-					if (
-						navigation === navigationId &&
-						!source.search &&
-						reply.status === 200 &&
-						reply.jsonReferences &&
-						((method === "POST" && readPaths?.includes(source.pathname)) ||
-							(method === "GET" && source.pathname === botDeploymentListPath))
-					) {
+					const matchingRead =
+						(!source.search &&
+							((method === "POST" && readPaths?.includes(source.pathname)) ||
+								(method === "GET" && source.pathname === botDeploymentListPath))) ||
+						(method === "GET" &&
+							source.pathname === botPolicy?.read &&
+							source.searchParams.size === 1 &&
+							source.searchParams.get("report_fields") === "");
+					if (navigation === navigationId && reply.status === 200 && reply.jsonReferences && matchingRead) {
 						inspectedReads.add(source.pathname);
 					}
 					for (const job of evidence.discovered) add(job);
@@ -922,11 +1000,13 @@ export async function visitSurveyPage(target: Target) {
 			requestsTruncated,
 			...(requestsTruncated ? { requestSummary: [...requestSummary.values()], requestSummaryTruncated } : {}),
 			exactObjectRead,
+			...(botCoverageInventory ? { botCoverageInventory } : {}),
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
+			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
 			readiness,
 			...(toastRecoveries.length ? { toastRecoveries } : {}),
@@ -1065,7 +1145,18 @@ export async function visitSurveyPage(target: Target) {
 					prior = undefined;
 					continue;
 				}
-				if (await recoverToast(snapshot.refusalToast, address)) {
+				const knownReportRefusal =
+					snapshot.refusalToast &&
+					wanted === botCoverageReadiness &&
+					route === path &&
+					botCoverageInventory?.empty === true
+						? [...requestSummary.values()].filter(request => request.boundary === "method-refused")
+						: [];
+				const onlyCategoriesRefused =
+					!requestSummaryTruncated &&
+					knownReportRefusal.length > 0 &&
+					knownReportRefusal.every(request => request.method === "POST" && request.refusedPath === categoriesPath);
+				if (!onlyCategoriesRefused && (await recoverToast(snapshot.refusalToast, address))) {
 					reached = false;
 					prior = undefined;
 					await poll(started + budget);
@@ -1125,6 +1216,13 @@ export async function visitSurveyPage(target: Target) {
 		exactObjectRead = false;
 		navigationId++;
 		inspectedReads.clear();
+		if (botCoverageNamespace) {
+			botCoverageInventory = await readBotCoverageInventory(target, botCoverageNamespace);
+			if (botCoverageInventory?.status === 429) {
+				record({ method: "GET", resource: "fetch", status: 429, retryAfter: botCoverageInventory.retryAfter });
+				return { outcome: "rate-limited" } as const;
+			}
+		}
 		const started = performance.now();
 		const reply = await page.goto(proxy.origin + prefix + path, {
 			waitUntil: "domcontentloaded",
@@ -1143,19 +1241,25 @@ export async function visitSurveyPage(target: Target) {
 			target.timeout?.navigation ?? 30_000,
 			target.subject
 				? "verified-subject"
-				: graphPaths
-					? "site-map-panel-and-reads"
-					: accessLogPaths
-						? "access-log-panel-and-reads"
-						: botDeploymentListPath
-							? "bot-deployment-table-and-list"
-							: waapPaths
-								? "waap-dashboard-and-reads"
-								: auditPaths
-									? "audit-log-panel-and-reads"
-									: "destination-marker",
+				: botCoverageNamespace
+					? botCoverageReadiness
+					: graphPaths
+						? "site-map-panel-and-reads"
+						: accessLogPaths
+							? "access-log-panel-and-reads"
+							: botDeploymentListPath
+								? "bot-deployment-table-and-list"
+								: waapPaths
+									? "waap-dashboard-and-reads"
+									: auditPaths
+										? "audit-log-panel-and-reads"
+										: botPolicy
+											? "bot-policy-panel-and-list"
+											: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
+				if (botCoverageNamespace)
+					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
 				if (waapPaths && waapScope) {
 					if (route !== path || inspectedReads.size !== waapPaths.length) return false;
 					if (waapScope.report === "malicious-users") return snapshot.maliciousUsersVisible;
@@ -1176,6 +1280,12 @@ export async function visitSurveyPage(target: Target) {
 				}
 				if (accessLogPaths)
 					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
+				if (botPolicy)
+					return (
+						route === botPolicy.landing &&
+						inspectedReads.has(botPolicy.read) &&
+						(botPolicy.detection ? snapshot.botDetectionRulesVisible : snapshot.botPolicyTableVisible)
+					);
 				if (botDeploymentListPath)
 					return (
 						route === path &&
@@ -1203,6 +1313,8 @@ export async function visitSurveyPage(target: Target) {
 		}
 		const terminal = terminalView(current);
 		if (terminal) return { outcome: terminal, current } as const;
+		if (botCoverageInventory?.empty && current.botCoverageNoApplications)
+			return { outcome: "fixture-unavailable", current } as const;
 		return { outcome: target.subject ? "subject-verified" : "page-rendered", current } as const;
 	};
 
