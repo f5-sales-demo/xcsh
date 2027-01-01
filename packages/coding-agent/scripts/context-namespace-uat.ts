@@ -91,6 +91,7 @@ const { rows, columns } = variant;
 const native = herdrMode ? undefined : await import("@f5-sales-demo/pi-natives");
 const capture = herdrMode ? undefined : await import("./terminal-capture");
 const checkoutRevision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dir, encoding: "utf8" }).trim();
+const loginPickerLabel = "Choose an F5 login profile";
 const enter = "\r";
 const esc = "\x1b";
 const down = "\x1b[B";
@@ -460,7 +461,7 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 			view => view.includes("OpenAI · LiteLLM") && view.includes("Optional F5 XC setup"),
 		);
 		await app.command("/login");
-		await app.wait("Choose a profile");
+		await app.wait(loginPickerLabel);
 		app.send(enter);
 		await app.wait("Search managed tenants:");
 		app.send(enter);
@@ -525,7 +526,7 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 			"managed alpha journal",
 		);
 		await app.command("/login");
-		await app.wait("Choose a profile");
+		await app.wait(loginPickerLabel);
 		app.send("Operating tenant");
 		await app.wait("Search: Operating tenant");
 		await app.wait("Enter: use saved scope");
@@ -535,15 +536,15 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		assert.equal(resumed.filter(({ state }) => state?.namespace === "west").length, 1);
 		assert.equal(resumed.find(({ state }) => state?.namespace === "west")?.header.id, west.header.id);
 		await app.command("/login");
-		await app.wait("Choose a profile");
+		await app.wait(loginPickerLabel);
 		await edit("profile", "Search: ", "1", "2", "7");
 		app.send(esc);
 		await app.wait(
 			"cleared profile search",
-			view => view.includes("Choose a profile") && !view.includes("Search: 127"),
+			view => view.includes(loginPickerLabel) && !view.includes("Search: 127"),
 		);
 		app.send(esc);
-		await app.wait("closed profile", view => !view.includes("Choose a profile"));
+		await app.wait("closed profile", view => !view.includes(loginPickerLabel));
 		await app.command("/model");
 		await app.wait("Model providers");
 		app.send(down, enter);
@@ -1358,8 +1359,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, loginProfilesDir
 				app.send(esc);
 				await app.wait(
 					"composer after dismissing model setup",
-					view => view.includes("Command Center") && !view.includes("Add Model Provider"),
+					view => view.includes("idle") && !view.includes("Add Model Provider"),
 				);
+				await app.command("/login");
+				await app.wait(loginPickerLabel);
+				app.send(esc);
+				await closePicker(loginPickerLabel);
 				assert(!app.screen().includes("Tenant Overview"));
 				assert.equal(requests.length, 0);
 				options.familyCatalog = true;
@@ -1371,7 +1376,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, loginProfilesDir
 			"bare context opens base profile and selects operating",
 			async () => {
 				await app.command("/login");
-				await app.wait("Choose a profile");
+				await app.wait(loginPickerLabel);
 				app.send(enter);
 				await picker("alpha", "bravo");
 				assert.equal(
@@ -1460,7 +1465,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, loginProfilesDir
 					await switchTenant("--operating", "operating", "operating-only");
 					await app.command(command);
 					if (command === "/login") {
-						await app.wait("Choose a profile");
+						await app.wait(loginPickerLabel);
 						app.send(enter);
 					}
 					await picker("alpha", "bravo");
@@ -1611,7 +1616,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, loginProfilesDir
 			async () => {
 				const before = await journal("alpha", "alpha-only");
 				await app.command("/login activate");
-				await app.wait("Choose a profile");
+				await app.wait(loginPickerLabel);
 				const after = requests.length;
 				const baseSelected = (view: string) => view.includes("Enter: use profile");
 				for (let move = 0; move < 3 && !baseSelected(app.screen()); move++) {
@@ -1625,9 +1630,9 @@ async function runScenarios(fixture: Fixture, profile: Profile, loginProfilesDir
 				assert.equal(routeRequests(after, "operating").length, 0);
 				assert.equal(routeRequests(after, "bravo").length, 0);
 				app.send(esc);
-				await app.wait("Choose a profile");
+				await app.wait(loginPickerLabel);
 				app.send(esc);
-				await closePicker("Choose a profile");
+				await closePicker(loginPickerLabel);
 				await app.wait("alpha:alpha-only");
 				await list("alpha", "alpha-only");
 				assert.equal((await journal("alpha", "alpha-only")).header.id, before.header.id);
@@ -2065,7 +2070,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, loginProfilesDir
 				await closePicker("Search managed tenants:");
 				assert(!requests.slice(plainAfter).some(request => request.path === MANAGED_TENANTS_PATH));
 				await app.command("/login activate 127");
-				await app.wait("Ambiguous context.");
+				await app.wait("Ambiguous login profile.");
 			},
 		],
 		[
