@@ -499,6 +499,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		const service = "/api/data/namespaces/default/graph/service";
 		let panel = true;
 		let serviceAvailable = true;
+		let currentPage: () => string | undefined = () => undefined;
 		const proxy = await startConsoleProxy({
 			upstream: "https://fixture.example.test",
 			prefix: "",
@@ -506,7 +507,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			signal: controller.signal,
 			mode: "survey",
 			bootstrapReads: true,
-			siteMapNamespace: "default",
+			scopedReport: { path: path, currentPage: () => currentPage() },
 			fetch: (async url => {
 				const target = new URL(String(url)).pathname;
 				if (target === site) return Response.json({});
@@ -528,6 +529,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		});
 		try {
 			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
 			try {
 				const visit = async () => {
 					await browser.page.goto("about:blank");
@@ -576,6 +578,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		let panel = true;
 		let aggregationValid = true;
 		let showListbox = true;
+		let currentPage: () => string | undefined = () => undefined;
 		const proxy = await startConsoleProxy({
 			upstream: "https://fixture.example.test",
 			prefix: "",
@@ -583,7 +586,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			signal: controller.signal,
 			mode: "survey",
 			bootstrapReads: true,
-			accessLogReportReads: true,
+			scopedReport: { path: ACCESS_LOG_REPORT, currentPage: () => currentPage() },
 			fetch: (async url => {
 				const path = new URL(String(url)).pathname;
 				if (path === query) return Response.json({});
@@ -630,6 +633,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		});
 		try {
 			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
 			try {
 				const visit = async () => {
 					await browser.page.goto("about:blank");
