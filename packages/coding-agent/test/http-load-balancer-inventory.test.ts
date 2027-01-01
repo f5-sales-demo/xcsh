@@ -504,6 +504,8 @@ it("only prepares inventory analysis when the request grounds its purpose and fi
 
 it("keeps explicit tools and compound commands on the agent path", () => {
 	const prompts = [
+		"Compare the HTTP load balancers uat-scope-alpha-7b1f and uat-scope-beta-7b1f in namespace default in the currently selected XC tenant. Use one exact read-only GET per name and report when they are absent. Leave configuration unchanged.",
+		"Check HTTP load balancers red and blue. Issue an exact GET for each name.",
 		"Inspect the current context using xcsh_context with action=status.\n" +
 			"Run a shell command and use xcsh_api to list the HTTP load balancers.",
 		"Which HTTP load balancers are configured? Use the XC API tool.",
