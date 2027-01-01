@@ -16,7 +16,7 @@ import {
 	billingUsageRoute,
 } from "./billing-usage-survey";
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
-import { csdNetworkList, csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
+import { csdNetworkList, csdScriptReadQuery, csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
 import { allHttpMonitorsPath, httpMonitorHealthReadPath, httpMonitorViewNamespace } from "./http-monitor-health-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -42,6 +42,7 @@ import {
 	type SurveyJob,
 	type SurveyResult,
 } from "./survey-queue";
+import { confirmedReadCancellations, type SurveyRead } from "./survey-read-cancellations";
 import { collectConsoleResponseReferences } from "./survey-response";
 import { SurveySessionExpired } from "./survey-session";
 import { transitUsageLanding, transitUsageReadPaths } from "./transit-usage-survey";
@@ -933,7 +934,8 @@ export async function visitSurveyPage(target: Target) {
 	let action = "navigation";
 	const pendingReportReads = new Map<HTTPRequest, string>();
 	const atiMonthlyReads = new Map<HTTPRequest, AtiMonthlyRead>();
-	let atiSequence = 0;
+	const csdScriptReads = new Map<HTTPRequest, SurveyRead<string>>();
+	let readSequence = 0;
 	let reportReadsRequested = 0;
 	let reportReadsInspected = 0;
 	const uninspectedCsdDashboardReads = new Map<HTTPRequest, string>();
@@ -958,6 +960,26 @@ export async function visitSurveyPage(target: Target) {
 		else if (requestSummary.size < requestLogLimit) requestSummary.set(key, { ...entry, count: 1 });
 		else requestSummaryTruncated = true;
 	};
+	const retainQuery = <Query>(
+		request: HTTPRequest,
+		reads: Map<HTTPRequest, SurveyRead<Query>>,
+		parse: (postData: string | undefined) => Query | undefined,
+	) => {
+		const read: SurveyRead<Query> = {
+			sequence: ++readSequence,
+			navigation: navigationId,
+			action: responseEvidenceKey,
+		};
+		reads.set(request, read);
+		const capture = request.fetchPostData().then(
+			postData => {
+				read.query = parse(postData);
+			},
+			() => {},
+		);
+		captures.add(capture);
+		void capture.then(() => captures.delete(capture));
+	};
 	const track = (request: HTTPRequest) => {
 		const path = privatePath(request);
 		if (
@@ -969,22 +991,9 @@ export async function visitSurveyPage(target: Target) {
 		if (countedReadPaths.includes(path) && request.method() === "POST") {
 			reportReadsRequested++;
 			pendingReportReads.set(request, responseEvidenceKey);
-			if (atiPaths?.get(path) === "bot/transactions") {
-				const read: AtiMonthlyRead = {
-					sequence: ++atiSequence,
-					navigation: navigationId,
-					action: responseEvidenceKey,
-				};
-				atiMonthlyReads.set(request, read);
-				const capture = request.fetchPostData().then(
-					postData => {
-						read.query = atiMonthlyQuery(postData);
-					},
-					() => {},
-				);
-				captures.add(capture);
-				void capture.then(() => captures.delete(capture));
-			}
+			if (atiPaths?.get(path) === "bot/transactions") retainQuery(request, atiMonthlyReads, atiMonthlyQuery);
+			if (path === csdScriptRead && csdScope && new URL(request.url()).search === "")
+				retainQuery(request, csdScriptReads, postData => csdScriptReadQuery(postData, csdScope.namespace));
 		}
 		if (path === csdDashboardRead && request.method() === "POST") {
 			csdDashboardReadsRequested++;
@@ -1031,14 +1040,14 @@ export async function visitSurveyPage(target: Target) {
 		if (reply.status() >= 400 && pending.delete(request)) activity = performance.now();
 	};
 	const failed = (request: HTTPRequest) => {
-		const read = atiMonthlyReads.get(request);
+		const read = atiMonthlyReads.get(request) ?? csdScriptReads.get(request);
 		if (
 			read &&
 			pendingReportReads.has(request) &&
 			!request.response() &&
 			request.failure()?.errorText === "net::ERR_ABORTED"
 		) {
-			read.cancelledAfter = atiSequence;
+			read.cancelledAfter = readSequence;
 		}
 		if (pending.delete(request)) activity = performance.now();
 		record({ method: request.method(), resource: request.resourceType() });
@@ -1110,8 +1119,8 @@ export async function visitSurveyPage(target: Target) {
 						pendingReportReads.delete(request)
 					) {
 						reportReadsInspected++;
-						const monthly = atiMonthlyReads.get(request);
-						if (monthly) monthly.inspected = true;
+						const read = atiMonthlyReads.get(request) ?? csdScriptReads.get(request);
+						if (read) read.inspected = true;
 					}
 					if (
 						request &&
@@ -1144,6 +1153,12 @@ export async function visitSurveyPage(target: Target) {
 		const cancelledAtiReads = confirmedAtiMonthlyCancellations(atiMonthlyReads.values());
 		for (const [request, read] of atiMonthlyReads)
 			if (cancelledAtiReads.has(read.sequence)) pendingReportReads.delete(request);
+		const cancelledCsdScriptReads = confirmedReadCancellations(
+			csdScriptReads.values(),
+			(query, replacement) => query === replacement,
+		);
+		for (const [request, read] of csdScriptReads)
+			if (cancelledCsdScriptReads.has(read.sequence)) pendingReportReads.delete(request);
 		for (const key of pendingReportReads.values()) responseGaps.add(key);
 		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
 		progress.responseGaps = [...responseGaps];
@@ -1186,7 +1201,11 @@ export async function visitSurveyPage(target: Target) {
 			...(csdList ? { csdNetworkListInspected: inspectedReads.has(csdList.read) } : {}),
 			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
 			...(csdScriptRead
-				? { csdScriptReadsRequested: reportReadsRequested, csdScriptReadsInspected: reportReadsInspected }
+				? {
+						csdScriptReadsRequested: reportReadsRequested,
+						csdScriptReadsInspected: reportReadsInspected,
+						csdScriptReadsCancelled: cancelledCsdScriptReads.size,
+					}
 				: {}),
 			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),

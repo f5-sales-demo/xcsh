@@ -68,3 +68,16 @@ export function validCsdSurveyRead(body: Record<string, unknown>, namespace: str
 		page_token === ""
 	);
 }
+
+export function csdScriptReadQuery(postData: string | undefined, namespace: string): string | undefined {
+	if (!postData) return;
+	try {
+		const value: unknown = JSON.parse(postData);
+		if (!value || typeof value !== "object" || Array.isArray(value)) return;
+		const query = value as Record<string, unknown>;
+		if (!validCsdSurveyRead(query, namespace)) return;
+		return JSON.stringify([query.namespace, query.start_time, query.end_time, query.page_number]);
+	} catch {
+		return;
+	}
+}

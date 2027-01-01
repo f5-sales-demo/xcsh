@@ -7,6 +7,7 @@ import {
 	BILLING_USAGE_SUMMARY_READ,
 	billingSummaryTypes,
 } from "../src/services/chrome-console/billing-usage-survey";
+import { csdScriptReadQuery } from "../src/services/chrome-console/csd-survey";
 import { type ConsoleReadResponse, startConsoleProxy } from "../src/services/chrome-console/proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -17,6 +18,7 @@ import {
 	surveyConsoleRequest,
 } from "../src/services/chrome-console/routes";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
+import { confirmedReadCancellations } from "../src/services/chrome-console/survey-read-cancellations";
 import {
 	TRANSIT_USAGE,
 	TRANSIT_USAGE_LANDING,
@@ -959,6 +961,46 @@ test("ATI cancellations require a later inspected replacement of the same monthl
 	])
 		expect(confirmedAtiMonthlyCancellations([draft, invalid]).size).toBe(0);
 	expect(confirmedAtiMonthlyCancellations([{ ...draft, cancelledAfter: undefined }, later]).size).toBe(0);
+});
+
+test("List Scripts cancellations require a later inspected equivalent query on the same visit action", () => {
+	const query = { start_time: "1798670100", end_time: "1798756500", page_size: 50, page_number: 1, page_token: "" };
+	const parse = (body: unknown) => csdScriptReadQuery(JSON.stringify(body), "fixture");
+	const original = parse(query);
+	expect(original).toBeString();
+	const reordered = {
+		page_token: "",
+		page_number: 1,
+		page_size: 50,
+		end_time: "1798756500",
+		start_time: "1798670100",
+	};
+	expect(parse(reordered)).toBe(original);
+	expect(parse({ ...query, namespace: "foreign" })).toBeUndefined();
+	expect(parse({ ...query, filters: {} })).toBeUndefined();
+	expect(parse({ ...query, page_size: 51 })).toBeUndefined();
+	const first = { sequence: 1, navigation: 2, action: "navigation", cancelledAfter: 2, query: original };
+	const replacement = {
+		sequence: 3,
+		navigation: 2,
+		action: "navigation",
+		query: parse(reordered),
+		inspected: true,
+	} as const;
+	const match = (a: string, b: string) => a === b;
+	expect([...confirmedReadCancellations([first, replacement], match)]).toEqual([1]);
+	expect([...confirmedReadCancellations([first, { ...first, sequence: 2 }, replacement], match)]).toEqual([1]);
+	for (const unrelated of [
+		{ ...replacement, sequence: 2 },
+		{ ...replacement, navigation: 3 },
+		{ ...replacement, action: "pagination" },
+		{ ...replacement, query: parse({ ...query, page_number: 2 }) },
+		{ ...replacement, query: parse({ ...query, namespace: "fixture" }) },
+		{ ...replacement, inspected: undefined },
+	]) {
+		expect(confirmedReadCancellations([first, unrelated], match).size).toBe(0);
+	}
+	expect(confirmedReadCancellations([{ ...first, inspected: true }, replacement], match).size).toBe(0);
 });
 
 test.each(["", prefix])("binds HTTP Monitor Health to the active All Monitors view (%s)", async scope => {
