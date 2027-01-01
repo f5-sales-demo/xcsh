@@ -31,6 +31,7 @@ import {
 } from "../src/services/chrome-console/survey-queue";
 import { visitSurveyResponse } from "../src/services/chrome-console/survey-response";
 import { createSurveySession } from "../src/services/chrome-console/survey-session";
+import { transitUsageLanding } from "../src/services/chrome-console/transit-usage-survey";
 import { waapReportScope } from "../src/services/chrome-console/waap-survey";
 import {
 	captureNextContextExecution,
@@ -443,6 +444,7 @@ async function run() {
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
 								auditLogSurveyScope(target.path) ||
+								transitUsageLanding(target.path) ||
 								siteMapNamespace(target.path) ||
 								target.path === ACCESS_LOG_REPORT)
 								? target.path
