@@ -155,6 +155,7 @@ export interface InteractivePluginInstallRequest {
 	isScopeCurrent?: () => boolean;
 	revalidate?: () => Promise<boolean>;
 	onReview?: (review: ActionReview) => void;
+	onReady?: () => void;
 }
 
 export async function reviewInteractivePluginInstall(
@@ -218,7 +219,12 @@ export async function reviewInteractivePluginInstall(
 		},
 	});
 	if (setupResult) {
-		await personProfileService.reconcileFromCollectors(undefined, 0);
+		const writesProfile = handles.some(
+			handle =>
+				(handle.id === name || handle.plugin?.split("@")[0] === name) && handle.setupPlan?.profileFields.length,
+		);
+		if (writesProfile) await personProfileService.reconcileFromCollectors(undefined, 0);
+		if (loadsHere && setupResult.state === "ready") request.onReady?.();
 		const dependencies = prepared.target.dependencyPlan;
 		return [
 			installed,
@@ -228,6 +234,7 @@ export async function reviewInteractivePluginInstall(
 		].join("\n");
 	}
 	const nextAction = describeInteractiveInstallSetupNextAction(name, prepared.target);
+	if (loadsHere && !nextAction) request.onReady?.();
 	const result = nextAction ? `${installed}\nnext: ${nextAction}` : installed;
 	return catalogRevision === undefined ? result : `${result}\nResubmit your original request to retry.`;
 }

@@ -1,5 +1,7 @@
 const requestLead =
 	/^(?:(?:please|also|now|(?:can|could|would|will) you|(?:i|we) (?:want|need|would like) (?:you )?to|(?:i|we)['’]d like (?:you )?to)\s+)+/i;
+const toolLead =
+	/^(?:use|call|invoke|run)\s+(?:the\s+)?(?:chrome console tool(?:\s+chrome_console)?|chrome_console)\s+to\s+/i;
 const openAction = /^(?:open|launch|go to|navigate to|pull up|bring up|show(?: me)?|display|take me to)\s+/i;
 const inspectAction = /^(?:inspect|check|look at|take a look at|describe|what['’]s on|what is on)\s+/i;
 const followAction = /^(?:follow|open|click(?: on)?|navigate to)\s+/i;
@@ -21,9 +23,21 @@ export function chromeConsoleFollowup(text: string, view?: string): "audit-logs"
 
 const inspectionLink = /\b(?:from|in) (?:the )?(?:current|last|latest|previous) (?:chrome console )?inspection\b/i;
 
+/** Opening a page can justify acquiring the Chrome plugin. Session-only actions cannot. */
+export function chromeConsoleOpenIntent(text: string): boolean {
+	const specified = text.trim().replace(requestLead, "");
+	const request = specified.replace(toolLead, "");
+	if (!openAction.test(request) || nonConsoleTask.test(request)) return false;
+	const target = request.replace(openAction, "").replace(subjectLead, "");
+	return (
+		!reference.test(target) &&
+		(xcConsole.test(target) || (auditLogs.test(target) && (request !== specified || inChrome.test(target))))
+	);
+}
+
 /** Match the requested Console operation without inferring a view, range or link argument. */
 export function chromeConsoleIntent(text: string): boolean {
-	const request = text.trim().replace(requestLead, "");
+	const request = text.trim().replace(requestLead, "").replace(toolLead, "");
 	const subject = (action: RegExp) =>
 		action.test(request) ? request.replace(action, "").replace(subjectLead, "") : "";
 	if (nonConsoleTask.test(request)) return false;
@@ -31,12 +45,7 @@ export function chromeConsoleIntent(text: string): boolean {
 	const link = subject(followAction);
 	if (/^link\b/i.test(link) && (inspectionLink.test(link) || /\bchrome console\b/i.test(link))) return true;
 
-	const target = subject(openAction);
-	if (
-		(xcConsole.test(target) && !reference.test(target)) ||
-		(auditLogs.test(target) && inChrome.test(target) && !reference.test(target))
-	)
-		return true;
+	if (chromeConsoleOpenIntent(text)) return true;
 
 	const page = subject(inspectAction) || subject(closeAction);
 	return (chromeConsole.test(page) || xcConsole.test(page)) && !reference.test(page);
