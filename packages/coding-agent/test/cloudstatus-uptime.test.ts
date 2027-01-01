@@ -1392,25 +1392,45 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 		explorer.handleInput("\x1b[B");
 		explorer.handleInput("\r");
 	};
-	const countryInk = "\x1b[38;2;111;140;163m";
-	const subdivisionInk = "\x1b[38;2;137;153;175m";
+	const continentColor = [111, 140, 163] as const;
+	const countryColor = [227, 187, 121] as const;
+	const ink = (rgb: readonly number[]) => `\x1b[38;2;${rgb.join(";")}m`;
+	const continentInk = ink(continentColor);
+	const countryInk = ink(countryColor);
+	const subdivisionInk = ink([145, 191, 229]);
+	const containsTransitionInk = (lines: string[]) =>
+		[...lines.join("\n").matchAll(/\x1b\[38;2;(\d+);(\d+);(\d+)m/g)].some(match => {
+			const progress = (Number(match[1]) - continentColor[0]) / (countryColor[0] - continentColor[0]);
+			const between = (channel: 1 | 2) =>
+				continentColor[channel] + (countryColor[channel] - continentColor[channel]) * progress;
+			return (
+				progress > 0 &&
+				progress < 1 &&
+				Math.abs(Number(match[2]) - between(1)) <= 1 &&
+				Math.abs(Number(match[3]) - between(2)) <= 1
+			);
+		});
 	Bun.env.COLORTERM = "truecolor";
 	try {
 		await initTheme(false, "unicode");
 		const world = explorer.render(76).slice(1, -1);
-		expect(world.join("\n")).not.toContain(countryInk);
+		expect(world.join("\n")).not.toContain(continentInk);
 
 		selectNext();
 		const asia = explorer.render(76).slice(1, -1);
 		expect(Bun.stripANSI(asia[0]!)).toContain("Asia ·");
-		expect(asia.join("\n")).toContain(countryInk);
+		expect(asia.join("\n")).toContain(continentInk);
 		expect(asia.join("\n")).not.toContain(subdivisionInk);
 
 		reducedMotion = false;
 		selectNext();
-		await Bun.sleep(190);
-		const inFlight = explorer.render(76).slice(1, -1);
-		expect(inFlight.join("\n")).toContain(countryInk);
+		const transitionDeadline = Date.now() + 1600;
+		let inFlight = explorer.render(76).slice(1, -1);
+		while (!containsTransitionInk(inFlight) && Date.now() < transitionDeadline) {
+			await Bun.sleep(20);
+			inFlight = explorer.render(76).slice(1, -1);
+		}
+		expect(containsTransitionInk(inFlight)).toBe(true);
 		expect(inFlight).toHaveLength(asia.length);
 
 		const deadline = Date.now() + 1600;
