@@ -48,14 +48,14 @@ async function setup(response: (url: string, options?: RequestInit) => Response)
 	let manager = SessionManager.create(cwd, cwd);
 	const settings = {
 		get: (key: string) =>
-			key === "xcsh.contextAuthority"
-				? "context"
+			key === "xcsh.loginAuthority"
+				? "profile"
 				: key === "bash.environment"
 					? {
 							XCSH_API_URL: "https://fixture.test",
 							XCSH_API_TOKEN: "fixture-api-key",
 							XCSH_NAMESPACE: "lab",
-							XCSH_CONTEXT_NAME: "fixture",
+							XCSH_LOGIN_PROFILE: "fixture",
 						}
 					: undefined,
 	};

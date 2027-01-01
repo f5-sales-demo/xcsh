@@ -1,3 +1,4 @@
+# pylint: disable=no-name-in-module
 """Mutation tests for acceptance evidence, independent of the provider fixture."""
 
 import base64
@@ -415,7 +416,7 @@ def evidence():
                 {
                     "type": "toolCall",
                     "id": "context-1",
-                    "name": "xcsh_context",
+                    "name": "xcsh_login",
                     "arguments": {"action": "status"},
                 },
                 {
@@ -433,7 +434,7 @@ def evidence():
         {
             "role": "toolResult",
             "toolCallId": "context-1",
-            "toolName": "xcsh_context",
+            "toolName": "xcsh_login",
             "isError": False,
             "details": {
                 "activeContextName": CONTEXT_IDS["context-a"],
@@ -489,7 +490,7 @@ def evidence():
         }
     ]
     expected = {
-        "tools": ["xcsh_context", "xcsh_api"],
+        "tools": ["xcsh_login", "xcsh_api"],
         "namespace": "default",
         "context": "context-a",
         "profileId": CONTEXT_IDS["context-a"],
@@ -599,7 +600,7 @@ class ProfileFixtureTests(unittest.TestCase):
             recent = (
                 profile
                 / "config/agent/sessions/.tenant-workspaces"
-                / f"project-{project_id}.json"
+                / f"login-project-{project_id}.json"
             )
             assert json.loads(recent.read_text()) == [
                 {
@@ -609,12 +610,12 @@ class ProfileFixtureTests(unittest.TestCase):
                 }
             ]
             assert json.loads(
-                (profile / "xdg-config/xcsh/default_context.json").read_text()
+                (profile / "xdg-config/xcsh/default-login-profile.json").read_text()
             ) == {
                 "id": CONTEXT_IDS["context-a"],
                 "origin": fixture.urls["context-a"],
             }
-            assert "--context" not in args
+            assert "--login-profile" not in args
             assert "--session" not in args
 
 
@@ -712,7 +713,7 @@ class EvidenceValidationTests(unittest.TestCase):
             },
         )
         value[3].update(
-            tools=["xcsh_context", "bash", "xcsh_api"], shellValues=["NS=default"]
+            tools=["xcsh_login", "bash", "xcsh_api"], shellValues=["NS=default"]
         )
         with expected_rejection():
             e2e.validate_evidence(*value)
@@ -739,7 +740,7 @@ class EvidenceValidationTests(unittest.TestCase):
             },
         )
         value[3].update(
-            tools=["xcsh_context", "bash", "xcsh_api"], shellValues=["NS=default"]
+            tools=["xcsh_login", "bash", "xcsh_api"], shellValues=["NS=default"]
         )
         with expected_rejection():
             e2e.validate_evidence(*value)
@@ -816,7 +817,7 @@ class EvidenceValidationTests(unittest.TestCase):
         )
         value[2] = []
         value[3].update(
-            tools=["xcsh_context", "grep"],
+            tools=["xcsh_login", "grep"],
             requestCount=0,
             markers=[],
             grep="no-match",
@@ -841,7 +842,7 @@ class EvidenceValidationTests(unittest.TestCase):
         )
         value[2] = []
         value[3].update(
-            tools=["xcsh_context", "grep"],
+            tools=["xcsh_login", "grep"],
             requestCount=0,
             markers=[],
             grep="invalid",

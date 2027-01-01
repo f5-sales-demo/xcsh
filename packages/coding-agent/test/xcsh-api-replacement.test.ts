@@ -65,7 +65,7 @@ beforeEach(async () => {
 					? {
 							XCSH_API_URL: "https://example.test",
 							XCSH_API_TOKEN: "private-test-token",
-							XCSH_CONTEXT_NAME: "demo-app",
+							XCSH_LOGIN_PROFILE: "demo-app",
 						}
 					: undefined,
 		},

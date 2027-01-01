@@ -57,7 +57,7 @@ describe("/plugins setup", () => {
 			profileFields: [],
 			steps: [],
 			verification: [],
-			guidedAction: { kind: "context_wizard" as const },
+			guidedAction: { kind: "login_wizard" as const },
 		};
 		const activeEnvironment = {
 			XCSH_API_URL: "https://tenant.example.com",
@@ -129,7 +129,7 @@ describe("/plugins setup", () => {
 			profileFields: [],
 			steps: [],
 			verification: [],
-			guidedAction: { kind: "context_wizard" as const },
+			guidedAction: { kind: "login_wizard" as const },
 		};
 		const ctx = {
 			editor: { addToHistory: vi.fn(), setText: vi.fn() },

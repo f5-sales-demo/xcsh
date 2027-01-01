@@ -1,5 +1,5 @@
 import { expect, test, vi } from "bun:test";
-import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,12 +13,12 @@ import {
 	type NamespaceTransport,
 	type NamespaceWrite,
 	ProfileStore,
-	parseContextHandoff,
+	parseLoginHandoff,
 	prepareNamespaceReview,
-	serializeContextHandoff,
+	serializeLoginHandoff,
 	verifyProfileSelection,
-} from "../src/contexts";
-import { withBunProfileLock } from "../src/contexts-bun";
+} from "../src/login";
+import { withBunProfileLock } from "../src/login-bun";
 
 const origin = "https://synthetic.example.test";
 const profile = { apiUrl: origin, apiToken: "fixture-api-key", defaultNamespace: "default" };
@@ -39,7 +39,7 @@ test("Node and Bun share UUID profile storage, the writer lock, and SCIM revisio
 		const file = join(root, `scenario-${scenario++}.cjs`);
 		writeFileSync(file, script, { mode: 0o600 });
 		return Bun.spawn(
-			[nodeBinary, file, fileURLToPath(new URL("../dist/contexts.cjs", import.meta.url)), root, ...args],
+			[nodeBinary, file, fileURLToPath(new URL("../dist/login.cjs", import.meta.url)), root, ...args],
 			{
 				stdio: ["ignore", "pipe", "pipe"],
 			},
@@ -107,6 +107,25 @@ test("Node and Bun share UUID profile storage, the writer lock, and SCIM revisio
 	}
 });
 
+test("old profile storage and export bundles cannot activate a login profile", async () => {
+	const root = mkdtempSync(join(tmpdir(), "xcsh-login-break-"));
+	const store = new ProfileStore(root, withBunProfileLock);
+	const id = "00000000-0000-4000-8000-000000000001";
+	const record = { id, kind: "connection", version: 4, apiUrl: origin, apiToken: profile.apiToken };
+	try {
+		mkdirSync(join(root, "contexts"));
+		writeFileSync(join(root, "contexts", `${id}.json`), JSON.stringify(record));
+		expect(await store.listContexts()).toEqual([]);
+		expect(() => store.selectProfile(id)).toThrow();
+		expect(() =>
+			store.prepareImport({ version: 2, tokensMasked: false, contexts: [record] }, { overwrite: false }),
+		).toThrow();
+		expect(readdirSync(join(root, "contexts"))).toEqual([`${id}.json`]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("prepared imports expose only a redacted preview and reject stale approvals", async () => {
 	const root = mkdtempSync(join(tmpdir(), "xcsh-context-import-"));
 	const store = new ProfileStore(root, withBunProfileLock);
@@ -116,11 +135,11 @@ test("prepared imports expose only a redacted preview and reject stale approvals
 	const saved = (id: string, apiToken: string) => ({
 		id,
 		kind: "connection",
-		version: 4,
+		version: 5,
 		apiUrl: origin,
 		apiToken,
 	});
-	const bundle = (contexts: ReturnType<typeof saved>[]) => ({ version: 2, tokensMasked: false, contexts });
+	const bundle = (contexts: ReturnType<typeof saved>[]) => ({ version: 3, tokensMasked: false, profiles: contexts });
 	try {
 		await store.importContexts(bundle([saved(replaced, "old-key"), saved(skipped, "same-key")]), {
 			overwrite: false,
@@ -148,7 +167,7 @@ test("prepared imports expose only a redacted preview and reject stale approvals
 
 		const current = store.prepareImport(source, { overwrite: true });
 		// The approved proposal is detached from subsequent caller mutation.
-		source.contexts[0]!.apiToken = "mutated-after-review";
+		source.profiles[0]!.apiToken = "mutated-after-review";
 		expect(await current.commit()).toEqual({ imported: [added], overwritten: [replaced], skipped: [skipped] });
 		expect(store.resolveTarget({ name: replaced }).apiToken).toBe("replacement-private-key");
 		expect(store.resolveTarget({ name: added }).apiToken).toBe("addition-private-key");
@@ -166,16 +185,16 @@ test("handoff round-trips only profile, origin, tenant and namespace metadata", 
 		namespace: "test-ns",
 		token: "private",
 	};
-	const wire = serializeContextHandoff({ selection, suppressInherited: true });
+	const wire = serializeLoginHandoff({ selection, suppressInherited: true });
 	expect(wire).not.toContain("server-route");
 	expect(wire).not.toContain("private");
-	expect(parseContextHandoff(wire).selection).toEqual({
+	expect(parseLoginHandoff(wire).selection).toEqual({
 		profileId: selection.profileId,
 		origin,
 		tenant: { kind: "managed", tenantId: "managed-123" },
 		namespace: "test-ns",
 	});
-	expect(() => parseContextHandoff(wire.replace(origin, "http://synthetic.example.test"))).toThrow();
+	expect(() => parseLoginHandoff(wire.replace(origin, "http://synthetic.example.test"))).toThrow();
 });
 
 test("namespace review rejects changed resources and reads back an ambiguous mutation without retrying", async () => {

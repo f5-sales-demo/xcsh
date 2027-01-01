@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { getXCSHConfigDir, getXCSHDefaultContextPath } from "@f5-sales-demo/pi-utils/dirs";
+import { getXCSHConfigDir, getXCSHDefaultLoginProfilePath } from "@f5-sales-demo/pi-utils/dirs";
 import {
 	isContextId,
 	newContextId,
@@ -44,7 +44,7 @@ export function profileDirectoryWarnings(listing: ContextChoiceListing): string[
 
 export const CURRENT_SCHEMA_VERSION = SAVED_CONNECTION_VERSION;
 
-export const CURRENT_EXPORT_VERSION = 2;
+export const CURRENT_EXPORT_VERSION = 3;
 
 export interface ExportBundle {
 	/** Export format version — distinct from per-context XCSHContext.version (schema version). */
@@ -53,7 +53,7 @@ export interface ExportBundle {
 	/** When true, importContexts rejects this bundle. */
 	tokensMasked: boolean;
 	/** Same shape as on-disk context JSON. Tokens masked iff tokensMasked=true. */
-	contexts: ReturnType<typeof savedProfile>[];
+	profiles: ReturnType<typeof savedProfile>[];
 }
 
 export interface ImportResult {
@@ -283,7 +283,7 @@ export class ProfileStore {
 		} catch {
 			// JSON parser and file errors can contain untrusted profile data.
 		}
-		throw new ContextError(`Profile '${target.name}' was not found or is invalid. Run /context list.`);
+		throw new ContextError(`Profile '${target.name}' was not found or is invalid. Run /login list.`);
 	}
 
 	resolveTarget(target: ContextTarget): XCSHContext {
@@ -329,11 +329,11 @@ export class ProfileStore {
 	): { origin: string; token: string } {
 		const binding = this.getScimBinding(target, expected);
 		if (binding.revision !== admittedRevision)
-			throw new ContextError("Saved context changed. Select it again before using SCIM.");
+			throw new ContextError("Saved login profile changed. Select it again before using SCIM.");
 		const token = new ScimCredentialStore(this.#configDir).read(binding);
 		if (!token)
 			throw new ContextError(
-				"No SCIM credential for this context. Use `xcsh context scim SELECTOR set --token-stdin`.",
+				"No SCIM credential for this context. Use `xcsh login scim SELECTOR set --token-stdin`.",
 			);
 		return { origin: binding.origin, token };
 	}
@@ -346,7 +346,7 @@ export class ProfileStore {
 	): Promise<ScimManagementResult> {
 		const resolveBinding = () => {
 			if (expected !== undefined && this.reviewTarget(target).raw !== expected)
-				throw new ContextError("Saved context changed. Select it again before managing SCIM.");
+				throw new ContextError("Saved login profile changed. Select it again before managing SCIM.");
 			return this.getScimBinding(target);
 		};
 		const store = new ScimCredentialStore(this.#configDir);
@@ -390,11 +390,11 @@ export class ProfileStore {
 		const choices: ContextChoice[] = [];
 		let files: string[];
 		try {
-			files = fs.readdirSync(this.contextsDir);
+			files = fs.readdirSync(this.loginProfilesDir);
 		} catch (error) {
 			return (error as NodeJS.ErrnoException).code === "ENOENT"
 				? { choices }
-				: { choices, unreadable: this.contextsDir };
+				: { choices, unreadable: this.loginProfilesDir };
 		}
 		for (const file of files.filter(file => file.endsWith(".json")).sort()) {
 			const name = file.slice(0, -5);
@@ -430,15 +430,15 @@ export class ProfileStore {
 		const matches = listing.choices.filter(({ context }) => context && contextMatchesSelector(context, selector));
 		if (matches.length > 1)
 			throw new ContextError(
-				`Ambiguous context. Choose ${matches.map(choice => contextSelector(choice.context!)).join(", ")}.`,
+				`Ambiguous login profile. Choose ${matches.map(choice => contextSelector(choice.context!)).join(", ")}.`,
 			);
-		if (!matches[0]) throw new ContextError("Context not found or invalid. Run /context list.");
+		if (!matches[0]) throw new ContextError("Login profile not found or invalid. Run /login list.");
 		return matches[0].context!;
 	}
 
 	protected readDefault(): { id: string; origin: string } | null {
 		try {
-			const raw = readSavedFile(this.defaultContextPath);
+			const raw = readSavedFile(this.defaultLoginProfilePath);
 			if (raw === null) return null;
 			const record = JSON.parse(raw);
 			if (
@@ -450,7 +450,7 @@ export class ProfileStore {
 		} catch {
 			// Treat malformed and unreadable selections as unavailable.
 		}
-		throw new ContextError("Saved default is invalid. Use xcsh context default SELECTOR or --clear.");
+		throw new ContextError("Saved default is invalid. Use xcsh login default SELECTOR or --clear.");
 	}
 
 	getDefault(): { id: string; selector: string; origin: string } | null {
@@ -465,12 +465,12 @@ export class ProfileStore {
 	setDefault(selector: string | null): ReturnType<ProfileStore["getDefault"]> {
 		return this.#withProfileLock(() => {
 			if (selector === null) {
-				fs.rmSync(this.defaultContextPath, { force: true });
+				fs.rmSync(this.defaultLoginProfilePath, { force: true });
 				return null;
 			}
 			const profile = this.selectProfile(selector);
 			this.#commitFiles(
-				new Map([[this.defaultContextPath, JSON.stringify({ id: profile.name, origin: profile.apiUrl })]]),
+				new Map([[this.defaultLoginProfilePath, JSON.stringify({ id: profile.name, origin: profile.apiUrl })]]),
 			);
 			return { id: profile.name, selector: contextSelector(profile), origin: profile.apiUrl };
 		});
@@ -491,12 +491,12 @@ export class ProfileStore {
 		this.validateContextName(target.name);
 		if (context.name !== target.name) throw new ContextError("Saved profile ID cannot change.");
 		const payload = this.#validateContextShape(savedProfile(context), target.name);
-		if (!payload) throw new ContextError("Invalid v4 profile configuration.");
+		if (!payload) throw new ContextError("Invalid login profile configuration.");
 		this.#withProfileLock(() => {
 			const file = this.targetPath(target);
 			const current = readSavedFile(file);
 			if (current !== expected)
-				throw new ContextError("Saved context changed. Reopen the editor to review the current values.");
+				throw new ContextError("Saved login profile changed. Reopen the editor to review the current values.");
 			const prior = current === null ? undefined : this.resolveTarget(target);
 			if (prior && prior.apiUrl !== payload.apiUrl && prior.apiToken === payload.apiToken)
 				throw new ContextError("Provide a new API token when changing the tenant endpoint.");
@@ -513,15 +513,15 @@ export class ProfileStore {
 
 	targetPath(target: ContextTarget): string {
 		this.validateContextName(target.name);
-		return path.join(this.contextsDir, `${target.name}.json`);
+		return path.join(this.loginProfilesDir, `${target.name}.json`);
 	}
 
-	get contextsDir(): string {
-		return path.join(this.#configDir, "contexts");
+	get loginProfilesDir(): string {
+		return path.join(this.#configDir, "login-profiles");
 	}
 
-	get defaultContextPath(): string {
-		return getXCSHDefaultContextPath(this.#configDir);
+	get defaultLoginProfilePath(): string {
+		return getXCSHDefaultLoginProfilePath(this.#configDir);
 	}
 
 	protected inventory(): XCSHContext[] {
@@ -545,7 +545,7 @@ export class ProfileStore {
 			const original = readSavedFile(file);
 			if (original === null) throw new ContextError(`Profile '${name}' was not found.`);
 			if (expected !== undefined && original !== expected)
-				throw new ContextError("Saved context changed. Review it again.");
+				throw new ContextError("Saved login profile changed. Review it again.");
 			const binding = this.#inlineScimBinding(file, original);
 			fs.unlinkSync(file);
 			this.#retireScimBinding(binding);
@@ -613,22 +613,22 @@ export class ProfileStore {
 			version: CURRENT_EXPORT_VERSION,
 			exportedAt: new Date().toISOString(),
 			tokensMasked: !opts.includeToken,
-			contexts: cloned.map(context => savedProfile(context)),
+			profiles: cloned.map(context => savedProfile(context)),
 		};
 	}
 
 	prepareImport(bundle: unknown, opts: { overwrite: boolean }): PreparedProfileImport {
 		if (!bundle || typeof bundle !== "object" || Array.isArray(bundle))
 			throw new ContextError("Import bundle must be a JSON object.");
-		const { version, tokensMasked, contexts } = bundle as Record<string, unknown>;
-		if (version !== CURRENT_EXPORT_VERSION || typeof tokensMasked !== "boolean" || !Array.isArray(contexts))
+		const { version, tokensMasked, profiles } = bundle as Record<string, unknown>;
+		if (version !== CURRENT_EXPORT_VERSION || typeof tokensMasked !== "boolean" || !Array.isArray(profiles))
 			throw new ContextError(
-				`Invalid import bundle. Expected version ${CURRENT_EXPORT_VERSION}, tokensMasked, and contexts.`,
+				`Invalid import bundle. Expected version ${CURRENT_EXPORT_VERSION}, tokensMasked, and profiles.`,
 			);
 		if (tokensMasked) throw new ContextError("Bundle contains masked tokens. Re-export with --include-token.");
 
 		const proposed = new Map<string, XCSHContext>();
-		for (const [index, raw] of contexts.entries()) {
+		for (const [index, raw] of profiles.entries()) {
 			const id = raw?.id;
 			const profile = isContextId(id) && this.#validateContextShape(structuredClone(raw), id);
 			if (!profile)

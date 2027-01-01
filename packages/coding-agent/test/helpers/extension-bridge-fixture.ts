@@ -5,14 +5,14 @@ import { EXTENSION_ID } from "../../src/browser/extension-identity";
 const BROWSER_SESSION: BridgeSessionInfo = {
 	tenant: "example-corp",
 	env: "staging",
-	contextBound: true,
+	loginBound: true,
 	sessionId: "tab-7",
 };
 
 const OFFICE_SESSION: BridgeSessionInfo = {
 	tenant: "example-corp",
 	env: "staging",
-	contextBound: true,
+	loginBound: true,
 	sessionId: null,
 };
 

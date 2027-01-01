@@ -618,7 +618,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				continuedNamespace !== environment.XCSH_NAMESPACE ||
 				current.tenant !== continuation.prior.configurationScope?.tenant
 			)
-				return this.#clarification("Which load balancer should I verify in the current XC context?");
+				return this.#clarification("Which load balancer should I verify in the current XC login profile?");
 			const prior = continuation.prior;
 			if (configurationOnly || continuation.intent === "remaining" || !prior.listenerBatch?.remaining.length)
 				return this.#finish({
@@ -769,7 +769,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 					coverage: "unavailable" as const,
 					listener: [],
 					pools: [],
-					gaps: ["Activate an XC context with a valid namespace to read the load balancer."],
+					gaps: ["Activate an XC login profile with a valid namespace to read the load balancer."],
 					schemaVersion: "unavailable",
 				};
 			}
@@ -984,7 +984,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			details: report,
 		});
 		if (!resourceName(namespace)) {
-			report.inventory = unavailableInventory("unavailable", "Activate an XC context with a valid namespace.");
+			report.inventory = unavailableInventory("unavailable", "Activate an XC login profile with a valid namespace.");
 			return finish();
 		}
 		report.configurationScope = xcshRequestScope(
@@ -1010,7 +1010,10 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const tenant = report.configurationScope.tenant;
 		report.inventory = client
 			? await auditInventory(client, namespace, active, signal, tenant)
-			: unavailableInventory(namespace, "Activate an authenticated XC context to read the load balancer inventory.");
+			: unavailableInventory(
+					namespace,
+					"Activate an authenticated XC login profile to read the load balancer inventory.",
+				);
 		if (allowProbes && intent !== "list" && intent !== "assess" && client) {
 			const api = new URL(execution.environment.XCSH_API_URL!);
 			const scope = createHash("sha256")
@@ -1021,7 +1024,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 						tenant,
 						namespace,
 						execution.delegatedTenant?.tenantId,
-						execution.environment.XCSH_CONTEXT_NAME,
+						execution.environment.XCSH_LOGIN_PROFILE,
 					]),
 				)
 				.digest("hex");

@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { RegisteredTool } from "../extensibility/extensions/types";
 import { type ContextExecutionSnapshot, contextExecutionScope } from "../services/context-execution";
-import { XCSH_API_URL, XCSH_CONTEXT_NAME } from "../services/xcsh-env";
+import { XCSH_API_URL, XCSH_LOGIN_PROFILE } from "../services/xcsh-env";
 import { type XcshRequestScope, xcshRequestScope } from "../services/xcsh-request-scope";
 import type { ReadToolDetails } from "../tools/read";
 import type { XcshApiReadOutcome, XcshApiToolDetails } from "../tools/xcsh-api";
@@ -83,7 +83,7 @@ function bindXcshRead(
 		objectName,
 		expected: {
 			url: endpoint.origin + endpoint.pathname.replace(/\/+$/, "") + path,
-			contextName: execution.environment[XCSH_CONTEXT_NAME],
+			contextName: execution.environment[XCSH_LOGIN_PROFILE],
 			contextScope: contextExecutionScope(execution),
 			scope: xcshRequestScope(execution, [path]),
 		},

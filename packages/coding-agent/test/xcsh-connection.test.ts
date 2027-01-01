@@ -61,7 +61,7 @@ it("uses one connection for operating and managed scopes and rejects a reused ro
 	const target = { name: connection.name } as const;
 	const file = svc.targetPath(target);
 	const saved = fs.readFileSync(file, "utf8");
-	expect(JSON.parse(saved)).toMatchObject({ kind: "connection", version: 4, id: target.name, apiUrl, apiToken });
+	expect(JSON.parse(saved)).toMatchObject({ kind: "connection", version: 5, id: target.name, apiUrl, apiToken });
 	expect(JSON.parse(saved)).not.toHaveProperty("delegatedTenant");
 	expect(JSON.parse(saved)).not.toHaveProperty("defaultNamespace");
 	expect(svc.selectTarget("operating")).toEqual(target);
@@ -163,7 +163,7 @@ it("keeps journal ownership across key rotation, route rename, and namespace cha
 	session.appendContextChange(global.name, "operating", "default", apiUrl, {
 		owner: svc.getStatus().activeContextBinding!,
 	});
-	expect(session.getHeader()?.contextBinding).toEqual(owner);
+	expect(session.getHeader()?.loginBinding).toEqual(owner);
 	expect(session.getContextBinding()).toBeUndefined();
 });
 

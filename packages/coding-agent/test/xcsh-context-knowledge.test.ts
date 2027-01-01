@@ -32,7 +32,7 @@ describe("ContextService knowledge sources", () => {
 		ContextService._resetForTest();
 		testDir = path.join(os.tmpdir(), `xcsh-test-knowledge-${Snowflake.next()}`);
 		xcshConfigDir = path.join(testDir, "xcsh");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 		fs.mkdirSync(projectDir, { recursive: true });
@@ -79,7 +79,7 @@ describe("ContextService knowledge sources", () => {
 
 		const importDir = path.join(testDir, "import");
 		const importConfigDir = path.join(importDir, "xcsh");
-		fs.mkdirSync(path.join(importConfigDir, "contexts"), { recursive: true });
+		fs.mkdirSync(path.join(importConfigDir, "login-profiles"), { recursive: true });
 		ContextService._resetForTest();
 		_resetSettingsForTest();
 		await Settings.init({ cwd: projectDir, agentDir, inMemory: true });

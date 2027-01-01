@@ -34,7 +34,7 @@ async function updateInventoryCard(ctx: InteractiveModeContext, card: InventoryC
 
 async function openInventoryColumns(ctx: InteractiveModeContext) {
 	const current = ctx.session.getInventoryCard();
-	if (!current) return ctx.showWarning("Run /inventory in this XC context first.");
+	if (!current) return ctx.showWarning("Run /inventory in this XC login profile first.");
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
 	const route = current.query.routeId ? consoleInventoryRoute(current.query.routeId) : undefined;
 	const fields = route
@@ -128,7 +128,7 @@ export async function handleInventoryCommand(args: string, ctx: InteractiveModeC
 	if (args === "columns") return openInventoryColumns(ctx);
 	if (args === "details") {
 		const card = ctx.session.getInventoryCard();
-		if (!card) return ctx.showWarning("Run /inventory in this XC context first.");
+		if (!card) return ctx.showWarning("Run /inventory in this XC login profile first.");
 		return openInventoryDetails(ctx, card);
 	}
 	if (/^routes(?:\s|$)/.test(args)) {

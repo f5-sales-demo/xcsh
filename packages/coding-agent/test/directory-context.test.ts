@@ -58,7 +58,7 @@ describe("directory context", () => {
 			file,
 			JSON.stringify({
 				id: target.name,
-				version: 4,
+				version: 5,
 				kind: "connection",
 				apiUrl: target.origin,
 				apiToken: "fixture",
@@ -119,7 +119,7 @@ describe("directory context", () => {
 		const { getSessionsDir, normalizePathForComparison } = await import("@f5-sales-demo/pi-utils");
 		rememberTenantSelection(cwd, root.path(), recent(global));
 		const project = createHash("sha256").update(normalizePathForComparison(cwd)).digest("hex");
-		const file = path.join(getSessionsDir(root.path()), ".tenant-workspaces", `project-${project}.json`);
+		const file = path.join(getSessionsDir(root.path()), ".tenant-workspaces", `login-project-${project}.json`);
 		fs.writeFileSync(file, JSON.stringify([{ target: { name: local.name } }, recent(global)]));
 		expect(latestTenantSelection(cwd, root.path())).toBeNull();
 		expect(
@@ -137,7 +137,7 @@ describe("directory context", () => {
 			service.targetPath(global),
 			JSON.stringify({
 				id: global.name,
-				version: 4,
+				version: 5,
 				kind: "connection",
 				apiUrl: "https://global.other.test",
 				apiToken: "fixture",
@@ -174,7 +174,7 @@ describe("directory context", () => {
 		}
 		await activateInteractiveStartupContext(service, cwd, { restored: unbound, remembered: recent(global) });
 		expect(service.activeTarget).toBeNull();
-		expect(Settings.instance.get("xcsh.contextAuthority")).toBe("environment");
+		expect(Settings.instance.get("xcsh.loginAuthority")).toBe("environment");
 		expect(Settings.instance.get("bash.environment")).not.toHaveProperty("XCSH_API_TOKEN");
 		await Promise.all([session.close(), resumed.close(), fork.close()]);
 	});

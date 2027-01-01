@@ -60,6 +60,31 @@ describe("loadEntriesFromFile", () => {
 		expect(entries[1].type).toBe("message");
 	});
 
+	it("filters retired F5 journals from discovery and refuses explicit replay", async () => {
+		const ordinary = path.join(tempDir, "ordinary.jsonl");
+		const formerHeader = path.join(tempDir, "old-header.jsonl");
+		const formerEntry = path.join(tempDir, "old-entry.jsonl");
+		const header = { type: "session", id: "ordinary", timestamp: "2027-01-01T00:00:00Z", cwd: tempDir };
+		fs.writeFileSync(ordinary, JSON.stringify(header) + "\n");
+		fs.writeFileSync(formerHeader, JSON.stringify({ ...header, id: "old-header", contextBinding: {} }) + "\n");
+		fs.writeFileSync(
+			formerEntry,
+			JSON.stringify({ ...header, id: "old-entry" }) +
+				"\n" +
+				JSON.stringify({ type: "message", message: { role: "user", content: "x".repeat(5000) } }) +
+				"\n" +
+				JSON.stringify({ type: "context_change" }) +
+				"\n",
+		);
+		fs.utimesSync(ordinary, 1, 1);
+		expect(await findMostRecentSession(tempDir, undefined, tempDir)).toBe(ordinary);
+		expect(await resolveResumableSession("old-entry", tempDir, tempDir)).toBeUndefined();
+		await expect(SessionManager.open(formerHeader)).rejects.toThrow("retired F5 login binding");
+		await expect(SessionManager.forkFrom(formerEntry, tempDir)).rejects.toThrow("retired F5 login binding");
+		expect(fs.existsSync(formerHeader)).toBe(true);
+		expect(fs.existsSync(formerEntry)).toBe(true);
+	});
+
 	it("skips malformed lines but keeps valid ones", async () => {
 		const file = path.join(tempDir, "mixed.jsonl");
 		fs.writeFileSync(

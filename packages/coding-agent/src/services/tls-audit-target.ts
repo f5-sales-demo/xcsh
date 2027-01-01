@@ -7,8 +7,8 @@ export const tlsListenerSelectionQuestion =
 
 const chooseTarget = "Which HTTPS URL, DNS name, or XC load balancer should I audit?";
 const chooseLoadBalancer = "Which XC load balancer should I audit?";
-const confirmContext = "Which load balancer and namespace should I audit in the current XC context?";
-export const inventoryContextQuestion = "Should I start a new load balancer inventory in the current XC context?";
+const confirmContext = "Which load balancer and namespace should I audit in the current XC login profile?";
+export const inventoryContextQuestion = "Should I start a new load balancer inventory in the current XC login profile?";
 export const TLS_AUDIT_STATUS = "tls-audit-status";
 
 const nameFirstLoadBalancer =
@@ -110,10 +110,10 @@ export function isLoadBalancerInventoryResult(details: unknown): boolean {
 export function previousTlsInventory(branch: readonly SessionEntry[], question?: string) {
 	const transitions: ContextChangeEntry[] = [];
 	for (const [index, entry] of precedingTlsTurnEntries(branch, question)) {
-		if (entry.type === "context_change") transitions.push(entry);
+		if (entry.type === "login_change") transitions.push(entry);
 		if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
 		const { toolName, details } = entry.message;
-		const context = branch.slice(0, index).findLast(entry => entry.type === "context_change");
+		const context = branch.slice(0, index).findLast(entry => entry.type === "login_change");
 		const changed = transitions.some(later => !context || !sameContext(context, later));
 		if (toolName === "tls_audit" && !entry.message.isError) {
 			const report = details as TlsAuditReport | undefined;
@@ -350,7 +350,7 @@ function previousNamedBalancer(question: string, branch: readonly SessionEntry[]
 	if (precedingTlsAudit(branch, question)?.configuration) return;
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index]!;
-		if (entry.type === "context_change") return;
+		if (entry.type === "login_change") return;
 		const text = userText(entry);
 		if (!text) continue;
 		if (mentionsAlternatives(text) || endpointsIn(text).size) return;
@@ -394,7 +394,7 @@ function precedingTlsAudit(
 	allowContextChange = false,
 ): TlsAuditReport | undefined {
 	for (const [, entry] of precedingTlsTurnEntries(branch, currentQuestion)) {
-		if (!allowContextChange && entry.type === "context_change") return;
+		if (!allowContextChange && entry.type === "login_change") return;
 		if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.isError) continue;
 		if (entry.message.toolName === "tls_audit") {
 			const report = entry.message.details as TlsAuditReport | undefined;
@@ -419,7 +419,7 @@ export function tlsRemediationBaseline(question: string, branch: readonly Sessio
 	let target: string | undefined;
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index]!;
-		if (entry.type === "context_change") return;
+		if (entry.type === "login_change") return;
 		if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== "tls_audit")
 			continue;
 		const report = entry.message.details as TlsAuditReport | undefined;
@@ -467,7 +467,7 @@ export function otherTlsAuthority(question: string, branch: readonly SessionEntr
 	if (recent?.length !== 1) return;
 	const selected = recent[0]!.target;
 	for (const entry of [...branch].reverse()) {
-		if (entry.type === "context_change") return;
+		if (entry.type === "login_change") return;
 		const text = userText(entry);
 		if (!text) continue;
 		const candidates = endpointsIn(text);
@@ -532,7 +532,7 @@ export function tlsEvidenceMode(
 		: branch.length;
 	for (let index = (end < 0 ? branch.length : end) - 1; index >= 0; index--) {
 		const entry = branch[index]!;
-		if (entry.type === "context_change") break;
+		if (entry.type === "login_change") break;
 		const text = userText(entry);
 		if (!text) continue;
 		const previous = namedBalancersIn(text);
@@ -725,7 +725,7 @@ export function* precedingTlsTurnEntries(
 	const end =
 		userIndex >= 0 &&
 		userText(branch[userIndex]!)?.trim() === currentQuestion?.trim() &&
-		!branch.slice(userIndex + 1).some(entry => entry.type === "context_change")
+		!branch.slice(userIndex + 1).some(entry => entry.type === "login_change")
 			? userIndex
 			: branch.length;
 	let status = false;
@@ -790,7 +790,7 @@ export function clarifyTlsAuditTarget(
 			(!namespace || namespace === activeNamespace)
 		)
 			return;
-		return "Which failed TLS audit should I verify in the current XC context?";
+		return "Which failed TLS audit should I verify in the current XC login profile?";
 	}
 	if (mode === "configuration" && namesDifferentLoadBalancer(question, loadBalancer)) return chooseLoadBalancer;
 	const bare = barePqcBalancer(question);
@@ -844,7 +844,7 @@ export function clarifyTlsAuditTarget(
 	const history: { text: string; context?: ContextChangeEntry; index: number }[] = [];
 	let context: ContextChangeEntry | undefined;
 	for (const [index, entry] of branch.entries()) {
-		if (entry.type === "context_change") context = entry;
+		if (entry.type === "login_change") context = entry;
 		const text = userText(entry);
 		if (text !== undefined) history.push({ text, context, index });
 	}
@@ -870,7 +870,7 @@ export function clarifyTlsAuditTarget(
 		if (loadBalancer && (!currentBalancer || !currentNamespace)) {
 			const contextChanged = branch
 				.slice(prior.index + 1)
-				.some(entry => entry.type === "context_change" && (!prior.context || !sameContext(prior.context, entry)));
+				.some(entry => entry.type === "login_change" && (!prior.context || !sameContext(prior.context, entry)));
 			if (contextChanged) return confirmContext;
 		}
 		return;

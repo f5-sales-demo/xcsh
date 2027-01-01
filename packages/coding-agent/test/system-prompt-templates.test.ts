@@ -436,7 +436,7 @@ describe("system Handlebars prompt templates", () => {
 		expect(template).toContain("Never guess a namespace, provider type, module provider, or version");
 	});
 
-	test("custom-system-prompt renders the F5 XC context block when context is present", async () => {
+	test("custom-system-prompt renders the F5 XC login profile block when context is present", async () => {
 		const templatePath = path.join(systemPromptsDir, "custom-system-prompt.md");
 		const template = await Bun.file(templatePath).text();
 		const rendered = prompt.render(template, {
@@ -460,7 +460,7 @@ describe("system Handlebars prompt templates", () => {
 		expect(rendered).toContain("**MUST** use this URL as the base");
 	});
 
-	test("custom-system-prompt omits the F5 XC context block when context is absent", async () => {
+	test("custom-system-prompt omits the F5 XC login profile block when context is absent", async () => {
 		const templatePath = path.join(systemPromptsDir, "custom-system-prompt.md");
 		const template = await Bun.file(templatePath).text();
 		const rendered = prompt.render(template, { ...baseRenderContext, context: undefined });
@@ -468,7 +468,7 @@ describe("system Handlebars prompt templates", () => {
 		expect(rendered).not.toContain("All F5 XC operations should target");
 	});
 
-	test("system-prompt renders the F5 XC context block when context is present", async () => {
+	test("system-prompt renders the F5 XC login profile block when context is present", async () => {
 		const templatePath = path.join(systemPromptsDir, "system-prompt.md");
 		const template = await Bun.file(templatePath).text();
 		const rendered = prompt.render(template, {
@@ -492,7 +492,7 @@ describe("system Handlebars prompt templates", () => {
 		expect(rendered).toContain("**MUST** use this URL as the base");
 	});
 
-	test("system-prompt omits the F5 XC context block when context is absent", async () => {
+	test("system-prompt omits the F5 XC login profile block when context is absent", async () => {
 		const templatePath = path.join(systemPromptsDir, "system-prompt.md");
 		const template = await Bun.file(templatePath).text();
 		const rendered = prompt.render(template, { ...baseRenderContext, context: undefined });

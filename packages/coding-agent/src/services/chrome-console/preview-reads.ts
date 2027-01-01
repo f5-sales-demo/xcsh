@@ -12,7 +12,7 @@ function describeIssue(operation: string, issue: Issue): string {
 	if (issue === "pending") return `${operation} was still loading.`;
 	if (issue === "interrupted") return `${operation} was interrupted. Reopen the view to retry.`;
 	if (issue === 401 || issue === 403) {
-		return `${operation} failed (HTTP ${issue}). Check the active /context and its API token permissions.`;
+		return `${operation} failed (HTTP ${issue}). Check the active /login and its API token permissions.`;
 	}
 	if (issue === 429) return `${operation} was rate limited (HTTP 429). Wait before reopening the view.`;
 	if (issue >= 500) return `${operation} failed (HTTP ${issue}). Reopen the view to retry.`;

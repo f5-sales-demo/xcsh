@@ -11,7 +11,7 @@ const scopedRead: ExtensionFactory = pi => {
 	let attempts = 0;
 	writeFileSync("read-guard-ready", "", { mode: 0o600 });
 	pi.on("tool_call", async (event, ctx) => {
-		const selection = ctx.sessionManager.getEntries().findLast(entry => entry.type === "context_change");
+		const selection = ctx.sessionManager.getEntries().findLast(entry => entry.type === "login_change");
 		attempts++;
 		writeFileSync("read-attempts.json", JSON.stringify({ attempts }), { mode: 0o600 });
 		const input = event.input as Record<string, unknown>;

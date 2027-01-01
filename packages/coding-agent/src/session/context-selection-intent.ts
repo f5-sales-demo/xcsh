@@ -1,8 +1,8 @@
 const ACTIVATION_PATTERNS = [
-	/\b(?:apply|load|select|use)\s+(?:the\s+)?(?:(?:xcsh|tenant)\s+)?(?!(?:a|active|an|current|that|the|this)\b)[a-z0-9][a-z0-9_%:@.-]*\s+context\b/giu,
-	/\b(?:apply|load|select|use)\s+(?:the\s+)?(?:xcsh\s+)?context(?:\s+(?:called|named))?\s+(?!(?:for|in|to|with)\b)[a-z0-9][a-z0-9_%:@.-]*\b/giu,
-	/\bswitch\s+(?:the\s+)?(?:(?:xcsh|tenant)\s+)?context\s+to\s+[a-z0-9][a-z0-9_%:@.-]*\b/giu,
-	/\bswitch\s+to\s+(?:the\s+)?[a-z0-9][a-z0-9_%:@.-]*\s+context\b/giu,
+	/\b(?:apply|load|select|use)\s+(?:the\s+)?(?:(?:xcsh|f5)\s+)?(?!(?:a|active|an|current|that|the|this)\b)[a-z0-9][a-z0-9_%:@.-]*\s+login\s+profile\b/giu,
+	/\b(?:apply|load|select|use)\s+(?:the\s+)?(?:(?:xcsh|f5)\s+)?login\s+profile(?:\s+(?:called|named))?\s+(?!(?:for|in|to|with)\b)[a-z0-9][a-z0-9_%:@.-]*\b/giu,
+	/\bswitch\s+(?:the\s+)?(?:(?:xcsh|f5)\s+)?login\s+profile\s+to\s+[a-z0-9][a-z0-9_%:@.-]*\b/giu,
+	/\bswitch\s+to\s+(?:the\s+)?[a-z0-9][a-z0-9_%:@.-]*\s+login\s+profile\b/giu,
 ];
 
 function delegatedInput(value: string): string {
@@ -12,7 +12,7 @@ function delegatedInput(value: string): string {
 	return input.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 }
 
-/** True only for an explicit request to change the active saved tenant context. */
+/** True only for an explicit request to change the active F5 login profile. */
 export function requestsContextActivation(value: string): boolean {
 	const text = delegatedInput(value);
 	for (const pattern of ACTIVATION_PATTERNS) {

@@ -2,11 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { mapContextStatus } from "../src/modes/components/welcome-checks";
 
 describe("mapContextStatus", () => {
-	it("no_context → unauthenticated with /context create hint", () => {
+	it("no_context → unauthenticated with /login create hint", () => {
 		const r = mapContextStatus({ state: "no_context" });
 		expect(r.name).toBe("F5 XC Context");
 		expect(r.state).toBe("unauthenticated");
-		expect(r.hint).toContain("/context create");
+		expect(r.hint).toContain("/login create");
 	});
 	it("connected → connected", () => {
 		const r = mapContextStatus({ state: "connected", name: "prod", latencyMs: 10 });
@@ -14,10 +14,10 @@ describe("mapContextStatus", () => {
 		expect(r.name).toBe("F5 XC Context");
 		expect(r.hint).toBeUndefined();
 	});
-	it("auth_error → unauthenticated with /context hint", () => {
+	it("auth_error → unauthenticated with /login hint", () => {
 		const r = mapContextStatus({ state: "auth_error", name: "prod" });
 		expect(r.state).toBe("unauthenticated");
-		expect(r.hint).toContain("/context");
+		expect(r.hint).toContain("/login");
 	});
 	it("offline with network errorClass → hint mentions connectivity", () => {
 		const r = mapContextStatus({ state: "offline", name: "prod", errorClass: "network" });
@@ -29,9 +29,9 @@ describe("mapContextStatus", () => {
 		expect(r.state).toBe("unauthenticated");
 		expect(r.hint).toContain("URL");
 	});
-	it("offline without errorClass → generic /context hint", () => {
+	it("offline without errorClass → generic /login hint", () => {
 		const r = mapContextStatus({ state: "offline", name: "prod" });
 		expect(r.state).toBe("unauthenticated");
-		expect(r.hint).toContain("/context");
+		expect(r.hint).toContain("/login");
 	});
 });

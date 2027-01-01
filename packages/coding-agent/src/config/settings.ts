@@ -230,7 +230,7 @@ export class Settings {
 		const execution = currentContextExecution();
 		if (execution && path === "bash.environment") return execution.environment as SettingValue<P>;
 		if (execution && path === "xcsh.sensitiveKeys") return execution.sensitiveKeys as SettingValue<P>;
-		if (execution && path === "xcsh.contextAuthority") return execution.authority as SettingValue<P>;
+		if (execution && path === "xcsh.loginAuthority") return execution.authority as SettingValue<P>;
 		const segments = path.split(".");
 		const value = getByPath(this.#merged, segments);
 		if (value !== undefined) {

@@ -101,7 +101,7 @@ class Lab:
             run_cli(executable, "context", "validate", context, "--json")
         )
         if status.get("status") != "connected" or status.get("httpStatus") != 200:
-            raise AssertionError("XC context validation did not return HTTP 200")
+            raise AssertionError("XC login profile validation did not return HTTP 200")
         contexts = json.loads(
             run_cli(executable, "context", "export", context, "--include-token")
         )["contexts"]

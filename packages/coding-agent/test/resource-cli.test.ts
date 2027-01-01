@@ -15,7 +15,7 @@ describe("resource CLI automation contract", () => {
 		const project = join(contextless.cwd, "delegated");
 		const local = join(project, ".xcsh", "contexts");
 		const config = join(project, "config", "xcsh");
-		const contexts = join(config, "contexts");
+		const contexts = join(config, "login-profiles");
 		mkdirSync(local, { recursive: true });
 		mkdirSync(contexts, { recursive: true });
 		const localId = "c2f60c9f-720e-46c7-89b9-443c97b8fe3d";
@@ -26,7 +26,7 @@ describe("resource CLI automation contract", () => {
 			JSON.stringify({
 				id: localId,
 				kind: "connection",
-				version: 4,
+				version: 5,
 				apiUrl: "https://project.example.invalid",
 				apiToken: "synthetic-local-token",
 			}),
@@ -37,13 +37,13 @@ describe("resource CLI automation contract", () => {
 				id: globalId,
 				apiUrl: "https://operating.example.invalid",
 				apiToken: "synthetic-profile-token",
-				version: 4,
+				version: 5,
 				kind: "connection",
 				delegatedAccess: true,
 			}),
 		);
 		writeFileSync(
-			join(config, "default_context.json"),
+			join(config, "default-login-profile.json"),
 			JSON.stringify({ id: globalId, origin: "https://operating.example.invalid" }),
 		);
 		const preload = join(project, "mock-api.ts");
@@ -66,8 +66,8 @@ describe("resource CLI automation contract", () => {
 		const cli = new URL("../src/cli.ts", import.meta.url).pathname;
 		for (const [args, namespace] of [
 			[["get", "app_firewall", "-o", "json"], "default"],
-			[["get", "app_firewall", "--context", "operating", "-n", "explicit-ns", "-o", "json"], "explicit-ns"],
-			[["export", "app_firewall", "--context", "operating", "-n", "explicit-ns", "-o", "json"], "explicit-ns"],
+			[["get", "app_firewall", "--login-profile", "operating", "-n", "explicit-ns", "-o", "json"], "explicit-ns"],
+			[["export", "app_firewall", "--login-profile", "operating", "-n", "explicit-ns", "-o", "json"], "explicit-ns"],
 			[["read", "xcsh://api-catalog/namespace-inventory"], "default"],
 		] as const) {
 			const callsFile = join(project, `${args[0]}-${namespace}-calls.json`);
@@ -108,7 +108,7 @@ describe("resource CLI automation contract", () => {
 		}
 	}, 40_000);
 
-	test("rejects read --context through the public CLI", () => {
+	test("rejects read --login-profile through the public CLI", () => {
 		const result = Bun.spawnSync(
 			[
 				process.execPath,
@@ -116,7 +116,7 @@ describe("resource CLI automation contract", () => {
 				new URL("../src/cli.ts", import.meta.url).pathname,
 				"read",
 				"xcsh://api-catalog/namespace-inventory",
-				"--context",
+				"--login-profile",
 				"fixture",
 			],
 			{
@@ -127,7 +127,7 @@ describe("resource CLI automation contract", () => {
 			},
 		);
 		expect(result.exitCode).toBe(2);
-		expect(result.stderr.toString()).toMatch(/unknown option.*--context/i);
+		expect(result.stderr.toString()).toMatch(/unknown option.*--login-profile/i);
 		expect(result.stdout.toString()).not.toContain("Category not found");
 	}, 40_000);
 

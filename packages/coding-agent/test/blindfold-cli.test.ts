@@ -26,10 +26,10 @@ describe("Blindfold CLI compatibility syntax", () => {
 			["policy", "--policy", "shared/custom", "--namespace", "shared"],
 			["public-key", "extra"],
 			["public-key", "--name", "oops"],
-			["encrypt", "a", "--context-name", "online", "--public-key", "pub", "--policy-document", "policy"],
+			["encrypt", "a", "--expect-login-profile", "online", "--public-key", "pub", "--policy-document", "policy"],
 		])
 			expect(() => parseBlindfoldCli(argv, false, false)).toThrow();
 		expect(() => parseBlindfoldCli(["rpc"], true, false)).toThrow();
-		expect(() => parseBlindfoldCli(["secrets", "encrypt", "a", "--config", "x"], true, false)).toThrow("context");
+		expect(() => parseBlindfoldCli(["secrets", "encrypt", "a", "--config", "x"], true, false)).toThrow("xcsh login");
 	});
 });

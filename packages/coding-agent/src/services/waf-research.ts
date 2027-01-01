@@ -468,7 +468,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 	}
 	if (catalog) notes.push(`F5 catalog ${catalog.version}: ${literal.length} literal matches`);
 	else if (sources.catalogConfigured === false) {
-		if (sources.web) notes.push("Select an F5 context to check signature associations.");
+		if (sources.web) notes.push("Select an F5 login profile to check signature associations.");
 	} else if (catalogRead?.status === "rejected")
 		notes.push(`${sourceFailure("F5 catalog", catalogRead.reason)} Signature associations are unknown.`);
 	for (const discovery of discoveries) for (const id of Object.keys(discovery ?? {})) lead(id);

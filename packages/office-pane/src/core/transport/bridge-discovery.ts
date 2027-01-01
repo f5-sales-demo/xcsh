@@ -68,7 +68,7 @@ export interface BridgeInfo {
 	env: string | null;
 	sessionId: string | null;
 	/** Whether this bridge's xcsh worker has an active stored context (from hello_ack). */
-	contextBound: boolean;
+	loginBound: boolean;
 	/** How the bridge was started (from hello_ack); null when the field is absent. */
 	serveKind: ServeKind | null;
 	/** Epoch ms of the last inbound frame on this socket. */
@@ -83,7 +83,7 @@ export interface PickBridgeOpts {
 	 */
 	tenant?: string | null;
 	/**
-	 * Prefer bridges with an active stored context (contextBound=true).
+	 * Prefer bridges with an active stored context (loginBound=true).
 	 * Defaults to true.
 	 */
 	preferContextBound?: boolean;
@@ -101,7 +101,7 @@ export interface PickBridgeOpts {
  *
  * Selection order:
  * 1. Filter by tenant when opts.tenant is specified (including null-match).
- * 2. Prefer contextBound=true when preferContextBound is true (default).
+ * 2. Prefer loginBound=true when preferContextBound is true (default).
  * 3. Among ties, prefer the most recently active bridge (highest lastSeen).
  *
  * Returns undefined when no candidate survives filtering.
@@ -126,10 +126,10 @@ export function pickBridge(infos: BridgeInfo[], opts?: PickBridgeOpts): BridgeIn
 
 	const preferBound = opts?.preferContextBound ?? true;
 
-	// Step 2 + 3: sort; contextBound desc (if preferred), then lastSeen desc
+	// Step 2 + 3: sort; loginBound desc (if preferred), then lastSeen desc
 	candidates.sort((a, b) => {
-		if (preferBound && a.contextBound !== b.contextBound) {
-			return a.contextBound ? -1 : 1;
+		if (preferBound && a.loginBound !== b.loginBound) {
+			return a.loginBound ? -1 : 1;
 		}
 		return b.lastSeen - a.lastSeen;
 	});

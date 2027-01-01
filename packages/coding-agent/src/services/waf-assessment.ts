@@ -72,7 +72,7 @@ async function resolveReader(selector: string, signal: AbortSignal) {
 	await Settings.init({ cwd, inMemory: true });
 	const service = ContextService.init(getXCSHConfigDir());
 	const { apiToken, apiUrl, delegatedTenant, name } = service.selectProfile(selector);
-	if (!apiToken) throw Error("The selected F5 context has no API credential.");
+	if (!apiToken) throw Error("The selected F5 login profile has no API credential.");
 	const base = apiUrl.replace(/\/+$/, "");
 	const transport = new SingleAttemptTransport(
 		apiToken,

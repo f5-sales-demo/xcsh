@@ -124,7 +124,7 @@ async function runTarget(target: UatTarget, expected: ExpectedOutcome): Promise<
 		console.log(`\n${target.label}: clean API-key profile; expected ${expected}`);
 		if (expected === "success") {
 			console.log(
-				"Run the displayed Fable 5.1 checklist for streaming/model attribution, continuity, read/shell/todo_write, fixture skill/plugin, xcsh context, routing, and image input; then run explicit Fable 5 and Opus 5 text/tool controls. Preserve the printed marker names exactly and exit.",
+				"Run the displayed Fable 5.1 checklist for streaming/model attribution, continuity, read/shell/todo_write, fixture skill/plugin, xcsh login, routing, and image input; then run explicit Fable 5 and Opus 5 text/tool controls. Preserve the printed marker names exactly and exit.",
 			);
 		} else {
 			console.log("Send one prompt, wait for the immediate entitlement error, then exit without retrying.");

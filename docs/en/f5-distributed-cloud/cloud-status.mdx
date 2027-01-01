@@ -6,7 +6,7 @@ sidebar:
 ---
 
 Run `/cloud-status` for the public F5 Distributed Cloud briefing. It works
-without a model connection or an F5 context. **Service Status** opens with the
+without a model connection or an F5 login profile. **Service Status** opens with the
 service groups and their health. Expand **Current Incidents** for unresolved
 notices or **Scheduled Maintenance** for active and upcoming windows. Each notice shows its timing
 in UTC. Open notices with additional updates or affected services for the
@@ -46,7 +46,7 @@ terminals the months stack vertically.
 | `/cloud-status uptime [query]` | Open the inline uptime calendar |
 | `/cloud-status watch [on\|off\|status]` | Control local notice alerts |
 
-An active authenticated `/context` adds the site's name, published coordinates,
+An active authenticated `/login` adds the site's name, published coordinates,
 region, country, available resiliency-zone label, and site state to a matched
 Regional Edge. xcsh lists unmatched tenant sites as inventory. Public PoP health
 and the active context's site state have separate sources.
@@ -63,7 +63,7 @@ topic and changes the region. Relevant notice details appear under their notice
 title with the F5 source citation.
 
 Ask xcsh in chat to locate Regional Edges or investigate DNS, RDAP, BGP, RPKI,
-or peering. With an authenticated F5 context, location replies include the site
+or peering. With an authenticated F5 login profile, location replies include the site
 code, latitude, and longitude reported by the Regional Edge inventory API for
 each unique match with coordinates. Public sources provide metro, facility, and
 network evidence with their own attribution. Ask for only public sources to

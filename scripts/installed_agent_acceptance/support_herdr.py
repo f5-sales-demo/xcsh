@@ -738,7 +738,7 @@ class Audit:
         if self.wire()[start:] != [DETAIL]:
             fail(f"Cancelled mixed turn request sequence {self.wire()[start:]}")
         events = len(self.fixture.events.requests)
-        before = self.pane.submit(f"/context activate {quota.CONTEXT_B}")
+        before = self.pane.submit(f"/login activate {quota.CONTEXT_B}")
         self.pane.wait(
             "second profile authenticated",
             lambda _: any(

@@ -2065,11 +2065,11 @@ export const SETTINGS_SCHEMA = {
 	// Fork-specific settings (xcsh / xcsh)
 	// ────────────────────────────────────────────────────────────────────────
 
-	/** Per-session environment variables injected into bash (used by xcsh context system) */
+	/** Per-session environment variables injected into bash (used by xcsh login system) */
 	"bash.environment": { type: "record", default: {} as Record<string, string> },
 
-	/** Sensitive env var key names from the active xcsh context (populated by ContextService) */
-	"xcsh.contextAuthority": { type: "enum", values: ["context", "environment"] as const, default: "environment" },
+	/** Sensitive env var key names from the active xcsh login (populated by ContextService) */
+	"xcsh.loginAuthority": { type: "enum", values: ["profile", "environment"] as const, default: "environment" },
 	"xcsh.sensitiveKeys": { type: "array", default: [] as string[] },
 
 	/** Clear terminal on startup */

@@ -68,7 +68,7 @@ export function describeIntegrationSetupNextAction(
 	handle: Pick<IntegrationHandle<unknown>, "id" | "plugin" | "setupPlan">,
 ): string {
 	const target = handle.plugin ?? handle.id;
-	return handle.setupPlan?.guidedAction?.kind === "context_wizard"
+	return handle.setupPlan?.guidedAction?.kind === "login_wizard"
 		? `Open xcsh interactively and run /plugins setup ${target}`
 		: `xcsh plugin setup ${target}`;
 }
@@ -119,8 +119,8 @@ export function describeSetupPlan(handle: IntegrationHandle<unknown>): string {
 		`Person-profile categories: ${plan.profileFields.join(", ") || "none"}`,
 	];
 	lines.push(...(plan.notes ?? []));
-	if (plan.guidedAction?.kind === "context_wizard") {
-		lines.push("Guided action: native xcsh context wizard");
+	if (plan.guidedAction?.kind === "login_wizard") {
+		lines.push("Guided action: native xcsh login wizard");
 	} else {
 		lines.push(
 			"Commands:",

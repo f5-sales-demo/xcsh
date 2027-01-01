@@ -7,7 +7,7 @@ export type XcContextMode = "unbound" | "environment" | "operating" | "managemen
 export function classifyXcContext(execution?: ContextExecutionSnapshot): XcContextMode {
 	if (!execution?.environment.XCSH_API_URL) return "unbound";
 	if (execution.authority !== "context") return "environment";
-	if (!execution.environment.XCSH_CONTEXT_NAME) return "unbound";
+	if (!execution.environment.XCSH_LOGIN_PROFILE) return "unbound";
 	if (execution.delegatedTenant) return "managed";
 	return execution.delegatedAccess ? "management" : "operating";
 }
@@ -42,7 +42,7 @@ export function resolveXcContextIntent(
 	if (managementRequest.test(text)) return { kind: "managed-tenants" };
 	if (!scopedOperation.test(text)) return;
 	if (/\bacross\s+(?:all|every|multiple)\s+(?:managed\s+)?tenants?\b/i.test(text))
-		return { kind: "conflict", message: "Select one tenant with /context or /tenant before reading its resources." };
+		return { kind: "conflict", message: "Select one tenant with /login or /tenant before reading its resources." };
 
 	const qualifiers = [...text.matchAll(tenantQualifier)];
 	const named = [...text.matchAll(namedTenant)];
@@ -50,7 +50,7 @@ export function resolveXcContextIntent(
 	const conflict = {
 		kind: "conflict" as const,
 		message:
-			"The request targets a different tenant scope. Select it with /context or /tenant before reading its resources.",
+			"The request targets a different tenant scope. Select it with /login or /tenant before reading its resources.",
 	};
 	if (
 		named.some(
@@ -81,7 +81,7 @@ export function describeXcContext(
 	list: boolean,
 ): string {
 	if (mode === "unbound" || mode === "environment")
-		return "Select a saved F5 XC context with /context to identify its tenant scope.";
+		return "Select a saved F5 XC login profile with /login to identify its tenant scope.";
 	const active = mode === "managed" ? status?.activeManagedTenant : status?.activeContextTenant;
 	const parent = status?.activeOperatingTenant;
 	const namespace = status?.activeContextNamespace;

@@ -22,7 +22,7 @@ export function builtInHelpPath(words: readonly string[]): string | undefined {
 		["list", "login", "refresh", "apply", "remove", "audit"].includes(tail[0])
 	)
 		return `models/${tail[0]}`;
-	if (name === "context" && tail.length === 1 && tail[0] === "validate") return "context/validate";
+	if (name === "login" && tail.length === 1 && tail[0] === "validate") return "login/validate";
 	if (name === "blindfold" && tail.length === 1 && BLINDFOLD_CLI_OPERATIONS.some(op => op === tail[0]))
 		return `blindfold/${tail[0]}`;
 	if (
@@ -54,9 +54,9 @@ export async function getBuiltInHelp(words: readonly string[]): Promise<string> 
 		const { formatModelsHelp } = await import("../commands/models");
 		return formatModelsHelp(APP_NAME, path.split("/")[1]);
 	}
-	if (path === "context/validate") {
-		const { ContextValidateHelp } = await import("../commands/context");
-		return formatCommandHelp(APP_NAME, "context validate", ContextValidateHelp);
+	if (path === "login/validate") {
+		const { LoginValidateHelp } = await import("../commands/login");
+		return formatCommandHelp(APP_NAME, "login validate", LoginValidateHelp);
 	}
 	return formatCommandHelp(APP_NAME, name, await findEntry(commands, name)!.load());
 }

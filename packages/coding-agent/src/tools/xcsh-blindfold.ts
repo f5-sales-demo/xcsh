@@ -26,7 +26,7 @@ export const blindfoldSchema = Type.Object(
 		namespace: Type.Optional(Type.String()),
 		policy: Type.Optional(Type.String()),
 		passphraseEnv: Type.Optional(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" })),
-		contextName: Type.Optional(Type.String()),
+		expectLoginProfile: Type.Optional(Type.String()),
 		outputFile: Type.Optional(Type.String()),
 		resultFile: Type.Optional(Type.String()),
 		dryRun: Type.Optional(Type.Literal("client")),
@@ -59,12 +59,13 @@ export class XcshBlindfoldTool implements AgentTool<typeof blindfoldSchema> {
 		const admitted = offline ? undefined : captureXcshToolExecution(this.session.settings);
 		if (admitted?.delegatedTenant) throw new Error("Blindfold is unavailable in managed tenant contexts.");
 		const env = admitted?.environment ?? {};
-		const keys = ["XCSH_API_URL", "XCSH_CONTEXT_NAME", "XCSH_API_TOKEN", "XCSH_NAMESPACE"] as const;
+		const keys = ["XCSH_API_URL", "XCSH_LOGIN_PROFILE", "XCSH_API_TOKEN", "XCSH_NAMESPACE"] as const;
 		const checkNamespace = (namespace: string) => {
 			if (!offline && namespace !== env.XCSH_NAMESPACE) throw new Error("Blindfold namespace mismatch");
 		};
 		if (definition.resource && args.namespace !== undefined) checkNamespace(args.namespace);
-		if (args.contextName && args.contextName !== env.XCSH_CONTEXT_NAME) throw new Error("Blindfold context mismatch");
+		if (args.expectLoginProfile && args.expectLoginProfile !== env.XCSH_LOGIN_PROFILE)
+			throw new Error("Blindfold context mismatch");
 		const context = admitted?.authority === "context" ? await this.session.getContextService?.() : undefined;
 		const snapshot = context?.getStatus();
 		const guard = () => {

@@ -219,7 +219,7 @@ class ScenarioRun:
             and requires_interactive_family(self.options.fingerprint["version"]),
         )
         self.state = ProfileState(profile=profile, cwd=cwd, env=env, args=args)
-        self.state.contexts = self.state.profile / "xdg-config/xcsh/contexts"
+        self.state.contexts = self.state.profile / "xdg-config/xcsh/login-profiles"
         self.state.pointer = startup_pointer(
             self.state.contexts, self.fixture.shared_profiles
         )
@@ -338,7 +338,7 @@ class ScenarioRun:
                     in self.active_terminal.screen.text(),
                 )
         elif self.scenario == "nonexistent":
-            self.active_terminal.send("/context activate nonexistent-fixture\r")
+            self.active_terminal.send("/login activate nonexistent-fixture\r")
             self.active_terminal.wait(
                 lambda: "not found" in self.active_terminal.screen.text().lower(),
                 "nonexistent-rejection",
@@ -374,7 +374,7 @@ class ScenarioRun:
 
     def activate_context_b(self) -> None:
         """Switch the fixture to B and observe the post-validation prompt."""
-        self.active_terminal.send(f"/context activate {CONTEXT_B}\r")
+        self.active_terminal.send(f"/login activate {CONTEXT_B}\r")
         self.active_terminal.wait(
             lambda: any(
                 request["context"] == "context-b"
@@ -402,7 +402,7 @@ class ScenarioRun:
         """Reject_invalid one fresh installed acceptance scenario."""
         if self.scenario == "missing-token":
             before_invalid = len(self.fixture.events.requests)
-            self.active_terminal.send(f"/context activate {CONTEXT_B}\r")
+            self.active_terminal.send(f"/login activate {CONTEXT_B}\r")
             self.active_terminal.wait(
                 lambda: "not found" in self.active_terminal.screen.text(),
                 "invalid-required-profile",
@@ -454,7 +454,7 @@ class ScenarioRun:
                         "plugin",
                         "status",
                         "context-fixture",
-                        "--context",
+                        "--login-profile",
                         CONTEXT_B,
                         "--json",
                     ],
@@ -531,7 +531,7 @@ class ScenarioRun:
                 else "["
             )
             prompt = (
-                "Inspect current context with xcsh_context status. Use bash with exactly this command: "
+                "Inspect current context with xcsh_login status. Use bash with exactly this command: "
                 + SHELL_COMMAND
                 + "\n"
                 "Use the native grep tool with path exactly search.txt and pattern exactly "
@@ -666,7 +666,7 @@ class ScenarioRun:
                 fail("local clarification changed the visible context")
             required += (CONTEXT_REQUIRED,)
         if self.expects_namespace_revocation:
-            required += ("The active F5 XC context or namespace changed.",)
+            required += ("The active F5 XC login profile or namespace changed.",)
         self.active_terminal.capture(
             "completion",
             required=required,
@@ -761,7 +761,7 @@ class ScenarioRun:
                 )
             except AcceptanceError as error:
                 intended = (
-                    "required tool did not execute: xcsh_context"
+                    "required tool did not execute: xcsh_login"
                     if self.scenario == "provider-missing-tool"
                     else "incomplete assistant turn"
                 )
