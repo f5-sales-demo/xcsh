@@ -80,6 +80,63 @@ test("marks plugin previews as read-only even when the scope needs clarification
 	expect(requested.clauses[0]).not.toHaveProperty("pluginInstallPreview");
 });
 
+test.each([
+	["Set up chart-ledger@first-party in project scope. What command should I run?", "project"],
+	["I want to add chart-ledger@first-party in user scope and give me the next step only.", "user"],
+	["Please install chart-ledger@first-party in project scope. Provide the exact setup command for review.", "project"],
+	["Set up chart-ledger@first-party in user scope. Show the required next step.", "user"],
+	["Set up chart-ledger@first-party in user scope and show the command without installing it.", "user"],
+])("binds scoped setup guidance to the named plugin and consumes its command request: %s", (question, scope) => {
+	const selected = plugin("chart-ledger", ["chart ledger"]);
+	const namesake = plugin("chart-ledger", ["chart ledger"], "other-market");
+	const request = analyzeCapabilityRequest(question);
+	expect(request.clauses).toHaveLength(1);
+	expect(request.clauses[0]).toMatchObject({
+		scope,
+		pluginInstallReview: "chart-ledger@first-party",
+		pluginInstallPreview: true,
+	});
+	expect(retrieve(request, [selected, namesake]).candidates).toEqual([selected]);
+});
+
+test("does not interpret F5 in a qualified Marketplace setup preview as a status request", () => {
+	const request = analyzeCapabilityRequest(
+		"Set up sales-engineer@f5-sales-demo-marketplace in project scope. Give the installation command first.",
+	);
+	expect(request.clauses).toHaveLength(1);
+	expect(request.clauses[0]).toMatchObject({ pluginInstallPreview: true, scope: "project" });
+	expect(request.clauses[0]).not.toHaveProperty("cloudstatus");
+});
+
+test("keeps guided setup read-only and keeps a neighboring operation", () => {
+	const request = analyzeCapabilityRequest(
+		"Set up chart-ledger in project scope. Show me the installation command. Then read status.txt.",
+	);
+	expect(request.clauses).toHaveLength(2);
+	expect(request.clauses[0]).toMatchObject({ scope: "project", pluginInstallPreview: true });
+	expect(request.clauses[0]).not.toHaveProperty("pluginInstallReview");
+	expect(request.clauses[1]?.positive).toBe("read status.txt.");
+	for (const text of [
+		"Set up chart-ledger@first-party in project scope.",
+		"Install chart-ledger@first-party in project scope. Verify it is ready.",
+		"A teammate wrote: “Set up chart-ledger@first-party in project scope.” Show me the command.",
+		"Explain how to set up chart-ledger@first-party in project scope.",
+		"I want to add a section to the guide. Show me the command.",
+	]) {
+		expect(analyzeCapabilityRequest(text).clauses.some(clause => clause.pluginInstallPreview)).toBe(false);
+	}
+});
+
+test("a scoped setup preview never substitutes a different catalog identity", () => {
+	const request = analyzeCapabilityRequest(
+		"Set up chart-ledger@missing-market in user scope. Give the installation command first.",
+	);
+	expect(request.clauses[0]?.pluginInstallReview).toBe("chart-ledger@missing-market");
+	const namesake = plugin("chart-ledger", ["chart ledger"]);
+	const unrelated = plugin("setup-guide", ["installation command", "scope"]);
+	expect(retrieve(request, [namesake, unrelated]).candidates).toEqual([]);
+});
+
 function retrieveCapabilities(question: string, candidates: readonly CapabilityCandidate[]) {
 	return retrieve(analyzeCapabilityRequest(question), candidates).candidates;
 }

@@ -2690,6 +2690,92 @@ async function registerChromeFixture(cwd: string, examples: string[], shadowed =
 	return [extension, replacement];
 }
 
+test.each([
+	[
+		"Set up sales-engineer@f5-sales-demo-marketplace in project scope and give me the installation command.",
+		"xcsh plugin install --scope project sales-engineer@f5-sales-demo-marketplace",
+		undefined,
+	],
+	[
+		"I need to add docs-pipeline@f5-sales-demo-marketplace in user scope. Show the required next step.",
+		"xcsh plugin install --scope user docs-pipeline@f5-sales-demo-marketplace",
+		undefined,
+	],
+	[
+		"I want to add chart-ledger@unlisted-market in user scope. Provide the next step.",
+		"Marketplace plugin chart-ledger@unlisted-market is unavailable in the current catalog.",
+		undefined,
+	],
+	[
+		"Set up sales-engineer@f5-sales-demo-marketplace. Show the exact command.",
+		"Which scope should xcsh use for sales-engineer@f5-sales-demo-marketplace, user or project?",
+		undefined,
+	],
+	[
+		"I want to add sales-engineer@f5-sales-demo-marketplace in user or project scope. Show the exact command.",
+		"Which scope should xcsh use for sales-engineer@f5-sales-demo-marketplace, user or project?",
+		undefined,
+	],
+	[
+		"I want to add sales-engineer in project scope. Give me the next step.",
+		"Which Marketplace plugin should xcsh preview? Use its full name in plugin@marketplace format.",
+		undefined,
+	],
+	[
+		"Set up chrome@f5-sales-demo-marketplace in project scope. Show the exact command.",
+		"/plugins setup chrome@f5-sales-demo-marketplace --scope project",
+		"setup",
+	],
+	[
+		"I want to add chrome@f5-sales-demo-marketplace in project scope. Give me the next step.",
+		"/plugins enable --scope project chrome@f5-sales-demo-marketplace",
+		"disabled",
+	],
+] as const)(
+	"publishes scoped setup guidance without calling the installer: %s",
+	async (question, expected, state) => {
+		const fixture = await contextUsageFixture(
+			"litellm/openai",
+			"openai-responses",
+			false,
+			["chrome_console", "xcsh_cloudstatus"],
+			state ? cwd => registerChromeFixture(cwd, [question]) : undefined,
+		);
+		const { session, manager } = fixture;
+		const review = vi.fn(async () => "Unexpected install review");
+		const fallback = (model: Model) =>
+			fixtureStream(fixtureReply(model, [{ type: "text", text: '{"operations":[]}' }]));
+		const classifier = vi.spyOn(ai, "streamSimple").mockImplementation(fallback);
+		session.agent.streamFn = fallback;
+		session.setPluginInstallReviewer(review);
+		const before = session.messages.length;
+		const registry = Bun.file(join(manager.getCwd(), ".xcsh/plugins/installed_plugins.json"));
+		const readRegistry = async () => ((await registry.exists()) ? await registry.text() : undefined);
+		try {
+			if (state === "disabled") {
+				const marketplace = await createProjectMarketplaceManager(manager.getCwd());
+				await marketplace.setPluginEnabled(chromeFixtureId, false, "project");
+			}
+			const registryBefore = await readRegistry();
+			await session.prompt(question);
+			const messages = session.messages.slice(before);
+			expect(messages.filter(message => message.role === "user")).toHaveLength(1);
+			expect(messages.at(-1)).toMatchObject({
+				role: "custom",
+				display: true,
+				content: expect.stringContaining(expected),
+			});
+			expect(review).not.toHaveBeenCalled();
+			expect(classifier).not.toHaveBeenCalled();
+			expect(await readRegistry()).toBe(registryBefore);
+		} finally {
+			classifier.mockRestore();
+			await fixture.close();
+		}
+	},
+	20_000,
+);
+
 test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
 	"a missing Chrome dependency handles %s install review in the original turn",
 	async outcome => {
