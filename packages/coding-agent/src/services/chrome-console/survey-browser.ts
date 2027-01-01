@@ -18,6 +18,12 @@ import {
 	withoutSurveyViewState,
 } from "./routes";
 import {
+	NAMESPACE_DETAIL_TEMPLATE,
+	SUPPORT_DETAIL_TEMPLATE,
+	supportDetailReadPath,
+	virtualSiteSubview,
+} from "./survey-object-bindings";
+import {
 	retryAfterMs,
 	type SurveyCatalog,
 	type SurveyFixture,
@@ -804,6 +810,17 @@ async function readBotCoverageInventory(target: Target, namespace: string) {
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
+	const namespaceDetail = template === NAMESPACE_DETAIL_TEMPLATE && target.subject?.kind === "namespace";
+	const namespaceNotFound = (route: string) => namespaceDetail && route === "/web/page_not_found";
+	const casePath =
+		template === SUPPORT_DETAIL_TEMPLATE && target.subject?.kind === "support_case"
+			? supportDetailReadPath(target.mode, target.subject.name)
+			: undefined;
+	const supportRead = casePath ? prefix + casePath : undefined;
+	const virtualSubview = target.subject?.kind === "virtual_site" ? virtualSiteSubview(template) : undefined;
+	const virtualLanding = virtualSubview === "" ? path + "/site_map" : path;
+	const virtualInventory =
+		virtualSubview === undefined ? undefined : prefix + "/api/config/namespaces/default/virtual_sites";
 	const siteNamespace = siteMapNamespace(path);
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
 	const accessLogPaths =
@@ -1001,6 +1018,7 @@ export async function visitSurveyPage(target: Target) {
 						(!source.search &&
 							((method === "POST" && readPaths?.includes(source.pathname)) ||
 								(method === "GET" && source.pathname === botDeploymentListPath))) ||
+						(method === "GET" && (source.pathname === virtualInventory || source.pathname === supportRead)) ||
 						(method === "GET" &&
 							source.pathname === botPolicy?.read &&
 							source.searchParams.size === 1 &&
@@ -1083,6 +1101,8 @@ export async function visitSurveyPage(target: Target) {
 			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
 			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
+			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
+			...(supportRead ? { supportDetailInspected: inspectedReads.has(supportRead) } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
@@ -1288,6 +1308,7 @@ export async function visitSurveyPage(target: Target) {
 		return current;
 	};
 
+	let verifiedVirtualEntry = false;
 	const navigate = async (destination = path) => {
 		action = destination === path ? "navigation" : "alerts-history";
 		responseEvidenceKey = action;
@@ -1301,6 +1322,31 @@ export async function visitSurveyPage(target: Target) {
 				record({ method: "GET", resource: "fetch", status: 429, retryAfter: botCoverageInventory.retryAfter });
 				return { outcome: "rate-limited" } as const;
 			}
+		}
+		if (virtualInventory && virtualSubview !== undefined && !verifiedVirtualEntry) {
+			const list = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites";
+			const object = virtualSubview ? path.slice(0, -virtualSubview.length - 1) : path;
+			const started = performance.now();
+			const navigationTimeout = target.timeout?.navigation ?? 30_000;
+			const reply = await page.goto(proxy.origin + prefix + list, {
+				waitUntil: "domcontentloaded",
+				timeout: navigationTimeout,
+				signal,
+			});
+			if (reply?.status() === 401 || reply?.status() === 403) return { outcome: "access-denied" } as const;
+			const arrived = await waitFor(
+				started,
+				navigationTimeout,
+				"virtual-site-inventory-and-link",
+				(snapshot, route) =>
+					route === list &&
+					inspectedReads.has(virtualInventory) &&
+					snapshot.controls.some(control => control.href && routePath(control.href, target) === object),
+			);
+			if (!arrived) return { outcome: "subject-unconfirmed" } as const;
+			verifiedVirtualEntry = true;
+			navigationId++;
+			inspectedReads.clear();
 		}
 		const started = performance.now();
 		const reply = await page.goto(proxy.origin + prefix + destination, {
@@ -1336,7 +1382,14 @@ export async function visitSurveyPage(target: Target) {
 											? "bot-policy-panel-and-list"
 											: "destination-marker",
 			(snapshot, route) => {
-				if (terminalView(snapshot) !== undefined) return true;
+				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
+				if (supportRead) return route === path && inspectedReads.has(supportRead);
+				if (virtualInventory)
+					return (
+						route === virtualLanding &&
+						inspectedReads.has(virtualInventory) &&
+						snapshot.controls.some(control => control.href && routePath(control.href, target) === virtualLanding)
+					);
 				if (transitReads)
 					return (
 						route === transitLanding &&
@@ -1405,6 +1458,7 @@ export async function visitSurveyPage(target: Target) {
 		const finalPath = landing();
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
 		if (!current) return { outcome: target.subject ? "subject-unconfirmed" : "inconclusive" } as const;
+		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
 
 		const normalized = landingTemplate(finalPath);
 		if (normalized !== template) {

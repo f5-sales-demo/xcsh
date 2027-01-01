@@ -10,6 +10,10 @@ import {
 	surveyFilterValue,
 } from "../src/services/chrome-console/routes";
 import { maxSurveyPages, type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
+import {
+	NAMESPACE_DETAIL_TEMPLATE,
+	SUPPORT_DETAIL_TEMPLATE,
+} from "../src/services/chrome-console/survey-object-bindings";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { surveyResponseLimit } from "../src/services/chrome-console/survey-response";
 import {
@@ -1753,4 +1757,214 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 		}
 	},
 	15000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"records the Console router's exact unavailable destination for a verified namespace alias",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/fixture";
+		const path = NAMESPACE_DETAIL_TEMPLATE.replace("{name}", "fixture");
+		let destination = "/web/page_not_found";
+		const catalogue = new SurveyCatalog({
+			routes: [{ template: NAMESPACE_DETAIL_TEMPLATE, labels: [], kinds: [], object_view: true }],
+			controls: [],
+		});
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				if (new URL(String(url)).pathname === prefix + path)
+					return new Response(null, { status: 302, headers: { location: prefix + destination } });
+				return new Response("<main><h1>Console</h1></main>", { headers: { "content-type": "text/html" } });
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: NAMESPACE_DETAIL_TEMPLATE,
+						subject: { kind: "namespace", namespace: "fixture", name: "fixture" },
+						catalog: catalogue,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 3000, action: 1500 },
+					});
+				};
+				expect(await visit()).toMatchObject({
+					result: { outcome: "unavailable" },
+					coverage: { responses: "complete" },
+				});
+				destination = "/web/workspaces/admin/other";
+				expect((await visit()).result.outcome).toBe("subject-unconfirmed");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"inspects the default Virtual Sites inventory and the exact inherited object's tab",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/fixture";
+		const template =
+			"/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/{name}/config_map";
+		const path = template.replace("{name}", "fixture");
+		const inventory = prefix + "/api/config/namespaces/default/virtual_sites";
+		const objectPath = path.slice(0, path.lastIndexOf("/"));
+		const listPath = objectPath.slice(0, objectPath.lastIndexOf("/"));
+		const catalogue = new SurveyCatalog({
+			routes: [{ template, labels: [], kinds: [], object_view: true }],
+			controls: [],
+		});
+		let navigation = path;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				const target = new URL(String(url)).pathname;
+				if (target === inventory) return Response.json({ items: [] });
+				if (target === prefix + listPath)
+					return new Response(
+						'<main><a href="' +
+							prefix +
+							objectPath +
+							'">Selected site</a></main>' +
+							"<script>fetch(" +
+							JSON.stringify(inventory) +
+							").then(response => response.text())</script>",
+						{ headers: { "content-type": "text/html" } },
+					);
+				if (target !== prefix + path) return new Response(null, { status: 404 });
+				return new Response(
+					'<main><nav><a href="' +
+						prefix +
+						navigation +
+						'">Config Maps</a></nav></main>' +
+						"<script>fetch(" +
+						JSON.stringify(inventory) +
+						").then(response => response.text())</script>",
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template,
+						catalog: catalogue,
+						subject: { name: "fixture", namespace: "shared", kind: "virtual_site" },
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 3000, action: 1500 },
+					});
+				};
+				expect(await visit()).toMatchObject({
+					result: { outcome: "subject-verified" },
+					virtualSiteInventoryInspected: true,
+					coverage: { responses: "complete" },
+				});
+				navigation = path.replace("/fixture/", "/foreign/");
+				expect((await visit()).result.outcome).toBe("subject-unconfirmed");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies the current Support detail from its exact scoped provider response",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/fixture";
+		const path = SUPPORT_DETAIL_TEMPLATE.replace("{name}", "CASE-123");
+		const detailRead = prefix + "/api/web/namespaces/system/managed_client/customer_supports/CASE-123";
+		const catalogue = new SurveyCatalog({
+			routes: [{ template: SUPPORT_DETAIL_TEMPLATE, labels: [], kinds: [], object_view: true }],
+			controls: [],
+		});
+		let fetched = detailRead;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				if (new URL(String(url)).pathname !== prefix + path) return Response.json({ items: [] });
+				return new Response(
+					"<main><h1>Support</h1></main><script>fetch(" +
+						JSON.stringify(fetched) +
+						").then(reply=>reply.text());</script>",
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: SUPPORT_DETAIL_TEMPLATE,
+						catalog: catalogue,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						subject: { name: "CASE-123", namespace: "system", kind: "support_case" },
+						timeout: { navigation: 3000, action: 1500 },
+					});
+				};
+				expect(await visit()).toMatchObject({
+					result: { outcome: "subject-verified" },
+					supportDetailInspected: true,
+					coverage: { responses: "complete" },
+				});
+				fetched = detailRead.replace("CASE-123", "CASE-111");
+				expect((await visit()).result.outcome).toBe("subject-unconfirmed");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
 );

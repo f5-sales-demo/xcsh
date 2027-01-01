@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d74af3c0d0f5a147d36b02f9235197ad784b958c",
+  "revision": "4364775bce2c9e85be5ca643a78b7eabc075bc48",
   "fingerprint": "d8197e54e1a5fbdc8e3ed990192eeceb786b8aad6b8cdebb449edb14cb778ed0",
   "counts": {
     "total": 292,
@@ -87,6 +87,7 @@
         "packages/coding-agent/test/chat-handler-ttft.test.ts",
         "packages/coding-agent/test/chat-handler-web-search.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
@@ -4838,6 +4839,7 @@
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/certificate-repair.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/compaction-hooks.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
@@ -10323,6 +10325,8 @@
         "packages/coding-agent/test/blindfold-process.test.ts",
         "packages/coding-agent/test/blindfold-retrieval.test.ts",
         "packages/coding-agent/test/capability-classification.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/ci-release-current-interactions.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
