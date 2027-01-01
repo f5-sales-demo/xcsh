@@ -8112,7 +8112,24 @@ export class AgentSession {
 					? this.#activeHumanQuestion
 					: null;
 			if (!this.#isPromptCurrent(generation)) return;
-			if (options?.projectDocs && rawHumanQuestion && message.role === "user" && message.attribution === "user") {
+			const rawCapabilityRequest =
+				options?.projectDocs && rawHumanQuestion && message.role === "user" && message.attribution === "user"
+					? analyzeCapabilityRequest(
+							rawHumanQuestion,
+							this.#hasRecentDocs(),
+							false,
+							this.#recentCapabilityConversation(),
+						)
+					: undefined;
+			const standalonePreview =
+				rawCapabilityRequest?.clauses.length === 1 && rawCapabilityRequest.clauses[0]?.pluginInstallPreview;
+			if (
+				options?.projectDocs &&
+				rawHumanQuestion &&
+				message.role === "user" &&
+				message.attribution === "user" &&
+				!standalonePreview
+			) {
 				const projectDocs = await this.#routeProjectDocs(
 					rawHumanQuestion,
 					options.projectDocs,
@@ -8186,12 +8203,13 @@ export class AgentSession {
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
 			const capabilityRequest = humanQuestion
-				? analyzeCapabilityRequest(
+				? ((humanQuestion === rawHumanQuestion ? rawCapabilityRequest : undefined) ??
+					analyzeCapabilityRequest(
 						humanQuestion,
 						this.#hasRecentDocs(),
 						false,
 						this.#recentCapabilityConversation(),
-					)
+					))
 				: undefined;
 			const documentationClauses = capabilityRequest?.clauses ?? [];
 			const cloudstatusClause = documentationClauses.length === 1 ? documentationClauses[0] : undefined;
@@ -9977,6 +9995,17 @@ export class AgentSession {
 			clauses: request.clauses.map(({ id, start, end, scope }) => ({ id, start, end, scope })),
 		});
 		if (request.reason !== "admitted" || this.#taskDepth > 0) return;
+		const ambiguousSetup = request.clauses.find(clause => clause.pluginSetupQuestion);
+		if (ambiguousSetup) {
+			trace("effect", "clarification");
+			return {
+				isCurrent,
+				message:
+					ambiguousSetup.pluginSetupQuestion === "identity"
+						? "Which Marketplace plugin should xcsh preview? Use its full name in plugin@marketplace format."
+						: `Which scope should xcsh use for ${ambiguousSetup.pluginInstallReview}, user or project?`,
+			};
+		}
 		const available = new Set([...this.getActiveToolNames(), ...this.getDiscoverableTools().map(tool => tool.name)]);
 		const classifications = nativeClassificationsForContext(this.#classificationContextReady(execution));
 		const native: CapabilityCandidate[] = Object.entries(classifications).flatMap(([name, entry]) => {
@@ -10021,6 +10050,16 @@ export class AgentSession {
 			})),
 		});
 		if (!isCurrent()) return;
+		const requestedPreview = request.clauses.length === 1 ? request.clauses[0]?.pluginInstallReview : undefined;
+		if (requestedPreview && !retrieval.candidates.length) {
+			trace("effect", "preview-unavailable", { id: requestedPreview });
+			return {
+				isCurrent,
+				message: catalog
+					? `Marketplace plugin ${requestedPreview} is unavailable in the current catalog.`
+					: "The Marketplace catalog is unavailable. Retry the installation preview when it is available.",
+			};
+		}
 		const groundedOperations: CapabilitySelection[] = retrieval.clauses.flatMap(({ clause, candidates }) => {
 			const explicitConsoleOpen = explicitChromeConsoleOpenIntent(clause.positive);
 			const candidate = candidates.find(
@@ -10108,20 +10147,6 @@ export class AgentSession {
 			candidates: [...new Set(operations.map(({ candidate }) => candidate.id))],
 		});
 
-		const readyPreview = operations.length === 1 ? operations[0] : undefined;
-		const readyPlugin = readyPreview?.candidate.plugin;
-		if (readyPreview?.clause.pluginInstallPreview && readyPlugin?.state === "ready") {
-			const { scope } = readyPreview.clause;
-			if (scope === "project" && !projectRegistryPath)
-				return { isCurrent, message: "Open a project workspace to preview a project-scoped plugin installation." };
-			const id = `${readyPlugin.name}@${readyPlugin.marketplace}`;
-			const command = `xcsh plugin install --scope ${scope} ${id}`;
-			trace("effect", "install-guidance", { id, scope });
-			return {
-				isCurrent,
-				message: `Installation preview for ${id} in ${scope} scope. The plugin is already available in this workspace.\n\n\`${command}\``,
-			};
-		}
 		const clarify = (choices: ReadonlyMap<string, CapabilitySelection>) => {
 			this.#pendingCapabilityChoice = { isCurrent, userTimestamp, request, choices };
 			trace("lifecycle", "clarify", { choices: [...choices.keys()] });
@@ -10335,6 +10360,20 @@ export class AgentSession {
 					message: `Installation review for ${id} needs a fresh request. ${error instanceof Error ? error.message : String(error)}`,
 				};
 			}
+		}
+		const readyPreview = operations.length === 1 ? operations[0] : undefined;
+		const readyPlugin = readyPreview?.candidate.plugin;
+		if (readyPreview?.clause.pluginInstallPreview && readyPlugin?.state === "ready") {
+			const { scope } = readyPreview.clause;
+			if (scope === "project" && !projectRegistryPath)
+				return { isCurrent, message: "Open a project workspace to preview a project-scoped plugin installation." };
+			const id = `${readyPlugin.name}@${readyPlugin.marketplace}`;
+			const command = `xcsh plugin install --scope ${scope} ${id}`;
+			trace("effect", "install-guidance", { id, scope });
+			return {
+				isCurrent,
+				message: `Installation preview for ${id} in ${scope} scope. The plugin is already available in this workspace.\n\n\`${command}\``,
+			};
 		}
 		const discoverable = new Set(this.getDiscoverableTools().map(tool => tool.name));
 		const active = new Set(this.getActiveToolNames());

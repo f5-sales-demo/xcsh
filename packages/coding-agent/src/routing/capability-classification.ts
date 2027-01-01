@@ -73,6 +73,14 @@ const explanatory =
 const referencedDefinition = /^\s*(?:please\s+)?(?:summarize|describe) what [^.!?]+ (?:means|refers to)[.!?]?$/i;
 const pluginInstallPreview =
 	/^\s*(?:please\s+)?(?:prepare|preview|review) (?:the )?installation\b(?: of ([a-z0-9_.-]+@[a-z0-9_.-]+) in (?:user|project) scope[.!?]?$)?/i;
+const pluginSetupLead =
+	/^(?:please\s+)?(?:(?:i|we) (?:need|want|would like) to |(?:can|could|would) you )?(?:install|add|set up)\s+/i;
+const pluginSetupTarget = new RegExp(
+	`${pluginSetupLead.source}(?:\\x60)?([a-z0-9_.-]+(?:@[a-z0-9_.-]+)?)(?:\\x60)?(?: in ((?:user|project)(?: (?:and|or) (?:user|project))?) scopes?)?[.!?]?$`,
+	"i",
+);
+const setupCommandGuidance =
+	/^(?:please\s+)?(?:(?:show|give|provide|tell)(?: me| us)? (?:the )?(?:(?:exact )?(?:(?:install(?:ation)?|setup) )?command|(?:required )?next step)(?: first| only| for review)?|what command should (?:i|we) (?:run|use))[.!?]?$/i;
 const definition = /^\s*(?:what (?:is|are)|what['’]s)\b/i;
 const present =
 	/\b(?:my|our|current(?:ly)?|this|these|here|right now|today|workspace|selected|open|running|status|state|the contents of)\b/i;
@@ -101,6 +109,7 @@ export interface CapabilityClause {
 	scope: "user" | "project";
 	pluginInstallPreview?: true;
 	pluginInstallReview?: string;
+	pluginSetupQuestion?: "identity" | "scope";
 	documentation?: "question" | "follow-up";
 	consoleNavigation?: ConsoleNavigation;
 	consoleNavigationCandidates?: readonly ConsoleNavigationCandidate[];
@@ -227,7 +236,8 @@ export function analyzeCapabilityRequest(
 		boundaries.push(boundary);
 		segmentStart = boundary.index + boundary[0].length;
 	}
-	for (const boundary of boundaries) {
+	for (let index = 0; index < boundaries.length; index++) {
+		const boundary = boundaries[index]!;
 		const segment = question.slice(offset, boundary.index);
 		const start = offset + segment.length - segment.trimStart().length;
 		const text = segment.trim();
@@ -273,7 +283,27 @@ export function analyzeCapabilityRequest(
 			continue;
 		if (!contextAdmission && clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
 		const preview = pluginInstallPreview.exec(positive);
-		const pluginInstallReview = preview?.[1]?.toLowerCase();
+		const next = boundaries[index + 1];
+		// Consume the instruction for the command as part of this setup request.
+		const setup =
+			next && setupCommandGuidance.test(question.slice(offset, next.index).replace(localConstraint, "").trim())
+				? pluginSetupTarget.exec(positive)
+				: null;
+		const qualifiedSetup = setup?.[1]?.includes("@") ? setup[1] : undefined;
+		const setupScope = setup?.[2]?.toLowerCase();
+		const guidedSetup = qualifiedSetup || setupScope;
+		const pluginInstallReview = (preview?.[1] ?? qualifiedSetup)?.toLowerCase();
+		const pluginSetupQuestion = guidedSetup
+			? !qualifiedSetup
+				? "identity"
+				: setupScope !== "user" && setupScope !== "project"
+					? "scope"
+					: undefined
+			: undefined;
+		if (guidedSetup && next) {
+			index++;
+			offset = next.index + next[0].length;
+		}
 		clauses.push({
 			id: clauses.length + 1,
 			start,
@@ -282,8 +312,9 @@ export function analyzeCapabilityRequest(
 			positive,
 			constraints,
 			scope: capabilityInstallScope(positive),
-			...(preview && { pluginInstallPreview: true }),
+			...((preview || guidedSetup) && { pluginInstallPreview: true }),
 			...(pluginInstallReview && { pluginInstallReview }),
+			...(pluginSetupQuestion && { pluginSetupQuestion }),
 			...(documentation && { documentation }),
 			...(consoleNavigation && { consoleNavigation }),
 			...(consoleWalkthrough && { consoleWalkthrough }),
@@ -335,6 +366,11 @@ function candidateIdentity(candidate: CapabilityCandidate): string | undefined {
 }
 
 function excluded(clause: CapabilityClause, candidate: CapabilityCandidate): boolean {
+	if (
+		clause.pluginInstallReview &&
+		(!candidate.plugin || candidate.capability || candidate.id !== `plugin:${clause.pluginInstallReview}`)
+	)
+		return true;
 	const positive = terms(clause.positive);
 	const name = terms(candidate.plugin?.name ?? candidateIdentity(candidate) ?? "");
 	if (!catalogQualifier(clause.positive, candidate)) return true;
