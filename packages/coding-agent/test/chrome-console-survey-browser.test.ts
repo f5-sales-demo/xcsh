@@ -1329,21 +1329,24 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	25_000,
 );
 
-test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
-	"verifies an explicit Alerts History view only after inspecting its aggregation",
-	async () => {
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["/web/workspaces/big-ip-utilities/notifications/alerts", "system"],
+	["/web/workspaces/bot-defense/namespaces/fixture/notifications/alerts", "fixture"],
+])(
+	"verifies Alerts History only after inspecting its aggregation (%s)",
+	async (template, namespace) => {
 		const controller = new AbortController();
 		const prefix = "/managed_tenant/fixture";
-		const template = "/web/workspaces/big-ip-utilities/notifications/alerts";
-		const path = `${template};scope=all`;
-		const endpoint = `${prefix}/api/data/namespaces/system/alerts/history/aggregation`;
+		const history = `${template};scope=all`;
+		const path = namespace === "system" ? history : template;
+		const endpoint = `${prefix}/api/data/namespaces/${namespace}/alerts/history/aggregation`;
 		let currentPage: () => string | undefined = () => undefined;
 		let valid = true;
 		const body = JSON.stringify({
-			namespace: "system",
+			namespace,
 			filter: "",
 			start_time: "2026-12-31T22:30:00Z",
-			end_time: "2026-12-31T22:35:00Z",
+			end_time: namespace === "system" ? "2026-12-31T22:35:00Z" : "2026-12-31T23:30:00Z",
 			aggs: {
 				dateAggregation_auto: {
 					date_aggregation: {
@@ -1367,7 +1370,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				if (route !== prefix + template) return new Response(null, { status: 404 });
 				return new Response(
 					`<main><h1>Alerts</h1><button role="tab" aria-selected="true">All Alerts</button></main>
-					<script>fetch(${JSON.stringify(endpoint)}, { method:"POST", headers:{"content-type":"application/json"},
+					<script>if (location.pathname.endsWith(";scope=all")) fetch(${JSON.stringify(endpoint)}, { method:"POST", headers:{"content-type":"application/json"},
 						body:${JSON.stringify(body)} }).then(reply => reply.json());</script>`,
 					{ headers: { "content-type": "text/html" } },
 				);

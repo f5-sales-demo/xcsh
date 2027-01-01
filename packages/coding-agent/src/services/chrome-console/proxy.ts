@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
-import { alertsHistoryAggregationPath, alertsHistoryPath, validAlertsHistoryRead } from "./alerts-history-survey";
+import { alertsHistoryAggregationPath, alertsHistoryScope, validAlertsHistoryRead } from "./alerts-history-survey";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
@@ -250,11 +250,13 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
-	const alertsHistory = surveyQuery && scopedReport && alertsHistoryPath(scopedReport.path);
+	const alertsHistory = surveyQuery && scopedReport ? alertsHistoryScope(scopedReport.path) : undefined;
 	const alertsRead =
 		alertsHistory &&
-		scopedReport?.currentPage() === `${origin}${options.prefix}${alertsHistory}` &&
-		target === alertsHistoryAggregationPath(options.prefix);
+		scopedReport?.currentPage() === `${origin}${options.prefix}${alertsHistory.landing}` &&
+		target === alertsHistoryAggregationPath(options.prefix, alertsHistory.namespace)
+			? alertsHistory
+			: undefined;
 	const activePath =
 		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
 			? scopedReport?.path
@@ -356,7 +358,7 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
-				if (alertsRead && !validAlertsHistoryRead(value as Record<string, unknown>))
+				if (alertsRead && !validAlertsHistoryRead(value as Record<string, unknown>, alertsRead))
 					return refuse(
 						res,
 						400,
