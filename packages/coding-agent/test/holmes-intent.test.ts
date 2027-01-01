@@ -19,6 +19,7 @@ import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import contextRegression from "../bench/capability-routing/context-regression.json";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
+import { loadExtensions } from "../src/extensibility/extensions/loader";
 import { createProjectMarketplaceManager } from "../src/extensibility/plugins/marketplace/project-manager";
 import { EMBEDDED_TERRAFORM_DOCUMENTATION } from "../src/internal-urls/terraform-documentation-assets.generated";
 import { submitInteractiveInput } from "../src/main";
@@ -2687,6 +2688,98 @@ async function registerChromeFixture(cwd: string, examples: string[], shadowed =
 	await Bun.write(replacement, tool("Replacement Chrome Console"));
 	return [extension, replacement];
 }
+
+test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
+	"a missing Chrome dependency handles %s install review in the original turn",
+	async outcome => {
+		const question =
+			"Use the Chrome Console tool chrome_console to open XC Console Home for this project only and then " +
+			"open Audit Logs for the past week in Chrome. Take a screenshot after each navigation.";
+		const fixture = await contextUsageFixture(
+			"litellm/openai",
+			"openai-responses",
+			false,
+			["chrome_console"],
+			async cwd => {
+				const placeholder = join(cwd, "empty-extension.ts");
+				await Bun.write(placeholder, "export default function () {}");
+				return [placeholder];
+			},
+		);
+		const { session, manager } = fixture;
+		const cwd = manager.getCwd();
+		let reviews = 0;
+		let dispatches = 0;
+		try {
+			applySavedFixture(session, "https://synthetic.console.ves.volterra.io", "synthetic-token");
+			const stream = (model: Model, input: Parameters<StreamFn>[1]) => {
+				const live = input.messages.find(
+					message => message.role === "toolResult" && message.toolName === "chrome_console",
+				);
+				if (live) return fixtureStream(fixtureReply(model, [{ type: "text", text: "Opened Chrome Console." }]));
+				expect(outcome).toBe("approved");
+				expect(input.tools?.some(tool => tool.name === "chrome_console")).toBe(true);
+				dispatches++;
+				return fixtureStream(
+					fixtureReply(
+						model,
+						[
+							{
+								type: "toolCall",
+								id: "open-after-install",
+								name: "chrome_console",
+								arguments: { action: "open", view: "home", range: null },
+							},
+						],
+						"toolUse",
+					),
+				);
+			};
+			session.agent.streamFn = stream;
+			session.setPluginInstallReviewer(async (_, request) => {
+				reviews++;
+				expect(request).toMatchObject({
+					name: "chrome",
+					marketplace: "f5-sales-demo-marketplace",
+					scope: "project",
+				});
+				expect(await request.revalidate?.()).toBe(true);
+				expect(session.getToolByName("chrome_console")).toBeUndefined();
+				if (outcome === "cancelled") return;
+				if (outcome === "approved" || outcome === "changed scope") {
+					const extensions = await registerChromeFixture(cwd, [question]);
+					const loaded = await loadExtensions(extensions, cwd);
+					expect(loaded.errors).toEqual([]);
+					expect(session.extensionRunner).toBeDefined();
+					await session.extensionRunner!.reloadExtensions(loaded.extensions, loaded.runtime);
+					await session.refreshExtensionTools();
+				}
+				if (outcome === "changed scope") {
+					applySavedFixture(session, "https://other.console.ves.volterra.io", "synthetic-token");
+				}
+				request.onReady?.();
+				return "Installed Chrome. Resubmit your original request to retry.";
+			});
+			const before = session.messages.length;
+			await session.prompt(question);
+			expect(reviews).toBe(1);
+			expect(dispatches).toBe(outcome === "approved" ? 1 : 0);
+			const messages = session.messages.slice(before);
+			expect(messages.filter(message => message.role === "user")).toHaveLength(1);
+			if (outcome === "approved") {
+				expect(
+					messages.some(message => message.role === "toolResult" && message.toolName === "chrome_console"),
+				).toBe(true);
+				expect(JSON.stringify(messages.at(-1))).not.toContain("Resubmit");
+			} else {
+				expect(messages.some(message => message.role === "toolResult")).toBe(false);
+			}
+		} finally {
+			await fixture.close();
+		}
+	},
+	20_000,
+);
 
 test.each(["current", "home", "shadowed", "disabled during classification"] as const)(
 	"Chrome Console model dispatch checks the %s registration",

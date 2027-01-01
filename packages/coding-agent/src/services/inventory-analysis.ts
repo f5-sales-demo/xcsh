@@ -47,9 +47,10 @@ export async function analyzeInventoryFacts(
 	checkCurrent: () => void,
 	signal: AbortSignal,
 ) {
-	const keys = Object.keys(facts);
+	const maxFacts = 3;
+	const fallbackOrder = Object.keys(facts).slice(0, maxFacts);
 	const render = (order: readonly string[]) => joinInventorySections([...order.map(id => `- ${facts[id]}`), coverage]);
-	const fallback = () => render(keys);
+	const fallback = () => render(fallbackOrder);
 	checkCurrent();
 	signal.throwIfAborted();
 	const summarize = async () =>
@@ -66,10 +67,10 @@ export async function analyzeInventoryFacts(
 					const valid =
 						Array.isArray(order) &&
 						order.length > 0 &&
-						order.length <= 3 &&
+						order.length <= maxFacts &&
 						new Set(order).size === order.length &&
 						order.every(id => typeof id === "string" && Object.hasOwn(facts, id));
-					return render(valid ? order : keys);
+					return render(valid ? order : fallbackOrder);
 				},
 				fallback,
 			},

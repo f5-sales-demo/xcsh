@@ -6,7 +6,7 @@ import {
 } from "../internal-urls/console-navigation";
 import { consoleWalkthroughQuestion } from "../services/chrome-console/load-balancer-walkthrough";
 import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
-import { chromeConsoleFollowup, chromeConsoleIntent } from "./chrome-console-intent";
+import { chromeConsoleFollowup, chromeConsoleIntent, chromeConsoleOpenIntent } from "./chrome-console-intent";
 import {
 	CLOUDSTATUS_TOOL_NAME,
 	type CloudstatusRequest,
@@ -189,7 +189,9 @@ export function analyzeCapabilityRequest(
 	if (!contextAdmission && question.length > questionLimit) return { reason: "too-long", clauses: [] };
 	if (
 		/^\s*[/!]/.test(question) ||
-		(!contextAdmission && (explicitCommand.test(question) || explicitBundledReferenceRead.test(question)))
+		(!contextAdmission &&
+			((explicitCommand.test(question) && !isChromeConsoleOperation(question)) ||
+				explicitBundledReferenceRead.test(question)))
 	)
 		return { reason: "explicit-command", clauses: [] };
 	const clauses: CapabilityClause[] = [];
@@ -377,13 +379,21 @@ function isChromeConsoleTool(candidate: CapabilityCandidate): boolean {
 	return candidate.capability?.kind === "tool" && candidate.capability.name === "chrome_console";
 }
 
+function isOfficialChrome(candidate: CapabilityCandidate): boolean {
+	return candidate.plugin?.name === "chrome" && candidate.plugin.marketplace === "f5-sales-demo-marketplace";
+}
+
+/** An overview entry can start lifecycle review, but carries no executable tool. */
+export function isChromeConsoleDependency(candidate: CapabilityCandidate): boolean {
+	return !candidate.capability && isOfficialChrome(candidate);
+}
+
 export function isInstalledChromeConsole(candidate: CapabilityCandidate): boolean {
 	const plugin = candidate.plugin;
 	return (
 		isChromeConsoleTool(candidate) &&
-		plugin?.name === "chrome" &&
-		plugin.marketplace === "f5-sales-demo-marketplace" &&
-		plugin.state === "ready" &&
+		isOfficialChrome(candidate) &&
+		plugin?.state === "ready" &&
 		(plugin.scope === "user" || plugin.scope === "project")
 	);
 }
@@ -409,7 +419,9 @@ export function retrieveCapabilities(
 	rankTools?: RankTools,
 ): CapabilityRetrieval {
 	const matches = new Map<number, CapabilityMatch[]>();
+	const registeredChrome = candidates.some(isInstalledChromeConsole);
 	for (const clause of request.clauses) {
+		const allowDependency = !registeredChrome && chromeConsoleOpenIntent(unquotedCapabilityText(clause.positive));
 		const consoleIntent = clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive);
 		const reportedConsoleIntent =
 			!/^\s*(?:(?:please|can you|could you)\s+)*(?:add|install|enable|disable|upgrade|uninstall|remove|set up)\b/i.test(
@@ -425,8 +437,11 @@ export function retrieveCapabilities(
 				.flatMap(candidate => {
 					if (excluded(clause, candidate) || (candidate.nativeTool === "xcsh_docs" && !clause.documentation))
 						return [];
-					// An explicit Console operation requires the owning plugin's live registration.
-					if (consoleIntent) return isInstalledChromeConsole(candidate) ? [{ candidate, score: 1 }] : [];
+					if (consoleIntent)
+						return isInstalledChromeConsole(candidate) ||
+							(allowDependency && isChromeConsoleDependency(candidate))
+							? [{ candidate, score: 1 }]
+							: [];
 					if (clause.consoleNavigation || clause.consoleWalkthrough)
 						return candidate.nativeTool === "xcsh_console" ? [{ candidate, score: 1 }] : [];
 					if (isChromeConsoleTool(candidate)) return [];
@@ -543,7 +558,9 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 		} else if (Object.hasOwn(item, "destinations")) {
 			return { reason: "invalid-schema" };
 		}
-		const console = isChromeConsoleTool(candidate);
+		const console =
+			isChromeConsoleTool(candidate) ||
+			(isChromeConsoleDependency(candidate) && chromeConsoleOpenIntent(unquotedCapabilityText(clause.positive)));
 		const quotes = console ? [...clause.text.matchAll(capabilityQuotes)] : [];
 		let grounded = false;
 		for (let index = clause.text.indexOf(evidence); index >= 0; index = clause.text.indexOf(evidence, index + 1)) {

@@ -1611,7 +1611,7 @@ async function createAgentSessionInternal(
 		}
 
 		let extensionRunner: ExtensionRunner | undefined;
-		if (extensionsResult.extensions.length > 0) {
+		if (extensionsResult.extensions.length > 0 || !options.disableExtensionDiscovery) {
 			extensionRunner = new ExtensionRunner(
 				extensionsResult.extensions,
 				extensionsResult.runtime,

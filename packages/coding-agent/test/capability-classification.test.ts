@@ -246,6 +246,17 @@ test("development prompts cover every plugin in the embedded catalog without a r
 			const question = `Do not use ${name}. Explain how this integration works.`;
 			expect(retrieveCapabilities(question, candidates), question).toEqual([]);
 		}
+		const console = retrieveCapabilities(
+			"Use the Chrome Console tool chrome_console to open XC Console Home",
+			candidates,
+		);
+		expect(console).toEqual([
+			expect.objectContaining({
+				id: "plugin:chrome@f5-sales-demo-marketplace",
+				plugin: expect.objectContaining({ state: "absent" }),
+			}),
+		]);
+		expect(console[0]?.capability).toBeUndefined();
 		expect(await Bun.file(marketplacesRegistryPath).exists()).toBe(false);
 	} finally {
 		await rm(home, { recursive: true, force: true });
@@ -428,6 +439,24 @@ const chromeNeighbors: CapabilityCandidate[] = [
 const rankChromeTools = () => ["xcsh_console", "xcsh_api", "browser", "xcsh_chrome", "chrome_console"];
 
 describe("Chrome Console routing", () => {
+	test("plans the missing bundled Chrome dependency for explicit read-only navigation", () => {
+		const question =
+			"Use the Chrome Console tool chrome_console to open XC Console Home and then Audit Logs for the past week. " +
+			"Take a screenshot after each navigation. Use read-only navigation and include both saved links.";
+		const request = analyzeCapabilityRequest(question);
+		const retrieval = retrieve(request, chromeNeighbors, rankChromeTools);
+		expect(retrieval.clauses[0]?.candidates).toEqual([chrome]);
+		expect(retrieval.clauses[0]?.candidates[0]?.capability).toBeUndefined();
+		expect(
+			validateCapabilitySelection(
+				retrieval,
+				JSON.stringify({ operations: [{ clause: 1, id: chrome.id, evidence: request.clauses[0]?.text }] }),
+			),
+		).toMatchObject({ reason: "accepted" });
+		expect(retrieve(request, [...chromeNeighbors, chromeConsole], rankChromeTools).clauses[0]?.candidates).toEqual([
+			chromeConsole,
+		]);
+	});
 	test.each([
 		"Could you bring up the F5 Distributed Cloud Console home page?",
 		"Take me to XC Console Home in Chrome",
@@ -450,10 +479,21 @@ describe("Chrome Console routing", () => {
 				JSON.stringify({ operations: [{ clause: 1, id: chromeConsole.id, evidence: question }] }),
 			),
 		).toMatchObject({ reason: "accepted", operations: [{ candidate: chromeConsole }] });
+	});
 
-		for (const state of ["absent", "disabled"] as const) {
+	test.each([
+		"Inspect the current Chrome Console",
+		"Follow link 4-2 from the latest inspection",
+		"Close the Chrome Console",
+	])("does not install a plugin for an existing-session action: %s", question => {
+		expect(retrieve(analyzeCapabilityRequest(question), chromeNeighbors, rankChromeTools).candidates).toEqual([]);
+	});
+
+	test("preserves lifecycle guidance when the owning plugin is disabled or has no registered tool", () => {
+		const request = analyzeCapabilityRequest("Use chrome_console to open XC Console Home");
+		for (const state of ["disabled", "ready", "incompatible", "unsupported-platform"] as const) {
 			const catalog = { ...chrome, plugin: { ...chrome.plugin!, state } };
-			expect(retrieve(request, [...chromeNeighbors, catalog], rankChromeTools).candidates).toEqual([]);
+			expect(retrieve(request, [catalog], rankChromeTools).candidates).toEqual([catalog]);
 		}
 	});
 
@@ -520,19 +560,24 @@ describe("conversational Console guidance", () => {
 	test.each(["ready", "absent", "disabled", "setup"] as const)(
 		"keeps the catalog answer and gates the Chrome clause when the plugin is %s",
 		state => {
-			const candidate = { ...chromeConsole, plugin: { ...chromeConsole.plugin!, state } };
+			const candidate = state === "ready" ? chromeConsole : { ...chrome, plugin: { ...chrome.plugin!, state } };
 			const request = analyzeCapabilityRequest([navigate, audit].join(" and "));
 			const retrieval = retrieve(
 				request,
-				[navigation, ...chromeNeighbors.filter(entry => entry.id !== navigation.id), candidate],
+				[
+					navigation,
+					...chromeNeighbors.filter(entry => entry.id !== navigation.id && entry.id !== chrome.id),
+					candidate,
+				],
 				rankChromeTools,
 			);
-			expect(retrieval.clauses.map(row => row.candidates.map(entry => entry.id))).toEqual(
-				state === "ready" ? [[navigation.id], [candidate.id]] : [[navigation.id]],
-			);
+			expect(retrieval.clauses.map(row => row.candidates.map(entry => entry.id))).toEqual([
+				[navigation.id],
+				[candidate.id],
+			]);
 			const proposal = [
 				{ clause: 1, id: navigation.id, evidence: navigate },
-				...(state === "ready" ? [{ clause: 2, id: candidate.id, evidence: audit }] : []),
+				{ clause: 2, id: candidate.id, evidence: audit },
 			];
 			const result = validateCapabilitySelection(retrieval, JSON.stringify({ operations: proposal }));
 			expect(result.reason).toBe("accepted");
