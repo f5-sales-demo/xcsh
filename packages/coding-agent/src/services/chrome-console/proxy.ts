@@ -4,6 +4,7 @@ import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
 import { alertsHistoryAggregationPath, alertsHistoryScope, validAlertsHistoryRead } from "./alerts-history-survey";
+import { atiSurveyReads, validAtiSurveyRead } from "./ati-survey";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
 import {
 	BILLING_USAGE_DETAILS,
@@ -36,7 +37,7 @@ import {
 	siteMapGraphPaths,
 	siteMapNamespace,
 } from "./routes";
-import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
+import { inspectAtiSurveyJson, inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
 import { transitUsageLanding, transitUsageReadPaths, validTransitUsageRead } from "./transit-usage-survey";
 import { validWaapDashboardRead, waapReportReads, waapReportScope } from "./waap-survey";
 
@@ -319,6 +320,7 @@ async function forward(
 		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
 			? scopedReport?.path
 			: undefined;
+	const atiRead = activePath ? atiSurveyReads(options.prefix, activePath)?.get(target) : undefined;
 	const httpMonitorNamespace = surveyQuery && scopedReport ? httpMonitorViewNamespace(scopedReport.path) : undefined;
 	const httpMonitorActive = () =>
 		httpMonitorNamespace !== undefined &&
@@ -340,7 +342,7 @@ async function forward(
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
 	const request = transitRequest
 		? { ...transitRequest, jsonBody: "required" as const }
-		: alertsRead || billingRequest || billingType || csdRead || botReportRead || httpMonitorHealthRead
+		: alertsRead || billingRequest || billingType || csdRead || atiRead || botReportRead || httpMonitorHealthRead
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
 			: waapRead || auditRead
 				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
@@ -419,6 +421,8 @@ async function forward(
 				const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 				if (!value || typeof value !== "object" || Array.isArray(value))
 					return refuse(res, 400, "Console read requests require a JSON object.");
+				if (atiRead && !validAtiSurveyRead(value as Record<string, unknown>, atiRead))
+					return refuse(res, 400, "ATI read does not match the selected report and query.");
 				if (
 					botReportRead &&
 					(Object.keys(value).length !== 2 ||
@@ -486,6 +490,8 @@ async function forward(
 		return refuse(res, 405, "The selected Alerts History view is no longer active.", "method-refused");
 	if (csdRead && !csdActive())
 		return refuse(res, 405, "The selected Client-Side Defense report is no longer active.", "method-refused");
+	if (atiRead && scopedReport?.currentPage() !== origin + options.prefix + activePath)
+		return refuse(res, 405, "The selected ATI report is no longer active.", "method-refused");
 	if (botReportRead && !botReportActive())
 		return refuse(res, 405, "The selected Bot Defense Report History view is no longer active.", "method-refused");
 	if (httpMonitorHealthRead && !httpMonitorActive())
@@ -576,7 +582,7 @@ async function forward(
 		else if (capture && upstream.ok && (contentType === "text/html" || isSurveyJson(contentType))) {
 			// Inspect the same decoded bytes Chrome receives. JSON needs only the
 			// validated reference strings, while HTML keeps its bounded body capture.
-			const json = isSurveyJson(contentType) ? inspectSurveyJson(url) : undefined;
+			const json = !atiRead && isSurveyJson(contentType) ? inspectSurveyJson(url) : undefined;
 			const chunks: Buffer[] = [];
 			let size = 0;
 			const tap = new TransformStream<Uint8Array, Uint8Array>({
@@ -592,11 +598,13 @@ async function forward(
 			});
 			try {
 				await pipeline(Readable.fromWeb(upstream.body.pipeThrough(tap)), res, { signal });
-				const evidence = json
-					? await json.finish()
-					: size <= surveyResponseLimit
-						? { body: Buffer.concat(chunks) }
-						: { gap: "truncated" as const };
+				let evidence: Partial<ConsoleReadResponse>;
+				if (json) evidence = await json.finish();
+				else if (size > surveyResponseLimit) evidence = { gap: "truncated" };
+				else {
+					const body = Buffer.concat(chunks);
+					evidence = atiRead ? await inspectAtiSurveyJson(url, body) : { body };
+				}
 				capture({ status: upstream.status, contentType, ...evidence });
 			} catch (error) {
 				capture({ status: upstream.status, contentType, gap: "stream-failed" });

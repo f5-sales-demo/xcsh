@@ -4,6 +4,7 @@ import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
 import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-history-survey";
+import { type AtiMonthlyRead, atiMonthlyQuery, atiSurveyReads, confirmedAtiMonthlyCancellations } from "./ati-survey";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
 import {
 	BILLING_USAGE_DETAILS,
@@ -857,6 +858,8 @@ export async function visitSurveyPage(target: Target) {
 	const alertsHistory = alertsHistoryScope(path);
 	const historyPath = alertsHistory?.landing;
 	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
+	const atiPaths = atiSurveyReads(prefix, path);
+	const atiReads = atiPaths ? [...atiPaths.keys()] : undefined;
 	const botReportNamespace = botReportHistoryNamespace(path);
 	const botReportRead = botReportNamespace ? botReportHistoryReadPath(prefix, botReportNamespace) : undefined;
 	const httpMonitorNamespace = httpMonitorViewNamespace(path);
@@ -865,12 +868,13 @@ export async function visitSurveyPage(target: Target) {
 		? httpMonitorHealthReadPath(prefix, httpMonitorNamespace)
 		: undefined;
 	const countedReadPath = alertsAggregation ?? botReportRead ?? httpMonitorHealthRead;
-	const countedReadPaths = billingPaths ?? (countedReadPath ? [countedReadPath] : []);
+	const countedReadPaths = atiReads ?? billingPaths ?? (countedReadPath ? [countedReadPath] : []);
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const scopedRead = csdRead ?? botReportRead ?? httpMonitorHealthRead;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
 	const readPaths =
+		atiReads ??
 		graphPaths ??
 		accessLogPaths ??
 		waapPaths ??
@@ -926,6 +930,8 @@ export async function visitSurveyPage(target: Target) {
 	let widenedViewport = false;
 	let action = "navigation";
 	const pendingReportReads = new Map<HTTPRequest, string>();
+	const atiMonthlyReads = new Map<HTTPRequest, AtiMonthlyRead>();
+	let atiSequence = 0;
 	let reportReadsRequested = 0;
 	let reportReadsInspected = 0;
 	const uninspectedCsdDashboardReads = new Map<HTTPRequest, string>();
@@ -961,6 +967,22 @@ export async function visitSurveyPage(target: Target) {
 		if (countedReadPaths.includes(path) && request.method() === "POST") {
 			reportReadsRequested++;
 			pendingReportReads.set(request, responseEvidenceKey);
+			if (atiPaths?.get(path) === "bot/transactions") {
+				const read: AtiMonthlyRead = {
+					sequence: ++atiSequence,
+					navigation: navigationId,
+					action: responseEvidenceKey,
+				};
+				atiMonthlyReads.set(request, read);
+				const capture = request.fetchPostData().then(
+					postData => {
+						read.query = atiMonthlyQuery(postData);
+					},
+					() => {},
+				);
+				captures.add(capture);
+				void capture.then(() => captures.delete(capture));
+			}
 		}
 		if (path === csdDashboardRead && request.method() === "POST") {
 			csdDashboardReadsRequested++;
@@ -1007,6 +1029,15 @@ export async function visitSurveyPage(target: Target) {
 		if (reply.status() >= 400 && pending.delete(request)) activity = performance.now();
 	};
 	const failed = (request: HTTPRequest) => {
+		const read = atiMonthlyReads.get(request);
+		if (
+			read &&
+			pendingReportReads.has(request) &&
+			!request.response() &&
+			request.failure()?.errorText === "net::ERR_ABORTED"
+		) {
+			read.cancelledAfter = atiSequence;
+		}
 		if (pending.delete(request)) activity = performance.now();
 		record({ method: request.method(), resource: request.resourceType() });
 	};
@@ -1072,8 +1103,11 @@ export async function visitSurveyPage(target: Target) {
 						reply.status === 200 &&
 						reply.jsonReferences &&
 						pendingReportReads.delete(request)
-					)
+					) {
 						reportReadsInspected++;
+						const monthly = atiMonthlyReads.get(request);
+						if (monthly) monthly.inspected = true;
+					}
 					if (
 						request &&
 						source.pathname === csdDashboardRead &&
@@ -1102,6 +1136,9 @@ export async function visitSurveyPage(target: Target) {
 		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
+		const cancelledAtiReads = confirmedAtiMonthlyCancellations(atiMonthlyReads.values());
+		for (const [request, read] of atiMonthlyReads)
+			if (cancelledAtiReads.has(read.sequence)) pendingReportReads.delete(request);
 		for (const key of pendingReportReads.values()) responseGaps.add(key);
 		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
 		progress.responseGaps = [...responseGaps];
@@ -1155,6 +1192,13 @@ export async function visitSurveyPage(target: Target) {
 			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
 			...(supportRead ? { supportDetailInspected: inspectedReads.has(supportRead) } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
+			...(atiReads
+				? {
+						atiReadsRequested: reportReadsRequested,
+						atiReadsInspected: reportReadsInspected,
+						atiReadsCancelled: cancelledAtiReads.size,
+					}
+				: {}),
 			...(httpMonitorHealthRead
 				? {
 						httpMonitorHealthReadsRequested: reportReadsRequested,
@@ -1515,6 +1559,12 @@ export async function visitSurveyPage(target: Target) {
 				}
 				if (accessLogPaths)
 					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
+				if (atiReads)
+					return (
+						route === path &&
+						atiReads.every(read => inspectedReads.has(read)) &&
+						hasMarker(snapshot, template, target, exactObjectRead)
+					);
 				if (allMonitors === path)
 					return (
 						route === path && snapshot.controls.some(control => control.selected && isAllMonitorsTab(control))

@@ -1,6 +1,7 @@
 import { type IncomingHttpHeaders, request } from "node:http";
 import { finished } from "node:stream/promises";
 import parser, { type Token } from "stream-json/parser.js";
+import { atiSurveyResponseBytes } from "./ati-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import { consolePageLink, SESSION_COOKIE, surveyConsoleRequest } from "./routes";
 import { digest, retryAfterMs, type SurveyCatalog, type SurveyResult } from "./survey-queue";
@@ -120,6 +121,20 @@ export function inspectSurveyJson(source: URL) {
 			tokens.destroy();
 		},
 	};
+}
+
+// The ATI API wraps the report JSON in a byte string. Discover links in the
+// report itself and require a successful downstream response before counting it.
+export async function inspectAtiSurveyJson(source: URL, contents: Uint8Array) {
+	const bytes = atiSurveyResponseBytes(contents);
+	if (!bytes) return { gap: "parse-failed" as const };
+	const json = inspectSurveyJson(source);
+	try {
+		await json.write(bytes);
+		return await json.finish();
+	} finally {
+		json.close();
+	}
 }
 
 export async function collectConsoleResponseReferences(

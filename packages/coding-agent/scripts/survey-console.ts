@@ -6,6 +6,7 @@ import { type DelegatedTenant, discoverManagedTenants } from "@f5-sales-demo/xcs
 import { Settings } from "../src/config/settings";
 import { consoleContext } from "../src/internal-urls/console-links";
 import { alertsHistoryScope } from "../src/services/chrome-console/alerts-history-survey";
+import { atiSurveyReads } from "../src/services/chrome-console/ati-survey";
 import { auditLogSurveyScope } from "../src/services/chrome-console/audit-survey";
 import {
 	BILLING_USAGE_DETAIL,
@@ -558,6 +559,7 @@ async function run() {
 								auditLogSurveyScope(target.path) ||
 								billingSummaryDuration(target.path) ||
 								alertsHistoryScope(target.path) ||
+								atiSurveyReads(prefix, target.path) ||
 								botReportHistoryNamespace(target.path) ||
 								httpMonitorViewNamespace(target.path) ||
 								csdSurveyScope(target.path) ||
