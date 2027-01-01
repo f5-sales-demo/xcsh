@@ -13,6 +13,7 @@ import {
 	isRestrictedCapabilityRequest,
 	parseCapabilityLibrary,
 	prepareCapabilityNativeCall,
+	prepareExactWorkspaceFind,
 	retrieveCapabilities as retrieve,
 	validateCapabilitySelection,
 } from "../src/routing/capability-classification";
@@ -184,6 +185,27 @@ test("rejects evidence taken only from a quoted Marketplace command while preser
 		validateCapabilitySelection(result, JSON.stringify({ operations: [{ clause: 1, id: candidate.id, evidence }] }));
 	expect(proposal("Add docs-pipeline@first-party in user scope.").reason).toBe("ungrounded");
 	expect(proposal("Check docs-pipeline readiness").reason).toBe("accepted");
+});
+
+test("prepares only exact basename searches confined to the current workspace", () => {
+	expect(
+		prepareExactWorkspaceFind(
+			"Find and report the exact file scope-catalog.txt in the current project. Return the filename.",
+		),
+	).toEqual({ name: "find", arguments: { pattern: "**/scope-catalog.txt" } });
+	expect(prepareExactWorkspaceFind("Could you find the file named `scope-catalog.ts` in this workspace?")).toEqual({
+		name: "find",
+		arguments: { pattern: "**/scope-catalog.ts" },
+	});
+	for (const question of [
+		"Find *.txt in the current project.",
+		"Find ../scope-catalog.txt in the current project.",
+		"Find scope-catalog.txt in the current project and show its contents.",
+		"Find scope-catalog.txt in /tmp.",
+		"Find scope-catalog.txt or scope-inventory.txt in the current project.",
+	]) {
+		expect(prepareExactWorkspaceFind(question)).toBeUndefined();
+	}
 });
 
 function retrieveCapabilities(question: string, candidates: readonly CapabilityCandidate[]) {

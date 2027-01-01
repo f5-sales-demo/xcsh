@@ -466,6 +466,14 @@ function excluded(clause: CapabilityClause, candidate: CapabilityCandidate, matc
 const fileOperand = /(?:^|[\s`"'])((?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)+)(?=$|[\s`"'?.,])/gu;
 const directFileRead = /^\s*(?:(?:please|also)\s+)*read\s+/i;
 
+export function prepareExactWorkspaceFind(question: string) {
+	const match =
+		/^\s*(?:(?:please|can you|could you|would you)\s+)?find\s+(?:and report\s+)?(?:the\s+)?(?:exact\s+)?(?:file(?:name)?(?:\s+named)?\s+)?[\x60"']?([a-z0-9_][a-z0-9_.-]*\.[a-z0-9_-]+)[\x60"']?\s+in\s+(?:the\s+current|current|this)\s+(?:project|workspace|directory)[.!?]?(?:\s+(?:return|report|show)\s+(?:the|its)\s+(?:filename|path)[.!?]?)?\s*$/i.exec(
+			question,
+		);
+	return match ? { name: "find" as const, arguments: { pattern: `**/${match[1]}` } } : undefined;
+}
+
 function singleFileOperand(text: string): RegExpMatchArray | undefined {
 	if (text.includes("://") || /\b(?:or|either)\b/i.test(text)) return;
 	const operands = [...text.matchAll(fileOperand)];

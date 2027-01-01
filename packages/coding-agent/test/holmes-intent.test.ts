@@ -2836,6 +2836,36 @@ test("explains a quoted Marketplace command with no active tools for the turn", 
 	}
 });
 
+test("returns exact workspace paths without reading the matching file", async () => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["find", "read"]);
+	const { session, manager } = fixture;
+	const folder = join(manager.getCwd(), "inventory");
+	const calls: string[] = [];
+	const unsubscribe = session.subscribe(event => {
+		if (event.type === "tool_execution_start") calls.push(event.toolName);
+	});
+	const model = vi.fn((model: Model) =>
+		fixtureStream(fixtureReply(model, [{ type: "text", text: "Unexpected provider request" }])),
+	);
+	try {
+		await mkdir(folder);
+		await Bun.write(join(folder, "ash-asset-ticket.txt"), "fixture contents must stay unread");
+		session.agent.streamFn = model;
+		await session.prompt(
+			"Find and report the exact file ash-asset-ticket.txt in the current project. Return the filename.",
+		);
+		expect(calls).toEqual(["find"]);
+		expect(model).not.toHaveBeenCalled();
+		expect(session.messages.at(-1)).toMatchObject({
+			role: "assistant",
+			content: [{ type: "text", text: expect.stringContaining("inventory/ash-asset-ticket.txt") }],
+		});
+	} finally {
+		unsubscribe();
+		await fixture.close();
+	}
+});
+
 test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
 	"a missing Chrome dependency handles %s install review in the original turn",
 	async outcome => {
