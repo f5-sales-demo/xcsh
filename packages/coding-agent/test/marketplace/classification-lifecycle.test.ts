@@ -1,18 +1,14 @@
-import { beforeAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { invalidate } from "../../src/capability/fs";
 import { clearXcshPluginRootsCache, listXcshPluginRoots } from "../../src/discovery/helpers";
 import { MarketplaceManager } from "../../src/extensibility/plugins/marketplace";
-import type { ReviewedActionDialog, ReviewedActionOutcome } from "../../src/modes/components/reviewed-action-dialog";
-import { getThemeByName, setThemeInstance } from "../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../src/modes/types";
 import { loadPluginClassifications } from "../../src/routing/plugin-classifications";
 import { reviewInteractivePluginInstall } from "../../src/slash-commands/builtin-registry";
 import { executePluginInstall, preparePluginInstall } from "../../src/slash-commands/plugin-reviewed-actions";
-
-beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
 
 test("classifications follow effective installation, reload, disable and removal", async () => {
 	const home = await mkdtemp(join(tmpdir(), "xcsh-classification-lifecycle-"));
@@ -64,23 +60,10 @@ test("classifications follow effective installation, reload, disable and removal
 		const { target } = await preparePluginInstall(manager, "hello-plugin", "test-marketplace", "project", false);
 		let current = true;
 		const ctx = {
-			showHookCustom: (
-				factory: (
-					ui: { requestRender(): void; terminal: { rows: number } },
-					theme: unknown,
-					keys: unknown,
-					done: (outcome: ReviewedActionOutcome) => void,
-				) => ReviewedActionDialog<unknown>,
-			) =>
-				new Promise<ReviewedActionOutcome>(resolve => {
-					const dialog = factory({ requestRender() {}, terminal: { rows: 40 } }, undefined, undefined, resolve);
-					const displayed = Bun.stripANSI(dialog.render(140).join("\n"));
-					expect(displayed).toContain(`Target: plugin:${id}:project`);
-					expect(displayed).toContain("project plugin registry");
-					expect(displayed).toContain("Confirm change");
-					current = false;
-					dialog.handleInput("\x1b");
-				}),
+			showHookCustom: () => {
+				throw new Error("Unexpected confirmation overlay");
+			},
+			refreshSlashCommandState: async () => {},
 		} as unknown as InteractiveModeContext;
 		const observed: string[] = [];
 		await expect(
@@ -90,9 +73,12 @@ test("classifications follow effective installation, reload, disable and removal
 				catalogRevision: target.catalogRevision,
 				scope: "project",
 				isCurrent: () => current,
-				onReview: review => observed.push(review.identity),
+				onReview: review => {
+					observed.push(review.identity);
+					current = false;
+				},
 			}),
-		).resolves.toBeUndefined();
+		).rejects.toThrow("target changed");
 		expect(observed).toEqual([`plugin:${id}:project`]);
 		expect(await Bun.file(projectInstalls).exists()).toBe(false);
 		expect(await Bun.file(installs).exists()).toBe(false);
@@ -103,7 +89,16 @@ test("classifications follow effective installation, reload, disable and removal
 			}),
 		).rejects.toThrow("workspace changed");
 		expect((await load()).candidates.map(candidate => candidate.plugin?.state)).toEqual(["absent"]);
-		await executePluginInstall(manager, target);
+		current = true;
+		await expect(
+			reviewInteractivePluginInstall(ctx, manager, {
+				name: "hello-plugin",
+				marketplace: "test-marketplace",
+				catalogRevision: target.catalogRevision,
+				scope: "project",
+				isCurrent: () => current,
+			}),
+		).resolves.toContain("Resubmit your original request");
 		const installed = (await manager.listInstalledPlugins()).find(summary => summary.id === id)!.entries[0]!;
 		const catalog = await load();
 		expect(catalog.roots.get(id)?.scope).toBe("project");

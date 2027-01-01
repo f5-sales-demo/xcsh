@@ -31,13 +31,15 @@ export async function readInstalledLifecycle(
 export async function resolveScopedMarketplaceIntegration(
 	manager: MarketplaceManager,
 	target: string,
-	scope: "user" | "project",
+	scope?: "user" | "project",
 ) {
 	const entries = (await manager.listInstalledPlugins({ readOnly: true })).filter(
 		entry =>
-			entry.scope === scope && (entry.id === target || (!target.includes("@") && entry.id.split("@")[0] === target)),
+			(scope ? entry.scope === scope : entry.effectiveEnabled && !entry.shadowedBy) &&
+			(entry.id === target || (!target.includes("@") && entry.id.split("@")[0] === target)),
 	);
-	if (entries.length !== 1) throw new Error(`Select one installed plugin in ${scope} scope by its full identifier.`);
+	if (entries.length !== 1)
+		throw new Error(`Select one installed plugin${scope ? ` in ${scope} scope` : ""} by its full identifier.`);
 	const summary = entries[0];
 	const entry = summary.entries[0];
 	if (summary.shadowedBy || !summary.effectiveEnabled || !entry)
@@ -45,6 +47,7 @@ export async function resolveScopedMarketplaceIntegration(
 	return {
 		id: summary.id,
 		version: entry.version,
+		scope: summary.scope,
 		path: entry.installPath,
 		lifecycle: await readInstalledLifecycle(summary),
 	};

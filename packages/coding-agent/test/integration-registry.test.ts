@@ -693,8 +693,10 @@ describe("IntegrationRegistry", () => {
 	);
 });
 
-test("noninteractive Salesforce setup returns a concise usage error", async () => {
-	const error = await runPluginCommand({ action: "setup", args: ["salesforce"], flags: {} }).catch(error => error);
+test("noninteractive force setup requires a terminal before resolving the plugin", async () => {
+	const error = await runPluginCommand({ action: "setup", args: ["fixture"], flags: { force: true } }).catch(
+		error => error,
+	);
 	expect(error.constructor.name).toBe("CliUsageError");
 	expect(error.message).toBe("Plugin setup requires an interactive terminal");
 });

@@ -1,12 +1,10 @@
-import * as path from "node:path";
-import type { IntegrationHandle, IntegrationSetupPlan, SetupStepRunner } from "../../integrations";
+import type { IntegrationHandle, SetupStepRunner } from "../../integrations";
 import { createSetupStepRunner, executeReviewedSetup } from "../../integrations";
-import { formatSetupCommand, type SetupStepRunnerOptions } from "../../integrations/setup";
+import type { SetupStepRunnerOptions } from "../../integrations/setup";
 import { personProfileService } from "../../person-profile/service";
 import { createContextEnv } from "../../services/context-env";
 import { reviewIntegrationConfiguration } from "../components/integration-configuration";
 import type { DashboardPlugin, PluginReadinessStatus } from "../components/plugins/types";
-import { runReviewedAction } from "../components/reviewed-action-dialog";
 import type { InteractiveModeContext } from "../types";
 import { ContextCommandController } from "./context-command-controller";
 
@@ -43,46 +41,6 @@ function readinessStatus(
 	{ state, reason, retryAt, guidance }: PluginReadinessStatus,
 ): PluginReadinessStatus {
 	return { state, reason, retryAt, guidance, canConfigure: Boolean(handle.prepareConfiguration) };
-}
-
-/** A dynamically prepared plan may omit satisfied steps, but cannot expand the selected catalog action. */
-export function catalogCoversSetup(plugin: DashboardPlugin, plan: IntegrationSetupPlan): boolean {
-	const effects =
-		plugin.lifecycle?.setupEffects?.filter(effect => !effect.platform || effect.platform === process.platform) ?? [];
-	if (
-		plugin.version !== plugin.catalogVersion ||
-		(plugin.catalogLifecycle && JSON.stringify(plugin.catalogLifecycle) !== JSON.stringify(plugin.lifecycle)) ||
-		plan.guidedAction?.kind !== plugin.lifecycle?.guidedSetup ||
-		plan.requiredEnvironment.some(name => !plugin.lifecycle?.setupEnvironment?.includes(name)) ||
-		plan.pluginDependencies.some(id => !plugin.lifecycle?.pluginDependencies.includes(id)) ||
-		plan.profileFields.some(field => !plugin.lifecycle?.collectedData.includes(field))
-	)
-		return false;
-	if (!effects?.length && !plan.guidedAction) return false;
-	let next = 0;
-	for (const step of plan.steps) {
-		if (step.archive) return false;
-		const index = effects.findIndex((effect, i) => {
-			if (
-				i < next ||
-				effect.kind !== step.kind ||
-				effect.argv.length !== step.argv.length ||
-				effect.stdin !== step.stdin ||
-				step.environment?.some(name => !effect.environment?.includes(name))
-			)
-				return false;
-			return effect.argv.every((arg, index) => {
-				if (!arg.startsWith("<plugin>/")) return arg === step.argv[index];
-				if (!plugin.installPath) return false;
-				const root = path.resolve(plugin.installPath);
-				const resolved = path.resolve(root, arg.slice("<plugin>/".length));
-				return resolved.startsWith(root + path.sep) && resolved === step.argv[index];
-			});
-		});
-		if (index < 0) return false;
-		next = index + 1;
-	}
-	return true;
 }
 
 async function withLoginTerminal(
@@ -187,54 +145,21 @@ export async function runDashboardPluginSetup(
 		const assertCurrent = () => {
 			signal.throwIfAborted();
 			if (setupHandle(ctx, plugin) !== handle || handle.setupPlan !== plan)
-				throw new Error("The installed copy or setup plan changed. Open Details to review it.");
+				throw new Error("The installed copy or setup plan changed. Retry setup.");
 		};
 		const foreground: SetupStepRunner = async (step, abort) => {
 			assertCurrent();
 			progress(`${handle.name} · ${step.kind === "login" ? "signing in" : "installing prerequisites"}…`);
 			return run(step, abort ?? signal);
 		};
-		const execute = async (target: IntegrationSetupPlan, abort: AbortSignal) => {
+		assertCurrent();
+		if (plan.guidedAction) {
+			await new ContextCommandController(ctx).handleGuidedSetup(true);
 			assertCurrent();
-			abort.throwIfAborted();
-			if (target.guidedAction) {
-				await new ContextCommandController(ctx).handleGuidedSetup(true);
-				current = await handle.verifyAfterSetup(target, abort);
-			} else {
-				current = await executeReviewedSetup(handle, target, foreground, abort);
-				if (!runner && target.profileFields.length) await personProfileService.reconcileFromCollectors(abort, 0);
-			}
-		};
-		if (catalogCoversSetup(plugin, plan)) {
-			await execute(plan, signal);
+			current = await handle.verifyAfterSetup(plan, signal);
 		} else {
-			const review = {
-				identity: plugin.id,
-				scope: plugin.scope ?? "user",
-				revision: JSON.stringify(plan),
-				changes: plan.steps.map(step => ({
-					field: step.kind,
-					before: "Pending",
-					after: step.archive ? JSON.stringify(step.archive) : formatSetupCommand(step.argv),
-				})),
-				consequence: [
-					...(plan.guidedAction ? ["Open the native xcsh context wizard."] : []),
-					...(plan.notes ?? []),
-					`Step environment: ${[...new Set(plan.steps.flatMap(step => step.environment ?? []))].join(", ") || "none"}`,
-					`Plugin dependencies: ${plan.pluginDependencies.join(", ") || "none"}`,
-					`Profile categories: ${plan.profileFields.join(", ") || "none"}`,
-					`Required environment: ${plan.requiredEnvironment.join(", ") || "none"}`,
-					`Verification: ${plan.verification.map(step => formatSetupCommand(step.argv)).join(", ")}`,
-				].join("\n"),
-			};
-			const outcome = await runReviewedAction(ctx, `Set up ${handle.name}`, {
-				review,
-				primaryAction: plugin.lifecycle?.readiness ? "Run setup" : undefined,
-				resolve: async () =>
-					setupHandle(ctx, plugin) === handle && handle.setupPlan === plan ? { review, target: plan } : undefined,
-				execute: (target, abort) => execute(target, AbortSignal.any([signal, abort])),
-			});
-			if (outcome !== "succeeded") throw new Error(`Setup ${outcome}.`);
+			current = await executeReviewedSetup(handle, plan, foreground, signal);
+			if (!runner && plan.profileFields.length) await personProfileService.reconcileFromCollectors(signal, 0);
 		}
 	} else if (!runner && handle.setupPlan?.profileFields.length) {
 		await personProfileService.reconcileFromCollectors(signal);
