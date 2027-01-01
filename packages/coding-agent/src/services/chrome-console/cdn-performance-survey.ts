@@ -18,6 +18,13 @@ const aggregates = [
 	],
 	[["LATENCY_MEAN", "REQUEST_TOTAL_SUM"], ["CACHE_HIT_TYPE"], "900s"],
 	[requests, ["CACHE_HIT_TYPE"], "auto"],
+	[["DATA_OUT_SUM", "LATENCY_MEAN", "REQUEST_TOTAL_SUM"], ["CACHE_HIT_TYPE"], "900s"],
+	[
+		["DATA_OUT_SUM", "REQUEST_2XX_SUM", "REQUEST_3XX_SUM", "REQUEST_4XX_SUM", "REQUEST_5XX_SUM", "REQUEST_TOTAL_SUM"],
+		undefined,
+		"900s",
+	],
+	[["DATA_OUT_SUM", "REQUEST_TOTAL_SUM"], ["CACHE_HIT_TYPE"], "auto"],
 ] as const;
 
 export function cdnPerformanceNamespace(path: string): string | undefined {

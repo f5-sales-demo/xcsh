@@ -304,12 +304,41 @@ test.each(["", prefix])("binds CDN metrics to the active survey report (%s)", as
 			}),
 		).toBe(200);
 		expect(await send(endpoint, { ...payload, group_by: ["CACHE_HIT_TYPE"], step: "auto" })).toBe(200);
+		expect(
+			await send(endpoint, {
+				...payload,
+				group_by: ["CACHE_HIT_TYPE"],
+				field_selector: ["DATA_OUT_SUM", "LATENCY_MEAN", "REQUEST_TOTAL_SUM"],
+			}),
+		).toBe(200);
+		expect(
+			await send(endpoint, {
+				...ungrouped,
+				field_selector: [
+					"DATA_OUT_SUM",
+					"REQUEST_2XX_SUM",
+					"REQUEST_3XX_SUM",
+					"REQUEST_4XX_SUM",
+					"REQUEST_5XX_SUM",
+					"REQUEST_TOTAL_SUM",
+				],
+			}),
+		).toBe(200);
+		expect(
+			await send(endpoint, {
+				...payload,
+				field_selector: ["DATA_OUT_SUM", "REQUEST_TOTAL_SUM"],
+				group_by: ["CACHE_HIT_TYPE"],
+				step: "auto",
+			}),
+		).toBe(200);
 		for (const invalid of [
 			{ namespace: "other" },
 			{ tenant: "other" },
 			{ filter: [{ value: "example" }] },
 			{ group_by: [...group_by, "TLS_VERSION"] },
 			{ field_selector: ["LATENCY_MEAN"] },
+			{ field_selector: ["DATA_OUT_SUM", "REQUEST_TOTAL_SUM"] },
 			{ end_time: "1700000901" },
 			{ end_time: 1700000900 },
 			{ step: "auto" },
@@ -326,7 +355,7 @@ test.each(["", prefix])("binds CDN metrics to the active survey report (%s)", as
 		page = path;
 		responseIsJson = false;
 		expect(await send()).toBe(502);
-		expect(forwarded).toEqual(Array(4).fill(upstream + endpoint));
+		expect(forwarded).toEqual(Array(7).fill(upstream + endpoint));
 	} finally {
 		controller.abort();
 		proxy.close();
