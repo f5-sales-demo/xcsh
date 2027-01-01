@@ -5,6 +5,12 @@ import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
 import {
+	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_SUMMARY_READ,
+	billingUsageRoute,
+	validDailyBillingSummary,
+} from "./billing-usage-survey";
+import {
 	ACCESS_LOG_NAMESPACE,
 	ACCESS_LOG_REPORT,
 	accessLogQueryPaths,
@@ -249,6 +255,22 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
+	const billingReport = surveyQuery && scopedReport && billingUsageRoute(scopedReport.path) ? scopedReport : undefined;
+	const billingActive = () => {
+		if (!billingReport) return false;
+		const base = origin + options.prefix;
+		const current = billingReport.currentPage();
+		return (
+			current === base + billingReport.path ||
+			(billingReport.path === BILLING_USAGE_DETAILS &&
+				current?.startsWith(base + "/web/") &&
+				billingUsageRoute(current.slice(base.length)))
+		);
+	};
+	const billingRequest =
+		billingReport && target === options.prefix + BILLING_USAGE_SUMMARY_READ && billingActive()
+			? consoleRequest(method, target, options.prefix, acceptsHtml)
+			: undefined;
 	const activePath =
 		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
 			? scopedReport?.path
@@ -264,8 +286,9 @@ async function forward(
 	const auditScope = surveyQuery && auditReport ? auditLogSurveyScope(auditReport.path) : undefined;
 	const auditActive = () => auditReport?.currentPage() === `${origin}${options.prefix}${auditReport?.path}`;
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
-	const request =
-		waapRead || auditRead
+	const request = billingRequest
+		? { ...billingRequest, jsonBody: "required" as const }
+		: waapRead || auditRead
 			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
 			: graphRead || accessLogRead
 				? consoleRequest(method, target, options.prefix, acceptsHtml)
@@ -349,6 +372,8 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
+				if (billingRequest && !validDailyBillingSummary(value as Record<string, unknown>))
+					return refuse(res, 400, "Billing Usage requires the verified daily summary query.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
 					return refuse(
 						res,
@@ -365,6 +390,8 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
+	if (billingRequest && !billingActive())
+		return refuse(res, 405, "The selected Billing Usage report is no longer active.", "method-refused");
 	if (waapRead && !reportActive())
 		return refuse(res, 405, "The selected WAAP report is no longer active.", "method-refused");
 	if (auditRead && !auditActive())

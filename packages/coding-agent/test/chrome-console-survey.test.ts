@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
 import { request } from "node:http";
+import {
+	BILLING_USAGE_DETAIL,
+	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_SUMMARY_READ,
+	billingSummaryFeature,
+} from "../src/services/chrome-console/billing-usage-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -8,6 +14,7 @@ import {
 	SESSION_COOKIE,
 	siteMapGraphPaths,
 } from "../src/services/chrome-console/routes";
+import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 
 const upstream = "https://fixture.example.test";
 const prefix = "/managed_tenant/fixture";
@@ -228,6 +235,86 @@ test.each([
 			...(enableGraph ? [`POST ${site}`, `POST ${service}`] : []),
 			...(enableAccessLogs ? [`POST ${query}`, `POST ${aggregation}`] : []),
 		]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test("Billing Usage preserves the canonical label in the scoped page and published template", () => {
+	const name = "Example – Usage";
+	expect(billingSummaryFeature({ usage_summary_items: [{ name: "../unsafe" }, { name }] })).toBe(name);
+	const catalogue = new SurveyCatalog(
+		{
+			routes: [{ template: BILLING_USAGE_DETAIL, labels: [], kinds: [], object_view: true }],
+			controls: [],
+		},
+		null,
+	);
+	const path = BILLING_USAGE_DETAILS + "/" + encodeURIComponent(name) + "/details";
+	expect(catalogue.normalize(path)).toBe(BILLING_USAGE_DETAIL);
+	expect(
+		catalogue.plan({ template: BILLING_USAGE_DETAIL }, undefined, {
+			[BILLING_USAGE_DETAIL]: { name, namespace: "system" },
+		}),
+	).toMatchObject({ path, subject: { name, namespace: "system" } });
+});
+
+test("Billing Usage admits its verified daily summary only on the active details report", async () => {
+	const controller = new AbortController();
+	const details = BILLING_USAGE_DETAILS + "/" + encodeURIComponent("Example – Usage") + "/details";
+	const summary = prefix + BILLING_USAGE_SUMMARY_READ;
+	const body = { start_time: "2025-11-01T00:00:00Z", end_time: "2025-11-02T00:00:00Z" };
+	let destination = details;
+	let changed = false;
+	const seen: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: {
+			path: BILLING_USAGE_DETAILS,
+			currentPage: (): string => {
+				const page = proxy.origin + prefix + destination;
+				if (changed) destination = HOME;
+				return page;
+			},
+		},
+		fetch: (async url => {
+			seen.push(String(url));
+			return String(url).endsWith(BILLING_USAGE_SUMMARY_READ)
+				? Response.json({ usage_summary_items: [] })
+				: new Response("<main>Billing</main>", { headers: { "content-type": "text/html" } });
+		}) as typeof fetch,
+	});
+	const send = async (target: string, query?: unknown) => {
+		const response = await fetch(proxy.origin + target, {
+			method: query ? "POST" : "GET",
+			headers: {
+				origin: proxy.origin,
+				cookie: SESSION_COOKIE + "=" + proxy.cookie,
+				"content-type": "application/json",
+				accept: "text/html",
+			},
+			body: query ? JSON.stringify(query) : undefined,
+		});
+		await response.arrayBuffer();
+		return response.status;
+	};
+	try {
+		expect(await send(prefix + details)).toBe(200);
+		expect(await send(summary, body)).toBe(200);
+		expect(await send(summary, { ...body, end_time: "2025-11-03T00:00:00Z" })).toBe(400);
+		expect(await send(prefix + BILLING_USAGE_DETAILS + "/Unknown%2FLabel/details")).toBe(403);
+		expect(await send(prefix + "/web/workspaces/example/Example%20Usage/details")).toBe(403);
+		expect(await send(details)).toBe(403);
+		changed = true;
+		expect(await send(summary, body)).toBe(405);
+		expect(await send(summary, body)).toBe(405);
+		expect(seen).toEqual([upstream + prefix + details, upstream + summary]);
 	} finally {
 		controller.abort();
 		proxy.close();

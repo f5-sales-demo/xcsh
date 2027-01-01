@@ -6,6 +6,11 @@ import { type DelegatedTenant, discoverManagedTenants } from "@f5-sales-demo/xcs
 import { Settings } from "../src/config/settings";
 import { consoleContext } from "../src/internal-urls/console-links";
 import { auditLogSurveyScope } from "../src/services/chrome-console/audit-survey";
+import {
+	BILLING_USAGE_DETAIL,
+	billingSummaryFeature,
+	billingUsageRoute,
+} from "../src/services/chrome-console/billing-usage-survey";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { ACCESS_LOG_REPORT, HOME, siteMapNamespace } from "../src/services/chrome-console/routes";
@@ -20,9 +25,11 @@ import {
 	digest,
 	lockSurveyDirectory,
 	openSurvey,
+	retryAfterMs,
 	SurveyCatalog,
 	type SurveyFixtures,
 	type SurveyIdentity,
+	type SurveyResult,
 	type SurveyScope,
 	type SurveyVisit,
 	surveyAttempts,
@@ -310,6 +317,36 @@ async function run() {
 				);
 				return;
 			}
+			const planVisit = async (
+				job: SurveyVisit,
+			): Promise<{ target?: NonNullable<ReturnType<SurveyCatalog["plan"]>>; result?: SurveyResult }> => {
+				const target = catalog.plan(job, namespace, fixtures);
+				if (target || job.template !== BILLING_USAGE_DETAIL || !client || sweepScope !== null) return { target };
+				const summary = await client.readDailyBillingUsageSummary(signal);
+				assertCurrent();
+				if (summary.status === 429)
+					return {
+						result: {
+							outcome: "rate-limited",
+							retryAt: Date.now() + Math.max(1000, retryAfterMs(summary.retryAfter, 0)),
+						},
+					};
+				const name =
+					summary.status === 200 && !summary.invalidBody ? billingSummaryFeature(summary.body) : undefined;
+				await survey.trace({
+					mode,
+					template: job.template,
+					phase: "fixture-qualification",
+					kind: "billing_feature",
+					outcome: name ? "verified" : "list-unverified",
+				});
+				if (name)
+					return {
+						target: catalog.plan(job, namespace, { ...fixtures, [job.template]: { name, namespace: "system" } }),
+					};
+				if (summary.status === 401 || summary.status === 403) return { result: { outcome: "access-denied" } };
+				return { result: { outcome: "inconclusive" } };
+			};
 			const session = createSurveySession(
 				async report => {
 					let browser: ConsoleBrowser | undefined;
@@ -368,9 +405,13 @@ async function run() {
 						const retryAt = survey.state.results[job.template]?.retryAt;
 						if (retryAt && retryAt > Date.now())
 							throw new SurveyError("The saved rate-limit retry window has not ended.");
-						const path = job.path ?? catalog.plan(job, namespace, fixtures)?.path;
+						const planned = job.path ? undefined : await planVisit(job);
+						const path = job.path ?? planned?.target?.path;
 						if (!path) {
-							await survey.record(job.template, { outcome: "fixture-unavailable" });
+							const result = planned?.result ?? { outcome: "fixture-unavailable" };
+							await survey.record(job.template, result);
+							if (result.outcome === "rate-limited")
+								throw new SurveyError("Billing Usage inventory was rate limited.");
 						} else {
 							const receipt = await surveyAttempts(
 								async attempt =>
@@ -425,9 +466,13 @@ async function run() {
 					const retryAt = survey.state.results[job.template]?.retryAt;
 					if (retryAt && retryAt > Date.now())
 						throw new SurveyError("The saved rate-limit retry window has not ended.");
-					const target = catalog.plan(job, namespace, fixtures);
+					const planned = await planVisit(job);
+					const target = planned.target;
 					if (!target) {
-						await survey.record(job.template, { outcome: "fixture-unavailable" }, [], job.scan);
+						const result = planned.result ?? { outcome: "fixture-unavailable" };
+						await survey.record(job.template, result, [], job.scan);
+						if (result.outcome === "rate-limited")
+							throw new SurveyError("Billing Usage inventory was rate limited.");
 						completed++;
 						continue;
 					}
@@ -443,6 +488,7 @@ async function run() {
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
 								auditLogSurveyScope(target.path) ||
+								billingUsageRoute(target.path) ||
 								siteMapNamespace(target.path) ||
 								target.path === ACCESS_LOG_REPORT)
 								? target.path

@@ -4,6 +4,12 @@ import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
+import {
+	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_SUMMARY_READ,
+	billingUsageFeature,
+	billingUsageRoute,
+} from "./billing-usage-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -800,7 +806,9 @@ export async function visitSurveyPage(target: Target) {
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
-	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths;
+	const billingRead = billingUsageRoute(path) ? prefix + BILLING_USAGE_SUMMARY_READ : undefined;
+	const readPaths =
+		graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? (billingRead ? [billingRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -887,7 +895,12 @@ export async function visitSurveyPage(target: Target) {
 	};
 	const response = (reply: HTTPResponse) => {
 		const request = reply.request();
-		const boundary = privatePath(request) ? reply.headers()[consoleBoundaryHeader] : undefined;
+		const path = privatePath(request);
+		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
+		if (billingRead && path === billingRead && request.method() === "POST" && reply.status() !== 200) {
+			responseGaps.add(responseEvidenceKey);
+			currentResponseGap = true;
+		}
 		if (boundary === "session-expired") localSessionExpired = true;
 		record({
 			method: request.method(),
@@ -1005,6 +1018,7 @@ export async function visitSurveyPage(target: Target) {
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
+			...(billingRead ? { billingSummaryInspected: inspectedReads.has(billingRead) } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
@@ -1258,6 +1272,17 @@ export async function visitSurveyPage(target: Target) {
 											: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
+				if (billingRead)
+					return (
+						billingUsageFeature(route) !== undefined &&
+						(path === BILLING_USAGE_DETAILS || route === path) &&
+						inspectedReads.has(billingRead) &&
+						[
+							...snapshot.headings,
+							...snapshot.breadcrumbs,
+							...snapshot.controls.map(control => control.label),
+						].some(label => comparable(label) === "usage details")
+					);
 				if (botCoverageNamespace)
 					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
 				if (waapPaths && waapScope) {

@@ -1,3 +1,5 @@
+import { billingUsageFeature } from "./billing-usage-survey";
+
 // The browser and the proxy share this initial Console route policy.
 export const HOME = "/web/home";
 export const AUDIT_LOGS = "/web/workspaces/audit-logs-and-alerts/notifications/audit_logs";
@@ -55,13 +57,20 @@ export function consoleRequest(
 	const query = queryStart < 0 ? "" : target.slice(queryStart);
 	const matrixStart = path.indexOf(";");
 	const canonical = matrixStart < 0 ? path : path.slice(0, matrixStart);
-	if (canonical.includes("%") || canonical.includes("//") || /(?:^|\/)\.{1,2}(?:\/|$)/.test(canonical))
+	const billingPath =
+		(method === "GET" || method === "HEAD") &&
+		canonical.startsWith(`${prefix}/`) &&
+		billingUsageFeature(canonical.slice(prefix.length)) !== undefined;
+	if (
+		!billingPath &&
+		(canonical.includes("%") || canonical.includes("//") || /(?:^|\/)\.{1,2}(?:\/|$)/.test(canonical))
+	)
 		return undefined;
 	if (matrixStart >= 0 && (!acceptsHtml || path.slice(matrixStart).includes("/"))) return undefined;
 
 	const scoped = canonical.startsWith(`${prefix}/`) ? canonical.slice(prefix.length) : undefined;
 	const safeMethod = method === "GET" || method === "HEAD";
-	if (scoped && safeMethod && webPath.test(scoped)) return { path: canonical, query, kind: "page" };
+	if (scoped && safeMethod && (webPath.test(scoped) || billingPath)) return { path: canonical, query, kind: "page" };
 	if (matrixStart >= 0) return undefined;
 	if (safeMethod && /^(?:\/cdn\/[\w./-]+|\/favicon\.ico)$/.test(canonical)) {
 		return { path: canonical, query, kind: "asset" };
