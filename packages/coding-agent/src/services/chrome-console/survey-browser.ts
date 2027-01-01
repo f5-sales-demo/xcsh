@@ -90,6 +90,7 @@ type Structure = {
 	subjectVerified: boolean;
 	readOnlyDrawerSubject: boolean;
 	drawerFormVisible: boolean;
+	cdnPerformanceLoadBalancerVisible: boolean;
 	filterRestored: boolean;
 	homeWorkspaceSection?: string[];
 	tableState: number;
@@ -609,6 +610,9 @@ function inspectDocument(
 		),
 		readOnlyDrawerSubject,
 		drawerFormVisible,
+		cdnPerformanceLoadBalancerVisible: Array.from(main.querySelectorAll("vs-cdn-performance-loadbalancer")).some(
+			visible,
+		),
 		filterRestored: labels('[role="status"],[data-testid*="chip"],.mat-chip,.filter-chip', main).some(text =>
 			text.includes(filterValue),
 		),
@@ -659,8 +663,18 @@ function comparable(value: string): string {
 
 let documentedObjectReads: Promise<Map<string, Set<string>>> | undefined;
 
+function cdnRequestsObjectRead(target: Target): string | undefined {
+	const subject = target.subject;
+	if (subject?.kind !== "http_loadbalancer") return;
+	const requests = `/web/workspaces/content-delivery-network/namespaces/${subject.namespace}/monitoring/performance/http/ves-io-http-loadbalancer-${subject.name}/requests`;
+	if (target.path !== requests) return;
+	return `${target.prefix}/api/config/namespaces/${subject.namespace}/http_loadbalancers/${subject.name}`;
+}
+
 async function subjectReads(target: Target): Promise<Set<string>> {
 	const subject = target.subject;
+	const cdnRequests = cdnRequestsObjectRead(target);
+	if (cdnRequests) return new Set([cdnRequests]);
 	if (!subject?.kind || !target.path.includes("(overlay:object-editor;mode=view;")) return new Set();
 	documentedObjectReads ??= import("../../internal-urls/api-spec-index.generated").then(({ API_SPEC_DATA }) => {
 		const reads = new Map<string, Set<string>>();
@@ -671,12 +685,13 @@ async function subjectReads(target: Target): Promise<Set<string>> {
 				)?.[1];
 				if (!kind) continue;
 				const namedConfigRead = /^\/api\/(?:config|web)\/namespaces\/\{namespace\}\/[\w.-]+\/\{name\}$/.test(path);
-				const botDrawerRead =
+				const scopedDrawerRead =
 					(kind === "protected_application" &&
 						path === "/api/shape/bot/namespaces/{namespace}/protected_applications/{name}") ||
 					(kind === "bot_endpoint_policy" &&
-						path === "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys/{name}");
-				if (!namedConfigRead && !botDrawerRead) continue;
+						path === "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys/{name}") ||
+					(kind === "report_config" && path === "/api/report/namespaces/{namespace}/report_configs/{name}");
+				if (!namedConfigRead && !scopedDrawerRead) continue;
 				const paths = reads.get(kind) ?? new Set<string>();
 				paths.add(path);
 				reads.set(kind, paths);
@@ -1092,6 +1107,28 @@ export async function visitSurveyPage(target: Target) {
 			? `${prefix}/api/config/namespaces/${target.subject.namespace}/namespaces`
 			: undefined;
 	let namespaceAlertLookupNotFound = false;
+	const botDetectionSchemas =
+		target.subject?.kind === "bot_detection_rule" &&
+		path.includes("/manage/reports/bot_detection_rule_updates(overlay:object-editor;mode=view;")
+			? ["/formFieldsGet.json", "/formFieldsObject.json"].map(
+					endpoint => prefix + "/api/schemas/pbjson/extschema/ves.io/schema/pbac/bot_detection_rule" + endpoint,
+				)
+			: undefined;
+	const failedBotDetectionSchemas = new Set<string>();
+	const cdnRequests = cdnRequestsObjectRead(target);
+	const cdnRequestsBoundary = (route: string, snapshot: Structure) =>
+		route === path &&
+		cdnRequests !== undefined &&
+		exactObjectRead &&
+		snapshot.cdnPerformanceLoadBalancerVisible &&
+		snapshot.headings.includes("Feature not configured");
+	const botDetectionRuleDrawerBoundary = (route: string, snapshot: Structure) =>
+		route === path &&
+		botDetectionSchemas?.every(endpoint => failedBotDetectionSchemas.has(endpoint)) === true &&
+		!requestSummaryTruncated &&
+		snapshot.drawerFormVisible &&
+		!snapshot.readOnlyDrawerSubject &&
+		!snapshot.subjectVerified;
 	const namespaceAlertDrawerBoundary = (route: string, snapshot: Structure) =>
 		route === path &&
 		namespaceAlertLookupNotFound &&
@@ -1246,7 +1283,10 @@ export async function visitSurveyPage(target: Target) {
 			new URL(request.url()).search === ""
 		)
 			scopedRefusalNavigation.set(request, navigationId);
-		if (request.method() === "GET" && (objectReads.has(path) || path === namespaceAlertLookup))
+		if (
+			request.method() === "GET" &&
+			(objectReads.has(path) || path === namespaceAlertLookup || botDetectionSchemas?.includes(path))
+		)
 			objectReadNavigation.set(request, navigationId);
 		if (countedReadPaths.includes(path) && request.method() === "POST") {
 			reportReadsRequested++;
@@ -1280,6 +1320,15 @@ export async function visitSurveyPage(target: Target) {
 			objectReadNavigation.get(request) === navigationId
 		)
 			namespaceAlertLookupNotFound = true;
+		if (
+			path &&
+			botDetectionSchemas?.includes(path) &&
+			!boundary &&
+			objectReadNavigation.get(request) === navigationId
+		) {
+			if (reply.status() === 502) failedBotDetectionSchemas.add(path);
+			else failedBotDetectionSchemas.delete(path);
+		}
 		if (
 			path &&
 			boundary === "method-refused" &&
@@ -1479,6 +1528,7 @@ export async function visitSurveyPage(target: Target) {
 			...(requestsTruncated ? { requestSummary: [...requestSummary.values()], requestSummaryTruncated } : {}),
 			exactObjectRead,
 			...(namespaceAlertLookup ? { namespaceAlertLookupNotFound } : {}),
+			...(botDetectionSchemas ? { botDetectionSchemasFailed: failedBotDetectionSchemas.size } : {}),
 			...(bootstrapScriptFailure ? { bootstrapScriptFailure: true as const } : {}),
 			...(botCoverageInventory ? { botCoverageInventory } : {}),
 			...(cdnRead ? { cdnReadsRequested: reportReadsRequested, cdnReadsInspected: reportReadsInspected } : {}),
@@ -1790,6 +1840,7 @@ export async function visitSurveyPage(target: Target) {
 		currentResponseGap = false;
 		exactObjectRead = false;
 		namespaceAlertLookupNotFound = false;
+		failedBotDetectionSchemas.clear();
 		navigationScriptFailure = false;
 		navigationId++;
 		inspectedReads.clear();
@@ -1905,15 +1956,18 @@ export async function visitSurveyPage(target: Target) {
 				if (
 					namespaceNotFound(route) ||
 					terminalView(snapshot) !== undefined ||
-					namespaceAlertDrawerBoundary(route, snapshot)
+					namespaceAlertDrawerBoundary(route, snapshot) ||
+					botDetectionRuleDrawerBoundary(route, snapshot) ||
+					cdnRequestsBoundary(route, snapshot)
 				)
 					return true;
 				if (tcp && route === path) {
 					if (tcp.refusedReports.length) return tcpPolicyBoundary(snapshot, route);
-					return (
-						tcp.reads.every(read => inspectedReads.has(read)) &&
-						(tcp.view === "list" ? snapshot.headings.includes("Distributed Apps") : snapshot.tcpAlertsVisible)
-					);
+					if (tcp.view === "list" || tcp.view === "alerts")
+						return (
+							tcp.reads.every(read => inspectedReads.has(read)) &&
+							(tcp.view === "list" ? snapshot.headings.includes("Distributed Apps") : snapshot.tcpAlertsVisible)
+						);
 				}
 				if (siteMapDefaultNamespaceBoundary(route)) return true;
 				if (csdDefaultNamespaceBoundary(route))
@@ -2114,6 +2168,20 @@ export async function visitSurveyPage(target: Target) {
 			} as const;
 		}
 		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
+		if (cdnRequestsBoundary(finalPath, current))
+			return {
+				outcome: "unavailable",
+				landing: template,
+				cdnRequestsConfigurationBoundary: true,
+				current,
+			} as const;
+		if (botDetectionRuleDrawerBoundary(finalPath, current))
+			return {
+				outcome: "unavailable",
+				landing: template,
+				botDetectionRuleDrawerBoundary: true,
+				current,
+			} as const;
 		if (namespaceAlertDrawerBoundary(finalPath, current))
 			return {
 				outcome: "unavailable",

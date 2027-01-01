@@ -1045,6 +1045,20 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 		prefix: "/managed_tenant/demo",
 		mode: "managed_support",
 	},
+	{
+		kind: "report_config",
+		list: "/web/workspaces/bot-defense/namespaces/default/manage/reports/report_management",
+		collection: "/api/report/namespaces/default/report_configs",
+		prefix: "",
+		mode: "direct",
+	},
+	{
+		kind: "report_config",
+		list: "/web/workspaces/bot-defense/namespaces/default/manage/reports/report_management",
+		collection: "/api/report/namespaces/default/report_configs",
+		prefix: "/managed_tenant/demo",
+		mode: "managed_support",
+	},
 ] as const)(
 	"verifies a read-only drawer with visible identity and the exact documented object read (%j)",
 	async ({ kind, list, collection, prefix, mode }) => {
@@ -3549,6 +3563,7 @@ for (const mode of ["direct", "managed_support"] as const) {
 				"<script>fetch(" + JSON.stringify(prefix + path) + ",{method:" + JSON.stringify(method) + "});</script>";
 			const pages = new Map([
 				[base, "<p>TCP Load Balancers</p>" + read("GET", tcpList)],
+				[base + "/" + name + "/metrics", "<h2>Metrics</h2>"],
 				[
 					base + "/" + name + "/alerts",
 					"<vs-stellar-vhost-alerts><vs-stellar-node-alerts-table>Alerts</vs-stellar-node-alerts-table>" +
@@ -3647,16 +3662,18 @@ for (const mode of ["direct", "managed_support"] as const) {
 						}
 						expect(result.coverage.responses).toBe("complete");
 					}
-					expect(namedReads).toBe(3);
+					expect(namedReads).toBe(4);
 					expect(new Set(outboundMethods)).toEqual(new Set(["GET"]));
 					returnedName = "another";
 					const alerts = base + "/" + name + "/alerts";
 					expect((await visit(alerts)).result.outcome).toBe("inconclusive");
 					namedStatus = 404;
-					expect((await visit(alerts)).result).toEqual({
-						outcome: "fixture-unavailable",
-						fixtureCheck: { kind: "tcp_loadbalancer", outcome: "empty" },
-					});
+					for (const view of ["alerts", "metrics", "origin_servers", "request", "traffic"]) {
+						expect((await visit(base + "/" + name + "/" + view)).result).toEqual({
+							outcome: "fixture-unavailable",
+							fixtureCheck: { kind: "tcp_loadbalancer", outcome: "empty" },
+						});
+					}
 					listItems = [{ namespace: "default", name }];
 					expect((await visit(alerts)).result.outcome).toBe("subject-unconfirmed");
 				} finally {
@@ -3808,4 +3825,88 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 		}
 	},
 	25_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
+	"records exact Bot schema and CDN configuration boundaries (%s)",
+	async prefix => {
+		const signal = AbortSignal.timeout(25_000);
+		const cdn =
+			"/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance/http/ves-io-http-loadbalancer-sample/requests";
+		const named = "/api/config/namespaces/default/http_loadbalancers/sample";
+		const bot = "/web/workspaces/bot-defense/namespaces/default/manage/reports/bot_detection_rule_updates";
+		const drawer =
+			bot + "(overlay:object-editor;mode=view;name=sample;namespace=default;objectType=bot_detection_rule)";
+		const schema = "/api/schemas/pbjson/extschema/ves.io/schema/pbac/bot_detection_rule";
+		const objectFields = schema + "/formFieldsObject.json";
+		const getFields = schema + "/formFieldsGet.json";
+		let serveNamed = true;
+		let serveGetFields = false;
+		const read = (path: string) => "<script>fetch(" + JSON.stringify(prefix + path) + ");</script>";
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			mode: "survey",
+			signal,
+			bootstrapReads: true,
+			fetch: (async (url, init) => {
+				expect(init?.method).toBe("GET");
+				const path = new URL(String(url)).pathname.slice(prefix.length);
+				if (path === named) return Response.json({}, { status: serveNamed ? 200 : 404 });
+				if (path === objectFields || path === getFields)
+					return Response.json({}, { status: path === getFields && serveGetFields ? 200 : 502 });
+				const html =
+					path === cdn
+						? "<main><vs-cdn-performance-loadbalancer><h2>Feature not configured</h2></vs-cdn-performance-loadbalancer></main>" +
+							read(named)
+						: path === bot
+							? "<main><vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay>" +
+								'<vsui-side-modal role="dialog"><button>Form</button><button>JSON</button></vsui-side-modal></main>' +
+								read(objectFields) +
+								read(getFields)
+							: undefined;
+				return new Response(html, { status: html ? 200 : 404, headers: { "content-type": "text/html" } });
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal });
+			try {
+				const visit = async (path: string, kind: string) => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode: prefix ? "managed_support" : "direct",
+						signal,
+						subject: { namespace: "default", name: "sample", kind },
+						timeout: { navigation: 4_000, action: 3_000 },
+					});
+				};
+				expect(await visit(cdn, "http_loadbalancer")).toMatchObject({
+					result: { outcome: "unavailable", cdnRequestsConfigurationBoundary: true },
+					exactObjectRead: true,
+					coverage: { responses: "complete" },
+				});
+				expect(await visit(drawer, "bot_detection_rule")).toMatchObject({
+					result: { outcome: "unavailable", botDetectionRuleDrawerBoundary: true },
+					botDetectionSchemasFailed: 2,
+					coverage: { responses: "complete" },
+				});
+				serveNamed = false;
+				serveGetFields = true;
+				expect((await visit(cdn, "http_loadbalancer")).result.outcome).toBe("subject-unconfirmed");
+				expect((await visit(drawer, "bot_detection_rule")).result.outcome).toBe("subject-unconfirmed");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			proxy.close();
+		}
+	},
+	30_000,
 );

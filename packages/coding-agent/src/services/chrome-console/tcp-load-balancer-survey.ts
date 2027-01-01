@@ -3,7 +3,7 @@ import { isInventoryObjectName } from "../http-load-balancer-inventory";
 const tcpList = "/web/workspaces/distributed-apps/namespaces/default/load_balancers/tcp";
 
 type TcpSurveyView = {
-	view: "list" | "alerts" | "clients" | "dashboard";
+	view: "list" | "alerts" | "clients" | "dashboard" | "metrics" | "origin_servers" | "request" | "traffic";
 	name?: string;
 	reads: readonly string[];
 	refusedReports: readonly string[];
@@ -26,6 +26,11 @@ export function tcpLoadBalancerSurvey(path: string, prefix: string): TcpSurveyVi
 			return { view, name, reads: [data + "/alerts"], refusedReports: [] };
 		case "clients":
 			return { view, name, reads: [], refusedReports: [graph + "/node/instances"] };
+		case "metrics":
+		case "origin_servers":
+		case "request":
+		case "traffic":
+			return { view, name, reads: [], refusedReports: [] };
 		case "dashboard": {
 			const layout = prefix + "/api/web/custom/namespaces/default/dashboards/vhost-tcp-lb-dashboard";
 			return {

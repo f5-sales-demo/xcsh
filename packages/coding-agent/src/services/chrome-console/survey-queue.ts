@@ -54,6 +54,8 @@ export type SurveyResult = {
 	httpMonitorDefaultNamespaceBoundary?: true;
 	tcpReportPolicyBoundary?: true;
 	namespaceAlertPolicyDrawerBoundary?: true;
+	botDetectionRuleDrawerBoundary?: true;
+	cdnRequestsConfigurationBoundary?: true;
 	outcome: SurveyOutcome;
 	landing?: string;
 	replay?: SurveyOutcome;
