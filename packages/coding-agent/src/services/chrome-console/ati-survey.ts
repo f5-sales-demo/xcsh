@@ -1,3 +1,5 @@
+import { confirmedReadCancellations, type SurveyRead } from "./survey-read-cancellations";
+
 const atiMonitoring = "/web/workspaces/ati/monitoring/";
 const dashboardOptions = {
 	"dashboard/age": { itemUnit: "w", numItems: 11 },
@@ -96,39 +98,15 @@ export function atiMonthlyQuery(postData: string | undefined): { endTime: number
 	}
 }
 
-export type AtiMonthlyRead = {
-	sequence: number;
-	navigation: number;
-	action: string;
-	query?: ReturnType<typeof atiMonthlyQuery>;
-	cancelledAfter?: number;
-	inspected?: true;
-};
+export type AtiMonthlyRead = SurveyRead<NonNullable<ReturnType<typeof atiMonthlyQuery>>>;
 
-// The dashboard cancels its provisional monthly query while applying the
-// report controls. Require one later, inspected full query of the same window.
+// Require a later inspected full query for the window the dashboard cancelled.
 export function confirmedAtiMonthlyCancellations(reads: Iterable<AtiMonthlyRead>): Set<number> {
-	const evidence = [...reads];
-	const confirmed = new Set<number>();
-	const usedReplacements = new Set<number>();
-	for (const read of evidence) {
-		const { query, cancelledAfter } = read;
-		if (!query?.provisional || cancelledAfter === undefined || read.inspected) continue;
-		const replacement = evidence.find(
-			candidate =>
-				candidate.sequence > cancelledAfter &&
-				candidate.navigation === read.navigation &&
-				candidate.action === read.action &&
-				candidate.inspected &&
-				candidate.query?.provisional === false &&
-				candidate.query.endTime === query.endTime &&
-				!usedReplacements.has(candidate.sequence),
-		);
-		if (!replacement) continue;
-		usedReplacements.add(replacement.sequence);
-		confirmed.add(read.sequence);
-	}
-	return confirmed;
+	return confirmedReadCancellations(
+		reads,
+		(cancelled, replacement) =>
+			cancelled.provisional && !replacement.provisional && cancelled.endTime === replacement.endTime,
+	);
 }
 
 export function atiSurveyResponseBytes(contents: Uint8Array): Buffer | undefined {
