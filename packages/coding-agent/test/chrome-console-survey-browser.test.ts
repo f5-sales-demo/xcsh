@@ -1328,3 +1328,61 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	25_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"widens the survey viewport before hit-testing a tab that extends beyond the right edge",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/example/summary";
+		const catalogue = new SurveyCatalog({
+			routes: [{ template: path, labels: ["Summary"], kinds: [] }],
+			controls: [],
+		});
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url =>
+				new URL(String(url)).pathname !== path
+					? new Response(null, { status: 404 })
+					: new Response(
+							'<main><h1>Summary</h1><button role="tab" aria-controls="display" aria-selected="false" ' +
+								"style=\"position:fixed;left:1603px;top:40px\" onclick=\"this.setAttribute('aria-selected','true');" +
+								"document.getElementById('display').hidden=false\">Details</button>" +
+								'<section id="display" role="tabpanel" hidden><h2>Read-only details</h2></section></main>',
+							{ headers: { "content-type": "text/html" } },
+						)) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				await browser.page.setViewport({ width: 1050, height: 687 });
+				const visit = await visitSurveyPage({
+					page: browser.page,
+					proxy,
+					prefix: "",
+					path,
+					template: path,
+					catalog: catalogue,
+					mode: "direct",
+					signal: controller.signal,
+					timeout: { navigation: 4000, action: 4500 },
+				});
+				expect(visit).toMatchObject({
+					result: { outcome: "page-rendered" },
+					widenedViewport: true,
+					coverage: { interactions: "complete", responses: "complete" },
+				});
+				expect(visit.readiness.some(step => step.signal === "selected-panel" && step.settled)).toBe(true);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15000,
+);
