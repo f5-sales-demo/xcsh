@@ -42,7 +42,7 @@ import {
 	sharedInventoryFields,
 	sharedInventorySpecRequested,
 } from "./shared-configuration-inventory";
-import { OPENAPI_FILES_PATH, waapInventoryColumns } from "./waap-inventory-fields";
+import { APP_FIREWALL_PATH, OPENAPI_FILES_PATH, waapInventoryColumns } from "./waap-inventory-fields";
 import { isNamespaceName } from "./xcsh-namespace";
 
 export const INVENTORY_CREDENTIALS_PATH = "/api/web/namespaces/{namespace}/api_credentials";
@@ -85,7 +85,29 @@ export const isHealthCheckRoute = (route: ConsoleInventoryRoute | undefined): bo
 	route?.reader?.kind === "collection" && route.reader.path === HEALTH_CHECK_COLLECTION_PATH;
 
 export function inventoryResourceRouteId(route: ConsoleInventoryRoute | undefined): string | undefined {
-	return isInventoryCollectionReport(route) || documentedInventoryReportContract(route) ? route?.id : undefined;
+	if (!route) return;
+	const fixedSharedFirewall =
+		route.reader?.kind === "collection" &&
+		route.reader.path === APP_FIREWALL_PATH &&
+		route.scope.kind === "fixed" &&
+		route.scope.namespace === "shared";
+	if (
+		isInventoryCollectionReport(route) ||
+		documentedInventoryReportContract(route) ||
+		isHealthCheckRoute(route) ||
+		route.reader?.kind === "openapi-files" ||
+		fixedSharedFirewall
+	)
+		return route.id;
+}
+
+export function inventoryResourceMatchesRoute(
+	route: ConsoleInventoryRoute | undefined,
+	targetRoute: string | undefined,
+): boolean {
+	if (targetRoute !== undefined) return inventoryResourceRouteId(route) === targetRoute;
+	// Older targets for specialized readers predate route-bound tabs.
+	return !isInventoryCollectionReport(route) && !documentedInventoryReportContract(route);
 }
 
 export function inventoryResourceType(route: ConsoleInventoryRoute | undefined): string | undefined {
