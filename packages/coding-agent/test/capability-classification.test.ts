@@ -35,6 +35,51 @@ function plugin(name: string, anchors: string[], marketplace = "first-party"): C
 	};
 }
 
+test("leaves definitions of a plugin and its aliases informational", () => {
+	const candidate = plugin("reference-ledger", ["reference ledger"]);
+	expect(retrieveCapabilities("Summarize what the reference ledger refers to.", [candidate])).toEqual([]);
+	expect(retrieveCapabilities("Describe what reference-ledger means.", [candidate])).toEqual([]);
+	const mixed = analyzeCapabilityRequest(
+		"Summarize what the reference ledger refers to, then check reference-ledger readiness.",
+	);
+	expect(mixed.clauses.map(clause => clause.positive)).toEqual(["check reference-ledger readiness."]);
+	expect(retrieveCapabilities("Summarize what the reference ledger returned today.", [candidate])).toEqual([
+		candidate,
+	]);
+});
+
+test("binds an explicit qualified plugin installation preview to its named scope", () => {
+	const candidate = plugin("reference-ledger", ["reference ledger"]);
+	const alternative = plugin("reference-ledger", ["reference ledger"], "other-market");
+	const request = analyzeCapabilityRequest(
+		"Prepare installation of reference-ledger@first-party in project scope and show the exact command for review.",
+	);
+	expect(request.clauses[0]).toMatchObject({
+		scope: "project",
+		pluginInstallPreview: true,
+		pluginInstallReview: "reference-ledger@first-party",
+	});
+	expect(retrieve(request, [candidate, alternative]).clauses[0]?.candidates).toEqual([candidate]);
+	expect(
+		analyzeCapabilityRequest("Preview the installation of reference-ledger@first-party in user scope.").clauses[0],
+	).toMatchObject({ scope: "user", pluginInstallReview: "reference-ledger@first-party" });
+	expect(
+		analyzeCapabilityRequest("Prepare installation of reference-ledger in project scope.").clauses[0],
+	).not.toHaveProperty("pluginInstallReview");
+	expect(
+		analyzeCapabilityRequest("Should I prepare installation of reference-ledger@first-party in user scope?")
+			.clauses[0],
+	).not.toHaveProperty("pluginInstallReview");
+});
+
+test("marks plugin previews as read-only even when the scope needs clarification", () => {
+	const vague = analyzeCapabilityRequest("Preview the installation of reference-ledger.");
+	expect(vague.clauses[0]).toMatchObject({ pluginInstallPreview: true });
+	expect(vague.clauses[0]).not.toHaveProperty("pluginInstallReview");
+	const requested = analyzeCapabilityRequest("Install reference-ledger@first-party in project scope.");
+	expect(requested.clauses[0]).not.toHaveProperty("pluginInstallPreview");
+});
+
 function retrieveCapabilities(question: string, candidates: readonly CapabilityCandidate[]) {
 	return retrieve(analyzeCapabilityRequest(question), candidates).candidates;
 }

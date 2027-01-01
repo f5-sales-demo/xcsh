@@ -10025,6 +10025,10 @@ export class AgentSession {
 			const explicitConsoleOpen = explicitChromeConsoleOpenIntent(clause.positive);
 			const candidate = candidates.find(
 				candidate =>
+					(clause.pluginInstallReview &&
+						candidate.id === `plugin:${clause.pluginInstallReview}` &&
+						candidate.plugin &&
+						!candidate.capability) ||
 					(clause.cloudstatus && candidate.nativeTool === CLOUDSTATUS_TOOL_NAME) ||
 					((clause.consoleNavigation || clause.consoleWalkthrough) && candidate.nativeTool === "xcsh_console") ||
 					((clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive)) &&
@@ -10104,6 +10108,20 @@ export class AgentSession {
 			candidates: [...new Set(operations.map(({ candidate }) => candidate.id))],
 		});
 
+		const readyPreview = operations.length === 1 ? operations[0] : undefined;
+		const readyPlugin = readyPreview?.candidate.plugin;
+		if (readyPreview?.clause.pluginInstallPreview && readyPlugin?.state === "ready") {
+			const { scope } = readyPreview.clause;
+			if (scope === "project" && !projectRegistryPath)
+				return { isCurrent, message: "Open a project workspace to preview a project-scoped plugin installation." };
+			const id = `${readyPlugin.name}@${readyPlugin.marketplace}`;
+			const command = `xcsh plugin install --scope ${scope} ${id}`;
+			trace("effect", "install-guidance", { id, scope });
+			return {
+				isCurrent,
+				message: `Installation preview for ${id} in ${scope} scope. The plugin is already available in this workspace.\n\n\`${command}\``,
+			};
+		}
 		const clarify = (choices: ReadonlyMap<string, CapabilitySelection>) => {
 			this.#pendingCapabilityChoice = { isCurrent, userTimestamp, request, choices };
 			trace("lifecycle", "clarify", { choices: [...choices.keys()] });
@@ -10255,6 +10273,10 @@ export class AgentSession {
 					isCurrent,
 					message: `The original request still needs ${id}. Check plugin status before retrying.`,
 				};
+			if (choices.get(id)!.clause.pluginInstallPreview) {
+				trace("effect", "install-guidance", { id, scope });
+				return { isCurrent, message: `Installation preview for ${id} in ${scope} scope\n\n\`${command}\`` };
+			}
 			if (!this.#pluginInstallReviewer) {
 				trace("effect", "install-guidance", { id, scope });
 				return { isCurrent, message: `This operation needs ${id}. Install it with \`${command}\` and retry.` };
