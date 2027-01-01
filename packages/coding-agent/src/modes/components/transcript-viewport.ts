@@ -812,8 +812,17 @@ export class TranscriptViewport extends DisposableContainer {
 					action: () => this.options.openResource?.(target),
 				});
 			}
+			const links = this.#projected.rows.get(sourceRow)?.links;
+			const hasTerminalLinks = line.includes("\x1b]8;");
+			if (!links?.length && !hasTerminalLinks) continue;
+			const component = this.#componentAt(sourceRow);
 			const add = ({ href, start, end }: MarkdownLinkSpan) => {
-				if (!this.options.openLink || !isReaderLink(href)) return;
+				if (
+					!this.options.openLink ||
+					(component instanceof AssistantMessageComponent && component.isCloudstatusSourceLink(href)) ||
+					!isReaderLink(href)
+				)
+					return;
 				this.#addControl(row, {
 					id: `${LINK}${sourceRow}:${start}:${href}`,
 					start,
@@ -822,9 +831,8 @@ export class TranscriptViewport extends DisposableContainer {
 					action: () => this.options.openLink?.(href),
 				});
 			};
-			for (const link of this.#projected.rows.get(sourceRow)?.links ?? []) add(link);
-			if (!line.includes("\x1b]8;")) continue;
-			const component = this.#componentAt(sourceRow);
+			for (const link of links ?? []) add(link);
+			if (!hasTerminalLinks) continue;
 			// The terminal on the user's side of the SSH connection opens these links.
 			if (
 				this.#hasTerminalConsoleLinks(sourceRow) ||
