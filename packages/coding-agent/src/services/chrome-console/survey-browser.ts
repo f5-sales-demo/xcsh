@@ -155,6 +155,14 @@ const botCoverageRoute =
 const protectedApplicationCollection = "/api/shape/bot/namespaces/{namespace}/protected_applications";
 const botCoverageReadiness = "bot-report-inventory-and-panel";
 const httpMonitorCollection = "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors";
+const systemBotManagementBreadcrumbs = new Map([
+	["/mobile/mobile-base-configurations", "Mobile Base Configurations"],
+	["/mobile/mobile-sdk-integrator", "Mobile Sdk Integrator"],
+	["/mobile/mobile-sdk-self-serve", "Mobile SDKs"],
+	["/mobile/mobile-sdks", "Mobile SDKs"],
+	["/reports/bot_detection_rule_updates", "Bot Detection Rule Updates"],
+	["/reports/report_management", "Reports Management"],
+]);
 const botDeploymentStatusRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
 const dataReceiversPath = "/web/workspaces/data-intelligence/manage/data_delivery";
@@ -916,6 +924,21 @@ async function readScopedInventory(target: Target, namespace: string, collection
 	}
 }
 
+export function retryableSurveyStreamFailure(
+	receipt: Pick<Awaited<ReturnType<typeof visitSurveyPage>>, "result" | "coverage" | "readiness" | "responses">,
+	reopening = false,
+): boolean {
+	return (
+		(reopening || receipt.coverage.interactions === "complete") &&
+		["page-rendered", "subject-verified", "redirect", "unavailable"].includes(receipt.result.outcome) &&
+		receipt.coverage.responses === "gap" &&
+		receipt.readiness.length > 0 &&
+		receipt.readiness.every(step => step.settled) &&
+		receipt.responses.some(response => response.outcome === "stream-failed") &&
+		receipt.responses.every(response => response.outcome === "stream-failed" || response.outcome === "inspected")
+	);
+}
+
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
@@ -1047,11 +1070,12 @@ export async function visitSurveyPage(target: Target) {
 	const defaultBotPolicyRead = systemBotPolicyFallback
 		? `${prefix}/api/shape/bot/namespaces/default/bot_endpoint_policys`
 		: undefined;
-	const mobileBasePath = "/manage/mobile/mobile-base-configurations";
-	const defaultMobileBase =
-		path === systemBotManagement + "/mobile/mobile-base-configurations"
-			? "/web/workspaces/bot-defense/namespaces/default" + mobileBasePath
-			: undefined;
+	const managementBreadcrumb = path.startsWith(systemBotManagement + "/")
+		? systemBotManagementBreadcrumbs.get(path.slice(systemBotManagement.length))
+		: undefined;
+	const defaultBotManagementView = managementBreadcrumb
+		? path.replace("/namespaces/system/", "/namespaces/default/")
+		: undefined;
 	const defaultBotInfrastructure = "/web/workspaces/bot-defense/namespaces/default/manage/bot-infrastructure";
 	const defaultBotSuggestValues =
 		path === systemBotManagement + "/bot-infrastructure"
@@ -1144,10 +1168,10 @@ export async function visitSurveyPage(target: Target) {
 		inspectedReads.has(defaultBotPolicyRead) &&
 		!inspectedReads.has(requestedBotPolicyRead) &&
 		snapshot.botPolicyTableVisible;
-	const checkedDefaultMobileBase = (route: string, snapshot: Structure) =>
-		route === defaultMobileBase &&
-		snapshot.headings.includes("Bot Defense") &&
-		snapshot.breadcrumbs.at(-1) === "Mobile Base Configurations";
+	const checkedDefaultBotManagementView = (route: string, snapshot: Structure) =>
+		route === defaultBotManagementView &&
+		snapshot.breadcrumbs.at(-1) === managementBreadcrumb &&
+		(managementBreadcrumb !== "Mobile Base Configurations" || snapshot.headings.includes("Bot Defense"));
 	const checkedDefaultBotInfrastructure = (route: string, snapshot: Structure) =>
 		route === defaultBotInfrastructure &&
 		defaultBotSuggestValues !== undefined &&
@@ -1984,7 +2008,7 @@ export async function visitSurveyPage(target: Target) {
 						snapshot.headings.includes("Delivery Resources")
 					);
 				if (defaultBotPolicyRead && route === defaultPolicyLanding) return checkedDefaultBotPolicy(route, snapshot);
-				if (defaultMobileBase && route !== path) return checkedDefaultMobileBase(route, snapshot);
+				if (defaultBotManagementView && route !== path) return checkedDefaultBotManagementView(route, snapshot);
 				if (defaultBotSuggestValues && route === defaultBotInfrastructure)
 					return checkedDefaultBotInfrastructure(route, snapshot);
 				if (botInfrastructureSuggest && route === path)
@@ -2233,10 +2257,10 @@ export async function visitSurveyPage(target: Target) {
 				botDefaultNamespaceBoundary: true,
 				current,
 			} as const;
-		if (checkedDefaultMobileBase(finalPath, current))
+		if (checkedDefaultBotManagementView(finalPath, current))
 			return {
 				outcome: "unavailable",
-				landing: defaultMobileBase,
+				landing: defaultBotManagementView,
 				botDefaultNamespaceBoundary: true,
 				current,
 			} as const;

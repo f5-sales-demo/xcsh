@@ -33,6 +33,7 @@ import {
 } from "../src/services/chrome-console/routes";
 import {
 	maxSurveyPages,
+	retryableSurveyStreamFailure,
 	type SurveyCapturePhase,
 	visitSurveyPage,
 } from "../src/services/chrome-console/survey-browser";
@@ -714,6 +715,7 @@ async function run() {
 								target.path === ACCESS_LOG_REPORT)
 								? target.path
 								: undefined;
+						let restartAfterStreamFailure = false;
 						return surveyAttempts(
 							async attempt =>
 								session.use(async ({ proxy, browser }) => {
@@ -745,7 +747,10 @@ async function run() {
 											}),
 										...(phase !== "replay"
 											? {
-													progress: retryFullCoverage ? undefined : progressByRoute[job.template],
+													progress:
+														retryFullCoverage || restartAfterStreamFailure
+															? undefined
+															: progressByRoute[job.template],
 													onProgress: (progress, found) => survey.saveProgress(job, progress, found),
 												}
 											: {}),
@@ -759,19 +764,11 @@ async function run() {
 							{
 								deferInconclusive:
 									values["defer-inconclusive"] && phase === "initial" && !savedResult && job.template !== HOME,
-								retryTransport: receipt =>
-									receipt.bootstrapScriptFailure === true ||
-									(phase === "replay" &&
-										["page-rendered", "subject-verified", "redirect", "unavailable"].includes(
-											receipt.result.outcome,
-										) &&
-										receipt.coverage.responses === "gap" &&
-										receipt.readiness.length > 0 &&
-										receipt.readiness.every(step => step.settled) &&
-										receipt.responses.some(response => response.outcome === "stream-failed") &&
-										receipt.responses.every(
-											response => response.outcome === "stream-failed" || response.outcome === "inspected",
-										)),
+								retryTransport: receipt => {
+									restartAfterStreamFailure =
+										phase !== "discovery" && retryableSurveyStreamFailure(receipt, phase === "replay");
+									return receipt.bootstrapScriptFailure === true || restartAfterStreamFailure;
+								},
 							},
 						);
 					};

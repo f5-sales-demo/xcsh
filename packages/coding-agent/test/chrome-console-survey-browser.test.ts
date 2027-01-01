@@ -14,18 +14,74 @@ import {
 	surveyFilter,
 	surveyFilterValue,
 } from "../src/services/chrome-console/routes";
-import { maxSurveyPages, type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
+import {
+	maxSurveyPages,
+	retryableSurveyStreamFailure,
+	type SurveyProgress,
+	visitSurveyPage,
+} from "../src/services/chrome-console/survey-browser";
 import {
 	NAMESPACE_DETAIL_TEMPLATE,
 	SUPPORT_DETAIL_TEMPLATE,
 } from "../src/services/chrome-console/survey-object-bindings";
-import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
+import { SurveyCatalog, surveyAttempts } from "../src/services/chrome-console/survey-queue";
 import { surveyResponseLimit } from "../src/services/chrome-console/survey-response";
 import {
 	TRANSIT_USAGE,
 	TRANSIT_USAGE_LANDING,
 	transitUsageReadPaths,
 } from "../src/services/chrome-console/transit-usage-survey";
+
+test("retries a settled first visit when only the response stream failed", async () => {
+	const settled = {
+		result: { outcome: "page-rendered" },
+		coverage: { interactions: "complete", responses: "gap" },
+		readiness: [
+			{ action: "navigation", signal: "destination-marker", elapsedMs: 10, settled: true, pendingRequests: [] },
+		],
+		responses: [
+			{ action: "navigation", category: "web", outcome: "inspected" },
+			{ action: "navigation", category: "api", outcome: "stream-failed" },
+		],
+	} satisfies Parameters<typeof retryableSurveyStreamFailure>[0];
+
+	const attempts: number[] = [];
+	const recovered = await surveyAttempts(
+		async attempt => {
+			attempts.push(attempt);
+			return attempt === 0
+				? settled
+				: {
+						...settled,
+						coverage: { interactions: "complete" as const, responses: "complete" as const },
+						responses: [{ action: "navigation", category: "api", outcome: "inspected" as const }],
+					};
+		},
+		new AbortController().signal,
+		{ retryTransport: receipt => retryableSurveyStreamFailure(receipt) },
+	);
+	expect(attempts).toEqual([0, 1]);
+	expect(recovered.coverage.responses).toBe("complete");
+
+	expect(
+		retryableSurveyStreamFailure({
+			...settled,
+			coverage: { ...settled.coverage, interactions: "pending" },
+		}),
+	).toBe(false);
+	expect(
+		retryableSurveyStreamFailure({
+			...settled,
+			readiness: settled.readiness.map(step => ({ ...step, settled: false })),
+		}),
+	).toBe(false);
+	expect(
+		retryableSurveyStreamFailure({
+			...settled,
+			responses: [...settled.responses, { action: "navigation", category: "api", outcome: "parse-failed" }],
+		}),
+	).toBe(false);
+});
 
 const home = "/web/home";
 const workspace = "/web/workspaces/fixture";
@@ -584,13 +640,28 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 		const base = "/web/workspaces/bot-defense/namespaces/";
 		const roles = "/manage/bot-policies/endpoint-policy";
 		const infrastructure = "/manage/bot-infrastructure";
-		const mobile = "/manage/mobile/mobile-base-configurations";
+		const scopedViews = new Map([
+			["/manage/mobile/mobile-base-configurations", "Mobile Base Configurations"],
+			["/manage/mobile/mobile-sdk-integrator", "Mobile Sdk Integrator"],
+			["/manage/mobile/mobile-sdk-self-serve", "Mobile SDKs"],
+			["/manage/mobile/mobile-sdks", "Mobile SDKs"],
+			["/manage/reports/bot_detection_rule_updates", "Bot Detection Rule Updates"],
+			["/manage/reports/report_management", "Reports Management"],
+		]);
+		const scopedCatalogue = new SurveyCatalog({
+			routes: [...scopedViews].map(([leaf, label]) => ({
+				template: base + "default" + leaf,
+				labels: [label],
+				kinds: [],
+			})),
+			controls: [],
+		});
 		const policySubviews = ["allowlist-policy", "network-policy", "bot-detection-rule", "bot-deployment-status"];
 		const policyList = "/api/shape/bot/namespaces/default/bot_endpoint_policys";
 		const suggest = "/api/shape/bot/namespaces/default/suggest-values";
 		const visited: string[] = [];
 		let servePolicyList = true;
-		let showMobileTitle = true;
+		let showViewMarker = true;
 		let useSuggest = true;
 		const proxy = await startConsoleProxy({
 			upstream: "https://fixture.example.test",
@@ -605,20 +676,20 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 				if (!path.startsWith(base)) return new Response(null, { status: 404 });
 				visited.push(path);
 				if (path.startsWith(base + "system/")) {
-					const defaultPage = path.endsWith(infrastructure)
-						? infrastructure
-						: path.endsWith(mobile)
-							? mobile
-							: roles;
+					const leaf = path.slice((base + "system").length);
+					const defaultPage = leaf === infrastructure || scopedViews.has(leaf) ? leaf : roles;
 					return new Response(null, {
 						status: 302,
 						headers: { location: prefix + base + "default" + defaultPage },
 					});
 				}
-				if (path === base + "default" + mobile) {
+				const viewMarker =
+					path.startsWith(base + "default/") && scopedViews.get(path.slice((base + "default").length));
+				if (viewMarker) {
+					const heading = viewMarker === "Mobile Base Configurations" ? "Bot Defense" : "Management";
 					return new Response(
-						showMobileTitle
-							? '<main><h1>Bot Defense</h1><span class="breadcrumb-item">Mobile Base Configurations</span></main>'
+						showViewMarker
+							? `<main><h1>${heading}</h1><span class="breadcrumb-item">${viewMarker}</span></main>`
 							: "<main><h1>Bot Defense</h1></main>",
 						{ headers: { "content-type": "text/html" } },
 					);
@@ -650,7 +721,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 						prefix,
 						path,
 						template: path,
-						catalog,
+						catalog: scopedViews.has(leaf) ? scopedCatalogue : catalog,
 						mode: prefix ? "managed_support" : "direct",
 						signal: controller.signal,
 						timeout: { navigation: 3500, action: 4000 },
@@ -680,15 +751,20 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 						defaultBotPolicyListInspected: true,
 					});
 				}
-				expect(await visit("system", mobile)).toMatchObject({
-					result: {
-						outcome: "unavailable",
-						landing: base + "default" + mobile,
-						botDefaultNamespaceBoundary: true,
-					},
-				});
-				showMobileTitle = false;
-				expect((await visit("system", mobile)).result.outcome).toBe("inconclusive");
+				for (const leaf of scopedViews.keys()) {
+					expect(await visit("system", leaf)).toMatchObject({
+						result: {
+							outcome: "unavailable",
+							landing: base + "default" + leaf,
+							botDefaultNamespaceBoundary: true,
+						},
+					});
+				}
+				for (const leaf of scopedViews.keys()) {
+					expect((await visit("default", leaf)).result.outcome).toBe("page-rendered");
+				}
+				showViewMarker = false;
+				expect((await visit("system", "/manage/mobile/mobile-sdk-integrator")).result.outcome).toBe("inconclusive");
 				expect(await visit("system", infrastructure)).toMatchObject({
 					result: {
 						outcome: "unavailable",
@@ -714,7 +790,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 			proxy.close();
 		}
 	},
-	45_000,
+	60_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -122,60 +123,37 @@ describe("MarketplaceManager", () => {
 			});
 			expect(await manager.listMarketplaces()).toEqual(first);
 			expect((await manager.listAvailablePlugins()).some(plugin => plugin.recommended)).toBe(true);
-			expect(fs.existsSync(first[0].catalogPath)).toBe(true);
-			const embeddedCatalog = getBuiltinMarketplaceSnapshot().catalog;
-			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "azure")?.lifecycle.setupEffects).toEqual(
-				expect.arrayContaining([expect.objectContaining({ description: "Sign in to Microsoft" })]),
-			);
-			expect(embeddedCatalog.name).toBe(BUILTIN_MARKETPLACE_NAME);
-			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "salesforce")).toMatchObject({
-				version: "3.2.4",
-				minimumRuntimeVersion: "25.2.0",
-			});
-			expect(BUILTIN_MARKETPLACE_PROVENANCE.commit).toBe("92f317cbccfa0fe2bbccf52e0f5fa1d4ee8c2ff6");
+			const { catalog, json } = getBuiltinMarketplaceSnapshot();
+			expect(fs.readFileSync(first[0].catalogPath, "utf8")).toBe(json);
+			expect(catalog.name).toBe(BUILTIN_MARKETPLACE_NAME);
+			expect(BUILTIN_MARKETPLACE_PROVENANCE.commit).toMatch(/^[a-f0-9]{40}$/);
+			expect(createHash("sha256").update(json).digest("hex")).toBe(BUILTIN_MARKETPLACE_PROVENANCE.sha256);
 			const discontinuedPrefix = ["F5", "XC_"].join("");
-			expect(JSON.stringify(embeddedCatalog)).not.toContain(discontinuedPrefix);
-			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "kvm")).toMatchObject({
-				version: "3.2.4",
-				lifecycle: { pluginDependencies: ["platform"] },
-			});
-			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "platform")).toMatchObject({
-				version: "6.2.4",
-			});
-			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "github")).toMatchObject({
-				version: "3.4.1",
-			});
-			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "cloudstatus")).toMatchObject({
-				version: "1.9.4",
-			});
-			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "xorg")).toMatchObject({
-				version: "1.3.3",
-				lifecycle: { pluginDependencies: [] },
-			});
-			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "zoom")).toMatchObject({
-				version: "1.3.8",
-				lifecycle: { pluginDependencies: ["xorg", "herdr", "ghostty"] },
-			});
-			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "herdr")).toMatchObject({
-				version: "1.3.6",
-				extensions: ["extensions/integration.ts"],
-				lifecycle: {
-					integrations: ["herdr"],
-					setupRequired: true,
-				},
-			});
-			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "ghostty")).toMatchObject({
-				version: "1.2.4",
-				lifecycle: {
-					integrations: ["ghostty"],
-					setupRequired: true,
-					setupAuthorization: "install",
-					pluginDependencies: ["xorg", "herdr"],
-				},
-			});
-			expect(BUILTIN_MARKETPLACE_PROVENANCE.sha256).toBe(
-				"0c04e32b6820f4b90d64a2f0a4fa10b710e1c95a04f58d83db37a4c7d59e89dc",
+			expect(json).not.toContain(discontinuedPrefix);
+
+			const plugin = (name: string) => catalog.plugins.find(entry => entry.name === name);
+			expect(catalog.plugins.map(entry => entry.name)).toEqual(
+				expect.arrayContaining(["chrome", "salesforce", "github", "cloudstatus"]),
 			);
+			expect(plugin("azure")?.lifecycle.setupEffects).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ kind: "login", argv: ["az", "login", "--use-device-code"] }),
+				]),
+			);
+			expect(plugin("platform")?.lifecycle.guidedSetup).toBe("login_wizard");
+			expect(plugin("kvm")?.lifecycle.pluginDependencies).toContain("platform");
+			expect(plugin("xorg")?.lifecycle.pluginDependencies).toEqual([]);
+			expect(plugin("zoom")?.lifecycle.pluginDependencies).toEqual(["xorg", "herdr", "ghostty"]);
+			expect(plugin("herdr")).toMatchObject({
+				extensions: ["extensions/integration.ts"],
+				lifecycle: { integrations: ["herdr"], setupRequired: true },
+			});
+			expect(plugin("ghostty")?.lifecycle).toMatchObject({
+				integrations: ["ghostty"],
+				setupRequired: true,
+				setupAuthorization: "install",
+				pluginDependencies: ["xorg", "herdr"],
+			});
 			expect(JSON.parse(fs.readFileSync(path.join(root, "marketplaces.json"), "utf8")).version).toBe(2);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });

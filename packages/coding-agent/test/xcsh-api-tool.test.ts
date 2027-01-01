@@ -7,7 +7,7 @@ import { PersonProfileService } from "../src/person-profile/service";
 import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
 import { kPrepareOriginPoolPortReview, XcshApiTool } from "../src/tools/xcsh-api";
 
-function mockSession(bashEnv?: Record<string, string>, authority = "environment"): any {
+function mockSession(bashEnv?: Record<string, string>, authority: "environment" | "profile" = "environment"): any {
 	return {
 		settings: {
 			get: (key: string) =>
@@ -834,7 +834,7 @@ describe("XcshApiTool", () => {
 						XCSH_API_TOKEN: "synthetic",
 						XCSH_NAMESPACE: "active",
 					},
-					"context",
+					"profile",
 				),
 			);
 			const result = await tool.execute("scope-result", { method: "GET", path: "/api/web/namespaces" });
@@ -856,7 +856,7 @@ describe("XcshApiTool", () => {
 			if (reason !== "missing token") env.XCSH_API_TOKEN = "synthetic";
 			const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ items: [] }));
 			try {
-				const tool = new XcshApiTool(mockSession(env, "context"));
+				const tool = new XcshApiTool(mockSession(env, "profile"));
 				const result = await tool.execute("scope-error", {
 					method: "GET",
 					path: "/api/web/namespaces",
@@ -887,7 +887,7 @@ describe("XcshApiTool", () => {
 		}) as unknown as typeof fetch;
 		try {
 			const tool = new XcshApiTool({
-				...mockSession(bashEnv, "context"),
+				...mockSession(bashEnv, "profile"),
 				getContextService: async () => ({
 					getStatus: () => ({
 						activeContextName: profileId,
