@@ -449,6 +449,38 @@ describe("IntegrationRegistry", () => {
 		}
 	});
 
+	test.each([false, true])("forced setup reconciles only declared person-profile fields (%s)", async usesProfile => {
+		registry = new IntegrationRegistry();
+		const handle = registry.register("plugin:fixture", {
+			id: "fixture",
+			name: "Fixture",
+			kind: "local",
+			probe: async () => ready({}),
+			setup: {
+				pluginDependencies: [],
+				requiredEnvironment: [],
+				profileFields: usesProfile ? ["accounts"] : [],
+				steps: [],
+				verification: [{ argv: ["/usr/bin/true"], timeoutMs: 1_000 }],
+			},
+		});
+		const reconcile = spyOn(personProfileService, "reconcileFromCollectors").mockRejectedValue(
+			new Error("person profile storage lock_busy"),
+		);
+		try {
+			const setup = reviewAndExecuteIntegrationSetup(handle, { force: true });
+			if (usesProfile) {
+				await expect(setup).rejects.toThrow("person profile storage lock_busy");
+				expect(reconcile).toHaveBeenCalledTimes(1);
+			} else {
+				expect((await setup).state).toBe("ready");
+				expect(reconcile).not.toHaveBeenCalled();
+			}
+		} finally {
+			reconcile.mockRestore();
+		}
+	});
+
 	test("forced setup reruns a ready integration while ordinary setup remains a no-op", () => {
 		expect(shouldSkipIntegrationSetup("ready", false)).toBe(true);
 		expect(shouldSkipIntegrationSetup("ready", true)).toBe(false);

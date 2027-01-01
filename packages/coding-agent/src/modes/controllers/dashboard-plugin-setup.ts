@@ -202,7 +202,7 @@ export async function runDashboardPluginSetup(
 				current = await handle.verifyAfterSetup(target, abort);
 			} else {
 				current = await executeReviewedSetup(handle, target, foreground, abort);
-				if (!runner) await personProfileService.reconcileFromCollectors(abort, 0);
+				if (!runner && target.profileFields.length) await personProfileService.reconcileFromCollectors(abort, 0);
 			}
 		};
 		if (catalogCoversSetup(plugin, plan)) {

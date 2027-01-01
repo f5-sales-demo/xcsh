@@ -11,7 +11,11 @@ import { ArtifactReader } from "../src/modes/components/artifact-reader";
 import { statusNoticeDocument } from "../src/modes/components/cloudstatus-card";
 import { InventoryCardComponent } from "../src/modes/components/inventory-card";
 import { initTheme } from "../src/modes/theme/theme";
-import { consoleInventoryRoute, newConsoleInventoryQuery } from "../src/services/console-inventory";
+import {
+	consoleInventoryRoute,
+	inventoryResourceMatchesRoute,
+	newConsoleInventoryQuery,
+} from "../src/services/console-inventory";
 import type { InventoryCard } from "../src/services/http-load-balancer-inventory";
 import { readInventoryResourceDocument } from "../src/services/inventory-resource-read";
 import { StatuspageClient } from "../src/services/statuspage/statuspage";
@@ -477,95 +481,209 @@ test("reuses bound resource tabs and keeps incomplete report rows separate", () 
 	expect(reader.available()).toBeFalse();
 });
 
-test("keeps documented sidebar title links separate across restored App Settings cards", async () => {
-	const namespace = "test-app";
-	const name = "shared-app-setting";
-	const tenant = "example-corp";
-	const base = "https://example-corp.console.ves.volterra.io";
-	const scope = { namespace, tenant, tenantId: "tenant-id" };
-	const choices = [
-		["route-eb8a297769ed6a77e0ff", "/web/workspaces/distributed-apps/namespaces/test-app/manage/ai_ml/app_settings"],
-		[
-			"route-decb55567bb856bfadc3",
-			"/web/workspaces/multi-cloud-app-connect/namespaces/test-app/security/ai_ml/app_settings",
+test.each([
+	{
+		resource: "App Settings",
+		namespace: "test-app",
+		kind: "app_setting",
+		collection: "/api/config/namespaces/test-app/app_settings",
+		choices: [
+			[
+				"route-eb8a297769ed6a77e0ff",
+				"/web/workspaces/distributed-apps/namespaces/test-app/manage/ai_ml/app_settings",
+				true,
+			],
+			[
+				"route-decb55567bb856bfadc3",
+				"/web/workspaces/multi-cloud-app-connect/namespaces/test-app/security/ai_ml/app_settings",
+				true,
+			],
 		],
-	] as const;
-	const reportRoutes = new Map<string, (typeof choices)[number][0]>();
-	const bind = (routeId: (typeof choices)[number][0], report: string) => {
-		reportRoutes.set(report, routeId);
-		const route = consoleInventoryRoute(routeId)!;
-		const card: InventoryCard = {
-			version: 1,
-			id: report,
-			scope: "bound-context",
-			tenant,
-			query: { ...newConsoleInventoryQuery(route, namespace), columns: ["name"] },
-			title: route.label,
-			breadcrumbs: route.breadcrumbs.slice(),
-			rows: [[name]],
-			matched: 1,
-			examined: 1,
-			unclassified: 0,
-			incomplete: false,
+	},
+	{
+		resource: "Health Checks",
+		namespace: "test-app",
+		kind: "healthcheck",
+		collection: "/api/config/namespaces/test-app/healthchecks",
+		choices: [
+			[
+				"route-fb652c5f5e13499abd26",
+				"/web/workspaces/distributed-apps/namespaces/test-app/manage/load_balancers/health_checks",
+				true,
+			],
+			[
+				"route-28e1cc917504f09e50e5",
+				"/web/workspaces/multi-cloud-app-connect/namespaces/test-app/manage/load_balancers/health_checks",
+				true,
+			],
+		],
+	},
+	{
+		resource: "OpenAPI Files",
+		namespace: "shared",
+		kind: "openapi_file",
+		collection: "/api/object_store/namespaces/shared/stored_objects/swagger",
+		choices: [
+			["route-2e8594439a5a24fd992e", "/web/workspaces/shared-configuration/manage/files/openapi", false],
+			[
+				"route-5f4ef209291f581a64d8",
+				"/web/workspaces/web-app-and-api-protection/namespaces/test-app/manage/files/openapi",
+				false,
+				"test-app",
+			],
+			[
+				"route-5f4ef209291f581a64d8",
+				"/web/workspaces/web-app-and-api-protection/namespaces/other-app/manage/files/openapi",
+				false,
+				"other-app",
+			],
+			[
+				"route-5f4ef209291f581a64d8",
+				"/web/workspaces/shared-configuration/manage/files/openapi",
+				false,
+				"test-app",
+				"all",
+			],
+		],
+	},
+	{
+		resource: "App Firewall",
+		namespace: "shared",
+		kind: "app_firewall",
+		collection: "/api/config/namespaces/shared/app_firewalls",
+		choices: [
+			["route-037bd9895bfae913c88e", "/web/workspaces/shared-configuration/security/app_firewall", false],
+			["route-477c9838643e1320bf3a", "/web/workspaces/shared-configuration/security/app_firewall", false],
+		],
+	},
+] as const)(
+	"binds $resource sidebar destinations to restored cards",
+	async ({ namespace, kind, collection, choices }) => {
+		const name = "shared-inventory-object";
+		const tenant = "example-corp";
+		const base = "https://example-corp.console.ves.volterra.io";
+		const scope = { namespace, tenant, tenantId: "tenant-id" };
+		const reportRoutes = new Map<string, string>();
+		const bind = (routeId: string, report: string, listNamespace: string = namespace, namespaceScope?: "all") => {
+			reportRoutes.set(report, routeId);
+			const route = consoleInventoryRoute(routeId)!;
+			// A WAAP inventory can select a shared file inherited by the requested application namespace.
+			const card: InventoryCard = {
+				version: 1,
+				id: report,
+				scope: "bound-context",
+				tenant,
+				query: {
+					...newConsoleInventoryQuery(route, listNamespace),
+					columns: ["name"],
+					...(namespaceScope && { namespaceScope }),
+				},
+				title: route.label,
+				breadcrumbs: route.breadcrumbs.slice(),
+				rows: [[name]],
+				rowNamespaces: [namespace],
+				matched: 1,
+				examined: 1,
+				unclassified: 0,
+				incomplete: false,
+			};
+			const component = new InventoryCardComponent(JSON.parse(JSON.stringify(card)) as InventoryCard);
+			component.render(120);
+			const target = component.resourceLinks[0]!.target;
+			expect(inventoryResourceMatchesRoute(route, target.route)).toBeTrue();
+			if (kind === "openapi_file" && namespaceScope === "all") expect(target.collectionNamespace).toBeUndefined();
+			expect(inventoryResourceMatchesRoute(route, undefined)).toBe(kind !== "app_setting");
+			expect(inventoryResourceMatchesRoute(route, "wrong-route")).toBeFalse();
+			return target;
 		};
-		const component = new InventoryCardComponent(JSON.parse(JSON.stringify(card)) as InventoryCard);
-		component.render(120);
-		return component.resourceLinks[0]!.target;
-	};
-	const reads: string[] = [];
-	const client = new XCSHApiClient({
-		apiUrl: base,
-		apiToken: "fixture",
-		fetch: async (input, init) => {
-			expect(init?.method).toBe("GET");
-			expect(new URL(String(input)).pathname).toBe(`/api/config/namespaces/${namespace}/app_settings/${name}`);
-			return Response.json({ metadata: { name, namespace }, tenant, spec: {} });
-		},
-	});
-	const owner = {};
-	const reader = new ArtifactReader({
-		scope: () => ({ owner, id: "fixture", cwd: "/unused" }),
-		resourceScope: () => "bound-context",
-		supportsResource: target => reportRoutes.has(target.report),
-		readResource: async (target, signal) => {
-			const routeId = reportRoutes.get(target.report)!;
-			reads.push(routeId);
-			return readInventoryResourceDocument(
-				client,
-				consoleInventoryRoute(routeId)!,
-				target.name,
-				scope,
-				new Map(),
-				() => {},
-				signal,
-				{ console: { base, mode: "direct", namespace } },
-			);
-		},
-		terminalConsoleLinks: () => true,
-		readArtifact: async () => undefined,
-		openWeb: () => {},
-		openDesktop: () => {},
-		showImages: () => false,
-		focus: value => {
-			reader.focused = value;
-		},
-		copyOnRelease: false,
-		copy: async () => ({ ok: true, delivery: "copied" }),
-		requestRender: () => {},
-	});
-	const title = ([, collection]: (typeof choices)[number]) =>
-		`\x1b]8;;${base}${collection}(overlay:object-editor;mode=view;name=${name};namespace=${namespace};objectType=app_setting)\x07`;
-	const frame = () => reader.render(reader.width(250), 22).join("\n");
-	for (const [index, choice] of choices.entries()) {
-		reader.openResource(bind(choice[0], `restored-${index}`));
+		const reads: string[] = [];
+		const client = new XCSHApiClient({
+			apiUrl: base,
+			apiToken: "fixture",
+			fetch: async (input, init) => {
+				expect(init?.method).toBe("GET");
+				const url = new URL(String(input));
+				if (kind === "openapi_file" && url.pathname === collection) {
+					expect(url.searchParams.get("name")).toBe(namespace + "/" + name);
+					expect(url.searchParams.get("query_type")).toBe("EXACT_MATCH");
+					return Response.json({
+						items: [
+							{
+								name: namespace + "/" + name,
+								tenant,
+								versions: [
+									{
+										url: base + collection + "/" + name + "/v1",
+										version: "v1",
+										latest_version: true,
+										creation_timestamp: "2026-12-20T00:00:00Z",
+									},
+								],
+							},
+						],
+					});
+				}
+				if (
+					(kind === "openapi_file" || kind === "app_firewall") &&
+					(url.pathname === "/api/web/namespaces" ||
+						/^\/api\/config\/namespaces\/shared\/(?:api_definitions|http_loadbalancers)$/.test(url.pathname))
+				)
+					return Response.json({ items: [] });
+				expect(url.pathname).toBe(collection + "/" + name);
+				return Response.json({ metadata: { name, namespace }, tenant, spec: {} });
+			},
+		});
+		const owner = {};
+		const reader = new ArtifactReader({
+			scope: () => ({ owner, id: "fixture", cwd: "/unused" }),
+			resourceScope: () => "bound-context",
+			supportsResource: target => reportRoutes.has(target.report),
+			readResource: async (target, signal) => {
+				const routeId = reportRoutes.get(target.report)!;
+				reads.push(routeId);
+				return readInventoryResourceDocument(
+					client,
+					consoleInventoryRoute(routeId)!,
+					target.name,
+					scope,
+					new Map(),
+					() => {},
+					signal,
+					{ console: { base, mode: "direct", namespace }, collectionNamespace: target.collectionNamespace },
+				);
+			},
+			terminalConsoleLinks: () => true,
+			readArtifact: async () => undefined,
+			openWeb: () => {},
+			openDesktop: () => {},
+			showImages: () => false,
+			focus: value => {
+				reader.focused = value;
+			},
+			copyOnRelease: false,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => {},
+		});
+		const title = ([, destination, drawer]: readonly [string, string, boolean, string?, "all"?]) =>
+			"\x1b]8;;" +
+			base +
+			destination +
+			(drawer
+				? "(overlay:object-editor;mode=view;name=" + name + ";namespace=" + namespace + ";objectType=" + kind + ")"
+				: "") +
+			"\x07";
+		const frame = () => reader.render(reader.width(250), 22).join("\n");
+		for (const [index, choice] of choices.entries()) {
+			reader.openResource(bind(choice[0], "restored-" + index, choice[3], choice[4]));
+			await Bun.sleep(0);
+			expect(frame()).toContain(title(choice));
+		}
+		reader.openResource(bind(choices[0][0], "restored-repeat"));
 		await Bun.sleep(0);
-		expect(frame()).toContain(title(choice));
-	}
-	reader.openResource(bind(choices[0][0], "restored-repeat"));
-	await Bun.sleep(0);
-	expect(frame()).toContain(title(choices[0]));
-	expect(reads).toEqual(choices.map(([id]) => id));
-});
+		expect(frame()).toContain(title(choices[0]));
+		expect(reads).toEqual(choices.map(([id]) => id));
+	},
+);
 
 test("pages hidden tabs and independently closes tabs and hides the reader from its header", () => {
 	const { reader, frame } = setup("/unused");

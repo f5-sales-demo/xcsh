@@ -3,6 +3,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	NAMESPACE_DETAIL_TEMPLATE,
+	qualifyNamespaceDetail,
+	qualifySupportDetail,
+	qualifyVirtualSiteDetail,
+} from "../src/services/chrome-console/survey-object-bindings";
+import {
 	openSurvey,
 	retryAfterMs,
 	SurveyCatalog,
@@ -131,6 +137,36 @@ test("defers a first inconclusive visit and still reopens it through the checkpo
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+});
+
+test("retries a known transport gap once within the visit budget", async () => {
+	const signal = new AbortController().signal;
+	const attemptLog: number[] = [];
+	const resolved = await surveyAttempts(
+		async attempt => {
+			attemptLog.push(attempt);
+			return {
+				result: { outcome: attempt ? ("page-rendered" as const) : ("inconclusive" as const) },
+				transport: !attempt,
+			};
+		},
+		signal,
+		{ deferInconclusive: true, retryTransport: receipt => receipt.transport },
+	);
+	expect(attemptLog).toEqual([0, 1]);
+	expect(resolved.result.outcome).toBe("page-rendered");
+
+	attemptLog.length = 0;
+	const incomplete = await surveyAttempts(
+		async attempt => {
+			attemptLog.push(attempt);
+			return { result: { outcome: "page-rendered" as const }, transport: true };
+		},
+		signal,
+		{ retryTransport: receipt => receipt.transport },
+	);
+	expect(attemptLog).toEqual([0, 1]);
+	expect(incomplete.transport).toBe(true);
 });
 
 test("a discovery pass reopens successful routes and repeats after adding a new route", async () => {
@@ -478,3 +514,140 @@ test("a namespace checkpoint resumes without Home and rejects either direction o
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("namespace detail binds a name only after an exact tenant-scoped detail read", async () => {
+	const signal = new AbortController().signal;
+	const names = new Set(["example", "default"]);
+	const requested: string[] = [];
+	const result = await qualifyNamespaceDetail(
+		{
+			async readNamespace(name, actualSignal, tenantId) {
+				expect(actualSignal).toBe(signal);
+				expect(tenantId).toBe("tenant-verified");
+				requested.push(name);
+				if (name === "default") return;
+				return { metadata: { name }, description: "", spec: {}, uid: undefined };
+			},
+		},
+		names,
+		"tenant-verified",
+		signal,
+	);
+	expect(requested).toEqual(["default", "example"]);
+	expect(result.outcome).toBe("verified");
+	if (result.outcome !== "verified") return;
+	const catalogue = new SurveyCatalog(
+		{ routes: [{ template: NAMESPACE_DETAIL_TEMPLATE, kinds: [], labels: [], object_view: true }], controls: [] },
+		null,
+	);
+	expect(catalogue.plan({ template: NAMESPACE_DETAIL_TEMPLATE }, undefined, {})).toBeUndefined();
+	expect(
+		catalogue.plan({ template: NAMESPACE_DETAIL_TEMPLATE }, undefined, {
+			[NAMESPACE_DETAIL_TEMPLATE]: result.fixture,
+		}),
+	).toEqual({
+		path: NAMESPACE_DETAIL_TEMPLATE.replace("{name}", "example"),
+		subject: { name: "example", namespace: "example", kind: "namespace" },
+	});
+	expect(
+		await qualifyNamespaceDetail(
+			{
+				async readNamespace() {
+					return { metadata: { name: "other" }, description: "", spec: {}, uid: undefined };
+				},
+			},
+			names,
+			"tenant-verified",
+			signal,
+		),
+	).toEqual({ outcome: "unverified" });
+});
+
+test("a default Virtual Sites view uses only a verified same-tenant inherited object", async () => {
+	const signal = new AbortController().signal;
+	const detailReads: string[][] = [];
+	const response = {
+		status: 200,
+		body: {
+			items: [
+				{ name: "foreign", namespace: "shared", tenant: "different" },
+				{ name: "missing-owner", namespace: "shared" },
+				{ name: "verified-site", namespace: "shared", tenant: "tenant-id" },
+			],
+		},
+	};
+	const qualified = await qualifyVirtualSiteDetail(
+		{
+			async readConsoleInventory(_route, namespace) {
+				expect(namespace).toBe("default");
+				return response;
+			},
+			async readTenantVirtualSite(namespace, name) {
+				detailReads.push([namespace, name]);
+				return {
+					status: 200,
+					body: { metadata: { name, namespace }, spec: {}, system_metadata: { tenant: "tenant-id" } },
+				};
+			},
+		},
+		"managed_support",
+		new Set(["default", "shared"]),
+		"tenant",
+		"tenant-id",
+		signal,
+	);
+	expect(detailReads).toEqual([["shared", "verified-site"]]);
+	expect(qualified).toEqual({ outcome: "verified", fixture: { name: "verified-site", namespace: "shared" } });
+	if (qualified.outcome !== "verified") return;
+	const template = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/{name}/config_map";
+	const other = template.replace("virtual_sites", "unrelated");
+	const catalogue = new SurveyCatalog({ routes: [], controls: [] }, null);
+	expect(catalogue.plan({ template: other }, undefined, { [other]: qualified.fixture })).toBeUndefined();
+	expect(catalogue.plan({ template }, undefined, { [template]: qualified.fixture })).toEqual({
+		path: template.replace("{name}", "verified-site"),
+		subject: { namespace: "shared", name: "verified-site", kind: "virtual_site" },
+	});
+});
+
+test.each(["direct", "managed_support"] as const)(
+	"support fixture qualifies the provider ID from the matching tenant (%s)",
+	async mode => {
+		const calls: string[] = [];
+		const signal = new AbortController().signal;
+		const qualified = await qualifySupportDetail(
+			{
+				async readSupport(path) {
+					calls.push(path);
+					if (path.includes("?")) {
+						return {
+							status: 200,
+							body: {
+								items: [
+									{ tenant: "other", name: "foreign-object", get_spec: { tp_id: "CASE-66" } },
+									{ name: "unknown-owner", get_spec: { tp_id: "CASE-77" } },
+									{ tenant: "tenant-id", name: "local-object", get_spec: { tp_id: "CASE-123" } },
+								],
+							},
+						};
+					}
+					return {
+						status: 200,
+						body: { metadata: { name: "local-object", tenant: "tenant-id" }, spec: { tp_id: "CASE-123" } },
+					};
+				},
+			},
+			mode,
+			"tenant",
+			"tenant-id",
+			signal,
+		);
+		const base = "/api/web/namespaces/system";
+		expect(calls).toEqual([
+			base +
+				(mode === "direct" ? "/admin/customer_supports" : "/managed_client/customer_supports") +
+				"?report_fields=spec",
+			base + (mode === "direct" ? "/customer_supports" : "/managed_client/customer_supports") + "/CASE-123",
+		]);
+		expect(qualified).toEqual({ outcome: "verified", fixture: { name: "CASE-123", namespace: "system" } });
+	},
+);

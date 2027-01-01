@@ -1,6 +1,7 @@
 import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
+import { BILLING_USAGE_SUMMARY_READ } from "./chrome-console/billing-usage-survey";
 import { regionalEdgesPath } from "./cloudstatus/regional-edge-path";
 import {
 	consoleInventoryRoute,
@@ -219,6 +220,13 @@ export class XCSHApiClient {
 		const collection = `/api/config/namespaces/${namespace}/cdn_loadbalancers`;
 		const path = name === undefined ? collection : `${collection}/${name}`;
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
+	/** Read the latest daily summary to qualify a feature on the Billing Usage page. */
+	readDailyBillingUsageSummary(signal: AbortSignal) {
+		const end = Date.now();
+		const window = { start_time: new Date(end - 86_400_000).toISOString(), end_time: new Date(end).toISOString() };
+		return this.#jsonOnce(BILLING_USAGE_SUMMARY_READ, "POST", window, signal, 4 * 1024 * 1024, this.#timeoutMs);
 	}
 
 	/** Read the fixed Regional Edge projection in the active tenant. */

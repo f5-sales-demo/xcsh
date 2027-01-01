@@ -384,13 +384,15 @@ class StartupJourney:
             r"/[^\s|]*startup-[a-z0-9-]+-\d+/profile", "<fixture>", view
         ).strip("\n")
 
-    def capture_setup_dismissed(self, label: str, picker_label: str) -> None:
+    def capture_setup_dismissed(
+        self, label: str, picker_label: str, *, absent: tuple[str, ...] = ()
+    ) -> None:
         """Wait for the composer after the named model picker closes."""
         self.terminal.wait(
-            lambda: "Command Center" in self.text() and picker_label not in self.text(),
+            lambda: self.terminal.has_editor() and picker_label not in self.text(),
             label,
         )
-        self.capture(label, "Command Center", absent=(IDLE_SETUP_HINT,))
+        self.record_capture(label, (picker_label, IDLE_SETUP_HINT, *absent))
 
     def model_banner(self) -> list[str] | None:
         """Read the startup region from the model label under the logo to the editor."""
@@ -500,7 +502,13 @@ class StartupJourney:
                 "resume-target", "Search: Fixture", "Fixture conversa", "1 / 1"
             )
             self.terminal.send("\r")
-            self.capture("resumed-unbound", "Fixture transcript", "Command Center")
+            self.terminal.wait(
+                lambda: (
+                    self.terminal.has_editor() and "Fixture transcript" in self.text()
+                ),
+                "resumed-unbound",
+            )
+            self.record_capture("resumed-unbound")
             require(
                 not self.terminal.has_context_indicator(),
                 "resuming the unbound session selected a context",
@@ -564,10 +572,10 @@ class StartupJourney:
         self.capture_setup_dismissed("setup-cancelled", "Model providers")
         self.terminal.send("blocked-typing")
         self.terminal.send("\x1b[200~blocked-paste\x1b[201~")
-        self.capture(
+        self.capture_setup_dismissed(
             "locked-composer",
-            "Command Center",
-            absent=(IDLE_SETUP_HINT, "blocked-typing", "blocked-paste"),
+            "Model providers",
+            absent=("blocked-typing", "blocked-paste"),
         )
         self.terminal.send("\r")
         self.capture("setup-reopened", "Model providers")

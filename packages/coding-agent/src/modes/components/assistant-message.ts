@@ -10,6 +10,7 @@ import { formatNumber, logger } from "@f5-sales-demo/pi-utils";
 import { type Settings, settings } from "../../config/settings";
 import { hasPendingMermaid, mermaidThemeSignature, prerenderMermaid } from "../../modes/theme/mermaid-cache";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
+import { f5StatuspageSourceUrl } from "../../services/statuspage/statuspage";
 import { resolveImageOptions } from "../../tools/render-utils";
 import { isReaderLink } from "./artifact-destination";
 import { PlanPreviewComponent, splitProposedPlan } from "./plan-preview";
@@ -76,6 +77,9 @@ export class AssistantMessageComponent extends Container {
 	}
 	get preparedAnswerFor(): string | undefined {
 		return this.#lastMessage?.preparedAnswerFor;
+	}
+	isCloudstatusSourceLink(href: string): boolean {
+		return this.preparedAnswerFor === "xcsh_cloudstatus" && f5StatuspageSourceUrl(href) !== undefined;
 	}
 	get streaming(): boolean {
 		return this.#streaming;
@@ -187,7 +191,9 @@ export class AssistantMessageComponent extends Container {
 				codeBlockIndent: 2,
 				trackTranscript: true,
 				mediaOptions: this.markdownMediaOptions,
-				interactiveLink: isReaderLink,
+				interactiveLink: href => !this.isCloudstatusSourceLink(href) && isReaderLink(href),
+				terminalLink: href =>
+					(this.displaySettings ?? settings).get("tui.hyperlinks") !== "off" && this.isCloudstatusSourceLink(href),
 				linkLabel: this.linkLabel,
 			}),
 		);

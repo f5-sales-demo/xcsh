@@ -34,6 +34,7 @@ interface AppKeybindings {
 	"app.transcript.copy": true;
 	"app.transcript.links": true;
 	"app.commandCenter.open": true;
+	"app.docs.close": true;
 	"app.artifacts.focus": true;
 	"app.artifacts.tabs": true;
 	"app.artifacts.composer": true;
@@ -128,6 +129,7 @@ export const KEYBINDINGS = {
 	"app.transcript.browse": { defaultKeys: "alt+shift+t", description: "Browse transcript prompts" },
 	"app.transcript.copy": { defaultKeys: "alt+shift+y", description: "Copy from the transcript" },
 	"app.transcript.links": { defaultKeys: "alt+shift+l", description: "Focus a visible transcript link" },
+	"app.docs.close": { defaultKeys: "ctrl+x d", description: "Close project Docs" },
 	"app.commandCenter.open": { defaultKeys: "ctrl+x a", description: "Open or focus the Command Center" },
 	"app.artifacts.focus": {
 		defaultKeys: ["ctrl+x s", "ctrl+x right", "ctrl+x l"],
@@ -140,7 +142,7 @@ export const KEYBINDINGS = {
 	},
 	"app.artifacts.hide": { defaultKeys: ["ctrl+x -", "ctrl+x o"], description: "Hide or restore the artifact reader" },
 	"app.artifacts.close": { defaultKeys: "ctrl+x w", description: "Close the current artifact tab" },
-	"app.artifacts.resize": { defaultKeys: "ctrl+x r", description: "Resize the artifact reader" },
+	"app.artifacts.resize": { defaultKeys: "ctrl+x r", description: "Resize the focused Docs pane or artifact reader" },
 	"app.editor.external": {
 		defaultKeys: "ctrl+g",
 		description: "Open external editor",

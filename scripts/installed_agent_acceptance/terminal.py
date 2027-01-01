@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
 
 STARTUP_TIMEOUT_SECONDS = 90
+DEC_AUTOWRAP_MODE = 7
 INPUT_READY = "\x1b[?2004h"
 EDITOR_BORDER = re.compile(r"^\+-(?: +\d+%|<)")
 
@@ -84,6 +85,7 @@ class Screen:
         self.row = self.col = 0
         self.saved = (0, 0)
         self.pending = ""
+        self.wraparound = True
         self._primary_screen: (
             tuple[list[list[str]], int, int, tuple[int, int]] | None
         ) = None
@@ -99,17 +101,7 @@ class Screen:
                 match = re.match(r"\x1b\[([?=>0-9;:]*)([ -/]*)([@-~])", text[i:])
                 if match:
                     args, _, command = match.groups()
-                    private = args.startswith("?")
-                    nums = [
-                        int(n or 0)
-                        for n in args.lstrip("?=>").split(";")
-                        if ":" not in n
-                    ]
-                    n = nums[0] if nums and nums[0] else 1
-                    if private and nums == [1049]:
-                        self.alternate_screen(command)
-                    elif not private:
-                        self.control(command, nums, n)
+                    self.control_sequence(args, command)
                     i += len(match.group(0))
                     continue
                 if text[i : i + 2] in ("\x1b]", "\x1bP"):
@@ -140,8 +132,11 @@ class Screen:
                 self.col = min(self.cols - 1, (self.col // 8 + 1) * 8)
             elif ord(c) >= PRINTABLE_CHARACTER:
                 if self.col >= self.cols:
-                    self.col = 0
-                    self.row = min(self.rows - 1, self.row + 1)
+                    if self.wraparound:
+                        self.col = 0
+                        self.row = min(self.rows - 1, self.row + 1)
+                    else:
+                        self.col = self.cols - 1
                 self.cells[self.row][self.col] = c
                 self.col += 1
             i += 1
@@ -149,6 +144,18 @@ class Screen:
     def text(self) -> str:
         """Observe text for the acceptance fixture."""
         return "\n".join("".join(row).rstrip() for row in self.cells)
+
+    def control_sequence(self, args: str, command: str) -> None:
+        """Dispatch a complete CSI sequence."""
+        private = args.startswith("?")
+        nums = [int(n or 0) for n in args.lstrip("?=>").split(";") if ":" not in n]
+        if not private:
+            n = nums[0] if nums and nums[0] else 1
+            self.control(command, nums, n)
+        elif nums == [1049]:
+            self.alternate_screen(command)
+        elif DEC_AUTOWRAP_MODE in nums and command in ("h", "l"):
+            self.wraparound = command == "h"
 
     def alternate_screen(self, command: str) -> None:
         """Isolate full-screen selectors and restore the editor's cursor and buffer."""

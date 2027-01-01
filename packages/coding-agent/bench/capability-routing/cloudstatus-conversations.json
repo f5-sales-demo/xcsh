@@ -1,0 +1,716 @@
+{
+  "cases": [
+    [
+      "outage",
+      "Is F5 XC down right now?",
+      [
+        [
+          "briefing",
+          "",
+          [
+            "disruption"
+          ]
+        ]
+      ]
+    ],
+    [
+      "dns-outage",
+      "Are there any active F5 DNS outages right now?",
+      [
+        [
+          "incidents",
+          "DNS",
+          [
+            "disruption"
+          ]
+        ]
+      ]
+    ],
+    [
+      "impairment",
+      "Which F5 XC services are impaired right now?",
+      [
+        [
+          "briefing",
+          "",
+          [
+            "disruption"
+          ]
+        ]
+      ]
+    ],
+    [
+      "recoveries",
+      "What has been fixed on F5 XC over the past 72 hours?",
+      [
+        [
+          "briefing",
+          "",
+          [
+            "recovery"
+          ]
+        ]
+      ]
+    ],
+    [
+      "maintenance",
+      "Which maintenance windows are scheduled for F5 DNS?",
+      [
+        [
+          "maintenance",
+          "DNS",
+          [
+            "maintenance"
+          ]
+        ]
+      ]
+    ],
+    [
+      "customer-impact",
+      "What planned changes on F5 XC might require customer action?",
+      [
+        [
+          "briefing",
+          "",
+          [
+            "change"
+          ]
+        ]
+      ]
+    ],
+    [
+      "deprecation",
+      "Is there an upcoming deprecation on F5 XC?",
+      [
+        [
+          "briefing",
+          "",
+          [
+            "change"
+          ]
+        ]
+      ]
+    ],
+    [
+      "history",
+      "Show me F5 CDN incident history from last week.",
+      [
+        [
+          "history",
+          "CDN"
+        ]
+      ]
+    ],
+    [
+      "uptime",
+      "Show uptime for F5 Regional Edges in Frankfurt.",
+      [
+        [
+          "uptime",
+          "Frankfurt"
+        ]
+      ]
+    ],
+    [
+      "locations",
+      "Where are the F5 Regional Edges near Frankfurt?",
+      [
+        [
+          "locations",
+          "Frankfurt"
+        ]
+      ]
+    ],
+    [
+      "status-with-recovery",
+      "Is anything still down on F5 XC, and what recovered recently?",
+      [
+        [
+          "briefing",
+          "",
+          [
+            "disruption"
+          ]
+        ],
+        [
+          "briefing",
+          "",
+          [
+            "recovery"
+          ]
+        ]
+      ]
+    ],
+    [
+      "same-read",
+      "Are there active F5 outages and upcoming maintenance?",
+      [
+        [
+          "briefing",
+          "",
+          [
+            "disruption",
+            "maintenance"
+          ]
+        ]
+      ]
+    ],
+    [
+      "same-service",
+      "Show active F5 DNS outages, planned maintenance, and upcoming changes.",
+      [
+        [
+          "briefing",
+          "DNS",
+          [
+            "disruption",
+            "maintenance",
+            "change"
+          ]
+        ]
+      ]
+    ],
+    [
+      "separate-services",
+      "Check F5 DNS outages and show F5 CDN maintenance.",
+      [
+        [
+          "incidents",
+          "DNS",
+          [
+            "disruption"
+          ]
+        ],
+        [
+          "maintenance",
+          "CDN",
+          [
+            "maintenance"
+          ]
+        ]
+      ]
+    ],
+    [
+      "separate-scopes",
+      "Show uptime for F5 Regional Edges in Frankfurt and check F5 Regional Edge health in Ashburn.",
+      [
+        [
+          "uptime",
+          "Frankfurt"
+        ],
+        [
+          "components",
+          "Ashburn",
+          [
+            "disruption"
+          ]
+        ]
+      ]
+    ],
+    [
+      "same-region",
+      "Check F5 Regional Edge health in Frankfurt and show upcoming maintenance there.",
+      [
+        [
+          "components",
+          "Frankfurt",
+          [
+            "disruption"
+          ]
+        ],
+        [
+          "components",
+          "Frankfurt",
+          [
+            "maintenance"
+          ]
+        ]
+      ]
+    ],
+    [
+      "docs-plus-status",
+      "What does the F5 documentation say about Regional Edge health, and are there active F5 outages?",
+      [
+        [
+          "incidents",
+          "",
+          [
+            "disruption"
+          ]
+        ]
+      ],
+      [
+        "docs"
+      ]
+    ],
+    [
+      "map-plus-status",
+      "Show a map of F5 Regional Edges in Europe and check the current F5 cloud status.",
+      [
+        [
+          "briefing",
+          "",
+          [
+            "disruption",
+            "recovery",
+            "maintenance",
+            "change"
+          ]
+        ]
+      ],
+      [
+        "map"
+      ]
+    ],
+    [
+      "tool-exclusion",
+      "Check F5 DNS outages, but do not check maintenance.",
+      [
+        [
+          "incidents",
+          "DNS",
+          [
+            "disruption"
+          ]
+        ]
+      ]
+    ],
+    [
+      "no-map",
+      "Show the health of Regional Edges in Canada without a map.",
+      [
+        [
+          "components",
+          "Canada",
+          [
+            "disruption"
+          ]
+        ]
+      ]
+    ],
+    [
+      "compare-providers",
+      "Compare F5 and Azure outages right now.",
+      []
+    ],
+    [
+      "quote",
+      "Someone asked “Are there active F5 outages?”",
+      []
+    ],
+    [
+      "definition",
+      "What are F5 Regional Edges?",
+      [],
+      [
+        "docs"
+      ]
+    ],
+    [
+      "other-tenant",
+      "Show my tenant Customer Edge health.",
+      []
+    ],
+    [
+      "unanchored",
+      "Any outages there?",
+      []
+    ],
+    [
+      "unrelated",
+      "What is the status of my GitHub pull request?",
+      []
+    ],
+    [
+      "implied-provider",
+      "Check F5 DNS outages and show CDN maintenance.",
+      [
+        [
+          "incidents",
+          "DNS",
+          [
+            "disruption"
+          ]
+        ],
+        [
+          "maintenance",
+          "CDN",
+          [
+            "maintenance"
+          ]
+        ]
+      ]
+    ],
+    [
+      "unrelated-console",
+      "My team needs a shortcut to DNS Load Balancer Health Checks in the XC Console.",
+      []
+    ],
+    [
+      "history-and-current",
+      "Show F5 DNS incident history from last week, and are there any active outages?",
+      [
+        [
+          "history",
+          "DNS"
+        ],
+        [
+          "incidents",
+          "DNS",
+          [
+            "disruption"
+          ]
+        ]
+      ]
+    ],
+    [
+      "recovery-and-outages",
+      "Which F5 outages are still active and which recovered in the past 72 hours?",
+      [
+        [
+          "incidents",
+          "",
+          [
+            "disruption"
+          ]
+        ],
+        [
+          "briefing",
+          "",
+          [
+            "recovery"
+          ]
+        ]
+      ]
+    ],
+    [
+      "advisory-without-map",
+      "Show upcoming operational changes for F5 Regional Edges near Frankfurt without a map.",
+      [
+        [
+          "components",
+          "Frankfurt",
+          [
+            "change"
+          ]
+        ]
+      ]
+    ],
+    [
+      "noun-coordination",
+      "Any active F5 DNS outages and CDN maintenance?",
+      [
+        [
+          "incidents",
+          "DNS",
+          [
+            "disruption"
+          ]
+        ],
+        [
+          "maintenance",
+          "CDN",
+          [
+            "maintenance"
+          ]
+        ]
+      ]
+    ],
+    [
+      "three-services",
+      "Show F5 DNS outages and CDN maintenance and WAF uptime.",
+      [
+        [
+          "incidents",
+          "DNS",
+          [
+            "disruption"
+          ]
+        ],
+        [
+          "maintenance",
+          "CDN",
+          [
+            "maintenance"
+          ]
+        ],
+        [
+          "uptime",
+          "WAF"
+        ]
+      ]
+    ],
+    [
+      "unrelated-coordination",
+      "Draft a note about DNS and CDN maintenance.",
+      []
+    ],
+    [
+      "calc-plus-status",
+      "Are there any active F5 outages, and calculate 7 plus 5.",
+      [
+        [
+          "incidents",
+          "",
+          [
+            "disruption"
+          ]
+        ]
+      ],
+      [
+        "calc"
+      ]
+    ],
+    [
+      "private-support",
+      "What is the current status of my F5 support case?",
+      []
+    ],
+    [
+      "paired-regional-changes",
+      "Show upcoming operational changes for F5 Regional Edges in Frankfurt and list upcoming operational changes for F5 Regional Edges in Ashburn.",
+      [
+        [
+          "components",
+          "Frankfurt",
+          [
+            "change"
+          ]
+        ],
+        [
+          "components",
+          "Ashburn",
+          [
+            "change"
+          ]
+        ]
+      ]
+    ]
+  ],
+  "conversations": [
+    {
+      "id": "edge-scope-and-topic",
+      "turns": [
+        [
+          "Are there upcoming changes for F5 Regional Edges in Frankfurt?",
+          [
+            [
+              "components",
+              "Frankfurt",
+              [
+                "change"
+              ]
+            ]
+          ]
+        ],
+        [
+          "And in Ashburn?",
+          [
+            [
+              "components",
+              "Ashburn",
+              [
+                "change"
+              ]
+            ]
+          ]
+        ],
+        [
+          "What about uptime?",
+          [
+            [
+              "uptime",
+              "Ashburn"
+            ]
+          ]
+        ],
+        [
+          "Any outages there right now?",
+          [
+            [
+              "components",
+              "Ashburn",
+              [
+                "disruption"
+              ]
+            ]
+          ]
+        ],
+        [
+          "How about in Toronto?",
+          [
+            [
+              "components",
+              "Toronto",
+              [
+                "disruption"
+              ]
+            ]
+          ]
+        ],
+        [
+          "What about uptime in Tokyo?",
+          [
+            [
+              "uptime",
+              "Tokyo"
+            ]
+          ]
+        ],
+        [
+          "What does the F5 documentation say about Regional Edge capabilities?",
+          [],
+          [
+            "docs"
+          ]
+        ],
+        [
+          "And in Frankfurt?",
+          []
+        ]
+      ]
+    },
+    {
+      "id": "service-scope",
+      "turns": [
+        [
+          "Are there any active F5 DNS outages?",
+          [
+            [
+              "incidents",
+              "DNS",
+              [
+                "disruption"
+              ]
+            ]
+          ]
+        ],
+        [
+          "What about CDN?",
+          [
+            [
+              "incidents",
+              "CDN",
+              [
+                "disruption"
+              ]
+            ]
+          ]
+        ],
+        [
+          "What recovered recently?",
+          [
+            [
+              "briefing",
+              "CDN",
+              [
+                "recovery"
+              ]
+            ]
+          ]
+        ],
+        [
+          "And upcoming maintenance?",
+          [
+            [
+              "maintenance",
+              "CDN",
+              [
+                "maintenance"
+              ]
+            ]
+          ]
+        ],
+        [
+          "Show F5 CDN incident history from last month.",
+          [
+            [
+              "history",
+              "CDN"
+            ]
+          ]
+        ],
+        [
+          "What about uptime?",
+          [
+            [
+              "uptime",
+              "CDN"
+            ]
+          ]
+        ]
+      ]
+    },
+    {
+      "id": "ambiguous-multiple-reads",
+      "turns": [
+        [
+          "Check F5 DNS outages and show F5 CDN maintenance.",
+          [
+            [
+              "incidents",
+              "DNS",
+              [
+                "disruption"
+              ]
+            ],
+            [
+              "maintenance",
+              "CDN",
+              [
+                "maintenance"
+              ]
+            ]
+          ]
+        ],
+        [
+          "What about uptime?",
+          []
+        ],
+        [
+          "Show the current health of F5 Regional Edges in Toronto.",
+          [
+            [
+              "components",
+              "Toronto",
+              [
+                "disruption"
+              ]
+            ]
+          ]
+        ],
+        [
+          "What about Azure outages?",
+          []
+        ],
+        [
+          "And in Ashburn?",
+          []
+        ]
+      ]
+    },
+    {
+      "id": "failed-read",
+      "turns": [
+        [
+          "Show current health for F5 Regional Edges in Frankfurt.",
+          [
+            [
+              "components",
+              "Frankfurt",
+              [
+                "disruption"
+              ]
+            ]
+          ],
+          [],
+          false
+        ],
+        [
+          "And in Ashburn?",
+          []
+        ]
+      ]
+    }
+  ]
+}

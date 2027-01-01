@@ -276,6 +276,17 @@ function presentPreparedMessage(
 	return message;
 }
 
+function markEmptyAssistantCompletion(message: AssistantMessage): void {
+	if (
+		(message.stopReason === "stop" || message.stopReason === "toolUse") &&
+		!message.content.some(part => (part.type === "text" ? part.text.trim() : part.type !== "thinking"))
+	) {
+		message.stopReason = "error";
+		message.errorMessage = "The provider completed without an answer.";
+		message.recoveryFailure = { kind: "terminal", stage: "stream", reason: message.errorMessage };
+	}
+}
+
 async function bufferAssistantResponse(
 	response: Awaited<ReturnType<StreamFn>>,
 	model: AgentLoopConfig["model"],
@@ -1325,11 +1336,13 @@ async function streamAssistantResponse(
 				providerPayload: undefined,
 				stopReason: message.stopReason === "toolUse" ? ("stop" as const) : message.stopReason,
 			};
+			markEmptyAssistantCompletion(textOnly);
 			context.messages.push(textOnly);
 			stream.push({ type: "message_start", message: textOnly });
 			stream.push({ type: "message_end", message: textOnly });
 			return textOnly;
 		}
+		markEmptyAssistantCompletion(message);
 		context.messages.push(message);
 		for (const event of events) {
 			if (event.type === "message_update")
@@ -1463,14 +1476,7 @@ async function streamAssistantResponse(
 					throw new ContextCapacityError(config.model);
 				}
 				const finalMessage = !unsafeServerToolActivity && recoveryTool ? await finalizeProse(received) : received;
-				if (
-					(finalMessage.stopReason === "stop" || finalMessage.stopReason === "toolUse") &&
-					!finalMessage.content.some(part => (part.type === "text" ? part.text.trim() : part.type !== "thinking"))
-				) {
-					finalMessage.stopReason = "error";
-					finalMessage.errorMessage = "The provider completed without an answer.";
-					finalMessage.recoveryFailure = { kind: "terminal", stage: "stream", reason: finalMessage.errorMessage };
-				}
+				markEmptyAssistantCompletion(finalMessage);
 				if (finalMessage.stopReason === "error") {
 					finalMessage.recoveryFailure ??= recoveryFailureForMessage(finalMessage);
 					if (unsafeServerToolActivity && finalMessage.recoveryFailure.kind !== "terminal")

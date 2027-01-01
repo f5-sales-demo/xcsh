@@ -1,3 +1,6 @@
+import { billingUsageFeature } from "./billing-usage-survey";
+import { isHttpMonitorHealthReadPath } from "./http-monitor-health-survey";
+
 // The browser and the proxy share this initial Console route policy.
 export const HOME = "/web/home";
 export const AUDIT_LOGS = "/web/workspaces/audit-logs-and-alerts/notifications/audit_logs";
@@ -55,13 +58,20 @@ export function consoleRequest(
 	const query = queryStart < 0 ? "" : target.slice(queryStart);
 	const matrixStart = path.indexOf(";");
 	const canonical = matrixStart < 0 ? path : path.slice(0, matrixStart);
-	if (canonical.includes("%") || canonical.includes("//") || /(?:^|\/)\.{1,2}(?:\/|$)/.test(canonical))
+	const billingPath =
+		(method === "GET" || method === "HEAD") &&
+		canonical.startsWith(`${prefix}/`) &&
+		billingUsageFeature(canonical.slice(prefix.length)) !== undefined;
+	if (
+		!billingPath &&
+		(canonical.includes("%") || canonical.includes("//") || /(?:^|\/)\.{1,2}(?:\/|$)/.test(canonical))
+	)
 		return undefined;
 	if (matrixStart >= 0 && (!acceptsHtml || path.slice(matrixStart).includes("/"))) return undefined;
 
 	const scoped = canonical.startsWith(`${prefix}/`) ? canonical.slice(prefix.length) : undefined;
 	const safeMethod = method === "GET" || method === "HEAD";
-	if (scoped && safeMethod && webPath.test(scoped)) return { path: canonical, query, kind: "page" };
+	if (scoped && safeMethod && (webPath.test(scoped) || billingPath)) return { path: canonical, query, kind: "page" };
 	if (matrixStart >= 0) return undefined;
 	if (safeMethod && /^(?:\/cdn\/[\w./-]+|\/favicon\.ico)$/.test(canonical)) {
 		return { path: canonical, query, kind: "asset" };
@@ -78,6 +88,10 @@ const writeFlow = /(?:^|\/)(?:add|create|edit|new|delete|remove|clone|duplicate|
 
 const alertsTab =
 	/^(\/web\/workspaces\/[\w.-]+(?:\/namespaces\/[\w.-]+)?\/notifications\/alerts);scope=(?:all|active)$/;
+
+const billingCatalogSelection = /^\/web\/workspaces\/billing\/catalog\/workspaces;id=[a-z]+(?:-[a-z]+)*$/;
+const deviceIntelligenceTraffic =
+	/^\/web\/workspaces\/bot-defense\/namespaces\/[a-z][a-z0-9-]{0,62}\/overview\/device-intelligence;trafficTypeFilter=%5B%22Human%22%5D$/;
 
 export function withoutSurveyViewState(path: string): string {
 	return path
@@ -104,6 +118,8 @@ export function surveyConsoleRequest(
 		overlayIndex < 0 &&
 		matrixIndex >= 0 &&
 		!alertsTab.test(scoped) &&
+		!billingCatalogSelection.test(scoped) &&
+		!deviceIntelligenceTraffic.test(scoped) &&
 		!/^(?:;dateTime=\d+(?:,\d+)?|;logsFilter=[\w%.,:~-]+|;events=securityEvents)+$/.test(path.slice(matrixIndex))
 	)
 		return undefined;
@@ -153,6 +169,12 @@ export function consoleRequestForMode(
 	}
 	if (method === "GET" || method === "HEAD") {
 		const request = surveyConsoleRequest(method, target, prefix, acceptsHtml);
+		if (
+			mode === "survey" &&
+			request?.kind === "api" &&
+			isHttpMonitorHealthReadPath(request.path.slice(prefix.length))
+		)
+			return "method-refused";
 		if (mode === "preview" && method === "GET" && request?.kind === "api") {
 			const loadBalancer = loadBalancerRead.exec(request.path.slice(prefix.length));
 			if (loadBalancer) {

@@ -1,5 +1,5 @@
 import { cloudstatusIntent, cloudstatusSummaryTopics } from "./cloudstatus-intent";
-import { regionalEdgeMapIntent } from "./regional-edge-intent";
+import { externalProviders, regionalEdgeMapIntent } from "./regional-edge-intent";
 
 export const docsCitationDirective =
 	/^\s*(?:please\s+)?cite (?:the )?(?:(?:pinned|published|official|provider|product|F5)\s+)*(?:sources?|docs?|documentation|references?)[.!?]?\s*$/i;
@@ -36,8 +36,10 @@ export function isDocsQuestion(text: string): boolean {
 		!explicitDocs &&
 		(live.test(prose) ||
 			regionalEdgeMapIntent(prose) ||
+			(/\b(?:outages?|incidents?|maintenance|uptime)\b/i.test(prose) &&
+				[...prose.matchAll(externalProviders)].length > 0) ||
 			cloudstatusSummaryTopics(prose, status) ||
-			(status?.operation === "history" && status.provider === "f5") ||
+			((status?.operation === "history" || status?.operation === "uptime") && status.provider === "f5") ||
 			(status?.operation === "locations" && explicitLocation))
 	)
 		return false;

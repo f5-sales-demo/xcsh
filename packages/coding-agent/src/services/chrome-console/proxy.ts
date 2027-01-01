@@ -3,8 +3,28 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
+import { alertsHistoryAggregationPath, alertsHistoryScope, validAlertsHistoryRead } from "./alerts-history-survey";
+import { atiSurveyReads, validAtiSurveyRead } from "./ati-survey";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
+import {
+	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_DETAILS_READ,
+	BILLING_USAGE_SUMMARY_READ,
+	billingSummaryDuration,
+	billingUsageFeature,
+	billingUsageRoute,
+	validBillingDetailsRead,
+	validBillingSummaryRead,
+} from "./billing-usage-survey";
+import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { cdnPerformanceNamespace, cdnPerformanceReadPath, validCdnPerformanceRead } from "./cdn-performance-survey";
+import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
+import {
+	allHttpMonitorsPath,
+	httpMonitorHealthReadPath,
+	httpMonitorViewNamespace,
+	validHttpMonitorHealthRead,
+} from "./http-monitor-health-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
 	ACCESS_LOG_REPORT,
@@ -18,7 +38,8 @@ import {
 	siteMapGraphPaths,
 	siteMapNamespace,
 } from "./routes";
-import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
+import { inspectAtiSurveyJson, inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
+import { transitUsageLanding, transitUsageReadPaths, validTransitUsageRead } from "./transit-usage-survey";
 import { validWaapDashboardRead, waapReportReads, waapReportScope } from "./waap-survey";
 
 const MAX_BODY = 1024 * 1024;
@@ -46,6 +67,7 @@ interface ProxyOptions {
 	mode: ConsoleMode;
 	bootstrapReads?: true;
 	requestTimeoutMs?: number;
+	billingFeatureType?: (name: string) => string | undefined;
 	scopedReport?: { path: string; currentPage: () => string | undefined };
 	waapReport?: { path: string; currentPage: () => string | undefined };
 	auditLogReport?: { path: string; currentPage: () => string | undefined };
@@ -250,8 +272,64 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
-	const scopedReportActive = () => scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`;
-	const activePath = surveyQuery && scopedReportActive() ? scopedReport?.path : undefined;
+	const billingDuration = surveyQuery && scopedReport ? billingSummaryDuration(scopedReport.path) : undefined;
+	const billingReport = billingDuration === undefined ? undefined : scopedReport;
+	const billingActive = (current = billingReport?.currentPage()) => {
+		if (!billingReport) return false;
+		const base = origin + options.prefix;
+		return (
+			current === base + billingReport.path ||
+			(billingReport.path === BILLING_USAGE_DETAILS &&
+				current?.startsWith(base + "/web/") &&
+				billingUsageRoute(current.slice(base.length)))
+		);
+	};
+	const billingRequest = billingReport && target === options.prefix + BILLING_USAGE_SUMMARY_READ && billingActive();
+	const billingPage =
+		target === options.prefix + BILLING_USAGE_DETAILS_READ ? billingReport?.currentPage() : undefined;
+	const billingOrigin = origin + options.prefix;
+	const billingFeature =
+		billingPage?.startsWith(billingOrigin + "/web/") && billingActive(billingPage)
+			? billingUsageFeature(billingPage.slice(billingOrigin.length))
+			: undefined;
+	const billingType = billingFeature ? options.billingFeatureType?.(billingFeature) : undefined;
+	const csdScope = surveyQuery && scopedReport ? csdSurveyScope(scopedReport.path) : undefined;
+	const csdActive = () => csdScope && scopedReport?.currentPage() === `${origin}${options.prefix}${csdScope.landing}`;
+	const csdRead = csdScope && csdActive() && target === csdSurveyReadPath(options.prefix, csdScope);
+	const alertsHistory = surveyQuery && scopedReport ? alertsHistoryScope(scopedReport.path) : undefined;
+	const alertsActive = () =>
+		alertsHistory && scopedReport?.currentPage() === `${origin}${options.prefix}${alertsHistory.landing}`;
+	const alertsRead =
+		alertsHistory &&
+		alertsActive() &&
+		target === alertsHistoryAggregationPath(options.prefix, alertsHistory.namespace)
+			? alertsHistory
+			: undefined;
+	const transitLanding = surveyQuery && scopedReport ? transitUsageLanding(scopedReport.path) : undefined;
+	const transitActive = () => scopedReport?.currentPage() === `${origin}${options.prefix}${transitLanding}`;
+	const transitRequest =
+		transitLanding && transitActive() && transitUsageReadPaths(options.prefix).includes(target)
+			? consoleRequest(method, target, options.prefix, acceptsHtml)
+			: undefined;
+	const botReportNamespace = surveyQuery && scopedReport ? botReportHistoryNamespace(scopedReport.path) : undefined;
+	const botReportActive = () => scopedReport?.currentPage() === origin + options.prefix + scopedReport?.path;
+	const botReportRead =
+		botReportNamespace !== undefined &&
+		botReportActive() &&
+		target === botReportHistoryReadPath(options.prefix, botReportNamespace);
+	const activePath =
+		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
+			? scopedReport?.path
+			: undefined;
+	const atiRead = activePath ? atiSurveyReads(options.prefix, activePath)?.get(target) : undefined;
+	const httpMonitorNamespace = surveyQuery && scopedReport ? httpMonitorViewNamespace(scopedReport.path) : undefined;
+	const httpMonitorActive = () =>
+		httpMonitorNamespace !== undefined &&
+		scopedReport?.currentPage() === origin + options.prefix + allHttpMonitorsPath(httpMonitorNamespace);
+	const httpMonitorHealthRead =
+		httpMonitorNamespace !== undefined &&
+		target === httpMonitorHealthReadPath(options.prefix, httpMonitorNamespace) &&
+		httpMonitorActive();
 	const cdnNamespace = activePath ? cdnPerformanceNamespace(activePath) : undefined;
 	const cdnRead = cdnNamespace && target === cdnPerformanceReadPath(options.prefix, cdnNamespace);
 	const graphNamespace = activePath ? siteMapNamespace(activePath) : undefined;
@@ -266,13 +344,23 @@ async function forward(
 	const auditActive = () => auditReport?.currentPage() === `${origin}${options.prefix}${auditReport?.path}`;
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
 	const cdnRequest = cdnRead ? consoleRequest(method, target, options.prefix, acceptsHtml) : undefined;
-	const request = cdnRequest
-		? { ...cdnRequest, jsonBody: "required" as const }
-		: waapRead || auditRead
-			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
-			: graphRead || accessLogRead
-				? consoleRequest(method, target, options.prefix, acceptsHtml)
-				: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
+	const metricsRequest = cdnRequest ?? transitRequest;
+	const request = metricsRequest
+		? { ...metricsRequest, jsonBody: "required" as const }
+		: alertsRead || billingRequest || billingType || csdRead || atiRead || botReportRead || httpMonitorHealthRead
+			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
+			: waapRead || auditRead
+				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
+				: graphRead || accessLogRead
+					? consoleRequest(method, target, options.prefix, acceptsHtml)
+					: consoleRequestForMode(
+							method,
+							target,
+							options.prefix,
+							acceptsHtml,
+							options.mode,
+							options.bootstrapReads,
+						);
 	if (request === "method-refused") {
 		const message =
 			options.mode === "survey"
@@ -338,6 +426,19 @@ async function forward(
 				const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 				if (!value || typeof value !== "object" || Array.isArray(value))
 					return refuse(res, 400, "Console read requests require a JSON object.");
+				if (atiRead && !validAtiSurveyRead(value as Record<string, unknown>, atiRead))
+					return refuse(res, 400, "ATI read does not match the selected report and query.");
+				if (
+					botReportRead &&
+					(Object.keys(value).length !== 2 ||
+						!("namespace" in value) ||
+						value.namespace !== botReportNamespace ||
+						!("include_all" in value) ||
+						value.include_all !== true)
+				)
+					return refuse(res, 400, "Bot Defense Report History requires the verified namespace and report query.");
+				if (httpMonitorHealthRead && !validHttpMonitorHealthRead(value as Record<string, unknown>))
+					return refuse(res, 400, "HTTP Monitor Health requires the selected namespace’s monitor names.");
 				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
 					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
 				if (
@@ -354,6 +455,24 @@ async function forward(
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
 				if (cdnNamespace && cdnRequest && !validCdnPerformanceRead(value as Record<string, unknown>, cdnNamespace))
 					return refuse(res, 400, "CDN metrics read does not match the selected namespace or report query.");
+				if (
+					billingRequest &&
+					(billingDuration === undefined ||
+						!validBillingSummaryRead(value as Record<string, unknown>, billingDuration))
+				)
+					return refuse(res, 400, "Billing Usage requires the verified summary window of the selected report.");
+				if (billingType && !validBillingDetailsRead(value as Record<string, unknown>, billingType))
+					return refuse(res, 400, "Billing Usage Details require the verified feature and daily window.");
+				if (alertsRead && !validAlertsHistoryRead(value as Record<string, unknown>, alertsRead))
+					return refuse(res, 400, "Alerts History read does not match the selected namespace or query shape.");
+				if (
+					csdRead &&
+					csdScope &&
+					!validCsdSurveyRead(value as Record<string, unknown>, csdScope.namespace, csdScope.dashboard)
+				)
+					return refuse(res, 400, "Client-Side Defense read does not match the selected namespace or list query.");
+				if (transitRequest && !validTransitUsageRead(value as Record<string, unknown>, target))
+					return refuse(res, 400, "Transit Usage read does not match the selected report or query shape.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
 					return refuse(
 						res,
@@ -370,8 +489,24 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
-	if (cdnRequest && !scopedReportActive())
+	if (cdnRequest && scopedReport?.currentPage() !== origin + options.prefix + activePath)
 		return refuse(res, 405, "The selected CDN Performance report is no longer active.", "method-refused");
+	if (billingType && billingReport?.currentPage() !== billingPage)
+		return refuse(res, 405, "The selected Billing Usage feature is no longer active.", "method-refused");
+	if (billingRequest && !billingActive())
+		return refuse(res, 405, "The selected Billing Usage report is no longer active.", "method-refused");
+	if (alertsRead && !alertsActive())
+		return refuse(res, 405, "The selected Alerts History view is no longer active.", "method-refused");
+	if (csdRead && !csdActive())
+		return refuse(res, 405, "The selected Client-Side Defense report is no longer active.", "method-refused");
+	if (atiRead && scopedReport?.currentPage() !== origin + options.prefix + activePath)
+		return refuse(res, 405, "The selected ATI report is no longer active.", "method-refused");
+	if (botReportRead && !botReportActive())
+		return refuse(res, 405, "The selected Bot Defense Report History view is no longer active.", "method-refused");
+	if (httpMonitorHealthRead && !httpMonitorActive())
+		return refuse(res, 405, "The All Monitors view is no longer active.", "method-refused");
+	if (transitRequest && !transitActive())
+		return refuse(res, 405, "The selected Transit Usage report is no longer active.", "method-refused");
 	if (waapRead && !reportActive())
 		return refuse(res, 405, "The selected WAAP report is no longer active.", "method-refused");
 	if (auditRead && !auditActive())
@@ -456,7 +591,7 @@ async function forward(
 		else if (capture && upstream.ok && (contentType === "text/html" || isSurveyJson(contentType))) {
 			// Inspect the same decoded bytes Chrome receives. JSON needs only the
 			// validated reference strings, while HTML keeps its bounded body capture.
-			const json = isSurveyJson(contentType) ? inspectSurveyJson(url) : undefined;
+			const json = !atiRead && isSurveyJson(contentType) ? inspectSurveyJson(url) : undefined;
 			const chunks: Buffer[] = [];
 			let size = 0;
 			const tap = new TransformStream<Uint8Array, Uint8Array>({
@@ -472,11 +607,13 @@ async function forward(
 			});
 			try {
 				await pipeline(Readable.fromWeb(upstream.body.pipeThrough(tap)), res, { signal });
-				const evidence = json
-					? await json.finish()
-					: size <= surveyResponseLimit
-						? { body: Buffer.concat(chunks) }
-						: { gap: "truncated" as const };
+				let evidence: Partial<ConsoleReadResponse>;
+				if (json) evidence = await json.finish();
+				else if (size > surveyResponseLimit) evidence = { gap: "truncated" };
+				else {
+					const body = Buffer.concat(chunks);
+					evidence = atiRead ? await inspectAtiSurveyJson(url, body) : { body };
+				}
 				capture({ status: upstream.status, contentType, ...evidence });
 			} catch (error) {
 				capture({ status: upstream.status, contentType, gap: "stream-failed" });

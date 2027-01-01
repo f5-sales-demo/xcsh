@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { appendFile, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { BILLING_USAGE_DETAIL, billingUsageFeature, validBillingFeatureName } from "./billing-usage-survey";
 import { HOME, surveyConsoleRequest, surveyFilter, withoutSurveyViewState } from "./routes";
 import type { SurveyProgress } from "./survey-browser";
+import { NAMESPACE_DETAIL_TEMPLATE, SUPPORT_DETAIL_TEMPLATE, virtualSiteSubview } from "./survey-object-bindings";
 
 type Mode = "direct" | "managed_support";
 type Route = {
@@ -42,6 +44,8 @@ export type SurveyCoverage = {
 	responses: "complete" | "gap";
 };
 export type SurveyResult = {
+	cdnDefaultNamespaceBoundary?: true;
+	siteMapDefaultNamespaceBoundary?: true;
 	outcome: SurveyOutcome;
 	landing?: string;
 	replay?: SurveyOutcome;
@@ -150,6 +154,7 @@ export class SurveyCatalog {
 	normalize(path: string): string {
 		path = withoutSurveyViewState(path);
 		if (this.routes.has(path)) return path;
+		if (this.routes.has(BILLING_USAGE_DETAIL) && billingUsageFeature(path)) return BILLING_USAGE_DETAIL;
 		const known = this.#patterns.find(({ pattern }) => pattern.test(path));
 		if (known) return known.template;
 		return path
@@ -162,7 +167,18 @@ export class SurveyCatalog {
 
 	plan(job: SurveyJob, namespace: string | undefined, fixtures: SurveyFixtures) {
 		const route = this.routes.get(job.template);
-		const kind = route?.kinds.length === 1 ? route.kinds[0] : /;objectType=([\w.-]+)\)$/.exec(job.template)?.[1];
+		const billingDetail = job.template === BILLING_USAGE_DETAIL;
+		const virtualSite = virtualSiteSubview(job.template) !== undefined;
+		const kind =
+			job.template === NAMESPACE_DETAIL_TEMPLATE
+				? "namespace"
+				: job.template === SUPPORT_DETAIL_TEMPLATE
+					? "support_case"
+					: virtualSite
+						? "virtual_site"
+						: route?.kinds.length === 1
+							? route.kinds[0]
+							: /;objectType=([\w.-]+)\)$/.exec(job.template)?.[1];
 		const fixtureNamespace = typeof this.scope === "string" ? this.scope : undefined;
 		const routeFixture = fixtures[job.template];
 		const fixture =
@@ -172,17 +188,29 @@ export class SurveyCatalog {
 		const [page, overlay] = job.template.split("(overlay:", 2);
 		const object = Boolean(route?.object_view || job.template.includes("{name}") || overlay);
 		const ns = object ? fixture?.namespace : namespace;
-		if (object && (!fixture || !segment.test(fixture.name) || !segment.test(fixture.namespace))) return undefined;
+		if (
+			object &&
+			(!fixture ||
+				!segment.test(fixture.namespace) ||
+				!(billingDetail
+					? fixture.namespace === "system" && validBillingFeatureName(fixture.name)
+					: segment.test(fixture.name)))
+		)
+			return undefined;
 		if (ns && !segment.test(ns)) return undefined;
 		if (object && fixtureNamespace && fixture?.namespace !== fixtureNamespace) return undefined;
 		const fixedNamespace = pageNamespace.exec(page!)?.[1];
 		const fixedSubjectNamespace = /;namespace=([^;{}]+)/.exec(overlay ?? "")?.[1];
 		const expectedNamespace = overlay ? fixedSubjectNamespace : fixedNamespace;
-		if (object && expectedNamespace && expectedNamespace !== ns) return undefined;
+		if (object && expectedNamespace && expectedNamespace !== ns && !(virtualSite && ns === "shared"))
+			return undefined;
 		const fill = (part: string, scope: string | undefined) =>
 			part
 				.replaceAll("{ns}", scope ?? "{ns}")
-				.replaceAll("{name}", fixture?.name ?? "{name}")
+				.replaceAll(
+					"{name}",
+					fixture ? (billingDetail ? encodeURIComponent(fixture.name) : fixture.name) : "{name}",
+				)
 				.replaceAll("{filters}", surveyFilter);
 		const path =
 			!object && job.path && !job.template.includes("{filters}") && this.normalize(job.path) === job.template
@@ -202,14 +230,18 @@ export function retryAfterMs(value: string | undefined, attempt: number, now = D
 export async function surveyAttempts<T extends { result: SurveyResult }>(
 	visit: (attempt: number) => Promise<T>,
 	signal: AbortSignal,
-	options: { deferInconclusive?: boolean } = {},
+	options: { deferInconclusive?: boolean; retryTransport?: (receipt: T) => boolean } = {},
 ): Promise<T> {
+	let retriedTransport = false;
 	for (let attempt = 0; ; attempt++) {
 		signal.throwIfAborted();
 		const receipt = await visit(attempt);
 		const { result } = receipt;
-		if (result.outcome === "inconclusive" && options.deferInconclusive) return receipt;
-		if (result.outcome !== "rate-limited" && result.outcome !== "inconclusive") return receipt;
+		const retryTransport = !retriedTransport && options.retryTransport?.(receipt) === true;
+		const retryOutcome =
+			result.outcome === "rate-limited" || (result.outcome === "inconclusive" && !options.deferInconclusive);
+		if (!retryOutcome && !retryTransport) return receipt;
+		if (retryTransport) retriedTransport = true;
 		const wait = Math.max(retryAfterMs(undefined, attempt), result.retryAfterMs ?? 0);
 		if (attempt === 2 || wait > 60_000) {
 			if (result.outcome === "rate-limited") result.retryAt = Date.now() + wait;

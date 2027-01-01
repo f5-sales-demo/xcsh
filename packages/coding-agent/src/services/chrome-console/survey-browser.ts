@@ -3,8 +3,22 @@ import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
+import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-history-survey";
+import { type AtiMonthlyRead, atiMonthlyQuery, atiSurveyReads, confirmedAtiMonthlyCancellations } from "./ati-survey";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
+import {
+	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_DETAILS_READ,
+	BILLING_USAGE_OVERVIEW,
+	BILLING_USAGE_SUMMARY_READ,
+	billingSummaryDuration,
+	billingUsageFeature,
+	billingUsageRoute,
+} from "./billing-usage-survey";
+import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { cdnPerformanceNamespace, cdnPerformanceReadPath } from "./cdn-performance-survey";
+import { csdNetworkList, csdScriptReadQuery, csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
+import { allHttpMonitorsPath, httpMonitorHealthReadPath, httpMonitorViewNamespace } from "./http-monitor-health-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -17,14 +31,22 @@ import {
 	withoutSurveyViewState,
 } from "./routes";
 import {
+	NAMESPACE_DETAIL_TEMPLATE,
+	SUPPORT_DETAIL_TEMPLATE,
+	supportDetailReadPath,
+	virtualSiteSubview,
+} from "./survey-object-bindings";
+import {
 	retryAfterMs,
 	type SurveyCatalog,
 	type SurveyFixture,
 	type SurveyJob,
 	type SurveyResult,
 } from "./survey-queue";
+import { confirmedReadCancellations, type SurveyRead } from "./survey-read-cancellations";
 import { collectConsoleResponseReferences } from "./survey-response";
 import { SurveySessionExpired } from "./survey-session";
+import { transitUsageLanding, transitUsageReadPaths } from "./transit-usage-survey";
 import { waapReportReads, waapReportScope } from "./waap-survey";
 
 type Subject = SurveyFixture & { kind?: string };
@@ -70,6 +92,7 @@ type Structure = {
 	botPolicyTableVisible: boolean;
 	botDetectionRulesVisible: boolean;
 	botCoverageNoApplications: boolean;
+	httpMonitorEmptyState: boolean;
 	vsuiListboxCount: number;
 	loading: boolean;
 };
@@ -91,7 +114,7 @@ type Target = {
 	catalog: SurveyCatalog;
 	mode: "direct" | "managed_support";
 	subject?: Subject;
-	botCoverageContext?: {
+	inventoryContext?: {
 		client: Pick<XCSHApiClient, "readConsoleInventory">;
 		tenant: string;
 		tenantId: string;
@@ -114,8 +137,12 @@ const botCoverageRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/report\/protection-coverage-report$/;
 const protectedApplicationCollection = "/api/shape/bot/namespaces/{namespace}/protected_applications";
 const botCoverageReadiness = "bot-report-inventory-and-panel";
+const httpMonitorCollection = "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors";
 const botDeploymentStatusRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
+const dataReceiversPath = "/web/workspaces/data-intelligence/manage/data_delivery";
+const dataReceiversCollection = /^\/api\/data-intelligence\/namespaces\/[a-z0-9][a-z0-9-]{0,62}\/receivers$/;
+
 const botDeploymentStatusHeaders = [
 	"Date",
 	"Bot Infrastructure",
@@ -145,6 +172,7 @@ type BlockedControl = {
 	blocked: "missing" | "ambiguous" | "changed-action" | "occluded" | "survey-refusal-toast";
 	refusalToast?: RefusalToast;
 	dismissToast?: HitPoint;
+	widerViewport?: { width: number; height: number };
 };
 type ObservedControl = Omit<Control, "href" | "action" | "open" | "panelVisible" | "panel" | "notificationToggle"> & {
 	destination?: string;
@@ -424,8 +452,16 @@ function inspectDocument(
 			const centeredPoint = findPoint();
 			if (centeredPoint) return { ...centeredPoint, control };
 		}
+		// Some tab strips need more space before their controls are reachable.
+		const bounds = element.getBoundingClientRect();
+		const rightEdge = bounds.left + bounds.width;
+		const wideWidth = 1920;
+		const widerViewport =
+			!blockingToast && rightEdge > 0 && rightEdge <= wideWidth && innerWidth < wideWidth
+				? { width: wideWidth, height: innerHeight }
+				: undefined;
 		// Only the close button on the toast covering this pager is eligible.
-		return { blocked: "occluded", dismissToast: blockingToast && toastClose(blockingToast) };
+		return { blocked: "occluded", dismissToast: blockingToast && toastClose(blockingToast), widerViewport };
 	}
 	const controls = candidates.map(({ control }) => control);
 	const mainElement = document.querySelector("main,[role=main]");
@@ -510,6 +546,9 @@ function inspectDocument(
 		),
 		tableHeaders,
 		maliciousUsersVisible,
+		httpMonitorEmptyState: Array.from(document.querySelectorAll("vs-stellar-no-data-page")).some(
+			panel => visible(panel) && labels("*", panel).includes("No HTTP Monitors added yet"),
+		),
 		botPolicyTableVisible: Array.from(
 			document.querySelectorAll("volterra-bot-defense-bot-policies volterra-common-bot-policy-table-wrapper"),
 		).some(visible),
@@ -598,7 +637,12 @@ async function subjectReads(target: Target): Promise<Set<string>> {
 				const kind = /^ves\.io\.schema\.(?:[\w]+\.)*([\w]+)\.(?:API|CustomAPI)\.Get$/.exec(
 					operations.get?.operationId ?? "",
 				)?.[1];
-				if (!kind || !/^\/api\/(?:config|web)\/namespaces\/\{namespace\}\/[\w.-]+\/\{name\}$/.test(path)) continue;
+				if (!kind) continue;
+				const namedConfigRead = /^\/api\/(?:config|web)\/namespaces\/\{namespace\}\/[\w.-]+\/\{name\}$/.test(path);
+				const protectedApplicationRead =
+					kind === "protected_application" &&
+					path === "/api/shape/bot/namespaces/{namespace}/protected_applications/{name}";
+				if (!namedConfigRead && !protectedApplicationRead) continue;
 				const paths = reads.get(kind) ?? new Set<string>();
 				paths.add(path);
 				reads.set(kind, paths);
@@ -657,6 +701,10 @@ function hasMarker(
 	)
 		return false;
 	return !template.includes(";logsFilter=") || structure.filterRestored;
+}
+
+function isAllMonitorsTab(control: Control): boolean {
+	return control.role === "tab" && /^All Monitors(?: All Monitors)?$/i.test(control.label);
 }
 
 function routePath(href: string, target: Target): string | undefined {
@@ -765,14 +813,14 @@ function botPolicyScope(path: string, prefix: string) {
 	};
 }
 
-async function readBotCoverageInventory(target: Target, namespace: string) {
-	const context = target.botCoverageContext;
+async function readScopedInventory(target: Target, namespace: string, collection: string) {
+	const context = target.inventoryContext;
 	if (!context) return;
 	const reader = consoleInventoryRoutes().find(
 		route =>
 			route.scope.kind === "namespace" &&
 			route.reader?.kind === "collection" &&
-			route.reader.path === protectedApplicationCollection &&
+			route.reader.path === collection &&
 			route.reader.modes.includes(target.mode),
 	);
 	if (!reader) return;
@@ -793,8 +841,23 @@ async function readBotCoverageInventory(target: Target, namespace: string) {
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
+	const dataReceivers = path === dataReceiversPath && template === dataReceiversPath;
+	const namespaceDetail = template === NAMESPACE_DETAIL_TEMPLATE && target.subject?.kind === "namespace";
+	const namespaceNotFound = (route: string) => namespaceDetail && route === "/web/page_not_found";
+	const casePath =
+		template === SUPPORT_DETAIL_TEMPLATE && target.subject?.kind === "support_case"
+			? supportDetailReadPath(target.mode, target.subject.name)
+			: undefined;
+	const supportRead = casePath ? prefix + casePath : undefined;
+	const virtualSubview = target.subject?.kind === "virtual_site" ? virtualSiteSubview(template) : undefined;
+	const virtualLanding = virtualSubview === "" ? path + "/site_map" : path;
+	const virtualInventory =
+		virtualSubview === undefined ? undefined : prefix + "/api/config/namespaces/default/virtual_sites";
 	const siteNamespace = siteMapNamespace(path);
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
+	const defaultSiteMap = "/web/workspaces/distributed-apps/namespaces/default/sites/site_map";
+	const defaultGraphsOnRestrictedSiteMap =
+		siteNamespace === "shared" || siteNamespace === "system" ? siteMapGraphPaths(prefix, "default") : undefined;
 	const accessLogPaths =
 		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
 	const waapScope = waapReportScope(path);
@@ -803,18 +866,100 @@ export async function visitSurveyPage(target: Target) {
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
 	const cdnNamespace = cdnPerformanceNamespace(path);
 	const cdnRead = cdnNamespace ? cdnPerformanceReadPath(prefix, cdnNamespace) : undefined;
-	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths;
+	const defaultCdnPerformance = "/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance";
+	const defaultCdnMetrics =
+		cdnNamespace === "shared" || cdnNamespace === "system" ? cdnPerformanceReadPath(prefix, "default") : undefined;
+	const billingRead = billingSummaryDuration(path) ? prefix + BILLING_USAGE_SUMMARY_READ : undefined;
+	const billingDetailsRead = billingUsageRoute(path) ? prefix + BILLING_USAGE_DETAILS_READ : undefined;
+	const billingPaths = billingRead
+		? billingDetailsRead
+			? [billingRead, billingDetailsRead]
+			: [billingRead]
+		: undefined;
+	const billingOverview = path === BILLING_USAGE_OVERVIEW || path.startsWith(BILLING_USAGE_OVERVIEW + ";");
+	const transitLanding = transitUsageLanding(path);
+	const transitReads = transitLanding ? transitUsageReadPaths(prefix) : undefined;
+	const alertsHistory = alertsHistoryScope(path);
+	const historyPath = alertsHistory?.landing;
+	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
+	const atiPaths = atiSurveyReads(prefix, path);
+	const atiReads = atiPaths ? [...atiPaths.keys()] : undefined;
+	const botReportNamespace = botReportHistoryNamespace(path);
+	const botReportRead = botReportNamespace ? botReportHistoryReadPath(prefix, botReportNamespace) : undefined;
+	const httpMonitorNamespace = httpMonitorViewNamespace(path);
+	const allMonitors = httpMonitorNamespace ? allHttpMonitorsPath(httpMonitorNamespace) : undefined;
+	const httpMonitorHealthRead = httpMonitorNamespace
+		? httpMonitorHealthReadPath(prefix, httpMonitorNamespace)
+		: undefined;
+	const httpMonitorList = httpMonitorNamespace
+		? prefix + httpMonitorCollection.replace("{namespace}", httpMonitorNamespace)
+		: undefined;
+	const csdList = csdNetworkList(path, prefix);
+	const csdScope = csdSurveyScope(path);
+	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
+	const csdScriptRead = csdScope?.operation === "scripts" ? csdRead : undefined;
+	const countedReadPath = cdnRead ?? alertsAggregation ?? botReportRead ?? httpMonitorHealthRead ?? csdScriptRead;
+	const countedReadPaths = atiReads ?? billingPaths ?? (countedReadPath ? [countedReadPath] : []);
+	const scopedRead = csdRead ?? botReportRead ?? httpMonitorHealthRead;
+	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
+	const readPaths =
+		(cdnRead ? [cdnRead] : undefined) ??
+		atiReads ??
+		graphPaths ??
+		accessLogPaths ??
+		waapPaths ??
+		auditPaths ??
+		transitReads ??
+		(alertsAggregation ? [alertsAggregation] : undefined) ??
+		billingPaths ??
+		(scopedRead ? [scopedRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
 		: undefined;
 	const botPolicy = botPolicyScope(path, prefix);
+	const defaultPolicyLanding = "/web/workspaces/bot-defense/namespaces/default/manage/bot-policies/endpoint-policy";
+	const recoverBotPolicyScope =
+		target.mode === "managed_support" &&
+		botPolicy &&
+		botPolicy.landing !== defaultPolicyLanding &&
+		path.endsWith("/manage/applications");
+	const [drawerPage = "", drawerView] = path.split("(overlay:object-editor;mode=view;", 2);
+	const legacyApplicationDrawer =
+		target.subject?.kind === "protected_application" &&
+		drawerView !== undefined &&
+		drawerPage.endsWith("/manage/applications") &&
+		botPolicyScope(drawerPage, prefix);
+	const protectedApplicationDrawerPath = legacyApplicationDrawer
+		? legacyApplicationDrawer.landing + path.slice(drawerPage.length)
+		: undefined;
+	const protectedApplicationDrawerTemplate = protectedApplicationDrawerPath
+		? template.replace("/manage/applications(", "/manage/bot-policies/endpoint-policy(")
+		: undefined;
+	const strippedProtectedApplicationDrawer = (route: string | undefined) =>
+		legacyApplicationDrawer &&
+		(route === legacyApplicationDrawer.landing ||
+			(target.mode === "managed_support" && route === defaultPolicyLanding));
 	const botCoverageNamespace = botCoverageRoute.exec(path)?.[1];
 	const categoriesPath = botCoverageNamespace
 		? `${prefix}/api/shape/bot/namespaces/${botCoverageNamespace}/reporting/endpoint/categories`
 		: undefined;
-	let botCoverageInventory: Awaited<ReturnType<typeof readBotCoverageInventory>>;
+	let botCoverageInventory: Awaited<ReturnType<typeof readScopedInventory>>;
+	let httpMonitorInventory: ReturnType<typeof readScopedInventory> | undefined;
+	let httpMonitorEmptyInventoryVerified = false;
 	const inspectedReads = new Set<string>();
+	const defaultFallbackRequestNavigation = new WeakMap<HTTPRequest, number>();
+	const objectReadNavigation = new WeakMap<HTTPRequest, number>();
+	const refusedDefaultReads = new Set<string>();
+	const cdnDefaultNamespaceBoundary = (route: string) =>
+		route === defaultCdnPerformance &&
+		defaultCdnMetrics !== undefined &&
+		refusedDefaultReads.has(defaultCdnMetrics) &&
+		inspectedReads.size === 0;
+	const siteMapDefaultNamespaceBoundary = (route: string) =>
+		route === defaultSiteMap &&
+		defaultGraphsOnRestrictedSiteMap?.every(graph => refusedDefaultReads.has(graph)) &&
+		inspectedReads.size === 0;
 	let navigationId = 0;
 	const cdp = await page.createCDPSession();
 	const requests: RequestStatus[] = [];
@@ -830,6 +975,8 @@ export async function visitSurveyPage(target: Target) {
 	const captures = new Set<Promise<void>>();
 	let activity = performance.now();
 	let exactObjectRead = false;
+	let navigationScriptFailure = false;
+	let bootstrapScriptFailure = false;
 	const requestSummary = new Map<string, RequestStatus & { count: number }>();
 	let requestsTruncated = false;
 	let requestSummaryTruncated = false;
@@ -848,10 +995,17 @@ export async function visitSurveyPage(target: Target) {
 		}
 	};
 	let collecting = true;
+	let widenedViewport = false;
 	let action = "navigation";
-	const uninspectedCdnReads = new Map<HTTPRequest, string>();
-	let cdnReadsRequested = 0;
-	let cdnReadsInspected = 0;
+	const pendingReportReads = new Map<HTTPRequest, string>();
+	const atiMonthlyReads = new Map<HTTPRequest, AtiMonthlyRead>();
+	const csdScriptReads = new Map<HTTPRequest, SurveyRead<string>>();
+	let readSequence = 0;
+	let reportReadsRequested = 0;
+	let reportReadsInspected = 0;
+	const uninspectedCsdDashboardReads = new Map<HTTPRequest, string>();
+	let csdDashboardReadsRequested = 0;
+	let csdDashboardReadsInspected = 0;
 	const responseGaps = new Set(progress.responseGaps);
 	let currentResponseGap = false;
 	let responseEvidenceKey = "navigation";
@@ -871,6 +1025,26 @@ export async function visitSurveyPage(target: Target) {
 		else if (requestSummary.size < requestLogLimit) requestSummary.set(key, { ...entry, count: 1 });
 		else requestSummaryTruncated = true;
 	};
+	const retainQuery = <Query>(
+		request: HTTPRequest,
+		reads: Map<HTTPRequest, SurveyRead<Query>>,
+		parse: (postData: string | undefined) => Query | undefined,
+	) => {
+		const read: SurveyRead<Query> = {
+			sequence: ++readSequence,
+			navigation: navigationId,
+			action: responseEvidenceKey,
+		};
+		reads.set(request, read);
+		const capture = request.fetchPostData().then(
+			postData => {
+				read.query = parse(postData);
+			},
+			() => {},
+		);
+		captures.add(capture);
+		void capture.then(() => captures.delete(capture));
+	};
 	const track = (request: HTTPRequest) => {
 		const path = privatePath(request);
 		if (
@@ -879,26 +1053,58 @@ export async function visitSurveyPage(target: Target) {
 			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
 		)
 			return;
-		if (path === cdnRead && request.method() === "POST") {
-			cdnReadsRequested++;
-			uninspectedCdnReads.set(request, responseEvidenceKey);
+		if (
+			request.method() === "POST" &&
+			(defaultGraphsOnRestrictedSiteMap?.includes(path) || path === defaultCdnMetrics) &&
+			new URL(request.url()).search === ""
+		)
+			defaultFallbackRequestNavigation.set(request, navigationId);
+		if (request.method() === "GET" && objectReads.has(path)) objectReadNavigation.set(request, navigationId);
+		if (countedReadPaths.includes(path) && request.method() === "POST") {
+			reportReadsRequested++;
+			pendingReportReads.set(request, responseEvidenceKey);
+			if (atiPaths?.get(path) === "bot/transactions") retainQuery(request, atiMonthlyReads, atiMonthlyQuery);
+			if (path === csdScriptRead && csdScope && new URL(request.url()).search === "")
+				retainQuery(request, csdScriptReads, postData => csdScriptReadQuery(postData, csdScope.namespace));
+		}
+		if (path === csdDashboardRead && request.method() === "POST") {
+			csdDashboardReadsRequested++;
+			uninspectedCsdDashboardReads.set(request, responseEvidenceKey);
 		}
 		pending.add(request);
 		activity = performance.now();
 	};
 	const completed = (request: HTTPRequest) => {
 		if (pending.delete(request)) activity = performance.now();
-		if (
-			request.method() === "GET" &&
-			request.response()?.status() === 200 &&
-			objectReads.has(privatePath(request) ?? "")
-		)
+		if (objectReadNavigation.get(request) === navigationId && request.response()?.status() === 200)
 			exactObjectRead = true;
 	};
 	const response = (reply: HTTPResponse) => {
 		const request = reply.request();
-		const boundary = privatePath(request) ? reply.headers()[consoleBoundaryHeader] : undefined;
+		const path = privatePath(request);
+		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
+		if (
+			path &&
+			boundary === "method-refused" &&
+			reply.status() === 405 &&
+			defaultFallbackRequestNavigation.get(request) === navigationId
+		)
+			refusedDefaultReads.add(path);
+		if (
+			path &&
+			(billingPaths?.includes(path) || transitReads?.includes(path)) &&
+			request.method() === "POST" &&
+			reply.status() !== 200
+		) {
+			responseGaps.add(responseEvidenceKey);
+			currentResponseGap = true;
+		}
+		if (csdRead && path === csdRead && request.method() === "POST" && reply.status() >= 400) {
+			responseGaps.add(responseEvidenceKey);
+			currentResponseGap = true;
+		}
 		if (boundary === "session-expired") localSessionExpired = true;
+		if (path && request.resourceType() === "script" && reply.status() >= 500) navigationScriptFailure = true;
 		record({
 			method: request.method(),
 			resource: request.resourceType(),
@@ -910,6 +1116,15 @@ export async function visitSurveyPage(target: Target) {
 		if (reply.status() >= 400 && pending.delete(request)) activity = performance.now();
 	};
 	const failed = (request: HTTPRequest) => {
+		const read = atiMonthlyReads.get(request) ?? csdScriptReads.get(request);
+		if (
+			read &&
+			pendingReportReads.has(request) &&
+			!request.response() &&
+			request.failure()?.errorText === "net::ERR_ABORTED"
+		) {
+			read.cancelledAfter = readSequence;
+		}
 		if (pending.delete(request)) activity = performance.now();
 		record({ method: request.method(), resource: request.resourceType() });
 	};
@@ -937,6 +1152,7 @@ export async function visitSurveyPage(target: Target) {
 				method === "GET" &&
 				reply.status === 200 &&
 				reply.gap !== "stream-failed" &&
+				navigation === navigationId &&
 				objectReads.has(source.pathname)
 			)
 				exactObjectRead = true;
@@ -961,6 +1177,18 @@ export async function visitSurveyPage(target: Target) {
 							((method === "POST" && readPaths?.includes(source.pathname)) ||
 								(method === "GET" && source.pathname === botDeploymentListPath))) ||
 						(method === "GET" &&
+							(source.pathname === virtualInventory ||
+								source.pathname === supportRead ||
+								source.pathname === csdList?.read ||
+								(source.pathname === httpMonitorList &&
+									(!source.search ||
+										(source.searchParams.size === 1 && source.searchParams.has("report_fields")))))) ||
+						(dataReceivers &&
+							method === "GET" &&
+							dataReceiversCollection.test(source.pathname.slice(prefix.length)) &&
+							(!source.search ||
+								(source.searchParams.size === 1 && source.searchParams.has("report_fields")))) ||
+						(method === "GET" &&
 							source.pathname === botPolicy?.read &&
 							source.searchParams.size === 1 &&
 							source.searchParams.get("report_fields") === "");
@@ -969,14 +1197,25 @@ export async function visitSurveyPage(target: Target) {
 					}
 					if (
 						request &&
-						source.pathname === cdnRead &&
+						countedReadPaths.includes(source.pathname) &&
+						matchingRead &&
+						reply.status === 200 &&
+						reply.jsonReferences &&
+						pendingReportReads.delete(request)
+					) {
+						reportReadsInspected++;
+						const read = atiMonthlyReads.get(request) ?? csdScriptReads.get(request);
+						if (read) read.inspected = true;
+					}
+					if (
+						request &&
+						source.pathname === csdDashboardRead &&
 						!source.search &&
 						reply.status === 200 &&
 						reply.jsonReferences &&
-						uninspectedCdnReads.delete(request)
-					) {
-						cdnReadsInspected++;
-					}
+						uninspectedCsdDashboardReads.delete(request)
+					)
+						csdDashboardReadsInspected++;
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
 				} catch {
@@ -990,13 +1229,29 @@ export async function visitSurveyPage(target: Target) {
 		};
 	});
 	const landing = () => routePath(page.url(), target);
-	const landingTemplate = (route: string) => (route === path ? template : catalog.normalize(route));
+	const landingTemplate = (route: string) => {
+		if (route === path) return template;
+		if (route === protectedApplicationDrawerPath && protectedApplicationDrawerTemplate)
+			return protectedApplicationDrawerTemplate;
+		return catalog.normalize(route);
+	};
 	const rateLimit = () => firstRateLimit;
+	let botPolicyScopeRecoveries = 0;
 	const finish = (result: SurveyResult, interactions: "complete" | "pending" | "unavailable" = "unavailable") => {
 		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
-		for (const key of uninspectedCdnReads.values()) responseGaps.add(key);
+		const cancelledAtiReads = confirmedAtiMonthlyCancellations(atiMonthlyReads.values());
+		for (const [request, read] of atiMonthlyReads)
+			if (cancelledAtiReads.has(read.sequence)) pendingReportReads.delete(request);
+		const cancelledCsdScriptReads = confirmedReadCancellations(
+			csdScriptReads.values(),
+			(query, replacement) => query === replacement,
+		);
+		for (const [request, read] of csdScriptReads)
+			if (cancelledCsdScriptReads.has(read.sequence)) pendingReportReads.delete(request);
+		for (const key of pendingReportReads.values()) responseGaps.add(key);
+		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
 		progress.responseGaps = [...responseGaps];
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
@@ -1022,16 +1277,68 @@ export async function visitSurveyPage(target: Target) {
 			requestsTruncated,
 			...(requestsTruncated ? { requestSummary: [...requestSummary.values()], requestSummaryTruncated } : {}),
 			exactObjectRead,
+			...(bootstrapScriptFailure ? { bootstrapScriptFailure: true as const } : {}),
 			...(botCoverageInventory ? { botCoverageInventory } : {}),
-			...(cdnRead ? { cdnReadsRequested, cdnReadsInspected } : {}),
+			...(cdnRead ? { cdnReadsRequested: reportReadsRequested, cdnReadsInspected: reportReadsInspected } : {}),
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
+			...(alertsAggregation
+				? {
+						alertsHistoryInspected: reportReadsInspected > 0,
+						alertsReadsRequested: reportReadsRequested,
+						alertsReadsInspected: reportReadsInspected,
+					}
+				: {}),
+			...(csdList ? { csdNetworkListInspected: inspectedReads.has(csdList.read) } : {}),
+			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
+			...(csdScriptRead
+				? {
+						csdScriptReadsRequested: reportReadsRequested,
+						csdScriptReadsInspected: reportReadsInspected,
+						csdScriptReadsCancelled: cancelledCsdScriptReads.size,
+					}
+				: {}),
+			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
+			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
+			...(billingRead
+				? {
+						billingSummaryInspected: inspectedReads.has(billingRead),
+						billingDetailsInspected: Boolean(billingDetailsRead && inspectedReads.has(billingDetailsRead)),
+						billingReadsRequested: reportReadsRequested,
+						billingReadsInspected: reportReadsInspected,
+					}
+				: {}),
+			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
+			...(supportRead ? { supportDetailInspected: inspectedReads.has(supportRead) } : {}),
+			...(dataReceivers ? { dataReceiversListInspected: inspectedReads.size > 0 } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
+			...(atiReads
+				? {
+						atiReadsRequested: reportReadsRequested,
+						atiReadsInspected: reportReadsInspected,
+						atiReadsCancelled: cancelledAtiReads.size,
+					}
+				: {}),
+			...(httpMonitorHealthRead
+				? {
+						httpMonitorHealthReadsRequested: reportReadsRequested,
+						httpMonitorHealthReadsInspected: reportReadsInspected,
+						...(httpMonitorEmptyInventoryVerified ? { httpMonitorEmptyInventoryVerified } : {}),
+					}
+				: {}),
+			...(botReportRead
+				? {
+						botReportHistoryReadsRequested: reportReadsRequested,
+						botReportHistoryReadsInspected: reportReadsInspected,
+					}
+				: {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
+			...(botPolicyScopeRecoveries ? { botPolicyScopeRecoveries } : {}),
 			responses,
 			readiness,
+			...(widenedViewport ? { widenedViewport: true } : {}),
 			...(toastRecoveries.length ? { toastRecoveries } : {}),
 			...(target.capture ? { screenshots: [...captured], screenshotFailures: [...captureFailures] } : {}),
 			...(paginationGaps.size ? { paginationGaps: [...paginationGaps] } : {}),
@@ -1232,22 +1539,57 @@ export async function visitSurveyPage(target: Target) {
 		return current;
 	};
 
-	const navigate = async () => {
-		action = "navigation";
+	let verifiedVirtualEntry = false;
+	const loadPage = async (destination: string) => {
+		action =
+			destination === path
+				? "navigation"
+				: destination === botPolicy?.landing
+					? "endpoint-policy"
+					: destination === protectedApplicationDrawerPath
+						? "protected-application-drawer"
+						: "alerts-history";
 		responseEvidenceKey = action;
 		currentResponseGap = false;
 		exactObjectRead = false;
+		navigationScriptFailure = false;
 		navigationId++;
 		inspectedReads.clear();
+		refusedDefaultReads.clear();
 		if (botCoverageNamespace) {
-			botCoverageInventory = await readBotCoverageInventory(target, botCoverageNamespace);
+			botCoverageInventory = await readScopedInventory(target, botCoverageNamespace, protectedApplicationCollection);
 			if (botCoverageInventory?.status === 429) {
 				record({ method: "GET", resource: "fetch", status: 429, retryAfter: botCoverageInventory.retryAfter });
 				return { outcome: "rate-limited" } as const;
 			}
 		}
+		if (virtualInventory && virtualSubview !== undefined && !verifiedVirtualEntry) {
+			const list = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites";
+			const object = virtualSubview ? path.slice(0, -virtualSubview.length - 1) : path;
+			const started = performance.now();
+			const navigationTimeout = target.timeout?.navigation ?? 30_000;
+			const reply = await page.goto(proxy.origin + prefix + list, {
+				waitUntil: "domcontentloaded",
+				timeout: navigationTimeout,
+				signal,
+			});
+			if (reply?.status() === 401 || reply?.status() === 403) return { outcome: "access-denied" } as const;
+			const arrived = await waitFor(
+				started,
+				navigationTimeout,
+				"virtual-site-inventory-and-link",
+				(snapshot, route) =>
+					route === list &&
+					inspectedReads.has(virtualInventory) &&
+					snapshot.controls.some(control => control.href && routePath(control.href, target) === object),
+			);
+			if (!arrived) return { outcome: "subject-unconfirmed" } as const;
+			verifiedVirtualEntry = true;
+			navigationId++;
+			inspectedReads.clear();
+		}
 		const started = performance.now();
-		const reply = await page.goto(proxy.origin + prefix + path, {
+		const reply = await page.goto(proxy.origin + prefix + destination, {
 			waitUntil: "domcontentloaded",
 			timeout: target.timeout?.navigation ?? 30_000,
 			signal,
@@ -1278,11 +1620,88 @@ export async function visitSurveyPage(target: Target) {
 										? "audit-log-panel-and-reads"
 										: botPolicy
 											? "bot-policy-panel-and-list"
-											: "destination-marker",
+											: dataReceivers
+												? "data-receivers-panel-and-list"
+												: "destination-marker",
 			(snapshot, route) => {
-				if (terminalView(snapshot) !== undefined) return true;
+				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
+				if (siteMapDefaultNamespaceBoundary(route)) return true;
+				const cdnLandingNamespace = cdnNamespace && cdnPerformanceNamespace(route);
+				if (cdnLandingNamespace && cdnLandingNamespace !== cdnNamespace)
+					return (
+						cdnDefaultNamespaceBoundary(route) &&
+						snapshot.breadcrumbs.at(-1) === "Performance" &&
+						snapshot.headings.includes("Delivery Resources")
+					);
+				if (route === protectedApplicationDrawerPath) return hasMarker(snapshot, template, target, exactObjectRead);
+				if (destination === path && strippedProtectedApplicationDrawer(route))
+					return snapshot.botPolicyTableVisible;
+				if (dataReceivers)
+					return (
+						route === dataReceiversPath &&
+						inspectedReads.size > 0 &&
+						snapshot.breadcrumbs.slice(-3).join("/") === "Data Intelligence/Manage/Data Receivers"
+					);
+				if (httpMonitorList && route === path && snapshot.httpMonitorEmptyState)
+					return snapshot.breadcrumbs.at(-1) === "HTTP Monitors" && inspectedReads.has(httpMonitorList);
+				if (billingRead && billingOverview)
+					return (
+						route === path &&
+						inspectedReads.has(billingRead) &&
+						hasMarker(snapshot, landingTemplate(route), target, exactObjectRead)
+					);
+				if (billingRead)
+					return (
+						billingUsageFeature(route) !== undefined &&
+						(path === BILLING_USAGE_DETAILS || route === path) &&
+						inspectedReads.has(billingRead) &&
+						billingDetailsRead !== undefined &&
+						inspectedReads.has(billingDetailsRead) &&
+						[
+							...snapshot.headings,
+							...snapshot.breadcrumbs,
+							...snapshot.controls.map(control => control.label),
+						].some(label => comparable(label) === "usage details")
+					);
+				if (supportRead) return route === path && inspectedReads.has(supportRead);
+				if (virtualInventory)
+					return (
+						route === virtualLanding &&
+						inspectedReads.has(virtualInventory) &&
+						snapshot.controls.some(control => control.href && routePath(control.href, target) === virtualLanding)
+					);
+				if (transitReads)
+					return (
+						route === transitLanding &&
+						inspectedReads.size === transitReads.length &&
+						snapshot.breadcrumbs.slice(-3).join("/") === "Routed DDoS/Secure Backbone/Traffic Usage" &&
+						snapshot.tableHeaders.join("/") === "Name/Outbound Traffic (bps)/Inbound Traffic (bps)"
+					);
 				if (botCoverageNamespace)
 					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
+				if (
+					destination === historyPath &&
+					alertsAggregation &&
+					(page.url() !== proxy.origin + prefix + historyPath || !inspectedReads.has(alertsAggregation))
+				)
+					return false;
+				if (csdList) {
+					const selected = snapshot.controls.filter(
+						control =>
+							control.role === "tab" &&
+							control.selected &&
+							(control.label === csdList.label || control.label === `${csdList.label} ${csdList.label}`),
+					);
+					return route === path && selected.length === 1 && inspectedReads.has(csdList.read);
+				}
+				if (csdScope && csdRead)
+					return (
+						route === csdScope.landing &&
+						inspectedReads.has(csdRead) &&
+						(csdScope.dashboard
+							? hasMarker(snapshot, landingTemplate(route), target, exactObjectRead)
+							: [...snapshot.headings, ...snapshot.breadcrumbs].includes(csdScope.marker))
+					);
 				if (waapPaths && waapScope) {
 					if (route !== path || inspectedReads.size !== waapPaths.length) return false;
 					if (waapScope.report === "malicious-users") return snapshot.maliciousUsersVisible;
@@ -1303,12 +1722,31 @@ export async function visitSurveyPage(target: Target) {
 				}
 				if (accessLogPaths)
 					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
-				if (botPolicy)
+				if (atiReads)
+					return (
+						route === path &&
+						atiReads.every(read => inspectedReads.has(read)) &&
+						hasMarker(snapshot, template, target, exactObjectRead)
+					);
+				if (allMonitors === path)
+					return (
+						route === path && snapshot.controls.some(control => control.selected && isAllMonitorsTab(control))
+					);
+				if (botReportRead)
+					return (
+						route === path &&
+						inspectedReads.has(botReportRead) &&
+						hasMarker(snapshot, template, target, exactObjectRead)
+					);
+				if (botPolicy) {
+					if (recoverBotPolicyScope && destination === path && route === defaultPolicyLanding)
+						return snapshot.botPolicyTableVisible;
 					return (
 						route === botPolicy.landing &&
 						inspectedReads.has(botPolicy.read) &&
 						(botPolicy.detection ? snapshot.botDetectionRulesVisible : snapshot.botPolicyTableVisible)
 					);
+				}
 				if (botDeploymentListPath)
 					return (
 						route === path &&
@@ -1327,18 +1765,88 @@ export async function visitSurveyPage(target: Target) {
 		);
 		const finalPath = landing();
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
-		if (!current) return { outcome: target.subject ? "subject-unconfirmed" : "inconclusive" } as const;
+		if (!current) {
+			const observed = readiness.at(-1)?.observed;
+			bootstrapScriptFailure = Boolean(
+				navigationScriptFailure &&
+					observed &&
+					!observed.headings.length &&
+					!observed.breadcrumbs.length &&
+					!observed.tableHeaders.length,
+			);
+			return {
+				outcome: target.subject && !bootstrapScriptFailure ? "subject-unconfirmed" : "inconclusive",
+			} as const;
+		}
+		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
+		if (siteMapDefaultNamespaceBoundary(finalPath))
+			return {
+				outcome: "unavailable",
+				landing: defaultSiteMap,
+				siteMapDefaultNamespaceBoundary: true,
+				current,
+			} as const;
+		if (cdnDefaultNamespaceBoundary(finalPath))
+			return {
+				outcome: "unavailable",
+				landing: defaultCdnPerformance,
+				cdnDefaultNamespaceBoundary: true,
+				current,
+			} as const;
 
+		const terminal = terminalView(current);
+		if (terminal && (finalPath === protectedApplicationDrawerPath || strippedProtectedApplicationDrawer(finalPath)))
+			return { outcome: terminal, current } as const;
 		const normalized = landingTemplate(finalPath);
 		if (normalized !== template) {
-			add({ template: normalized, path: finalPath });
+			const foreignPolicyLanding =
+				recoverBotPolicyScope && destination === path && finalPath === defaultPolicyLanding;
+			if (!foreignPolicyLanding && !strippedProtectedApplicationDrawer(finalPath))
+				add({ template: normalized, path: finalPath });
 			return { outcome: "redirect", landing: normalized, current } as const;
 		}
-		const terminal = terminalView(current);
 		if (terminal) return { outcome: terminal, current } as const;
+		if (httpMonitorNamespace && finalPath === path && current.httpMonitorEmptyState) {
+			httpMonitorInventory ??= readScopedInventory(target, httpMonitorNamespace, httpMonitorCollection);
+			const evidence = await httpMonitorInventory;
+			if (evidence?.status === 429) {
+				record({ method: "GET", resource: "fetch", status: 429, retryAfter: evidence.retryAfter });
+				return { outcome: "rate-limited" } as const;
+			}
+			if (evidence?.status === 401 || evidence?.status === 403)
+				return { outcome: "access-denied", current } as const;
+			if (!evidence?.empty) return { outcome: "inconclusive" } as const;
+			httpMonitorEmptyInventoryVerified = true;
+		}
 		if (botCoverageInventory?.empty && current.botCoverageNoApplications)
 			return { outcome: "fixture-unavailable", current } as const;
 		return { outcome: target.subject ? "subject-verified" : "page-rendered", current } as const;
+	};
+
+	// Managed support can send the Applications alias to the default namespace.
+	// Reopen the canonical page in the requested namespace and qualify that list.
+	const navigate = async (destination = path) => {
+		const opened = await loadPage(destination);
+		if (
+			protectedApplicationDrawerPath &&
+			destination === path &&
+			opened.outcome === "redirect" &&
+			strippedProtectedApplicationDrawer(landing())
+		) {
+			// The Applications alias discarded the drawer. Reapply its original
+			// view and object binding on the canonical page in the requested namespace.
+			return loadPage(protectedApplicationDrawerPath);
+		}
+		if (
+			!recoverBotPolicyScope ||
+			destination !== path ||
+			opened.outcome !== "redirect" ||
+			landing() !== defaultPolicyLanding
+		)
+			return opened;
+		const recovered = await loadPage(botPolicy.landing);
+		if (recovered.outcome === "redirect" && inspectedReads.has(botPolicy.read)) botPolicyScopeRecoveries++;
+		return recovered;
 	};
 
 	const activate = async (choice: Control, before: Structure, trail: Branch) => {
@@ -1365,6 +1873,12 @@ export async function visitSurveyPage(target: Target) {
 				await recoverToast("blocked" in activated ? activated.refusalToast : undefined, address);
 				if ("blocked" in activated) {
 					blockedControl = activated.blocked;
+					if (activated.widerViewport && !widenedViewport && landing() === from && !rateLimit()) {
+						signal.throwIfAborted();
+						await page.setViewport(activated.widerViewport);
+						widenedViewport = true;
+						continue;
+					}
 					if (activated.dismissToast && !dismissedToast && landing() === from && !rateLimit()) {
 						signal.throwIfAborted();
 						dismissedToast = true;
@@ -1471,9 +1985,34 @@ export async function visitSurveyPage(target: Target) {
 	try {
 		if (!consolePageLink(proxy.origin + prefix + path, proxy.origin, prefix, "survey"))
 			return finish({ outcome: "policy-blocked" });
-		const { current: initial, ...result } = await navigate();
+		let { current: initial, ...result } = await navigate();
 		if (!initial) return finish(result);
 		collect(initial, []);
+		if (result.outcome === "page-rendered" && alertsHistory?.verifyOnOpen && path !== alertsHistory.landing) {
+			const history = await navigate(alertsHistory.landing);
+			if (history.outcome !== "page-rendered" || !history.current)
+				return finish({ outcome: "inconclusive" }, "pending");
+			collect(history.current, []);
+			if (target.discover !== false) {
+				const restored = await navigate();
+				if (restored.outcome !== result.outcome || !restored.current)
+					return finish({ outcome: "inconclusive" }, "pending");
+				initial = restored.current;
+			}
+		}
+		if (
+			result.outcome === "page-rendered" &&
+			target.discover === false &&
+			allMonitors &&
+			path !== allMonitors &&
+			!httpMonitorEmptyInventoryVerified
+		) {
+			const tabs = initial.controls.filter(control => control.action === "select" && isAllMonitorsTab(control));
+			const tab = tabs.length === 1 ? tabs[0] : undefined;
+			const selected = tab && (await activate(tab, initial, [{ control: tab, key: controlKey(tab) }]));
+			if (!selected || landing() !== allMonitors) return finish({ outcome: "inconclusive" }, "pending");
+			collect(selected, []);
+		}
 		if ((result.outcome !== "page-rendered" && result.outcome !== "subject-verified") || target.discover === false)
 			return finish(result, "complete");
 
