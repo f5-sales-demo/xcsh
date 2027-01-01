@@ -18,12 +18,12 @@ export class StaleActionReviewError extends Error {
 }
 
 /** Resolve immediately before writing. Never execute a changed or missing proposal. */
-export async function executeReviewedAction<T>(
+export async function executeReviewedAction<T, R>(
 	review: ActionReview,
 	resolve: () => Promise<{ review: ActionReview; target: T } | undefined>,
-	execute: (target: T) => Promise<void>,
-): Promise<void> {
+	execute: (target: T) => Promise<R>,
+): Promise<R> {
 	const current = await resolve();
 	if (!current || !isDeepStrictEqual(review, current.review)) throw new StaleActionReviewError();
-	await execute(current.target);
+	return execute(current.target);
 }

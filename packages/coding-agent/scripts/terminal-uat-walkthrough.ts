@@ -2049,16 +2049,7 @@ try {
 		if (screen().includes("Review plugin installation")) throw new Error("Unexpected reinstall confirmation");
 		await capture("plugin-force-reinstall-success", true);
 
-		send("/plugins disable hello-plugin@test-marketplace\r", "Review disabling the exact user-scoped plugin");
-		await wait(() => screen().includes("Review plugin disable"), "plugin disable review");
-		await capture("plugin-disable-review", true);
-		if ((await installed())[0]?.entries[0]?.enabled === false) throw new Error("Plugin disabled before review");
-		send("\r", "Cancel plugin disable first");
-		await wait(() => !screen().includes("Review plugin disable"), "cancelled plugin disable");
-		if ((await installed())[0]?.entries[0]?.enabled === false) throw new Error("Cancelled disable changed state");
-		send("/plugins disable hello-plugin@test-marketplace\r", "Reopen plugin disable review");
-		await wait(() => screen().includes("Review plugin disable"), "second plugin disable review");
-		send("\x1b[B\r", "Confirm disabling the reviewed scoped plugin");
+		send("/plugins disable hello-plugin@test-marketplace\r", "Disable the exact user-scoped plugin");
 		await wait(() => screen().includes("Disabled hello-plugin@test-marketplace"), "plugin disable completion");
 		await capture("plugin-disable-success", true);
 		if ((await installed())[0]?.entries[0]?.enabled !== false) throw new Error("Disabled state did not persist");
@@ -2073,17 +2064,7 @@ try {
 		if ((await registryBytes()) !== disabledBytes) throw new Error("Disable no-op changed registry bytes");
 
 		await setSourceVersion("2.0.0");
-		send(
-			"/plugins upgrade hello-plugin@test-marketplace\r",
-			"Resolve the newly published catalog version for review",
-		);
-		await wait(
-			() => screen().includes("Review plugin upgrade") && screen().includes("1.0.0") && screen().includes("2.0.0"),
-			"plugin upgrade review",
-		);
-		await capture("plugin-upgrade-review", true);
-		if ((await installed())[0]?.entries[0]?.version !== "1.0.0") throw new Error("Plugin upgraded before review");
-		send("\x1b[B\r", "Confirm the reviewed 1.0.0 to 2.0.0 plugin upgrade");
+		send("/plugins upgrade hello-plugin@test-marketplace\r", "Upgrade the exact plugin directly");
 		await wait(
 			() => screen().includes("Upgraded hello-plugin@test-marketplace to 2.0.0"),
 			"plugin upgrade completion",
@@ -2113,17 +2094,7 @@ try {
 		send("\x1b", "Close the aliased plugin manager");
 		await wait(() => !screen().includes("Plugin manager"), "closed aliased plugin manager");
 
-		const beforeRemoval = await registryBytes();
-		send("/plugins uninstall hello-plugin@test-marketplace\r", "Review removal of the exact installed copy");
-		await wait(() => screen().includes("Review plugin removal"), "plugin removal review");
-		await capture("plugin-removal-review", true);
-		send("\r", "Cancel plugin removal from the initially selected action");
-		await wait(() => !screen().includes("Review plugin removal"), "cancelled plugin removal");
-		if ((await registryBytes()) !== beforeRemoval || (await installed()).length !== 1)
-			throw new Error("Cancelled plugin removal changed persistent state");
-		send("/plugins uninstall hello-plugin@test-marketplace\r", "Reopen plugin removal review");
-		await wait(() => screen().includes("Review plugin removal"), "second plugin removal review");
-		send("\x1b[B\r", "Confirm removal of the reviewed user-scoped copy");
+		send("/plugins uninstall hello-plugin@test-marketplace\r", "Remove the exact installed copy");
 		await wait(() => screen().includes("Uninstalled hello-plugin@test-marketplace"), "plugin removal completion");
 		await capture("plugin-removal-success", true);
 		if ((await installed()).length) throw new Error("Reopened registry still contains the removed plugin");
@@ -2140,34 +2111,44 @@ try {
 		send("\x1b", "Close plugin manager after persistence verification");
 		await wait(() => !screen().includes("Plugin manager"), "closed plugin manager after removal");
 
-		const marketplaceBytes = await Bun.file(pluginManagerOptions.marketplacesRegistryPath).text();
-		send("/plugins marketplace remove test-marketplace\r", "Open the marketplace-removal review");
-		await wait(() => screen().includes("Review marketplace removal"), "marketplace removal review");
-		await capture("marketplace-removal-review", true);
-		send("\r", "Cancel marketplace removal first");
-		await wait(() => !screen().includes("Review marketplace removal"), "cancelled marketplace removal");
-		if ((await Bun.file(pluginManagerOptions.marketplacesRegistryPath).text()) !== marketplaceBytes)
-			throw new Error("Cancelled marketplace removal changed registry bytes");
-		send("/plugins marketplace remove test-marketplace\r", "Reopen marketplace removal through canonical syntax");
-		await wait(() => screen().includes("Review marketplace removal"), "second marketplace removal review");
-		send("\x1b[B\r", "Confirm reviewed marketplace removal");
+		send("/plugins marketplace disable test-marketplace\r", "Disable the selected catalog");
+		await wait(() => screen().includes("Marketplace test-marketplace disabled."), "catalog disable completion");
+		if (
+			(await reopen().listMarketplaces()).find(marketplace => marketplace.name === "test-marketplace")?.enabled !==
+			false
+		)
+			throw new Error("Catalog disable did not persist");
+		send("/plugins marketplace enable test-marketplace\r", "Enable the selected catalog");
+		await wait(() => screen().includes("Marketplace test-marketplace enabled."), "catalog enable completion");
+		if (
+			(await reopen().listMarketplaces()).find(marketplace => marketplace.name === "test-marketplace")?.enabled !==
+			true
+		)
+			throw new Error("Catalog enable did not persist");
+
+		send("/plugins marketplace remove test-marketplace\r", "Remove the selected catalog");
 		await wait(() => screen().includes("Removed marketplace: test-marketplace"), "marketplace removal completion");
 		await capture("marketplace-removal-success", true);
 		if ((await reopen().listMarketplaces()).some(marketplace => marketplace.name === "test-marketplace"))
 			throw new Error("Marketplace removal did not persist after reopen");
+		send(`/plugins marketplace add ${pluginSource}\r`, "Add the local fixture catalog directly");
+		await wait(() => screen().includes("Added marketplace: test-marketplace"), "marketplace addition completion");
+		if (!(await reopen().listMarketplaces()).some(marketplace => marketplace.name === "test-marketplace"))
+			throw new Error("Marketplace addition did not persist after reopen");
 
 		persistence = {
 			pluginId: "hello-plugin@test-marketplace",
 			installationRunsWithoutConfirmation: true,
 			forceReinstallationRunsWithoutConfirmation: true,
-			disableCancelUnchanged: true,
+			disableRunsWithoutConfirmation: true,
 			disableNoopNoWrite: true,
 			installedVersionReopened: "1.0.0",
 			upgradedVersionReopened: "2.0.0",
 			disabledStatePreservedAcrossUpgrade: true,
-			removalCancelBytesUnchanged: true,
+			pluginRemovalRunsWithoutConfirmation: true,
 			pluginRemovedAfterReopen: true,
-			marketplaceRemovalCancelBytesUnchanged: true,
+			marketplaceAdditionRunsWithoutConfirmation: true,
+			marketplaceEnableAndDisablePersisted: true,
 			marketplaceRemovedAfterReopen: true,
 		};
 	} else if (inventoriesFixture) {
