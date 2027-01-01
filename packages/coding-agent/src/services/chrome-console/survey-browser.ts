@@ -639,10 +639,12 @@ async function subjectReads(target: Target): Promise<Set<string>> {
 				)?.[1];
 				if (!kind) continue;
 				const namedConfigRead = /^\/api\/(?:config|web)\/namespaces\/\{namespace\}\/[\w.-]+\/\{name\}$/.test(path);
-				const protectedApplicationRead =
-					kind === "protected_application" &&
-					path === "/api/shape/bot/namespaces/{namespace}/protected_applications/{name}";
-				if (!namedConfigRead && !protectedApplicationRead) continue;
+				const botDrawerRead =
+					(kind === "protected_application" &&
+						path === "/api/shape/bot/namespaces/{namespace}/protected_applications/{name}") ||
+					(kind === "bot_endpoint_policy" &&
+						path === "/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys/{name}");
+				if (!namedConfigRead && !botDrawerRead) continue;
 				const paths = reads.get(kind) ?? new Set<string>();
 				paths.add(path);
 				reads.set(kind, paths);
@@ -935,6 +937,14 @@ export async function visitSurveyPage(target: Target) {
 		drawerView !== undefined &&
 		drawerPage.endsWith("/manage/applications") &&
 		botPolicyScope(drawerPage, prefix);
+	const endpointPolicyDrawerAlias =
+		target.subject?.kind === "bot_endpoint_policy" &&
+		drawerView !== undefined &&
+		drawerPage.endsWith("/manage/bot-policies") &&
+		botPolicyScope(drawerPage, prefix);
+	const endpointPolicyDrawerPath = endpointPolicyDrawerAlias
+		? endpointPolicyDrawerAlias.landing + path.slice(drawerPage.length)
+		: undefined;
 	const protectedApplicationDrawerPath = legacyApplicationDrawer
 		? legacyApplicationDrawer.landing + path.slice(drawerPage.length)
 		: undefined;
@@ -1652,7 +1662,8 @@ export async function visitSurveyPage(target: Target) {
 						snapshot.breadcrumbs.at(-1) === "Performance" &&
 						snapshot.headings.includes("Delivery Resources")
 					);
-				if (route === protectedApplicationDrawerPath) return hasMarker(snapshot, template, target, exactObjectRead);
+				if (route === protectedApplicationDrawerPath || route === endpointPolicyDrawerPath)
+					return hasMarker(snapshot, template, target, exactObjectRead);
 				if (destination === path && strippedProtectedApplicationDrawer(route))
 					return snapshot.botPolicyTableVisible;
 				if (dataReceivers)
@@ -1821,7 +1832,12 @@ export async function visitSurveyPage(target: Target) {
 			} as const;
 
 		const terminal = terminalView(current);
-		if (terminal && (finalPath === protectedApplicationDrawerPath || strippedProtectedApplicationDrawer(finalPath)))
+		if (
+			terminal &&
+			(finalPath === protectedApplicationDrawerPath ||
+				finalPath === endpointPolicyDrawerPath ||
+				strippedProtectedApplicationDrawer(finalPath))
+		)
 			return { outcome: terminal, current } as const;
 		const normalized = landingTemplate(finalPath);
 		if (normalized !== template) {

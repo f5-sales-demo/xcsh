@@ -813,13 +813,29 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 		prefix: "/managed_tenant/demo",
 		mode: "managed_support",
 	},
+	{
+		kind: "bot_endpoint_policy",
+		list: "/web/workspaces/bot-defense/namespaces/default/manage/bot-policies",
+		collection: "/api/shape/bot/namespaces/default/bot_endpoint_policys",
+		prefix: "/managed_tenant/demo",
+		mode: "managed_support",
+	},
 ] as const)(
 	"verifies a read-only drawer with visible identity and the exact documented object read (%j)",
 	async ({ kind, list, collection, prefix, mode }) => {
 		const controller = new AbortController();
 		const template = `${list}(overlay:object-editor;mode=view;name={name};namespace=default;objectType=${kind})`;
+		const canonical =
+			kind === "bot_endpoint_policy"
+				? template.replace("/bot-policies(", "/bot-policies/endpoint-policy(")
+				: undefined;
 		const plans = new SurveyCatalog({
-			routes: [{ template, labels: [], kinds: [kind], object_view: true }],
+			routes: (canonical ? [template, canonical] : [template]).map(template => ({
+				template,
+				labels: [],
+				kinds: [kind],
+				object_view: true,
+			})),
 			controls: [],
 		});
 		const plan = plans.plan({ template }, "default", { [kind]: { name: "sample", namespace: "default" } })!;
@@ -835,8 +851,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 				if (path.startsWith(collection + "/")) return Response.json({});
 				if (path !== list) return new Response(null, { status: 404 });
 				const subjectUrl = `${prefix}${collection}/${variant === "other-get" ? "other" : "sample"}`;
+				const relocate = canonical
+					? `<script>history.replaceState(null, "", ${JSON.stringify(prefix + canonical.replace("{name}", "sample"))});</script>`
+					: "";
 				return new Response(
-					'<vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay><section role="dialog"><span>View</span><span>Form</span>' +
+					relocate +
+						'<vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay><section role="dialog"><span>View</span><span>Form</span>' +
 						`<button role="tab" id="jsonView" aria-selected="false">JSON</button><div class="label-object active"><span class="label-object__header-name">${variant === "other-visible" ? "other" : "sample"}</span></div></section>` +
 						"<script>fetch(" +
 						JSON.stringify(subjectUrl) +
@@ -865,11 +885,16 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 					});
 				const confirmed = await visit();
 				expect(confirmed.exactObjectRead).toBe(true);
-				expect(confirmed.result.outcome).toBe("subject-verified");
 				expect(confirmed.coverage.interactions).toBe("complete");
-				expect(confirmed.controls).toContainEqual(expect.objectContaining({ label: "JSON", selected: true }));
 				expect(confirmed.discovered).toEqual([]);
-				expect(browser.page.url()).toEndWith(";initialActiveTab=JSON)");
+				if (canonical) {
+					expect(confirmed.result).toEqual({ outcome: "redirect", landing: canonical });
+					expect(browser.page.url()).toBe(proxy.origin + prefix + canonical.replace("{name}", "sample"));
+				} else {
+					expect(confirmed.result.outcome).toBe("subject-verified");
+					expect(confirmed.controls).toContainEqual(expect.objectContaining({ label: "JSON", selected: true }));
+					expect(browser.page.url()).toEndWith(";initialActiveTab=JSON)");
+				}
 				variant = "other-get";
 				await browser.page.goto("about:blank");
 				const other = await visit();
