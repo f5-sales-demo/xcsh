@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
 import { auditLogQueryPaths } from "../src/services/chrome-console/audit-survey";
+import {
+	BILLING_USAGE_DETAIL,
+	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_SUMMARY_READ,
+} from "../src/services/chrome-console/billing-usage-survey";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import {
@@ -1958,6 +1963,81 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				});
 				fetched = detailRead.replace("CASE-123", "CASE-111");
 				expect((await visit()).result.outcome).toBe("subject-unconfirmed");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies the encoded Billing Usage landing and inspected daily report",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/fixture";
+		const canonical = BILLING_USAGE_DETAILS + "/" + encodeURIComponent("Example – Usage") + "/details";
+		const summary = prefix + BILLING_USAGE_SUMMARY_READ;
+		const details = prefix + "/api/data/namespaces/system/billing/usage_details";
+		const usageType = "EXAMPLE_USAGE";
+		const catalogue = new SurveyCatalog({
+			routes: [BILLING_USAGE_DETAILS, BILLING_USAGE_DETAIL].map(template => ({ template, labels: [], kinds: [] })),
+			controls: [],
+		});
+		const query = { start_time: "2025-11-01T00:00:00Z", end_time: "2025-11-02T00:00:00Z" };
+		const read = (endpoint: string, body: object) =>
+			`fetch(${JSON.stringify(endpoint)}, {method:"POST", headers:{"content-type":"application/json"}, body:${JSON.stringify(JSON.stringify(body))}}).then(response=>response.text());`;
+		let currentPage: () => string | undefined = () => undefined;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path: BILLING_USAGE_DETAILS, currentPage: () => currentPage() },
+			billingFeatureType: name => (name === "Example – Usage" ? usageType : undefined),
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname;
+				if (path === summary)
+					return Response.json({ usage_summary_items: [{ name: "Example – Usage", usage_type: usageType }] });
+				if (path === details) return Response.json({ usage_detail_items: [] });
+				if (path === prefix + BILLING_USAGE_DETAILS)
+					return new Response(null, { status: 302, headers: { location: prefix + canonical } });
+				return new Response(
+					`<main><h1>Usage Details</h1></main><script>${read(summary, query)}${read(details, { ...query, filters: [{ usage_type: usageType }] })}</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
+			try {
+				expect(
+					await visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: BILLING_USAGE_DETAILS,
+						template: BILLING_USAGE_DETAILS,
+						catalog: catalogue,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 4000, action: 1500 },
+					}),
+				).toMatchObject({
+					result: { outcome: "redirect", landing: BILLING_USAGE_DETAIL },
+					billingSummaryInspected: true,
+					billingDetailsInspected: true,
+					billingReadsRequested: 2,
+					billingReadsInspected: 2,
+					coverage: { responses: "complete" },
+				});
 			} finally {
 				await browser.close();
 			}
