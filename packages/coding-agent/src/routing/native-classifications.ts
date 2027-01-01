@@ -16,7 +16,12 @@ export const baseClassifications: Readonly<Record<string, NativeClassification |
 	],
 	tls_audit: ["audit an explicit public TLS endpoint", "TLS audit", "TLS handshake", "TLS certificate"],
 	waf_signatures: ["look up public WAF signature guidance", "WAF signatures", "WAF rule signature", "signature ID"],
-	xcsh_context: ["inspect or select a saved F5 XC context", "XC context", "selected XC connection", "active tenant"],
+	xcsh_login: [
+		"inspect or select a saved F5 XC login profile",
+		"XC login profile",
+		"selected XC connection",
+		"active tenant",
+	],
 	machine_profile: ["inspect local machine capabilities", "machine profile", "hardware resources", "machine hardware"],
 	ast_grep: ["search source structurally", "AST search", "syntax tree search", "structural search"],
 	ast_edit: ["edit code using its syntax tree", "AST edit", "syntax tree edit", "structural edit"],

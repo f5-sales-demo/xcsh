@@ -38,7 +38,7 @@ def final_answer(fixture: Fixture, messages: list[Json]) -> str:
             else text_content(c)
             for c in content
         }
-        context = json.loads(values.get("xcsh_context", "{}"))
+        context = json.loads(values.get("xcsh_login", "{}"))
         namespace = context.get("activeContextNamespace")
         if fixture.workspace_active and "xcsh_api" in values:
             path = re.search(r"· Namespace ([a-z0-9-]+)", values["xcsh_api"])
@@ -84,7 +84,7 @@ def final_answer(fixture: Fixture, messages: list[Json]) -> str:
 
 def tool_arguments(fixture: Fixture, name: str) -> Json:
     """Select fixed production tool arguments for the synthetic provider."""
-    if name == "xcsh_context":
+    if name == "xcsh_login":
         args: Json = {"action": "status"}
     elif name == "bash":
         args = {"command": SHELL_COMMAND}
@@ -148,7 +148,7 @@ def response(fixture: Fixture, body: Json) -> list[tuple[str, Json]]:
     ]
     available = {t["name"] for t in body.get("tools", [])}
     tools = [
-        "xcsh_context",
+        "xcsh_login",
         "bash",
         "grep" if fixture.scenario.startswith("search-") else "xcsh_api",
     ]

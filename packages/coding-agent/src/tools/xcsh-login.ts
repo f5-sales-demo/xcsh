@@ -7,7 +7,7 @@ import type {
 import { getXCSHConfigDir, prompt } from "@f5-sales-demo/pi-utils";
 import { type Static, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import template from "../prompts/tools/xcsh-context.md" with { type: "text" };
+import template from "../prompts/tools/xcsh-login.md" with { type: "text" };
 import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { recordConversationalContextSelection } from "../services/context-execution";
 import { ContextError, ContextService, contextSelector } from "../services/xcsh-context";
@@ -26,9 +26,9 @@ const schema = Type.Object(
 	{ additionalProperties: false },
 );
 
-/** Conversational adapter to the same runtime selection used by /context. */
+/** Conversational adapter to the same runtime selection used by /login. */
 export class XcshContextTool implements AgentTool<typeof schema> {
-	readonly name = "xcsh_context";
+	readonly name = "xcsh_login";
 	readonly label = "Tenant context";
 	readonly strict = false;
 	readonly concurrency = "exclusive";
@@ -110,7 +110,7 @@ export class XcshContextTool implements AgentTool<typeof schema> {
 			if (this.session.getPlanModeState?.()?.enabled && args.action === "activate") {
 				throw new Error("Plan mode: context selection cannot change");
 			}
-			throw new Error("Context operation failed; inspect /context status and the saved context configuration");
+			throw new Error("Context operation failed; inspect /login status and the saved context configuration");
 		}
 	}
 }

@@ -53,7 +53,7 @@ export interface IntegrationVerificationStep {
 }
 
 export interface IntegrationGuidedSetupAction {
-	readonly kind: "context_wizard";
+	readonly kind: "login_wizard";
 }
 
 export interface IntegrationSetupPlan {

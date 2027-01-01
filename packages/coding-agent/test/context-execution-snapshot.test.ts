@@ -9,7 +9,7 @@ describe("context execution admission", () => {
 				XCSH_API_URL: "https://a.example.test",
 				XCSH_API_TOKEN: "synthetic-a",
 				XCSH_NAMESPACE: "team-a",
-				XCSH_CONTEXT_NAME: "a",
+				XCSH_LOGIN_PROFILE: "a",
 			},
 		});
 		const admitted = captureContextExecution(settings);
@@ -31,10 +31,10 @@ describe("context execution admission", () => {
 			XCSH_API_URL: "https://b.example.test",
 			XCSH_API_TOKEN: "synthetic-b",
 			XCSH_NAMESPACE: "team-b",
-			XCSH_CONTEXT_NAME: "b",
+			XCSH_LOGIN_PROFILE: "b",
 		});
 		const next = captureContextExecution(settings);
-		expect(runWithContextExecution(next, () => settings.get("bash.environment").XCSH_CONTEXT_NAME)).toBe("b");
+		expect(runWithContextExecution(next, () => settings.get("bash.environment").XCSH_LOGIN_PROFILE)).toBe("b");
 		release();
 		for (const env of await work) {
 			expect(env.XCSH_API_URL).toBe("https://a.example.test");

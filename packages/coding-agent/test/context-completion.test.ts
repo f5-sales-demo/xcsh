@@ -30,23 +30,29 @@ function writeActiveContext(configDir: string, name: string): void {
 	writeDefaultContextFixture(configDir, name);
 }
 
+it("registers F5 management only as /login", () => {
+	expect(BUILTIN_SLASH_COMMANDS.some(command => command.name === "login")).toBe(true);
+	expect(BUILTIN_SLASH_COMMANDS.some(command => command.name === "context")).toBe(false);
+	expect(BUILTIN_SLASH_COMMANDS.some(command => command.name === "model")).toBe(true);
+});
+
 function getContextSubcommand(name: string) {
-	const contextCmd = BUILTIN_SLASH_COMMAND_DEFS.find(c => c.name === "context");
+	const contextCmd = BUILTIN_SLASH_COMMAND_DEFS.find(c => c.name === "login");
 	if (!contextCmd?.subcommands) throw new Error("context command not found in registry");
 	const [parent, child] = name.split(" ");
 	const top = contextCmd.subcommands.find(s => s.name === parent);
 	const sub = child ? top?.subcommands?.find(s => s.name === child) : top;
-	if (!sub) throw new Error(`subcommand '${name}' not found under /context`);
+	if (!sub) throw new Error(`subcommand '${name}' not found under /login`);
 	return sub;
 }
 
 function getContextTopLevelCompletions(prefix: string) {
-	const contextCmd = BUILTIN_SLASH_COMMANDS.find(c => c.name === "context");
+	const contextCmd = BUILTIN_SLASH_COMMANDS.find(c => c.name === "login");
 	if (!contextCmd?.getArgumentCompletions) throw new Error("context command has no getArgumentCompletions");
 	return contextCmd.getArgumentCompletions(prefix);
 }
 
-describe("/context activate completion", () => {
+describe("/login activate completion", () => {
 	let testDir: string;
 	let xcshConfigDir: string;
 	let xcshContextsDir: string;
@@ -63,7 +69,7 @@ describe("/context activate completion", () => {
 
 		testDir = path.join(os.tmpdir(), "test-context-completion", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 		fs.mkdirSync(projectDir, { recursive: true });
@@ -152,7 +158,7 @@ describe("/context activate completion", () => {
 	});
 });
 
-describe("/context env unset completion", () => {
+describe("/login env unset completion", () => {
 	let testDir: string;
 	let xcshConfigDir: string;
 	let xcshContextsDir: string;
@@ -169,7 +175,7 @@ describe("/context env unset completion", () => {
 
 		testDir = path.join(os.tmpdir(), "test-context-completion-unset", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 		fs.mkdirSync(projectDir, { recursive: true });
@@ -356,7 +362,7 @@ describe("/context env unset completion", () => {
 	});
 });
 
-describe("/context validate completion", () => {
+describe("/login validate completion", () => {
 	let testDir: string;
 	let xcshConfigDir: string;
 	let xcshContextsDir: string;
@@ -373,7 +379,7 @@ describe("/context validate completion", () => {
 
 		testDir = path.join(os.tmpdir(), "test-context-completion-validate", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 		fs.mkdirSync(projectDir, { recursive: true });
@@ -417,7 +423,7 @@ describe("/context validate completion", () => {
 	});
 });
 
-describe("/context export completion", () => {
+describe("/login export completion", () => {
 	let testDir: string;
 	let xcshConfigDir: string;
 	let xcshContextsDir: string;
@@ -434,7 +440,7 @@ describe("/context export completion", () => {
 
 		testDir = path.join(os.tmpdir(), "test-context-completion-export", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 		fs.mkdirSync(projectDir, { recursive: true });
@@ -480,8 +486,8 @@ describe("/context export completion", () => {
 	it("preserves the positional in the --include-token completion value", async () => {
 		// Regression: getArgumentCompletions.value replaces the whole argument
 		// tail. If value is bare "--include-token", accepting the completion
-		// after "/context export production " rewrites the line to
-		// "/context export --include-token" — dropping "production" and turning
+		// after "/login export production " rewrites the line to
+		// "/login export --include-token" — dropping "production" and turning
 		// a single-context export into an all-context export with unmasked
 		// tokens. Value must include the typed positional as a prefix, matching
 		// the contract in SubcommandDef.getArgumentCompletions.
@@ -538,7 +544,7 @@ describe("/context export completion", () => {
 	});
 });
 
-describe("/context mixed completions", () => {
+describe("/login mixed completions", () => {
 	let testDir: string;
 	let xcshConfigDir: string;
 	let xcshContextsDir: string;
@@ -555,7 +561,7 @@ describe("/context mixed completions", () => {
 
 		testDir = path.join(os.tmpdir(), "test-context-mixed-completion", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 		fs.mkdirSync(projectDir, { recursive: true });

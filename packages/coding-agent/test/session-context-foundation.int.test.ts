@@ -10,13 +10,13 @@ import { fixtureContextId, writeContextFixture } from "./context-fixture";
 let cfg: string;
 beforeEach(() => {
 	cfg = fs.mkdtempSync(path.join(os.tmpdir(), "xcsh-cfg-"));
-	fs.mkdirSync(path.join(cfg, "contexts"), { recursive: true });
+	fs.mkdirSync(path.join(cfg, "login-profiles"), { recursive: true });
 	delete process.env.XCSH_API_URL;
 });
 afterEach(() => fs.rmSync(cfg, { recursive: true, force: true }));
 
 function writeContext(name: string, apiUrl: string): void {
-	writeContextFixture(path.join(cfg, "contexts"), {
+	writeContextFixture(path.join(cfg, "login-profiles"), {
 		name,
 		apiUrl,
 		apiToken: "synthetic",

@@ -46,7 +46,7 @@ export function findInventoryCard(branch: readonly SessionEntry[], scope: string
 	let relatedAnalysis = false;
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index]!;
-		if (entry.type === "context_change") break;
+		if (entry.type === "login_change") break;
 		if (entry.type === "custom_message" && entry.customType === INVENTORY_TRANSCRIPT) {
 			const card = inventoryCard(entry.details);
 			if (card?.scope === scope && (id === undefined || id === card.id)) return card;
@@ -63,7 +63,7 @@ export function findAdjacentInventoryCards(branch: readonly SessionEntry[], scop
 	const cards: InventoryCard[] = [];
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index]!;
-		if (entry.type === "context_change" || (entry.type === "message" && entry.message.role === "user")) break;
+		if (entry.type === "login_change" || (entry.type === "message" && entry.message.role === "user")) break;
 		if (entry.type !== "custom_message" || entry.customType !== INVENTORY_TRANSCRIPT) continue;
 		const card = inventoryCard(entry.details);
 		if (

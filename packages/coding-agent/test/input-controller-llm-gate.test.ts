@@ -249,15 +249,15 @@ it.each([
 	["/browser headful", "Usage: /browser"],
 	["/memory reset", "Usage: /memory"],
 	["/memory rebuild", "Usage: /memory"],
-	["/context env add PASSWORD=SYNTHETIC_SECRET", "Usage: /context env"],
-	["/context env list PASSWORD=SYNTHETIC_SECRET", "Usage: /context env"],
-	["/context env set invalid PASSWORD=SYNTHETIC_SECRET", "Usage: /context env"],
-	["/context env PASSWORD=SYNTHETIC_SECRET", "Usage: /context env"],
-	["/context PASSWORD=SYNTHETIC_SECRET", "Usage: /context"],
-	["/context add PASSWORD=SYNTHETIC_SECRET", "Usage: /context"],
-	["/context activate PASSWORD=SYNTHETIC_SECRET", "Usage: /context activate"],
-	["/context create URL SYNTHETIC_SECRET", "Usage: /context create"],
-	["/context demo", "Usage: /context"],
+	["/login env add PASSWORD=SYNTHETIC_SECRET", "Usage: /login env"],
+	["/login env list PASSWORD=SYNTHETIC_SECRET", "Usage: /login env"],
+	["/login env set invalid PASSWORD=SYNTHETIC_SECRET", "Usage: /login env"],
+	["/login env PASSWORD=SYNTHETIC_SECRET", "Usage: /login env"],
+	["/login PASSWORD=SYNTHETIC_SECRET", "Usage: /login"],
+	["/login add PASSWORD=SYNTHETIC_SECRET", "Usage: /login"],
+	["/login activate PASSWORD=SYNTHETIC_SECRET", "Usage: /login activate"],
+	["/login create URL SYNTHETIC_SECRET", "Usage: /login create"],
+	["/login demo", "Usage: /login"],
 ])("rejects %s locally on submit and follow-up", async (input, warning) => {
 	const { ctx, editor, spies } = createContext({ hasProvider: true });
 	const emitInput = vi.fn();
@@ -329,14 +329,14 @@ it("expands a registered skill locally", async () => {
 	}
 });
 
-it("dispatches the previous-context shortcut locally without a provider", async () => {
+it("dispatches the previous-login shortcut locally without a provider", async () => {
 	const { ContextCommandController } = await import("../src/modes/controllers/context-command-controller");
 	const handle = vi.spyOn(ContextCommandController.prototype, "handle").mockResolvedValue(undefined);
 	try {
 		const { ctx, editor, spies } = createContext({ hasProvider: false });
 		new InputController(ctx).setupEditorSubmitHandler();
-		await editor.onSubmit?.("/context -");
-		expect(handle).toHaveBeenCalledWith(expect.objectContaining({ name: "context", args: "-" }));
+		await editor.onSubmit?.("/login -");
+		expect(handle).toHaveBeenCalledWith(expect.objectContaining({ name: "login", args: "-" }));
 		expect(spies.showWarning).not.toHaveBeenCalled();
 		expect(spies.prompt).not.toHaveBeenCalled();
 	} finally {

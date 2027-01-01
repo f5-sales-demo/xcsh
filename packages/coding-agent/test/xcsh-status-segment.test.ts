@@ -29,7 +29,7 @@ describe("context.xcsh status line segment", () => {
 
 		testDir = path.join(os.tmpdir(), "test-xcsh-segment", Snowflake.next());
 		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
+		xcshContextsDir = path.join(xcshConfigDir, "login-profiles");
 		projectDir = path.join(testDir, "project");
 		agentDir = path.join(testDir, "agent");
 

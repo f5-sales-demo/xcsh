@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { getAgentDbPath } from "@f5-sales-demo/pi-utils";
-import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
+import { LOGIN_HANDOFF_ENV, serializeLoginHandoff } from "@f5-sales-demo/xcsh-f5-core/login";
 import { parseDocument } from "yaml";
 import { liteLLMGateway } from "../src/config/litellm-audit";
 import { contextRequiredMessage } from "../src/routing/context-admission";
@@ -91,6 +91,7 @@ const { rows, columns } = variant;
 const native = herdrMode ? undefined : await import("@f5-sales-demo/pi-natives");
 const capture = herdrMode ? undefined : await import("./terminal-capture");
 const checkoutRevision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dir, encoding: "utf8" }).trim();
+const loginPickerLabel = "Choose an F5 login profile";
 const enter = "\r";
 const esc = "\x1b";
 const down = "\x1b[B";
@@ -339,7 +340,7 @@ async function journals(root: string) {
 			.map(line => JSON.parse(line) as FileEntry);
 		const header = entries[0];
 		if (header?.type !== "session") continue;
-		const state = entries.findLast((entry): entry is ContextChangeEntry => entry.type === "context_change");
+		const state = entries.findLast((entry): entry is ContextChangeEntry => entry.type === "login_change");
 		result.push({ file, header, state, entries });
 	}
 	return result;
@@ -407,7 +408,7 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		ansi: app.ansi(),
 		requests: fixture.requests.length,
 		journal: (await journals(profile.root)).map(({ header, state }) => ({
-			binding: header.contextBinding,
+			binding: header.loginBinding,
 			namespace: state?.namespace,
 		})),
 	});
@@ -459,8 +460,8 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 			"configured model and context guidance",
 			view => view.includes("OpenAI · LiteLLM") && view.includes("Optional F5 XC setup"),
 		);
-		await app.command("/context");
-		await app.wait("Choose a profile");
+		await app.command("/login");
+		await app.wait(loginPickerLabel);
 		app.send(enter);
 		await app.wait("Search managed tenants:");
 		app.send(enter);
@@ -488,8 +489,8 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 			async () =>
 				(await journals(profile.root)).find(
 					({ header, state }) =>
-						header.contextBinding?.profileId === profileIds.delegated &&
-						header.contextBinding.tenant.kind === "operating" &&
+						header.loginBinding?.profileId === profileIds.delegated &&
+						header.loginBinding.tenant.kind === "operating" &&
 						state?.namespace === "west",
 				),
 			"operating west journal",
@@ -517,15 +518,15 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 			async () =>
 				(await journals(profile.root)).find(
 					({ header, state }) =>
-						header.contextBinding?.profileId === profileIds.delegated &&
-						header.contextBinding.tenant.kind === "managed" &&
-						header.contextBinding.tenant.tenantId === "alpha-id" &&
+						header.loginBinding?.profileId === profileIds.delegated &&
+						header.loginBinding.tenant.kind === "managed" &&
+						header.loginBinding.tenant.tenantId === "alpha-id" &&
 						state?.managedRoute === "alpha",
 				),
 			"managed alpha journal",
 		);
-		await app.command("/context");
-		await app.wait("Choose a profile");
+		await app.command("/login");
+		await app.wait(loginPickerLabel);
 		app.send("Operating tenant");
 		await app.wait("Search: Operating tenant");
 		await app.wait("Enter: use saved scope");
@@ -534,16 +535,16 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		const resumed = await journals(profile.root);
 		assert.equal(resumed.filter(({ state }) => state?.namespace === "west").length, 1);
 		assert.equal(resumed.find(({ state }) => state?.namespace === "west")?.header.id, west.header.id);
-		await app.command("/context");
-		await app.wait("Choose a profile");
+		await app.command("/login");
+		await app.wait(loginPickerLabel);
 		await edit("profile", "Search: ", "1", "2", "7");
 		app.send(esc);
 		await app.wait(
 			"cleared profile search",
-			view => view.includes("Choose a profile") && !view.includes("Search: 127"),
+			view => view.includes(loginPickerLabel) && !view.includes("Search: 127"),
 		);
 		app.send(esc);
-		await app.wait("closed profile", view => !view.includes("Choose a profile"));
+		await app.wait("closed profile", view => !view.includes(loginPickerLabel));
 		await app.command("/model");
 		await app.wait("Model providers");
 		app.send(down, enter);
@@ -679,7 +680,12 @@ async function runInventoryNavigation(fixture: Fixture, profile: Profile) {
 	`,
 	);
 	profile.env.BUN_OPTIONS = `--preload ${preload}`;
-	const app = terminalSession(profile, ["--context", profileIds.delegated, "--model-family", "openai-codex/openai"]);
+	const app = terminalSession(profile, [
+		"--login-profile",
+		profileIds.delegated,
+		"--model-family",
+		"openai-codex/openai",
+	]);
 	const command = "/inventory waap load-balancers http-load-balancers";
 	const click = (label: string) => {
 		const lines = app.screen().split("\n");
@@ -844,12 +850,16 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 	assert.equal(exit, 0, stderr);
 	assert.match(stdout, /^# HTTP Load Balancers\b/m, "Print mode must emit the local Markdown document");
 	assert.match(stdout, /array<string>/, "Print mode must emit the subsequent field lookup");
-	assert.deepEqual(fixture.requests.slice(firstRead), [], "Catalog print must work without any XC context or request");
+	assert.deepEqual(
+		fixture.requests.slice(firstRead),
+		[],
+		"Catalog print must work without any XC login profile or request",
+	);
 	assert.equal(fixture.modelRequests.slice(firstModel).filter(call => call.method === "POST").length, 0);
 	console.log("PASS Console URI in print mode without a model");
 	receipts.push({ name: "Console URI in print mode without a model", reads: 0, writes: 0, modelRequests: 0 });
 
-	profile.env[CONTEXT_HANDOFF_ENV] = serializeContextHandoff({
+	profile.env[LOGIN_HANDOFF_ENV] = serializeLoginHandoff({
 		selection: {
 			profileId: profileIds.delegated,
 			origin: fixture.server.url.origin,
@@ -929,9 +939,9 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 				const output = answer.content || JSON.stringify(answer.details);
 				assert.equal(typeof output, "string", name);
 				assert(String(output).replace(/\s+/g, " ").includes(rendered), `${name} journal result`);
-				assert.equal(journal.header.contextBinding?.profileId, profileIds.delegated, name);
+				assert.equal(journal.header.loginBinding?.profileId, profileIds.delegated, name);
 				assert.deepEqual(
-					journal.header.contextBinding?.tenant,
+					journal.header.loginBinding?.tenant,
 					managed ? { kind: "managed", tenantId: fixture.routes.alpha.id } : { kind: "operating" },
 					name,
 				);
@@ -1061,7 +1071,7 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 		assert(view.includes(status), "Live namespace is missing from the composer");
 	};
 	fixture.options.startupTranscript = true;
-	profile.env[CONTEXT_HANDOFF_ENV] = serializeContextHandoff({
+	profile.env[LOGIN_HANDOFF_ENV] = serializeLoginHandoff({
 		selection: {
 			profileId: profileIds.delegated,
 			origin: fixture.server.url.origin,
@@ -1182,7 +1192,7 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 	receipts.push({ name: "startup transcript replay", reads: fixture.requests.length, writes: 0 });
 }
 
-async function runScenarios(fixture: Fixture, profile: Profile, contexts: string) {
+async function runScenarios(fixture: Fixture, profile: Profile, loginProfilesDir: string) {
 	let app = terminalSession(profile, []);
 	const { options, requests, objects, server } = fixture;
 	const captureView = async (name: string, columns: number, rows: number) => {
@@ -1243,12 +1253,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			async () =>
 				(await journals(profile.root)).find(
 					({ header, state }) =>
-						header.contextBinding?.profileId === profileId &&
-						header.contextBinding.origin === origin &&
+						header.loginBinding?.profileId === profileId &&
+						header.loginBinding.origin === origin &&
 						(route === "operating"
-							? header.contextBinding.tenant.kind === "operating"
-							: header.contextBinding.tenant.kind === "managed" &&
-								header.contextBinding.tenant.tenantId === `${route}-id`) &&
+							? header.loginBinding.tenant.kind === "operating"
+							: header.loginBinding.tenant.kind === "managed" &&
+								header.loginBinding.tenant.tenantId === `${route}-id`) &&
 						state?.namespace === name &&
 						(route === "operating" || state.managedRoute === route),
 				),
@@ -1263,7 +1273,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			`${route} Administration Public IP Addresses projection`,
 		);
 	};
-	const applyProfile = (id = profileIds.delegated) => app.command(`/context activate ${id}`);
+	const applyProfile = (id = profileIds.delegated) => app.command(`/login activate ${id}`);
 	const switchTenant = async (selector: string, route: Route, name?: string) => {
 		const after = requests.length;
 		await app.command(`/tenant ${selector}`);
@@ -1318,7 +1328,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		const entries = await journals(profile.root);
 		const active = entries.filter(
 			({ header }) =>
-				header.contextBinding?.tenant.kind === "managed" && header.contextBinding.tenant.tenantId === "alpha-id",
+				header.loginBinding?.tenant.kind === "managed" && header.loginBinding.tenant.tenantId === "alpha-id",
 		);
 		assert.equal(active.length, 1);
 		assert.equal(active[0].state?.namespace, namespace);
@@ -1330,7 +1340,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		await app.ready();
 	};
 	const editProfile = async (id: string, token: string, origin?: string) => {
-		await app.command(`/context edit ${id}`);
+		await app.command(`/login edit ${id}`);
 		await app.wait("Operating tenant API URL");
 		if (origin) app.send("\x15", origin);
 		app.send(enter);
@@ -1349,8 +1359,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				app.send(esc);
 				await app.wait(
 					"composer after dismissing model setup",
-					view => view.includes("Command Center") && !view.includes("Add Model Provider"),
+					view => view.includes("idle") && !view.includes("Add Model Provider"),
 				);
+				await app.command("/login");
+				await app.wait(loginPickerLabel);
+				app.send(esc);
+				await closePicker(loginPickerLabel);
 				assert(!app.screen().includes("Tenant Overview"));
 				assert.equal(requests.length, 0);
 				options.familyCatalog = true;
@@ -1361,8 +1375,8 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		[
 			"bare context opens base profile and selects operating",
 			async () => {
-				await app.command("/context");
-				await app.wait("Choose a profile");
+				await app.command("/login");
+				await app.wait(loginPickerLabel);
 				app.send(enter);
 				await picker("alpha", "bravo");
 				assert.equal(
@@ -1445,13 +1459,13 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				const alpha = await journal("alpha", "alpha-only");
 				const workspace = alpha.header.cwd;
 				assert.equal(basename(workspace), "alpha-id");
-				assert.equal(workspace, join(alpha.header.contextBinding!.projectRoot, "tenants", "alpha-id"));
+				assert.equal(workspace, join(alpha.header.loginBinding!.projectRoot, "tenants", "alpha-id"));
 				await Bun.write(join(workspace, ".xcsh-uat-marker"), "alpha workspace");
-				const replayPicker = async (command: "/context" | "/tenant", query: string) => {
+				const replayPicker = async (command: "/login" | "/tenant", query: string) => {
 					await switchTenant("--operating", "operating", "operating-only");
 					await app.command(command);
-					if (command === "/context") {
-						await app.wait("Choose a profile");
+					if (command === "/login") {
+						await app.wait(loginPickerLabel);
 						app.send(enter);
 					}
 					await picker("alpha", "bravo");
@@ -1480,7 +1494,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					assert.equal(await readFile(join(restored.header.cwd, ".xcsh-uat-marker"), "utf8"), "alpha workspace");
 					await checkLoadBalancerScope("alpha", "alpha-only");
 				};
-				await replayPicker("/context", "alp");
+				await replayPicker("/login", "alp");
 				await replayPicker("/tenant", "alpha-id");
 			},
 		],
@@ -1601,8 +1615,8 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"base row reapply while managed waits and Escape retains managed journal",
 			async () => {
 				const before = await journal("alpha", "alpha-only");
-				await app.command("/context activate");
-				await app.wait("Choose a profile");
+				await app.command("/login activate");
+				await app.wait(loginPickerLabel);
 				const after = requests.length;
 				const baseSelected = (view: string) => view.includes("Enter: use profile");
 				for (let move = 0; move < 3 && !baseSelected(app.screen()); move++) {
@@ -1616,9 +1630,9 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				assert.equal(routeRequests(after, "operating").length, 0);
 				assert.equal(routeRequests(after, "bravo").length, 0);
 				app.send(esc);
-				await app.wait("Choose a profile");
+				await app.wait(loginPickerLabel);
 				app.send(esc);
-				await closePicker("Choose a profile");
+				await closePicker(loginPickerLabel);
 				await app.wait("alpha:alpha-only");
 				await list("alpha", "alpha-only");
 				assert.equal((await journal("alpha", "alpha-only")).header.id, before.header.id);
@@ -1977,10 +1991,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"editor handoff verifies its destination and routes the next request there",
 			async () => {
 				const prior = await journal("bravo", "bravo-only");
-				assert(prior.header.contextBinding && prior.state);
-				profile.env[CONTEXT_HANDOFF_ENV] = serializeContextHandoff({
+				assert(prior.header.loginBinding && prior.state);
+				profile.env[LOGIN_HANDOFF_ENV] = serializeLoginHandoff({
 					selection: {
-						...prior.header.contextBinding,
+						...prior.header.loginBinding,
 						namespace: prior.state.namespace,
 					},
 					suppressInherited: true,
@@ -1989,7 +2003,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				try {
 					await replay();
 				} finally {
-					delete profile.env[CONTEXT_HANDOFF_ENV];
+					delete profile.env[LOGIN_HANDOFF_ENV];
 				}
 				await app.wait("bravo:bravo-only");
 				await list("bravo", "bravo-only");
@@ -2044,7 +2058,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await list("operating", "operating-only");
 				options.discovery = "normal";
 				await Bun.write(
-					join(contexts, `${profileIds.plain}.json`),
+					join(loginProfilesDir, `${profileIds.plain}.json`),
 					JSON.stringify(savedProfile("plain", server.url.origin)),
 				);
 				await applyProfile(profileIds.plain);
@@ -2055,40 +2069,40 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("Delegated Access Standard is inactive");
 				await closePicker("Search managed tenants:");
 				assert(!requests.slice(plainAfter).some(request => request.path === MANAGED_TENANTS_PATH));
-				await app.command("/context activate 127");
-				await app.wait("Ambiguous context.");
+				await app.command("/login activate 127");
+				await app.wait("Ambiguous login profile.");
 			},
 		],
 		[
 			"wizard cancellation preserves outgoing scope and a saved profile can be applied later",
 			async () => {
-				const before = await readdir(contexts);
-				await app.command("/context create");
+				const before = await readdir(loginProfilesDir);
+				await app.command("/login create");
 				await app.wait("Operating tenant API URL");
 				app.send(esc);
 				await closePicker("Operating tenant API URL");
-				assert.deepEqual(await readdir(contexts), before);
-				await app.command("/context create");
+				assert.deepEqual(await readdir(loginProfilesDir), before);
+				await app.command("/login create");
 				await app.wait("Operating tenant API URL");
 				app.send(server.url.origin, enter);
 				await app.wait("API token");
 				app.send(credentials.wizard, enter);
 				await picker("alpha", "bravo");
-				assert.equal((await readdir(contexts)).length, before.length + 1);
+				assert.equal((await readdir(loginProfilesDir)).length, before.length + 1);
 				app.send(esc);
 				await closePicker("Search managed tenants:");
 				await list("operating", "operating-only", "plain");
-				const saved = (await readdir(contexts)).filter(file => !before.includes(file));
+				const saved = (await readdir(loginProfilesDir)).filter(file => !before.includes(file));
 				assert.equal(saved.length, 1);
 				wizardProfileId = saved[0].slice(0, -".json".length);
-				await app.command(`/context activate ${wizardProfileId}`);
+				await app.command(`/login activate ${wizardProfileId}`);
 				await picker("alpha", "bravo");
 				app.send(down, enter);
 				await app.wait("alpha:default");
 				await list("alpha", "alpha-only", "wizard");
 				await selectNamespace("alpha-only");
 				await journal("alpha", "alpha-only", wizardProfileId);
-				await app.command("/context -");
+				await app.command("/login -");
 				await app.wait("127:default");
 				await list("operating", "operating-only", "plain");
 			},
@@ -2097,13 +2111,13 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"profile reports, save-only edit, same-origin rotation and endpoint changes",
 			async () => {
 				const id = wizardProfileId;
-				const file = join(contexts, `${id}.json`);
+				const file = join(loginProfilesDir, `${id}.json`);
 				const before = await journal("alpha", "alpha-only", id);
 				for (const [command, title, line] of [
 					["show", "Profile details", `API URL: ${server.url.origin}`],
 					["validate", "Profile validation", "Checked: Operating tenant namespace access"],
 				]) {
-					await app.command(`/context ${command} ${id}`);
+					await app.command(`/login ${command} ${id}`);
 					await app.wait(title);
 					await app.wait(line);
 					assert.equal(app.screen().match(/Selector: /g)?.length, 1);
@@ -2116,7 +2130,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				assert.equal((await Bun.file(file).json()).apiToken, credentials.rotated);
 				await list("operating", "operating-only", "plain");
 
-				await app.command(`/context activate ${id}`);
+				await app.command(`/login activate ${id}`);
 				await picker("alpha", "bravo");
 				app.send(down, enter);
 				await app.wait("alpha:alpha-only");
@@ -2146,7 +2160,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 						(await journal("alpha", "alpha-only", id, replacement.url.origin)).header.id,
 						before.header.id,
 					);
-					await app.command(`/context delete ${id}`);
+					await app.command(`/login delete ${id}`);
 					await app.wait("Cannot delete the active profile.");
 					await applyProfile(profileIds.plain);
 					await app.wait("127:default");
@@ -2155,7 +2169,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				}
 
 				for (const confirm of [false, true]) {
-					await app.command(`/context delete ${id}`);
+					await app.command(`/login delete ${id}`);
 					await app.wait("Review context change");
 					app.send(...(confirm ? [down, enter] : [enter]));
 					await closePicker("Review context change");
@@ -2168,7 +2182,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"explicit startup selects operating and namespace hints follow verified inventory",
 			async () => {
 				const after = requests.length;
-				await replay("--context", profileIds.delegated);
+				await replay("--login-profile", profileIds.delegated);
 				await app.wait("127:default");
 				assert.equal(overviewRequests(after, "operating").length, 0);
 				assert.equal(
@@ -2242,7 +2256,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"tenant overview handles failures and repeats with mouse and keyboard at a narrow width",
 			async () => {
 				if (!app.resize) return;
-				await replay("--context", profileIds.delegated, "--tools", TENANT_OVERVIEW_TOOL);
+				await replay("--login-profile", profileIds.delegated, "--tools", TENANT_OVERVIEW_TOOL);
 				app.resize(44, 52);
 				const view = () => app.screen();
 				const click = (marker: string) => {
@@ -2642,9 +2656,9 @@ try {
 			profile.env.HOME = profile.root;
 			profile.env.PI_CONFIG_DIR = "config";
 			profile.env.NODE_EXTRA_CA_CERTS = certificate;
-			const contexts = join(profile.env.XDG_CONFIG_HOME, "xcsh", "contexts");
-			await mkdir(contexts, { recursive: true, mode: 0o700 });
-			const file = join(contexts, `${profileIds.delegated}.json`);
+			const loginProfilesDir = join(profile.env.XDG_CONFIG_HOME, "xcsh", "login-profiles");
+			await mkdir(loginProfilesDir, { recursive: true, mode: 0o700 });
+			const file = join(loginProfilesDir, `${profileIds.delegated}.json`);
 			const saved = JSON.stringify(savedProfile("delegated", fixture.server.url.origin));
 			await Bun.write(file, saved);
 			if (searchOnly) {
@@ -2656,7 +2670,7 @@ try {
 				fixture.options.familyCatalog = true;
 				await configureLiteLLM(fixture, profile);
 				const app = terminalSession(profile, [
-					"--context",
+					"--login-profile",
 					profileIds.delegated,
 					"--model-family",
 					"litellm/openai",
@@ -2683,7 +2697,7 @@ try {
 				}
 			} else if (consoleRouting) await runConsoleRouting(fixture, profile);
 			else if (startupTranscript) await runStartupTranscript(fixture, profile);
-			else await runScenarios(fixture, profile, contexts);
+			else await runScenarios(fixture, profile, loginProfilesDir);
 			assert.equal(await readFile(file, "utf8"), saved, "Session actions left the saved base profile intact");
 		} finally {
 			await rm(profile.root, { recursive: true, force: true });

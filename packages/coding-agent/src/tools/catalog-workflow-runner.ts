@@ -722,7 +722,7 @@ export class CatalogWorkflowRunnerTool
 			const baseUrl = inputParams.base_url ?? executionEnvironmentValue("XCSH_API_URL") ?? activeApiUrl ?? "";
 			if (!baseUrl) {
 				throw new ToolError(
-					"No base_url provided, XCSH_API_URL is not set, and no active tenant context. Run `/context activate <name>` or pass base_url.",
+					"No base_url provided, XCSH_API_URL is not set, and no active tenant context. Run `/login activate <name>` or pass base_url.",
 				);
 			}
 

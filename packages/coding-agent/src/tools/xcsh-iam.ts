@@ -3,7 +3,7 @@ import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { consoleContext, lookupConsole } from "../internal-urls/console-links";
 import iamDescription from "../prompts/tools/xcsh-iam.md" with { type: "text" };
-import { XCSH_CONTEXT_NAME } from "../services/xcsh-env";
+import { XCSH_LOGIN_PROFILE } from "../services/xcsh-env";
 import { type IamQuery, type IamToolReport, readIamReport, reuseIamList, validateIamQuery } from "../services/xcsh-iam";
 import { iamCollectionNames, iamCollections } from "../services/xcsh-iam-paths";
 import { xcshRequestScope } from "../services/xcsh-request-scope";
@@ -81,7 +81,7 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 					const scope = {
 						tenant: xcshRequestScope(snapshot, []).tenant ?? null,
 						contextName:
-							snapshot.authority === "context" ? (snapshot.environment[XCSH_CONTEXT_NAME] ?? null) : null,
+							snapshot.authority === "context" ? (snapshot.environment[XCSH_LOGIN_PROFILE] ?? null) : null,
 					};
 					const binding = iamBinding(snapshot);
 					if (binding && shown) {
@@ -135,10 +135,10 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 			if (
 				error instanceof Error &&
 				[
-					"The active XC context changed. Run the IAM report again.",
+					"The active XC login profile changed. Run the IAM report again.",
 					"Tenant-wide IAM reports are unavailable in this namespace-scoped session.",
-					"The active XC context does not match the requested IAM context.",
-					"Activate an XC context with a standard API token.",
+					"The active XC login profile does not match the requested IAM context.",
+					"Activate an XC login profile with a standard API token.",
 				].includes(error.message)
 			)
 				return failure(error.message);

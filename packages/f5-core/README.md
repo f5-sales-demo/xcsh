@@ -74,7 +74,7 @@ semantics; it is a trusted adapter, not an extension point for model input.
 
 ## Shared contexts
 
-Import `@f5-sales-demo/xcsh-f5-core/contexts` from a Node editor host. The
+Import `@f5-sales-demo/xcsh-f5-core/login` from a Node editor host. The
 `ProfileStore` uses the xcsh configuration directory and the same SQLite
 writer lock as the CLI. It validates v4 UUID profiles, checks revisions before
 writes, preserves v2 import and export, and uses the separate revision-bound
@@ -88,9 +88,9 @@ host. Call `prepareNamespaceReview`, display its target and proposed change,
 then pass the approved revision to `applyNamespaceReview` for revalidation,
 single dispatch and fresh verification.
 
-An editor can read `editorContextVersion` from `xcsh f5-core capabilities --json`
-before launching the RPC worker or terminal. Protocol version 1 accepts `XCSH_EDITOR_CONTEXT` encoded
-by `serializeContextHandoff`. xcsh opens the local profile store and verifies
+An editor can read `editorLoginVersion` from `xcsh f5-core capabilities --json`
+before launching the RPC worker or terminal. Protocol version 1 accepts `XCSH_EDITOR_LOGIN` encoded
+by `serializeLoginHandoff`. xcsh opens the local profile store and verifies
 the scope before creating its tenant session.
 
 ## Optional CLI enrichment

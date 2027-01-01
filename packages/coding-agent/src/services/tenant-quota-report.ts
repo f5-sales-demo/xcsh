@@ -365,7 +365,7 @@ export function quotaComparison(report: TenantQuotaReport, row: QuotaRow): strin
 }
 
 export function quotaRecovery(report: TenantQuotaReport): string | undefined {
-	if (report.usage.failure === "connection unavailable") return "Connect or activate a tenant with /context.";
+	if (report.usage.failure === "connection unavailable") return "Connect or activate a tenant with /login.";
 	if (report.usage.status === 401 || report.usage.status === 403)
 		return "Check quota read access for the selected tenant.";
 	if (report.usage.status !== 200) return "Retry /quotas to collect a fresh observation.";

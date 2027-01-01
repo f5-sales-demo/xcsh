@@ -8,7 +8,7 @@ import {
 	XCSH_API_TOKEN,
 	XCSH_API_URL,
 	XCSH_CONSOLE_PASSWORD,
-	XCSH_CONTEXT_NAME,
+	XCSH_LOGIN_PROFILE,
 	XCSH_NAMESPACE,
 	XCSH_TENANT,
 	XCSH_USERNAME,
@@ -22,17 +22,17 @@ describe("env name constants", () => {
 		expect(XCSH_TENANT).toBe("XCSH_TENANT");
 		expect(XCSH_USERNAME).toBe("XCSH_USERNAME");
 		expect(XCSH_CONSOLE_PASSWORD).toBe("XCSH_CONSOLE_PASSWORD");
-		expect(XCSH_CONTEXT_NAME).toBe("XCSH_CONTEXT_NAME");
+		expect(XCSH_LOGIN_PROFILE).toBe("XCSH_LOGIN_PROFILE");
 	});
 });
 
 describe("RESERVED_ENV_KEYS", () => {
-	it("contains the five control keys and excludes the auth keys", () => {
+	it("contains the login control keys and excludes the auth keys", () => {
 		expect(RESERVED_ENV_KEYS.has(XCSH_API_URL)).toBe(true);
 		expect(RESERVED_ENV_KEYS.has(XCSH_API_TOKEN)).toBe(true);
 		expect(RESERVED_ENV_KEYS.has(XCSH_NAMESPACE)).toBe(true);
 		expect(RESERVED_ENV_KEYS.has(XCSH_TENANT)).toBe(true);
-		expect(RESERVED_ENV_KEYS.has(XCSH_CONTEXT_NAME)).toBe(true);
+		expect(RESERVED_ENV_KEYS.has(XCSH_LOGIN_PROFILE)).toBe(true);
 		// Auth credentials are generic env entries, NOT reserved.
 		expect(RESERVED_ENV_KEYS.has(XCSH_USERNAME)).toBe(false);
 		expect(RESERVED_ENV_KEYS.has(XCSH_CONSOLE_PASSWORD)).toBe(false);
@@ -78,7 +78,8 @@ describe("isInjectableContextEnvKey", () => {
 		expect(isInjectableContextEnvKey(XCSH_API_TOKEN)).toBe(false);
 		expect(isInjectableContextEnvKey(XCSH_NAMESPACE)).toBe(false);
 		expect(isInjectableContextEnvKey(XCSH_TENANT)).toBe(false);
-		expect(isInjectableContextEnvKey(XCSH_CONTEXT_NAME)).toBe(false);
+		expect(isInjectableContextEnvKey(XCSH_LOGIN_PROFILE)).toBe(false);
+		expect(isInjectableContextEnvKey("XCSH_EDITOR_LOGIN")).toBe(false);
 	});
 
 	it("refuses every non-XCSH key — including process/interpreter hijack vars", () => {

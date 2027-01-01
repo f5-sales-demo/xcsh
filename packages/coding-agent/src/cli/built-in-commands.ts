@@ -6,7 +6,7 @@ export const commands: CommandEntry[] = [
 	{ name: "cve", load: () => import("../commands/cve").then(m => m.default) },
 	{ name: "waf", load: () => import("../commands/waf").then(m => m.default) },
 	{ name: "f5-core", load: () => import("../commands/f5-core").then(m => m.default) },
-	{ name: "context", load: () => import("../commands/context").then(m => m.default) },
+	{ name: "login", load: () => import("../commands/login").then(m => m.default) },
 	{ name: "request", load: () => import("../commands/request").then(m => m.default) },
 	{ name: "blindfold", load: () => import("../commands/blindfold").then(m => m.default) },
 	{ name: "remote-control", load: () => import("../commands/remote-control").then(m => m.default) },

@@ -393,7 +393,7 @@ export class LoopbackBridgeTransport implements ConfigurableTransport {
 			tenant: typeof a.tenant === "string" ? a.tenant : null,
 			env: typeof a.env === "string" ? a.env : null,
 			sessionId: typeof a.sessionId === "string" ? a.sessionId : null,
-			contextBound: a.contextBound === true,
+			loginBound: a.loginBound === true,
 			// serveKind: only the two known kinds are honoured; anything else (missing,
 			// unknown string) → null, which the requireServeKind filter rejects.
 			serveKind: a.serveKind === "office" || a.serveKind === "browser" ? a.serveKind : null,

@@ -81,7 +81,7 @@ needed until the review and release checks finish.
 
 ## Live XC acceptance
 
-With the verified prototype on the managed MacBook, bind the requested saved XC context and
+With the verified prototype on the managed MacBook, bind the requested saved XC login profile and
 namespace through xcsh, select the family, and run the agreed read-only live requests at High
 reasoning. Record the selected tier, transport, effort, tool status, and whether the answer is
 visible in Herdr. Store no live resource names or raw API responses in the comparison report.

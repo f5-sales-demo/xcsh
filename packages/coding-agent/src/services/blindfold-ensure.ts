@@ -120,7 +120,7 @@ export async function ensureBlindfold(
 		origin.pathname !== "/"
 	)
 		throw new Error("Tenant API URL must be an HTTPS origin");
-	if (args.contextName && args.contextName !== options.env.XCSH_CONTEXT_NAME)
+	if (args.expectLoginProfile && args.expectLoginProfile !== options.env.XCSH_LOGIN_PROFILE)
 		throw new Error("Blindfold context mismatch");
 	const fetcher = options.fetch ?? fetch;
 	const request = async (method: string, url: string, body?: Record<string, unknown>, requestSignal?: AbortSignal) => {

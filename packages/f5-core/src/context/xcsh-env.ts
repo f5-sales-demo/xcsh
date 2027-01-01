@@ -8,12 +8,13 @@ import {
 	AUTH_ENV_KEYS,
 	isInjectableContextEnvKey,
 	isSensitiveEnvKey,
+	LOGIN_HANDOFF_ENV,
 	RESERVED_ENV_KEYS,
 	SECRET_ENV_PATTERNS,
 	XCSH_API_TOKEN,
 	XCSH_API_URL,
 	XCSH_CONSOLE_PASSWORD,
-	XCSH_CONTEXT_NAME,
+	XCSH_LOGIN_PROFILE,
 	XCSH_NAMESPACE,
 	XCSH_TENANT,
 	XCSH_USERNAME,
@@ -28,18 +29,19 @@ export {
 	XCSH_API_TOKEN,
 	XCSH_API_URL,
 	XCSH_CONSOLE_PASSWORD,
-	XCSH_CONTEXT_NAME,
+	XCSH_LOGIN_PROFILE,
 	XCSH_NAMESPACE,
 	XCSH_TENANT,
 	XCSH_USERNAME,
 };
 
 export const RESERVED_ENV_MESSAGES: Readonly<Record<string, string>> = {
+	[LOGIN_HANDOFF_ENV]: "The editor login handoff is supplied by the host and cannot be set in a profile.",
 	[XCSH_NAMESPACE]: `${XCSH_NAMESPACE} is managed by the session. Use /namespace <value> to change it.`,
-	[XCSH_API_URL]: `${XCSH_API_URL} is saved on the connection. Use /context edit SELECTOR to change it.`,
-	[XCSH_API_TOKEN]: `${XCSH_API_TOKEN} is saved on the connection. Use /context edit SELECTOR to rotate the API key.`,
+	[XCSH_API_URL]: `${XCSH_API_URL} is saved on the connection. Use /login edit SELECTOR to change it.`,
+	[XCSH_API_TOKEN]: `${XCSH_API_TOKEN} is saved on the connection. Use /login edit SELECTOR to rotate the API key.`,
 	[XCSH_TENANT]: `${XCSH_TENANT} is read-only (derived from apiUrl). It cannot be set directly.`,
-	[XCSH_CONTEXT_NAME]: `${XCSH_CONTEXT_NAME} is read-only (injected by ContextService on activation). It cannot be set directly.`,
+	[XCSH_LOGIN_PROFILE]: `${XCSH_LOGIN_PROFILE} is read-only (injected by ContextService on activation). It cannot be set directly.`,
 };
 
 /**

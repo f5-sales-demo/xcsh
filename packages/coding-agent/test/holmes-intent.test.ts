@@ -69,11 +69,11 @@ function applySavedFixture(
 	namespace = "demo",
 ) {
 	const tenant = new URL(origin).hostname.split(".")[0];
-	session.settings.override("xcsh.contextAuthority", "context");
+	session.settings.override("xcsh.loginAuthority", "profile");
 	session.settings.override("bash.environment", {
 		XCSH_API_URL: origin,
 		XCSH_API_TOKEN: token,
-		XCSH_CONTEXT_NAME: "fixture",
+		XCSH_LOGIN_PROFILE: "fixture",
 		XCSH_TENANT: tenant,
 		XCSH_NAMESPACE: namespace,
 	});
@@ -1262,12 +1262,12 @@ describe("Holmes initial intent", () => {
 			expect(requests).toHaveLength(3);
 
 			await session.prompt(missingQuestion);
-			session.settings.override("xcsh.contextAuthority", "context");
+			session.settings.override("xcsh.loginAuthority", "profile");
 			session.settings.override("bash.environment", {
 				XCSH_API_URL: server.url.origin,
 				XCSH_API_TOKEN: "changed-authorization",
 				XCSH_NAMESPACE: "demo",
-				XCSH_CONTEXT_NAME: "another-profile",
+				XCSH_LOGIN_PROFILE: "another-profile",
 			});
 			await session.prompt("Use namespace demo.");
 			expect(requests).toHaveLength(3);
@@ -1796,11 +1796,11 @@ for (const family of MODEL_FAMILY_IDS) {
 			};
 			Object.defineProperty(session, "contextService", { value: context });
 			const origin = "https://fixture.console.ves.volterra.io";
-			session.settings.override("xcsh.contextAuthority", "context");
+			session.settings.override("xcsh.loginAuthority", "profile");
 			session.settings.override("bash.environment", {
 				XCSH_API_URL: origin,
 				XCSH_API_TOKEN: "fixture-context-token",
-				XCSH_CONTEXT_NAME: "fixture",
+				XCSH_LOGIN_PROFILE: "fixture",
 				XCSH_TENANT: "fixture",
 				XCSH_NAMESPACE: namespace,
 			});
@@ -1864,7 +1864,7 @@ for (const family of MODEL_FAMILY_IDS) {
 			expect(provider).toEqual([]);
 			expect(session.messages.at(-1)).toMatchObject({
 				role: "custom",
-				content: expect.stringContaining("Select it with /context or /tenant"),
+				content: expect.stringContaining("Select it with /login or /tenant"),
 			});
 			await session.prompt("Which tenant am I operating in?");
 			expect(session.messages.at(-1)).toMatchObject({
@@ -3341,7 +3341,7 @@ test("ordered context regression observes tool dispatch, scope, and visible resu
 			if (current !== step.context) {
 				current = step.context;
 				if (current === "none") {
-					session.settings.override("xcsh.contextAuthority", "environment");
+					session.settings.override("xcsh.loginAuthority", "environment");
 					session.settings.override("bash.environment", {});
 				} else {
 					const namespace = current === "staging" ? "staging" : "demo";
@@ -3663,8 +3663,8 @@ function changeFixtureScope(
 
 function scopeChangeGuidance(change: ScopeChange): string {
 	return change === "removed" || change === "expired"
-		? "Select an authenticated F5 XC context"
-		: "active F5 XC context or namespace changed";
+		? "Select an authenticated F5 XC login profile"
+		: "active F5 XC login profile or namespace changed";
 }
 
 test.each(scopeChanges)("a scoped turn stops before fallback inference after its context becomes %s", async change => {
@@ -3907,7 +3907,7 @@ test("conversation discovers scoped tools only in an authenticated applied conte
 		});
 		await check("delegated", true);
 
-		session.settings.override("xcsh.contextAuthority", "environment");
+		session.settings.override("xcsh.loginAuthority", "environment");
 		session.settings.override("bash.environment", {});
 		status.mockReturnValue(initialStatus);
 		await check("removed", false);

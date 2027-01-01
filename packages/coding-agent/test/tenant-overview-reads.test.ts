@@ -75,7 +75,7 @@ async function fixture<T>(
 		environment: {
 			XCSH_API_TOKEN: apiToken,
 			XCSH_API_URL: server.url.origin,
-			XCSH_CONTEXT_NAME: "fixture",
+			XCSH_LOGIN_PROFILE: "fixture",
 			XCSH_NAMESPACE: "default",
 		},
 	};

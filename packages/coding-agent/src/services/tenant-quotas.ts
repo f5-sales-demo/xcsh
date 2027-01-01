@@ -18,7 +18,7 @@ import {
 	type TenantQuotaIntent,
 } from "./tenant-quota-intent";
 import { assertDelegatedRequest } from "./xcsh-delegated-access";
-import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "./xcsh-env";
+import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL, XCSH_LOGIN_PROFILE, XCSH_NAMESPACE } from "./xcsh-env";
 
 export interface TenantQuotaCheck {
 	key: string;
@@ -44,7 +44,7 @@ type QuotaSession = Pick<SessionManager, "getSessionId"> &
 
 const environmentScope = randomUUID();
 const observationEntry = "xcsh_quota_observation";
-const changedScope = "The XC context or conversation changed. Run the quota request again.";
+const changedScope = "The XC login profile or conversation changed. Run the quota request again.";
 
 function tenantQuotaScope(snapshot: ContextExecutionSnapshot): string {
 	const base = snapshot.environment[XCSH_API_URL];
@@ -53,7 +53,7 @@ function tenantQuotaScope(snapshot: ContextExecutionSnapshot): string {
 		.update(
 			JSON.stringify([
 				snapshot.authority === "context" ? "context" : environmentScope,
-				snapshot.environment[XCSH_CONTEXT_NAME],
+				snapshot.environment[XCSH_LOGIN_PROFILE],
 				url ? url.origin + url.pathname.replace(/\/+$/, "") : "",
 				snapshot.delegatedTenant?.tenantId,
 				snapshot.scimBinding,

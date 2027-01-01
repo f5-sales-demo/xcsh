@@ -90,7 +90,8 @@ export async function inspectCsd(capture: NetworkCapture, settings: Settings | u
 	const observation = { startedAt: capture.startedAt, endedAt: capture.endedAt };
 	const base = { domain, observation, browser, alertDelivery: "unverified" };
 	const inconclusive = (reason: string) => ({ ...base, conclusion: "inconclusive", reason });
-	if (!settings || !capture.endedAt) return inconclusive("An active XC context and a stopped capture are required.");
+	if (!settings || !capture.endedAt)
+		return inconclusive("An active XC login profile and a stopped capture are required.");
 	const execution = captureXcshToolExecution(settings);
 	const env = execution.environment;
 	const apiUrl = env[XCSH_API_URL];
@@ -155,7 +156,7 @@ export async function inspectCsd(capture: NetworkCapture, settings: Settings | u
 	]);
 	signal.throwIfAborted();
 	if (!isUnchangedConsoleExecution(settings, execution))
-		return inconclusive("The /context changed during the XC reads.");
+		return inconclusive("The /login changed during the XC reads.");
 	const scriptHosts = new Set(
 		capture.entries.filter(row => row.type === "Script").map(row => new URL(row.url).hostname),
 	);

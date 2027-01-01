@@ -154,7 +154,7 @@ def run_turn(lab, pane, journal, wire, prompt, *, method, rows) -> None:
     require(
         messages[-1].get("stopReason") == "stop"
         and sum(message.get("role") == "user" for message in messages) == 1
-        and not any(entry.get("type") == "context_change" for entry in entries),
+        and not any(entry.get("type") == "login_change" for entry in entries),
         "the conversation did not settle in the verified context",
     )
     certificate_calls = [

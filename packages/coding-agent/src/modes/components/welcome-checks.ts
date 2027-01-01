@@ -230,9 +230,9 @@ export function mapContextStatus(status: WelcomeContextStatus): ServiceStatus {
 		case "connected":
 			return { name: "F5 XC Context", state: "connected" };
 		case "no_context":
-			return { name: "F5 XC Context", state: "unauthenticated", hint: "run: /context create" };
+			return { name: "F5 XC Context", state: "unauthenticated", hint: "run: /login create" };
 		case "auth_error":
-			return { name: "F5 XC Context", state: "unauthenticated", hint: "run: /context" };
+			return { name: "F5 XC Context", state: "unauthenticated", hint: "run: /login" };
 		case "offline":
 			switch (status.errorClass) {
 				case "network":
@@ -240,7 +240,7 @@ export function mapContextStatus(status: WelcomeContextStatus): ServiceStatus {
 				case "url_not_found":
 					return { name: "F5 XC Context", state: "unauthenticated", hint: "tenant URL not found" };
 				default:
-					return { name: "F5 XC Context", state: "unauthenticated", hint: "run: /context" };
+					return { name: "F5 XC Context", state: "unauthenticated", hint: "run: /login" };
 			}
 	}
 }

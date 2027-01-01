@@ -20,10 +20,10 @@ export interface SavedSelection {
 	readonly namespace: string;
 }
 
-export const CONTEXT_HANDOFF_VERSION = 1;
-export const CONTEXT_HANDOFF_ENV = "XCSH_EDITOR_CONTEXT";
+export const LOGIN_HANDOFF_VERSION = 2;
+export { LOGIN_HANDOFF_ENV } from "@f5-sales-demo/pi-utils/xcsh-env-names";
 
-export interface ContextHandoff {
+export interface LoginHandoff {
 	readonly selection: SavedSelection | null;
 	readonly suppressInherited: boolean;
 }
@@ -47,26 +47,26 @@ export function parseSavedSelection(value: unknown): SavedSelection {
 			namespace,
 		};
 	}
-	throw new ContextError("The saved editor context is invalid. Select a profile again.");
+	throw new ContextError("The saved editor login is invalid. Select a profile again.");
 }
 
-export function serializeContextHandoff({ selection, suppressInherited }: ContextHandoff): string {
+export function serializeLoginHandoff({ selection, suppressInherited }: LoginHandoff): string {
 	return JSON.stringify({
-		version: CONTEXT_HANDOFF_VERSION,
+		version: LOGIN_HANDOFF_VERSION,
 		selection: selection === null ? null : parseSavedSelection(selection),
 		suppressInherited,
 	});
 }
 
-export function parseContextHandoff(raw: string): ContextHandoff {
+export function parseLoginHandoff(raw: string): LoginHandoff {
 	try {
 		const { version, selection, suppressInherited } = JSON.parse(raw);
-		if (version === CONTEXT_HANDOFF_VERSION && typeof suppressInherited === "boolean")
+		if (version === LOGIN_HANDOFF_VERSION && typeof suppressInherited === "boolean")
 			return { selection: selection === null ? null : parseSavedSelection(selection), suppressInherited };
 	} catch {
 		// Malformed input can contain data that must not be echoed.
 	}
-	throw new ContextError("The editor context handoff is invalid or requires an xcsh upgrade.");
+	throw new ContextError("The editor login handoff is invalid or requires an xcsh upgrade.");
 }
 
 export async function verifyDraftCredentials(

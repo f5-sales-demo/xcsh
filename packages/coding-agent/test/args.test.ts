@@ -99,9 +99,9 @@ describe("parseArgs", () => {
 			expect(result.provider).toBe("openai");
 		});
 
-		test("parses --context", () => {
-			const result = parseArgs(["--context", "example-corp"]);
-			expect(result.context).toBe("example-corp");
+		test("parses --login-profile", () => {
+			const result = parseArgs(["--login-profile", "example-corp"]);
+			expect(result.loginProfile).toBe("example-corp");
 		});
 
 		test("parses --model", () => {
@@ -307,7 +307,7 @@ describe("parseArgs", () => {
 			for (const [name, value] of [
 				["model", "opus"],
 				["provider", "anthropic"],
-				["context", "example-corp"],
+				["login-profile", "example-corp"],
 				["thinking", "high"],
 				["mode", "json"],
 				["session-dir", "/tmp/s"],

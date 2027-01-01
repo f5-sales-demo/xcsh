@@ -35,8 +35,8 @@ import { writeToolRenderer } from "./write";
 import { xcshAIAssistantRenderer } from "./xcsh-ai-assistant-renderer";
 import { xcshApiToolRenderer } from "./xcsh-api-renderer";
 import { xcshBlindfoldRenderer } from "./xcsh-blindfold-renderer";
-import { xcshContextToolRenderer } from "./xcsh-context-renderer";
 import { xcshIamRenderer } from "./xcsh-iam-renderer";
+import { xcshContextToolRenderer } from "./xcsh-login-renderer";
 import { PROJECT_DOCS_TOOL } from "./xcsh-project-docs";
 import { projectDocsRenderer } from "./xcsh-project-docs-renderer";
 import { xcshTenantOverviewRenderer } from "./xcsh-tenant-overview";
@@ -91,7 +91,7 @@ export const toolRenderers: Record<string, ToolRenderer> = {
 	domain_challenge_pending: domainChallengeRenderer as ToolRenderer,
 	[TENANT_OVERVIEW_TOOL]: xcshTenantOverviewRenderer as ToolRenderer,
 	xcsh_quotas: xcshTenantQuotasRenderer as ToolRenderer,
-	xcsh_context: xcshContextToolRenderer,
+	xcsh_login: xcshContextToolRenderer,
 	xcsh_blindfold: xcshBlindfoldRenderer,
 	xcsh_ai_assistant: xcshAIAssistantRenderer as ToolRenderer,
 };

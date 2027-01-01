@@ -129,7 +129,7 @@ export class ContextPicker extends Container {
 		const command = this.#selection.action(commands);
 		const profileFocused = this.#selection.state.group === "results";
 		if (width < 4 || height < 4) {
-			return height > 0 ? [truncateToWidth("Choose a profile", width)] : [];
+			return height > 0 ? [truncateToWidth("Choose an F5 login profile", width)] : [];
 		}
 		const warnings = this.directoryWarnings
 			.flatMap(warning => wrapTextWithAnsi(theme.fg("warning", cleanProfileText(warning)), inner))
@@ -145,7 +145,7 @@ export class ContextPicker extends Container {
 		return selectorFrame(
 			width,
 			height,
-			"Choose a profile",
+			"Choose an F5 login profile",
 			"",
 			[...this.#search.render(inner, "Search: "), ...warnings],
 			body.length ? body : [selectorProse(this.#search.getValue() ? "No matches" : "No saved profiles", "muted")],

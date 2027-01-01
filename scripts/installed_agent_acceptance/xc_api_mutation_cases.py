@@ -214,7 +214,7 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
             facts=(answer.rstrip("."),),
             card=CardEvidence(
                 f"Configuration read · Certificate {outcome}",
-                (expanded, "Next check in the same XC context"),
+                (expanded, "Next check in the same XC login profile"),
             ),
         )
 

@@ -917,7 +917,7 @@ export class ToolExecutionComponent extends Container {
 		if (this.#toolName === "xcsh_iam" && !pending && !this.#incomplete && result?.isError && !iamCard)
 			return toolRenderers.xcsh_iam.renderResult(result, { expanded: false, isPartial: false }, theme).render(width);
 		const view = tlsCard || iamCard ? undefined : this.#pluginDisclosureView(width, false);
-		const context = this.#toolName === "xcsh_context" ? this.#contextDisclosure(false, width)[0] : undefined;
+		const context = this.#toolName === "xcsh_login" ? this.#contextDisclosure(false, width)[0] : undefined;
 		const label = this.#disclosureSummary();
 		const status = this.#incomplete
 			? "incomplete"
@@ -1088,7 +1088,7 @@ export class ToolExecutionComponent extends Container {
 	#contextDisclosure(expanded: boolean, width: number): string[] {
 		if (!this.#result) return [];
 		try {
-			const lines = toolRenderers.xcsh_context
+			const lines = toolRenderers.xcsh_login
 				.renderResult(this.#result, { expanded, isPartial: this.#isPartial }, theme, this.#args)
 				.render(width);
 			return lines.map((line, index) => {
@@ -1152,7 +1152,7 @@ ${link.url}`,
 				: undefined;
 			if (question)
 				return lines.concat(new AnswerRecapComponent(question.recap, question.evidence, true).render(width));
-			if (this.#toolName === "xcsh_context") lines.push(...this.#contextDisclosure(true, width).slice(1));
+			if (this.#toolName === "xcsh_login") lines.push(...this.#contextDisclosure(true, width).slice(1));
 			let view = this.#pluginDisclosureView(width, true);
 			if (view) {
 				try {

@@ -1793,8 +1793,8 @@
         "explicit",
         "bundled"
       ],
-      "id": "xcsh/xcsh_context",
-      "name": "xcsh_context",
+      "id": "xcsh/xcsh_login",
+      "name": "xcsh_login",
       "origin": "builtin",
       "registered_in": [
         "progressive",

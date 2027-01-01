@@ -151,7 +151,7 @@ export function parseDeploymentScenario(input: unknown): DeploymentScenario {
 			}
 			if (metric === "csd" && (!input.xc || origin.protocol !== "https:" || !("equals" in expect)))
 				throw new Error(
-					"Client-Side Defense requires an HTTPS origin, an XC context and namespace, and equals true.",
+					"Client-Side Defense requires an HTTPS origin, an XC login profile and namespace, and equals true.",
 				);
 			if ("baseline" in expect && !input.baseline && input.phase !== "baseline")
 				throw new Error("This Chrome deployment check requires a baseline report.");

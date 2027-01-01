@@ -1834,7 +1834,7 @@
           "legacyConceptIds": [],
           "purpose": "Explain masked credential collection, validation and one review.",
           "readerQuestion": "How do I create or edit a saved context?",
-          "text": "Create or edit a context"
+          "text": "Create or edit a login profile"
         },
         {
           "evidence": [
@@ -1850,9 +1850,9 @@
             "lc-b8b2fb0a808558b7",
             "lc-a032be6e01743bc1"
           ],
-          "purpose": "Answer this question within Manage contexts and namespaces: Where is context data stored?.",
-          "readerQuestion": "Where is context data stored?",
-          "text": "Where is context data stored?"
+          "purpose": "Answer this question within Manage contexts and namespaces: Where are login profiles stored?.",
+          "readerQuestion": "Where are login profiles stored?",
+          "text": "Where are login profiles stored?"
         },
         {
           "evidence": [
@@ -1870,7 +1870,7 @@
           "legacyConceptIds": [],
           "purpose": "Explain how the active profile sets the execution environment.",
           "readerQuestion": "Which values does an applied profile supply?",
-          "text": "How does xcsh apply a context?"
+          "text": "How does xcsh apply a login profile?"
         },
         {
           "evidence": [
@@ -1883,7 +1883,7 @@
           "text": "Automate management"
         }
       ],
-      "path": "docs/en/f5-distributed-cloud/contexts-namespaces.mdx",
+      "path": "docs/en/f5-distributed-cloud/login-profiles-namespaces.mdx",
       "purpose": "Explain context and namespace state transitions and how to prove the active tenant scope safely.",
       "readerNeed": "Manage contexts and namespaces: Store tenant connections by ID, activate the intended context, and scope operations to a namespace.",
       "sourceAuthority": [

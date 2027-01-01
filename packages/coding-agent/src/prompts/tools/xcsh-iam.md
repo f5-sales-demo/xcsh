@@ -1,5 +1,5 @@
 Read-only F5 Distributed Cloud IAM reports for users, groups, roles, tenant
-access, API groups, and service credentials in the active XC context.
+access, API groups, and service credentials in the active XC login profile.
 
 Use overview for collection counts and availability. Use list for all matching
 inventory records. Use show with the canonical user ID or object name for

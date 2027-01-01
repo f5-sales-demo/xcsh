@@ -256,8 +256,8 @@ def main() -> int:
     ]
     if len(set(selected)) != len(selected) or not selected:
         parser.error("select distinct scenarios supported by this backend")
-    context_help = subprocess.run(  # noqa: S603 - resolved executable, read-only help
-        [str(args.executable), "context", "--help"],
+    login_help = subprocess.run(  # noqa: S603 - resolved executable, read-only help
+        [str(args.executable), "login", "--help"],
         capture_output=True,
         text=True,
         check=True,
@@ -270,7 +270,7 @@ def main() -> int:
         fingerprint,
         tls,
         token,
-        shared_profiles="--clear" in context_help.split(),
+        shared_profiles="--clear" in login_help.split(),
     )
     if args.quota_matrix:
         try:

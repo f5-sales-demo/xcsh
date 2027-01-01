@@ -2,7 +2,7 @@ import { spyOn } from "bun:test";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getXCSHDefaultContextPath, isContextId, SAVED_CONNECTION_VERSION } from "@f5-sales-demo/pi-utils";
+import { getXCSHDefaultLoginProfilePath, isContextId, SAVED_CONNECTION_VERSION } from "@f5-sales-demo/pi-utils";
 import type { Settings } from "../src/config/settings";
 import { captureNextContextExecution, contextExecutionScope } from "../src/services/context-execution";
 import { ContextService, type ContextStatus, type XCSHContext } from "../src/services/xcsh-context";
@@ -43,7 +43,7 @@ export async function saveContextFixture(service: ContextService, context: XCSHC
 }
 
 export function writeDefaultContextFixture(configDir: string, id: string): void {
-	const file = path.join(configDir, "contexts", `${id}.json`);
+	const file = path.join(configDir, "login-profiles", `${id}.json`);
 	let origin = "https://fixture.example.test";
 	if (isContextId(id) && fs.existsSync(file)) {
 		try {
@@ -53,7 +53,7 @@ export function writeDefaultContextFixture(configDir: string, id: string): void 
 		}
 	}
 	fs.mkdirSync(configDir, { recursive: true });
-	fs.writeFileSync(getXCSHDefaultContextPath(configDir), JSON.stringify({ id, origin }), { mode: 0o600 });
+	fs.writeFileSync(getXCSHDefaultLoginProfilePath(configDir), JSON.stringify({ id, origin }), { mode: 0o600 });
 }
 
 // Unit sessions that replace the HTTP client still model the authenticated saved
@@ -83,10 +83,10 @@ export function mockAuthenticatedFixtureStatus(service: ContextService, settings
 	spyOn(service, "getStatus").mockImplementation(() => {
 		const execution = captureNextContextExecution(settings);
 		const scope = contextExecutionScope(execution);
-		const { XCSH_CONTEXT_NAME, XCSH_TENANT, XCSH_NAMESPACE, XCSH_API_URL } = execution.environment;
-		if (!scope || !XCSH_CONTEXT_NAME || !XCSH_TENANT || !XCSH_NAMESPACE) return original();
+		const { XCSH_LOGIN_PROFILE, XCSH_TENANT, XCSH_NAMESPACE, XCSH_API_URL } = execution.environment;
+		if (!scope || !XCSH_LOGIN_PROFILE || !XCSH_TENANT || !XCSH_NAMESPACE) return original();
 		return {
-			...authenticatedFixtureStatus(XCSH_CONTEXT_NAME, XCSH_TENANT, XCSH_NAMESPACE),
+			...authenticatedFixtureStatus(XCSH_LOGIN_PROFILE, XCSH_TENANT, XCSH_NAMESPACE),
 			activeContextScope: scope,
 			activeContextUrl: XCSH_API_URL ?? null,
 		};

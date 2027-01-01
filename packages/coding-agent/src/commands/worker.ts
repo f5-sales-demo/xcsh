@@ -47,7 +47,7 @@ export function sessionInfoForWorker(): {
 	tenant: string | null;
 	env: string | null;
 	apiUrl: string | null;
-	contextBound: boolean;
+	loginBound: boolean;
 	sessionId: string | null;
 } {
 	// The tab session key this worker serves; echoed in hello_ack so the extension can
@@ -55,13 +55,13 @@ export function sessionInfoForWorker(): {
 	// the spawn env; an unbound spare advertises the "spare" sentinel.
 	const sessionId = boundIdentity?.sessionId ?? process.env.XCSH_SESSION_ID ?? "spare";
 	let apiUrl: string | null = null;
-	let contextBound = false;
+	let loginBound = false;
 	try {
 		apiUrl = ContextService.instance.activeApiUrl;
 		// A worker is "context-bound" when it has an active stored context (not just an env-derived apiUrl).
-		contextBound = ContextService.instance.getStatus().activeContextName != null;
+		loginBound = ContextService.instance.getStatus().activeContextName != null;
 	} catch {
-		/* ContextService not initialized — fall through to the tenant key; contextBound stays false. */
+		/* ContextService not initialized — fall through to the tenant key; loginBound stays false. */
 	}
 	apiUrl = apiUrl ?? process.env.XCSH_API_URL ?? null;
 	// Prefer the apiUrl-derived key (active context wins), but fall back to the
@@ -70,7 +70,7 @@ export function sessionInfoForWorker(): {
 	// extension drop the bridge and show "No xcsh running for this tenant" (#1872).
 	const tenantKey = boundIdentity?.tenantKey ?? process.env.XCSH_SESSION_TENANT ?? null;
 	const { tenant, env } = deriveTenantEnv(apiUrl, tenantKey);
-	return { tenant, env, apiUrl, contextBound, sessionId };
+	return { tenant, env, apiUrl, loginBound, sessionId };
 }
 
 /** Hard ceiling for draining an in-flight chat turn on SIGTERM before teardown (#1874). */

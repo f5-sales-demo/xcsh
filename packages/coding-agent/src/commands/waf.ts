@@ -7,7 +7,7 @@ export default class Waf extends Command {
 	static args = { action: Args.string({ required: true, options: ["coverage"] }) };
 	static flags = {
 		...assessmentFlags,
-		context: Flags.string({ required: true, description: "Saved F5 context selector" }),
+		"login-profile": Flags.string({ required: true, description: "Saved F5 login profile selector" }),
 		namespace: Flags.string({ required: true, description: "F5 namespace" }),
 		app: Flags.string({ required: true, description: "Application name or collection/name" }),
 	};
@@ -18,7 +18,7 @@ export default class Waf extends Command {
 			{
 				operation: "waf coverage",
 				query: flags.query!.trim(),
-				scope: { context: flags.context!, namespace: flags.namespace!, application: flags.app! },
+				scope: { context: flags["login-profile"]!, namespace: flags.namespace!, application: flags.app! },
 			},
 			{ snapshotIn: flags["snapshot-in"], snapshotOut: flags["snapshot-out"] },
 		);

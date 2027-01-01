@@ -5,13 +5,13 @@ import * as path from "node:path";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "context-cli-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
-async function invoke(args: string[], input = "", preload?: string, cwd = root) {
+async function invoke(args: string[], input = "", preload?: string, cwd = root, command = "login") {
 	const child = Bun.spawn(
 		[
 			process.execPath,
 			...(preload ? ["--preload", preload] : []),
 			path.resolve(import.meta.dir, "../src/cli.ts"),
-			"context",
+			command,
 			...args,
 		],
 		{
@@ -31,7 +31,7 @@ async function invoke(args: string[], input = "", preload?: string, cwd = root) 
 	]);
 	return { stdout, stderr, code };
 }
-describe("deterministic context CLI", () => {
+describe("deterministic login CLI", () => {
 	it("lists JSON without prompts or inference", async () => {
 		const result = await invoke(["--json"]);
 		expect(result.code).toBe(0);
@@ -49,14 +49,22 @@ describe("deterministic context CLI", () => {
 		expect(result.code).toBe(2);
 		expect(result.stdout).toBe("");
 	});
+	it("routes former F5 commands through ordinary unknown command handling", async () => {
+		for (const command of ["context", "logout"]) {
+			const result = await invoke(["--json"], "", undefined, root, command);
+			expect(result.code).toBe(1);
+			expect(result.stderr).toContain(`command ${command} not found`);
+		}
+		expect((await invoke(["openai"])).code).toBe(2);
+	});
 	it("imports stdin and masks ordinary JSON output", async () => {
 		const bundle = {
-			version: 2,
+			version: 3,
 			tokensMasked: false,
-			contexts: [
+			profiles: [
 				{
 					id: "627dadac-72f5-414f-a586-042fdbb6b244",
-					version: 4,
+					version: 5,
 					kind: "connection",
 					apiUrl: "https://tenant.example.test",
 					apiToken: "private-synthetic-token",
@@ -151,10 +159,10 @@ it("sets, validates and removes a dedicated SCIM token through the CLI", async (
 it("serializes two CLI writers and exposes the shared default from another project", async () => {
 	const makeBundle = (id: string) =>
 		JSON.stringify({
-			version: 2,
+			version: 3,
 			tokensMasked: false,
-			contexts: [
-				{ id, kind: "connection", version: 4, apiUrl: "https://race.example.test", apiToken: "synthetic-race-key" },
+			profiles: [
+				{ id, kind: "connection", version: 5, apiUrl: "https://race.example.test", apiToken: "synthetic-race-key" },
 			],
 		});
 	const ids = ["5489cbe5-6831-4225-92e2-fb9cdf643aff", "2909dfea-5d98-4ec2-b217-eed545db15cf"];

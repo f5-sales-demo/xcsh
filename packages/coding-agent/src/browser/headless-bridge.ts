@@ -59,7 +59,7 @@ export type HeadlessBridgeOptions =
 
 /**
  * Tenant identity for the `hello` handshake, contextless-friendly: the active
- * `/context` wins (its apiUrl + name), otherwise fall back to the `XCSH_API_URL`/
+ * `/login` wins (its apiUrl + name), otherwise fall back to the `XCSH_API_URL`/
  * `XCSH_SESSION_TENANT` env so the pane still learns which tenant this process
  * serves. Sync — the bridge calls it while answering `hello`. Mirrors the
  * interactive path in `main.ts` (there is no per-tab session id here).
@@ -68,21 +68,21 @@ export function sessionInfoForOfficeServe(): {
 	tenant: string | null;
 	env: string | null;
 	apiUrl: string | null;
-	contextBound: boolean;
+	loginBound: boolean;
 	sessionId: string | null;
 } {
 	let apiUrl: string | null = null;
-	let contextBound = false;
+	let loginBound = false;
 	try {
 		apiUrl = ContextService.instance.activeApiUrl;
-		contextBound = ContextService.instance.getStatus().activeContextName != null;
+		loginBound = ContextService.instance.getStatus().activeContextName != null;
 	} catch {
 		/* ContextService not initialized — env-only mode. */
 	}
 	apiUrl = apiUrl ?? process.env.XCSH_API_URL ?? null;
 	const tenantKey = process.env.XCSH_SESSION_TENANT ?? null;
 	const { tenant, env } = deriveTenantEnv(apiUrl, tenantKey);
-	return { tenant, env, apiUrl, contextBound, sessionId: null };
+	return { tenant, env, apiUrl, loginBound, sessionId: null };
 }
 
 /** Injectable seams (defaulted to the real ones) so the bootstrap is testable. */
@@ -107,7 +107,7 @@ const defaultDeps: HeadlessBridgeDeps = {
 		const { Settings, settings } = await import("../config/settings");
 		await Settings.init({ cwd });
 		// Init the ContextService singleton so sessionInfoForOfficeServe can read the
-		// active apiUrl once a /context is bound.
+		// active apiUrl once a /login is bound.
 		try {
 			ContextService.init(getXCSHConfigDir());
 		} catch {

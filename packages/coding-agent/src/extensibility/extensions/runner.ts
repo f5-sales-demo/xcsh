@@ -557,7 +557,7 @@ export class ExtensionRunner {
 			},
 			chromeConsole: async (action, signal) => {
 				const settings = this.settings;
-				if (!settings) throw new Error("Chrome Console requires an xcsh session with /context.");
+				if (!settings) throw new Error("Chrome Console requires an xcsh session with /login.");
 				const run = consoleToolCallId === undefined ? undefined : currentBrowserScreenshotRun();
 				if (run) {
 					return run.execute(signal, async active => {

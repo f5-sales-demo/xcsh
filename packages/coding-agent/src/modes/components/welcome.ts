@@ -6,7 +6,7 @@ import { selectorCompactRow, selectorFrame, selectorFrameContentWidth } from "./
 /**
  * Startup splash: the F5 logo under a ` xcsh vX.Y.Z ` title bar. Intentionally
  * static and status-free — session/provider/plugin status lives in on-demand
- * commands (/plugins, /context) so startup stays instant and never blocks or
+ * commands (/plugins, /login) so startup stays instant and never blocks or
  * live-updates. See docs/superpowers/specs for the fast-startup design.
  */
 // biome-ignore format: preserve ASCII art layout
