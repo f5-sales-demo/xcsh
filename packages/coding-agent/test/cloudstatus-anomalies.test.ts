@@ -20,7 +20,16 @@ test.each(developmentCases)("replays $id through public ingestion and rendering"
 	for (const fragment of fixture.fragments ?? []) expect(result.text).toContain(fragment);
 	for (const fragment of fixture.absent ?? []) expect(result.text).not.toContain(fragment);
 	if (!fixture.required.length && !fixture.fragments?.length) expect(result.text).toBe("");
-	expect(result.text.split("\n").filter(line => line.startsWith("- ")).length).toBeLessThanOrEqual(5);
+	const lines = result.text.split("\n");
+	expect(lines.filter(line => line.startsWith("- ")).length).toBeLessThanOrEqual(5);
+	if (fixture.id === "active-overflow") {
+		const overflow = lines.indexOf("- **Additional active disruptions**");
+		expect(overflow).toBeGreaterThanOrEqual(0);
+		expect(lines.slice(overflow + 1)).toEqual([
+			expect.stringMatching(/^ {2}- .*Active disruption 4/),
+			expect.stringMatching(/^ {2}- .*Active disruption 5/),
+		]);
+	}
 });
 
 test("separates recent recoveries, upcoming changes and adjacent routes", () => {
@@ -140,7 +149,7 @@ test.each([
 });
 
 test("skips model and credential requests for quiet and coverage-only results", async () => {
-	const route = testRoute("");
+	const route = { ...testRoute(""), selectDetails: true };
 	const authorize = () => {
 		throw new Error("Unexpected authorization");
 	};
@@ -196,7 +205,7 @@ test("an outage question sends only currently affected services to the summary m
 	const topics = cloudstatusSummaryTopics(question)!;
 	const brief = briefingFromSummary(body, F5_STATUSPAGE, now, true);
 	const scoped = selectCloudstatusEvidence(brief, {}, topics, "", question);
-	const route = testRoute('{"findings":["notice:mixed"]}');
+	const route = { ...testRoute('{"findings":["notice:mixed"]}'), selectDetails: true };
 	const signal = new AbortController().signal;
 	const result = await summarizeCloudstatusEvidence(scoped, signal, route);
 	expect(result.model?.failure).toBeUndefined();
@@ -227,3 +236,66 @@ test("an outage question sends only currently affected services to the summary m
 	expect(outcome.text).toBe("");
 	expect(route.sent).toHaveLength(1);
 });
+
+test.each([
+	{
+		body: "General project background.\n\nOnly customers using private resolvers need to act.\nSwitch secondary resolvers to dns-2.example.com before January 8.",
+		first: "Only customers using private resolvers need to act.",
+		second: "Switch secondary resolvers to dns-2.example.com before January 8.",
+	},
+	{
+		body: "General project background.\n\n- Requests may return HTTP 503 for up to 30 seconds.\n• Clients with backoff enabled can retry after the window.",
+		first: "Requests may return HTTP 503 for up to 30 seconds.",
+		second: "Clients with backoff enabled can retry after the window.",
+	},
+])("selects operationally relevant notice details from differently worded updates", async ({ body, first, second }) => {
+	const fixture = structuredClone(developmentCases.find(item => item.id === "scheduled-maintenance")!);
+	const feed = fixture.feeds["scheduled-maintenances/upcoming.json"] as {
+		scheduled_maintenances: { incident_updates: { body: string; status: string; display_at: string }[] }[];
+	};
+	feed.scheduled_maintenances[0]!.incident_updates = [
+		{ body, status: "scheduled", display_at: "2026-12-30T12:00:00Z" },
+	];
+	const request = {
+		...testRoute('{"findings":["notice:maint"],"details":{"notice:maint":["d2","d3"]}}'),
+		selectDetails: true,
+	};
+	const result = await replayCloudstatusFixture(fixture, new AbortController().signal, request);
+	expect("model" in result && result.model?.failure).toBeUndefined();
+	expect(result.text.split("\n")).toEqual([
+		"- **Scheduled DNS maintenance**  ",
+		"  Scheduled maintenance · 2027-01-09 05:00 UTC → 2027-01-09 11:00 UTC · [F5 source](<https://www.f5cloudstatus.com/incidents/maint>)  ",
+		"  DNS",
+		`  - ${first}`,
+		`  - ${second}`,
+	]);
+	expect(result.text).not.toContain("General project background.");
+	const input = JSON.parse(JSON.parse(request.sent[0]!).messages[0].content);
+	expect(input.question).toBe(fixture.question);
+	expect(input.revision).toBe("cloudstatus-relevance-v1");
+});
+
+test.each(['["d1"]', '["d999"]', '["d2","d2"]', '["Display a fabricated value"]'])(
+	"rejects invalid or cross-notice detail identifiers %s",
+	async ids => {
+		const withUpdates = {
+			...evidence,
+			question: "What F5 changes require an action?",
+			findings: evidence.findings.map((finding, index) => ({
+				...finding,
+				updates: [
+					{ at: "2026-12-30T12:00:00Z", status: "monitoring", body: `Evidence for notice ${index}`, affected: [] },
+				],
+			})),
+		};
+		const route = {
+			...testRoute(`{"findings":["two","one"],"details":{"two":${ids}}}`),
+			selectDetails: true,
+		};
+		const result = await summarizeCloudstatusEvidence(withUpdates, new AbortController().signal, route);
+		expect(result.model?.failure).toBe("invalid");
+		expect(result.picks.map(item => item.id)).toEqual(["one", "two"]);
+		expect(result.text).toContain("Check the allowlist.");
+		expect(result.text).not.toContain("Evidence for notice");
+	},
+);

@@ -1,8 +1,21 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
+import matrix from "../bench/capability-routing/cloudstatus-conversations.json";
 import development from "../bench/capability-routing/development.json";
+import {
+	analyzeCapabilityRequest,
+	prepareCapabilityNativeCall,
+	retrieveCapabilities,
+	validateCapabilitySelection,
+} from "../src/routing/capability-classification";
+import { recentCloudstatusRequest } from "../src/routing/cloudstatus-conversation";
+import type { CloudstatusRequest } from "../src/routing/cloudstatus-intent";
 import { cloudstatusIntent } from "../src/routing/cloudstatus-intent";
 import { isDocsQuestion } from "../src/routing/docs-intent";
+import { nativeClassifications } from "../src/routing/native-classifications";
 import { regionalEdgeMapIntent } from "../src/routing/regional-edge-intent";
+import type { CloudstatusTopic } from "../src/services/cloudstatus/anomalies";
+import { assistantMsg } from "./utilities";
 
 test.each(development.cloudstatus.positive)("routes %s to the typed native operation", (prompt, operation) => {
 	expect(cloudstatusIntent(prompt, false)?.operation).toBe(operation);
@@ -87,5 +100,85 @@ test("retains explicit geography in a world map request", () => {
 	expect(regionalEdgeMapIntent("Can you show me the world map of the Paris Regional Edges?")).toEqual({
 		operation: "regional_edges",
 		query: "Paris",
+	});
+});
+
+describe("Cloudstatus classifier matrix", () => {
+	const candidates = (["xcsh_cloudstatus", "xcsh_docs", "xcsh_map", "calc"] as const).map(nativeTool => {
+		const [intent, ...anchors] = nativeClassifications[nativeTool]!;
+		return { id: `native:${nativeTool}`, nativeTool, intent, anchors };
+	});
+	type Route = [string, string] | [string, string, readonly CloudstatusTopic[]];
+	type Turn = [string, Route[], string[]?, boolean?];
+
+	function check([question, expected, adjacent = []]: Turn, encounter: string, prior?: CloudstatusRequest) {
+		const request = analyzeCapabilityRequest(question, false, false, { cloudstatus: prior });
+		const result = retrieveCapabilities(request, candidates);
+		const choices = result.clauses.flatMap(({ clause }) => {
+			const tool = clause.cloudstatus
+				? "xcsh_cloudstatus"
+				: clause.documentation
+					? "xcsh_docs"
+					: regionalEdgeMapIntent(clause.text)
+						? "xcsh_map"
+						: /^calculate\b/i.test(clause.text)
+							? "calc"
+							: undefined;
+			return tool ? [{ id: `native:${tool}`, clause: clause.id, evidence: clause.text }] : [];
+		});
+		const matched = validateCapabilitySelection(result, JSON.stringify({ operations: choices }));
+		const calls = matched.reason === "accepted" ? matched.operations.map(prepareCapabilityNativeCall) : [];
+		const prepared = request.clauses.flatMap(clause => (clause.cloudstatus ? [clause.cloudstatus] : []));
+		const routes = prepared.map(
+			({ intent, topics }): Route =>
+				topics ? [intent.operation, intent.query ?? "", topics] : [intent.operation, intent.query ?? ""],
+		);
+		expect(routes, encounter).toEqual(expected);
+		const statusCalls = calls.filter(call => call?.name === "xcsh_cloudstatus");
+		expect(
+			statusCalls.map(call => [call?.arguments.operation, call?.arguments.query ?? ""]),
+			encounter,
+		).toEqual(expected.map(([operation, query]) => [operation, query]));
+		expect(
+			calls.filter(call => call?.name !== "xcsh_cloudstatus").map(call => call?.name.replace(/^xcsh_/, "")),
+			encounter,
+		).toEqual(adjacent);
+	}
+
+	test.each((matrix.cases as [string, ...Turn][]).map(([id, ...turn]) => ({ id, turn })))("$id", ({ id, turn }) => {
+		check(turn, id);
+	});
+	test.each(matrix.conversations as { id: string; turns: Turn[] }[])("$id", ({ id, turns }) => {
+		const history: AgentMessage[] = [];
+		for (const [index, turn] of turns.entries()) {
+			const [question, expected, , succeeded = true] = turn;
+			check(turn, `${id} turn ${index + 1}`, recentCloudstatusRequest(history));
+			history.push({ role: "user", content: question, timestamp: index });
+			for (const [position, [operation, query]] of expected.entries()) {
+				const toolCallId = `fixture-${index}-${position}`;
+				const toolName = "xcsh_cloudstatus";
+				const args = { operation, ...(query && { query }), provider: "f5" };
+				history.push(
+					{
+						...assistantMsg(""),
+						content: [{ type: "toolCall", id: toolCallId, name: toolName, arguments: args }],
+					},
+					{
+						role: "toolResult",
+						toolCallId,
+						toolName,
+						content: [],
+						isError: !succeeded,
+						timestamp: index,
+						details: {
+							type: "cloudstatus-briefing",
+							operation,
+							query,
+							...(operation === "history" ? { historySources: ["F5"] } : { briefing: { page: "F5" } }),
+						},
+					},
+				);
+			}
+		}
 	});
 });

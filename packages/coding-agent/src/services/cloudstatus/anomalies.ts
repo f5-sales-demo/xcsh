@@ -2,6 +2,7 @@ import { untilAborted } from "@f5-sales-demo/pi-utils";
 import {
 	currentFeeds,
 	F5_STATUSPAGE,
+	f5StatuspageSourceUrl,
 	findComponents,
 	historyFeeds,
 	type StatusBriefing,
@@ -56,9 +57,11 @@ export interface CloudstatusFinding {
 	end?: number;
 	source: string;
 	excerpt?: { id: string; text: string; required?: boolean };
+	updates?: StatusNotice["updates"];
 }
 
 export interface CloudstatusEvidence {
+	question?: string;
 	findings: CloudstatusFinding[];
 	coverage: string[];
 }
@@ -141,14 +144,8 @@ function clean(value: string, max = 200): string {
 }
 
 function noticeLink(notice: StatusNotice): string {
-	const url = URL.canParse(notice.link) ? new URL(notice.link) : undefined;
-	if (
-		url?.protocol === "https:" &&
-		!url.username &&
-		!url.password &&
-		(url.origin === F5_STATUSPAGE || url.hostname === "stspg.io")
-	)
-		return url.href;
+	const url = f5StatuspageSourceUrl(notice.link);
+	if (url) return url;
 	return /^[a-z0-9]{1,40}$/.test(notice.id) ? `${F5_STATUSPAGE}/incidents/${notice.id}` : F5_STATUSPAGE;
 }
 
@@ -349,6 +346,7 @@ export function selectCloudstatusEvidence(
 			scope: affectedScope,
 			source: noticeLink(notice),
 			excerpt: noticeExcerpt(notice, item.topic),
+			updates: notice.updates,
 		});
 	}
 
@@ -393,5 +391,5 @@ export function selectCloudstatusEvidence(
 			(a.topic === "recovery" ? (b.end ?? 0) - (a.end ?? 0) : (a.start ?? now) - (b.start ?? now)) ||
 			a.id.localeCompare(b.id),
 	);
-	return { findings, coverage: [...coverage] };
+	return { question, findings, coverage: [...coverage] };
 }

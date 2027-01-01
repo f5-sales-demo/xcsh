@@ -1,0 +1,77 @@
+import type { CloudstatusFinding } from "./anomalies";
+
+type Span = { id: string; text: string };
+type Update = { at: string; status: string; spans: Span[] };
+
+const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
+const spanLimit = 800;
+const updateLimit = 3;
+const noticeBudget = 4000;
+const requestBudget = 16_000;
+const maxSpans = 128;
+const maxNoticeSpans = 32;
+const displayBudget = 1000;
+const selectionLimit = 6;
+
+function plainText(text: string): string {
+	return text
+		.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+function* updateSpans(body: string): Iterable<string> {
+	for (const line of body.matchAll(/[^\r\n]+/g)) {
+		const text = plainText(line[0]);
+		if (!text) continue;
+		if (text.length <= spanLimit) {
+			yield text;
+			continue;
+		}
+		for (const part of segmenter.segment(text)) {
+			const sentence = part.segment.trim();
+			if (sentence && sentence.length <= spanLimit) yield sentence;
+		}
+	}
+}
+
+export function collectNoticeDetails(findings: CloudstatusFinding[]): Map<string, Update[]> {
+	const details = new Map<string, Update[]>();
+	let remaining = requestBudget;
+	let nextId = 1;
+	for (const finding of findings) {
+		const updates: Update[] = [];
+		let budget = Math.min(remaining, noticeBudget);
+		let spanBudget = Math.min(maxSpans - nextId + 1, maxNoticeSpans);
+		for (const update of (finding.updates ?? []).slice(0, updateLimit)) {
+			const spans: Span[] = [];
+			for (const text of updateSpans(update.body)) {
+				if (text.length > budget) continue;
+				spans.push({ id: `d${nextId++}`, text });
+				budget -= text.length;
+				remaining -= text.length;
+				spanBudget -= 1;
+				if (!budget || !spanBudget) break;
+			}
+			if (spans.length) {
+				updates.push({
+					at: plainText(update.at).slice(0, 40),
+					status: plainText(update.status).slice(0, 40),
+					spans,
+				});
+			}
+			if (!budget || !spanBudget) break;
+		}
+		if (updates.length) details.set(finding.id, updates);
+		if (!remaining || nextId > maxSpans) break;
+	}
+	return details;
+}
+
+export function selectNoticeDetails(updates: Update[], ids: unknown): string[] | undefined {
+	if (!Array.isArray(ids) || !ids.length || ids.length > selectionLimit || new Set(ids).size !== ids.length) return;
+	const spans = updates.flatMap(update => update.spans).filter(span => ids.includes(span.id));
+	if (spans.length !== ids.length) return;
+	const text = spans.map(span => span.text);
+	if (text.join(" ").length <= displayBudget) return text;
+}
