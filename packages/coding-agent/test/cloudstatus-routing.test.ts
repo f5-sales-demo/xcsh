@@ -25,6 +25,22 @@ test.each(development.cloudstatus.negative)("leaves %s outside Cloudstatus", pro
 	expect(cloudstatusIntent(prompt, false)).toBeUndefined();
 });
 
+test.each([
+	"What type and constraints does the F5 XC health check interval field have?",
+	"What is the default F5 XC health-check interval?",
+	"How does F5 Distributed Cloud use HTTP health checks for origins?",
+])("leaves the health-check configuration question %s on the documentation route", prompt => {
+	expect(cloudstatusIntent(prompt, false)).toBeUndefined();
+	expect(isDocsQuestion(prompt)).toBe(true);
+});
+
+test("keeps provider operational health questions on Cloudstatus", () => {
+	expect(cloudstatusIntent("What is the current health of F5 XC?", false)).toEqual({
+		operation: "briefing",
+		provider: "f5",
+	});
+});
+
 test("requires a configured override for another provider and preserves explicit F5 scope", () => {
 	expect(cloudstatusIntent("Are there any Azure service incidents today?", true)).toEqual({
 		operation: "incidents",

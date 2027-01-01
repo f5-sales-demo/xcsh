@@ -1431,6 +1431,92 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	15_000,
 );
 
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["/web/workspaces/big-ip-utilities/notifications/alerts", "system"],
+	["/web/workspaces/bot-defense/namespaces/fixture/notifications/alerts", "fixture"],
+])(
+	"verifies Alerts History only after inspecting its aggregation (%s)",
+	async (template, namespace) => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/fixture";
+		const history = `${template};scope=all`;
+		const path = namespace === "system" ? history : template;
+		const endpoint = `${prefix}/api/data/namespaces/${namespace}/alerts/history/aggregation`;
+		let currentPage: () => string | undefined = () => undefined;
+		let valid = true;
+		const body = JSON.stringify({
+			namespace,
+			filter: "",
+			start_time: "2026-12-31T22:30:00Z",
+			end_time: namespace === "system" ? "2026-12-31T22:35:00Z" : "2026-12-31T23:30:00Z",
+			aggs: {
+				dateAggregation_auto: {
+					date_aggregation: {
+						step: "auto",
+						sub_aggs: { SEVERITY_: { field_aggregation: { field: "SEVERITY" } } },
+					},
+				},
+			},
+		});
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path, currentPage: () => currentPage() },
+			fetch: (async url => {
+				const route = new URL(String(url)).pathname;
+				if (route === endpoint) return Response.json({}, { status: valid ? 200 : 503 });
+				if (route !== prefix + template) return new Response(null, { status: 404 });
+				return new Response(
+					`<main><h1>Alerts</h1><button role="tab" aria-selected="true">All Alerts</button></main>
+					<script>if (location.pathname.endsWith(";scope=all")) fetch(${JSON.stringify(endpoint)}, { method:"POST", headers:{"content-type":"application/json"},
+						body:${JSON.stringify(body)} }).then(reply => reply.json());</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template,
+						catalog,
+						mode: "managed_support",
+						signal: controller.signal,
+						timeout: { navigation: 3500, action: 2500 },
+						discover: false,
+					});
+				};
+				const verified = await visit();
+				expect(verified.result.outcome).toBe("page-rendered");
+				expect(verified.alertsHistoryInspected).toBe(true);
+				expect(verified.coverage.responses).toBe("complete");
+				valid = false;
+				const failed = await visit();
+				expect(failed.result.outcome).toBe("inconclusive");
+				expect(failed.alertsHistoryInspected).toBe(false);
+				expect(failed.coverage.responses).toBe("gap");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
+);
+
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"widens the survey viewport before hit-testing a tab that extends beyond the right edge",
 	async () => {
