@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
 
 STARTUP_TIMEOUT_SECONDS = 90
+DEC_AUTOWRAP_MODE = 7
 INPUT_READY = "\x1b[?2004h"
 EDITOR_BORDER = re.compile(r"^\+-(?: +\d+%|<)")
 
@@ -84,6 +85,7 @@ class Screen:
         self.row = self.col = 0
         self.saved = (0, 0)
         self.pending = ""
+        self.wraparound = True
         self._primary_screen: (
             tuple[list[list[str]], int, int, tuple[int, int]] | None
         ) = None
@@ -108,6 +110,10 @@ class Screen:
                     n = nums[0] if nums and nums[0] else 1
                     if private and nums == [1049]:
                         self.alternate_screen(command)
+                    elif (
+                        private and DEC_AUTOWRAP_MODE in nums and command in ("h", "l")
+                    ):
+                        self.wraparound = command == "h"
                     elif not private:
                         self.control(command, nums, n)
                     i += len(match.group(0))
@@ -140,8 +146,11 @@ class Screen:
                 self.col = min(self.cols - 1, (self.col // 8 + 1) * 8)
             elif ord(c) >= PRINTABLE_CHARACTER:
                 if self.col >= self.cols:
-                    self.col = 0
-                    self.row = min(self.rows - 1, self.row + 1)
+                    if self.wraparound:
+                        self.col = 0
+                        self.row = min(self.rows - 1, self.row + 1)
+                    else:
+                        self.col = self.cols - 1
                 self.cells[self.row][self.col] = c
                 self.col += 1
             i += 1
