@@ -5,6 +5,16 @@ import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
 import { alertsHistoryAggregationPath, alertsHistoryScope, validAlertsHistoryRead } from "./alerts-history-survey";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
+import {
+	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_DETAILS_READ,
+	BILLING_USAGE_SUMMARY_READ,
+	billingSummaryDuration,
+	billingUsageFeature,
+	billingUsageRoute,
+	validBillingDetailsRead,
+	validBillingSummaryRead,
+} from "./billing-usage-survey";
 import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
@@ -48,6 +58,7 @@ interface ProxyOptions {
 	mode: ConsoleMode;
 	bootstrapReads?: true;
 	requestTimeoutMs?: number;
+	billingFeatureType?: (name: string) => string | undefined;
 	scopedReport?: { path: string; currentPage: () => string | undefined };
 	waapReport?: { path: string; currentPage: () => string | undefined };
 	auditLogReport?: { path: string; currentPage: () => string | undefined };
@@ -252,6 +263,27 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
+	const billingDuration = surveyQuery && scopedReport ? billingSummaryDuration(scopedReport.path) : undefined;
+	const billingReport = billingDuration === undefined ? undefined : scopedReport;
+	const billingActive = (current = billingReport?.currentPage()) => {
+		if (!billingReport) return false;
+		const base = origin + options.prefix;
+		return (
+			current === base + billingReport.path ||
+			(billingReport.path === BILLING_USAGE_DETAILS &&
+				current?.startsWith(base + "/web/") &&
+				billingUsageRoute(current.slice(base.length)))
+		);
+	};
+	const billingRequest = billingReport && target === options.prefix + BILLING_USAGE_SUMMARY_READ && billingActive();
+	const billingPage =
+		target === options.prefix + BILLING_USAGE_DETAILS_READ ? billingReport?.currentPage() : undefined;
+	const billingOrigin = origin + options.prefix;
+	const billingFeature =
+		billingPage?.startsWith(billingOrigin + "/web/") && billingActive(billingPage)
+			? billingUsageFeature(billingPage.slice(billingOrigin.length))
+			: undefined;
+	const billingType = billingFeature ? options.billingFeatureType?.(billingFeature) : undefined;
 	const csdScope = surveyQuery && scopedReport ? csdSurveyScope(scopedReport.path) : undefined;
 	const csdActive = () => csdScope && scopedReport?.currentPage() === `${origin}${options.prefix}${csdScope.landing}`;
 	const csdRead = csdScope && csdActive() && target === csdSurveyReadPath(options.prefix, csdScope);
@@ -287,7 +319,7 @@ async function forward(
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
 	const request = transitRequest
 		? { ...transitRequest, jsonBody: "required" as const }
-		: alertsRead || csdRead
+		: alertsRead || billingRequest || billingType || csdRead
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
 			: waapRead || auditRead
 				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
@@ -380,6 +412,14 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
+				if (
+					billingRequest &&
+					(billingDuration === undefined ||
+						!validBillingSummaryRead(value as Record<string, unknown>, billingDuration))
+				)
+					return refuse(res, 400, "Billing Usage requires the verified summary window of the selected report.");
+				if (billingType && !validBillingDetailsRead(value as Record<string, unknown>, billingType))
+					return refuse(res, 400, "Billing Usage Details require the verified feature and daily window.");
 				if (alertsRead && !validAlertsHistoryRead(value as Record<string, unknown>, alertsRead))
 					return refuse(res, 400, "Alerts History read does not match the selected namespace or query shape.");
 				if (
@@ -406,6 +446,10 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
+	if (billingType && billingReport?.currentPage() !== billingPage)
+		return refuse(res, 405, "The selected Billing Usage feature is no longer active.", "method-refused");
+	if (billingRequest && !billingActive())
+		return refuse(res, 405, "The selected Billing Usage report is no longer active.", "method-refused");
 	if (alertsRead && !alertsActive())
 		return refuse(res, 405, "The selected Alerts History view is no longer active.", "method-refused");
 	if (csdRead && !csdActive())

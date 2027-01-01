@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4364775bce2c9e85be5ca643a78b7eabc075bc48",
+  "revision": "8774af5cf130a7b6a8425cbce69322afca3beab7",
   "fingerprint": "d8197e54e1a5fbdc8e3ed990192eeceb786b8aad6b8cdebb449edb14cb778ed0",
   "counts": {
     "total": 292,
@@ -1303,6 +1303,7 @@
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
         "packages/coding-agent/test/certificate-repair.test.ts",
         "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
+        "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-source.test.ts",
@@ -22276,6 +22277,7 @@
         "packages/coding-agent/test/btw-panel-pending.test.ts",
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",

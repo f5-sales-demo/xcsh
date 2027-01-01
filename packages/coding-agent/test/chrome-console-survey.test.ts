@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
 import { request } from "node:http";
+import {
+	BILLING_USAGE_DETAIL,
+	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_SUMMARY_READ,
+	billingSummaryTypes,
+} from "../src/services/chrome-console/billing-usage-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -8,6 +14,7 @@ import {
 	SESSION_COOKIE,
 	siteMapGraphPaths,
 } from "../src/services/chrome-console/routes";
+import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import {
 	TRANSIT_USAGE,
 	TRANSIT_USAGE_LANDING,
@@ -513,6 +520,210 @@ test("binds the Client-Side Defense dashboard's high-risk read to its active nam
 		move = true;
 		expect(await send(target, payload)).toBe(405);
 		expect(seen).toEqual([upstream + target]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test("Billing Usage preserves the canonical label in the scoped page and published template", () => {
+	const name = "Example – Usage";
+	expect(
+		billingSummaryTypes({
+			usage_summary_items: [
+				{ name: "../unsafe", usage_type: "UNSAFE" },
+				{ name, usage_type: "EXAMPLE_USAGE" },
+				{ name: "Ambiguous", usage_type: "FIRST" },
+				{ name: "Ambiguous", usage_type: "SECOND" },
+			],
+		}),
+	).toEqual(new Map([[name, "EXAMPLE_USAGE"]]));
+	const catalogue = new SurveyCatalog(
+		{
+			routes: [{ template: BILLING_USAGE_DETAIL, labels: [], kinds: [], object_view: true }],
+			controls: [],
+		},
+		null,
+	);
+	const path = BILLING_USAGE_DETAILS + "/" + encodeURIComponent(name) + "/details";
+	expect(catalogue.normalize(path)).toBe(BILLING_USAGE_DETAIL);
+	expect(
+		catalogue.plan({ template: BILLING_USAGE_DETAIL }, undefined, {
+			[BILLING_USAGE_DETAIL]: { name, namespace: "system" },
+		}),
+	).toMatchObject({ path, subject: { name, namespace: "system" } });
+});
+
+test("Billing Usage admits its verified daily summary only on the active details report", async () => {
+	const controller = new AbortController();
+	const details = BILLING_USAGE_DETAILS + "/" + encodeURIComponent("Example – Usage") + "/details";
+	const summary = prefix + BILLING_USAGE_SUMMARY_READ;
+	const body = { start_time: "2025-11-01T00:00:00Z", end_time: "2025-11-02T00:00:00Z" };
+	let destination = details;
+	let changed = false;
+	const seen: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: {
+			path: BILLING_USAGE_DETAILS,
+			currentPage: (): string => {
+				const page = proxy.origin + prefix + destination;
+				if (changed) destination = HOME;
+				return page;
+			},
+		},
+		fetch: (async url => {
+			seen.push(String(url));
+			return String(url).endsWith(BILLING_USAGE_SUMMARY_READ)
+				? Response.json({ usage_summary_items: [] })
+				: new Response("<main>Billing</main>", { headers: { "content-type": "text/html" } });
+		}) as typeof fetch,
+	});
+	const send = async (target: string, query?: unknown) => {
+		const response = await fetch(proxy.origin + target, {
+			method: query ? "POST" : "GET",
+			headers: {
+				origin: proxy.origin,
+				cookie: SESSION_COOKIE + "=" + proxy.cookie,
+				"content-type": "application/json",
+				accept: "text/html",
+			},
+			body: query ? JSON.stringify(query) : undefined,
+		});
+		await response.arrayBuffer();
+		return response.status;
+	};
+	try {
+		expect(await send(prefix + details)).toBe(200);
+		expect(await send(summary, body)).toBe(200);
+		expect(await send(summary, { ...body, end_time: "2025-11-03T00:00:00Z" })).toBe(400);
+		expect(await send(prefix + BILLING_USAGE_DETAILS + "/Unknown%2FLabel/details")).toBe(403);
+		expect(await send(prefix + "/web/workspaces/example/Example%20Usage/details")).toBe(403);
+		expect(await send(details)).toBe(403);
+		changed = true;
+		expect(await send(summary, body)).toBe(405);
+		expect(await send(summary, body)).toBe(405);
+		expect(seen).toEqual([upstream + prefix + details, upstream + summary]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each([
+	["", "", 86_400],
+	["", ";dateTime=604800", 604_800],
+	[prefix, "", 86_400],
+	[prefix, ";dateTime=604800", 604_800],
+])("binds Billing Usage Overview to its selected summary window (%s, %s)", async (scope, suffix, seconds) => {
+	const controller = new AbortController();
+	const report = "/web/workspaces/billing/usage/usage_overview" + suffix;
+	const operation = "/api/data/namespaces/system/billing/usage_summary";
+	const end = new Date().toISOString();
+	const body = { start_time: new Date(Date.parse(end) - seconds * 1000).toISOString(), end_time: end };
+	let current = report;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path: report, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ usage_summary_items: [] });
+		}) as typeof fetch,
+	});
+	const send = async (path: string, query: unknown = body, method = "POST") => {
+		const reply = await fetch(proxy.origin + scope + path, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(query),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(operation)).toBe(200);
+		expect(
+			await send(operation, { ...body, start_time: new Date(Date.parse(body.start_time) + 3600_000).toISOString() }),
+		).toBe(400);
+		expect(await send(operation, { ...body, filters: [] })).toBe(400);
+		expect(await send(operation + "?outside=true")).toBe(405);
+		expect(await send(operation, body, "PUT")).toBe(405);
+		current = HOME;
+		expect(await send(operation)).toBe(405);
+		expect(forwarded).toEqual([`POST ${upstream}${scope}${operation}`]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each(["", prefix])("binds Billing Usage Details to the verified active feature (%s)", async scope => {
+	const controller = new AbortController();
+	const feature = "Example – Usage";
+	const path = BILLING_USAGE_DETAILS + "/" + encodeURIComponent(feature) + "/details";
+	const endpoint = "/api/data/namespaces/system/billing/usage_details";
+	const type = "EXAMPLE_USAGE";
+	const body = {
+		start_time: "2026-12-31T00:00:00Z",
+		end_time: "2027-01-01T00:00:00Z",
+		filters: [{ usage_type: type }],
+	};
+	let current = path;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path: BILLING_USAGE_DETAILS, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		billingFeatureType: name => (name === feature ? type : undefined),
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ usage_detail_items: [] });
+		}) as typeof fetch,
+	});
+	const send = async (target: string, request: unknown = body, method = "POST") => {
+		const reply = await fetch(proxy.origin + scope + target, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(request),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(endpoint)).toBe(200);
+		expect(await send(endpoint, { ...body, filters: [{ usage_type: "OTHER" }] })).toBe(400);
+		expect(await send(endpoint, { ...body, filters: [...body.filters, ...body.filters] })).toBe(400);
+		expect(await send(endpoint, { ...body, end_time: "2027-01-01T01:00:00Z" })).toBe(400);
+		expect(await send(endpoint, body, "PUT")).toBe(405);
+		expect(await send(endpoint.replace("/system/", "/outside/"))).toBe(405);
+		expect(await send(endpoint + "?outside=true")).toBe(405);
+		current = BILLING_USAGE_DETAILS + "/Other/details";
+		expect(await send(endpoint)).toBe(405);
+		current = HOME;
+		expect(await send(endpoint)).toBe(405);
+		expect(forwarded).toEqual([`POST ${upstream}${scope}${endpoint}`]);
 	} finally {
 		controller.abort();
 		proxy.close();
