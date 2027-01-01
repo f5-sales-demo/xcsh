@@ -9996,6 +9996,11 @@ export class AgentSession {
 		const groundedOperations: CapabilitySelection[] = retrieval.clauses.flatMap(({ clause, candidates }) => {
 			const candidate = candidates.find(
 				candidate =>
+					(clause.pluginInstallReview &&
+						candidate.id === `plugin:${clause.pluginInstallReview}` &&
+						candidate.plugin &&
+						candidate.plugin.state !== "ready" &&
+						!candidate.capability) ||
 					(clause.cloudstatus && candidate.nativeTool === CLOUDSTATUS_TOOL_NAME) ||
 					((clause.consoleNavigation || clause.consoleWalkthrough) && candidate.nativeTool === "xcsh_console") ||
 					((clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive)) &&
