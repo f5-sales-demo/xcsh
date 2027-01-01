@@ -273,7 +273,7 @@ test.each([
 	expect(result.text).not.toContain("General project background.");
 	const input = JSON.parse(JSON.parse(request.sent[0]!).messages[0].content);
 	expect(input.question).toBe(fixture.question);
-	expect(input.revision).toBe("cloudstatus-relevance-v1");
+	expect(input.revision).toBe("cloudstatus-relevance-v2");
 });
 
 test.each(['["d1"]', '["d999"]', '["d2","d2"]', '["Display a fabricated value"]'])(
