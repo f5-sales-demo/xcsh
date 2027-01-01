@@ -15,6 +15,11 @@ import {
 	siteMapGraphPaths,
 } from "../src/services/chrome-console/routes";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
+import {
+	TRANSIT_USAGE,
+	TRANSIT_USAGE_LANDING,
+	transitUsageReadPaths,
+} from "../src/services/chrome-console/transit-usage-survey";
 
 const upstream = "https://fixture.example.test";
 const prefix = "/managed_tenant/fixture";
@@ -240,6 +245,156 @@ test.each([
 		proxy.close();
 	}
 });
+
+test.each(["", prefix])("limits Transit Usage metrics and peer reads to the selected view (%s)", async scope => {
+	const controller = new AbortController();
+	const [metrics, peers] = transitUsageReadPaths(scope);
+	const query = {
+		namespace: "system",
+		start_time: "1700000000",
+		end_time: "1700086400",
+		step: "15m",
+		group_by: ["CIRCUIT_ID"],
+		field_selector: [
+			"IN_THROUGHPUT_BYTES",
+			"OUT_THROUGHPUT_BYTES",
+			"IN_THROUGHPUT_PACKETS",
+			"OUT_THROUGHPUT_PACKETS",
+		],
+	};
+	let active = TRANSIT_USAGE;
+	let changePage = false;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: {
+			path: TRANSIT_USAGE,
+			currentPage: (): string => {
+				const page = proxy.origin + scope + active;
+				if (changePage) active = HOME;
+				return page;
+			},
+		},
+		fetch: (async url => {
+			forwarded.push(String(url));
+			return Response.json({ items: [] });
+		}) as typeof fetch,
+	});
+	const send = async (target: string, body: unknown, method = "POST") => {
+		const response = await fetch(proxy.origin + target, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: SESSION_COOKIE + "=" + proxy.cookie,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await response.arrayBuffer();
+		return response.status;
+	};
+	try {
+		expect(await send(metrics, query)).toBe(405);
+		active = TRANSIT_USAGE_LANDING;
+		expect(await send(metrics, query)).toBe(200);
+		expect(await send(peers, { namespace: "system" })).toBe(200);
+		expect(await send(metrics, { ...query, end_time: "1700086401" })).toBe(400);
+		expect(await send(metrics, { ...query, namespace: "default" })).toBe(400);
+		expect(await send(metrics, { ...query, filter: [] })).toBe(400);
+		expect(await send(peers, { namespace: "system", filters: [] })).toBe(400);
+		expect(await send(metrics + "?alternate=true", query)).toBe(405);
+		expect(await send(metrics.replace("/system/", "/default/"), query)).toBe(405);
+		expect(await send(metrics, query, "PUT")).toBe(405);
+		changePage = true;
+		expect(await send(peers, { namespace: "system" })).toBe(405);
+		expect(forwarded).toEqual([upstream + metrics, upstream + peers]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each([
+	["", "/web/workspaces/audit-logs-and-alerts/notifications/alerts", "system"],
+	[prefix, "/web/workspaces/big-ip-utilities/notifications/alerts", "system"],
+	["", "/web/workspaces/bot-defense/namespaces/fixture/notifications/alerts", "fixture"],
+	[prefix, "/web/workspaces/bot-defense/namespaces/fixture/notifications/alerts", "fixture"],
+])(
+	"binds Alerts History aggregation to the selected tenant and active history view (%s, %s, %s)",
+	async (scope, path, namespace) => {
+		const controller = new AbortController();
+		const aggregation = `/api/data/namespaces/${namespace}/alerts/history/aggregation`;
+		const payload = {
+			namespace,
+			start_time: "2026-12-31T22:30:00Z",
+			end_time: namespace === "system" ? "2026-12-31T22:35:00Z" : "2026-12-31T23:30:00Z",
+			filter: "",
+			aggs: {
+				dateAggregation_auto: {
+					date_aggregation: {
+						step: "auto",
+						sub_aggs: { SEVERITY_: { field_aggregation: { field: "SEVERITY" } } },
+					},
+				},
+			},
+		};
+		let current = path;
+		const forwarded: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream,
+			prefix: scope,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+			fetch: (async (url, init) => {
+				forwarded.push(`${init?.method} ${url}`);
+				return Response.json({ aggregations: {} });
+			}) as typeof fetch,
+		});
+		const send = async (url: string, body: unknown = payload, method = "POST") => {
+			const reply = await fetch(proxy.origin + url, {
+				method,
+				headers: {
+					origin: proxy.origin,
+					cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify(body),
+			});
+			await reply.arrayBuffer();
+			return reply.status;
+		};
+		try {
+			expect(await send(scope + aggregation)).toBe(405);
+			current = `${path};scope=active`;
+			expect(await send(scope + aggregation)).toBe(405);
+			current = `${path};scope=all`;
+			expect(await send(scope + aggregation)).toBe(200);
+			expect(await send(scope + aggregation.replace(`/${namespace}/`, "/other/"))).toBe(405);
+			expect(await send(scope + aggregation, { ...payload, namespace: "other" })).toBe(400);
+			expect(await send(scope + aggregation, { ...payload, end_time: "2026-12-31T22:36:00Z" })).toBe(400);
+			expect(await send(scope + aggregation, { ...payload, filter: "unverified" })).toBe(400);
+			expect(await send(scope + aggregation, { ...payload, aggs: { ...payload.aggs, extra: {} } })).toBe(400);
+			expect(await send(scope + aggregation, { ...payload, aggs: {} })).toBe(400);
+			expect(await send(scope + aggregation, payload, "PUT")).toBe(405);
+			expect(await send(`${scope}${aggregation}?other=true`)).toBe(405);
+			expect(await send(`/managed_tenant/other${aggregation}`)).toBe(405);
+			current = `${HOME};scope=all`;
+			expect(await send(scope + aggregation)).toBe(405);
+			expect(forwarded).toEqual([`POST ${upstream}${scope}${aggregation}`]);
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+);
 
 test("Billing Usage preserves the canonical label in the scoped page and published template", () => {
 	const name = "Example – Usage";

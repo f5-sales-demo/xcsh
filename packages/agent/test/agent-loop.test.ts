@@ -72,6 +72,46 @@ function identityConverter(messages: AgentMessage[]): Message[] {
 }
 
 describe("agentLoop with AgentMessage", () => {
+	it.each(["empty", "reasoning only", "discarded tool call"])(
+		"reports %s prepared completions as terminal errors",
+		async kind => {
+			const content: Record<string, AssistantMessage["content"]> = {
+				empty: [],
+				"reasoning only": [{ type: "thinking", thinking: "No final text." }],
+				"discarded tool call": [{ type: "toolCall", id: "unexpected", name: "work", arguments: {} }],
+			};
+			const reason = kind === "discarded tool call" ? "toolUse" : "stop";
+			const stream = agentLoop(
+				[createUserMessage("Summarize the verified observation.")],
+				{ systemPrompt: "", messages: [], tools: [] },
+				{
+					model: createModel(),
+					convertToLlm: identityConverter,
+					preparedAnalysis: { instructions: "Use the existing evidence." },
+				},
+				undefined,
+				(_model, context) => {
+					expect(context.tools).toBeUndefined();
+					const response = new MockAssistantStream();
+					response.push({ type: "done", reason, message: createAssistantMessage(content[kind], reason) });
+					return response;
+				},
+			);
+			const events: AgentEvent[] = [];
+			for await (const event of stream) events.push(event);
+			const result = (await stream.result()).findLast(message => message.role === "assistant");
+			expect(result).toMatchObject({
+				stopReason: "error",
+				errorMessage: "The provider completed without an answer.",
+				recoveryFailure: { kind: "terminal", stage: "stream" },
+			});
+			expect(events.filter(event => event.type === "message_end" && event.message.role === "assistant")).toEqual([
+				expect.objectContaining({ message: result }),
+			]);
+			expect(events.some(event => event.type === "tool_execution_start")).toBe(false);
+		},
+	);
+
 	it("preserves independent tool execution when a correlated reply arrives during a tool batch", async () => {
 		const reply = createUserMessage(
 			"<send_user_message_question_reply>\n" +

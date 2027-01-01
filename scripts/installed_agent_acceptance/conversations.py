@@ -46,6 +46,7 @@ from .conversation_fixture import (
 )
 from .conversation_review import (
     check_answer,
+    check_disclosure,
     check_rejected_review,
     check_support_panel,
     confirmed_absent_delete,
@@ -629,70 +630,6 @@ class ConversationRun:
         self.check = "workspace-effects"
         check_workspace(cwd, before, turn, self.fixture.facts["file"])
         return extra_read is not None, approval is not None
-
-
-def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None:
-    """Click the painted arrow and verify the same row can collapse again."""
-
-    def collapsed_arrow() -> tuple[int, str]:
-        lines = terminal.screen.text().splitlines()
-        return next(
-            (
-                (i, line)
-                for i, line in reversed(list(enumerate(lines)))
-                if i and "Show details" in line and card.outcome in lines[i - 1]
-            ),
-            (-1, ""),
-        )
-
-    row, line = collapsed_arrow()
-    require(row >= 0, "collapsed card arrow was not painted")
-    column = len(line) - len(line.lstrip())
-    position = f"{column + 1};{row + 1}"
-    click = f"\x1b[<0;{position}M\x1b[<0;{position}m"
-    terminal.send(click)
-    terminal.wait(
-        lambda: "Hide details" in terminal.screen.text().splitlines()[row],
-        "expanded-anchored-card",
-    )
-    terminal.settle()
-    remaining = set(card.expanded)
-    scrolled = False
-    for page in range(12):
-        screen = terminal.screen.text()
-        visible = tuple(
-            evidence
-            for evidence in card.expanded
-            if evidence in remaining and evidence in screen
-        )
-        require(
-            all(value not in screen for value in card.hidden),
-            "expanded card exposed private evidence",
-        )
-        terminal.capture(
-            f"turn-{index}-expanded-{page + 1}", required=visible, forbidden=card.hidden
-        )
-        remaining.difference_update(visible)
-        if not remaining:
-            break
-        terminal.send("\x1b[6~")
-        terminal.settle()
-        scrolled = True
-    require(not remaining, f"expanded card omitted {sorted(remaining)!r}")
-    if scrolled:
-        terminal.send("\x0f")
-        terminal.wait(
-            lambda: collapsed_arrow()[0] >= 0,
-            "collapsed-after-scrolling",
-        )
-    else:
-        terminal.send(click)
-        terminal.wait(
-            lambda: "Show details" in terminal.screen.text().splitlines()[row],
-            "collapsed-anchored-card",
-        )
-    terminal.send("\x1b")
-    terminal.settle()
 
 
 def check_exchanges(

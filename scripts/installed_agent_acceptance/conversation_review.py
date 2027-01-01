@@ -1,4 +1,4 @@
-"""Review and approve exact changes only in the deterministic loopback fixture."""
+"""Observe cards and review exact changes in the installed conversation fixture."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from .quota import current_messages
 if TYPE_CHECKING:
     import pathlib
 
-    from .conversation_cases import Call, Turn
+    from .conversation_cases import Call, CardEvidence, Turn
     from .conversation_fixture import ConversationFixture
     from .terminal import Terminal
 
@@ -30,6 +30,80 @@ def turn_complete(profile: pathlib.Path, prompt: str) -> bool:
         and messages[-1].get("role") == "assistant"
         and messages[-1].get("stopReason") in ("stop", "error", "aborted", "length")
     )
+
+
+def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None:
+    """Click the painted arrow and verify evidence and collapse on the same card."""
+
+    def arrow(label: str, lines: list[str] | None = None) -> tuple[int, str]:
+        if lines is None:
+            lines = terminal.screen.text().splitlines()
+        return next(
+            (
+                (i, line)
+                for i, line in reversed(list(enumerate(lines)))
+                if i and label in line and card.outcome in lines[i - 1]
+            ),
+            (-1, ""),
+        )
+
+    def click_arrow(row: int, line: str) -> None:
+        require(row >= 0, "card arrow was not painted")
+        column = len(line) - len(line.lstrip())
+        position = f"{column + 1};{row + 1}"
+        terminal.send(f"\x1b[<0;{position}M\x1b[<0;{position}m")
+
+    def anchored_expansion() -> bool:
+        lines = terminal.screen.text().splitlines()
+        expanded, _ = arrow("Hide details", lines)
+        return expanded == row or (
+            expanded >= 0
+            and expanded == row - 1
+            and row < len(lines)
+            and "Back to bottom" in lines[row]
+        )
+
+    row, line = arrow("Show details")
+    click_arrow(row, line)
+    terminal.wait(anchored_expansion, "expanded-anchored-card")
+    terminal.settle()
+    remaining = set(card.expanded)
+    scrolled = False
+    for page in range(12):
+        screen = terminal.screen.text()
+        visible = tuple(
+            evidence
+            for evidence in card.expanded
+            if evidence in remaining and evidence in screen
+        )
+        require(
+            all(value not in screen for value in card.hidden),
+            "expanded card exposed private evidence",
+        )
+        terminal.capture(
+            f"turn-{index}-expanded-{page + 1}", required=visible, forbidden=card.hidden
+        )
+        remaining.difference_update(visible)
+        if not remaining:
+            break
+        terminal.send("\x1b[6~")
+        terminal.settle()
+        scrolled = True
+    require(not remaining, f"expanded card omitted {sorted(remaining)!r}")
+    if scrolled:
+        terminal.send("\x0f")
+        terminal.wait(
+            lambda: arrow("Show details")[0] >= 0,
+            "collapsed-after-scrolling",
+        )
+    else:
+        click_arrow(*arrow("Hide details"))
+        terminal.wait(
+            lambda: arrow("Show details")[0] == row,
+            "collapsed-anchored-card",
+        )
+    terminal.send("\x1b")
+    terminal.settle()
 
 
 def check_support_panel(
@@ -49,7 +123,7 @@ def check_support_panel(
         terminal.send("\x1b")
         terminal.wait(
             lambda: (
-                "Command Center" in terminal.screen.text()
+                " < idle " in terminal.screen.text()
                 and "Add Model Provider" not in terminal.screen.text()
             ),
             "support-composer-without-model",
