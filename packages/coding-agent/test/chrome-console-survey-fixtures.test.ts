@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { prepareSurveyFixtures } from "../src/services/chrome-console/survey-fixtures";
+import {
+	prepareSurveyFixtures,
+	qualifySurveyFixture,
+	SurveyFixtureRateLimited,
+} from "../src/services/chrome-console/survey-fixtures";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { inventoryObjectPath } from "../src/services/console-inventory";
 
@@ -93,4 +97,35 @@ test("a documented collection shares its named GET mapping with the inventory cl
 	const result = await prepareSurveyFixtures(client, healthChecks, "direct", scope, {}, new AbortController().signal);
 	expect(namedPaths).toEqual(["/api/config/namespaces/scope/healthchecks/existing"]);
 	expect(result.fixtures).toEqual({ "scope:healthcheck": { namespace: "scope", name: "existing" } });
+});
+
+test("only a complete inventory establishes an empty fixture", async () => {
+	const { client } = fixture();
+	const signal = new AbortController().signal;
+	const cases = [
+		[{ status: 200, body: { items: [] } }, "empty"],
+		[{ status: 200, body: { items: [], has_more: true } }, "list-unverified"],
+		[{ status: 200, body: { items: [{ name: "existing", namespace: "other" }] } }, "list-unverified"],
+		[{ status: 403, body: null }, "access-denied"],
+	] as const;
+	for (const [response, outcome] of cases) {
+		expect(
+			await qualifySurveyFixture(
+				{ ...client, readHttpLoadBalancerInventory: async () => response },
+				"http_loadbalancer",
+				"managed_support",
+				scope,
+				signal,
+			),
+		).toEqual({ outcome });
+	}
+	await expect(
+		qualifySurveyFixture(
+			{ ...client, readHttpLoadBalancerInventory: async () => ({ status: 429, body: null, retryAfter: "50" }) },
+			"http_loadbalancer",
+			"direct",
+			scope,
+			signal,
+		),
+	).rejects.toBeInstanceOf(SurveyFixtureRateLimited);
 });

@@ -41,6 +41,7 @@ export type SurveyCoverage = {
 	interactions: "complete" | "pending" | "unavailable";
 	responses: "complete" | "gap";
 };
+export type SurveyFixtureCheck = { kind: string; outcome: "empty" | "access-denied" };
 export type SurveyResult = {
 	outcome: SurveyOutcome;
 	landing?: string;
@@ -49,6 +50,7 @@ export type SurveyResult = {
 	replayConflict?: true;
 	replayCoverage?: SurveyCoverage;
 	coverage?: SurveyCoverage;
+	fixtureCheck?: SurveyFixtureCheck;
 	rescan?: SurveyOutcome;
 	rescanLanding?: string;
 	rescanCoverage?: SurveyCoverage;
@@ -160,9 +162,21 @@ export class SurveyCatalog {
 			.replace(/(;logsFilter=)[^/;()]+/, "$1{filters}");
 	}
 
+	fixtureKind(template: string) {
+		const route = this.routes.get(template);
+		return route?.kinds.length === 1 ? route.kinds[0] : /;objectType=([\w.-]+)\)$/.exec(template)?.[1];
+	}
+
+	fixtureNamespace(template: string) {
+		const [page, overlay] = template.split("(overlay:", 2);
+		if (overlay)
+			return /;namespace=([^;{}]+)/.exec(overlay)?.[1] ?? (typeof this.scope === "string" ? this.scope : undefined);
+		return pageNamespace.exec(page!)?.[1] ?? (typeof this.scope === "string" ? this.scope : undefined);
+	}
+
 	plan(job: SurveyJob, namespace: string | undefined, fixtures: SurveyFixtures) {
 		const route = this.routes.get(job.template);
-		const kind = route?.kinds.length === 1 ? route.kinds[0] : /;objectType=([\w.-]+)\)$/.exec(job.template)?.[1];
+		const kind = this.fixtureKind(job.template);
 		const fixtureNamespace = typeof this.scope === "string" ? this.scope : undefined;
 		const routeFixture = fixtures[job.template];
 		const fixture =
@@ -248,6 +262,9 @@ export function surveyGap(result: SurveyResult | undefined): boolean {
 		result.outcome === "rate-limited" ||
 		result.outcome === "inconclusive" ||
 		result.outcome === "subject-unconfirmed" ||
+		(result.outcome === "fixture-unavailable" &&
+			result.coverage?.responses !== "complete" &&
+			result.fixtureCheck?.outcome !== "empty") ||
 		result.coverage?.interactions === "pending" ||
 		result.coverage?.responses === "gap" ||
 		result.replayCoverage?.responses === "gap" ||

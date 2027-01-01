@@ -15,7 +15,11 @@ import {
 	visitSurveyPage,
 } from "../src/services/chrome-console/survey-browser";
 import { loadSurveyCatalogue } from "../src/services/chrome-console/survey-catalog-release";
-import { prepareSurveyFixtures, SurveyFixtureRateLimited } from "../src/services/chrome-console/survey-fixtures";
+import {
+	prepareSurveyFixtures,
+	qualifySurveyFixture,
+	SurveyFixtureRateLimited,
+} from "../src/services/chrome-console/survey-fixtures";
 import {
 	digest,
 	lockSurveyDirectory,
@@ -23,6 +27,7 @@ import {
 	SurveyCatalog,
 	type SurveyFixtures,
 	type SurveyIdentity,
+	type SurveyResult,
 	type SurveyScope,
 	type SurveyVisit,
 	surveyAttempts,
@@ -47,6 +52,10 @@ const usage =
 	"[--fixtures PATH] [--screenshots] [--max-routes COUNT [--defer-inconclusive] | --route TEMPLATE [--max-pages COUNT] [--rescan [--restart-controls]]]";
 
 class SurveyError extends Error {}
+
+type PlannedVisit =
+	| { target: NonNullable<ReturnType<SurveyCatalog["plan"]>>; result?: never }
+	| { target?: never; result: SurveyResult };
 
 async function privateDirectory(path: string): Promise<string> {
 	const directory = await realpath(path);
@@ -210,6 +219,7 @@ async function run() {
 			}
 		};
 		let tenantIdentity = managed?.tenantId ?? selected.name;
+		const verifiedNamespaces = new Set<string>();
 		const client = service.getApiClient();
 		if (values.inventory || sweepScope !== undefined) {
 			if (!client) throw new SurveyError("The verified tenant has no namespace inventory client.");
@@ -218,6 +228,7 @@ async function run() {
 			if (!inventory.tenantId || (managed && inventory.tenantId !== managed.tenantId))
 				throw new SurveyError("The namespace inventory does not match the verified tenant identity.");
 			tenantIdentity = inventory.tenantId;
+			for (const name of inventory.names) verifiedNamespaces.add(name);
 			if (values.namespace !== undefined && !inventory.names.includes(values.namespace))
 				throw new SurveyError("The requested namespace is absent from the verified inventory.");
 			if (values["prepare-fixtures"] && values.namespace) {
@@ -310,6 +321,66 @@ async function run() {
 				);
 				return;
 			}
+			const fixtureReads = new Map<string, ReturnType<typeof qualifySurveyFixture>>();
+			const planVisit = async (job: SurveyVisit): Promise<PlannedVisit> => {
+				const target = catalog.plan(job, namespace, fixtures);
+				if (target) return { target };
+				const kind = catalog.fixtureKind(job.template);
+				const fixtureNamespace = catalog.fixtureNamespace(job.template);
+				if (!kind || !fixtureNamespace || !verifiedNamespaces.has(fixtureNamespace) || !client) {
+					await survey.trace({
+						mode,
+						template: job.template,
+						phase: "fixture-qualification",
+						outcome: "binding-unverified",
+					});
+					return { result: { outcome: "inconclusive" } };
+				}
+				const key = [fixtureNamespace, kind].join(":");
+				const read =
+					fixtureReads.get(key) ??
+					qualifySurveyFixture(
+						client,
+						kind,
+						mode,
+						{ namespace: fixtureNamespace, tenant, tenantId: tenantIdentity },
+						signal,
+					);
+				fixtureReads.set(key, read);
+				try {
+					const qualified = await read;
+					assertCurrent();
+					await survey.trace({
+						mode,
+						template: job.template,
+						phase: "fixture-qualification",
+						kind,
+						outcome: qualified.outcome,
+					});
+					if (qualified.outcome === "verified") {
+						const scopedTarget = catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture });
+						if (scopedTarget) return { target: scopedTarget };
+					}
+					if (qualified.outcome === "empty")
+						return {
+							result: {
+								outcome: "fixture-unavailable",
+								fixtureCheck: { kind, outcome: "empty" },
+							},
+						};
+					if (qualified.outcome === "access-denied")
+						return {
+							result: {
+								outcome: "access-denied",
+								fixtureCheck: { kind, outcome: "access-denied" },
+							},
+						};
+					return { result: { outcome: "inconclusive" } };
+				} catch (error) {
+					if (!(error instanceof SurveyFixtureRateLimited)) throw error;
+					return { result: { outcome: "rate-limited", retryAt: error.retryAt } };
+				}
+			};
 			const session = createSurveySession(
 				async report => {
 					let browser: ConsoleBrowser | undefined;
@@ -368,10 +439,15 @@ async function run() {
 						const retryAt = survey.state.results[job.template]?.retryAt;
 						if (retryAt && retryAt > Date.now())
 							throw new SurveyError("The saved rate-limit retry window has not ended.");
-						const path = job.path ?? catalog.plan(job, namespace, fixtures)?.path;
-						if (!path) {
-							await survey.record(job.template, { outcome: "fixture-unavailable" });
+						const planned: PlannedVisit = job.path ? { target: { path: job.path } } : await planVisit(job);
+						if (planned.result) {
+							await survey.record(job.template, planned.result);
+							if (planned.result.outcome === "rate-limited")
+								throw new SurveyError(
+									"The fixture inventory was rate limited. Resume after the service permits reads.",
+								);
 						} else {
+							const path = planned.target.path;
 							const receipt = await surveyAttempts(
 								async attempt =>
 									session.use(async ({ proxy }) => {
@@ -425,12 +501,17 @@ async function run() {
 					const retryAt = survey.state.results[job.template]?.retryAt;
 					if (retryAt && retryAt > Date.now())
 						throw new SurveyError("The saved rate-limit retry window has not ended.");
-					const target = catalog.plan(job, namespace, fixtures);
-					if (!target) {
-						await survey.record(job.template, { outcome: "fixture-unavailable" }, [], job.scan);
+					const planned = await planVisit(job);
+					if (planned.result) {
+						await survey.record(job.template, planned.result, [], job.scan);
+						if (planned.result.outcome === "rate-limited")
+							throw new SurveyError(
+								"The fixture inventory was rate limited. Resume after the service permits reads.",
+							);
 						completed++;
 						continue;
 					}
+					const target = planned.target;
 					const visit = async (phase: "initial" | "replay" | "discovery") => {
 						const progressByRoute = job.scan ? survey.state.scanProgress : survey.state.progress;
 						const savedResult = survey.state.results[job.template];

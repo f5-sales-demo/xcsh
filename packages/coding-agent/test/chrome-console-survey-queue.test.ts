@@ -8,6 +8,7 @@ import {
 	SurveyCatalog,
 	type SurveyVisit,
 	surveyAttempts,
+	surveyGap,
 	surveySeedTemplates,
 } from "../src/services/chrome-console/survey-queue";
 
@@ -477,4 +478,18 @@ test("a namespace checkpoint resumes without Home and rejects either direction o
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+});
+
+test("a missing binding remains open until inventory or browser evidence establishes the boundary", () => {
+	expect(surveyGap({ outcome: "fixture-unavailable" })).toBe(true);
+	expect(surveyGap({ outcome: "fixture-unavailable", fixtureCheck: { kind: "example", outcome: "empty" } })).toBe(
+		false,
+	);
+	expect(
+		surveyGap({ outcome: "fixture-unavailable", coverage: { interactions: "complete", responses: "complete" } }),
+	).toBe(false);
+	const scoped = new SurveyCatalog({ routes: [], controls: [] }, "fixture-scope");
+	expect(scoped.fixtureNamespace(view)).toBe("fixture-scope");
+	expect(scoped.fixtureNamespace(view.replace("namespace={ns};", "namespace=system;"))).toBe("system");
+	expect(scoped.fixtureNamespace(list.replace("{ns}", "shared"))).toBe("shared");
 });
