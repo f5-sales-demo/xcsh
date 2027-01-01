@@ -25,6 +25,7 @@ import {
 } from "./survey-queue";
 import { collectConsoleResponseReferences } from "./survey-response";
 import { SurveySessionExpired } from "./survey-session";
+import { transitUsageLanding, transitUsageReadPaths } from "./transit-usage-survey";
 import { waapReportReads, waapReportScope } from "./waap-survey";
 
 type Subject = SurveyFixture & { kind?: string };
@@ -801,10 +802,13 @@ export async function visitSurveyPage(target: Target) {
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
+	const transitLanding = transitUsageLanding(path);
+	const transitReads = transitLanding ? transitUsageReadPaths(prefix) : undefined;
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
-	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? (csdRead ? [csdRead] : undefined);
+	const readPaths =
+		graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? transitReads ?? (csdRead ? [csdRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -900,6 +904,10 @@ export async function visitSurveyPage(target: Target) {
 		const request = reply.request();
 		const path = privatePath(request);
 		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
+		if (path && transitReads?.includes(path) && request.method() === "POST" && reply.status() !== 200) {
+			responseGaps.add(responseEvidenceKey);
+			currentResponseGap = true;
+		}
 		if (csdRead && path === csdRead && request.method() === "POST" && reply.status() >= 400) {
 			responseGaps.add(responseEvidenceKey);
 			currentResponseGap = true;
@@ -910,7 +918,7 @@ export async function visitSurveyPage(target: Target) {
 			resource: request.resourceType(),
 			status: reply.status(),
 			...(boundary ? { boundary } : {}),
-			...(reply.status() === 405 ? { refusedPath: path } : {}),
+			...(reply.status() === 405 ? { refusedPath: privatePath(request) } : {}),
 			...(reply.status() === 429 ? { retryAfter: reply.headers()["retry-after"] } : {}),
 		});
 		if (reply.status() >= 400 && pending.delete(request)) activity = performance.now();
@@ -1034,6 +1042,7 @@ export async function visitSurveyPage(target: Target) {
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
 			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
 			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
+			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
@@ -1287,6 +1296,13 @@ export async function visitSurveyPage(target: Target) {
 											: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
+				if (transitReads)
+					return (
+						route === transitLanding &&
+						inspectedReads.size === transitReads.length &&
+						snapshot.breadcrumbs.slice(-3).join("/") === "Routed DDoS/Secure Backbone/Traffic Usage" &&
+						snapshot.tableHeaders.join("/") === "Name/Outbound Traffic (bps)/Inbound Traffic (bps)"
+					);
 				if (botCoverageNamespace)
 					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
 				if (csdScope && csdRead)

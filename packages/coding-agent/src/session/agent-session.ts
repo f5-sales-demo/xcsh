@@ -75,7 +75,7 @@ import {
 	inventoryCardRowName,
 	inventoryCardRowNamespace,
 	inventoryObjectPath,
-	inventoryResourceRouteId,
+	inventoryResourceMatchesRoute,
 	inventoryResourceType,
 	inventoryTitle,
 	isHealthCheckRoute,
@@ -129,7 +129,7 @@ import {
 	isInventoryObjectName,
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
-import type { InventoryAnalysis } from "../services/inventory-analysis";
+import { type InventoryAnalysis, inventoryAnalysisModelOptions } from "../services/inventory-analysis";
 import { readInventoryCollectionReport } from "../services/inventory-collection-report";
 import { hasInventoryResourceReader, readInventoryResourceDocument } from "../services/inventory-resource-read";
 import {
@@ -6470,10 +6470,9 @@ export class AgentSession {
 	supportsInventoryResource(target: InventoryResourceTarget): boolean {
 		const id = this.getInventoryCard(target.report)?.query.routeId;
 		const route = id ? consoleInventoryRoute(id) : undefined;
-		const routeId = inventoryResourceRouteId(route);
 		return (
 			hasInventoryResourceReader(target.resourceType, route) &&
-			(!routeId || target.route === routeId) &&
+			inventoryResourceMatchesRoute(route, target.route) &&
 			!!target.context &&
 			target.context === this.getInventoryResourceScope()
 		);
@@ -6487,7 +6486,6 @@ export class AgentSession {
 		const client = context?.getActiveApiClient();
 		const status = context?.getStatus();
 		const collectionReport = isInventoryCollectionReport(route);
-		const routeId = inventoryResourceRouteId(route);
 		const boundScope = inventoryScope(status);
 		const columns = card?.query.columns ?? [];
 		const row = card?.rows[target.row];
@@ -6504,7 +6502,7 @@ export class AgentSession {
 			target.context !== boundScope ||
 			target.tenant !== card.tenant ||
 			target.name !== name ||
-			(routeId && target.route !== routeId) ||
+			!inventoryResourceMatchesRoute(route, target.route) ||
 			(collectionReport && target.rowKey !== (card.rowKeys?.[target.row] ?? undefined)) ||
 			target.namespace !== namespace ||
 			!name ||
@@ -6599,13 +6597,14 @@ export class AgentSession {
 			const { model, apiKey, project } = await this.authorizeFamilyRequest(utility);
 			current();
 			const context = analysis.prepare();
+			const { maxTokens, thinkingLevel } = inventoryAnalysisModelOptions(analysis, model);
 			const options = {
 				apiKey,
 				project,
 				signal: cancellation,
-				maxTokens: 540,
+				maxTokens,
 				maxRetries: 0,
-				reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
+				reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, thinkingLevel)),
 			};
 			if (!requestFits(context, model, options))
 				return (

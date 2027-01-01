@@ -19,6 +19,7 @@ import {
 	siteMapNamespace,
 } from "./routes";
 import { inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
+import { transitUsageLanding, transitUsageReadPaths, validTransitUsageRead } from "./transit-usage-survey";
 import { validWaapDashboardRead, waapReportReads, waapReportScope } from "./waap-survey";
 
 const MAX_BODY = 1024 * 1024;
@@ -253,6 +254,12 @@ async function forward(
 	const csdScope = surveyQuery && scopedReport ? csdSurveyScope(scopedReport.path) : undefined;
 	const csdActive = () => csdScope && scopedReport?.currentPage() === `${origin}${options.prefix}${csdScope.landing}`;
 	const csdRead = csdScope && csdActive() && target === csdSurveyReadPath(options.prefix, csdScope);
+	const transitLanding = surveyQuery && scopedReport ? transitUsageLanding(scopedReport.path) : undefined;
+	const transitActive = () => scopedReport?.currentPage() === `${origin}${options.prefix}${transitLanding}`;
+	const transitRequest =
+		transitLanding && transitActive() && transitUsageReadPaths(options.prefix).includes(target)
+			? consoleRequest(method, target, options.prefix, acceptsHtml)
+			: undefined;
 	const activePath =
 		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
 			? scopedReport?.path
@@ -268,13 +275,22 @@ async function forward(
 	const auditScope = surveyQuery && auditReport ? auditLogSurveyScope(auditReport.path) : undefined;
 	const auditActive = () => auditReport?.currentPage() === `${origin}${options.prefix}${auditReport?.path}`;
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
-	const request = csdRead
-		? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
-		: waapRead || auditRead
-			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
-			: graphRead || accessLogRead
-				? consoleRequest(method, target, options.prefix, acceptsHtml)
-				: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
+	const request = transitRequest
+		? { ...transitRequest, jsonBody: "required" as const }
+		: csdRead
+			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
+			: waapRead || auditRead
+				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
+				: graphRead || accessLogRead
+					? consoleRequest(method, target, options.prefix, acceptsHtml)
+					: consoleRequestForMode(
+							method,
+							target,
+							options.prefix,
+							acceptsHtml,
+							options.mode,
+							options.bootstrapReads,
+						);
 	if (request === "method-refused") {
 		const message =
 			options.mode === "survey"
@@ -360,6 +376,8 @@ async function forward(
 					!validCsdSurveyRead(value as Record<string, unknown>, csdScope.namespace, csdScope.dashboard)
 				)
 					return refuse(res, 400, "Client-Side Defense read does not match the selected namespace or list query.");
+				if (transitRequest && !validTransitUsageRead(value as Record<string, unknown>, target))
+					return refuse(res, 400, "Transit Usage read does not match the selected report or query shape.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
 					return refuse(
 						res,
@@ -378,6 +396,8 @@ async function forward(
 	}
 	if (csdRead && !csdActive())
 		return refuse(res, 405, "The selected Client-Side Defense report is no longer active.", "method-refused");
+	if (transitRequest && !transitActive())
+		return refuse(res, 405, "The selected Transit Usage report is no longer active.", "method-refused");
 	if (waapRead && !reportActive())
 		return refuse(res, 405, "The selected WAAP report is no longer active.", "method-refused");
 	if (auditRead && !auditActive())
