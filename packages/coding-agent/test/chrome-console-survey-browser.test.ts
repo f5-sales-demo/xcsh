@@ -828,6 +828,81 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 	["", "direct"],
 	["/managed_tenant/demo", "managed_support"],
 ] as const)(
+	"verifies Data Receivers with its breadcrumb and inspected list (%s)",
+	async (prefix, mode) => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/data-intelligence/manage/data_delivery";
+		const list = "/api/data-intelligence/namespaces/system/receivers";
+		let label = "Data Receivers";
+		let status = 200;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async input => {
+				const url = new URL(String(input));
+				if (url.pathname === prefix + list) return Response.json({ items: [] }, { status });
+				if (url.pathname !== prefix + path) return new Response(null, { status: 404 });
+				const crumb = ["Home", "Data Intelligence", "Manage", label]
+					.map(value => `<span class="breadcrumb-item-title">${value}</span>`)
+					.join("");
+				return new Response(
+					`<main><h1>Data Intelligence</h1><vsui-breadcrumbs>${crumb}</vsui-breadcrumbs></main>` +
+						`<script>fetch(${JSON.stringify(prefix + list + "?report_fields=")}).then(reply => reply.text());</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode,
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2_500, action: 3_000 },
+					});
+				};
+				const ready = await visit();
+				expect(ready.result.outcome).toBe("page-rendered");
+				expect(ready.dataReceiversListInspected).toBe(true);
+				expect(ready.coverage.responses).toBe("complete");
+
+				status = 403;
+				const denied = await visit();
+				expect(denied.result.outcome).toBe("inconclusive");
+				expect(denied.dataReceiversListInspected).toBe(false);
+
+				status = 200;
+				label = "About";
+				const unrelated = await visit();
+				expect(unrelated.result.outcome).toBe("inconclusive");
+				expect(unrelated.dataReceiversListInspected).toBe(true);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["", "direct"],
+	["/managed_tenant/demo", "managed_support"],
+] as const)(
 	"reapplies the stripped Applications drawer in the same namespace (%s)",
 	async (prefix, mode) => {
 		const controller = new AbortController();
