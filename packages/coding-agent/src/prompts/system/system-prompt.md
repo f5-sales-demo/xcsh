@@ -297,7 +297,7 @@ Context files below **MUST** be followed for all tasks:
 {{content}}
 </file>
 {{/each}}
-</login>
+</context>
 {{/if}}
 
 {{#if agentsMdSearch.files.length}}

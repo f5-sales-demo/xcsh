@@ -267,6 +267,7 @@ class QuotaFixture(Fixture):
         self.responses[EMPTY_CASE] = {
             "usage": {"body": {"objects": {}, "resources": {}, "apis": {}}}
         }
+        self.scenario = "no-context"
         self.turn: Json = {}
         self.fallback: Json = {}
         self.provider_used = False

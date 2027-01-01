@@ -118,6 +118,12 @@ def uses_project_link(scenario: str, shared_profiles: bool) -> bool:
     )
 
 
+def profile_directory(profile: pathlib.Path, *, shared_profiles: bool) -> pathlib.Path:
+    """Select the profile layout for the executable used by the fixture."""
+    directory = "login-profiles" if shared_profiles else "contexts"
+    return profile / "xdg-config" / "xcsh" / directory
+
+
 def startup_pointer(contexts: pathlib.Path, shared_profiles: bool) -> pathlib.Path:
     """Locate the saved selector for the installed executable's profile layout."""
     return contexts.parent / (
@@ -192,7 +198,7 @@ def save_contexts(contexts: pathlib.Path, cwd: pathlib.Path, fixture: Fixture) -
         values: Json = {
             "id": CONTEXT_IDS[name],
             "kind": "connection",
-            "version": SAVED_CONNECTION_VERSION,
+            "version": SAVED_CONNECTION_VERSION if fixture.shared_profiles else 4,
             "apiUrl": fixture.urls[name],
             "apiToken": fixture.state.tokens[name],
         }
@@ -217,7 +223,7 @@ def saved_startup_options(
     """Configure the selected saved connection through the installed layout."""
     if not has_saved_context(fixture.scenario):
         return []
-    contexts = profile / "xdg-config/xcsh/login-profiles"
+    contexts = profile_directory(profile, shared_profiles=fixture.shared_profiles)
     pointer = startup_pointer(contexts, fixture.shared_profiles)
     origin = fixture.urls["context-a"]
     if fixture.shared_profiles:
@@ -225,7 +231,10 @@ def saved_startup_options(
     else:
         pointer.write_text(CONTEXT_IDS["context-a"])
     if fixture.scenario == "explicit":
-        return ["--login-profile", CONTEXT_A]
+        return [
+            "--login-profile" if fixture.shared_profiles else "--context",
+            CONTEXT_A,
+        ]
     if not fixture.shared_profiles:
         return []
     if fixture.scenario == "automatic-startup":
@@ -345,7 +354,7 @@ def make_profile(
         cwd,
         profile / "sessions",
         profile / "bin",
-        profile / "xdg-config/xcsh/login-profiles",
+        profile_directory(profile, shared_profiles=fixture.shared_profiles),
     ):
         directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     write_json(
@@ -358,7 +367,7 @@ def make_profile(
             "symbolPreset": "ascii",
         },
     )
-    contexts = profile / "xdg-config/xcsh/login-profiles"
+    contexts = profile_directory(profile, shared_profiles=fixture.shared_profiles)
     save_contexts(contexts, cwd, fixture)
     env = {
         "PATH": str(profile / "bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"),

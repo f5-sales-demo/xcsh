@@ -1,3 +1,5 @@
+# The linter's scripts namespace can resolve to its own bundled tooling.
+# pylint: disable=no-name-in-module
 """Mutation tests for acceptance evidence, independent of the provider fixture."""
 
 import base64
@@ -599,7 +601,7 @@ class ProfileFixtureTests(unittest.TestCase):
             recent = (
                 profile
                 / "config/agent/sessions/.tenant-workspaces"
-                / f"project-{project_id}.json"
+                / f"login-project-{project_id}.json"
             )
             assert json.loads(recent.read_text()) == [
                 {
@@ -609,12 +611,12 @@ class ProfileFixtureTests(unittest.TestCase):
                 }
             ]
             assert json.loads(
-                (profile / "xdg-config/xcsh/default_context.json").read_text()
+                (profile / "xdg-config/xcsh/default-login-profile.json").read_text()
             ) == {
                 "id": CONTEXT_IDS["context-a"],
                 "origin": fixture.urls["context-a"],
             }
-            assert "--context" not in args
+            assert "--login-profile" not in args
             assert "--session" not in args
 
 

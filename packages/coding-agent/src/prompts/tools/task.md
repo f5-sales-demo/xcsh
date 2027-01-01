@@ -80,7 +80,7 @@ Rename `parseConfig` → `loadConfig` in `src/config/parser.ts` and all callers.
 Do not change function behavior, signature, or tests — rename only.
 ## Acceptance (global)
 Caller runs `bun check:ts` after both tasks complete. Tasks must NOT run it.
-</login>
+</context>
 <tasks>
   <task name="RenameExport">
     <description>Rename the export in parser.ts</description>

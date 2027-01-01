@@ -1,3 +1,5 @@
+# The linter's scripts namespace can resolve to its own bundled tooling.
+# pylint: disable=no-name-in-module
 """Regressions for legacy installed-provider classifier replies."""
 
 import copy

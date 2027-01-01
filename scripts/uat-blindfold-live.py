@@ -39,7 +39,7 @@ def main():
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith(("XCSH_API_", "XCSH_CONTEXT_", "VES_"))
+        if not k.startswith(("XCSH_API_", "XCSH_LOGIN_", "XCSH_CONTEXT_", "VES_"))
     }
     name = "xcsh-bf-4803-" + secrets.token_hex(6)
     domain = name + ".example.test"
@@ -123,19 +123,15 @@ def main():
         "XCSH_API_TOKEN": token,
         "XCSH_NAMESPACE": args.namespace,
     }
-    run(
-        "context-link",
-        [
-            "context",
-            "link",
-            "blindfold-4803",
-            args.login_profile,
-            "--source",
-            "local",
-            "--json",
-        ],
-    )
-    selected = ["--expect-login-profile", "blindfold-4803"]
+    profile_id = find(context, "id")
+    if not profile_id:
+        raise RuntimeError("Login export did not identify the selected profile")
+    selected = [
+        "--login-profile",
+        args.login_profile,
+        "--expect-login-profile",
+        profile_id,
+    ]
     headers = {"Authorization": "APIToken " + token, "Content-Type": "application/json"}
 
     def get(kind):

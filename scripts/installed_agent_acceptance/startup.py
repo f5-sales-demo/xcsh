@@ -21,7 +21,12 @@ from .common import (
     write_json,
 )
 from .fixtures import Fixture
-from .profiles import make_profile, messages_in, qualify_scripted_family
+from .profiles import (
+    make_profile,
+    messages_in,
+    profile_directory,
+    qualify_scripted_family,
+)
 from .provider import message_events
 from .terminal import EDITOR_BORDER, Terminal, TerminalWaitError
 
@@ -116,7 +121,9 @@ class StartupJourney:
                 scripted_family=True,
             )
             env["COLORTERM"] = "truecolor"
-            contexts = profile / "xdg-config/xcsh/login-profiles"
+            contexts = profile_directory(
+                profile, shared_profiles=fixture.shared_profiles
+            )
             local = cwd / ".xcsh/contexts"
             first_run_config = self.configure_provider(profile, fixture)
             project_cases = (
@@ -187,7 +194,7 @@ class StartupJourney:
         fixture: Fixture,
     ) -> Json | None:
         """Select a synthetic provider profile for the startup case."""
-        contexts = profile / "xdg-config/xcsh/login-profiles"
+        contexts = profile_directory(profile, shared_profiles=fixture.shared_profiles)
         if self.case in (*MODEL_SETUP_CASES, *PROVIDER_RECOVERY_CASES):
             qualify_scripted_family(profile, fixture, select_family=True)
         if self.case in PROVIDER_RECOVERY_CASES:
