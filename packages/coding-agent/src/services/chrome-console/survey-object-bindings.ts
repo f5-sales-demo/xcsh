@@ -6,6 +6,12 @@ import { type XCSHApiClient, XCSHApiError } from "../xcsh-api-client";
 import { isNamespaceName } from "../xcsh-namespace";
 import type { SurveyFixture } from "./survey-queue";
 
+export function isNamespaceAlertPoliciesDrawer(path: string): boolean {
+	return /\/alert_config\/active_alert_policies\(overlay:object-editor;mode=view;name=[\w{}.-]+;namespace=[\w{}.-]+;objectType=namespace\)$/.test(
+		path,
+	);
+}
+
 export const SUPPORT_DETAIL_TEMPLATE = "/web/workspaces/administration/support/requests/{name}";
 export const NAMESPACE_DETAIL_TEMPLATE = "/web/workspaces/administration/personal-management/namespaces/{name}";
 const virtualSiteDetail = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/{name}";

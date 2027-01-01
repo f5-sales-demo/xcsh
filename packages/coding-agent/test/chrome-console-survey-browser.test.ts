@@ -584,10 +584,13 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 		const base = "/web/workspaces/bot-defense/namespaces/";
 		const roles = "/manage/bot-policies/endpoint-policy";
 		const infrastructure = "/manage/bot-infrastructure";
+		const mobile = "/manage/mobile/mobile-base-configurations";
+		const policySubviews = ["allowlist-policy", "network-policy", "bot-detection-rule", "bot-deployment-status"];
 		const policyList = "/api/shape/bot/namespaces/default/bot_endpoint_policys";
 		const suggest = "/api/shape/bot/namespaces/default/suggest-values";
 		const visited: string[] = [];
 		let servePolicyList = true;
+		let showMobileTitle = true;
 		let useSuggest = true;
 		const proxy = await startConsoleProxy({
 			upstream: "https://fixture.example.test",
@@ -602,11 +605,23 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 				if (!path.startsWith(base)) return new Response(null, { status: 404 });
 				visited.push(path);
 				if (path.startsWith(base + "system/")) {
-					const defaultPage = path.endsWith(infrastructure) ? infrastructure : roles;
+					const defaultPage = path.endsWith(infrastructure)
+						? infrastructure
+						: path.endsWith(mobile)
+							? mobile
+							: roles;
 					return new Response(null, {
 						status: 302,
 						headers: { location: prefix + base + "default" + defaultPage },
 					});
+				}
+				if (path === base + "default" + mobile) {
+					return new Response(
+						showMobileTitle
+							? '<main><h1>Bot Defense</h1><span class="breadcrumb-item">Mobile Base Configurations</span></main>'
+							: "<main><h1>Bot Defense</h1></main>",
+						{ headers: { "content-type": "text/html" } },
+					);
 				}
 				if (path === base + "default" + roles) {
 					return new Response(
@@ -654,6 +669,26 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 					});
 					expect(visited).toContain(base + "system" + roles);
 				}
+				for (const subview of policySubviews) {
+					const outcome = await visit("system", "/manage/bot-policies/" + subview);
+					expect(outcome).toMatchObject({
+						result: {
+							outcome: "unavailable",
+							landing: base + "default" + roles,
+							botDefaultNamespaceBoundary: true,
+						},
+						defaultBotPolicyListInspected: true,
+					});
+				}
+				expect(await visit("system", mobile)).toMatchObject({
+					result: {
+						outcome: "unavailable",
+						landing: base + "default" + mobile,
+						botDefaultNamespaceBoundary: true,
+					},
+				});
+				showMobileTitle = false;
+				expect((await visit("system", mobile)).result.outcome).toBe("inconclusive");
 				expect(await visit("system", infrastructure)).toMatchObject({
 					result: {
 						outcome: "unavailable",
@@ -679,7 +714,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 			proxy.close();
 		}
 	},
-	35_000,
+	45_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
@@ -3708,4 +3743,69 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	35_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
+	"verifies the unavailable Alert Policies namespace drawer from its exact failed lookup (%s)",
+	async prefix => {
+		const signal = AbortSignal.timeout(20_000);
+		const base =
+			"/web/workspaces/content-delivery-network/namespaces/default/manage/alert_config/active_alert_policies";
+		const path = base + "(overlay:object-editor;mode=view;name=default;namespace=default;objectType=namespace)";
+		const lookup = "/api/config/namespaces/default/namespaces";
+		let drawerLookup = lookup;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal,
+			mode: "survey",
+			fetch: (async (url, init) => {
+				expect(init?.method).toBe("GET");
+				const destination = new URL(String(url)).pathname.slice(prefix.length);
+				if (destination !== base) return Response.json({}, { status: 404 });
+				return new Response(
+					"<main><h1>Active Alert Policies</h1><vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay>" +
+						'<vsui-side-modal role="dialog"><button>Form</button><button>JSON</button></vsui-side-modal></main>' +
+						"<script>fetch(" +
+						JSON.stringify(prefix + drawerLookup) +
+						");</script>",
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode: prefix ? "managed_support" : "direct",
+						subject: { name: "default", namespace: "default", kind: "namespace" },
+						signal,
+						timeout: { navigation: 4_000, action: 3000 },
+					});
+				};
+				expect(await visit()).toMatchObject({
+					result: { outcome: "unavailable", landing: path, namespaceAlertPolicyDrawerBoundary: true },
+					namespaceAlertLookupNotFound: true,
+					exactObjectRead: false,
+					coverage: { responses: "complete" },
+				});
+				drawerLookup = lookup.replace("/default/", "/system/");
+				expect((await visit()).result.outcome).toBe("subject-unconfirmed");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			proxy.close();
+		}
+	},
+	25_000,
 );
