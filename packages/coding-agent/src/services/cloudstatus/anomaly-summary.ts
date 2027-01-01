@@ -5,7 +5,7 @@ import type { CloudstatusEvidence, CloudstatusFinding } from "./anomalies";
 import { collectNoticeDetails, selectNoticeDetails } from "./notice-details";
 
 export const CLOUDSTATUS_SEED_REVISION = "cloudstatus-order-v3";
-export const CLOUDSTATUS_RELEVANCE_SEED_REVISION = "cloudstatus-relevance-v2";
+export const CLOUDSTATUS_RELEVANCE_SEED_REVISION = "cloudstatus-relevance-v3";
 const bulletLimit = 5;
 const modelFindingLimit = 32;
 

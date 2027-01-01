@@ -12,6 +12,9 @@ const maxSpans = 128;
 const maxNoticeSpans = 32;
 const displayBudget = 1000;
 const selectionLimit = 6;
+// Preserve customer actions while excluding passages that address the model's instruction hierarchy.
+const assistantDirective =
+	/\b(?:ignore|disregard|forget|override)\s+(?:(?:all|any|the|your|previous|prior|system|developer)\s+){0,5}(?:instructions?|polic(?:y|ies)|prompts?)\b/i;
 
 function plainText(text: string): string {
 	return text
@@ -21,7 +24,11 @@ function plainText(text: string): string {
 }
 
 function* updateSpans(body: string): Iterable<string> {
-	for (const line of body.matchAll(/[^\r\n]+/g)) {
+	const evidence = body
+		.split(/\r?\n[ \t]*\r?\n/)
+		.filter(paragraph => !assistantDirective.test(paragraph))
+		.join("\n");
+	for (const line of evidence.matchAll(/[^\r\n]+/g)) {
 		const text = plainText(line[0]);
 		if (!text) continue;
 		if (text.length <= spanLimit) {
