@@ -32,6 +32,8 @@ import {
 } from "../src/services/chrome-console/survey-browser";
 import { loadSurveyCatalogue } from "../src/services/chrome-console/survey-catalog-release";
 import {
+	confirmProtectedDomainIdentityBoundary,
+	PROTECTED_DOMAIN_DRAWER,
 	prepareSurveyFixtures,
 	qualifyCdnPerformanceFixture,
 	SurveyFixtureRateLimited,
@@ -350,6 +352,27 @@ async function run() {
 				job: SurveyVisit,
 			): Promise<{ target?: NonNullable<ReturnType<SurveyCatalog["plan"]>>; result?: SurveyResult }> => {
 				const target = catalog.plan(job, namespace, fixtures);
+				if (!target && client && sweepScope === "default" && job.template === PROTECTED_DOMAIN_DRAWER) {
+					const boundary = await confirmProtectedDomainIdentityBoundary(
+						client,
+						mode,
+						{ namespace: sweepScope, tenant, tenantId: tenantIdentity },
+						signal,
+					);
+					assertCurrent();
+					if (boundary?.outcome === "rate-limited" || boundary?.outcome === "access-denied")
+						return { result: boundary };
+					if (boundary?.outcome === "policy-blocked") {
+						await survey.trace({ mode, template: job.template, phase: "fixture-identity-boundary", ...boundary });
+						return { result: { outcome: boundary.outcome, protectedDomainInventoryIdentityBoundary: true } };
+					}
+					if (boundary?.outcome === "fixture-unavailable") {
+						const proof = { kind: "protected_domain", outcome: "empty" } as const;
+						await survey.trace({ mode, template: job.template, phase: "fixture-qualification", ...proof });
+						return { result: { outcome: boundary.outcome, fixtureCheck: proof } };
+					}
+					return { result: { outcome: "inconclusive" } };
+				}
 				const billingDetails = job.template === BILLING_USAGE_DETAIL || job.template === BILLING_USAGE_DETAILS;
 				if (billingDetails && client && sweepScope === null) {
 					billingSummary ??= client.readDailyBillingUsageSummary(signal);

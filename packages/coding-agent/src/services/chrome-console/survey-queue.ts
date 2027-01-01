@@ -43,7 +43,9 @@ export type SurveyCoverage = {
 	interactions: "complete" | "pending" | "unavailable";
 	responses: "complete" | "gap";
 };
+export type SurveyFixtureCheck = { kind: string; outcome: "empty" | "access-denied" };
 export type SurveyResult = {
+	protectedDomainInventoryIdentityBoundary?: true;
 	cdnDefaultNamespaceBoundary?: true;
 	siteMapDefaultNamespaceBoundary?: true;
 	httpMonitorDefaultNamespaceBoundary?: true;
@@ -54,6 +56,7 @@ export type SurveyResult = {
 	replayConflict?: true;
 	replayCoverage?: SurveyCoverage;
 	coverage?: SurveyCoverage;
+	fixtureCheck?: SurveyFixtureCheck;
 	rescan?: SurveyOutcome;
 	rescanLanding?: string;
 	rescanCoverage?: SurveyCoverage;

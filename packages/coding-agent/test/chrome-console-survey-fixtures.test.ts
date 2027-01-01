@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { prepareSurveyFixtures, qualifyCdnPerformanceFixture } from "../src/services/chrome-console/survey-fixtures";
+import {
+	confirmProtectedDomainIdentityBoundary,
+	prepareSurveyFixtures,
+	qualifyCdnPerformanceFixture,
+} from "../src/services/chrome-console/survey-fixtures";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { inventoryObjectPath } from "../src/services/console-inventory";
 
@@ -138,5 +142,57 @@ test.each([
 		expect(qualified).toMatchObject({ result: { outcome } });
 		if ("result" in qualified && outcome === "rate-limited")
 			expect(qualified.result.retryAt).toBeGreaterThanOrEqual(started + 600_000);
+	},
+);
+
+test.each(["direct", "managed_support"] as const)(
+	"requires two complete Protected Domain lists with blank identities (%s)",
+	async mode => {
+		const subject = { tenant: "sample", tenantId: "sample-id", namespace: "default" as const };
+		const signal = new AbortController().signal;
+		const emptyIdentity = { tenant: "", namespace: "", name: "" };
+		const body = { items: [emptyIdentity, emptyIdentity], errors: [] };
+		let calls: string[] = [];
+		const run = (responses: { status: number; body: unknown; retryAfter?: string }[]) =>
+			confirmProtectedDomainIdentityBoundary(
+				{
+					async readConsoleInventory(route, namespace) {
+						expect(route).toBe("route-7422bb67ebf4e317b8c1");
+						calls.push(namespace);
+						const response = responses.shift();
+						if (!response) throw new Error("Unexpected inventory request.");
+						return response;
+					},
+				},
+				mode,
+				subject,
+				signal,
+			);
+		const reply = { status: 200, body };
+		expect(await run([reply, reply])).toEqual({ outcome: "policy-blocked", initialRows: 2, replayRows: 2 });
+		expect(calls).toEqual(["default", "default"]);
+
+		for (const rejected of [
+			{ ...body, items: [{ ...emptyIdentity, name: "still-named" }] },
+			{ ...body, items: [{ ...emptyIdentity, tenant: "different-tenant" }] },
+			{ ...body, items: [{ ...emptyIdentity, metadata: { name: "present" } }] },
+			{ ...body, next_page_token: "next" },
+			{ ...body, next: "next" },
+			{ ...body, namespace: "different-namespace" },
+			{ ...body, items: [{ ...emptyIdentity, system_metadata: { name: "present" } }] },
+		]) {
+			calls = [];
+			expect(await run([{ status: 200, body: rejected }])).toBeUndefined();
+			expect(calls).toEqual(["default"]);
+		}
+
+		const empty = { status: 200, body: { items: [] } };
+		expect(await run([empty, empty])).toEqual({ outcome: "fixture-unavailable", initialRows: 0, replayRows: 0 });
+		expect(await run([reply, { status: 403, body: null }])).toEqual({ outcome: "access-denied" });
+		expect(await run([reply, { status: 200, body: { items: [emptyIdentity] } }])).toBeUndefined();
+		expect(await run([reply, { status: 429, body: null, retryAfter: "2" }])).toMatchObject({
+			outcome: "rate-limited",
+			retryAt: expect.any(Number),
+		});
 	},
 );
