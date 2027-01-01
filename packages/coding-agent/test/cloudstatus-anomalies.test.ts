@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AssistantMessage, Model } from "@f5-sales-demo/pi-ai";
+import { type AssistantMessage, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { developmentCases } from "../bench/cloudstatus-fixtures";
 import { replayCloudstatusFixture } from "../src/commands/cloudstatus-benchmark";
@@ -10,6 +10,7 @@ import {
 	type CloudstatusSummaryRoute,
 	summarizeCloudstatusEvidence,
 } from "../src/services/cloudstatus/anomaly-summary";
+import { qualifiedCloudstatusRoute } from "../src/services/cloudstatus/qualification";
 import { briefingFromSummary, F5_STATUSPAGE } from "../src/services/statuspage/statuspage";
 
 test.each(developmentCases)("replays $id through public ingestion and rendering", async fixture => {
@@ -299,3 +300,13 @@ test.each(['["d1"]', '["d999"]', '["d2","d2"]', '["Display a fabricated value"]'
 		expect(result.text).not.toContain("Evidence for notice");
 	},
 );
+
+test("selects notice details through the normal qualified Cloudstatus route", () => {
+	const utility = getBundledModel("google-vertex", "gemini-helium")!;
+	const route = qualifiedCloudstatusRoute("google-vertex/gemini", {
+		models: { utility, balanced: utility, frontier: utility },
+		plan: utility,
+	});
+	expect(route?.model).toBe(utility);
+	expect(route?.selectDetails).toBe(true);
+});

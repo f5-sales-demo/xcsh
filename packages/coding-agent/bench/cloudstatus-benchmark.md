@@ -52,3 +52,14 @@ Record the selector, API, effective effort and seed revision in the qualificatio
 The report includes timing from fixture reads to the rendered summary, provider first text, read time,
 token usage, failures, and the model and effort the provider reports when available. Keep the sanitized
 report and remove the private captures after review.
+
+
+## Notice relevance replay
+
+Use the hidden benchmark entry point with stage `relevance` and one exact
+configuration per family. Supply the frozen `relevanceCases` from
+`cloudstatus-fixtures.ts` as the fixtures array. This makes one pass through
+the cases using `cloudstatus-relevance-v1` when a notice has selectable
+passages. Check required facts, exclusions, exact provider attribution, and
+zero model requests for the quiet case. The original ordering benchmark remains
+available with its original seed and stages.

@@ -5,7 +5,7 @@ import type { CloudstatusEvidence, CloudstatusFinding } from "./anomalies";
 import { collectNoticeDetails, selectNoticeDetails } from "./notice-details";
 
 export const CLOUDSTATUS_SEED_REVISION = "cloudstatus-order-v3";
-const relevanceSeed = "cloudstatus-relevance-v1";
+export const CLOUDSTATUS_RELEVANCE_SEED_REVISION = "cloudstatus-relevance-v1";
 const bulletLimit = 5;
 const modelFindingLimit = 32;
 
@@ -188,7 +188,7 @@ export async function summarizeCloudstatusEvidence(
 		const question = route.selectDetails ? evidence.question?.trim().slice(0, 1000) : undefined;
 		const noticeDetails = question ? collectNoticeDetails(eligible) : undefined;
 		const details = noticeDetails?.size ? noticeDetails : undefined;
-		const seed = details ? relevanceSeed : CLOUDSTATUS_SEED_REVISION;
+		const seed = details ? CLOUDSTATUS_RELEVANCE_SEED_REVISION : CLOUDSTATUS_SEED_REVISION;
 		const deadline = AbortSignal.timeout(20_000);
 		const cancellation = AbortSignal.any([signal, deadline]);
 		model = { requested: `${route.model.provider}/${route.model.id}`, effort: route.effort, seed };

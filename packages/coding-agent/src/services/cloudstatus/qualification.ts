@@ -76,8 +76,7 @@ export function qualifiedCloudstatusRoute(family: ModelFamilyId, routes: FamilyR
 			return {
 				model,
 				effort,
-				// The preview uses the matching route with a separately versioned prompt.
-				selectDetails: process.env.XCSH_CLOUDSTATUS_RELEVANCE_PREVIEW === "1",
+				selectDetails: true,
 			};
 	} catch {
 		// The route's supported effort changed after qualification.
