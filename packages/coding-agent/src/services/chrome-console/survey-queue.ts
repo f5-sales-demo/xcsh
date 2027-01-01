@@ -45,6 +45,7 @@ export type SurveyCoverage = {
 };
 export type SurveyResult = {
 	siteMapDefaultNamespaceBoundary?: true;
+	httpMonitorDefaultNamespaceBoundary?: true;
 	outcome: SurveyOutcome;
 	landing?: string;
 	replay?: SurveyOutcome;
