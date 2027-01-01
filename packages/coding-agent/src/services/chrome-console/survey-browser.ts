@@ -24,6 +24,7 @@ import {
 } from "./survey-queue";
 import { collectConsoleResponseReferences } from "./survey-response";
 import { SurveySessionExpired } from "./survey-session";
+import { transitUsageLanding, transitUsageReadPaths } from "./transit-usage-survey";
 import { waapReportReads, waapReportScope } from "./waap-survey";
 
 type Subject = SurveyFixture & { kind?: string };
@@ -800,7 +801,9 @@ export async function visitSurveyPage(target: Target) {
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
-	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths;
+	const transitLanding = transitUsageLanding(path);
+	const transitReads = transitLanding ? transitUsageReadPaths(prefix) : undefined;
+	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? transitReads;
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -887,7 +890,12 @@ export async function visitSurveyPage(target: Target) {
 	};
 	const response = (reply: HTTPResponse) => {
 		const request = reply.request();
-		const boundary = privatePath(request) ? reply.headers()[consoleBoundaryHeader] : undefined;
+		const path = privatePath(request);
+		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
+		if (path && transitReads?.includes(path) && request.method() === "POST" && reply.status() !== 200) {
+			responseGaps.add(responseEvidenceKey);
+			currentResponseGap = true;
+		}
 		if (boundary === "session-expired") localSessionExpired = true;
 		record({
 			method: request.method(),
@@ -1005,6 +1013,7 @@ export async function visitSurveyPage(target: Target) {
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
+			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
@@ -1258,6 +1267,13 @@ export async function visitSurveyPage(target: Target) {
 											: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
+				if (transitReads)
+					return (
+						route === transitLanding &&
+						inspectedReads.size === transitReads.length &&
+						snapshot.breadcrumbs.slice(-3).join("/") === "Routed DDoS/Secure Backbone/Traffic Usage" &&
+						snapshot.tableHeaders.join("/") === "Name/Outbound Traffic (bps)/Inbound Traffic (bps)"
+					);
 				if (botCoverageNamespace)
 					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
 				if (waapPaths && waapScope) {
