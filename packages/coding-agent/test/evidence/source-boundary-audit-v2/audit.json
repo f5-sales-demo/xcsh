@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7a2f2d355eea540ffb418b020e46e6316920a180",
-  "fingerprint": "bd3fcdbc78f7ac4e61663878e6d9875b1be614d7e00a4e264462b7a94518d767",
+  "revision": "9fb19c56db11cfd01687b7bb5ae41917e0adb433",
+  "fingerprint": "9c0a2919349dc5ab3e99cd3c80d6fbd8c769fcc2899e33e0fb93bd1be0d298db",
   "counts": {
     "total": 289,
     "components": 135,
@@ -875,6 +875,7 @@
         "settings-mutation"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
@@ -963,6 +964,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -2541,6 +2543,7 @@
         "packages/coding-agent/test/agent-session-force-tool-choice.test.ts",
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/chat-handler-slash-commands.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -2764,6 +2767,7 @@
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-source.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/commit-agentic-attribution.test.ts",
         "packages/coding-agent/test/commit-model-selection-role-thinking.test.ts",
         "packages/coding-agent/test/compaction-boundary.test.ts",
@@ -3973,6 +3977,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -4561,21 +4566,22 @@
     {
       "source": "packages/coding-agent/src/modes/components/command-center.ts",
       "kind": "component",
-      "ownership": "read-only-renderer",
+      "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "fb677c750dfdbbbd02dba566b500f1595d05777ce4cde93ceb0d9da98b789d8c",
+      "sha256": "ddcd1c241acdbd67b40649dd272584b04abe1e276f7ce59323060f9d75201709",
       "exports": [
         "CommandCenter"
       ],
       "interactionSignals": [
         "render",
+        "keyboard-input",
         "async-progress"
       ],
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/command-center.test.ts"
       ],
-      "classification": "packages/coding-agent/src/modes/components/command-center.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+      "classification": "packages/coding-agent/src/modes/components/command-center.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/compaction-summary-message.ts",
@@ -4741,7 +4747,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "reports",
-      "sha256": "c9e18054ff934439d1ef4c5c890b9958ec07809ba6a5300d27444231e17e9377",
+      "sha256": "1905f2ef506c0866c594c28a5b94c00f8b67ddf1ef2fd20a78bf573227907488",
       "exports": [
         "CustomEditor"
       ],
@@ -5040,6 +5046,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -5967,6 +5974,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -6628,6 +6636,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -8150,6 +8159,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -9602,6 +9612,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -9934,7 +9945,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "b2105f88c0fdbbd35de8ba59c8a348f16d756b8bb86917c2628f351b0e189723",
+      "sha256": "81306b3957dcf5b2eb8b6d6da404a777be40f3ebf0e903dddb6abf3dc4e9d5a0",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10436,6 +10447,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -12168,6 +12180,7 @@
         "packages/coding-agent/test/ci-release-current-interactions.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-cli.test.ts",
         "packages/coding-agent/test/console-catalog-generated.test.ts",
@@ -12445,6 +12458,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/origin-pool-inventory.test.ts"
       ],
@@ -12474,6 +12488,7 @@
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/corpus-freshness.test.ts",
         "packages/coding-agent/test/corpus-measurement.test.ts",
@@ -12622,6 +12637,7 @@
         "packages/coding-agent/test/cloudstatus.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction-hooks-example.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -14392,6 +14408,7 @@
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-cli.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -14976,6 +14993,7 @@
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-source.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/commands/office.test.ts",
         "packages/coding-agent/test/compaction-serialization.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
@@ -18800,6 +18818,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction-hooks.test.ts",
         "packages/coding-agent/test/compaction-provider-boundary.test.ts",
         "packages/coding-agent/test/compaction-serialization.test.ts",
@@ -20924,6 +20943,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -21222,6 +21242,7 @@
         "settings-mutation"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
@@ -21945,7 +21966,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "2e92677d7f9ffa3cdacf1921fa3a5ce881c4ef212acd1708f5f70d86a0803ddc",
+      "sha256": "0cd9a93738c24f72bda2c996dabc8990e4f058bff60b1e381d9a1a98679e0577",
       "exports": [
         "CURSOR_MARKER",
         "Component",
@@ -21990,6 +22011,7 @@
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
@@ -22624,6 +22646,7 @@
         "packages/coding-agent/test/cloudstatus-watch.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/command-center.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",

@@ -23,13 +23,21 @@ Open `/hotkeys` for the bindings registered by the running build. The prompt edi
 
 ## How do I open the Command Center?
 
-Click `← Command Center` above the composer, or press `Ctrl+X`, then `A`. With
-an empty composer, press `Left` when the transcript has no action for that key.
-The Command Center starts closed and opens on the left.
+Press `Ctrl+X`, then `A`, to open or focus the Command Center. With an empty
+composer, press `Left` when the transcript has no action for that key. The
+Command Center starts closed and opens on the left.
+
+Click a section heading to expand or collapse it. To navigate with the keyboard,
+press `Up` or `Down` to select a heading and `Enter` or `Space` to toggle it.
+Each section keeps its own expanded state while the TUI is running.
+Use the arrow keys to move through an expanded section and `Left` to
+return from an item to its parent heading. Choose **DNS → GSLB → Wide IPs**
+to show the DNS load balancer inventory in chat for the active XC context.
 
 Press `Right` or `Ctrl+X`, then `C`, to return to the composer and leave the pane
 open. You can also click chat, then click the Command Center to focus it again.
-Press `Escape` while the pane is focused or click `×` to close it.
+Use the selector cancel key (`Escape` by default) while the pane is focused,
+or click the close control. The panel footer shows the active cancel key.
 
 Drag its divider to resize the pane for the current TUI. Below 86 columns,
 the Command Center fills the terminal while focused. When the Command Center

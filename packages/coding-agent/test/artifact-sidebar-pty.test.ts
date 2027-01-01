@@ -71,7 +71,7 @@ test.skipIf(process.platform === "win32")(
 				expect(lines()[0]).not.toContain("Command Center");
 				send("\x1b[27;1u\x1b[27;1u");
 				await until("Add Model Provider", false);
-				const center = "Command Center features are coming";
+				const center = "Statistics";
 				const left = "\x1b[D";
 				const right = "\x1b[C";
 				const chord = (key: string) => send(`\x18${key}`);
@@ -94,11 +94,30 @@ test.skipIf(process.platform === "win32")(
 				send("!");
 				await until("DRAFT-PRESERV!E");
 				send("\x7f");
-				click(await until("DRAFT-PRESERVE"), "← Command Center");
-				await until("Command Center features");
+				const composer = await until("DRAFT-PRESERVE");
+				expect(composer.join("\n")).not.toContain("← Command Center");
+				chord("a");
+				await until(center);
 				await waitFor(() => divider() === 36);
 				await Bun.sleep(180);
 				expect(terminal.buffer.active.type as string).toBe("alternate");
+				const marker = (section: string) => {
+					const line = lines().find(value => value.includes(section));
+					return line?.slice(0, line.indexOf(section)).trim().split(/\s+/u).at(-1);
+				};
+				const collapsed = marker("Statistics");
+				expect(collapsed).toBeDefined();
+				send("\r");
+				await waitFor(() => marker("Statistics") !== collapsed);
+				const expandedMarker = marker("Statistics");
+				expect(expandedMarker).toBeDefined();
+				click(lines(), "DNS");
+				await waitFor(() => marker("DNS") === expandedMarker);
+				expect(marker("Statistics")).toBe(expandedMarker);
+				click(lines(), "Statistics");
+				await waitFor(() => marker("Statistics") === collapsed);
+				expect(marker("DNS")).toBe(expandedMarker);
+
 				mouse(0, 36);
 				mouse(32, 40);
 				mouse(0, 44, true);
@@ -208,6 +227,14 @@ test.skipIf(process.platform === "win32")(
 				send("\x1b");
 				await until("No matches", false);
 				expect((await until("DRAFT-PRESERVE")).join("\n")).toContain("DRAFT-PRESERVE");
+				chord("a");
+				await waitFor(() => divider() === 28);
+				click(await until("GSLB"), "GSLB");
+				click(await until("Wide IPs"), "Wide IPs");
+				const inventory = await until("DNS Load Balancers");
+				expect(inventory.some(line => line.indexOf("DNS Load Balancers") > divider())).toBeTrue();
+				await until("Select an XC context with /context");
+				await until("DRAFT-PRESERVE");
 				const journal = await Bun.file(fixture.session).text();
 				expect(journal).not.toContain(FULL_OUTPUT_MARKER);
 				expect(journal).not.toContain(DOCUMENT_MARKER);

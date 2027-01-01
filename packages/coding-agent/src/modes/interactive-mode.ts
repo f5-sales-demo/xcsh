@@ -36,7 +36,7 @@ import { createRegionalEdgePanel } from "../map/regional-edge-panel";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
 import { MAP_TOOL_NAME } from "../routing/regional-edge-intent";
-import { namedInventoryQuery } from "../services/console-inventory";
+import { inventoryQueryForOptions, namedInventoryQuery } from "../services/console-inventory";
 import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
 import { StatuspageClient } from "../services/statuspage/statuspage";
@@ -51,6 +51,7 @@ import { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
 import type { PlanAction } from "../shared-interactions/conversation-plan";
 import { reviewInteractivePluginInstall } from "../slash-commands/builtin-registry";
+import { parseInventoryPath } from "../slash-commands/inventory-navigation";
 import { openSupportTranscriptTicket } from "../slash-commands/support";
 import { profileMark } from "../startup-profile";
 import { STTController, type SttState } from "../stt";
@@ -81,6 +82,7 @@ import {
 import { InventoryCardComponent } from "./components/inventory-card";
 import { PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
+import { matchesSelectorKey } from "./components/selector-frame";
 
 import {
 	modelPromptBlock,
@@ -156,6 +158,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	chatContainer: TranscriptViewport;
 	#artifactReader: ArtifactReader;
 	#commandCenter: CommandCenter;
+	#commandCenterInventoryPending = false;
 	#clearTenantOverview?: () => void;
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
@@ -365,12 +368,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#commandCenter = new CommandCenter({
 			focus: focused => this.ui.focusOverlayOr(focused ? this.#commandCenter : this.editor),
 			requestRender: () => this.ui.requestRender(),
+			openInventory: args => void this.#showCommandCenterInventory(args),
 		});
 		this.ui.setInlineSidePane(this.#commandCenter, this.editor, "left");
-		this.editor.commandCenterTrigger = {
-			available: () => !this.ui.hasOverlay() && this.#composerOwnsInput(),
-			open: () => this.#commandCenter.open(),
-		};
 
 		this.imageDraft = new ImageDraft(this.editor, {
 			autoResize: () => this.settings.get("images.autoResize"),
@@ -589,11 +589,13 @@ export class InteractiveMode implements InteractiveModeContext {
 				return { consume: true };
 			}
 			if (fromCenter) {
-				if (!repeat && (key === "right" || key === "escape")) {
-					changeFocus(() => (key === "escape" ? center.close() : this.ui.focusOverlayOr(this.editor)));
+				const close = matchesSelectorKey(data, "cancel");
+				if (!repeat && (key === "right" || close)) {
+					changeFocus(() => (close ? center.close() : this.ui.focusOverlayOr(this.editor)));
 					this.ui.requestRender();
+					return { consume: true };
 				}
-				return { consume: key !== undefined };
+				return;
 			}
 			if (reader.focused) return;
 			const keys = this.keybindings;
@@ -1462,6 +1464,25 @@ export class InteractiveMode implements InteractiveModeContext {
 			if (mode === "plan") await this.#enterPlanMode({ preserveModel: true });
 			else await this.#exitPlanMode();
 		});
+	}
+
+	async #showCommandCenterInventory(args: string): Promise<void> {
+		if (this.#commandCenterInventoryPending || this.session.isDisposing) return;
+		if (this.session.isStreaming) return this.showWarning("Wait for the current turn to finish.");
+		const selection = parseInventoryPath(args);
+		if (!selection?.route) return this.showError("The Command Center inventory route is unavailable.");
+		const sessionId = this.sessionManager.getSessionId();
+		this.#commandCenterInventoryPending = true;
+		try {
+			this.ui.focusOverlayOr(this.editor);
+			this.chatContainer.follow();
+			await this.session.showInventory(inventoryQueryForOptions(selection.route, selection));
+		} catch {
+			if (!this.session.isDisposing && this.sessionManager.getSessionId() === sessionId)
+				this.showError("Unable to open the inventory.");
+		} finally {
+			this.#commandCenterInventoryPending = false;
+		}
 	}
 
 	showTenantOverview(selectedSite?: VirtualSiteReference, loaded?: TenantOverview): void {
