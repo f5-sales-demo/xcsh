@@ -86,12 +86,13 @@ export async function collectCloudstatus(
 					report.briefing.incidents = report.briefing.incidents.filter(notice => ids.has(`notice:${notice.id}`));
 					report.briefing.maintenance = [];
 				}
-				if (query && ["components", "search", "uptime"].includes(operation)) {
-					report.briefing.groups = findComponents(report.briefing.groups, query);
-					if (operation === "search") {
+				if (query) {
+					if (["briefing", "components", "search", "uptime"].includes(operation))
+						report.briefing.groups = findComponents(report.briefing.groups, query);
+					if (operation === "search" || operation === "briefing")
 						report.briefing.incidents = findNotices(report.briefing.incidents, query);
+					if (operation === "search" || operation === "briefing" || operation === "maintenance")
 						report.briefing.maintenance = findNotices(report.briefing.maintenance, query);
-					}
 				}
 			} catch {
 				report.warnings.push("Public Statuspage summary unavailable.");

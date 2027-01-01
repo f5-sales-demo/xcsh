@@ -168,7 +168,16 @@ export function parseUptimeCalendar(body: unknown, componentId: string): UptimeC
 			const expected = new Date(Date.UTC(Number(previous.year), monthNames.indexOf(text(previous.name)) + 1, 1));
 			if (monthStart.getTime() !== expected.getTime()) throw new Error(invalidCalendar);
 		}
-		const days = month.days.map((item: unknown, dayIndex: number) => {
+		// The current window pads the final month with color-only cells for future dates.
+		const recordedDays = month.days.slice();
+		if (index === all.length - 1) {
+			while (recordedDays.length) {
+				const trailing = object(recordedDays.at(-1));
+				if (typeof trailing.color !== "string" || Object.keys(trailing).length !== 1) break;
+				recordedDays.pop();
+			}
+		}
+		const days = recordedDays.map((item: unknown, dayIndex: number) => {
 			const day = object(item);
 			const date = calendarDate(day.date);
 			const expected = start.slice(0, 8) + String(dayIndex + 1).padStart(2, "0");
