@@ -104,7 +104,7 @@ function splitArgs(args: string[], knownFlags: Set<string>): { positionals: stri
 
 async function handleActivate(ctx: CommandContext, service: ContextService, name: string, cwd: string): Promise<void> {
 	if (!name) {
-		ctx.showError(t("context.activate.usage"));
+		ctx.showError(t("loginProfile.activate.usage"));
 		return;
 	}
 	try {
@@ -134,7 +134,7 @@ async function handleShow(
 ): Promise<void> {
 	try {
 		const target = selected ?? (name ? service.selectTarget(name) : service.activeTarget);
-		if (!target) return ctx.showError(t("context.show.noActive"));
+		if (!target) return ctx.showError(t("loginProfile.show.noActive"));
 		const context = service.resolveTarget(target);
 		const active = !name && !selected ? service.getStatus() : undefined;
 		const tenant = active?.activeContextBinding?.tenant;
@@ -187,7 +187,7 @@ async function handleValidate(
 	target?: ContextTarget,
 	managed?: DelegatedTenant,
 ): Promise<void> {
-	if (!name && !target) return ctx.showError(t("context.validate.usage"));
+	if (!name && !target) return ctx.showError(t("loginProfile.validate.usage"));
 	try {
 		const selected = target ?? service.selectTarget(name);
 		const context = service.resolveTarget(selected);
@@ -222,7 +222,7 @@ async function handleValidate(
 async function handleStatus(ctx: CommandContext, service: ContextService): Promise<void> {
 	const status = service.getStatus();
 	if (!status.isConfigured) {
-		ctx.showStatus(t("context.status.notConfigured"), { dim: false });
+		ctx.showStatus(t("loginProfile.status.notConfigured"), { dim: false });
 		return;
 	}
 	const auth = await service.validateToken({ timeoutMs: 3000 });
@@ -243,7 +243,7 @@ const EXPORT_KNOWN_FLAGS = new Set(["--include-token"]);
 async function handleExport(ctx: CommandContext, service: ContextService, args: string[]): Promise<void> {
 	const { positionals, flags } = splitArgs(args, EXPORT_KNOWN_FLAGS);
 	if (positionals.length > 1) {
-		ctx.showError(t("context.export.usage"));
+		ctx.showError(t("loginProfile.export.usage"));
 		return;
 	}
 	const includeToken = flags.has("--include-token");
@@ -259,7 +259,7 @@ async function handleExport(ctx: CommandContext, service: ContextService, args: 
 async function handleImport(ctx: CommandContext, service: ContextService, rawArgs: string): Promise<void> {
 	try {
 		const imported = readContextImport(rawArgs);
-		if (!imported) return ctx.showError(t("context.import.usage"));
+		if (!imported) return ctx.showError(t("loginProfile.import.usage"));
 		const result = await executeContextOperation(service, { action: "import", ...imported });
 		if (!("imported" in result)) throw new ContextError("Import returned no saved login profiles.");
 		const bodyLines: string[] = [];
@@ -298,7 +298,7 @@ async function handleEnvList(ctx: CommandContext, service: ContextService): Prom
 	const status = service.getStatus();
 	const target = service.activeTarget;
 	if (!target) {
-		ctx.showError(t("context.env.noActive"));
+		ctx.showError(t("loginProfile.env.noActive"));
 		return;
 	}
 	let context: ReturnType<ContextService["resolveTarget"]>;
@@ -326,13 +326,13 @@ async function handleEnvSet(ctx: CommandContext, service: ContextService, args: 
 	const vars = parseSlashEnvAssignments(args);
 	const keys = Object.keys(vars);
 	if (keys.length === 0) {
-		ctx.showError(t("context.env.set.usage"));
+		ctx.showError(t("loginProfile.env.set.usage"));
 		return;
 	}
 	const status = service.getStatus();
 	const target = service.activeTarget;
 	if (!target) {
-		ctx.showError(t("context.env.noActive"));
+		ctx.showError(t("loginProfile.env.noActive"));
 		return;
 	}
 	try {
@@ -359,13 +359,13 @@ async function handleEnvSet(ctx: CommandContext, service: ContextService, args: 
 async function handleEnvUnset(ctx: CommandContext, service: ContextService, args: string): Promise<void> {
 	const keys = parseSlashEnvKeys(args);
 	if (keys.length === 0) {
-		ctx.showError(t("context.env.unset.usage"));
+		ctx.showError(t("loginProfile.env.unset.usage"));
 		return;
 	}
 	const status = service.getStatus();
 	const target = service.activeTarget;
 	if (!target) {
-		ctx.showError(t("context.env.noActive"));
+		ctx.showError(t("loginProfile.env.noActive"));
 		return;
 	}
 	try {
