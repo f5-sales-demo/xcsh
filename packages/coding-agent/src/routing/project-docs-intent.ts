@@ -40,7 +40,7 @@ const preview =
 const meta =
 	/^(?:review|audit|critique|check|summari[sz]e|evaluate|explain|compare|discuss|find|search|look up|read|what|which|why|should|how|does|is|where|when|tell me|show me how)\b/i;
 const contextualEdit =
-	/^(?:add|include|expand|insert|append|remove|update|also\s+add)\b.{0,120}\b(?:prerequisit\w*|section|note|verification|example|steps?|heading|sources?|link|references?|FAQ|intro|conclusion|paragraph|table|troubleshooting)\b/i; // codespell:ignore prerequisit
+	/^(?:add|include|expand|insert|append|remove|update|also\s+add)\b.{0,120}(?<!-)\b(?:prerequisit\w*|section|note|verification|example|steps?|heading|sources?|link|references?|FAQ|intro|conclusion|paragraph|table|troubleshooting)\b(?!-)/i; // codespell:ignore prerequisit
 const methodFollowup = /^(?:show|do|write|give)\s+(?:me\s+)?(?:it|that|the same)\s+(?:in|with|using|for)\b/i;
 const operation =
 	/^(?:and\s+)?(?:deploy|provision|apply|execute|run|list|delete|remove|modify|open|restart|create|show|check)\b/i;
@@ -105,6 +105,10 @@ export function projectDocsIntent(
 	const [operationClause, authoringClause] = subject.split(trailingAuthoring, 2);
 	if (operationClause && authoringClause && operation.test(operationClause) && create.test(authoringClause))
 		return separateOperation;
+	// The object clause identifies the implicit documentation target of a removal.
+	const contextualTarget = /^remove\b/i.test(first)
+		? first.split(/\s+(?:and|then|from|in|on|using|with|for|via)\b/i, 1)[0]!
+		: first;
 	const documented = docSubject.test(first) || !!file;
 	const wantsCreate =
 		create.test(first) ||
@@ -115,7 +119,7 @@ export function projectDocsIntent(
 		(edit.test(first) &&
 			documented &&
 			!/\b(?:using|according to|based on|following) (?:the )?(?:docs?|documentation)\b/i.test(first)) ||
-		contextualEdit.test(first) ||
+		contextualEdit.test(contextualTarget) ||
 		(methodFollowup.test(first) && (!!prior || docsMethods(first).length > 0)) ||
 		(!!prior &&
 			/^(?:(?:and|also)\s+)?(?:add|include|insert|append|expand|shorten|tighten|rename|reword)\b/i.test(first) &&
