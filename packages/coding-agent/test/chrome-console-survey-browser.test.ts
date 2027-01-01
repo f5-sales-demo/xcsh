@@ -1529,11 +1529,15 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		const prefix = "/managed_tenant/fixture";
 		const canonical = BILLING_USAGE_DETAILS + "/" + encodeURIComponent("Example – Usage") + "/details";
 		const summary = prefix + BILLING_USAGE_SUMMARY_READ;
+		const details = prefix + "/api/data/namespaces/system/billing/usage_details";
+		const usageType = "EXAMPLE_USAGE";
 		const catalogue = new SurveyCatalog({
 			routes: [BILLING_USAGE_DETAILS, BILLING_USAGE_DETAIL].map(template => ({ template, labels: [], kinds: [] })),
 			controls: [],
 		});
-		const query = JSON.stringify({ start_time: "2025-11-01T00:00:00Z", end_time: "2025-11-02T00:00:00Z" });
+		const query = { start_time: "2025-11-01T00:00:00Z", end_time: "2025-11-02T00:00:00Z" };
+		const read = (endpoint: string, body: object) =>
+			`fetch(${JSON.stringify(endpoint)}, {method:"POST", headers:{"content-type":"application/json"}, body:${JSON.stringify(JSON.stringify(body))}}).then(response=>response.text());`;
 		let currentPage: () => string | undefined = () => undefined;
 		const proxy = await startConsoleProxy({
 			upstream: "https://fixture.example.test",
@@ -1543,17 +1547,16 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			mode: "survey",
 			bootstrapReads: true,
 			scopedReport: { path: BILLING_USAGE_DETAILS, currentPage: () => currentPage() },
+			billingFeatureType: name => (name === "Example – Usage" ? usageType : undefined),
 			fetch: (async url => {
 				const path = new URL(String(url)).pathname;
-				if (path === summary) return Response.json({ usage_summary_items: [{ name: "Example – Usage" }] });
+				if (path === summary)
+					return Response.json({ usage_summary_items: [{ name: "Example – Usage", usage_type: usageType }] });
+				if (path === details) return Response.json({ usage_detail_items: [] });
 				if (path === prefix + BILLING_USAGE_DETAILS)
 					return new Response(null, { status: 302, headers: { location: prefix + canonical } });
 				return new Response(
-					"<main><h1>Usage Details</h1></main><script>fetch(" +
-						JSON.stringify(summary) +
-						',{method:"POST", headers:{"content-type":"application/json"}, body:' +
-						JSON.stringify(query) +
-						"}).then(response=>response.text());</script>",
+					`<main><h1>Usage Details</h1></main><script>${read(summary, query)}${read(details, { ...query, filters: [{ usage_type: usageType }] })}</script>`,
 					{ headers: { "content-type": "text/html" } },
 				);
 			}) as typeof fetch,
@@ -1578,6 +1581,9 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				).toMatchObject({
 					result: { outcome: "redirect", landing: BILLING_USAGE_DETAIL },
 					billingSummaryInspected: true,
+					billingDetailsInspected: true,
+					billingReadsRequested: 2,
+					billingReadsInspected: 2,
 					coverage: { responses: "complete" },
 				});
 			} finally {

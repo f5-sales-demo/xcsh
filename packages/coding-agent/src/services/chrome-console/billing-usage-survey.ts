@@ -2,6 +2,7 @@ export const BILLING_USAGE_OVERVIEW = "/web/workspaces/billing/usage/usage_overv
 const BILLING_USAGE_WEEK = BILLING_USAGE_OVERVIEW + ";dateTime=604800";
 export const BILLING_USAGE_DETAILS = "/web/workspaces/billing/usage/usage_details";
 export const BILLING_USAGE_DETAIL = BILLING_USAGE_DETAILS + "/{name}/details";
+export const BILLING_USAGE_DETAILS_READ = "/api/data/namespaces/system/billing/usage_details";
 export const BILLING_USAGE_SUMMARY_READ = "/api/data/namespaces/system/billing/usage_summary";
 const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
@@ -35,10 +36,9 @@ export function billingSummaryDuration(path: string): number | undefined {
 	if (path === BILLING_USAGE_OVERVIEW || billingUsageRoute(path)) return 86_400;
 }
 
-export function validBillingSummaryRead(body: Record<string, unknown>, seconds: number): boolean {
+function validBillingWindow(body: Record<string, unknown>, seconds: number): boolean {
 	const { start_time: start, end_time: end } = body;
 	return (
-		Object.keys(body).length === 2 &&
 		typeof start === "string" &&
 		typeof end === "string" &&
 		timestamp.test(start) &&
@@ -48,14 +48,53 @@ export function validBillingSummaryRead(body: Record<string, unknown>, seconds: 
 	);
 }
 
-export function billingSummaryFeature(body: unknown): string | undefined {
+export function validBillingSummaryRead(body: Record<string, unknown>, seconds: number): boolean {
+	return Object.keys(body).length === 2 && validBillingWindow(body, seconds);
+}
+
+export function validBillingDetailsRead(body: Record<string, unknown>, usageType: string): boolean {
+	if (
+		Object.keys(body).length !== 3 ||
+		!validBillingWindow(body, 86_400) ||
+		!Array.isArray(body.filters) ||
+		body.filters.length !== 1
+	)
+		return false;
+	const filter: unknown = body.filters[0];
+	return Boolean(
+		filter &&
+			typeof filter === "object" &&
+			Object.keys(filter).length === 1 &&
+			"usage_type" in filter &&
+			filter.usage_type === usageType,
+	);
+}
+
+export function billingSummaryTypes(body: unknown): Map<string, string> {
+	const types = new Map<string, string>();
 	if (
 		!body ||
 		typeof body !== "object" ||
 		!("usage_summary_items" in body) ||
 		!Array.isArray(body.usage_summary_items)
 	)
-		return;
-	return body.usage_summary_items.find(item => item && typeof item === "object" && validBillingFeatureName(item.name))
-		?.name;
+		return types;
+	const ambiguous = new Set<string>();
+	for (const item of body.usage_summary_items) {
+		if (
+			!item ||
+			typeof item !== "object" ||
+			!validBillingFeatureName(item.name) ||
+			typeof item.usage_type !== "string" ||
+			!/^[A-Z0-9][A-Z0-9_]{0,127}$/.test(item.usage_type) ||
+			ambiguous.has(item.name)
+		)
+			continue;
+		const previous = types.get(item.name);
+		if (previous && previous !== item.usage_type) {
+			types.delete(item.name);
+			ambiguous.add(item.name);
+		} else types.set(item.name, item.usage_type);
+	}
+	return types;
 }

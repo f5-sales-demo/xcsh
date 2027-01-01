@@ -9,8 +9,10 @@ import { alertsHistoryScope } from "../src/services/chrome-console/alerts-histor
 import { auditLogSurveyScope } from "../src/services/chrome-console/audit-survey";
 import {
 	BILLING_USAGE_DETAIL,
+	BILLING_USAGE_DETAILS,
 	billingSummaryDuration,
-	billingSummaryFeature,
+	billingSummaryTypes,
+	billingUsageFeature,
 } from "../src/services/chrome-console/billing-usage-survey";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
@@ -319,12 +321,16 @@ async function run() {
 				);
 				return;
 			}
+			let billingSummary: ReturnType<NonNullable<typeof client>["readDailyBillingUsageSummary"]> | undefined;
+			let billingTypes = new Map<string, string>();
 			const planVisit = async (
 				job: SurveyVisit,
 			): Promise<{ target?: NonNullable<ReturnType<SurveyCatalog["plan"]>>; result?: SurveyResult }> => {
 				const target = catalog.plan(job, namespace, fixtures);
-				if (target || job.template !== BILLING_USAGE_DETAIL || !client || sweepScope !== null) return { target };
-				const summary = await client.readDailyBillingUsageSummary(signal);
+				const billingDetails = job.template === BILLING_USAGE_DETAIL || job.template === BILLING_USAGE_DETAILS;
+				if (!billingDetails || !client || sweepScope !== null) return { target };
+				billingSummary ??= client.readDailyBillingUsageSummary(signal);
+				const summary = await billingSummary;
 				assertCurrent();
 				if (summary.status === 429)
 					return {
@@ -333,18 +339,25 @@ async function run() {
 							retryAt: Date.now() + Math.max(1000, retryAfterMs(summary.retryAfter, 0)),
 						},
 					};
+				billingTypes =
+					summary.status === 200 && !summary.invalidBody ? billingSummaryTypes(summary.body) : new Map();
 				const name =
-					summary.status === 200 && !summary.invalidBody ? billingSummaryFeature(summary.body) : undefined;
+					target && job.template === BILLING_USAGE_DETAIL
+						? billingUsageFeature(target.path)
+						: billingTypes.keys().next().value;
+				const verified = name !== undefined && billingTypes.has(name);
 				await survey.trace({
 					mode,
 					template: job.template,
 					phase: "fixture-qualification",
 					kind: "billing_feature",
-					outcome: name ? "verified" : "list-unverified",
+					outcome: verified ? "verified" : "list-unverified",
 				});
-				if (name)
+				if (verified)
 					return {
-						target: catalog.plan(job, namespace, { ...fixtures, [job.template]: { name, namespace: "system" } }),
+						target:
+							target ??
+							catalog.plan(job, namespace, { ...fixtures, [job.template]: { name, namespace: "system" } }),
 					};
 				if (summary.status === 401 || summary.status === 403) return { result: { outcome: "access-denied" } };
 				return { result: { outcome: "inconclusive" } };
@@ -359,6 +372,7 @@ async function run() {
 						token,
 						signal,
 						mode: "survey",
+						billingFeatureType: name => billingTypes.get(name),
 						...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
 						...(activeReport &&
 							(auditLogSurveyScope(activeReport.path)

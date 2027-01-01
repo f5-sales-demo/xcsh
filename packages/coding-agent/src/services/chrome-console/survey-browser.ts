@@ -7,10 +7,12 @@ import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-histo
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
 import {
 	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_DETAILS_READ,
 	BILLING_USAGE_OVERVIEW,
 	BILLING_USAGE_SUMMARY_READ,
 	billingSummaryDuration,
 	billingUsageFeature,
+	billingUsageRoute,
 } from "./billing-usage-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -810,13 +812,19 @@ export async function visitSurveyPage(target: Target) {
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
 	const billingRead = billingSummaryDuration(path) ? prefix + BILLING_USAGE_SUMMARY_READ : undefined;
+	const billingDetailsRead = billingUsageRoute(path) ? prefix + BILLING_USAGE_DETAILS_READ : undefined;
+	const billingPaths = billingRead
+		? billingDetailsRead
+			? [billingRead, billingDetailsRead]
+			: [billingRead]
+		: undefined;
 	const billingOverview = path === BILLING_USAGE_OVERVIEW || path.startsWith(BILLING_USAGE_OVERVIEW + ";");
 	const transitLanding = transitUsageLanding(path);
 	const transitReads = transitLanding ? transitUsageReadPaths(prefix) : undefined;
 	const alertsHistory = alertsHistoryScope(path);
 	const historyPath = alertsHistory?.landing;
 	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
-	const countedReadPaths = billingRead ? [billingRead] : alertsAggregation ? [alertsAggregation] : [];
+	const countedReadPaths = billingPaths ?? (alertsAggregation ? [alertsAggregation] : []);
 	const readPaths =
 		graphPaths ??
 		accessLogPaths ??
@@ -824,7 +832,7 @@ export async function visitSurveyPage(target: Target) {
 		auditPaths ??
 		transitReads ??
 		(alertsAggregation ? [alertsAggregation] : undefined) ??
-		(billingRead ? [billingRead] : undefined);
+		billingPaths;
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -922,7 +930,7 @@ export async function visitSurveyPage(target: Target) {
 		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
 		if (
 			path &&
-			(path === billingRead || transitReads?.includes(path)) &&
+			(billingPaths?.includes(path) || transitReads?.includes(path)) &&
 			request.method() === "POST" &&
 			reply.status() !== 200
 		) {
@@ -1067,6 +1075,7 @@ export async function visitSurveyPage(target: Target) {
 			...(billingRead
 				? {
 						billingSummaryInspected: inspectedReads.has(billingRead),
+						billingDetailsInspected: Boolean(billingDetailsRead && inspectedReads.has(billingDetailsRead)),
 						billingReadsRequested: reportReadsRequested,
 						billingReadsInspected: reportReadsInspected,
 					}
@@ -1335,6 +1344,8 @@ export async function visitSurveyPage(target: Target) {
 						billingUsageFeature(route) !== undefined &&
 						(path === BILLING_USAGE_DETAILS || route === path) &&
 						inspectedReads.has(billingRead) &&
+						billingDetailsRead !== undefined &&
+						inspectedReads.has(billingDetailsRead) &&
 						[
 							...snapshot.headings,
 							...snapshot.breadcrumbs,
