@@ -8,6 +8,11 @@ import {
 	SESSION_COOKIE,
 	siteMapGraphPaths,
 } from "../src/services/chrome-console/routes";
+import {
+	TRANSIT_USAGE,
+	TRANSIT_USAGE_LANDING,
+	transitUsageReadPaths,
+} from "../src/services/chrome-console/transit-usage-survey";
 
 const upstream = "https://fixture.example.test";
 const prefix = "/managed_tenant/fixture";
@@ -228,6 +233,79 @@ test.each([
 			...(enableGraph ? [`POST ${site}`, `POST ${service}`] : []),
 			...(enableAccessLogs ? [`POST ${query}`, `POST ${aggregation}`] : []),
 		]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each(["", prefix])("limits Transit Usage metrics and peer reads to the selected view (%s)", async scope => {
+	const controller = new AbortController();
+	const [metrics, peers] = transitUsageReadPaths(scope);
+	const query = {
+		namespace: "system",
+		start_time: "1700000000",
+		end_time: "1700086400",
+		step: "15m",
+		group_by: ["CIRCUIT_ID"],
+		field_selector: [
+			"IN_THROUGHPUT_BYTES",
+			"OUT_THROUGHPUT_BYTES",
+			"IN_THROUGHPUT_PACKETS",
+			"OUT_THROUGHPUT_PACKETS",
+		],
+	};
+	let active = TRANSIT_USAGE;
+	let changePage = false;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: {
+			path: TRANSIT_USAGE,
+			currentPage: (): string => {
+				const page = proxy.origin + scope + active;
+				if (changePage) active = HOME;
+				return page;
+			},
+		},
+		fetch: (async url => {
+			forwarded.push(String(url));
+			return Response.json({ items: [] });
+		}) as typeof fetch,
+	});
+	const send = async (target: string, body: unknown, method = "POST") => {
+		const response = await fetch(proxy.origin + target, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: SESSION_COOKIE + "=" + proxy.cookie,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await response.arrayBuffer();
+		return response.status;
+	};
+	try {
+		expect(await send(metrics, query)).toBe(405);
+		active = TRANSIT_USAGE_LANDING;
+		expect(await send(metrics, query)).toBe(200);
+		expect(await send(peers, { namespace: "system" })).toBe(200);
+		expect(await send(metrics, { ...query, end_time: "1700086401" })).toBe(400);
+		expect(await send(metrics, { ...query, namespace: "default" })).toBe(400);
+		expect(await send(metrics, { ...query, filter: [] })).toBe(400);
+		expect(await send(peers, { namespace: "system", filters: [] })).toBe(400);
+		expect(await send(metrics + "?alternate=true", query)).toBe(405);
+		expect(await send(metrics.replace("/system/", "/default/"), query)).toBe(405);
+		expect(await send(metrics, query, "PUT")).toBe(405);
+		changePage = true;
+		expect(await send(peers, { namespace: "system" })).toBe(405);
+		expect(forwarded).toEqual([upstream + metrics, upstream + peers]);
 	} finally {
 		controller.abort();
 		proxy.close();

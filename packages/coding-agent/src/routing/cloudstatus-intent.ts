@@ -80,11 +80,12 @@ export function cloudstatusIntent(
 	if (regionalEdgeSubject(input) && providers.size === 0) {
 		const scopedSubject =
 			/\b(?:regional edges?|(?:f5|regional) pops?)\s+(?=(?:in|near|around|at|across|for)\s)/i.exec(input);
-		const query = regionQuery(
+		const region = regionQuery(
 			input
 				.slice(scopedSubject?.index ?? 0)
 				.replace(/\b(?:in |over )?the (?:next|past|last) (?:72 hours|(?:30|three|3) days)\b/gi, ""),
 		);
+		const query = /^(?:f5(?:\s+(?:distributed cloud|xc))?|xc)$/i.test(region) ? "" : region;
 		if (regionalEdgeMapIntent(input)) return;
 		if (/\buptime\b/i.test(input)) return { operation: "uptime", query, provider: "f5" };
 		if (explicitHistory.test(input)) return { operation: "history", query, provider: "f5" };
@@ -92,7 +93,7 @@ export function cloudstatusIntent(
 			return { operation: "components", query, provider: "f5" };
 		if (/\b(?:outages?|status|health|down|operational|degrad(?:ed|ation))\b/i.test(input))
 			return { operation: "components", query, provider: "f5" };
-		if (!query && /^what (?:is|are)\b/i.test(input)) return;
+		if (/^what(?:['’]s| is)\s+an?\s/i.test(input) || (!query && /^what(?:['’]s| (?:is|are))\b/i.test(input))) return;
 		return { operation: "locations", query };
 	}
 	const explicitIncident =
