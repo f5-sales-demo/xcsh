@@ -14,6 +14,7 @@ import {
 	billingSummaryTypes,
 	billingUsageFeature,
 } from "../src/services/chrome-console/billing-usage-survey";
+import { botReportHistoryNamespace } from "../src/services/chrome-console/bot-report-history";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
@@ -556,6 +557,7 @@ async function run() {
 								auditLogSurveyScope(target.path) ||
 								billingSummaryDuration(target.path) ||
 								alertsHistoryScope(target.path) ||
+								botReportHistoryNamespace(target.path) ||
 								csdSurveyScope(target.path) ||
 								transitUsageLanding(target.path) ||
 								siteMapNamespace(target.path) ||

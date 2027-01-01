@@ -15,6 +15,7 @@ import {
 	validBillingDetailsRead,
 	validBillingSummaryRead,
 } from "./billing-usage-survey";
+import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
@@ -302,6 +303,12 @@ async function forward(
 		transitLanding && transitActive() && transitUsageReadPaths(options.prefix).includes(target)
 			? consoleRequest(method, target, options.prefix, acceptsHtml)
 			: undefined;
+	const botReportNamespace = surveyQuery && scopedReport ? botReportHistoryNamespace(scopedReport.path) : undefined;
+	const botReportActive = () => scopedReport?.currentPage() === origin + options.prefix + scopedReport?.path;
+	const botReportRead =
+		botReportNamespace !== undefined &&
+		botReportActive() &&
+		target === botReportHistoryReadPath(options.prefix, botReportNamespace);
 	const activePath =
 		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
 			? scopedReport?.path
@@ -319,7 +326,7 @@ async function forward(
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
 	const request = transitRequest
 		? { ...transitRequest, jsonBody: "required" as const }
-		: alertsRead || billingRequest || billingType || csdRead
+		: alertsRead || billingRequest || billingType || csdRead || botReportRead
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
 			: waapRead || auditRead
 				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
@@ -398,6 +405,15 @@ async function forward(
 				const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 				if (!value || typeof value !== "object" || Array.isArray(value))
 					return refuse(res, 400, "Console read requests require a JSON object.");
+				if (
+					botReportRead &&
+					(Object.keys(value).length !== 2 ||
+						!("namespace" in value) ||
+						value.namespace !== botReportNamespace ||
+						!("include_all" in value) ||
+						value.include_all !== true)
+				)
+					return refuse(res, 400, "Bot Defense Report History requires the verified namespace and report query.");
 				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
 					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
 				if (
@@ -454,6 +470,8 @@ async function forward(
 		return refuse(res, 405, "The selected Alerts History view is no longer active.", "method-refused");
 	if (csdRead && !csdActive())
 		return refuse(res, 405, "The selected Client-Side Defense report is no longer active.", "method-refused");
+	if (botReportRead && !botReportActive())
+		return refuse(res, 405, "The selected Bot Defense Report History view is no longer active.", "method-refused");
 	if (transitRequest && !transitActive())
 		return refuse(res, 405, "The selected Transit Usage report is no longer active.", "method-refused");
 	if (waapRead && !reportActive())
