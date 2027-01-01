@@ -163,7 +163,7 @@ import {
 	requestFits,
 } from "./context-budget";
 import {
-	adjacentOriginPoolPort,
+	adjacentOriginPoolEvidence,
 	findAdjacentInventoryCards,
 	findInventoryCard,
 	findOriginPoolRoute,
@@ -7047,7 +7047,11 @@ export class AgentSession {
 			breadcrumbs: inventoryBreadcrumbs(route.breadcrumbs, namespaceLabel),
 			link,
 		};
-		const state = (kind: NonNullable<InventoryCard["state"]>, note: string) => ({
+		const state = (
+			kind: NonNullable<InventoryCard["state"]>,
+			note: string,
+			originPoolReadStatus?: InventoryCard["originPoolReadStatus"],
+		) => ({
 			message: base
 				? inventoryMessage("", {
 						...base,
@@ -7058,6 +7062,7 @@ export class AgentSession {
 						incomplete: false,
 						state: kind,
 						note,
+						...(originPoolReadStatus && { originPoolReadStatus }),
 					})
 				: inventoryMessage(note, { failed: true }),
 		});
@@ -7243,6 +7248,7 @@ export class AgentSession {
 					message: inventoryMessage("", {
 						...base,
 						...result,
+						...(result.originPoolReadStatus === 404 && { note: "Origin pool not found (HTTP 404)." }),
 						...(action.kind === "detail" && { title: action.object ?? base.title, view: "details" }),
 					}),
 				};
@@ -7333,7 +7339,7 @@ export class AgentSession {
 						? "The XC inventory could not be read."
 						: "The HTTP load balancer inventory could not be read.";
 			if (route) {
-				if (error instanceof ConsoleInventoryError) return state(error.state, warning);
+				if (error instanceof ConsoleInventoryError) return state(error.state, warning, error.originPoolReadStatus);
 				if (
 					(error instanceof XCSHApiError || error instanceof InventoryReadError) &&
 					(error.status === 401 || error.status === 403)
@@ -9442,10 +9448,10 @@ export class AgentSession {
 		const preparedRecap = holmesPortRecap(question, evidence);
 		if (preparedRecap) return preparedRecap;
 
-		return holmesPortRecap(question, this.#recentNativePortEvidence(branch, execution));
+		return holmesPortRecap(question, this.#recentNativeOriginPoolEvidence(branch, execution));
 	}
 
-	#recentNativePortEvidence(
+	#recentNativeOriginPoolEvidence(
 		branch: ReturnType<SessionManager["getBranch"]>,
 		execution: ContextExecutionSnapshot,
 	): HolmesXcReadEvidence[] {
@@ -9462,7 +9468,7 @@ export class AgentSession {
 			if (previous < 0) break;
 			const entries = branch.slice(previous + 1, end);
 			if (entries.some(entry => entry.type === "context_change")) break;
-			const result = adjacentOriginPoolPort(entries, scope);
+			const result = adjacentOriginPoolEvidence(entries, scope);
 			if (result) evidence.unshift(result);
 			end = previous;
 		}
@@ -9515,7 +9521,7 @@ export class AgentSession {
 		);
 		const inventory =
 			execution && submitted
-				? this.#recentNativePortEvidence(current < 0 ? branch : branch.slice(0, current), execution)
+				? this.#recentNativeOriginPoolEvidence(current < 0 ? branch : branch.slice(0, current), execution)
 				: [];
 		if (
 			!inventory.length &&

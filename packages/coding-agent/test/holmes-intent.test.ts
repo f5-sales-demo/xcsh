@@ -3041,7 +3041,7 @@ test("answers the catalog part when a compound turn has no verified documentatio
 	}
 });
 
-test.each(["verified", "denied", "context switch", "handoff"] as const)(
+test.each(["verified", "denied", "missing", "context switch", "handoff"] as const)(
 	"recaps two native reads of a same-named origin pool with %s evidence without another request",
 	async scenario => {
 		const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_api"]);
@@ -3064,6 +3064,7 @@ test.each(["verified", "denied", "context switch", "handoff"] as const)(
 						return Response.json({ name: namespace, metadata: { name: namespace }, spec: {} });
 					if (path === `/api/config/namespaces/${namespace}/origin_pools/iris`) {
 						if (namespace === "mirror" && scenario === "denied") return new Response(null, { status: 403 });
+						if (namespace === "mirror" && scenario === "missing") return new Response(null, { status: 404 });
 						return Response.json({
 							metadata: { name: "iris", namespace, description: "PRIVATE_INVENTORY_SENTINEL" },
 							spec: { port },
@@ -3097,9 +3098,13 @@ test.each(["verified", "denied", "context switch", "handoff"] as const)(
 				await session.prompt(`Show origin pool iris in namespace ${namespace}.`);
 				const card = session.messages.at(-1);
 				expect(card).toMatchObject({ role: "custom", customType: "xcsh-inventory" });
-				if (scenario === "denied" && namespace === "mirror")
-					expect(card).toMatchObject({ details: { state: "denied" } });
-				else expect(JSON.stringify(card)).toContain(String(port));
+				if (scenario === "denied" && namespace === "mirror") {
+					expect(card).toMatchObject({ details: { state: "denied", originPoolReadStatus: 403 } });
+				} else if (scenario === "missing" && namespace === "mirror") {
+					expect(card).toMatchObject({
+						details: { matched: 0, originPoolReadStatus: 404, note: "Origin pool not found (HTTP 404)." },
+					});
+				} else expect(JSON.stringify(card)).toContain(String(port));
 			}
 			expect(requests.filter(path => path.includes("/origin_pools/"))).toEqual([
 				"GET /api/config/namespaces/demo/origin_pools/iris",
@@ -3114,9 +3119,11 @@ test.each(["verified", "denied", "context switch", "handoff"] as const)(
 			await session.prompt(
 				scenario === "handoff"
 					? "Use only the values already shown. Write a handoff listing both configured ports by namespace."
-					: recap,
+					: scenario === "denied" || scenario === "missing"
+						? "Explain the two outcomes and give the verified port. Use the previous results only."
+						: recap,
 			);
-			if (scenario === "handoff") {
+			if (scenario === "handoff" || scenario === "denied" || scenario === "missing") {
 				expect(requests).toEqual([]);
 				expect(dispatch).toHaveBeenCalledTimes(1);
 				const messages = dispatch.mock.calls[0]?.[1].messages ?? [];
@@ -3133,11 +3140,19 @@ test.each(["verified", "denied", "context switch", "handoff"] as const)(
 					{
 						priorInventoryEvidence: [
 							{ name: "iris", namespace: "demo", port: 8080 },
-							{ name: "iris", namespace: "mirror", port: 9443 },
+							scenario === "handoff"
+								? { name: "iris", namespace: "mirror", port: 9443 }
+								: {
+										name: "iris",
+										namespace: "mirror",
+										outcome: scenario === "denied" ? "access-denied" : "not-found",
+										httpStatus: scenario === "denied" ? 403 : 404,
+									},
 						],
 					},
 				]);
 				expect(JSON.stringify(messages)).not.toContain("PRIVATE_INVENTORY_SENTINEL");
+				if (scenario !== "handoff") expect(JSON.stringify(evidence)).not.toContain('"port":9443');
 				return;
 			}
 
