@@ -1686,3 +1686,71 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	15000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["offscreen", 1603, ""],
+	[
+		"covered by a narrow layout",
+		805,
+		'<style>.cover{position:fixed;left:770px;top:25px;width:240px;height:150px;z-index:5}@media(min-width:1201px){.cover{display:none}}</style><div class="cover"></div>',
+	],
+])(
+	"widens the survey viewport when the target tab is %s",
+	async (_geometry, left, overlay) => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/example/summary";
+		const catalogue = new SurveyCatalog({
+			routes: [{ template: path, labels: ["Summary"], kinds: [] }],
+			controls: [],
+		});
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url =>
+				new URL(String(url)).pathname !== path
+					? new Response(null, { status: 404 })
+					: new Response(
+							overlay +
+								'<main><h1>Summary</h1><button role="tab" aria-controls="display" aria-selected="false" ' +
+								'style="position:fixed;left:' +
+								left +
+								"px;top:40px\" onclick=\"this.setAttribute('aria-selected','true');" +
+								"document.getElementById('display').hidden=false\">Details</button>" +
+								'<section id="display" role="tabpanel" hidden><h2>Read-only details</h2></section></main>',
+							{ headers: { "content-type": "text/html" } },
+						)) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				await browser.page.setViewport({ width: 1050, height: 687 });
+				const visit = await visitSurveyPage({
+					page: browser.page,
+					proxy,
+					prefix: "",
+					path,
+					template: path,
+					catalog: catalogue,
+					mode: "direct",
+					signal: controller.signal,
+					timeout: { navigation: 4000, action: 4500 },
+				});
+				expect(visit).toMatchObject({
+					result: { outcome: "page-rendered" },
+					widenedViewport: true,
+					coverage: { interactions: "complete", responses: "complete" },
+				});
+				expect(visit.readiness.some(step => step.signal === "selected-panel" && step.settled)).toBe(true);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15000,
+);

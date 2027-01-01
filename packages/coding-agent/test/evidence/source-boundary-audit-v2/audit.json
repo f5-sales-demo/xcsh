@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "fc5d831956d060252cf57edb94ea3b52fbb1d35f",
+  "revision": "d74af3c0d0f5a147d36b02f9235197ad784b958c",
   "fingerprint": "d8197e54e1a5fbdc8e3ed990192eeceb786b8aad6b8cdebb449edb14cb778ed0",
   "counts": {
     "total": 292,
@@ -11560,6 +11560,7 @@
         "packages/coding-agent/test/browser/chat-handler.tool-turn.test.ts",
         "packages/coding-agent/test/chat-handler-matrix.test.ts",
         "packages/coding-agent/test/chat-handler-reason.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/discovery/agents-md-walk.test.ts",
         "packages/coding-agent/test/display-media.test.ts",
