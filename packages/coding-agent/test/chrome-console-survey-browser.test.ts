@@ -1591,7 +1591,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						signal: controller.signal,
 						discover: false,
 						timeout: { navigation: 2000, action: 1000 },
-						botCoverageContext: {
+						inventoryContext: {
 							tenant: "fixture",
 							tenantId: "private-tenant",
 							client: {
@@ -2433,6 +2433,95 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	15_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["", "direct"],
+	["/managed_tenant/fixture", "managed_support"],
+] as const)(
+	"verifies an empty HTTP Monitors panel and scoped inventory (%s)",
+	async (prefix, mode) => {
+		const controller = new AbortController();
+		const workspace = "/web/workspaces/observability/namespaces/default/synthetic-monitors/http-monitors";
+		const dashboard = workspace + "/dashboard";
+		const list = workspace + "/all-monitors";
+		const read = "/api/observability/synthetic_monitor/namespaces/default/v1_http_monitors";
+		const requests: string[] = [];
+		let status = 200;
+		let incomplete = false;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async input => {
+				const path = new URL(String(input)).pathname;
+				requests.push(path);
+				if (path === prefix + read) return Response.json({ items: [] }, { status });
+				if (path !== prefix + dashboard && path !== prefix + list) return new Response(null, { status: 404 });
+				return new Response(
+					'<main><h1>Observability</h1><vsui-breadcrumbs><span class="breadcrumb-item-title">HTTP Monitors</span></vsui-breadcrumbs>' +
+						"<vs-stellar-no-data-page><h2>No HTTP Monitors added yet</h2>" +
+						'<button type="button">Add HTTP Monitor</button></vs-stellar-no-data-page></main>' +
+						`<script>fetch(${JSON.stringify(prefix + read + "?report_fields=")}).then(reply => reply.text());</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async (path: string, discover: boolean) => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode,
+						signal: controller.signal,
+						discover,
+						timeout: { navigation: 2_500, action: 2_500 },
+						inventoryContext: {
+							tenant: "fixture",
+							tenantId: "private-tenant",
+							client: {
+								readConsoleInventory: async (id, namespace) => {
+									expect(["route-9278dbe2a545de39ca0b", "route-eca3a51a40e460a9cea3"]).toContain(id);
+									expect(namespace).toBe("default");
+									return { status: 200, body: { items: [], ...(incomplete ? { has_more: true } : {}) } };
+								},
+							},
+						},
+					});
+				};
+				for (const path of [dashboard, list]) {
+					for (const discover of [true, false]) {
+						const result = await visit(path, discover);
+						expect(result.result.outcome).toBe("page-rendered");
+						expect(result.httpMonitorEmptyInventoryVerified).toBe(true);
+						expect(result.httpMonitorHealthReadsRequested).toBe(0);
+						expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
+					}
+				}
+				expect(requests.some(path => path.endsWith("/http-monitors-health"))).toBe(false);
+				incomplete = true;
+				expect((await visit(dashboard, false)).result.outcome).toBe("inconclusive");
+				incomplete = false;
+				status = 403;
+				expect((await visit(dashboard, false)).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	25_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(

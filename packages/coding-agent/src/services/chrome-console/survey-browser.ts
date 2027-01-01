@@ -91,6 +91,7 @@ type Structure = {
 	botPolicyTableVisible: boolean;
 	botDetectionRulesVisible: boolean;
 	botCoverageNoApplications: boolean;
+	httpMonitorEmptyState: boolean;
 	vsuiListboxCount: number;
 	loading: boolean;
 };
@@ -112,7 +113,7 @@ type Target = {
 	catalog: SurveyCatalog;
 	mode: "direct" | "managed_support";
 	subject?: Subject;
-	botCoverageContext?: {
+	inventoryContext?: {
 		client: Pick<XCSHApiClient, "readConsoleInventory">;
 		tenant: string;
 		tenantId: string;
@@ -135,6 +136,7 @@ const botCoverageRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/report\/protection-coverage-report$/;
 const protectedApplicationCollection = "/api/shape/bot/namespaces/{namespace}/protected_applications";
 const botCoverageReadiness = "bot-report-inventory-and-panel";
+const httpMonitorCollection = "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors";
 const botDeploymentStatusRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
 const dataReceiversPath = "/web/workspaces/data-intelligence/manage/data_delivery";
@@ -543,6 +545,9 @@ function inspectDocument(
 		),
 		tableHeaders,
 		maliciousUsersVisible,
+		httpMonitorEmptyState: Array.from(document.querySelectorAll("vs-stellar-no-data-page")).some(
+			panel => visible(panel) && labels("*", panel).includes("No HTTP Monitors added yet"),
+		),
 		botPolicyTableVisible: Array.from(
 			document.querySelectorAll("volterra-bot-defense-bot-policies volterra-common-bot-policy-table-wrapper"),
 		).some(visible),
@@ -807,14 +812,14 @@ function botPolicyScope(path: string, prefix: string) {
 	};
 }
 
-async function readBotCoverageInventory(target: Target, namespace: string) {
-	const context = target.botCoverageContext;
+async function readScopedInventory(target: Target, namespace: string, collection: string) {
+	const context = target.inventoryContext;
 	if (!context) return;
 	const reader = consoleInventoryRoutes().find(
 		route =>
 			route.scope.kind === "namespace" &&
 			route.reader?.kind === "collection" &&
-			route.reader.path === protectedApplicationCollection &&
+			route.reader.path === collection &&
 			route.reader.modes.includes(target.mode),
 	);
 	if (!reader) return;
@@ -880,6 +885,9 @@ export async function visitSurveyPage(target: Target) {
 	const httpMonitorHealthRead = httpMonitorNamespace
 		? httpMonitorHealthReadPath(prefix, httpMonitorNamespace)
 		: undefined;
+	const httpMonitorList = httpMonitorNamespace
+		? prefix + httpMonitorCollection.replace("{namespace}", httpMonitorNamespace)
+		: undefined;
 	const csdList = csdNetworkList(path, prefix);
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
@@ -929,7 +937,9 @@ export async function visitSurveyPage(target: Target) {
 	const categoriesPath = botCoverageNamespace
 		? `${prefix}/api/shape/bot/namespaces/${botCoverageNamespace}/reporting/endpoint/categories`
 		: undefined;
-	let botCoverageInventory: Awaited<ReturnType<typeof readBotCoverageInventory>>;
+	let botCoverageInventory: Awaited<ReturnType<typeof readScopedInventory>>;
+	let httpMonitorInventory: ReturnType<typeof readScopedInventory> | undefined;
+	let httpMonitorEmptyInventoryVerified = false;
 	const inspectedReads = new Set<string>();
 	const defaultGraphRequestNavigation = new WeakMap<HTTPRequest, number>();
 	const objectReadNavigation = new WeakMap<HTTPRequest, number>();
@@ -1154,7 +1164,10 @@ export async function visitSurveyPage(target: Target) {
 						(method === "GET" &&
 							(source.pathname === virtualInventory ||
 								source.pathname === supportRead ||
-								source.pathname === csdList?.read)) ||
+								source.pathname === csdList?.read ||
+								(source.pathname === httpMonitorList &&
+									(!source.search ||
+										(source.searchParams.size === 1 && source.searchParams.has("report_fields")))))) ||
 						(dataReceivers &&
 							method === "GET" &&
 							dataReceiversCollection.test(source.pathname.slice(prefix.length)) &&
@@ -1295,6 +1308,7 @@ export async function visitSurveyPage(target: Target) {
 				? {
 						httpMonitorHealthReadsRequested: reportReadsRequested,
 						httpMonitorHealthReadsInspected: reportReadsInspected,
+						...(httpMonitorEmptyInventoryVerified ? { httpMonitorEmptyInventoryVerified } : {}),
 					}
 				: {}),
 			...(botReportRead
@@ -1525,7 +1539,7 @@ export async function visitSurveyPage(target: Target) {
 		inspectedReads.clear();
 		refusedDefaultGraphs.clear();
 		if (botCoverageNamespace) {
-			botCoverageInventory = await readBotCoverageInventory(target, botCoverageNamespace);
+			botCoverageInventory = await readScopedInventory(target, botCoverageNamespace, protectedApplicationCollection);
 			if (botCoverageInventory?.status === 429) {
 				record({ method: "GET", resource: "fetch", status: 429, retryAfter: botCoverageInventory.retryAfter });
 				return { outcome: "rate-limited" } as const;
@@ -1603,6 +1617,8 @@ export async function visitSurveyPage(target: Target) {
 						inspectedReads.size > 0 &&
 						snapshot.breadcrumbs.slice(-3).join("/") === "Data Intelligence/Manage/Data Receivers"
 					);
+				if (httpMonitorList && route === path && snapshot.httpMonitorEmptyState)
+					return snapshot.breadcrumbs.at(-1) === "HTTP Monitors" && inspectedReads.has(httpMonitorList);
 				if (billingRead && billingOverview)
 					return (
 						route === path &&
@@ -1746,6 +1762,18 @@ export async function visitSurveyPage(target: Target) {
 			return { outcome: "redirect", landing: normalized, current } as const;
 		}
 		if (terminal) return { outcome: terminal, current } as const;
+		if (httpMonitorNamespace && finalPath === path && current.httpMonitorEmptyState) {
+			httpMonitorInventory ??= readScopedInventory(target, httpMonitorNamespace, httpMonitorCollection);
+			const evidence = await httpMonitorInventory;
+			if (evidence?.status === 429) {
+				record({ method: "GET", resource: "fetch", status: 429, retryAfter: evidence.retryAfter });
+				return { outcome: "rate-limited" } as const;
+			}
+			if (evidence?.status === 401 || evidence?.status === 403)
+				return { outcome: "access-denied", current } as const;
+			if (!evidence?.empty) return { outcome: "inconclusive" } as const;
+			httpMonitorEmptyInventoryVerified = true;
+		}
 		if (botCoverageInventory?.empty && current.botCoverageNoApplications)
 			return { outcome: "fixture-unavailable", current } as const;
 		return { outcome: target.subject ? "subject-verified" : "page-rendered", current } as const;
@@ -1928,7 +1956,13 @@ export async function visitSurveyPage(target: Target) {
 				initial = restored.current;
 			}
 		}
-		if (result.outcome === "page-rendered" && target.discover === false && allMonitors && path !== allMonitors) {
+		if (
+			result.outcome === "page-rendered" &&
+			target.discover === false &&
+			allMonitors &&
+			path !== allMonitors &&
+			!httpMonitorEmptyInventoryVerified
+		) {
 			const tabs = initial.controls.filter(control => control.action === "select" && isAllMonitorsTab(control));
 			const tab = tabs.length === 1 ? tabs[0] : undefined;
 			const selected = tab && (await activate(tab, initial, [{ control: tab, key: controlKey(tab) }]));
