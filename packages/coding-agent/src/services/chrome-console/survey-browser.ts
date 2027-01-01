@@ -137,6 +137,9 @@ const protectedApplicationCollection = "/api/shape/bot/namespaces/{namespace}/pr
 const botCoverageReadiness = "bot-report-inventory-and-panel";
 const botDeploymentStatusRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
+const dataReceiversPath = "/web/workspaces/data-intelligence/manage/data_delivery";
+const dataReceiversCollection = /^\/api\/data-intelligence\/namespaces\/[a-z0-9][a-z0-9-]{0,62}\/receivers$/;
+
 const botDeploymentStatusHeaders = [
 	"Date",
 	"Bot Infrastructure",
@@ -827,6 +830,7 @@ async function readBotCoverageInventory(target: Target, namespace: string) {
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
+	const dataReceivers = path === dataReceiversPath && template === dataReceiversPath;
 	const namespaceDetail = template === NAMESPACE_DETAIL_TEMPLATE && target.subject?.kind === "namespace";
 	const namespaceNotFound = (route: string) => namespaceDetail && route === "/web/page_not_found";
 	const casePath =
@@ -1131,6 +1135,11 @@ export async function visitSurveyPage(target: Target) {
 							(source.pathname === virtualInventory ||
 								source.pathname === supportRead ||
 								source.pathname === csdList?.read)) ||
+						(dataReceivers &&
+							method === "GET" &&
+							dataReceiversCollection.test(source.pathname.slice(prefix.length)) &&
+							(!source.search ||
+								(source.searchParams.size === 1 && source.searchParams.has("report_fields")))) ||
 						(method === "GET" &&
 							source.pathname === botPolicy?.read &&
 							source.searchParams.size === 1 &&
@@ -1248,6 +1257,7 @@ export async function visitSurveyPage(target: Target) {
 				: {}),
 			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
 			...(supportRead ? { supportDetailInspected: inspectedReads.has(supportRead) } : {}),
+			...(dataReceivers ? { dataReceiversListInspected: inspectedReads.size > 0 } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(atiReads
 				? {
@@ -1551,10 +1561,18 @@ export async function visitSurveyPage(target: Target) {
 										? "audit-log-panel-and-reads"
 										: botPolicy
 											? "bot-policy-panel-and-list"
-											: "destination-marker",
+											: dataReceivers
+												? "data-receivers-panel-and-list"
+												: "destination-marker",
 			(snapshot, route) => {
 				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
 				if (siteMapDefaultNamespaceBoundary(route)) return true;
+				if (dataReceivers)
+					return (
+						route === dataReceiversPath &&
+						inspectedReads.size > 0 &&
+						snapshot.breadcrumbs.slice(-3).join("/") === "Data Intelligence/Manage/Data Receivers"
+					);
 				if (billingRead && billingOverview)
 					return (
 						route === path &&
