@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "19276a689ace3de842484e8ea40e65c0f00de1cd",
+  "revision": "347279a8b3db0f66507287e76e3988d8b77df825",
   "fingerprint": "1463778d521f33d5319a26e8d5c9c32bf517c4b513bad672a01fb5ed7d88151a",
   "counts": {
     "total": 292,
@@ -19053,6 +19053,7 @@
         "packages/coding-agent/test/browser/host-tool-echo.e2e.test.ts",
         "packages/coding-agent/test/browser/input-commit.test.ts",
         "packages/coding-agent/test/browser/selector.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
