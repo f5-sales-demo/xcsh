@@ -34,22 +34,29 @@ function decodeAtiBody(value: unknown): Buffer | undefined {
 	if (bytes.toString("base64") === value) return bytes;
 }
 
-function isEpoch(value: unknown, minimum: number, maximum: number): boolean {
+function isEpoch(value: unknown, minimum: number, maximum: number): value is number {
 	return typeof value === "number" && Number.isInteger(value) && value >= minimum && value <= maximum;
 }
 
-export function validAtiSurveyRead(envelope: Record<string, unknown>, operation: AtiOperation): boolean {
-	if (Object.keys(envelope).length !== 1) return false;
+function atiRequestData(envelope: unknown): Record<string, unknown> | undefined {
+	if (!isRecord(envelope) || Object.keys(envelope).length !== 1) return undefined;
 	const bytes = decodeAtiBody(envelope.body);
-	if (!bytes) return false;
-	let decoded: unknown;
+	if (!bytes) return undefined;
 	try {
-		decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+		const decoded: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+		if (isRecord(decoded) && Object.keys(decoded).length === 1 && isRecord(decoded.data)) return decoded.data;
 	} catch {
-		return false;
+		return undefined;
 	}
-	if (!isRecord(decoded) || Object.keys(decoded).length !== 1 || !isRecord(decoded.data)) return false;
-	const { data } = decoded;
+}
+
+export function validAtiSurveyRead(envelope: Record<string, unknown>, operation: AtiOperation): boolean {
+	const data = atiRequestData(envelope);
+	if (!data) return false;
+	return validAtiData(data, operation);
+}
+
+function validAtiData(data: Record<string, unknown>, operation: AtiOperation): boolean {
 	const fields = Object.keys(data).length;
 	if (operation === "dashboard/unique" && fields === 0) return true;
 	if (!isEpoch(data._updatedAt, 1_000_000_000_000, 9_999_999_999_999)) return false;
@@ -69,6 +76,59 @@ export function validAtiSurveyRead(envelope: Record<string, unknown>, operation:
 	return (
 		fields === options.length + 2 && data.timeSpan === "24h" && options.every(([key, value]) => data[key] === value)
 	);
+}
+
+export function atiMonthlyQuery(postData: string | undefined): { endTime: number; provisional: boolean } | undefined {
+	if (!postData) return undefined;
+	try {
+		const data = atiRequestData(JSON.parse(postData));
+		if (
+			!data ||
+			data.timeSpan !== "30d" ||
+			data.itemUnit !== "d" ||
+			!isEpoch(data.endTime, 1_000_000_000, 9_999_999_999)
+		)
+			return undefined;
+		if (Object.keys(data).length === 3) return { endTime: data.endTime, provisional: true };
+		if (validAtiData(data, "bot/transactions")) return { endTime: data.endTime, provisional: false };
+	} catch {
+		return undefined;
+	}
+}
+
+export type AtiMonthlyRead = {
+	sequence: number;
+	navigation: number;
+	action: string;
+	query?: ReturnType<typeof atiMonthlyQuery>;
+	cancelledAfter?: number;
+	inspected?: true;
+};
+
+// The dashboard cancels its provisional monthly query while applying the
+// report controls. Require one later, inspected full query of the same window.
+export function confirmedAtiMonthlyCancellations(reads: Iterable<AtiMonthlyRead>): Set<number> {
+	const evidence = [...reads];
+	const confirmed = new Set<number>();
+	const usedReplacements = new Set<number>();
+	for (const read of evidence) {
+		const { query, cancelledAfter } = read;
+		if (!query?.provisional || cancelledAfter === undefined || read.inspected) continue;
+		const replacement = evidence.find(
+			candidate =>
+				candidate.sequence > cancelledAfter &&
+				candidate.navigation === read.navigation &&
+				candidate.action === read.action &&
+				candidate.inspected &&
+				candidate.query?.provisional === false &&
+				candidate.query.endTime === query.endTime &&
+				!usedReplacements.has(candidate.sequence),
+		);
+		if (!replacement) continue;
+		usedReplacements.add(replacement.sequence);
+		confirmed.add(read.sequence);
+	}
+	return confirmed;
 }
 
 export function atiSurveyResponseBytes(contents: Uint8Array): Buffer | undefined {

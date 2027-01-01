@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { request } from "node:http";
+import { atiMonthlyQuery, confirmedAtiMonthlyCancellations } from "../src/services/chrome-console/ati-survey";
 import {
 	BILLING_USAGE_DETAIL,
 	BILLING_USAGE_DETAILS,
@@ -877,4 +878,31 @@ test.each(["", prefix])("qualifies ATI report queries and inspects decoded repli
 		controller.abort();
 		proxy.close();
 	}
+});
+
+test("ATI cancellations require a later inspected replacement of the same monthly report", () => {
+	const endTime = 1_798_794_000;
+	const query = { timeSpan: "30d", itemUnit: "d", endTime };
+	const encode = (data: unknown) => JSON.stringify({ body: Buffer.from(JSON.stringify({ data })).toString("base64") });
+	const provisional = atiMonthlyQuery(encode(query));
+	const completed = atiMonthlyQuery(
+		encode({ ...query, _updatedAt: endTime * 1000, update: true, updateThreshold: 60 }),
+	);
+	expect(provisional).toEqual({ endTime, provisional: true });
+	expect(completed).toEqual({ endTime, provisional: false });
+	expect(atiMonthlyQuery(encode({ ...query, extra: true }))).toBeUndefined();
+	const draft = { sequence: 1, navigation: 2, action: "navigation", query: provisional, cancelledAfter: 3 };
+	const later = { sequence: 4, navigation: 2, action: "navigation", query: completed, inspected: true } as const;
+	expect([...confirmedAtiMonthlyCancellations([draft, later])]).toEqual([1]);
+	expect([...confirmedAtiMonthlyCancellations([draft, { ...draft, sequence: 2 }, later])]).toEqual([1]);
+	for (const invalid of [
+		{ ...later, sequence: 3 },
+		{ ...later, navigation: 3 },
+		{ ...later, action: "other-control" },
+		{ ...later, query: { endTime: endTime - 1, provisional: false } },
+		{ ...later, query: provisional },
+		{ ...later, inspected: undefined },
+	])
+		expect(confirmedAtiMonthlyCancellations([draft, invalid]).size).toBe(0);
+	expect(confirmedAtiMonthlyCancellations([{ ...draft, cancelledAfter: undefined }, later]).size).toBe(0);
 });
