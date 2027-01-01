@@ -35,6 +35,24 @@ export function chromeConsoleOpenIntent(text: string): boolean {
 	);
 }
 
+export function explicitChromeConsoleOpenIntent(text: string): boolean {
+	return toolLead.test(text.trim().replace(requestLead, "")) && chromeConsoleOpenIntent(text);
+}
+
+/** An elided Audit Logs destination can share the preceding explicit open action. */
+export function chromeConsoleAuditDestination(text: string): boolean {
+	const subject = text.trim().replace(subjectLead, "");
+	const match = auditLogs.exec(subject);
+	return (
+		match !== null &&
+		!reference.test(subject) &&
+		!nonConsoleTask.test(subject) &&
+		/^(?:\s+(?:for|from|over)\s+(?:the\s+)?(?:past|last|previous)\s+[\w -]+)?[.!?]?$/i.test(
+			subject.slice(match[0].length),
+		)
+	);
+}
+
 /** Match the requested Console operation without inferring a view, range or link argument. */
 export function chromeConsoleIntent(text: string): boolean {
 	const request = text.trim().replace(requestLead, "").replace(toolLead, "");
