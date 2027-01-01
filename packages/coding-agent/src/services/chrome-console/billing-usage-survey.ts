@@ -1,3 +1,5 @@
+export const BILLING_USAGE_OVERVIEW = "/web/workspaces/billing/usage/usage_overview";
+const BILLING_USAGE_WEEK = BILLING_USAGE_OVERVIEW + ";dateTime=604800";
 export const BILLING_USAGE_DETAILS = "/web/workspaces/billing/usage/usage_details";
 export const BILLING_USAGE_DETAIL = BILLING_USAGE_DETAILS + "/{name}/details";
 export const BILLING_USAGE_SUMMARY_READ = "/api/data/namespaces/system/billing/usage_summary";
@@ -28,7 +30,12 @@ export function billingUsageRoute(path: string): boolean {
 	return path === BILLING_USAGE_DETAILS || billingUsageFeature(path) !== undefined;
 }
 
-export function validDailyBillingSummary(body: Record<string, unknown>): boolean {
+export function billingSummaryDuration(path: string): number | undefined {
+	if (path === BILLING_USAGE_WEEK) return 604_800;
+	if (path === BILLING_USAGE_OVERVIEW || billingUsageRoute(path)) return 86_400;
+}
+
+export function validBillingSummaryRead(body: Record<string, unknown>, seconds: number): boolean {
 	const { start_time: start, end_time: end } = body;
 	return (
 		Object.keys(body).length === 2 &&
@@ -36,7 +43,7 @@ export function validDailyBillingSummary(body: Record<string, unknown>): boolean
 		typeof end === "string" &&
 		timestamp.test(start) &&
 		timestamp.test(end) &&
-		Date.parse(end) - Date.parse(start) === 86_400_000 &&
+		Date.parse(end) - Date.parse(start) === seconds * 1000 &&
 		Date.parse(end) <= Date.now() + 120_000
 	);
 }

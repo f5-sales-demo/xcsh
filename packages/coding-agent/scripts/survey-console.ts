@@ -9,8 +9,8 @@ import { alertsHistoryScope } from "../src/services/chrome-console/alerts-histor
 import { auditLogSurveyScope } from "../src/services/chrome-console/audit-survey";
 import {
 	BILLING_USAGE_DETAIL,
+	billingSummaryDuration,
 	billingSummaryFeature,
-	billingUsageRoute,
 } from "../src/services/chrome-console/billing-usage-survey";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
@@ -490,7 +490,7 @@ async function run() {
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
 								auditLogSurveyScope(target.path) ||
-								billingUsageRoute(target.path) ||
+								billingSummaryDuration(target.path) ||
 								alertsHistoryScope(target.path) ||
 								transitUsageLanding(target.path) ||
 								siteMapNamespace(target.path) ||

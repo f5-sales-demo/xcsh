@@ -8,8 +8,9 @@ import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./au
 import {
 	BILLING_USAGE_DETAILS,
 	BILLING_USAGE_SUMMARY_READ,
+	billingSummaryDuration,
 	billingUsageRoute,
-	validDailyBillingSummary,
+	validBillingSummaryRead,
 } from "./billing-usage-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
@@ -257,7 +258,8 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
-	const billingReport = surveyQuery && scopedReport && billingUsageRoute(scopedReport.path) ? scopedReport : undefined;
+	const billingDuration = surveyQuery && scopedReport ? billingSummaryDuration(scopedReport.path) : undefined;
+	const billingReport = billingDuration === undefined ? undefined : scopedReport;
 	const billingActive = () => {
 		if (!billingReport) return false;
 		const base = origin + options.prefix;
@@ -395,8 +397,12 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
-				if (billingRequest && !validDailyBillingSummary(value as Record<string, unknown>))
-					return refuse(res, 400, "Billing Usage requires the verified daily summary query.");
+				if (
+					billingRequest &&
+					(billingDuration === undefined ||
+						!validBillingSummaryRead(value as Record<string, unknown>, billingDuration))
+				)
+					return refuse(res, 400, "Billing Usage requires the verified summary window of the selected report.");
 				if (alertsRead && !validAlertsHistoryRead(value as Record<string, unknown>, alertsRead))
 					return refuse(res, 400, "Alerts History read does not match the selected namespace or query shape.");
 				if (transitRequest && !validTransitUsageRead(value as Record<string, unknown>, target))

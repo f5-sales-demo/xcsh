@@ -475,3 +475,59 @@ test("Billing Usage admits its verified daily summary only on the active details
 		proxy.close();
 	}
 });
+
+test.each([
+	["", "", 86_400],
+	["", ";dateTime=604800", 604_800],
+	[prefix, "", 86_400],
+	[prefix, ";dateTime=604800", 604_800],
+])("binds Billing Usage Overview to its selected summary window (%s, %s)", async (scope, suffix, seconds) => {
+	const controller = new AbortController();
+	const report = "/web/workspaces/billing/usage/usage_overview" + suffix;
+	const operation = "/api/data/namespaces/system/billing/usage_summary";
+	const end = new Date().toISOString();
+	const body = { start_time: new Date(Date.parse(end) - seconds * 1000).toISOString(), end_time: end };
+	let current = report;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path: report, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ usage_summary_items: [] });
+		}) as typeof fetch,
+	});
+	const send = async (path: string, query: unknown = body, method = "POST") => {
+		const reply = await fetch(proxy.origin + scope + path, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(query),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(operation)).toBe(200);
+		expect(
+			await send(operation, { ...body, start_time: new Date(Date.parse(body.start_time) + 3600_000).toISOString() }),
+		).toBe(400);
+		expect(await send(operation, { ...body, filters: [] })).toBe(400);
+		expect(await send(operation + "?outside=true")).toBe(405);
+		expect(await send(operation, body, "PUT")).toBe(405);
+		current = HOME;
+		expect(await send(operation)).toBe(405);
+		expect(forwarded).toEqual([`POST ${upstream}${scope}${operation}`]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});

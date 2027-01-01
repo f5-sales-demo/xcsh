@@ -7,9 +7,10 @@ import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-histo
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
 import {
 	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_OVERVIEW,
 	BILLING_USAGE_SUMMARY_READ,
+	billingSummaryDuration,
 	billingUsageFeature,
-	billingUsageRoute,
 } from "./billing-usage-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -808,12 +809,14 @@ export async function visitSurveyPage(target: Target) {
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
-	const billingRead = billingUsageRoute(path) ? prefix + BILLING_USAGE_SUMMARY_READ : undefined;
+	const billingRead = billingSummaryDuration(path) ? prefix + BILLING_USAGE_SUMMARY_READ : undefined;
+	const billingOverview = path === BILLING_USAGE_OVERVIEW || path.startsWith(BILLING_USAGE_OVERVIEW + ";");
 	const transitLanding = transitUsageLanding(path);
 	const transitReads = transitLanding ? transitUsageReadPaths(prefix) : undefined;
 	const alertsHistory = alertsHistoryScope(path);
 	const historyPath = alertsHistory?.landing;
 	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
+	const countedReadPaths = billingRead ? [billingRead] : alertsAggregation ? [alertsAggregation] : [];
 	const readPaths =
 		graphPaths ??
 		accessLogPaths ??
@@ -867,9 +870,9 @@ export async function visitSurveyPage(target: Target) {
 	};
 	let collecting = true;
 	let action = "navigation";
-	const pendingAlertsReads = new Map<HTTPRequest, string>();
-	let alertsReadsRequested = 0;
-	let alertsReadsInspected = 0;
+	const pendingReportReads = new Map<HTTPRequest, string>();
+	let reportReadsRequested = 0;
+	let reportReadsInspected = 0;
 	const responseGaps = new Set(progress.responseGaps);
 	let currentResponseGap = false;
 	let responseEvidenceKey = "navigation";
@@ -897,9 +900,9 @@ export async function visitSurveyPage(target: Target) {
 			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
 		)
 			return;
-		if (path === alertsAggregation && request.method() === "POST") {
-			alertsReadsRequested++;
-			pendingAlertsReads.set(request, responseEvidenceKey);
+		if (countedReadPaths.includes(path) && request.method() === "POST") {
+			reportReadsRequested++;
+			pendingReportReads.set(request, responseEvidenceKey);
 		}
 		pending.add(request);
 		activity = performance.now();
@@ -997,13 +1000,13 @@ export async function visitSurveyPage(target: Target) {
 					}
 					if (
 						request &&
-						source.pathname === alertsAggregation &&
+						countedReadPaths.includes(source.pathname) &&
 						matchingRead &&
 						reply.status === 200 &&
 						reply.jsonReferences &&
-						pendingAlertsReads.delete(request)
+						pendingReportReads.delete(request)
 					)
-						alertsReadsInspected++;
+						reportReadsInspected++;
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
 				} catch {
@@ -1023,7 +1026,7 @@ export async function visitSurveyPage(target: Target) {
 		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
-		for (const key of pendingAlertsReads.values()) responseGaps.add(key);
+		for (const key of pendingReportReads.values()) responseGaps.add(key);
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
 			result,
@@ -1054,10 +1057,20 @@ export async function visitSurveyPage(target: Target) {
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
 			...(alertsAggregation
-				? { alertsHistoryInspected: alertsReadsInspected > 0, alertsReadsRequested, alertsReadsInspected }
+				? {
+						alertsHistoryInspected: reportReadsInspected > 0,
+						alertsReadsRequested: reportReadsRequested,
+						alertsReadsInspected: reportReadsInspected,
+					}
 				: {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
-			...(billingRead ? { billingSummaryInspected: inspectedReads.has(billingRead) } : {}),
+			...(billingRead
+				? {
+						billingSummaryInspected: inspectedReads.has(billingRead),
+						billingReadsRequested: reportReadsRequested,
+						billingReadsInspected: reportReadsInspected,
+					}
+				: {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
@@ -1311,6 +1324,12 @@ export async function visitSurveyPage(target: Target) {
 											: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
+				if (billingRead && billingOverview)
+					return (
+						route === path &&
+						inspectedReads.has(billingRead) &&
+						hasMarker(snapshot, landingTemplate(route), target, exactObjectRead)
+					);
 				if (billingRead)
 					return (
 						billingUsageFeature(route) !== undefined &&
