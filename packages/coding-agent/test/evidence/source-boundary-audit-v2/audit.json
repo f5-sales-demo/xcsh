@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c3c4a3395d367c55e225117e5a1cf8ba3e466353",
+  "revision": "2ff87631f470dd8bf7d98b2ed8e1b86eeba5fe7e",
   "fingerprint": "bd3fcdbc78f7ac4e61663878e6d9875b1be614d7e00a4e264462b7a94518d767",
   "counts": {
     "total": 289,
@@ -12468,6 +12468,7 @@
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/capability-classification.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console.test.ts",
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",

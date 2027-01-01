@@ -198,8 +198,8 @@ async function run() {
 			}
 		};
 		let tenantIdentity = managed?.tenantId ?? selected.name;
+		const client = service.getApiClient();
 		if (values.inventory || sweepScope !== undefined) {
-			const client = service.getApiClient();
 			if (!client) throw new SurveyError("The verified tenant has no namespace inventory client.");
 			const inventory = await client.readNamespaceInventory(signal);
 			assertCurrent();
@@ -413,6 +413,9 @@ async function run() {
 										catalog,
 										mode,
 										signal,
+										...(client && sweepScope !== undefined
+											? { botCoverageContext: { client, tenant, tenantId: tenantIdentity } }
+											: {}),
 										discover: phase !== "replay",
 										maxPages,
 										...(values.screenshots &&
@@ -444,9 +447,14 @@ async function run() {
 					const discoveries = [...first.discovered];
 					const needsReplay =
 						!job.scan &&
-						["page-rendered", "subject-verified", "subject-unconfirmed", "redirect", "unavailable"].includes(
-							first.result.outcome,
-						);
+						[
+							"page-rendered",
+							"subject-verified",
+							"subject-unconfirmed",
+							"redirect",
+							"unavailable",
+							"fixture-unavailable",
+						].includes(first.result.outcome);
 					if (needsReplay) {
 						const replay = await visit("replay");
 						first.result.replay = replay.result.outcome;
