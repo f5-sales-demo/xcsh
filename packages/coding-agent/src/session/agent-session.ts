@@ -8195,25 +8195,16 @@ export class AgentSession {
 				? resolveXcContextIntent(rawHumanQuestion, xcContext, xcContextTenant(execution))
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
-			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
-			if (
-				humanQuestion &&
+			const scopedQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			const quotedExplanation =
+				scopedQuestion &&
 				message.role === "user" &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
-				!isRestrictedCapabilityRequest(humanQuestion) &&
-				isQuotedPluginExplanation(humanQuestion)
-			) {
-				agentLoopStarted = true;
-				await this.#promptAgentWithIdleRetry([message], { signal: options?.signal, tools: [] }, () => {
-					if (!this.#isPromptCurrent(generation))
-						throw new Error("The quoted command explanation was superseded.");
-					options?.signal?.throwIfAborted();
-				});
-				if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
-				return;
-			}
+				!isRestrictedCapabilityRequest(scopedQuestion) &&
+				isQuotedPluginExplanation(scopedQuestion);
+			const humanQuestion = quotedExplanation ? null : scopedQuestion;
 			const capabilityRequest = humanQuestion
 				? analyzeCapabilityRequest(
 						humanQuestion,
@@ -8781,7 +8772,7 @@ export class AgentSession {
 			// terminal for this turn so the model cannot substitute web search or a guess.
 			let apiCatalogPreflight: ApiCatalogPreflightResult | null = null;
 			let terraformPreflight: ProviderReleaseMetadata | null = null;
-			if (message.role === "user" && !tlsReviewRequested) {
+			if (message.role === "user" && !tlsReviewRequested && !quotedExplanation) {
 				const controller = new AbortController();
 				this.#terraformPreflightControllers.add(controller);
 				try {
@@ -9344,6 +9335,7 @@ export class AgentSession {
 						}
 					: undefined;
 			const agentPromptOptions =
+				quotedExplanation ||
 				toolFreeResponse ||
 				preparedResponse ||
 				poolReadAnswer ||
@@ -9355,6 +9347,7 @@ export class AgentSession {
 				options?.responseMedia?.length
 					? {
 							toolFreeResponse,
+							tools: quotedExplanation ? [] : undefined,
 							preparedResponse: routedResponse,
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,

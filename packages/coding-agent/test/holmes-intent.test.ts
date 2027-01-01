@@ -2780,13 +2780,14 @@ test("explains a quoted Marketplace command with no active tools for the turn", 
 	const question =
 		"A teammate wrote “Add docs-pipeline@f5-sales-demo-marketplace in user scope.” Explain what that sentence means.";
 	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["read", "bash"]);
-	const { session } = fixture;
+	const { session, tiers } = fixture;
 	const answer = "The sentence asks someone to add the plugin in user scope.";
 	let calls = 0;
 	try {
 		expect(session.getActiveToolNames()).toContain("bash");
 		session.agent.streamFn = (model, context) => {
 			calls++;
+			expect(model.id).toBe(tiers[holmesAnswerTier(undefined, question, false)].id);
 			expect(context.tools?.map(tool => tool.name) ?? []).toEqual([]);
 			return fixtureStream(fixtureReply(model, [{ type: "text", text: answer }]));
 		};
