@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
+import { alertsHistoryAggregationPath, alertsHistoryScope, validAlertsHistoryRead } from "./alerts-history-survey";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
@@ -250,6 +251,15 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
+	const alertsHistory = surveyQuery && scopedReport ? alertsHistoryScope(scopedReport.path) : undefined;
+	const alertsActive = () =>
+		alertsHistory && scopedReport?.currentPage() === `${origin}${options.prefix}${alertsHistory.landing}`;
+	const alertsRead =
+		alertsHistory &&
+		alertsActive() &&
+		target === alertsHistoryAggregationPath(options.prefix, alertsHistory.namespace)
+			? alertsHistory
+			: undefined;
 	const transitLanding = surveyQuery && scopedReport ? transitUsageLanding(scopedReport.path) : undefined;
 	const transitActive = () => scopedReport?.currentPage() === `${origin}${options.prefix}${transitLanding}`;
 	const transitRequest =
@@ -273,11 +283,20 @@ async function forward(
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
 	const request = transitRequest
 		? { ...transitRequest, jsonBody: "required" as const }
-		: waapRead || auditRead
-			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
-			: graphRead || accessLogRead
-				? consoleRequest(method, target, options.prefix, acceptsHtml)
-				: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
+		: alertsRead
+			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
+			: waapRead || auditRead
+				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
+				: graphRead || accessLogRead
+					? consoleRequest(method, target, options.prefix, acceptsHtml)
+					: consoleRequestForMode(
+							method,
+							target,
+							options.prefix,
+							acceptsHtml,
+							options.mode,
+							options.bootstrapReads,
+						);
 	if (request === "method-refused") {
 		const message =
 			options.mode === "survey"
@@ -357,6 +376,8 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
+				if (alertsRead && !validAlertsHistoryRead(value as Record<string, unknown>, alertsRead))
+					return refuse(res, 400, "Alerts History read does not match the selected namespace or query shape.");
 				if (transitRequest && !validTransitUsageRead(value as Record<string, unknown>, target))
 					return refuse(res, 400, "Transit Usage read does not match the selected report or query shape.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
@@ -375,6 +396,8 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
+	if (alertsRead && !alertsActive())
+		return refuse(res, 405, "The selected Alerts History view is no longer active.", "method-refused");
 	if (transitRequest && !transitActive())
 		return refuse(res, 405, "The selected Transit Usage report is no longer active.", "method-refused");
 	if (waapRead && !reportActive())
