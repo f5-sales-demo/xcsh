@@ -5211,11 +5211,20 @@ export class AgentSession {
 	#projectDocsRequest(request: string): ProjectDocsIntent {
 		const pending = this.#projectDocsPending;
 		this.#projectDocsPending = undefined;
-		return (
+		const intent =
 			(pending?.scope === this.#projectDocsScope() &&
 				projectDocsClarification(request, pending.draft, pending.missing)) ||
-			projectDocsIntent(request, this.#projectDocsReference())
-		);
+			projectDocsIntent(request, this.#projectDocsReference());
+		if (intent.kind !== "other") {
+			const { clauses } = analyzeCapabilityRequest(
+				request,
+				this.#hasRecentDocs(),
+				false,
+				this.#recentCapabilityConversation(),
+			);
+			if (clauses.length === 1 && clauses[0]?.pluginInstallPreview) return { kind: "other" };
+		}
+		return intent;
 	}
 
 	#rememberProjectDocsQuestion(
@@ -8112,24 +8121,7 @@ export class AgentSession {
 					? this.#activeHumanQuestion
 					: null;
 			if (!this.#isPromptCurrent(generation)) return;
-			const rawCapabilityRequest =
-				options?.projectDocs && rawHumanQuestion && message.role === "user" && message.attribution === "user"
-					? analyzeCapabilityRequest(
-							rawHumanQuestion,
-							this.#hasRecentDocs(),
-							false,
-							this.#recentCapabilityConversation(),
-						)
-					: undefined;
-			const standalonePreview =
-				rawCapabilityRequest?.clauses.length === 1 && rawCapabilityRequest.clauses[0]?.pluginInstallPreview;
-			if (
-				options?.projectDocs &&
-				rawHumanQuestion &&
-				message.role === "user" &&
-				message.attribution === "user" &&
-				!standalonePreview
-			) {
+			if (options?.projectDocs && rawHumanQuestion && message.role === "user" && message.attribution === "user") {
 				const projectDocs = await this.#routeProjectDocs(
 					rawHumanQuestion,
 					options.projectDocs,
@@ -8203,13 +8195,12 @@ export class AgentSession {
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
 			const capabilityRequest = humanQuestion
-				? ((humanQuestion === rawHumanQuestion ? rawCapabilityRequest : undefined) ??
-					analyzeCapabilityRequest(
+				? analyzeCapabilityRequest(
 						humanQuestion,
 						this.#hasRecentDocs(),
 						false,
 						this.#recentCapabilityConversation(),
-					))
+					)
 				: undefined;
 			const documentationClauses = capabilityRequest?.clauses ?? [];
 			const cloudstatusClause = documentationClauses.length === 1 ? documentationClauses[0] : undefined;
