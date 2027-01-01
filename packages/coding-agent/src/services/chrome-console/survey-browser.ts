@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
-import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
+import { consoleInventoryRoutes, namedInventoryItem, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
 import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-history-survey";
 import { type AtiMonthlyRead, atiMonthlyQuery, atiSurveyReads, confirmedAtiMonthlyCancellations } from "./ati-survey";
@@ -50,6 +50,7 @@ import {
 import { confirmedReadCancellations, type SurveyRead } from "./survey-read-cancellations";
 import { collectConsoleResponseReferences } from "./survey-response";
 import { SurveySessionExpired } from "./survey-session";
+import { tcpLoadBalancerSurvey } from "./tcp-load-balancer-survey";
 import { transitUsageLanding, transitUsageReadPaths } from "./transit-usage-survey";
 import {
 	isVirtualSiteMetricsView,
@@ -92,6 +93,7 @@ type Structure = {
 	tableState: number;
 	pageRange?: { first: number; last: number; total: number };
 	notificationsOpen: boolean;
+	notificationControlUnavailable: boolean;
 	refusalToast?: RefusalToast;
 	siteMapVisible: boolean;
 	accessLogsVisible: boolean;
@@ -102,6 +104,8 @@ type Structure = {
 	botDetectionRulesVisible: boolean;
 	botCoverageNoApplications: boolean;
 	httpMonitorEmptyState: boolean;
+	tcpAlertsVisible: boolean;
+	tcpDashboardVisible: boolean;
 	vsuiListboxCount: number;
 	loading: boolean;
 };
@@ -124,7 +128,8 @@ type Target = {
 	mode: "direct" | "managed_support";
 	subject?: Subject;
 	inventoryContext?: {
-		client: Pick<XCSHApiClient, "readConsoleInventory">;
+		client: Pick<XCSHApiClient, "readConsoleInventory"> &
+			Partial<Pick<XCSHApiClient, "readOriginPoolInventoryObject">>;
 		tenant: string;
 		tenantId: string;
 	};
@@ -248,7 +253,8 @@ declare function getComputedStyle(element: BrowserElement): { visibility: string
 function controlIdentity(control: Control): string {
 	const half = control.label.slice(0, Math.floor(control.label.length / 2));
 	const label = control.label === `${half} ${half}` ? half : control.label;
-	return JSON.stringify([control.role, label, control.hierarchy, control.href]);
+	// The notification badge displays a changing unread count.
+	return JSON.stringify([control.role, control.notificationToggle ? null : label, control.hierarchy, control.href]);
 }
 
 function locateControl(controls: Control[], wanted: Control, identity: typeof controlIdentity): Control | undefined {
@@ -286,6 +292,12 @@ function inspectDocument(
 	const notificationsOpen = Array.from(document.querySelectorAll('vsui-side-modeless[role="dialog"]')).some(
 		layer => visible(layer) && Boolean(layer.querySelector("ui-collapsible-notification-component")),
 	);
+	const notificationDropdowns = Array.from(document.querySelectorAll("vs-stellar-alerts-dropdown")).filter(visible);
+	const notificationControlUnavailable =
+		notificationDropdowns.length === 1 &&
+		!Array.from(
+			notificationDropdowns[0]!.querySelectorAll("button,[role=button],[aria-expanded],[aria-haspopup]"),
+		).some(visible);
 	const pageRanges = Array.from(document.querySelectorAll("volterra-table-pager")).filter(visible);
 	const caption =
 		pageRanges.length === 1
@@ -308,7 +320,9 @@ function inspectDocument(
 		const consoleNext =
 			element.matches("volterra-table-pager .pager-buttons > button.pager-btn") &&
 			Boolean(element.querySelector("i.vsi-angle-right_s"));
-		const text = consoleNext ? "Next page" : label(element);
+		const notificationDropdown = Boolean(element.closest("vs-stellar-alerts-dropdown"));
+		const notificationButton = notificationDropdown && element.matches("button[aria-expanded][aria-haspopup]");
+		const text = consoleNext ? "Next page" : label(element) || (notificationButton ? "Notifications" : "");
 		if (!text) return [];
 		const role = element.getAttribute("role") || element.tagName.toLowerCase();
 		const nav = element.closest('nav,aside,[role="navigation"],[role="menu"],[role="tree"]');
@@ -335,7 +349,7 @@ function inspectDocument(
 		} else if (role === "tab" && element.getAttribute("aria-selected") === "false") {
 			action = "select";
 		} else if (
-			(nav || popup === "menu" || (panel && linkedPanel) || details) &&
+			(notificationButton || nav || popup === "menu" || (panel && linkedPanel) || details) &&
 			!open &&
 			!panelVisible &&
 			(element.getAttribute("aria-expanded") === "false" || details)
@@ -368,9 +382,7 @@ function inspectDocument(
 			href,
 			selector: stableSelector(element),
 			action,
-			...(action === "expand" && element.closest("vs-stellar-alerts-dropdown")
-				? { notificationToggle: true as const }
-				: {}),
+			...(action === "expand" && notificationDropdown ? { notificationToggle: true as const } : {}),
 			panel,
 			open,
 			panelVisible,
@@ -600,6 +612,7 @@ function inspectDocument(
 		tableState,
 		pageRange,
 		notificationsOpen,
+		notificationControlUnavailable,
 		...(refusalToast ? { refusalToast } : {}),
 		siteMapVisible: Array.from(
 			document.querySelectorAll("vs-stellar-site-map vs-stellar-graph-container vscv-simple-map"),
@@ -615,6 +628,12 @@ function inspectDocument(
 			["ves-access-logs-nav", "ves-logs-agg", "ves-logs-filter", "volterra-table ngx-datatable"].every(selector =>
 				Array.from(main.querySelectorAll(selector)).some(visible),
 			),
+		tcpAlertsVisible: Array.from(main.querySelectorAll("vs-stellar-vhost-alerts vs-stellar-node-alerts-table")).some(
+			visible,
+		),
+		tcpDashboardVisible: Array.from(
+			main.querySelectorAll("vs-stellar-vhost-dashboard f5xc-customizable-dashboard"),
+		).some(visible),
 		vsuiListboxCount: Array.from(document.querySelectorAll('vsui-overlay [role="listbox"]')).filter(
 			listbox => visible(listbox) && !listbox.closest('[hidden],[inert],[aria-hidden="true"]'),
 		).length,
@@ -781,7 +800,7 @@ async function inspect(
 function controlKey(control: Control): string {
 	return JSON.stringify([
 		control.role,
-		control.label,
+		control.notificationToggle ? null : control.label,
 		control.hierarchy,
 		control.selector,
 		control.panel,
@@ -978,6 +997,7 @@ export async function visitSurveyPage(target: Target) {
 		/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-infrastructure$/.exec(
 			path,
 		)?.[1];
+	const tcp = tcpLoadBalancerSurvey(path, prefix);
 	const botInfrastructureSuggest = botInfrastructure
 		? `${prefix}/api/shape/bot/namespaces/${botInfrastructure}/suggest-values`
 		: undefined;
@@ -1129,6 +1149,17 @@ export async function visitSurveyPage(target: Target) {
 	let csdDashboardReadsRequested = 0;
 	let csdDashboardReadsInspected = 0;
 	const responseGaps = new Set(progress.responseGaps);
+	const tcpPolicyBoundary = (snapshot: Structure, route: string) =>
+		route === path &&
+		Boolean(
+			tcp?.refusedReports.length &&
+				!requestSummaryTruncated &&
+				tcp.refusedReports.every(read => refusedScopedReads.has(read)) &&
+				tcp.reads.every(read => inspectedReads.has(read)) &&
+				(tcp.view === "dashboard"
+					? snapshot.tcpDashboardVisible
+					: snapshot.tableHeaders[0] === "Traffic from Country" && snapshot.tableHeaders[1] === "Traffic to Site"),
+		);
 	let currentResponseGap = false;
 	let responseEvidenceKey = "navigation";
 
@@ -1181,7 +1212,8 @@ export async function visitSurveyPage(target: Target) {
 				path === defaultCdnMetrics ||
 				path === defaultCsdDashboardRead ||
 				path === defaultBotSuggestValues ||
-				path === botInfrastructureSuggest) &&
+				path === botInfrastructureSuggest ||
+				tcp?.refusedReports.includes(path)) &&
 			new URL(request.url()).search === ""
 		)
 			scopedRefusalNavigation.set(request, navigationId);
@@ -1303,7 +1335,8 @@ export async function visitSurveyPage(target: Target) {
 							((method === "POST" && readPaths?.includes(source.pathname)) ||
 								(method === "GET" && source.pathname === botDeploymentListPath))) ||
 						(method === "GET" &&
-							(source.pathname === virtualInventory ||
+							(tcp?.reads.includes(source.pathname) ||
+								source.pathname === virtualInventory ||
 								source.pathname === supportRead ||
 								(source.pathname === loadBalancerList &&
 									(!source.search ||
@@ -1489,6 +1522,11 @@ export async function visitSurveyPage(target: Target) {
 			...(botInfrastructureSuggest
 				? { botInfrastructureSuggestRefused: refusedScopedReads.has(botInfrastructureSuggest) }
 				: {}),
+			...(tcp && {
+				tcpView: tcp.view,
+				tcpReadsInspected: tcp.reads.filter(read => inspectedReads.has(read)).length,
+				tcpReportsRefused: tcp.refusedReports.filter(read => refusedScopedReads.has(read)).length,
+			}),
 			...(defaultBotSuggestValues
 				? { defaultBotSuggestValuesRefused: refusedScopedReads.has(defaultBotSuggestValues) }
 				: {}),
@@ -1664,7 +1702,9 @@ export async function visitSurveyPage(target: Target) {
 				const signature = JSON.stringify([address, snapshot]);
 				if (prior !== signature) stableSince = now;
 				prior = signature;
-				reached = !snapshot.loading && match(snapshot, route);
+				reached =
+					(!snapshot.loading || (action === "navigation" && tcpPolicyBoundary(snapshot, route))) &&
+					match(snapshot, route);
 				if (!reached) stableSince = now;
 				if (
 					reached &&
@@ -1713,6 +1753,37 @@ export async function visitSurveyPage(target: Target) {
 		navigationId++;
 		inspectedReads.clear();
 		refusedScopedReads.clear();
+		if (tcp?.name && destination === path) {
+			const scope = target.inventoryContext;
+			const subject = await scope?.client.readOriginPoolInventoryObject?.("tcp", "default", tcp.name, signal);
+			if (!scope || !subject) return { outcome: "subject-unconfirmed" } as const;
+			record({ method: "GET", resource: "fetch", status: subject.status, retryAfter: subject.retryAfter });
+			if (subject.status === 429) return { outcome: "rate-limited" } as const;
+			if (subject.status === 401 || subject.status === 403) return { outcome: "access-denied" } as const;
+			const inventoryScope = { tenant: scope.tenant, tenantId: scope.tenantId, namespace: "default" };
+			if (subject.status === 404 || subject.status === 410) {
+				const collection = consoleInventoryRoutes().find(
+					route =>
+						route.scope.kind === "namespace" &&
+						route.reader?.kind === "collection" &&
+						route.reader.path === "/api/config/namespaces/{namespace}/tcp_loadbalancers" &&
+						route.reader.modes.includes(target.mode),
+				);
+				if (!collection) return { outcome: "subject-unconfirmed" } as const;
+				const response = await scope.client.readConsoleInventory(collection.id, "default", signal);
+				record({ method: "GET", resource: "fetch", status: response.status, retryAfter: response.retryAfter });
+				if (response.status === 429) return { outcome: "rate-limited" } as const;
+				if (response.status === 401 || response.status === 403) return { outcome: "access-denied" } as const;
+				const { verified, incomplete } = scopedInventoryCollection(response, inventoryScope, signal);
+				return !incomplete && !verified.some(row => row.name === tcp.name)
+					? ({
+							outcome: "fixture-unavailable",
+							fixtureCheck: { kind: "tcp_loadbalancer", outcome: "empty" },
+						} as const)
+					: ({ outcome: "subject-unconfirmed" } as const);
+			}
+			if (!namedInventoryItem(subject, inventoryScope, tcp.name)) return { outcome: "subject-unconfirmed" } as const;
+		}
 		if (botCoverageNamespace) {
 			botCoverageInventory = await readScopedInventory(target, botCoverageNamespace, protectedApplicationCollection);
 			if (botCoverageInventory?.status === 429) {
@@ -1791,6 +1862,13 @@ export async function visitSurveyPage(target: Target) {
 						snapshot.breadcrumbs.includes("default")
 					);
 				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
+				if (tcp && route === path) {
+					if (tcp.refusedReports.length) return tcpPolicyBoundary(snapshot, route);
+					return (
+						tcp.reads.every(read => inspectedReads.has(read)) &&
+						(tcp.view === "list" ? snapshot.headings.includes("Distributed Apps") : snapshot.tcpAlertsVisible)
+					);
+				}
 				if (siteMapDefaultNamespaceBoundary(route)) return true;
 				if (csdDefaultNamespaceBoundary(route))
 					return (
@@ -1989,6 +2067,8 @@ export async function visitSurveyPage(target: Target) {
 			} as const;
 		}
 		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
+		if (tcpPolicyBoundary(current, finalPath))
+			return { outcome: "policy-blocked", landing: template, tcpReportPolicyBoundary: true, current } as const;
 		if (httpMonitorDefaultNamespaceBoundary(finalPath))
 			return {
 				outcome: "unavailable",
@@ -2203,14 +2283,18 @@ export async function visitSurveyPage(target: Target) {
 		for (const control of current.controls) {
 			if (!control.action || noAction.test(control.label) || (control.href && !routePath(control.href, target)))
 				continue;
-			// Reloaded rows can change the first-page fingerprint. Keep the saved
-			// traversal of this same top-level pager ahead of a fresh first page.
+			// Reopening the page can change the first-page fingerprint or unread count.
+			// Keep the saved traversal of either top-level control.
 			if (
 				!before &&
-				control.action === "page" &&
-				progress.pending.some(
-					branch => branch[0]?.control.action === "page" && sameControl(branch[0].control, control),
-				)
+				(control.action === "page" || control.notificationToggle) &&
+				progress.pending.some(branch => {
+					const saved = branch[0]?.control;
+					if (saved?.action !== control.action) return false;
+					return control.notificationToggle
+						? locateControl(current.controls, saved, controlIdentity) === control
+						: sameControl(saved, control);
+				})
 			)
 				continue;
 			const prior = before && locateControl(before.controls, control, controlIdentity);
@@ -2287,6 +2371,27 @@ export async function visitSurveyPage(target: Target) {
 			const branch = progress.pending[0]!;
 			const step = branch.at(-1)!;
 			const parents = branch.slice(0, -1);
+			if (
+				!needsRestore &&
+				!trail.length &&
+				!parents.length &&
+				step.control.notificationToggle &&
+				current.notificationControlUnavailable &&
+				landing() === path
+			) {
+				readiness.push({
+					action: "Notifications",
+					signal: "notification-control-unavailable",
+					elapsedMs: 0,
+					settled: true,
+					pendingRequests: [],
+				});
+				progress.pending.shift();
+				done.add(step.key);
+				progress.done.push(step.key);
+				await saveProgress();
+				continue;
+			}
 			if (pages >= pagingBudget && branch.some(item => item.control.action === "page")) {
 				paginationGaps.add("visit-budget");
 				deferred.push(progress.pending.shift()!);

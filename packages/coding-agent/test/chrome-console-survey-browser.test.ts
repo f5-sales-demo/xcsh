@@ -51,6 +51,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	async () => {
 		const controller = new AbortController();
 		const forwarded: string[] = [];
+		let homeLoads = 0;
 		const proxy = await startConsoleProxy({
 			upstream: "https://fixture.example.test",
 			prefix: "",
@@ -118,6 +119,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						{ headers: { "content-type": "text/html" } },
 					);
 				if (path !== home) return new Response(null, { status: 404 });
+				const badgeCount = homeLoads++ === 0 ? "9+" : "";
 				return new Response(
 					'<main><h1>Workspace portal</h1><p>Your workspaces</p><p id="tile" hidden>Fixture workspace</p>' +
 						'<nav aria-label="Workspace menu"><button id="group" aria-controls="outer" aria-expanded="false">Workspaces</button>' +
@@ -129,7 +131,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						'<button class="pager-btn disabled"><i class="vsi-angle-left_s"></i></button>' +
 						'<button id="more" class="pager-btn"><i class="vsi-angle-right_s"></i></button>' +
 						"</div></volterra-table-pager></footer></section>" +
-						'<nav><vs-stellar-alerts-dropdown><button id="badge" aria-expanded="false" aria-haspopup="true">9+</button></vs-stellar-alerts-dropdown></nav></main>' +
+						`<nav><vs-stellar-alerts-dropdown><button id="badge" aria-expanded="false" aria-haspopup="true">${badgeCount}</button></vs-stellar-alerts-dropdown></nav></main>` +
 						'<script>const panel = document.querySelector("section"); const items = document.querySelector("#itemsTab");' +
 						"setTimeout(() => { tile.hidden = false; }, 800);" +
 						'setInterval(() => fetch("/api/web/namespaces/system/heartbeat").then(res => res.json()), 300);' +
@@ -183,7 +185,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					if (saved.done.length === 1) interrupted.abort();
 				};
 				await expect(visit(home, { signal: interrupted.signal, onProgress: retain })).rejects.toThrow();
-				expect(progress?.pending.length).toBeGreaterThan(0);
+				expect(progress?.pending.some(branch => branch[0]?.control.label === "9+")).toBeTrue();
 				await browser.page.goto("about:blank");
 				const result = await visit(home, { progress });
 				expect(result.result.outcome).toBe("page-rendered");
@@ -210,9 +212,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				);
 				expect(result.discovered.some(job => job.template.includes("/create"))).toBeFalse();
 				expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
-				expect(result.readiness).toContainEqual(
-					expect.objectContaining({ action: '["9+"]', signal: "open-flyout", settled: true }),
+				const openedNotifications = result.readiness.filter(
+					step => step.action === '["9+"]' || step.action === '["Notifications"]',
 				);
+				expect(openedNotifications).toEqual([
+					expect.objectContaining({ action: '["9+"]', signal: "open-flyout", settled: true }),
+				]);
 				expect(result.readiness).toContainEqual(
 					expect.objectContaining({ signal: "changed-table", settled: true }),
 				);
@@ -3491,4 +3496,216 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	15_000,
+);
+
+for (const mode of ["direct", "managed_support"] as const) {
+	test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+		"verifies scoped TCP load balancer pages and preserves report policy in " + mode,
+		async () => {
+			const signal = AbortSignal.timeout(40_000);
+			const prefix = mode === "managed_support" ? "/managed_tenant/example" : "";
+			const base = "/web/workspaces/distributed-apps/namespaces/default/load_balancers/tcp";
+			const name = "sample";
+			const data = "/api/data/namespaces/default";
+			const graph = data + "/graph/service";
+			const layout = "/api/web/custom/namespaces/default/dashboards/vhost-tcp-lb-dashboard";
+			const tcpList = "/api/config/namespaces/default/tcp_loadbalancers";
+			const read = (method: "GET" | "POST", path: string) =>
+				"<script>fetch(" + JSON.stringify(prefix + path) + ",{method:" + JSON.stringify(method) + "});</script>";
+			const pages = new Map([
+				[base, "<p>TCP Load Balancers</p>" + read("GET", tcpList)],
+				[
+					base + "/" + name + "/alerts",
+					"<vs-stellar-vhost-alerts><vs-stellar-node-alerts-table>Alerts</vs-stellar-node-alerts-table>" +
+						"</vs-stellar-vhost-alerts>" +
+						read("GET", data + "/alerts"),
+				],
+				[
+					base + "/" + name + "/clients",
+					"<table><thead><tr><th>Traffic from Country</th><th>Traffic to Site</th></tr></thead></table>" +
+						read("POST", graph + "/node/instances"),
+				],
+				[
+					base + "/" + name + "/dashboard",
+					"<vs-stellar-vhost-dashboard><f5xc-customizable-dashboard>Dashboard</f5xc-customizable-dashboard>" +
+						"<span role=progressbar>Loading report</span></vs-stellar-vhost-dashboard>" +
+						read("GET", layout + "/layouts") +
+						read("GET", layout + "/current_layout") +
+						read("POST", graph + "/node/instances") +
+						read("POST", graph) +
+						read("POST", data + "/service_policy/latency") +
+						read("POST", data + "/service_policy/hits"),
+				],
+			]);
+			const catalog = new SurveyCatalog({
+				routes: [...pages.keys()].map(template => ({ template, labels: [], kinds: [] })),
+				controls: [],
+			});
+			const outboundMethods: string[] = [];
+			const proxy = await startConsoleProxy({
+				upstream: "https://fixture.example.test",
+				prefix,
+				token: "fixture",
+				signal,
+				mode: "survey",
+				fetch: (async (url, init) => {
+					outboundMethods.push(init?.method ?? "");
+					const path = new URL(String(url)).pathname.slice(prefix.length);
+					const html = pages.get(path);
+					if (html) {
+						return new Response("<main><h1>Distributed Apps</h1>" + html + "</main>", {
+							headers: { "content-type": "text/html" },
+						});
+					}
+					if (path.startsWith("/api/")) return Response.json({ items: [] });
+					return new Response(null, { status: 404 });
+				}) as typeof fetch,
+			});
+			let namedReads = 0;
+			let returnedName = name;
+			let namedStatus = 200;
+			let listItems: { namespace: string; name: string }[] = [];
+			const client = {
+				async readConsoleInventory() {
+					return { status: 200, body: { items: listItems } };
+				},
+				async readOriginPoolInventoryObject(kind: string, namespace: string, object: string) {
+					expect([kind, namespace, object]).toEqual(["tcp", "default", name]);
+					namedReads++;
+					if (namedStatus === 404) return { status: namedStatus, body: null };
+					return {
+						status: 200,
+						body: { metadata: { name: returnedName, namespace, tenant: "example" }, spec: {} },
+					};
+				},
+			};
+			try {
+				const browser = await launchConsoleBrowser({ proxy, signal });
+				try {
+					const visit = async (path: string) => {
+						await browser.page.goto("about:blank");
+						return visitSurveyPage({
+							page: browser.page,
+							proxy,
+							prefix,
+							path,
+							template: path,
+							catalog,
+							mode,
+							inventoryContext: { client, tenant: "example", tenantId: "example-id" },
+							signal,
+							discover: false,
+							timeout: { navigation: 6_000, action: 4_000 },
+						});
+					};
+					for (const path of pages.keys()) {
+						const result = await visit(path);
+						if (path.endsWith("/clients") || path.endsWith("/dashboard")) {
+							expect(result.result).toEqual({
+								outcome: "policy-blocked",
+								landing: path,
+								tcpReportPolicyBoundary: true,
+							});
+							expect(result.requests).toContainEqual(expect.objectContaining({ boundary: "method-refused" }));
+						} else {
+							expect(result.result.outcome).toBe("page-rendered");
+						}
+						expect(result.coverage.responses).toBe("complete");
+					}
+					expect(namedReads).toBe(3);
+					expect(new Set(outboundMethods)).toEqual(new Set(["GET"]));
+					returnedName = "another";
+					const alerts = base + "/" + name + "/alerts";
+					expect((await visit(alerts)).result.outcome).toBe("inconclusive");
+					namedStatus = 404;
+					expect((await visit(alerts)).result).toEqual({
+						outcome: "fixture-unavailable",
+						fixtureCheck: { kind: "tcp_loadbalancer", outcome: "empty" },
+					});
+					listItems = [{ namespace: "default", name }];
+					expect((await visit(alerts)).result.outcome).toBe("subject-unconfirmed");
+				} finally {
+					await browser.close();
+				}
+			} finally {
+				proxy.close();
+			}
+		},
+		45_000,
+	);
+}
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"records an unavailable saved notification control on a settled destination",
+	async () => {
+		const signal = AbortSignal.timeout(30_000);
+		const route = "/web/workspaces/notification-fixture";
+		const catalog = new SurveyCatalog({
+			routes: [{ template: route, labels: ["Notification Fixture"], kinds: [] }],
+			controls: [],
+		});
+		let showButton = true;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal,
+			mode: "survey",
+			fetch: (async (url, init) => {
+				expect(init?.method).toBe("GET");
+				if (new URL(String(url)).pathname !== route) return new Response(null, { status: 404 });
+				const button = showButton ? '<button aria-haspopup="true" aria-expanded="false">2</button>' : "";
+				return new Response(
+					"<main><h1>Notification Fixture</h1><vs-stellar-alerts-dropdown style='display:block;min-height:20px'>" +
+						button +
+						"</vs-stellar-alerts-dropdown></main>",
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal });
+			try {
+				const interrupted = new AbortController();
+				let progress: SurveyProgress | undefined;
+				const visit = (options: Partial<Parameters<typeof visitSurveyPage>[0]>) =>
+					visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path: route,
+						template: route,
+						catalog,
+						mode: "direct",
+						signal,
+						timeout: { navigation: 6_000, action: 4_000 },
+						...options,
+					});
+				await expect(
+					visit({
+						signal: interrupted.signal,
+						async onProgress(checkpoint) {
+							progress = structuredClone(checkpoint);
+							interrupted.abort();
+						},
+					}),
+				).rejects.toThrow();
+				expect(progress?.pending[0]?.[0]?.control.notificationToggle).toBeTrue();
+				showButton = false;
+				await browser.page.goto("about:blank");
+				const result = await visit({ progress });
+				expect(result.result.outcome).toBe("page-rendered");
+				expect(result.coverage).toEqual({ interactions: "complete", responses: "complete" });
+				expect(result.progress.pending).toEqual([]);
+				expect(result.readiness).toContainEqual(
+					expect.objectContaining({ signal: "notification-control-unavailable", settled: true }),
+				);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			proxy.close();
+		}
+	},
+	35_000,
 );
