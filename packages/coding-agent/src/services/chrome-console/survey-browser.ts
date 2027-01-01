@@ -888,6 +888,12 @@ export async function visitSurveyPage(target: Target) {
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
 		: undefined;
 	const botPolicy = botPolicyScope(path, prefix);
+	const defaultPolicyLanding = "/web/workspaces/bot-defense/namespaces/default/manage/bot-policies/endpoint-policy";
+	const recoverBotPolicyScope =
+		target.mode === "managed_support" &&
+		botPolicy &&
+		botPolicy.landing !== defaultPolicyLanding &&
+		path.endsWith("/manage/applications");
 	const botCoverageNamespace = botCoverageRoute.exec(path)?.[1];
 	const categoriesPath = botCoverageNamespace
 		? `${prefix}/api/shape/bot/namespaces/${botCoverageNamespace}/reporting/endpoint/categories`
@@ -1132,6 +1138,7 @@ export async function visitSurveyPage(target: Target) {
 	const landing = () => routePath(page.url(), target);
 	const landingTemplate = (route: string) => (route === path ? template : catalog.normalize(route));
 	const rateLimit = () => firstRateLimit;
+	let botPolicyScopeRecoveries = 0;
 	const finish = (result: SurveyResult, interactions: "complete" | "pending" | "unavailable" = "unavailable") => {
 		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
@@ -1212,6 +1219,7 @@ export async function visitSurveyPage(target: Target) {
 					}
 				: {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
+			...(botPolicyScopeRecoveries ? { botPolicyScopeRecoveries } : {}),
 			responses,
 			readiness,
 			...(widenedViewport ? { widenedViewport: true } : {}),
@@ -1416,8 +1424,13 @@ export async function visitSurveyPage(target: Target) {
 	};
 
 	let verifiedVirtualEntry = false;
-	const navigate = async (destination = path) => {
-		action = destination === path ? "navigation" : "alerts-history";
+	const loadPage = async (destination: string) => {
+		action =
+			destination === path
+				? "navigation"
+				: destination === botPolicy?.landing
+					? "endpoint-policy"
+					: "alerts-history";
 		responseEvidenceKey = action;
 		currentResponseGap = false;
 		exactObjectRead = false;
@@ -1575,12 +1588,15 @@ export async function visitSurveyPage(target: Target) {
 						inspectedReads.has(botReportRead) &&
 						hasMarker(snapshot, template, target, exactObjectRead)
 					);
-				if (botPolicy)
+				if (botPolicy) {
+					if (recoverBotPolicyScope && destination === path && route === defaultPolicyLanding)
+						return snapshot.botPolicyTableVisible;
 					return (
 						route === botPolicy.landing &&
 						inspectedReads.has(botPolicy.read) &&
 						(botPolicy.detection ? snapshot.botDetectionRulesVisible : snapshot.botPolicyTableVisible)
 					);
+				}
 				if (botDeploymentListPath)
 					return (
 						route === path &&
@@ -1604,7 +1620,8 @@ export async function visitSurveyPage(target: Target) {
 
 		const normalized = landingTemplate(finalPath);
 		if (normalized !== template) {
-			add({ template: normalized, path: finalPath });
+			if (!(recoverBotPolicyScope && destination === path && finalPath === defaultPolicyLanding))
+				add({ template: normalized, path: finalPath });
 			return { outcome: "redirect", landing: normalized, current } as const;
 		}
 		const terminal = terminalView(current);
@@ -1612,6 +1629,22 @@ export async function visitSurveyPage(target: Target) {
 		if (botCoverageInventory?.empty && current.botCoverageNoApplications)
 			return { outcome: "fixture-unavailable", current } as const;
 		return { outcome: target.subject ? "subject-verified" : "page-rendered", current } as const;
+	};
+
+	// Managed support can send the Applications alias to the default namespace.
+	// Reopen the canonical page in the requested namespace and qualify that list.
+	const navigate = async (destination = path) => {
+		const opened = await loadPage(destination);
+		if (
+			!recoverBotPolicyScope ||
+			destination !== path ||
+			opened.outcome !== "redirect" ||
+			landing() !== defaultPolicyLanding
+		)
+			return opened;
+		const recovered = await loadPage(botPolicy.landing);
+		if (recovered.outcome === "redirect" && inspectedReads.has(botPolicy.read)) botPolicyScopeRecoveries++;
+		return recovered;
 	};
 
 	const activate = async (choice: Control, before: Structure, trail: Branch) => {
