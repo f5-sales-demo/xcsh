@@ -224,21 +224,19 @@ export function analyzeCapabilityRequest(
 		const consoleWalkthrough = consoleWalkthroughQuestion(positive);
 		const chromeFollowup = chromeConsoleFollowup(positive, conversation?.previousChromeView);
 		const chromeOperation = !!chromeFollowup || isChromeConsoleOperation(positive);
-		const navigationCandidates =
-			!consoleNavigation && !consoleWalkthrough && !chromeOperation
-				? consoleNavigationCandidates(positive, unquotedCapabilityText(positive))
-				: [];
+		const hasConsoleIntent = !!(consoleNavigation || consoleWalkthrough || chromeOperation);
+		const navigationCandidates = hasConsoleIntent
+			? []
+			: consoleNavigationCandidates(positive, unquotedCapabilityText(positive));
+		const documentationQuestion = !hasConsoleIntent && isDocsQuestion(positive);
 		const cloudstatus =
-			!consoleNavigation && !consoleWalkthrough && !chromeOperation && !navigationCandidates.length
+			!hasConsoleIntent && !documentationQuestion && !navigationCandidates.length
 				? resolveCloudstatusRequest(unquotedCapabilityText(positive), previousCloudstatus)
 				: undefined;
-		const documentation =
-			!consoleNavigation && !consoleWalkthrough && !chromeOperation && !cloudstatus
-				? isDocsQuestion(positive)
-					? "question"
-					: docsContext && isDocsFollowup(positive)
-						? "follow-up"
-						: undefined
+		const documentation = documentationQuestion
+			? "question"
+			: !hasConsoleIntent && !cloudstatus && docsContext && isDocsFollowup(positive)
+				? "follow-up"
 				: undefined;
 		if (
 			!cloudstatus &&
