@@ -46,6 +46,10 @@ function isServerToolEvent(event: AgentEvent): boolean {
 	);
 }
 
+function isToolActivityEvent(event: { type: string }): boolean {
+	return event.type.startsWith("toolcall_") || event.type === "server_tool_start" || event.type === "server_tool_end";
+}
+
 function isStructuredInputReply(message: import("@f5-sales-demo/pi-ai").Message): boolean {
 	if (message.role !== "user") return false;
 	const text =
@@ -217,6 +221,7 @@ function forcedToolRetryContext(context: Context, toolName: string): Context {
 }
 
 interface BufferedAssistantResponse {
+	toolActivity: boolean;
 	message: AssistantMessage;
 	events: Array<Extract<AgentEvent, { type: "message_start" | "message_update" | "message_end" }>>;
 }
@@ -276,11 +281,12 @@ function presentPreparedMessage(
 	return message;
 }
 
+function isEmptyAssistantContent(message: AssistantMessage): boolean {
+	return !message.content.some(part => (part.type === "text" ? part.text.trim() : part.type !== "thinking"));
+}
+
 function markEmptyAssistantCompletion(message: AssistantMessage): void {
-	if (
-		(message.stopReason === "stop" || message.stopReason === "toolUse") &&
-		!message.content.some(part => (part.type === "text" ? part.text.trim() : part.type !== "thinking"))
-	) {
+	if ((message.stopReason === "stop" || message.stopReason === "toolUse") && isEmptyAssistantContent(message)) {
 		message.stopReason = "error";
 		message.errorMessage = "The provider completed without an answer.";
 		message.recoveryFailure = { kind: "terminal", stage: "stream", reason: message.errorMessage };
@@ -298,15 +304,18 @@ async function bufferAssistantResponse(
 	requiredName?: string,
 ): Promise<BufferedAssistantResponse> {
 	const events: BufferedAssistantResponse["events"] = [];
+	let toolActivity = false;
 	let partialMessage: AssistantMessage | null = null;
 	let addedPartial = false;
 	const completed = new Set<number>();
 
 	for await (const event of response) {
+		toolActivity ||= isToolActivityEvent(event);
 		if (signal?.aborted) {
 			const message = sanitizedForcedToolMessage(model, "aborted");
 			return {
 				message,
+				toolActivity,
 				events: [
 					{ type: "message_start", message: { ...message } },
 					{ type: "message_end", message },
@@ -359,7 +368,7 @@ async function bufferAssistantResponse(
 				const message = await response.result();
 				if (!addedPartial) events.push({ type: "message_start", message: { ...message } });
 				events.push({ type: "message_end", message });
-				return { message, events };
+				return { message, events, toolActivity };
 			}
 		}
 	}
@@ -367,7 +376,7 @@ async function bufferAssistantResponse(
 	const message = await response.result();
 	if (!addedPartial) events.push({ type: "message_start", message: { ...message } });
 	if (!events.some(event => event.type === "message_end")) events.push({ type: "message_end", message });
-	return { message, events };
+	return { message, events, toolActivity };
 }
 
 export const INTENT_FIELD = TOOL_INTENT_FIELD;
@@ -480,6 +489,7 @@ async function runLoop(
 
 			// Inner loop: process tool calls and steering messages
 			while (hasMoreToolCalls || pendingMessages.length > 0) {
+				const allowToolFreeResponse = firstTurn && pendingMessages.length === 0;
 				if (!firstTurn) {
 					stream.push({ type: "turn_start" });
 				} else {
@@ -633,6 +643,7 @@ async function runLoop(
 							lastResult.toolName,
 						);
 					} else {
+						const toolFreeResponse = allowToolFreeResponse ? config.toolFreeResponse : undefined;
 						const proseToolRecovery =
 							!proseToolRecoveryAttempted && !toolsDisabled ? config.getProseToolRecovery?.() : undefined;
 						message = await streamAssistantResponse(
@@ -646,6 +657,11 @@ async function runLoop(
 									lastCheckpoint = checkpoint;
 								},
 								getToolChoice: undefined,
+								toolFreeResponse: toolFreeResponse && {
+									...toolFreeResponse,
+									isCurrent: () =>
+										!live?.accepted.length && !live?.deferred.length && toolFreeResponse.isCurrent(),
+								},
 								getProseToolRecovery: () => {
 									if (!proseToolRecovery) return undefined;
 									const isCurrent = () =>
@@ -1089,8 +1105,27 @@ async function streamAssistantResponse(
 	const dynamicToolChoice = config.getToolChoice?.();
 	const selectedToolChoice = dynamicToolChoice ?? config.toolChoice;
 	const suppressToolCalls = selectedToolChoice === "none";
-	if (preparedAnswer || suppressToolCalls) llmContext.tools = undefined;
-	checkCapacity?.(llmContext, { ...config, signal, toolChoice: selectedToolChoice });
+	const toolFreeResponse =
+		!preparedAnswer && !llmContext.tools?.length && (!selectedToolChoice || selectedToolChoice === "auto")
+			? config.toolFreeResponse
+			: undefined;
+	const isCurrent = () => !signal?.aborted && toolFreeResponse?.isCurrent();
+	const withInstruction = (context: Context, content: string): Context => {
+		const index = context.messages.findLastIndex(message => message.role === "user" && !message.synthetic);
+		return {
+			...context,
+			messages: context.messages.toSpliced(index < 0 ? context.messages.length : index, 0, {
+				role: "developer",
+				content,
+				attribution: "agent",
+				timestamp: Date.now(),
+			}),
+		};
+	};
+	const requestContext =
+		toolFreeResponse && isCurrent() ? withInstruction(llmContext, toolFreeResponse.instructions) : llmContext;
+	if (preparedAnswer || suppressToolCalls) requestContext.tools = undefined;
+	checkCapacity?.(requestContext, { ...config, signal, toolChoice: selectedToolChoice });
 	const requestNamedTool = async (
 		attemptContext: Context,
 		name: string,
@@ -1298,8 +1333,75 @@ async function streamAssistantResponse(
 		return signal?.aborted ? { ...message, stopReason: "aborted", errorMessage: "Request was aborted" } : message;
 	}
 
+	let advertisedTools = false;
+	const inspectPayload =
+		(correcting: boolean): AgentLoopConfig["onPayload"] =>
+		async (payload, model) => {
+			const prepared = (await config.onPayload?.(payload, model)) ?? payload;
+			if (prepared && typeof prepared === "object") {
+				const { tools, config: generationConfig } = prepared as { tools?: unknown; config?: { tools?: unknown } };
+				advertisedTools ||= [tools, generationConfig?.tools].some(value =>
+					Array.isArray(value) ? value.length > 0 : Boolean(value),
+				);
+			}
+			if (correcting && advertisedTools) throw new Error("Tool-free response correction exposed tools.");
+			return prepared;
+		};
+
+	async function correctEmptyResponse(original: AssistantMessage): Promise<AssistantMessage> {
+		if (!toolFreeResponse || advertisedTools || !isCurrent() || !isEmptyAssistantContent(original)) return original;
+		const deadline = AbortSignal.timeout(30_000);
+		const correctionSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+		const failure = (message: AssistantMessage, errorMessage: string): AssistantMessage => ({
+			...message,
+			stopReason: "error",
+			errorMessage,
+			recoveryFailure: { kind: "terminal", stage: "stream", reason: errorMessage },
+		});
+		try {
+			const buffered = await raceRecoveryAbort(
+				(async () => {
+					const response = await streamFunction(
+						config.model,
+						withInstruction(requestContext, toolFreeResponse.correction),
+						{
+							...config,
+							apiKey: resolvedApiKey,
+							onPayload: inspectPayload(true),
+							toolChoice: undefined,
+							signal: correctionSignal,
+							liveSteering: undefined,
+							providerSessionState: undefined,
+							preferWebsockets: false,
+							recovery: undefined,
+							maxRetries: 0,
+						},
+					);
+					return bufferAssistantResponse(response, config.model, correctionSignal);
+				})(),
+				correctionSignal,
+			);
+			const corrected = { ...buffered.message, timestamp: original.timestamp, providerPayload: undefined };
+			if (
+				!correctionSignal.aborted &&
+				isCurrent() &&
+				!advertisedTools &&
+				!buffered.toolActivity &&
+				!corrected.content.some(part => part.type === "toolCall")
+			) {
+				if (corrected.stopReason === "error")
+					return failure(corrected, corrected.errorMessage ?? "Plan response correction failed.");
+				if (corrected.stopReason === "stop" && !isEmptyAssistantContent(corrected)) return corrected;
+			}
+		} catch (error) {
+			if (!correctionSignal.aborted && !advertisedTools && isCurrent())
+				return failure(original, error instanceof Error ? error.message : String(error));
+		}
+		return signal?.aborted ? { ...original, stopReason: "aborted", errorMessage: "Request was aborted" } : original;
+	}
+
 	const response = await logger.ttftAttr("ttft.stream-fn", () =>
-		streamFunction(config.model, llmContext, {
+		streamFunction(config.model, requestContext, {
 			...config,
 			...(localTranscriptFor
 				? {
@@ -1310,6 +1412,7 @@ async function streamAssistantResponse(
 					}
 				: {}),
 			apiKey: resolvedApiKey,
+			...(toolFreeResponse && { onPayload: inspectPayload(false) }),
 			toolChoice: preparedAnswer ? undefined : selectedToolChoice,
 			signal,
 		}),
@@ -1356,6 +1459,7 @@ async function streamAssistantResponse(
 	let firstDeltaMarked = false;
 	let namedCallAdmitted = false;
 	let unsafeServerToolActivity = false;
+	let sawToolOrText = false;
 
 	for await (const event of response) {
 		if (!firstDeltaMarked && event.type === "text_delta") {
@@ -1398,6 +1502,13 @@ async function streamAssistantResponse(
 		if (["text_delta", "thinking_delta", "toolcall_end", "server_tool_end"].includes(event.type))
 			config.recovery?.activity();
 		if (event.type === "server_tool_start") unsafeServerToolActivity = true;
+		if (
+			toolFreeResponse &&
+			(isToolActivityEvent(event) ||
+				(event.type === "text_delta" && event.delta.trim()) ||
+				(event.type === "text_end" && event.content.trim()))
+		)
+			sawToolOrText = true;
 		if (event.type === "toolcall_end" || event.type === "thinking_end" || event.type === "text_end")
 			completedIndices.add(event.contentIndex);
 
@@ -1462,7 +1573,8 @@ async function streamAssistantResponse(
 
 			case "done":
 			case "error": {
-				const received = admittedMessage(await response.result());
+				const raw = await response.result();
+				const received = admittedMessage(raw);
 				if (
 					checkCapacity &&
 					!unsafeServerToolActivity &&
@@ -1472,7 +1584,10 @@ async function streamAssistantResponse(
 				) {
 					throw new ContextCapacityError(config.model);
 				}
-				const finalMessage = !unsafeServerToolActivity && recoveryTool ? await finalizeProse(received) : received;
+				let finalMessage = received;
+				if (!unsafeServerToolActivity && recoveryTool) finalMessage = await finalizeProse(received);
+				if (toolFreeResponse && event.type === "done" && raw.stopReason === "stop" && !sawToolOrText)
+					finalMessage = await correctEmptyResponse(raw);
 				markEmptyAssistantCompletion(finalMessage);
 				if (finalMessage.stopReason === "error") {
 					finalMessage.recoveryFailure ??= recoveryFailureForMessage(finalMessage);

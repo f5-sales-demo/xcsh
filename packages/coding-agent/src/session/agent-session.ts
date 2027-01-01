@@ -9288,7 +9288,30 @@ export class AgentSession {
 				!!routedCalls?.length ||
 				nativeCall?.name === "tls_audit" ||
 				nativeCall?.name === "xcsh_api";
+			const planMode = this.#planModeState;
+			// The agent_start event advances the revision before the first model request.
+			let planRevision: number | undefined;
+			const toolFreeResponse =
+				planMode?.enabled && this.#taskDepth === 0 && message.role === "user"
+					? {
+							instructions:
+								"This Plan turn has no tools. Work from the conversation and state any material assumptions. When you have enough information, write the decision-complete plan in a <proposed_plan> block. If an essential detail is missing, ask one concise question in your reply. Describe checks as proposed work.",
+							correction:
+								"The prior attempt completed without a visible answer. Respond to the current request in text now, using the Plan instructions above.",
+							isCurrent: () => {
+								planRevision ??= this.#planInputRevision;
+								return (
+									this.#isPromptCurrent(generation) &&
+									this.#planModeState === planMode &&
+									planRevision === this.#planInputRevision &&
+									!this.agent.hasQueuedMessages() &&
+									this.queuedMessageCount === 0
+								);
+							},
+						}
+					: undefined;
 			const agentPromptOptions =
+				toolFreeResponse ||
 				preparedResponse ||
 				poolReadAnswer ||
 				tlsReview ||
@@ -9298,6 +9321,7 @@ export class AgentSession {
 				options?.serverTools ||
 				options?.responseMedia?.length
 					? {
+							toolFreeResponse,
 							preparedResponse: routedResponse,
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
