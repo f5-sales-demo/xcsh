@@ -17,6 +17,7 @@ import {
 	validBillingSummaryRead,
 } from "./billing-usage-survey";
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
+import { cdnPerformanceNamespace, cdnPerformanceReadPath, validCdnPerformanceRead } from "./cdn-performance-survey";
 import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
 import {
 	allHttpMonitorsPath,
@@ -329,6 +330,8 @@ async function forward(
 		httpMonitorNamespace !== undefined &&
 		target === httpMonitorHealthReadPath(options.prefix, httpMonitorNamespace) &&
 		httpMonitorActive();
+	const cdnNamespace = activePath ? cdnPerformanceNamespace(activePath) : undefined;
+	const cdnRead = cdnNamespace && target === cdnPerformanceReadPath(options.prefix, cdnNamespace);
 	const graphNamespace = activePath ? siteMapNamespace(activePath) : undefined;
 	const graphRead = graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
 	const accessLogRead = activePath === ACCESS_LOG_REPORT && accessLogQueryPaths(options.prefix).includes(target);
@@ -340,8 +343,10 @@ async function forward(
 	const auditScope = surveyQuery && auditReport ? auditLogSurveyScope(auditReport.path) : undefined;
 	const auditActive = () => auditReport?.currentPage() === `${origin}${options.prefix}${auditReport?.path}`;
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
-	const request = transitRequest
-		? { ...transitRequest, jsonBody: "required" as const }
+	const cdnRequest = cdnRead ? consoleRequest(method, target, options.prefix, acceptsHtml) : undefined;
+	const metricsRequest = cdnRequest ?? transitRequest;
+	const request = metricsRequest
+		? { ...metricsRequest, jsonBody: "required" as const }
 		: alertsRead || billingRequest || billingType || csdRead || atiRead || botReportRead || httpMonitorHealthRead
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
 			: waapRead || auditRead
@@ -448,6 +453,8 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
+				if (cdnNamespace && cdnRequest && !validCdnPerformanceRead(value as Record<string, unknown>, cdnNamespace))
+					return refuse(res, 400, "CDN metrics read does not match the selected namespace or report query.");
 				if (
 					billingRequest &&
 					(billingDuration === undefined ||
@@ -482,6 +489,8 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
+	if (cdnRequest && scopedReport?.currentPage() !== origin + options.prefix + activePath)
+		return refuse(res, 405, "The selected CDN Performance report is no longer active.", "method-refused");
 	if (billingType && billingReport?.currentPage() !== billingPage)
 		return refuse(res, 405, "The selected Billing Usage feature is no longer active.", "method-refused");
 	if (billingRequest && !billingActive())

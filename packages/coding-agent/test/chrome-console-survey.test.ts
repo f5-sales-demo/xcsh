@@ -250,6 +250,133 @@ test.each([
 	}
 });
 
+test.each(["", prefix])("binds CDN metrics to the active survey report (%s)", async scope => {
+	const controller = new AbortController();
+	const path = "/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance";
+	const endpoint = `${scope}/api/cdn/namespaces/default/cdn_loadbalancer/metrics`;
+	const payload = {
+		start_time: "1700000000",
+		end_time: "1700000900",
+		namespace: "default",
+		filter: [],
+		field_selector: ["REQUEST_TOTAL_SUM"],
+		group_by: ["HTTP_VERSION"],
+		step: "900s",
+	};
+	let page = HOME;
+	let disappear = false;
+	let responseIsJson = true;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: {
+			path,
+			currentPage: (): string => {
+				const current = page;
+				if (disappear) page = HOME;
+				return proxy.origin + scope + current;
+			},
+		},
+		fetch: (async url => {
+			forwarded.push(String(url));
+			return responseIsJson ? Response.json({}) : new Response("invalid");
+		}) as typeof fetch,
+	});
+	const send = async (target = endpoint, body: unknown = payload, method = "POST") => {
+		const reply = await fetch(proxy.origin + target, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send()).toBe(405);
+		page = path.replace("/performance", "/overview");
+		expect(await send()).toBe(405);
+		page = path;
+		expect(await send()).toBe(200);
+		const { group_by, ...ungrouped } = payload;
+		expect(
+			await send(endpoint, {
+				...ungrouped,
+				field_selector: [
+					"REQUEST_2XX_SUM",
+					"REQUEST_3XX_SUM",
+					"REQUEST_4XX_SUM",
+					"REQUEST_5XX_SUM",
+					"REQUEST_TOTAL_SUM",
+				],
+			}),
+		).toBe(200);
+		expect(await send(endpoint, { ...payload, group_by: ["CACHE_HIT_TYPE"], step: "auto" })).toBe(200);
+		expect(
+			await send(endpoint, {
+				...payload,
+				group_by: ["CACHE_HIT_TYPE"],
+				field_selector: ["DATA_OUT_SUM", "LATENCY_MEAN", "REQUEST_TOTAL_SUM"],
+			}),
+		).toBe(200);
+		expect(
+			await send(endpoint, {
+				...ungrouped,
+				field_selector: [
+					"DATA_OUT_SUM",
+					"REQUEST_2XX_SUM",
+					"REQUEST_3XX_SUM",
+					"REQUEST_4XX_SUM",
+					"REQUEST_5XX_SUM",
+					"REQUEST_TOTAL_SUM",
+				],
+			}),
+		).toBe(200);
+		expect(
+			await send(endpoint, {
+				...payload,
+				field_selector: ["DATA_OUT_SUM", "REQUEST_TOTAL_SUM"],
+				group_by: ["CACHE_HIT_TYPE"],
+				step: "auto",
+			}),
+		).toBe(200);
+		for (const invalid of [
+			{ namespace: "other" },
+			{ tenant: "other" },
+			{ filter: [{ value: "example" }] },
+			{ group_by: [...group_by, "TLS_VERSION"] },
+			{ field_selector: ["LATENCY_MEAN"] },
+			{ field_selector: ["DATA_OUT_SUM", "REQUEST_TOTAL_SUM"] },
+			{ end_time: "1700000901" },
+			{ end_time: 1700000900 },
+			{ step: "auto" },
+		]) {
+			expect(await send(endpoint, { ...payload, ...invalid })).toBe(400);
+		}
+		expect(await send(`${endpoint}?scope=other`)).toBe(405);
+		expect(await send(endpoint.replace("/default/", "/other/"))).toBe(405);
+		expect(await send("/managed_tenant/other/api/cdn/namespaces/default/cdn_loadbalancer/metrics")).toBe(405);
+		expect(await send(endpoint, payload, "PUT")).toBe(405);
+		disappear = true;
+		expect(await send()).toBe(405);
+		disappear = false;
+		page = path;
+		responseIsJson = false;
+		expect(await send()).toBe(502);
+		expect(forwarded).toEqual(Array(7).fill(upstream + endpoint));
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
 test.each(["", prefix])("limits Transit Usage metrics and peer reads to the selected view (%s)", async scope => {
 	const controller = new AbortController();
 	const [metrics, peers] = transitUsageReadPaths(scope);

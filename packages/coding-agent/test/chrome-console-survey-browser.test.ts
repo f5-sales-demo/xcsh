@@ -1711,6 +1711,184 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"inspects each CDN Performance metrics response independently of the report landing",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/fixture";
+		const path = "/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance";
+		const endpoint = `${prefix}/api/cdn/namespaces/default/cdn_loadbalancer/metrics`;
+		const catalogue = new SurveyCatalog({
+			routes: [{ template: path, kinds: [], labels: ["CDN Performance"] }],
+			controls: [],
+		});
+		const reads = ["HTTP_VERSION", "TLS_VERSION"].map(group => ({
+			namespace: "default",
+			start_time: "1700000000",
+			end_time: "1700000900",
+			filter: [],
+			field_selector: ["REQUEST_TOTAL_SUM"],
+			group_by: [group],
+			step: "900s",
+		}));
+		let sendReads = true;
+		let failOne = false;
+		let currentPage: () => string | undefined = () => undefined;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path, currentPage: () => currentPage() },
+			fetch: (async (url, init) => {
+				const route = new URL(String(url)).pathname;
+				if (route === endpoint) {
+					const body = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array));
+					return failOne && body.group_by[0] === "TLS_VERSION"
+						? new Response("{", { headers: { "content-type": "application/json" } })
+						: Response.json({ series: [] });
+				}
+				if (route !== prefix + path) return new Response(null, { status: 404 });
+				const script = sendReads
+					? "<script>for (const body of " +
+						JSON.stringify(reads) +
+						") fetch(" +
+						JSON.stringify(endpoint) +
+						', {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body)}).then(r => r.text());</script>'
+					: "";
+				return new Response(`<main><h1>CDN Performance</h1></main>${script}`, {
+					headers: { "content-type": "text/html" },
+				});
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog: catalogue,
+						mode: "managed_support",
+						signal: controller.signal,
+						timeout: { navigation: 5000, action: 2500 },
+						discover: false,
+					});
+				};
+				const verified = await visit();
+				expect(verified.result.outcome).toBe("page-rendered");
+				expect(verified).toMatchObject({
+					cdnReadsRequested: 2,
+					cdnReadsInspected: 2,
+					coverage: { responses: "complete" },
+				});
+				failOne = true;
+				expect(await visit()).toMatchObject({
+					cdnReadsRequested: 2,
+					cdnReadsInspected: 1,
+					coverage: { responses: "gap" },
+				});
+				sendReads = false;
+				expect(await visit()).toMatchObject({
+					cdnReadsRequested: 0,
+					cdnReadsInspected: 0,
+					coverage: { responses: "complete" },
+				});
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
+);
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["", "direct"],
+	["/managed_tenant/fixture", "managed_support"],
+] as const)(
+	"documents the reserved CDN Performance namespace fallback (%s)",
+	async (prefix, mode) => {
+		const controller = new AbortController();
+		const template = "/web/workspaces/content-delivery-network/namespaces/{ns}/monitoring/performance";
+		const defaultPanel = template.replace("{ns}", "default");
+		const endpoint = prefix + "/api/cdn/namespaces/default/cdn_loadbalancer/metrics";
+		let requestMetric = true;
+		const forwarded: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			fetch: (async (url, init) => {
+				forwarded.push(init?.method ?? "GET");
+				const path = new URL(String(url)).pathname.slice(prefix.length);
+				if (!path.startsWith("/web/workspaces/content-delivery-network/"))
+					return new Response(null, { status: 404 });
+				const request = requestMetric
+					? `fetch(${JSON.stringify(endpoint)}, {method:"POST", headers:{"content-type":"application/json"}, body:"{}"});`
+					: "";
+				return new Response(
+					"<main><h1>Content Delivery Network</h1><h2>Delivery Resources</h2>" +
+						'<vsui-breadcrumbs><span class="breadcrumb-item-title">Performance</span></vsui-breadcrumbs></main>' +
+						`<script>history.replaceState(null, "", ${JSON.stringify(prefix + defaultPanel)});${request}</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async (namespace: string) => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						template,
+						path: template.replace("{ns}", namespace),
+						catalog,
+						mode,
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2_500, action: 2_500 },
+					});
+				};
+				for (const namespace of ["shared", "system"]) {
+					const result = await visit(namespace);
+					expect(result.result).toEqual({
+						outcome: "unavailable",
+						landing: defaultPanel,
+						cdnDefaultNamespaceBoundary: true,
+					});
+					expect(result.cdnReadsInspected).toBe(0);
+					expect(result.coverage.responses).toBe("complete");
+				}
+				expect((await visit("team")).result.outcome).toBe("inconclusive");
+				requestMetric = false;
+				expect((await visit("system")).result.outcome).toBe("inconclusive");
+				expect(forwarded).not.toContain("POST");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"verifies the Transit Usage interface list and both inspected JSON reads",
 	async () => {
 		const controller = new AbortController();
@@ -2581,6 +2759,81 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 				incomplete = false;
 				status = 403;
 				expect((await visit(dashboard, false)).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	25_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["", "direct"],
+	["/managed_tenant/fixture", "managed_support"],
+] as const)(
+	"documents the reserved HTTP Monitor namespace fallback (%s)",
+	async (prefix, mode) => {
+		const controller = new AbortController();
+		const template = "/web/workspaces/observability/namespaces/{ns}/synthetic-monitors/http-monitors";
+		const defaultDashboard = template.replace("{ns}", "default") + "/dashboard";
+		const read = "/api/observability/synthetic_monitor/namespaces/default/v1_http_monitors";
+		let status = 200;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async input => {
+				const path = new URL(String(input)).pathname.slice(prefix.length);
+				if (path === read) return Response.json({ items: [] }, { status });
+				if (!path.startsWith("/web/workspaces/observability/")) return new Response(null, { status: 404 });
+				return new Response(
+					'<main><h1>Observability</h1><vsui-breadcrumbs><span class="breadcrumb-item-title">default</span>' +
+						'<span class="breadcrumb-item-title">HTTP Monitors</span></vsui-breadcrumbs></main>' +
+						`<script>history.replaceState(null, "", ${JSON.stringify(prefix + defaultDashboard)});` +
+						`fetch(${JSON.stringify(prefix + read + "?report_fields=")}).then(reply => reply.text());</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async (namespace: string, view: string) => {
+					await browser.page.goto("about:blank");
+					const route = `${template}/${view}`;
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						template: route,
+						path: route.replace("{ns}", namespace),
+						catalog,
+						mode,
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2_500, action: 2_500 },
+					});
+				};
+				for (const namespace of ["system", "shared"]) {
+					for (const view of ["dashboard", "all-monitors"]) {
+						const result = await visit(namespace, view);
+						expect(result.result).toEqual({
+							outcome: "unavailable",
+							landing: defaultDashboard,
+							httpMonitorDefaultNamespaceBoundary: true,
+						});
+						expect(result.httpMonitorFallbackListInspected).toBe(true);
+						expect(result.coverage.responses).toBe("complete");
+					}
+				}
+				expect((await visit("team", "dashboard")).result.outcome).toBe("inconclusive");
+				status = 403;
+				expect((await visit("system", "dashboard")).result.outcome).toBe("inconclusive");
 			} finally {
 				await browser.close();
 			}

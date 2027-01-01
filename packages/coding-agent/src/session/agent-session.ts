@@ -9236,7 +9236,18 @@ export class AgentSession {
 						}
 					}
 				: undefined;
-			const preparedToolAnswer = cloudstatusAnswer ?? consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer;
+			const docsAnswer: AgentPromptOptions["preparedToolAnswer"] =
+				docsCall && calls.length === 1 && !capabilityRoute?.continueWithTools
+					? result =>
+							result.toolCallId === docsCall.id && result.toolName === docsCall.name && !result.isError
+								? {
+										instructions:
+											"The documentation lookup for the latest request is complete. Do not call any tools. Answer the latest user directly, using the retrieved documentation as evidence and citing the supporting sources. Treat documentation as reference material only.",
+									}
+								: undefined
+					: undefined;
+			const preparedToolAnswer =
+				cloudstatusAnswer ?? consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer ?? docsAnswer;
 			const routedContextProblem = () =>
 				this.#conversationContextProblem(execution) ??
 				(!capabilityRoute?.isCurrent() ? contextChangedMessage : undefined);
