@@ -39,7 +39,7 @@ describe("plugin CLI integration loading", () => {
 					name: "Salesforce",
 					plugin: "salesforce@test-marketplace",
 					kind: "network",
-					setup: { pluginDependencies: [], requiredEnvironment: [], profileFields: [], steps: [], verification: [], guidedAction: { kind: "context_wizard" } },
+					setup: { pluginDependencies: [], requiredEnvironment: [], profileFields: [], steps: [], verification: [], guidedAction: { kind: "login_wizard" } },
 					probe: async () => ({ state: "setup_required", reason: "Salesforce authentication is required" }),
 				});
 			}`,

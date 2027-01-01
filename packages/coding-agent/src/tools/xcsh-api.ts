@@ -69,7 +69,7 @@ import {
 import { nonblankString } from "../services/xcsh-connected-account";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
-import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "../services/xcsh-env";
+import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_LOGIN_PROFILE, XCSH_NAMESPACE } from "../services/xcsh-env";
 import type { IamRead } from "../services/xcsh-iam";
 import { isIamReadPath } from "../services/xcsh-iam-paths";
 import { isNamespaceName } from "../services/xcsh-namespace";
@@ -717,7 +717,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const assertCurrent = () => {
 			signal?.throwIfAborted();
 			if (!isUnchangedConsoleExecution(this.session.settings, snapshot))
-				throw new Error("The active XC context changed. Run the IAM report again.");
+				throw new Error("The active XC login profile changed. Run the IAM report again.");
 		};
 		assertCurrent();
 		if (this.#readScope) {
@@ -726,12 +726,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 		if (
 			contextName !== undefined &&
-			(snapshot.authority !== "context" || contextName !== snapshot.environment[XCSH_CONTEXT_NAME])
+			(snapshot.authority !== "context" || contextName !== snapshot.environment[XCSH_LOGIN_PROFILE])
 		)
-			throw new Error("The active XC context does not match the requested IAM context.");
+			throw new Error("The active XC login profile does not match the requested IAM context.");
 		return runWithContextExecution(snapshot, async () => {
 			const [apiBase, apiToken] = this.#resolveCredentials();
-			if (!apiBase || !apiToken) throw new Error("Activate an XC context with a standard API token.");
+			if (!apiBase || !apiToken) throw new Error("Activate an XC login profile with a standard API token.");
 			const client = new XCSHApiClient({
 				apiUrl: apiBase,
 				apiToken,
@@ -1479,7 +1479,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const ctxHint = ctx ? ` (context: \`${ctx}\`)` : "";
 		switch (status) {
 			case 401:
-				return `Token may be expired or invalid${ctxHint}. Run \`/context validate\` to check credentials, or \`/context create\` to set up a new context with fresh credentials.`;
+				return `Token may be expired or invalid${ctxHint}. Run \`/login validate\` to check credentials, or \`/login create\` to set up a new context with fresh credentials.`;
 			case 403:
 				if (managed)
 					return "The selected managed tenant context was denied this operation. Verify delegated access for this operation in the requested scope.";
@@ -1701,7 +1701,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			scope &&
 			(snapshot.authority !== "context" ||
 				snapshot.delegatedTenant ||
-				!scope.matches(env[XCSH_API_URL], env[XCSH_CONTEXT_NAME], env[XCSH_NAMESPACE], env[XCSH_API_TOKEN]) ||
+				!scope.matches(env[XCSH_API_URL], env[XCSH_LOGIN_PROFILE], env[XCSH_NAMESPACE], env[XCSH_API_TOKEN]) ||
 				params.contextName !== undefined ||
 				params.creator !== undefined ||
 				params.auth === "scim" ||
@@ -1798,7 +1798,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			if (params.auditActivity !== undefined) {
 				const { auditActivity, method, ...options } = params;
 				if (method !== "POST" || Object.values(options).some(value => value !== undefined))
-					return this.#errorResult("Use only method POST and auditActivity to read the active XC context.");
+					return this.#errorResult("Use only method POST and auditActivity to read the active XC login profile.");
 				const { tenantWide, startTime, endTime } = auditActivity;
 				const human = this.session.getActiveHumanInput?.()?.text;
 				if (tenantWide && human && !requestsTenantAudit(human))
@@ -1821,9 +1821,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				if (bounded.requestedWindow) return this.#errorResult("Choose a window of up to 720 hours.");
 
 				const [apiBase, apiToken] = this.#resolveCredentials();
-				if (!apiBase || !apiToken) return this.#errorResult("Activate an XC context with a standard API token.");
+				if (!apiBase || !apiToken)
+					return this.#errorResult("Activate an XC login profile with a standard API token.");
 				if (!isUnchangedConsoleExecution(this.session.settings, snapshot))
-					return this.#errorResult("The active XC context changed. Run the audit summary again.");
+					return this.#errorResult("The active XC login profile changed. Run the audit summary again.");
 				const contextSignal = consoleContextChangeSignal(this.session.settings);
 				const readSignal = signal ? AbortSignal.any([signal, contextSignal]) : contextSignal;
 				const client = new XCSHApiClient({
@@ -1846,7 +1847,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						readSignal,
 					);
 					if (!isUnchangedConsoleExecution(this.session.settings, snapshot))
-						return this.#errorResult("The active XC context changed. Run the audit summary again.");
+						return this.#errorResult("The active XC login profile changed. Run the audit summary again.");
 					const receipt = report.receipts[0];
 					const reportScope = xcshRequestScope(snapshot, receipt ? [receipt.path] : []);
 					return this.#maskOutput({
@@ -2177,9 +2178,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			!contextExecutionScope(snapshot) ||
 			!env[XCSH_API_TOKEN] ||
 			watch.namespace !== env[XCSH_NAMESPACE] ||
-			(contextName !== undefined && contextName !== env[XCSH_CONTEXT_NAME])
+			(contextName !== undefined && contextName !== env[XCSH_LOGIN_PROFILE])
 		)
-			return this.#errorResult("Select the watch's XC context and namespace before starting it.");
+			return this.#errorResult("Select the watch's XC login profile and namespace before starting it.");
 		const manager = this.session.asyncJobManager;
 		const background = watch.mode === "background";
 		if (background && (!manager || !this.session.settings.get("async.enabled")))
@@ -2327,9 +2328,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			);
 		if (params.contextName !== undefined && params.contextName !== this.#contextEnv.getContextName()) {
 			const guidance =
-				this.#getActiveTools?.().includes("xcsh_context") === false
-					? "Select the requested profile with /context before querying resources."
-					: "Complete xcsh_context activation and inspect its result before querying resources.";
+				this.#getActiveTools?.().includes("xcsh_login") === false
+					? "Select the requested profile with /login before querying resources."
+					: "Complete xcsh_login activation and inspect its result before querying resources.";
 			return this.#errorResult(`Context does not match the requested target.${profileNote} ${guidance}`);
 		}
 		const tenant = currentContextExecution()?.delegatedTenant;
@@ -2344,7 +2345,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 		if (requestPaths.some(path => isScimPath(path) || isScimPath(resolvePath(path))))
 			return this.#errorResult(
-				'SCIM reads require `auth: "scim"` and a dedicated credential from `xcsh context scim`.',
+				'SCIM reads require `auth: "scim"` and a dedicated credential from `xcsh login scim`.',
 			);
 		try {
 			if (effectivePaths?.length) {
@@ -2446,19 +2447,19 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					(status.activeContextName !== params.contextName || status.authStatus !== "connected")
 				) {
 					return this.#errorResult(
-						`Selected context is not connected.${profileNote} Connection status is ${status.authStatus}. Inspect the xcsh_context result before querying resources.`,
+						`Selected context is not connected.${profileNote} Connection status is ${status.authStatus}. Inspect the xcsh_login result before querying resources.`,
 					);
 				}
 			} catch {
 				return this.#errorResult(
-					"Selected context readiness could not be verified. Inspect the xcsh_context result before querying resources.",
+					"Selected context readiness could not be verified. Inspect the xcsh_login result before querying resources.",
 				);
 			}
 		}
 		if (!apiBase) {
 			const ctxNote = admitted.authority === "context" ? " The active profile has no API URL." : "";
 			return this.#errorResult(
-				`Error: No API URL configured.${ctxNote} Activate a context with \`/context activate <name>\` or \`/context create\`, or set the XCSH_API_URL environment variable.`,
+				`Error: No API URL configured.${ctxNote} Activate a context with \`/login activate <name>\` or \`/login create\`, or set the XCSH_API_URL environment variable.`,
 			);
 		}
 		if (!apiToken) {
@@ -2468,7 +2469,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					? " The active profile has no API token."
 					: "";
 			return this.#errorResult(
-				`Error: No API token configured.${ctxNote} Activate a context with \`/context activate <name>\` or \`/context create\`, or set the XCSH_API_TOKEN environment variable.`,
+				`Error: No API token configured.${ctxNote} Activate a context with \`/login activate <name>\` or \`/login create\`, or set the XCSH_API_TOKEN environment variable.`,
 			);
 		}
 		if (!this.#readScope && !params.fresh && !tenant && apiBase !== this.#lastApiBase) this.#warmTls();
@@ -3324,13 +3325,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			if (signal?.aborted || timedOut || (err instanceof Error && err.name === "AbortError")) {
 				const message = signal?.aborted
 					? "Request cancelled."
-					: `Request timed out after 30s${ctxLabel}. The API endpoint may be unreachable. Verify the API URL with \`/context show\`.`;
+					: `Request timed out after 30s${ctxLabel}. The API endpoint may be unreachable. Verify the API URL with \`/login show\`.`;
 				return this.#errorResult(message, detail);
 			}
 			const message = err instanceof Error ? err.message : String(err);
 			if (/ENOTFOUND|ECONNREFUSED|EAI_AGAIN|dns/i.test(message))
 				return this.#errorResult(
-					`Network error${ctxLabel}: ${message}. The API URL may be incorrect. Check with \`/context show\`.`,
+					`Network error${ctxLabel}: ${message}. The API URL may be incorrect. Check with \`/login show\`.`,
 					detail,
 				);
 			return this.#errorResult(`Request failed${ctxLabel}: ${message}`, detail);

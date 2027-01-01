@@ -61,7 +61,7 @@ CONDITIONS = {
     "xcsh_api": "XC identity for API operations",
     "xcsh_backup": "explicit selection; XC identity and local destination",
     "xcsh_blindfold": "XC identity for encryption",
-    "xcsh_context": "active or saved XC identity for context operations",
+    "xcsh_login": "active or saved XC identity for context operations",
     "xcsh_tenant_quotas": "active verified XC identity",
     "xc_configuration_guidance": "product configuration reference available",
 }

@@ -322,7 +322,9 @@ def exercise_read_only_tools(
 
 def enable_fixture_delegation(profile: pathlib.Path) -> None:
     """Enable managed-tenant discovery on the fixture's stored operating profile."""
-    saved = profile / "xdg-config/xcsh/contexts" / f"{CONTEXT_IDS['context-a']}.json"
+    saved = (
+        profile / "xdg-config/xcsh/login-profiles" / f"{CONTEXT_IDS['context-a']}.json"
+    )
     context = json.loads(saved.read_text())
     context["delegatedAccess"] = True
     write_json(saved, context)
@@ -332,13 +334,15 @@ def rotate_fixture_credential(
     pane: str, profile: pathlib.Path, fixture: PollFixture
 ) -> None:
     """Reapply the current profile after rotating just the fixture credential."""
-    file = profile / "xdg-config/xcsh/contexts" / f"{CONTEXT_IDS['context-a']}.json"
+    file = (
+        profile / "xdg-config/xcsh/login-profiles" / f"{CONTEXT_IDS['context-a']}.json"
+    )
     saved = json.loads(file.read_text())
     token = "synthetic-rotated-" + uuid.uuid4().hex
     saved["apiToken"] = token
     fixture.state.tokens["context-a"] = token
     write_json(file, saved)
-    herdr("run", pane, f"/context activate {CONTEXT_A}")
+    herdr("run", pane, f"/login activate {CONTEXT_A}")
 
 
 def finish_delegated_watch(
@@ -418,7 +422,7 @@ def check_context_switch_in_turn(
     submit_prompt(
         pane,
         profile,
-        f"Use xcsh_context to activate {CONTEXT_B}, read poll-lb, then activate {CONTEXT_A} and read poll-lb again.",
+        f"Use xcsh_login to activate {CONTEXT_B}, read poll-lb, then activate {CONTEXT_A} and read poll-lb again.",
     )
     until(
         lambda: len(fixture.integration.named_reads) == SECOND_TURN,
@@ -515,7 +519,7 @@ def drive_active_watch(
                 wait_for(pane, "127:default")
                 fixture.integration.release_late_request.set()
                 return
-            herdr("run", pane, f"/context activate {CONTEXT_B}")
+            herdr("run", pane, f"/login activate {CONTEXT_B}")
             until(
                 lambda: any(
                     entry.get("contextName") == CONTEXT_IDS["context-b"]
@@ -523,7 +527,7 @@ def drive_active_watch(
                 ),
                 "activation of the second context",
             )
-            herdr("run", pane, f"/context activate {CONTEXT_A}")
+            herdr("run", pane, f"/login activate {CONTEXT_A}")
         fixture.integration.release_late_request.set()
     elif case == "I08":
         require(

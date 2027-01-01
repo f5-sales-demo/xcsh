@@ -33,7 +33,7 @@ CONTEXT_IDS = {
 PROJECT_CONTEXT_ID = "00607999-80a4-403b-85c0-8b846f5cf887"
 CONTEXT_A = f"127@{CONTEXT_IDS['context-a']}"
 CONTEXT_B = f"127@{CONTEXT_IDS['context-b']}"
-SAVED_CONNECTION_VERSION = 4
+SAVED_CONNECTION_VERSION = 5
 WORKSPACE_SCENARIOS = {"explicit", "transition", "cached-shell"}
 API_PATH = "/api/config/namespaces/{namespace}/http_loadbalancers"
 WORKSPACE_PROMPT = (
@@ -50,7 +50,7 @@ SHELL_COMMAND = (
 )
 
 PROMPT = (
-    "Inspect the current context using xcsh_context with action=status. Keep the current selection; do not activate another context. "
+    "Inspect the current context using xcsh_login with action=status. Keep the current selection; do not activate another context. "
     "Run exactly this command with the bash tool, without changing it:\n```bash\n"
     + SHELL_COMMAND
     + "\n```\n"
@@ -108,13 +108,11 @@ CONTEXT_ADMISSION_SCENARIOS = {
     "auth-error",
     "offline",
 }
-CONTEXT_REQUIRED = (
-    "Select an authenticated F5 XC context with /context, then resubmit your request."
-)
+CONTEXT_REQUIRED = "Select an authenticated F5 XC login profile with /login, then resubmit your request."
 
 
 def expects_context_admission(scenario: str, version: str) -> bool:
-    """Published release v35 first requires an authenticated saved XC context."""
+    """Published release v35 first requires an authenticated saved XC login profile."""
     major = version.removeprefix("xcsh/").partition(".")[0]
     return (
         scenario in CONTEXT_ADMISSION_SCENARIOS
@@ -125,11 +123,11 @@ def expects_context_admission(scenario: str, version: str) -> bool:
 
 
 CONTEXT_CHANGED = (
-    "The active F5 XC context or namespace changed. "
+    "The active F5 XC login profile or namespace changed. "
     "Resubmit the request in the intended scope."
 )
 NAMESPACE_CONTEXT_GUIDANCE = (
-    "Choose an F5 XC profile with /context first.",
+    "Choose an F5 XC profile with /login first.",
     CONTEXT_REQUIRED,
 )
 

@@ -110,7 +110,7 @@ describe("/plugins status", () => {
 		const handle = integration("gcloud");
 		const r = runtime([handle]);
 		await executeBuiltinSlashCommand("/plugins status gcloud --context example", r);
-		expect(r.showError.mock.calls[0]?.[0]).toContain("/context");
+		expect(r.showError.mock.calls[0]?.[0]).toContain("/login");
 		expect(handle.get).not.toHaveBeenCalled();
 	});
 

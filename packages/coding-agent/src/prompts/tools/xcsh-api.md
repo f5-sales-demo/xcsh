@@ -1,8 +1,8 @@
 For default execution requests, use documented F5 XC methods. Example-only requests must not trigger resource operations. Use the shell for explicitly requested cURL execution.
 
-Use the active context or selected environment. Supply path placeholders in `params`. The context fills missing namespaces and expands payload variables. After `xcsh_context` activation, bind calls with `contextName`.
+Use the active context or selected environment. Supply path placeholders in `params`. The context fills missing namespaces and expands payload variables. After `xcsh_login` activation, bind calls with `contextName`.
 
-Use `GET /api/web/custom/namespaces/system/whoami` for identity. For SCIM v2 reads, set `auth: "scim"` after `xcsh context scim NAME set --token-stdin`. Keep tokens private.
+Use `GET /api/web/custom/namespaces/system/whoami` for identity. For SCIM v2 reads, set `auth: "scim"` after `xcsh login scim NAME set --token-stdin`. Keep tokens private.
 
 For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` with `creator: "connected-account"`. Use the corresponding collection for other "my" inventory. Default to the active namespace. Report matches, scope and coverage. If WhoAmI fails, relay its explanation and wait.
 

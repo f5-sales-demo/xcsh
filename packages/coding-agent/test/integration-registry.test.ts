@@ -91,14 +91,14 @@ test("preserves an explicit native context-wizard setup action without an execut
 			profileFields: [],
 			steps: [],
 			verification: [],
-			guidedAction: { kind: "context_wizard" },
+			guidedAction: { kind: "login_wizard" },
 		},
 		probe: async () => ({ state: "setup_required", reason: "not_authenticated" }),
 	});
 
-	expect(handle.setupPlan?.guidedAction).toEqual({ kind: "context_wizard" });
+	expect(handle.setupPlan?.guidedAction).toEqual({ kind: "login_wizard" });
 	expect(Object.isFrozen(handle.setupPlan?.guidedAction)).toBe(true);
-	expect(describeSetupPlan(handle)).toContain("Guided action: native xcsh context wizard");
+	expect(describeSetupPlan(handle)).toContain("Guided action: native xcsh login wizard");
 	expect(describeSetupPlan(handle)).not.toContain("Commands:\nVerification:");
 });
 
@@ -117,7 +117,7 @@ test("rejects empty and mixed guided setup plans", () => {
 	expect(() =>
 		register({
 			...base,
-			guidedAction: { kind: "context_wizard" },
+			guidedAction: { kind: "login_wizard" },
 			steps: [{ kind: "login", argv: ["never"], timeoutMs: 1_000 }],
 		}),
 	).toThrow("Invalid integration setup plan");
@@ -136,7 +136,7 @@ test("does not execute a guided setup plan as an empty command plan", async () =
 			profileFields: [],
 			steps: [],
 			verification: [],
-			guidedAction: { kind: "context_wizard" },
+			guidedAction: { kind: "login_wizard" },
 		},
 		probe: async () => ({ state: "setup_required", reason: "not_authenticated" }),
 	});
@@ -494,7 +494,7 @@ describe("IntegrationRegistry", () => {
 			profileFields: [],
 			steps: [],
 			verification: [],
-			guidedAction: { kind: "context_wizard" as const },
+			guidedAction: { kind: "login_wizard" as const },
 		};
 		await expect(
 			reviewAndExecuteIntegrationSetup({
@@ -540,7 +540,7 @@ describe("IntegrationRegistry", () => {
 					profileFields: [],
 					steps: [],
 					verification: [],
-					guidedAction: { kind: "context_wizard" },
+					guidedAction: { kind: "login_wizard" },
 				},
 			}),
 		).toBe("Open xcsh interactively and run /plugins setup platform");
@@ -665,7 +665,7 @@ describe("IntegrationRegistry", () => {
 							profileFields: [],
 							steps: [],
 							verification: [],
-							guidedAction: { kind: "context_wizard" },
+							guidedAction: { kind: "login_wizard" },
 						},
 					},
 				],

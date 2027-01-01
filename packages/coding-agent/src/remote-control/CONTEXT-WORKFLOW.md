@@ -11,8 +11,8 @@ execute through the same attached agent session.
    precedence over a name in earlier conversation. List saved names when necessary.
    Missing or ambiguous names require a concise clarification; do not substitute a
    remembered context.
-2. Select through `xcsh_context` using the same `ContextService.activate` operation
-   as `/context activate SELECTOR`. The terminal slash command remains available. Selection
+2. Select through `xcsh_login` using the same `ContextService.activate` operation
+   as `/login activate SELECTOR`. The terminal slash command remains available. Selection
    changes the process's context environment overlay, not the saved credential file.
    Exact named-tool requests are buffered until the requested call is complete. If
    the provider reaches its output limit before emitting that call, the backend

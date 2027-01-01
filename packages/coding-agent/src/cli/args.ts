@@ -29,7 +29,7 @@ export interface Args {
 	/** Extra directories whose entries the session may discover (repeatable). */
 	allowPath?: string[];
 	provider?: string;
-	context?: string;
+	loginProfile?: string;
 	model?: string;
 	modelFamily?: string;
 	smol?: string;
@@ -109,8 +109,8 @@ const APPLY: Record<LaunchFlagName, (result: Args, value: string | true) => void
 	provider: (r, v) => {
 		r.provider = v as string;
 	},
-	context: (r, v) => {
-		r.context = v as string;
+	"login-profile": (r, v) => {
+		r.loginProfile = v as string;
 	},
 	"api-key": (r, v) => {
 		r.apiKey = v as string;

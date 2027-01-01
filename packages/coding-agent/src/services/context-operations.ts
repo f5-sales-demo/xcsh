@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { newContextId } from "@f5-sales-demo/pi-utils";
 import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
-import { verifyDraftCredentials } from "@f5-sales-demo/xcsh-f5-core/contexts";
+import { verifyDraftCredentials } from "@f5-sales-demo/xcsh-f5-core/login";
 import { expandTilde } from "../tools/path-utils";
 import { savedContextOrigin } from "./saved-context-schema";
 import {

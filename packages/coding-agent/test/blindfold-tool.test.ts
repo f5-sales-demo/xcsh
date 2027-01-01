@@ -168,7 +168,7 @@ describe("Blindfold admitted tenant snapshot", () => {
 		}) as typeof fetch;
 		try {
 			const result = await runWithContextExecution(admitted, () =>
-				tool().execute("admitted", { operation: "public-key", contextName: profile.name }),
+				tool().execute("admitted", { operation: "public-key", expectLoginProfile: profile.name }),
 			);
 			expect(seen.filter(request => request.url.endsWith("/get_public_key"))).toEqual([
 				{
@@ -213,20 +213,20 @@ test("mismatched scope or a context change blocks online work", async () => {
 					operation: "inspect",
 					name: "example",
 					namespace: "example-b",
-					contextName: profile.name,
+					expectLoginProfile: profile.name,
 				}),
 			).rejects.toThrow("namespace mismatch");
 			await expect(
 				tool().execute("wrong context", {
 					operation: "delete",
 					name: "example",
-					contextName: "wrong-context",
+					expectLoginProfile: "wrong-context",
 				}),
 			).rejects.toThrow("context mismatch");
 			expect(requests).toHaveLength(0);
-			await expect(tool().execute("change", { operation: "public-key", contextName: profile.name })).rejects.toThrow(
-				"context changed",
-			);
+			await expect(
+				tool().execute("change", { operation: "public-key", expectLoginProfile: profile.name }),
+			).rejects.toThrow("context changed");
 			expect(requests).toHaveLength(1);
 			await expect(tool().execute("stale", { operation: "inspect", name: "example" })).rejects.toThrow(
 				"context changed",

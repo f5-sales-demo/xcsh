@@ -154,7 +154,7 @@ export type ServeKind = "office" | "browser";
 export interface BridgeSessionInfo {
 	tenant: string | null;
 	env: string | null;
-	contextBound: boolean;
+	loginBound: boolean;
 	sessionId: string | null;
 }
 
@@ -318,10 +318,10 @@ export class BridgeServer {
 		if (
 			(info.tenant !== null && (typeof info.tenant !== "string" || info.tenant.length === 0)) ||
 			(info.env !== null && info.env !== "production" && info.env !== "staging") ||
-			typeof info.contextBound !== "boolean" ||
+			typeof info.loginBound !== "boolean" ||
 			(info.sessionId !== null && (typeof info.sessionId !== "string" || info.sessionId.length === 0)) ||
 			(info.tenant === null) !== (info.env === null) ||
-			(info.contextBound && info.tenant === null) ||
+			(info.loginBound && info.tenant === null) ||
 			(this.#serveKind === "browser" && info.sessionId === null)
 		) {
 			return null;
@@ -339,7 +339,7 @@ export class BridgeServer {
 			sessionId: info.sessionId,
 			tenant: info.tenant,
 			env: info.env,
-			contextBound: info.contextBound,
+			loginBound: info.loginBound,
 		};
 		if (this.#serveKind === "browser") {
 			return { ...common, contractVersion: EXTENSION_CONTRACT_VERSION };

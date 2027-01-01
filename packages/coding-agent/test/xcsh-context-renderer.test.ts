@@ -33,7 +33,7 @@ const connected: ContextStatus = {
 type Args = { action: "status" | "list" | "activate"; selector?: string };
 
 function tool(args: Args): ToolExecutionComponent {
-	return new ToolExecutionComponent("xcsh_context", args, {}, undefined, { requestRender() {} } as TUI);
+	return new ToolExecutionComponent("xcsh_login", args, {}, undefined, { requestRender() {} } as TUI);
 }
 
 function result(component: ToolExecutionComponent, content: unknown, details?: unknown, isError = false): void {
@@ -194,7 +194,7 @@ test("distinguishes pending, unselected, error and unavailable results", () => {
 	expect(plain(component)[0]).toContain("No active context");
 	result(
 		component,
-		"Context 'private-argument' not found. Run /context list to inspect available contexts.",
+		"Context 'private-argument' not found. Run /login list to inspect available contexts.",
 		undefined,
 		true,
 	);

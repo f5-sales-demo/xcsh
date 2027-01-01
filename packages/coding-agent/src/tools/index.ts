@@ -63,9 +63,9 @@ import { XcshApiTool } from "./xcsh-api";
 import { XcshBlindfoldTool } from "./xcsh-blindfold";
 import { XcshCloudstatusTool } from "./xcsh-cloudstatus";
 import { XcshConsoleTool } from "./xcsh-console";
-import { XcshContextTool } from "./xcsh-context";
 import { XcshDocsTool } from "./xcsh-docs";
 import { XcshIamTool } from "./xcsh-iam";
+import { XcshContextTool } from "./xcsh-login";
 import { XcshMapTool } from "./xcsh-map";
 import { XcshSupportTool } from "./xcsh-support";
 import { XcshTenantOverviewTool } from "./xcsh-tenant-overview";
@@ -286,7 +286,7 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	person_profile: s => new PersonProfileTool(s),
 	tls_audit: s => new TlsAuditTool(s),
 	waf_signatures: s => new WafSignaturesTool(s),
-	xcsh_context: s => new XcshContextTool(s),
+	xcsh_login: s => new XcshContextTool(s),
 	machine_profile: s => new MachineProfileTool(s),
 	ast_grep: s => new AstGrepTool(s),
 	ast_edit: s => new AstEditTool(s),

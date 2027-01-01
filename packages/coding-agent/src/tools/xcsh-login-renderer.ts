@@ -123,9 +123,9 @@ function describeFailure(raw: string): string {
 	// Service errors can interpolate the supplied selector. Use fixed diagnostics for those errors.
 	const message = raw.replace(/^(?:Error|ContextError):\s*/, "").trim();
 	if (message.startsWith("Ambiguous context "))
-		return "Several saved profiles match. Run /context list and use the exact selector and storage source.";
-	if (message.startsWith("Context '") && message.endsWith("Run /context list to inspect available contexts.")) {
-		return "The saved profile was not found or its configuration is invalid. Inspect /context list.";
+		return "Several saved profiles match. Run /login list and use the exact selector and storage source.";
+	if (message.startsWith("Context '") && message.endsWith("Run /login list to inspect available contexts.")) {
+		return "The saved profile was not found or its configuration is invalid. Inspect /login list.";
 	}
 	const known = [
 		"Invalid context operation; activation requires a saved context selector",
@@ -142,7 +142,7 @@ function describeFailure(raw: string): string {
 	];
 	return known.includes(message)
 		? message
-		: "The context operation failed. Inspect /context status and the saved profiles.";
+		: "The context operation failed. Inspect /login status and the saved profiles.";
 }
 
 function summaryLine(description: string, theme: Theme, width: number, expandable = false, scope?: string): string {

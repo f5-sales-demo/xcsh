@@ -255,7 +255,7 @@ export class SupportService {
 	assertCurrent(signal?: AbortSignal) {
 		signal?.throwIfAborted();
 		if (!isUnchangedConsoleExecution(this.settings, this.snapshot))
-			throw new Error("The XC context changed. Open Support again in the active context.");
+			throw new Error("The XC login profile changed. Open Support again in the active context.");
 	}
 
 	caseTenant(item: SupportCase): string | undefined {
@@ -270,12 +270,12 @@ export class SupportService {
 	#assertApiUrl() {
 		const url = URL.canParse(this.#apiUrl) ? new URL(this.#apiUrl) : undefined;
 		if (url?.protocol !== "https:" || url.username || url.password || url.search || url.hash)
-			throw new Error("Select a configured F5 Distributed Cloud context to use Support.");
+			throw new Error("Select a configured F5 Distributed Cloud login profile to use Support.");
 	}
 
 	client() {
 		this.#assertApiUrl();
-		if (!this.#token) throw new Error("The active XC context has no API credential for Support reads.");
+		if (!this.#token) throw new Error("The active XC login profile has no API credential for Support reads.");
 		return new XCSHApiClient({
 			apiUrl: this.#apiUrl,
 			apiToken: this.#token,
@@ -357,14 +357,16 @@ export class SupportService {
 			response = await client.readSupport(path, signal);
 		} catch {
 			this.assertCurrent(signal);
-			throw new Error(`The ${scope} request failed in the active XC context.`);
+			throw new Error(`The ${scope} request failed in the active XC login profile.`);
 		}
 		this.assertCurrent(signal);
 		const { status } = response;
 		if (status === 401 || status === 403)
-			throw new SupportAccessDeniedError(`Access to ${scope} was denied in the active XC context (HTTP ${status}).`);
+			throw new SupportAccessDeniedError(
+				`Access to ${scope} was denied in the active XC login profile (HTTP ${status}).`,
+			);
 		if (status < 200 || status >= 300)
-			throw new Error(`Could not read ${scope} in the active XC context (HTTP ${status}).`);
+			throw new Error(`Could not read ${scope} in the active XC login profile (HTTP ${status}).`);
 		const body = apiFields(response.body);
 		if (response.invalidBody || !body) throw new Error(`XC returned an invalid response for ${scope}.`);
 		return body;

@@ -204,7 +204,7 @@
         "context": "none",
         "prompt": "What is client side defense? Then list application inventory.",
         "calls": [],
-        "outcome": "/context"
+        "outcome": "/login"
       },
       {
         "context": "demo",
@@ -242,13 +242,13 @@
         "context": "expired",
         "prompt": "Show my application inventory.",
         "calls": [],
-        "outcome": "/context"
+        "outcome": "/login"
       },
       {
         "context": "rejected",
         "prompt": "Use xcsh_api to list application inventory.",
         "calls": [],
-        "outcome": "/context"
+        "outcome": "/login"
       },
       {
         "context": "none",

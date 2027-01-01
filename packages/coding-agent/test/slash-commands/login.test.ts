@@ -21,11 +21,12 @@ import {
 
 registerLocales(locales);
 
-it("dispatches provider management through /model and removes the standalone spellings", async () => {
+it("dispatches provider management only through /model", async () => {
 	const seen: string[] = [];
 	const runtime = {
 		ctx: {
 			editor: { setText() {} },
+			showWarning: () => {},
 			handleModelCommand: async (args: string) => {
 				seen.push(args);
 			},
@@ -35,7 +36,10 @@ it("dispatches provider management through /model and removes the standalone spe
 	expect(await executeBuiltinSlashCommand("/model", runtime)).toBe(true);
 	expect(await executeBuiltinSlashCommand("/model login openai --device-auth", runtime)).toBe(true);
 	expect(seen).toEqual(["", "login openai --device-auth"]);
-	for (const name of ["login", "logout"]) {
+	expect(isBuiltinSlashCommand("/login")).toBe(true);
+	expect(await executeBuiltinSlashCommand("/login openai", runtime)).toBe(true);
+	expect(seen).toEqual(["", "login openai --device-auth"]);
+	for (const name of ["context", "logout"]) {
 		expect(isBuiltinSlashCommand(`/${name}`)).toBe(false);
 		expect(await executeBuiltinSlashCommand(`/${name} openai`, runtime)).toBe(false);
 		expect(commands.some(command => command.name === name || command.aliases?.includes(name))).toBe(false);
@@ -161,8 +165,9 @@ it("keeps retired provider commands out of maintained guidance", () => {
 		":!**/CHANGELOG*",
 		":!**/evidence/**",
 	];
-	const slash = /(?:^|[\s"'`(])\/(?:login|logout)(?=$|[\s"'`;,.:)\\])/;
-	const shell = /\bxcsh\s+(?:login|logout|setup\s+litellm)\b/;
+	const provider = /(?:openai(?:-codex)?|litellm|abliteration|google-vertex|claude|chatgpt)\b/.source;
+	const slash = new RegExp(`(?:^|[\\s"'\x60(])/(?:logout(?=$|[\\s"'\x60;,.:)\\\\])|login\\s+${provider})`);
+	const shell = new RegExp(`\\bxcsh\\s+(?:logout\\b|setup\\s+litellm\\b|login\\s+${provider})`);
 	const duplicate = /\bpi-ai\s+(?:login|logout)\s+(?!kagi\b|tavily\b|parallel\b)[a-z][a-z0-9-]*/;
 	const result = Bun.spawnSync(["git", "grep", "-InE", "login|logout|setup[[:space:]]+litellm", "--", ...scope], {
 		cwd: root,

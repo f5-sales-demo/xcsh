@@ -23,7 +23,7 @@ const documentation =
 const ordinary =
 	/^\s*(?:how (?:do|can|should)|what (?:is|are) (?:an?|the purpose of)|(?:please\s+)?(?:create|update|delete|enable|disable|configure|deploy|change|clone))\b/i;
 const explicitToolRequest =
-	/\b(?:use|using|with)\s+(?:the\s+)?(?:tool\s+)?[\x60"']?(?:xcsh_context|(?:bash|shell)\s+tool)\b/i;
+	/\b(?:use|using|with)\s+(?:the\s+)?(?:tool\s+)?[\x60"']?(?:xcsh_login|(?:bash|shell)\s+tool)\b/i;
 const explicitExactGet = /\b(?:use|make|perform|issue)\s+(?:(?:one|an)\s+)?exact(?:\s+read[- ]only)?\s+GET\b/i;
 const fencedCode = /^[ \t]*(?:\x60{3,}|~{3,})/m;
 const loadBalancer = /\b(?:http(?:s)?[ -]+)?load[ -]+balancers?\b/i;

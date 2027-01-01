@@ -163,7 +163,7 @@ test("previous alpha journals stay on disk and reject explicit resume by path an
 			timestamp: new Date().toISOString(),
 			cwd: path.join(project, "tenants", "first-customer--000000000000000000000000"),
 			tenantWorkspace: true,
-			contextBinding: workspace.binding,
+			loginBinding: workspace.binding,
 		};
 		const bytes = `${JSON.stringify(header)}\n`;
 		fs.writeFileSync(file, bytes);
@@ -448,7 +448,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			expect(prompt).toContain("tenant-a-instruction marker");
 			expect(prompt).not.toContain("tenant-b-instruction marker");
 			expect(prompt).not.toContain("parent instruction marker");
-			for (const name of ["bash", "edit", "grep", "xcsh_context"]) expect(agent.getToolByName(name)).toBeDefined();
+			for (const name of ["bash", "edit", "grep", "xcsh_login"]) expect(agent.getToolByName(name)).toBeDefined();
 			const bash = agent.getToolByName("bash")!;
 			const search = agent.getToolByName("web_search")!;
 			await agent.activateDiscoveredTools(["web_search"]);

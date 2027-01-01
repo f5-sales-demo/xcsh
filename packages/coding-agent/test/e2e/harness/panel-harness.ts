@@ -313,7 +313,7 @@ async function retryOnNav<T>(fn: () => Promise<T>, fallback: T, tries = 6): Prom
 		try {
 			return await fn();
 		} catch (e) {
-			if (!/context was destroyed|Cannot find context|navigated|detached/i.test(String(e))) throw e;
+			if (!/login was destroyed|Cannot find context|navigated|detached/i.test(String(e))) throw e;
 			await Bun.sleep(400);
 		}
 	}

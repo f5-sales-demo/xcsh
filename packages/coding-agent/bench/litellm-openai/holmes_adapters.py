@@ -155,7 +155,7 @@ def tenant_handoff(
         check=True,
     )
     profile = json.loads(result.stdout)
-    env["XCSH_EDITOR_CONTEXT"] = json.dumps(
+    env["XCSH_EDITOR_LOGIN"] = json.dumps(
         {
             "version": 1,
             "selection": {

@@ -114,23 +114,23 @@ describe("Plugin command scope parsing", () => {
 	});
 
 	it("accepts an explicit saved context for integration status", async () => {
-		const command = new Plugin(["status", "kvm", "--context", "f5-amer-ent", "--json"], TEST_CONFIG);
+		const command = new Plugin(["status", "kvm", "--login-profile", "f5-amer-ent", "--json"], TEST_CONFIG);
 		const { flags } = await command.parse(Plugin);
-		expect(flags.context).toBe("f5-amer-ent");
+		expect(flags["login-profile"]).toBe("f5-amer-ent");
 	});
 
 	it("uses an explicit saved context without persisting global activation or printing its token", async () => {
 		const root = await mkdtemp(path.join(os.tmpdir(), "xcsh-plugin-context-"));
 		const xdgConfig = path.join(root, "config");
-		const contextsDir = path.join(xdgConfig, "xcsh", "contexts");
-		await mkdir(contextsDir, { recursive: true });
+		const loginProfilesDir = path.join(xdgConfig, "xcsh", "login-profiles");
+		await mkdir(loginProfilesDir, { recursive: true });
 		await Bun.write(
-			path.join(contextsDir, "06c5c435-16af-4032-a4d4-7b1082739346.json"),
+			path.join(loginProfilesDir, "06c5c435-16af-4032-a4d4-7b1082739346.json"),
 			JSON.stringify({
 				id: "06c5c435-16af-4032-a4d4-7b1082739346",
 				apiUrl: "https://example.console.ves.volterra.io",
 				apiToken: "test-token-do-not-print",
-				version: 4,
+				version: 5,
 				kind: "connection",
 				metadata: { createdAt: "2026-09-25T00:00:00.000Z" },
 			}),
@@ -140,7 +140,7 @@ describe("Plugin command scope parsing", () => {
 		delete env.XCSH_API_TOKEN;
 		delete env.XCSH_NAMESPACE;
 		try {
-			const result = await $`${process.execPath} ${cli} plugin status --context example --json`
+			const result = await $`${process.execPath} ${cli} plugin status --login-profile example --json`
 				.env(env)
 				.cwd(root)
 				.quiet()
@@ -148,9 +148,9 @@ describe("Plugin command scope parsing", () => {
 			expect(result.exitCode).toBe(0);
 			expect(JSON.parse(result.stdout.toString())).toEqual({ integrations: [] });
 			expect(result.stdout.toString()).not.toContain("test-token-do-not-print");
-			expect(await Bun.file(path.join(xdgConfig, "xcsh", "default_context.json")).exists()).toBe(false);
+			expect(await Bun.file(path.join(xdgConfig, "xcsh", "default-login-profile.json")).exists()).toBe(false);
 
-			const missing = await $`${process.execPath} ${cli} plugin status --context missing --json`
+			const missing = await $`${process.execPath} ${cli} plugin status --login-profile missing --json`
 				.env(env)
 				.cwd(root)
 				.quiet()

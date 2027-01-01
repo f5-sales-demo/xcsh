@@ -134,7 +134,7 @@ describe("BridgeServer authenticated single client", () => {
 			sessionInfo: () => ({
 				tenant: "example-corp",
 				env: null,
-				contextBound: false,
+				loginBound: false,
 				sessionId: "tab-7",
 			}),
 		});

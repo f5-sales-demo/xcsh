@@ -17,7 +17,7 @@ export function bindBackup(
 	const {
 		XCSH_API_URL: apiUrl,
 		XCSH_API_TOKEN: apiToken,
-		XCSH_CONTEXT_NAME: context,
+		XCSH_LOGIN_PROFILE: context,
 		XCSH_NAMESPACE: namespace,
 	} = snapshot.environment;
 	if (
@@ -28,7 +28,7 @@ export function bindBackup(
 		namespace === undefined ||
 		status.activeContextName !== context
 	)
-		throw new Error("Select a saved F5 XC context before running /backup.");
+		throw new Error("Select a saved F5 XC login profile before running /backup.");
 	const key = sessionKeyFromUrl(status.activeContextUrl ?? undefined);
 	if (
 		!key ||
@@ -44,7 +44,7 @@ export function bindBackup(
 			latest.contextRevision !== status.contextRevision ||
 			latest.activationGeneration !== status.activationGeneration ||
 			current.authority !== "context" ||
-			current.environment.XCSH_CONTEXT_NAME !== context ||
+			current.environment.XCSH_LOGIN_PROFILE !== context ||
 			current.environment.XCSH_API_URL !== apiUrl ||
 			current.environment.XCSH_API_TOKEN !== apiToken ||
 			current.environment.XCSH_NAMESPACE !== namespace ||

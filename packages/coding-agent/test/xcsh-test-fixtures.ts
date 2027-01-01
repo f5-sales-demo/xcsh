@@ -54,7 +54,7 @@ export const TEST_CONTEXT_WITH_ENV = {
 export const TEST_LONG_TOKEN =
 	"eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.AAAAAAAAAA_BBBBBBBBBB_CCCCCCCCCC_DDDDDDDDDD_EEEEEEEEEE_FFFFFFFFFF_GGGGGGGGGGHHHHIIII";
 
-/** Context with metadata fields for /context show metadata display test */
+/** Context with metadata fields for /login show metadata display test */
 export const TEST_CONTEXT_WITH_METADATA = {
 	name: "with-meta",
 	apiUrl: TEST_XCSH_URL,

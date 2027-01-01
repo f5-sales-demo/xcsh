@@ -14,7 +14,7 @@ const contextName = "synthetic";
 const environment = {
 	XCSH_API_URL: base,
 	XCSH_API_TOKEN: token,
-	XCSH_CONTEXT_NAME: contextName,
+	XCSH_LOGIN_PROFILE: contextName,
 	XCSH_NAMESPACE: "sandbox",
 };
 const credential = {
@@ -32,7 +32,7 @@ const credential = {
 function setup() {
 	const settings = {
 		get(key: string) {
-			return key === "bash.environment" ? environment : key === "xcsh.contextAuthority" ? "context" : undefined;
+			return key === "bash.environment" ? environment : key === "xcsh.loginAuthority" ? "profile" : undefined;
 		},
 	};
 	return new XcshIamTool({ settings } as ConstructorParameters<typeof XcshIamTool>[0]);
@@ -116,7 +116,7 @@ it("discards results from a switched context and rejects invalid actions before 
 	let calls = 0;
 	globalThis.fetch = (async () => {
 		calls++;
-		environment.XCSH_CONTEXT_NAME = "switched";
+		environment.XCSH_LOGIN_PROFILE = "switched";
 		return Response.json({ items: [credential] });
 	}) as unknown as typeof fetch;
 	try {
@@ -130,10 +130,10 @@ it("discards results from a switched context and rejects invalid actions before 
 		const result = await tool.execute("switched", { action: "list", collection: "serviceCredentials" });
 		expect(result.isError).toBe(true);
 		expect(result.details).toBeUndefined();
-		expect(JSON.stringify(result.content)).toContain("active XC context changed");
+		expect(JSON.stringify(result.content)).toContain("active XC login profile changed");
 		expect(calls).toBe(1);
 	} finally {
-		environment.XCSH_CONTEXT_NAME = contextName;
+		environment.XCSH_LOGIN_PROFILE = contextName;
 		globalThis.fetch = original;
 	}
 });

@@ -282,7 +282,7 @@ describe("Chrome Console proxy", () => {
 		}
 	});
 
-	test("rewrites verified redirects and provides the /context action on rejected credentials", async () => {
+	test("rewrites verified redirects and provides the /login action on rejected credentials", async () => {
 		let reply = new Response(null, {
 			status: 302,
 			headers: { Location: `${prefix + AUDIT_LOGS};dateTime=86400?q=1#view` },
@@ -305,7 +305,7 @@ describe("Chrome Console proxy", () => {
 		reply = new Response("internal credential details", { status: 401 });
 		const result = await local(active, prefix + HOME);
 		expect(result.status).toBe(401);
-		expect(result.text).toContain("/context");
+		expect(result.text).toContain("/login");
 		expect(result.text).not.toContain("internal credential details");
 	});
 
@@ -1361,7 +1361,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			const warnings = observation.warnings();
 			expect(warnings.sort()).toEqual([
 				"Audit Log Aggregation was rate limited (HTTP 429). Wait before reopening the view.",
-				"Audit Log Query failed (HTTP 403). Check the active /context and its API token permissions.",
+				"Audit Log Query failed (HTTP 403). Check the active /login and its API token permissions.",
 			]);
 			observation.reset();
 			await page.goto(active.origin + prefix + HOME);

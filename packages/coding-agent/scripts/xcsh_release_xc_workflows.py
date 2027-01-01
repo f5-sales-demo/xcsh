@@ -50,7 +50,7 @@ LB = "/api/config/namespaces/example-lab/http_loadbalancers/shop"
 POOL = "/api/config/namespaces/example-lab/origin_pools/backend"
 SCENARIOS = {
     "Switch to the managed tenant and list its namespaces.": [
-        ("xcsh_context", {"action": "activate", "name": MANAGED_PROFILE_ID}),
+        ("xcsh_login", {"action": "activate", "name": MANAGED_PROFILE_ID}),
         (
             "xcsh_api",
             {"method": "GET", "path": NAMES, "contextName": MANAGED_PROFILE_ID},
@@ -204,7 +204,7 @@ class WorkflowHandler(FixtureHandler):
         if step < len(actions):
             tool, args = actions[step]
             if (
-                tool == "xcsh_context"
+                tool == "xcsh_login"
                 and fixture.profile_version == IMMUTABLE_PROFILE_VERSION
             ):
                 args = {
@@ -266,7 +266,7 @@ def last_context(root: Path) -> str | None:
         obj
         for path in (root / "sessions").glob("*.jsonl")
         for line in path.read_text().splitlines()
-        if (obj := json.loads(line)).get("type") == "context_change"
+        if (obj := json.loads(line)).get("type") == "login_change"
     ]
     return entries[-1]["contextName"] if entries else None
 
@@ -281,7 +281,7 @@ def exercise_turn(
 ) -> int:
     """Submit one fixture turn and verify its journal, requests, and presentation."""
     if prompt == "Is shop PQC-ready?":
-        send(pane, "/context -")
+        send(pane, "/login -")
         time.sleep(0.3)
         if "Review context" in screen(pane):
             herdr("pane", "send-keys", pane, "right", "enter")
@@ -453,7 +453,7 @@ def run(width: str, evidence: Path, executable: Path) -> None:
                     FIXTURE_MODEL,
                     fixture,
                     session_flags=(
-                        "--tools=xcsh_context,xcsh_api,tls_audit",
+                        "--tools=xcsh_login,xcsh_api,tls_audit",
                         f"--context={fixture.selectors[OPERATING_PROFILE_ID]}",
                     ),
                 )

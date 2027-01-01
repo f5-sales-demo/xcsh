@@ -75,7 +75,7 @@ export interface PluginCommandArgs {
 		disable?: string;
 		set?: string;
 		scope?: "user" | "project";
-		context?: string;
+		loginProfile?: string;
 	};
 }
 
@@ -157,10 +157,10 @@ export function parsePluginArgs(args: string[]): PluginCommandArgs | undefined {
 			// --scope with no value following
 			console.error(chalk.red(`--scope requires a value: "user" or "project".`));
 			process.exit(1);
-		} else if (arg === "--context" && i + 1 < args.length && !args[i + 1].startsWith("-")) {
-			result.flags.context = args[++i];
-		} else if (arg === "--context") {
-			console.error(chalk.red("--context requires a saved context name."));
+		} else if (arg === "--login-profile" && i + 1 < args.length && !args[i + 1].startsWith("-")) {
+			result.flags.loginProfile = args[++i];
+		} else if (arg === "--login-profile") {
+			console.error(chalk.red("--login-profile requires a saved login profile name."));
 			process.exit(1);
 		} else if (!arg.startsWith("-")) {
 			result.args.push(arg);
@@ -183,8 +183,8 @@ export { classifyInstallTarget } from "./classify-install-target";
  */
 export async function runPluginCommand(cmd: PluginCommandArgs): Promise<void> {
 	const manager = new PluginManager();
-	if (cmd.flags.context && cmd.action !== "status" && cmd.action !== "setup")
-		throw new CliUsageError("plugin --context is supported only for integration status or setup");
+	if (cmd.flags.loginProfile && cmd.action !== "status" && cmd.action !== "setup")
+		throw new CliUsageError("plugin --login-profile is supported only for integration status or setup");
 
 	switch (cmd.action) {
 		case "install":
@@ -307,17 +307,19 @@ function writeIntegrationReadiness(target: string, status: Pick<IntegrationStatu
 
 async function handleIntegrationStatus(
 	args: string[],
-	flags: { json?: boolean; context?: string; scope?: "user" | "project" },
+	flags: { json?: boolean; loginProfile?: string; scope?: "user" | "project" },
 ): Promise<void> {
 	if (args.length > 1 || (flags.scope && !args[0]))
-		throw new Error(`Usage: ${APP_NAME} plugin status [plugin] [--context <selector>] [--scope <scope>] [--json]`);
+		throw new Error(
+			`Usage: ${APP_NAME} plugin status [plugin] [--login-profile <selector>] [--scope <scope>] [--json]`,
+		);
 	const scoped = flags.scope
 		? await resolveScopedMarketplaceIntegration(await makeMarketplaceManager(), args[0], flags.scope)
 		: undefined;
 	const handles = await loadIntegrationHandles(undefined, undefined, scoped?.path);
 	const selected = args[0] ? handles.filter(handle => matchesIntegration(handle, args[0])) : handles;
 	if (args[0] && !selected.length) throw new Error(`No enabled integration is registered for ${args[0]}`);
-	await withPluginContext(flags.context, async () => {
+	await withPluginContext(flags.loginProfile, async () => {
 		const statuses = await Promise.all(
 			selected.map(async handle => {
 				const { value: _, ...status } = await handle.get();
@@ -363,7 +365,7 @@ export async function reviewAndExecuteIntegrationSetup(
 		return handle.get();
 	}
 	const plan = handle.prepareSetup ? await handle.prepareSetup(undefined, { force: options.force }) : handle.setupPlan;
-	if (plan.guidedAction?.kind === "context_wizard")
+	if (plan.guidedAction?.kind === "login_wizard")
 		throw new Error(
 			`Plugin ${handle.plugin ?? handle.id} setup requires interactive xcsh; run /plugins setup ${handle.plugin ?? handle.id} in the xcsh TUI.`,
 		);
@@ -397,10 +399,10 @@ async function reviewIntegrationConfiguration(handle: IntegrationHandle<unknown>
 
 async function handleIntegrationSetup(
 	args: string[],
-	flags: { json?: boolean; context?: string; force?: boolean; scope?: "user" | "project" },
+	flags: { json?: boolean; loginProfile?: string; force?: boolean; scope?: "user" | "project" },
 ): Promise<void> {
 	if (args.length !== 1)
-		throw new CliUsageError(`Usage: ${APP_NAME} plugin setup <plugin> [--context <selector>] [--force]`);
+		throw new CliUsageError(`Usage: ${APP_NAME} plugin setup <plugin> [--login-profile <selector>] [--force]`);
 	const interactive = !flags.json && Boolean(process.stdin.isTTY && process.stdout.isTTY);
 	if (!interactive && flags.force) throw new CliUsageError("Plugin setup requires an interactive terminal");
 	try {
@@ -424,7 +426,7 @@ async function handleIntegrationSetup(
 			prerequisiteLifecycle = catalog.lifecycle;
 		}
 		const handles = await loadIntegrationHandles(undefined, undefined, scoped?.path);
-		await withPluginContext(flags.context, async () => {
+		await withPluginContext(flags.loginProfile, async () => {
 			const handle = selectSetupIntegration(handles, readiness?.kind === "integration" ? readiness.id : args[0]);
 			if (prerequisiteLifecycle) {
 				const result = await executeCatalogPrerequisites(

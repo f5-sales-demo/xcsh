@@ -304,7 +304,7 @@ class Pane:
         """Paste and submit one command or prompt."""
         before = self.read()
         self.text(value)
-        if value.startswith("/context activate "):
+        if value.startswith("/login activate "):
             command, selector = value.rsplit(" ", 1)
             self.see(
                 "profile selector in the editor",
@@ -371,7 +371,7 @@ def activate_fixture(
     pane: Pane, selector: str, requests: list[Json], endpoint: str = "context-a"
 ) -> None:
     """Require the authenticated profile request and a fresh editor state."""
-    activation = f"/context activate {selector}"
+    activation = f"/login activate {selector}"
     try:
         pane.submit(activation)
     except TimeoutError:
@@ -387,7 +387,7 @@ def activate_fixture(
         ),
     )
     pane.see("activated profile in the editor", "127:default")
-    before = pane.submit("/context status")
+    before = pane.submit("/login status")
     pane.see(
         "context status", "F5 XC status", "Connected", "Saved profile", before=before
     )

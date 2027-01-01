@@ -718,7 +718,7 @@ function holmesEvidenceScope(sessionId: string, cwd: string, execution: ContextE
 				execution.delegatedTenant?.tenantId,
 				environment.XCSH_API_URL,
 				environment.XCSH_API_TOKEN,
-				environment.XCSH_CONTEXT_NAME,
+				environment.XCSH_LOGIN_PROFILE,
 				environment.XCSH_NAMESPACE,
 			]),
 		)
@@ -4344,7 +4344,7 @@ export class AgentSession {
 
 	/** Public selection hint contains names only; snapshots stay private. */
 	get currentWorkContextName(): string | undefined {
-		return this.isStreaming || this.isRetrying ? this.#executionSnapshot?.environment.XCSH_CONTEXT_NAME : undefined;
+		return this.isStreaming || this.isRetrying ? this.#executionSnapshot?.environment.XCSH_LOGIN_PROFILE : undefined;
 	}
 
 	get currentWorkContextScope(): string | undefined {
@@ -5106,7 +5106,7 @@ export class AgentSession {
 				(this.contextService ?? ContextService.instance).getStatus().activeContextBinding,
 			)
 		) {
-			throw new Error("The selected XC context does not own this tenant session.");
+			throw new Error("The selected XC login profile does not own this tenant session.");
 		}
 	}
 
@@ -5145,7 +5145,7 @@ export class AgentSession {
 		});
 		for (let index = branch.length - 1; index >= 0; index--) {
 			const entry = branch[index]!;
-			if (entry.type === "context_change") stale = true;
+			if (entry.type === "login_change") stale = true;
 			if (entry.type === "custom_message" && inventoryCard(entry.details)) return result(index);
 			if (entry.type !== "message") continue;
 			const { message } = entry;
@@ -5828,10 +5828,10 @@ export class AgentSession {
 				!options?.synthetic &&
 				options?.toolChoice == null &&
 				this.#toolChoiceQueue.inspect().length === 0 &&
-				this.getActiveToolNames().includes("xcsh_context") &&
+				this.getActiveToolNames().includes("xcsh_login") &&
 				requestsContextActivation(humanText)
 			) {
-				const contextChoice = buildNamedToolChoice("xcsh_context", this.model);
+				const contextChoice = buildNamedToolChoice("xcsh_login", this.model);
 				if (contextChoice && typeof contextChoice !== "string") {
 					this.#toolChoiceQueue.pushOnce(contextChoice, { label: "context-selection" });
 				}
@@ -6324,7 +6324,7 @@ export class AgentSession {
 			const execution = captureContextExecution(this.settings);
 			const console = consoleContext(execution);
 			if (!console || !inventoryScope(this.contextService?.getStatus()))
-				return explain("Select an XC context with /context before reading inventory.");
+				return explain("Select an XC login profile with /login before reading inventory.");
 			const candidates = consoleLinkCandidates(console, { ...query, action: "link" }).filter(candidate => {
 				const route = consoleInventoryRoute(candidate.id);
 				return (
@@ -6418,7 +6418,10 @@ export class AgentSession {
 		const context = this.contextService;
 		const status = context?.getStatus();
 		if (!inventoryScope(status))
-			return { kind: "clarify", message: "Select an XC context with /context before reading inventory." } as const;
+			return {
+				kind: "clarify",
+				message: "Select an XC login profile with /login before reading inventory.",
+			} as const;
 		const family = this.#activeModelFamily();
 		const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
 		const namespace = status?.activeContextNamespace ?? "";
@@ -7087,7 +7090,7 @@ export class AgentSession {
 		)
 			return state("coverage", "This Console destination has no verified named reader.");
 		if (!context || !status || !scope || !client || (route && execution.authority !== "context"))
-			return state("missing-scope", "Select an XC context with /context before reading the inventory.");
+			return state("missing-scope", "Select an XC login profile with /login before reading the inventory.");
 
 		const generation = this.#promptGeneration;
 		const owner = this.sessionManager;
@@ -7445,7 +7448,7 @@ export class AgentSession {
 					: intent && "clarification" in intent
 						? intent.clarification
 						: !tenantOverviewBinding(execution)
-							? "Choose an F5 XC profile with /context first."
+							? "Choose an F5 XC profile with /login first."
 							: "Which Tenant Overview or Login Options field would you like to see?";
 				const login =
 					intent && "clarification" in intent && intent.loginOptions
@@ -9081,7 +9084,7 @@ export class AgentSession {
 								? portRecap
 								: undefined
 					: tlsReviewRequested && !tlsReview
-						? () => "There is no recorded TLS audit evidence in the current XC context to review."
+						? () => "There is no recorded TLS audit evidence in the current XC login profile to review."
 						: clarificationText && holmes
 							? () => {
 									if (!holmes.isCurrent()) return;
@@ -9485,7 +9488,7 @@ export class AgentSession {
 			);
 			if (previous < 0) break;
 			const entries = branch.slice(previous + 1, end);
-			if (entries.some(entry => entry.type === "context_change")) break;
+			if (entries.some(entry => entry.type === "login_change")) break;
 			const result = adjacentOriginPoolEvidence(entries, scope);
 			if (result) evidence.unshift(result);
 			end = previous;
@@ -14431,7 +14434,7 @@ export class AgentSession {
 					const { ContextService } = await import("../services/xcsh-context");
 					const service = this.contextService ?? ContextService.instance;
 					if (!sameTenantSessionBinding(workspace.binding, service.getStatus().activeContextBinding)) {
-						throw new Error("The selected XC context does not own this tenant session.");
+						throw new Error("The selected XC login profile does not own this tenant session.");
 					}
 					service.setNamespace(sessionContext.activeContextNamespace ?? "default", { restored: true });
 				}

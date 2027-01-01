@@ -425,7 +425,7 @@ export class XcshSupportTool implements AgentTool<typeof schema, Result> {
 		const manager = this.session.getSessionManager?.();
 		const owner = manager ?? this;
 		const open = activeCases.get(owner);
-		const unavailable = "Open a Support case in the active XC context before asking for its latest reply.";
+		const unavailable = "Open a Support case in the active XC login profile before asking for its latest reply.";
 		return () => {
 			if (
 				!open ||

@@ -248,7 +248,7 @@ test.skipIf(process.platform === "win32")(
 				click(await until("Wide IPs"), "Wide IPs");
 				const inventory = await until("DNS Load Balancers");
 				expect(inventory.some(line => line.indexOf("DNS Load Balancers") > divider())).toBeTrue();
-				await until("Select an XC context with /context");
+				await until("Select an XC login profile with /login");
 				await until("DRAFT-PRESERVE");
 				await until("Deployment step body");
 				chord("d");

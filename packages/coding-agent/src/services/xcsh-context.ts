@@ -8,8 +8,8 @@ import {
 	contextSelector,
 	ProfileStore,
 	type XCSHContext,
-} from "@f5-sales-demo/xcsh-f5-core/contexts";
-import { withBunProfileLock } from "@f5-sales-demo/xcsh-f5-core/contexts-bun";
+} from "@f5-sales-demo/xcsh-f5-core/login";
+import { withBunProfileLock } from "@f5-sales-demo/xcsh-f5-core/login-bun";
 import { Settings } from "../config/settings";
 import {
 	captureNextContextExecution,
@@ -67,7 +67,7 @@ export {
 	type KnowledgeSource,
 	profileDirectoryWarnings,
 	type XCSHContext,
-} from "@f5-sales-demo/xcsh-f5-core/contexts";
+} from "@f5-sales-demo/xcsh-f5-core/login";
 
 function tenantScope(context: XCSHContext): XcTenantScope {
 	return context.delegatedTenant ? { kind: "managed", ...context.delegatedTenant } : { kind: "operating" };
@@ -234,7 +234,7 @@ export class ContextService extends ProfileStore {
 	#namespacesCache: string[] = [];
 	/** Incremented on every `activate()`. Fire-and-forget namespace body-parses snapshot
 	 * this at fetch time and discard the result if it has advanced — prevents a stale
-	 * in-flight response from overwriting the cache after the active context changed. */
+	 * in-flight response from overwriting the cache after the active login profile changed. */
 	#activationEpoch = 0;
 	#contextRevision = 0;
 	#lastAuthLatencyMs: number | undefined;
@@ -383,7 +383,7 @@ export class ContextService extends ProfileStore {
 	}
 
 	/**
-	 * Return the values of env vars marked as sensitive in the active context.
+	 * Return the values of env vars marked as sensitive in the active login profile.
 	 * Safe to call before init — returns empty array if no context is loaded.
 	 */
 	getSensitiveContextValues(): string[] {
@@ -479,14 +479,14 @@ export class ContextService extends ProfileStore {
 		}
 	}
 
-	/** Active context's API/console base URL, or null when no context is active. */
+	/** Active login profile's API/console base URL, or null when no context is active. */
 	get activeApiUrl(): string | null {
 		return currentContextExecution()
 			? (currentContextExecution()!.environment[XCSH_API_URL] ?? null)
 			: (this.#effectiveEnvironment()[XCSH_API_URL] ?? null);
 	}
 
-	/** Active context's default namespace, or null when no context is active. */
+	/** Active login profile's default namespace, or null when no context is active. */
 	get activeNamespace(): string | null {
 		return currentContextExecution()
 			? (currentContextExecution()!.environment[XCSH_NAMESPACE] ?? null)
@@ -758,7 +758,9 @@ export class ContextService extends ProfileStore {
 
 	async activatePrevious(cwd = getProjectDir()): Promise<XCSHContext> {
 		if (!this.#previousContextName) {
-			throw new ContextError("No previous context. Switch contexts first with /context activate SELECTOR.");
+			throw new ContextError(
+				"No previous login profile. Switch login profiles first with /login activate SELECTOR.",
+			);
 		}
 		return this.activate(
 			this.#previousTarget ?? { name: this.#previousContextName },
@@ -867,7 +869,7 @@ export class ContextService extends ProfileStore {
 		});
 		if (signal?.aborted) throw new ContextError("Context validation cancelled");
 		if (this.prepareActivation(selector).revision !== review.revision)
-			throw new ContextError("Saved context changed during validation; retry against the intended profile");
+			throw new ContextError("Saved login profile changed during validation; retry against the intended profile");
 		return {
 			selector,
 			apiUrl: review.apiUrl,
@@ -911,14 +913,14 @@ export class ContextService extends ProfileStore {
 			return { status: "unknown" };
 
 		// Ad-hoc mode: caller is validating credentials that DIFFER from the active/effective
-		// ones — e.g., `/context show <other>` passes a non-active context's apiUrl/apiToken.
+		// ones — e.g., `/login show <other>` passes a non-active login profile's apiUrl/apiToken.
 		// In that case, do NOT touch the cached auth state — getStatus() would otherwise report
-		// the active context's identity with some other context's latency/status.
+		// the active login profile's identity with some other context's latency/status.
 		//
-		// `/context show` on the ACTIVE context (and `/context show` with no name, which resolves
+		// `/login show` on the ACTIVE context (and `/login show` with no name, which resolves
 		// to the active name) also passes explicit creds via handleShow, but those creds match
 		// the active/effective ones, so we DO want to refresh the cache — a user running
-		// /context show on the active context is explicitly requesting a fresh validation.
+		// /login show on the active login profile is explicitly requesting a fresh validation.
 		const selected = this.#effectiveEnvironment();
 		const activeUrl = selected[XCSH_API_URL];
 		const activeToken = selected[XCSH_API_TOKEN];
@@ -979,7 +981,7 @@ export class ContextService extends ProfileStore {
 	/**
 	 * Validate credentials for a named context without switching the active one.
 	 * Uses validateToken's ad-hoc branch (explicit apiUrl + apiToken), so no
-	 * cached auth state, namespace cache, or active context is mutated.
+	 * cached auth state, namespace cache, or active login profile is mutated.
 	 *
 	 * Throws ContextError when the name is invalid, the context is missing, or
 	 * the context's schema version is incompatible. Auth failure is not thrown:
@@ -998,7 +1000,7 @@ export class ContextService extends ProfileStore {
 
 	setNamespace(namespace: string, options?: { restored?: boolean }): void {
 		if (!this.#activeContext) {
-			throw new ContextError("No active context. Run `/context activate SELECTOR` to select one.");
+			throw new ContextError("No active login profile. Run `/login activate SELECTOR` to select one.");
 		}
 		if (this.#activeContext.defaultNamespace === namespace) return;
 		this.#activeContext = { ...this.#activeContext, defaultNamespace: namespace };
@@ -1060,12 +1062,12 @@ export class ContextService extends ProfileStore {
 		};
 	}
 
-	/** Sync list of env var keys on the active context, sorted. [] if no active context. */
+	/** Sync list of env var keys on the active login profile, sorted. [] if no active login profile. */
 	getActiveEnvKeys(): string[] {
 		return Object.keys(this.#activeContext?.env ?? {}).sort();
 	}
 
-	/** Sync set of sensitive env var keys on the active context. Empty set if none. */
+	/** Sync set of sensitive env var keys on the active login profile. Empty set if none. */
 	getActiveSensitiveKeys(): ReadonlySet<string> {
 		return new Set(this.#activeContext?.sensitiveKeys ?? []);
 	}
@@ -1082,7 +1084,7 @@ export class ContextService extends ProfileStore {
 	}
 
 	/**
-	 * Sync hint for a context name. Used by the `/context activate` completion
+	 * Sync hint for a context name. Used by the `/login activate` completion
 	 * to display the tenant URL and a schema-incompatibility badge.
 	 * Returns null if the name is not in the cache.
 	 * `incompatible` is always set; `schemaVersion` is set only when incompatible.
@@ -1137,7 +1139,7 @@ export class ContextService extends ProfileStore {
 
 		settings.override("bash.environment", merged);
 		settings.override("xcsh.sensitiveKeys", context?.sensitiveKeys ?? []);
-		settings.override("xcsh.contextAuthority", authority);
+		settings.override("xcsh.loginAuthority", authority === "context" ? "profile" : "environment");
 		try {
 			this.#activeScimBinding =
 				context && this.#activeTarget ? this.getScimBinding(this.#activeTarget, context).revision : undefined;

@@ -22,7 +22,7 @@ import {
 	type TenantQuotaReport,
 } from "../services/tenant-quotas";
 
-import { deriveTenantFromUrl, XCSH_API_URL, XCSH_CONTEXT_NAME } from "../services/xcsh-env";
+import { deriveTenantFromUrl, XCSH_API_URL, XCSH_LOGIN_PROFILE } from "../services/xcsh-env";
 
 async function collectReport(
 	query: TenantQuotaQuery,
@@ -127,7 +127,7 @@ export async function handleTenantQuotas(args: string, ctx: InteractiveModeConte
 		isUnchangedConsoleExecution(ctx.settings, snapshot);
 	if (text === "--last") {
 		const report = latestTenantQuotaReport(snapshot, owner, true);
-		if (!report) ctx.showStatus("This conversation has no captured quota report for the active XC context.");
+		if (!report) ctx.showStatus("This conversation has no captured quota report for the active XC login profile.");
 		else await showReport(ctx, report, current);
 		return;
 	}
@@ -158,7 +158,7 @@ async function browseTables(
 	const tenant =
 		snapshot.delegatedTenant?.tenantId ??
 		deriveTenantFromUrl(env[XCSH_API_URL] ?? "") ??
-		env[XCSH_CONTEXT_NAME] ??
+		env[XCSH_LOGIN_PROFILE] ??
 		"no active tenant";
 	let complete: (action?: TenantQuotaTableAction) => void;
 	let requestRender: () => void;

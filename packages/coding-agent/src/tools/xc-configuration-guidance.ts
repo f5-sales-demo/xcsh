@@ -55,15 +55,15 @@ const schema = Type.Object(
 );
 
 export function guidanceExecutionScope(execution: ContextExecutionSnapshot, branch: readonly SessionEntry[]): string {
-	const contextChange = branch.findLast(entry => entry.type === "context_change");
-	const { XCSH_API_URL, XCSH_NAMESPACE, XCSH_CONTEXT_NAME } = execution.environment;
+	const contextChange = branch.findLast(entry => entry.type === "login_change");
+	const { XCSH_API_URL, XCSH_NAMESPACE, XCSH_LOGIN_PROFILE } = execution.environment;
 	return createHash("sha256")
 		.update(
 			JSON.stringify([
 				contextExecutionScope(execution),
 				XCSH_API_URL,
 				XCSH_NAMESPACE,
-				XCSH_CONTEXT_NAME,
+				XCSH_LOGIN_PROFILE,
 				contextChange?.id,
 			]),
 		)

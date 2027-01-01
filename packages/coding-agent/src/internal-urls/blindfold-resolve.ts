@@ -20,7 +20,7 @@ const TASKS = {
 	certificate: {
 		operations: ["certificate", "create", "inspect", "replace", "delete", "ensure", "public-key", "policy"],
 		guidance:
-			"For online work, use xcsh_context list and validate with the exact saved selector and source. Confirm the admitted context with status and activate the intended context when the user requests it. Use the active context ID as contextName and use its namespace. Prepare with certificate for a local artifact, create for a new object, and replace to rotate. Inspect by name and compare the public fingerprint. Use delete only for requested teardown. For offline preparation, supply publicKey, policyDocument, and an explicit namespace.",
+			"For online work, use xcsh_login list and validate with the exact saved selector and source. Confirm the admitted context with status and activate the intended context when the user requests it. Use the active context ID as contextName and use its namespace. Prepare with certificate for a local artifact, create for a new object, and replace to rotate. Inspect by name and compare the public fingerprint. Use delete only for requested teardown. For offline preparation, supply publicKey, policyDocument, and an explicit namespace.",
 	},
 	verify: {
 		operations: ["inspect"],

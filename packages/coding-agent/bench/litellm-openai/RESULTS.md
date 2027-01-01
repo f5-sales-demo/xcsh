@@ -3,7 +3,7 @@
 ## Verified live path
 
 The signed candidate selected the newest qualified Luna, Terra, and Sol routes in Herdr on the
-managed MacBook. Two read-only configuration requests against the authorized live XC context
+managed MacBook. Two read-only configuration requests against the authorized live XC login profile
 returned HTTP 200 in the selected namespace. Both visible answers matched their respective
 response counts. The follow-up completed after switching from Terra to Sol. All observed model
 rounds used High reasoning through OpenAI Responses.

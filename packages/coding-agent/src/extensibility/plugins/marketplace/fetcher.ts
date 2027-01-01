@@ -197,7 +197,7 @@ export function parseMarketplaceCatalog(content: string, filePath: string): Mark
 			);
 		}
 		assertField(
-			lifecycleRecord.guidedSetup === undefined || lifecycleRecord.guidedSetup === "context_wizard",
+			lifecycleRecord.guidedSetup === undefined || lifecycleRecord.guidedSetup === "login_wizard",
 			`plugins[${i}].lifecycle.guidedSetup`,
 			filePath,
 		);

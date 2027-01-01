@@ -157,7 +157,7 @@ export class NamespaceController {
 			const scope = this.#scope();
 			const service = ContextService.initialized ? ContextService.instance : undefined;
 			const client = service?.getActiveApiClient();
-			if (!scope || !service || !client) throw new Error("Choose an F5 XC profile with /context first.");
+			if (!scope || !service || !client) throw new Error("Choose an F5 XC profile with /login first.");
 			switch (command.verb) {
 				case "pick":
 					await this.#pick(scope, service, client);
