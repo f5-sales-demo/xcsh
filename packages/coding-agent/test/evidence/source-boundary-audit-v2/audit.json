@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "81e64d4d3093cfd67d72f2d6b8dab3000d921c9e",
-  "fingerprint": "d8197e54e1a5fbdc8e3ed990192eeceb786b8aad6b8cdebb449edb14cb778ed0",
+  "revision": "19276a689ace3de842484e8ea40e65c0f00de1cd",
+  "fingerprint": "1463778d521f33d5319a26e8d5c9c32bf517c4b513bad672a01fb5ed7d88151a",
   "counts": {
     "total": 292,
     "components": 136,
@@ -9420,7 +9420,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "settings",
-      "sha256": "e7fc5ba7c9ed4f370c8256d6d29523a460b081ab7bb56bf311ea2ac41eabf13f",
+      "sha256": "5bea27f540bc35851930a14248026b2d18bd12285a44d39799b9b67bc9fbd0bb",
       "exports": [
         "catalogCoversSetup",
         "createInteractiveSetupRunner",
