@@ -381,7 +381,7 @@ export async function reviewAndExecuteIntegrationSetup(
 		if (options.reviewConfiguration) await executeConfigurationSetup(handle, options.reviewConfiguration);
 		else await reviewIntegrationConfiguration(handle);
 	}
-	await personProfileService.reconcileFromCollectors(undefined, 0);
+	if (plan.profileFields.length) await personProfileService.reconcileFromCollectors(undefined, 0);
 	return handle.get();
 }
 
@@ -587,7 +587,8 @@ async function reportMarketplaceInstallation(
 		process.stderr.write(`Next: ${APP_NAME} plugin setup ${plugin}@${marketplace} --scope ${entry.scope}\n`);
 		return;
 	}
-	if (installSetup) await personProfileService.reconcileFromCollectors(undefined, 0);
+	if (installSetup && handles.some(handle => handle.setupPlan?.profileFields.length))
+		await personProfileService.reconcileFromCollectors(undefined, 0);
 	const statuses = await Promise.all(
 		handles.map(async handle => {
 			const { value: _, ...status } = await handle.get();
