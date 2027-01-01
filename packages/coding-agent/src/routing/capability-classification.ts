@@ -65,8 +65,8 @@ const collectionQuestion = /^\s*(?:what|which)\s+(?!is\b|are\b|does\b|do\b)[^?!]
 const explanatory =
 	/^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:explain|define|tell me (?:about|how|why)|how (?:do|does|can|should|would) (?:i|we|you|the)|why)\b/i;
 const referencedDefinition = /^\s*(?:please\s+)?(?:summarize|describe) what [^.!?]+ (?:means|refers to)[.!?]?$/i;
-const exactPluginInstallReview =
-	/^\s*(?:please\s+)?(?:prepare|preview|review) (?:the )?installation of ([a-z0-9_.-]+@[a-z0-9_.-]+) in (?:user|project) scope[.!?]?$/i;
+const pluginInstallPreview =
+	/^\s*(?:please\s+)?(?:prepare|preview|review) (?:the )?installation\b(?: of ([a-z0-9_.-]+@[a-z0-9_.-]+) in (?:user|project) scope[.!?]?$)?/i;
 const definition = /^\s*(?:what (?:is|are)|what['’]s)\b/i;
 const present =
 	/\b(?:my|our|current(?:ly)?|this|these|here|right now|today|workspace|selected|open|running|status|state|the contents of)\b/i;
@@ -93,6 +93,7 @@ export interface CapabilityClause {
 	positive: string;
 	constraints: readonly { start: number; end: number; text: string }[];
 	scope: "user" | "project";
+	pluginInstallPreview?: true;
 	pluginInstallReview?: string;
 	documentation?: "question" | "follow-up";
 	consoleNavigation?: ConsoleNavigation;
@@ -256,7 +257,8 @@ export function analyzeCapabilityRequest(
 		)
 			continue;
 		if (!contextAdmission && clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
-		const pluginInstallReview = exactPluginInstallReview.exec(positive)?.[1]?.toLowerCase();
+		const preview = pluginInstallPreview.exec(positive);
+		const pluginInstallReview = preview?.[1]?.toLowerCase();
 		clauses.push({
 			id: clauses.length + 1,
 			start,
@@ -265,6 +267,7 @@ export function analyzeCapabilityRequest(
 			positive,
 			constraints,
 			scope: capabilityInstallScope(positive),
+			...(preview && { pluginInstallPreview: true }),
 			...(pluginInstallReview && { pluginInstallReview }),
 			...(documentation && { documentation }),
 			...(consoleNavigation && { consoleNavigation }),

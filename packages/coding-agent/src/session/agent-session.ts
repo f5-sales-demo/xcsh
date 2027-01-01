@@ -10230,6 +10230,10 @@ export class AgentSession {
 					isCurrent,
 					message: `The original request still needs ${id}. Check plugin status before retrying.`,
 				};
+			if (choices.get(id)!.clause.pluginInstallPreview) {
+				trace("effect", "install-guidance", { id, scope });
+				return { isCurrent, message: `Installation preview for ${id} in ${scope} scope\n\n\`${command}\`` };
+			}
 			if (!this.#pluginInstallReviewer) {
 				trace("effect", "install-guidance", { id, scope });
 				return { isCurrent, message: `This operation needs ${id}. Install it with \`${command}\` and retry.` };
