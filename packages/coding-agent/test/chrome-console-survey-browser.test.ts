@@ -1236,6 +1236,95 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"reopens a managed Bot Defense Applications alias in its requested namespace",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/example";
+		const base = "/web/workspaces/bot-defense/namespaces/{ns}/manage";
+		const aliasTemplate = base + "/applications";
+		const endpointTemplate = base + "/bot-policies/endpoint-policy";
+		const endpoint = endpointTemplate.replace("{ns}", "demo");
+		const defaultEndpoint = endpointTemplate.replace("{ns}", "default");
+		const alias = aliasTemplate.replace("{ns}", "demo");
+		const read = (namespace: string) =>
+			`${prefix}/api/shape/bot/namespaces/${namespace}/bot_endpoint_policys?report_fields=`;
+		const catalogue = new SurveyCatalog(
+			{
+				routes: [aliasTemplate, endpointTemplate].map(template => ({ template, labels: [], kinds: [] })),
+				controls: [],
+			},
+			"demo",
+		);
+		let selectedReadStatus = 200;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async url => {
+				const address = new URL(String(url));
+				if (address.pathname + address.search === read("demo"))
+					return Response.json({ items: [] }, { status: selectedReadStatus });
+				if (address.pathname + address.search === read("default")) return Response.json({ items: [] });
+				const misdirected = address.pathname === prefix + alias;
+				if (!misdirected && address.pathname !== prefix + endpoint) return new Response(null, { status: 404 });
+				const move = misdirected
+					? `history.replaceState(null, "", ${JSON.stringify(prefix + defaultEndpoint)});`
+					: "";
+				return new Response(
+					`<main><volterra-bot-defense-bot-policies><volterra-common-bot-policy-table-wrapper>
+						Endpoint Policy
+					</volterra-common-bot-policy-table-wrapper></volterra-bot-defense-bot-policies></main>
+					<script>${move}fetch(${JSON.stringify(read(misdirected ? "default" : "demo"))});</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: alias,
+						template: aliasTemplate,
+						catalog: catalogue,
+						mode: "managed_support",
+						discover: false,
+						signal: controller.signal,
+						timeout: { navigation: 3500, action: 2000 },
+					});
+				};
+				const recovered = await visit();
+				expect(recovered).toMatchObject({
+					result: { outcome: "redirect", landing: endpointTemplate },
+					coverage: { responses: "complete" },
+					privateLandingPath: prefix + endpoint,
+					botPolicyListInspected: true,
+					botPolicyScopeRecoveries: 1,
+				});
+				expect(recovered.discovered).toEqual([]);
+				selectedReadStatus = 503;
+				expect(await visit()).toMatchObject({
+					result: { outcome: "inconclusive" },
+					botPolicyListInspected: false,
+				});
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"records missing Bot Coverage fixtures only on an exact empty report with a verified inventory",
 	async () => {
 		const controller = new AbortController();
