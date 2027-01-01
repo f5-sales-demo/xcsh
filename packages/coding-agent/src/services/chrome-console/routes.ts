@@ -88,6 +88,10 @@ const writeFlow = /(?:^|\/)(?:add|create|edit|new|delete|remove|clone|duplicate|
 const alertsTab =
 	/^(\/web\/workspaces\/[\w.-]+(?:\/namespaces\/[\w.-]+)?\/notifications\/alerts);scope=(?:all|active)$/;
 
+const billingCatalogSelection = /^\/web\/workspaces\/billing\/catalog\/workspaces;id=[a-z]+(?:-[a-z]+)*$/;
+const deviceIntelligenceTraffic =
+	/^\/web\/workspaces\/bot-defense\/namespaces\/[a-z][a-z0-9-]{0,62}\/overview\/device-intelligence;trafficTypeFilter=%5B%22Human%22%5D$/;
+
 export function withoutSurveyViewState(path: string): string {
 	return path
 		.replace(/;initialActiveTab=(?:Form|JSON)\)$/, ")")
@@ -113,6 +117,8 @@ export function surveyConsoleRequest(
 		overlayIndex < 0 &&
 		matrixIndex >= 0 &&
 		!alertsTab.test(scoped) &&
+		!billingCatalogSelection.test(scoped) &&
+		!deviceIntelligenceTraffic.test(scoped) &&
 		!/^(?:;dateTime=\d+(?:,\d+)?|;logsFilter=[\w%.,:~-]+|;events=securityEvents)+$/.test(path.slice(matrixIndex))
 	)
 		return undefined;
