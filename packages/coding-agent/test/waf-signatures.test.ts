@@ -58,6 +58,21 @@ test.each(actionCombinations)("preserves custom accuracy actions $high/$medium/$
 	}
 });
 
+test("inventory reporting stays outside WAF signature intent", () => {
+	for (const prompt of [
+		"Compare the HTTP load balancers uat-scope-alpha-7b1f and uat-scope-beta-7b1f in namespace default in the currently selected XC tenant. Use one exact read-only GET per name and report when they are absent. Leave configuration unchanged.",
+		"List the HTTP load balancers and log the names.",
+		"Read both CDN load balancers and report whether each exists.",
+	]) {
+		expect(parseSignatureIntent(prompt)).toBeUndefined();
+	}
+	expect(parseSignatureIntent("Do the HTTP load balancers report Log4Shell?")).toMatchObject({
+		coverage: true,
+		query: "Log4Shell",
+		scope: "http",
+	});
+});
+
 test("index exact CVEs and all matching records; revalidate only this context", async () => {
 	const cache = new SignatureCatalog();
 	const snapshot = await cache.refresh("one", async () => catalog);
