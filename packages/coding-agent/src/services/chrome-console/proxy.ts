@@ -34,6 +34,8 @@ import {
 	consolePageLink,
 	consoleRequest,
 	consoleRequestForMode,
+	DEFAULT_HTTP_LOAD_BALANCERS,
+	httpLoadBalancerBootstrapPaths,
 	SESSION_COOKIE,
 	siteMapGraphPaths,
 	siteMapNamespace,
@@ -332,6 +334,12 @@ async function forward(
 		httpMonitorActive();
 	const cdnNamespace = activePath ? cdnPerformanceNamespace(activePath) : undefined;
 	const cdnRead = cdnNamespace && target === cdnPerformanceReadPath(options.prefix, cdnNamespace);
+	const httpLoadBalancerActive = () =>
+		scopedReport?.path === DEFAULT_HTTP_LOAD_BALANCERS &&
+		scopedReport.currentPage() === origin + options.prefix + DEFAULT_HTTP_LOAD_BALANCERS;
+	const { securityEvents, serviceGraph } = httpLoadBalancerBootstrapPaths(options.prefix);
+	const httpLoadBalancerRead =
+		surveyQuery && httpLoadBalancerActive() && (target === securityEvents || target === serviceGraph);
 	const graphNamespace = activePath ? siteMapNamespace(activePath) : undefined;
 	const graphRead = graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
 	const accessLogRead = activePath === ACCESS_LOG_REPORT && accessLogQueryPaths(options.prefix).includes(target);
@@ -349,18 +357,20 @@ async function forward(
 		? { ...metricsRequest, jsonBody: "required" as const }
 		: alertsRead || billingRequest || billingType || csdRead || atiRead || botReportRead || httpMonitorHealthRead
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
-			: waapRead || auditRead
-				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
-				: graphRead || accessLogRead
-					? consoleRequest(method, target, options.prefix, acceptsHtml)
-					: consoleRequestForMode(
-							method,
-							target,
-							options.prefix,
-							acceptsHtml,
-							options.mode,
-							options.bootstrapReads,
-						);
+			: httpLoadBalancerRead
+				? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
+				: waapRead || auditRead
+					? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
+					: graphRead || accessLogRead
+						? consoleRequest(method, target, options.prefix, acceptsHtml)
+						: consoleRequestForMode(
+								method,
+								target,
+								options.prefix,
+								acceptsHtml,
+								options.mode,
+								options.bootstrapReads,
+							);
 	if (request === "method-refused") {
 		const message =
 			options.mode === "survey"
@@ -439,6 +449,20 @@ async function forward(
 					return refuse(res, 400, "Bot Defense Report History requires the verified namespace and report query.");
 				if (httpMonitorHealthRead && !validHttpMonitorHealthRead(value as Record<string, unknown>))
 					return refuse(res, 400, "HTTP Monitor Health requires the selected namespace’s monitor names.");
+				if (httpLoadBalancerRead) {
+					const query = value as Record<string, unknown>;
+					const valid =
+						target === securityEvents
+							? validWaapDashboardRead(query, "data/app_security/events/aggregation", "default")
+							: validSiteMapQuery(query, "default") &&
+								typeof query.start_time === "string" &&
+								/^\d{10}$/.test(query.start_time) &&
+								typeof query.end_time === "string" &&
+								/^\d{10}$/.test(query.end_time) &&
+								Number(query.start_time) < Number(query.end_time);
+					if (!valid)
+						return refuse(res, 400, "HTTP Load Balancers read does not match the default namespace and query.");
+				}
 				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
 					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
 				if (
@@ -507,6 +531,8 @@ async function forward(
 		return refuse(res, 405, "The All Monitors view is no longer active.", "method-refused");
 	if (transitRequest && !transitActive())
 		return refuse(res, 405, "The selected Transit Usage report is no longer active.", "method-refused");
+	if (httpLoadBalancerRead && !httpLoadBalancerActive())
+		return refuse(res, 405, "The selected HTTP Load Balancers view is no longer active.", "method-refused");
 	if (waapRead && !reportActive())
 		return refuse(res, 405, "The selected WAAP report is no longer active.", "method-refused");
 	if (auditRead && !auditActive())

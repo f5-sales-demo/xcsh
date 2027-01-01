@@ -23,7 +23,9 @@ import { observeConsolePreviewReads } from "../src/services/chrome-console/previ
 import { type ConsoleProxy, startConsoleProxy } from "../src/services/chrome-console/proxy";
 import {
 	AUDIT_LOGS,
+	DEFAULT_HTTP_LOAD_BALANCERS,
 	HOME,
+	httpLoadBalancerBootstrapPaths,
 	SESSION_COOKIE,
 	surveyFilter,
 	surveyFilterValue,
@@ -379,6 +381,62 @@ describe("Chrome Console proxy", () => {
 			).status,
 		).toBe(413);
 		expect(received).toHaveLength(6);
+	});
+
+	test.each(["", prefix])("binds Load Balancers read queries to the exact default page (%s)", async scope => {
+		const { securityEvents, serviceGraph } = httpLoadBalancerBootstrapPaths(scope);
+		const forwarded: string[] = [];
+		let currentPage: string | undefined;
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix: scope,
+			token,
+			signal: new AbortController().signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path: DEFAULT_HTTP_LOAD_BALANCERS, currentPage: () => currentPage },
+			fetch: (async url => {
+				forwarded.push(String(url));
+				return Response.json({});
+			}) as typeof fetch,
+		});
+		const headers = { origin: active.origin, "content-type": "application/json" };
+		const security = {
+			aggs: {},
+			namespace: "default",
+			query: "",
+			start_time: "2026-12-30T12:00:00Z",
+			end_time: "2026-12-31T12:00:00Z",
+		};
+		const graph = {
+			field_selector: {},
+			step: "60s",
+			start_time: "1798718400",
+			end_time: "1798722000",
+			label_filter: [],
+			group_by: [],
+		};
+		const post = (path: string, value: unknown, method = "POST") =>
+			local(active!, path, { method, headers, body: JSON.stringify(value) });
+		expect((await post(securityEvents, security)).status).toBe(405);
+		currentPage = active.origin + scope + DEFAULT_HTTP_LOAD_BALANCERS;
+		expect((await post(securityEvents, security)).status).toBe(200);
+		expect((await post(serviceGraph, graph)).status).toBe(200);
+		expect((await post(securityEvents, { ...security, namespace: "other" })).status).toBe(400);
+		expect((await post(securityEvents, { ...security, tenant: "other" })).status).toBe(400);
+		expect((await post(serviceGraph, { ...graph, namespace: "other" })).status).toBe(400);
+		expect((await post(serviceGraph, { ...graph, end_time: graph.start_time })).status).toBe(400);
+		expect((await post(serviceGraph, { ...graph, field_selector: null })).status).toBe(400);
+		expect((await post(serviceGraph.replace("/default/", "/shared/"), graph)).status).toBe(405);
+		expect((await post(serviceGraph.replace("/graph/service", "/graph/site"), graph)).status).toBe(405);
+		expect((await post(serviceGraph + "?extra=1", graph)).status).toBe(405);
+		expect((await post(scope + "/api/config/namespaces/default/http_loadbalancers", graph)).status).toBe(405);
+		expect((await post(securityEvents, security, "PUT")).status).toBe(405);
+		currentPage = active.origin + scope + DEFAULT_HTTP_LOAD_BALANCERS.replace("/default/", "/shared/");
+		expect((await post(serviceGraph, graph)).status).toBe(405);
+		currentPage = active.origin + scope + HOME;
+		expect((await post(securityEvents, security)).status).toBe(405);
+		expect(forwarded).toEqual([support + securityEvents, support + serviceGraph]);
 	});
 
 	test.each(["", prefix])("scopes survey WAAP reads to the selected dashboard and body (%s)", async scope => {
