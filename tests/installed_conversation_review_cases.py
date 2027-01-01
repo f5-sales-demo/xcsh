@@ -5,11 +5,48 @@ import unittest
 from unittest.mock import Mock, patch
 
 from scripts.installed_agent_acceptance.common import AcceptanceError, Json
-from scripts.installed_agent_acceptance.conversation_review import prepare_approval
+from scripts.installed_agent_acceptance.conversation_cases import CardEvidence
+from scripts.installed_agent_acceptance.conversation_review import (
+    check_disclosure,
+    prepare_approval,
+)
 from scripts.installed_agent_acceptance.xc_api_cases import catalog_case
 
 
 class ConversationReviewTest(unittest.TestCase):
+    def test_disclosure_follows_the_same_card_above_a_reserved_footer(self):
+        terminal = Mock()
+        collapsed = "Earlier turn\nHealth check · Canceled\n  + Show details\nComposer"
+        expanded = "Health check · Canceled\n  - Hide details"
+        footer = "↓ Back to bottom · esc"
+        terminal.screen.text.return_value = collapsed
+
+        def wait(predicate, label):
+            if label == "expanded-anchored-card":
+                terminal.screen.text.return_value = (
+                    f"{expanded}\nUnrelated text\nComposer"
+                )
+                assert not predicate()
+                terminal.screen.text.return_value = f"{expanded}\n{footer}\nComposer"
+            else:
+                assert label == "collapsed-after-scrolling"
+                terminal.screen.text.return_value = collapsed
+            assert predicate()
+
+        def send(text):
+            if text == "\x1b[6~":
+                terminal.screen.text.return_value = "No HTTP response"
+
+        terminal.wait.side_effect = wait
+        terminal.send.side_effect = send
+        check_disclosure(terminal, CardEvidence("Canceled", ("No HTTP response",)), 1)
+        assert [call.args[0] for call in terminal.send.call_args_list] == [
+            "\x1b[<0;3;3M\x1b[<0;3;3m",
+            "\x1b[6~",
+            "\x0f",
+            "\x1b",
+        ]
+
     def fixture_review(self):
         fixture = Mock(urls={"context-a": "https://127.0.0.1:7000"})
         terminal = Mock()
