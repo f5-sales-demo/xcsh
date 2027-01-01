@@ -4,6 +4,7 @@ import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
+import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
 	ACCESS_LOG_REPORT,
@@ -249,6 +250,11 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
+	const csdScope = surveyQuery && scopedReport ? csdSurveyScope(scopedReport.path) : undefined;
+	const csdRead =
+		csdScope &&
+		scopedReport?.currentPage() === `${origin}${options.prefix}${csdScope.landing}` &&
+		target === csdSurveyReadPath(options.prefix, csdScope);
 	const activePath =
 		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
 			? scopedReport?.path
@@ -264,8 +270,9 @@ async function forward(
 	const auditScope = surveyQuery && auditReport ? auditLogSurveyScope(auditReport.path) : undefined;
 	const auditActive = () => auditReport?.currentPage() === `${origin}${options.prefix}${auditReport?.path}`;
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
-	const request =
-		waapRead || auditRead
+	const request = csdRead
+		? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
+		: waapRead || auditRead
 			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
 			: graphRead || accessLogRead
 				? consoleRequest(method, target, options.prefix, acceptsHtml)
@@ -349,6 +356,8 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
+				if (csdRead && csdScope && !validCsdSurveyRead(value as Record<string, unknown>, csdScope.namespace))
+					return refuse(res, 400, "Client-Side Defense read does not match the selected namespace or list query.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
 					return refuse(
 						res,

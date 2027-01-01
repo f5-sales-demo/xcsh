@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
+import { csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -758,7 +759,9 @@ export async function visitSurveyPage(target: Target) {
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
-	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths;
+	const csdScope = csdSurveyScope(path);
+	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
+	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? (csdRead ? [csdRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -840,14 +843,19 @@ export async function visitSurveyPage(target: Target) {
 	};
 	const response = (reply: HTTPResponse) => {
 		const request = reply.request();
-		const boundary = privatePath(request) ? reply.headers()[consoleBoundaryHeader] : undefined;
+		const path = privatePath(request);
+		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
+		if (csdRead && path === csdRead && request.method() === "POST" && reply.status() >= 400) {
+			responseGaps.add(responseEvidenceKey);
+			currentResponseGap = true;
+		}
 		if (boundary === "session-expired") localSessionExpired = true;
 		record({
 			method: request.method(),
 			resource: request.resourceType(),
 			status: reply.status(),
 			...(boundary ? { boundary } : {}),
-			...(reply.status() === 405 ? { refusedPath: privatePath(request) } : {}),
+			...(reply.status() === 405 ? { refusedPath: path } : {}),
 			...(reply.status() === 429 ? { retryAfter: reply.headers()["retry-after"] } : {}),
 		});
 		if (reply.status() >= 400 && pending.delete(request)) activity = performance.now();
@@ -957,6 +965,7 @@ export async function visitSurveyPage(target: Target) {
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
+			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
@@ -1190,6 +1199,12 @@ export async function visitSurveyPage(target: Target) {
 										: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
+				if (csdScope && csdRead)
+					return (
+						route === csdScope.landing &&
+						inspectedReads.has(csdRead) &&
+						[...snapshot.headings, ...snapshot.breadcrumbs].includes(csdScope.marker)
+					);
 				if (waapPaths && waapScope) {
 					if (route !== path || inspectedReads.size !== waapPaths.length) return false;
 					if (waapScope.report === "malicious-users") return snapshot.maliciousUsersVisible;
