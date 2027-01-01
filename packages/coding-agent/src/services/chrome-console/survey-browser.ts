@@ -5,6 +5,15 @@ import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-in
 import type { XCSHApiClient } from "../xcsh-api-client";
 import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-history-survey";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
+import {
+	BILLING_USAGE_DETAILS,
+	BILLING_USAGE_DETAILS_READ,
+	BILLING_USAGE_OVERVIEW,
+	BILLING_USAGE_SUMMARY_READ,
+	billingSummaryDuration,
+	billingUsageFeature,
+	billingUsageRoute,
+} from "./billing-usage-survey";
 import { csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -843,6 +852,14 @@ export async function visitSurveyPage(target: Target) {
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
+	const billingRead = billingSummaryDuration(path) ? prefix + BILLING_USAGE_SUMMARY_READ : undefined;
+	const billingDetailsRead = billingUsageRoute(path) ? prefix + BILLING_USAGE_DETAILS_READ : undefined;
+	const billingPaths = billingRead
+		? billingDetailsRead
+			? [billingRead, billingDetailsRead]
+			: [billingRead]
+		: undefined;
+	const billingOverview = path === BILLING_USAGE_OVERVIEW || path.startsWith(BILLING_USAGE_OVERVIEW + ";");
 	const transitLanding = transitUsageLanding(path);
 	const transitReads = transitLanding ? transitUsageReadPaths(prefix) : undefined;
 	const alertsHistory = alertsHistoryScope(path);
@@ -851,7 +868,7 @@ export async function visitSurveyPage(target: Target) {
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
-	const countedReportReads = virtualReads ?? (alertsAggregation ? [alertsAggregation] : []);
+	const countedReportReads = virtualReads ?? billingPaths ?? (alertsAggregation ? [alertsAggregation] : []);
 	const readPaths =
 		graphPaths ??
 		virtualReads ??
@@ -860,6 +877,7 @@ export async function visitSurveyPage(target: Target) {
 		auditPaths ??
 		transitReads ??
 		(alertsAggregation ? [alertsAggregation] : undefined) ??
+		billingPaths ??
 		(csdRead ? [csdRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
@@ -964,7 +982,12 @@ export async function visitSurveyPage(target: Target) {
 		const request = reply.request();
 		const path = privatePath(request);
 		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
-		if (path && transitReads?.includes(path) && request.method() === "POST" && reply.status() !== 200) {
+		if (
+			path &&
+			(billingPaths?.includes(path) || transitReads?.includes(path)) &&
+			request.method() === "POST" &&
+			reply.status() !== 200
+		) {
 			responseGaps.add(responseEvidenceKey);
 			currentResponseGap = true;
 		}
@@ -1079,9 +1102,9 @@ export async function visitSurveyPage(target: Target) {
 		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
+		for (const key of pendingReportReads.values()) responseGaps.add(key);
 		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
 		progress.responseGaps = [...responseGaps];
-		for (const key of pendingReportReads.values()) responseGaps.add(key);
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
 			result,
@@ -1121,6 +1144,14 @@ export async function visitSurveyPage(target: Target) {
 			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
 			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
+			...(billingRead
+				? {
+						billingSummaryInspected: inspectedReads.has(billingRead),
+						billingDetailsInspected: Boolean(billingDetailsRead && inspectedReads.has(billingDetailsRead)),
+						billingReadsRequested: reportReadsRequested,
+						billingReadsInspected: reportReadsInspected,
+					}
+				: {}),
 			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
 			...(virtualReads
 				? { virtualSiteReadsRequested: reportReadsRequested, virtualSiteReadsInspected: reportReadsInspected }
@@ -1406,6 +1437,25 @@ export async function visitSurveyPage(target: Target) {
 											: "destination-marker",
 			(snapshot, route) => {
 				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
+				if (billingRead && billingOverview)
+					return (
+						route === path &&
+						inspectedReads.has(billingRead) &&
+						hasMarker(snapshot, landingTemplate(route), target, exactObjectRead)
+					);
+				if (billingRead)
+					return (
+						billingUsageFeature(route) !== undefined &&
+						(path === BILLING_USAGE_DETAILS || route === path) &&
+						inspectedReads.has(billingRead) &&
+						billingDetailsRead !== undefined &&
+						inspectedReads.has(billingDetailsRead) &&
+						[
+							...snapshot.headings,
+							...snapshot.breadcrumbs,
+							...snapshot.controls.map(control => control.label),
+						].some(label => comparable(label) === "usage details")
+					);
 				if (supportRead) return route === path && inspectedReads.has(supportRead);
 				if (virtualInventory)
 					return (
