@@ -1,4 +1,4 @@
-import type { CloudstatusFinding } from "./anomalies";
+import { type CloudstatusFinding, includesCloudstatusWords } from "./anomalies";
 
 type Span = { id: string; text: string };
 type Update = { at: string; status: string; spans: Span[] };
@@ -50,10 +50,16 @@ export function collectNoticeDetails(findings: CloudstatusFinding[]): Map<string
 		const updates: Update[] = [];
 		let budget = Math.min(remaining, noticeBudget);
 		let spanBudget = Math.min(maxSpans - nextId + 1, maxNoticeSpans);
+		const scope = finding.detailScope;
 		for (const update of (finding.updates ?? []).slice(0, updateLimit)) {
 			const spans: Span[] = [];
 			for (const text of updateSpans(update.body)) {
-				if (text.length > budget) continue;
+				if (
+					text.length > budget ||
+					(scope?.exclude.some(name => includesCloudstatusWords(text, name)) &&
+						!scope.include.some(name => includesCloudstatusWords(text, name)))
+				)
+					continue;
 				spans.push({ id: `d${nextId++}`, text });
 				budget -= text.length;
 				remaining -= text.length;

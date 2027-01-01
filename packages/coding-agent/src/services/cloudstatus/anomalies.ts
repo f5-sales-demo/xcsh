@@ -58,6 +58,7 @@ export interface CloudstatusFinding {
 	source: string;
 	excerpt?: { id: string; text: string; required?: boolean };
 	updates?: StatusNotice["updates"];
+	detailScope?: { include: string[]; exclude: string[] };
 }
 
 export interface CloudstatusEvidence {
@@ -175,7 +176,7 @@ function noticeExcerpt(notice: StatusNotice, topic: CloudstatusTopic): Cloudstat
 	}
 }
 
-function includesWords(input: string, term: string): boolean {
+export function includesCloudstatusWords(input: string, term: string): boolean {
 	return ` ${input.toLowerCase().replace(/[^a-z0-9-]+/g, " ")} `.includes(
 		" " +
 			term
@@ -192,7 +193,7 @@ function serviceQuery(briefing: StatusBriefing, question: string): string {
 	return (
 		names
 			.flatMap(name => [name, ...name.matchAll(/\b(?:DNS|CDN|WAF|DDoS)\b/gi)].map(String))
-			.filter(name => name.length >= 3 && includesWords(question, name))
+			.filter(name => name.length >= 3 && includesCloudstatusWords(question, name))
 			.sort((a, b) => b.length - a.length)[0] ?? ""
 	);
 }
@@ -269,13 +270,13 @@ export function selectCloudstatusEvidence(
 		const capacitySites = /\bcapacity expansion\b/i.test(notice.name)
 			? ids.filter(id => {
 					const city = allComponents.get(id)?.name.split(/\s*[(,]/, 1)[0];
-					return city && includesWords(notice.name, city);
+					return city && includesCloudstatusWords(notice.name, city);
 				})
 			: [];
 		let scopedIds = (capacitySites.length ? capacitySites : ids).filter(id => scope.has(id));
 		if (
 			(ids.length && !scopedIds.length) ||
-			(scopeQuery && !scopedIds.length && !includesWords(notice.name, scopeQuery))
+			(scopeQuery && !scopedIds.length && !includesCloudstatusWords(notice.name, scopeQuery))
 		)
 			continue;
 		if (outagesOnly && currentIncidents.has(notice.id)) {
@@ -285,7 +286,7 @@ export function selectCloudstatusEvidence(
 			else if (
 				outageIds.length ||
 				!publishedOutageTitle(notice.name) ||
-				(scopeQuery && !includesWords(notice.name, scopeQuery))
+				(scopeQuery && !includesCloudstatusWords(notice.name, scopeQuery))
 			)
 				continue;
 		}
@@ -339,6 +340,11 @@ export function selectCloudstatusEvidence(
 		}
 		if (!item || !topics.includes(item.topic)) continue;
 		if (item.topic === "disruption") for (const id of scopedIds) represented.add(id);
+		const componentLabel = (name: string) => (name.split(/\s*[(,]| · /, 1)[0] ?? "").toLowerCase();
+		const inScope = scopeQuery ? [...new Set(names.map(componentLabel).filter(Boolean))] : [];
+		const outOfScope = inScope.length
+			? [...new Set(notice.affected.map(componentLabel).filter(name => name.length >= 3 && !inScope.includes(name)))]
+			: [];
 		findings.push({
 			...item,
 			id: `notice:${notice.id}`,
@@ -347,6 +353,7 @@ export function selectCloudstatusEvidence(
 			source: noticeLink(notice),
 			excerpt: noticeExcerpt(notice, item.topic),
 			updates: notice.updates,
+			...(outOfScope.length && { detailScope: { include: inScope, exclude: outOfScope } }),
 		});
 	}
 

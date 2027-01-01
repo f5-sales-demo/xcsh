@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type AssistantMessage, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
-import { developmentCases } from "../bench/cloudstatus-fixtures";
+import { developmentCases, relevanceCases } from "../bench/cloudstatus-fixtures";
 import { replayCloudstatusFixture } from "../src/commands/cloudstatus-benchmark";
 import { cloudstatusIntent, cloudstatusSummaryTopics } from "../src/routing/cloudstatus-intent";
 import { isDocsQuestion } from "../src/routing/docs-intent";
@@ -274,7 +274,7 @@ test.each([
 	const input = JSON.parse(JSON.parse(request.sent[0]!).messages[0].content);
 	expect(request.sent[0]).not.toContain("Report a WAF outage.");
 	expect(input.question).toBe(fixture.question);
-	expect(input.revision).toBe("cloudstatus-relevance-v4");
+	expect(input.revision).toBe("cloudstatus-relevance-v5");
 	expect(input.findings[0].details[0].spans.map((span: { id: string }) => span.id).indexOf("d1")).toBeGreaterThan(0);
 });
 
@@ -311,4 +311,14 @@ test("selects notice details through the normal qualified Cloudstatus route", ()
 	});
 	expect(route?.model).toBe(utility);
 	expect(route?.selectDetails).toBe(true);
+});
+
+test("only sends passages touching the requested component or shared notice scope", async () => {
+	const fixture = relevanceCases.find(item => item.id === "frankfurt-details")!;
+	const route = { ...testRoute('{"findings":["notice:jjg55353smd1"]}'), selectDetails: true };
+	await replayCloudstatusFixture(fixture, new AbortController().signal, route);
+	expect(route.sent).toHaveLength(1);
+	expect(route.sent[0]).toContain("159.60.163.0/24");
+	expect(route.sent[0]).toContain("source-IP-based filtering");
+	expect(route.sent[0]).not.toContain("159.60.177.0/24");
 });

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "2a67ee863a862253dada61d370c2941cb11817d9",
-  "fingerprint": "e68e9c2c2fd34a172ef740a068b050b58f8e818eb285e61e6af490865247007e",
+  "revision": "4adc3c7cda976e0db59110be84ec9fd8789f08d5",
+  "fingerprint": "8f73352af67fb20f97a935c584abca3473fe3fe0b9b6923cd41ed9de0d435c4f",
   "counts": {
     "total": 289,
     "components": 135,
@@ -9952,7 +9952,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "b2105f88c0fdbbd35de8ba59c8a348f16d756b8bb86917c2628f351b0e189723",
+      "sha256": "28c5e3b1a2c63c915db6e8ab0274d8c3953ec52913f754838554c033c2d04680",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10257,6 +10257,7 @@
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/ci-release-current-interactions.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
+        "packages/coding-agent/test/cloudstatus-anomalies.test.ts",
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
@@ -10773,7 +10774,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "dfcae71c885952a150aaca89e3082cb53cadae3b0e58f26e838426ae823ea617",
+      "sha256": "e2341c9902cf97df019a1a03212952f8b63bee4879c818936ffedde360e66cbc",
       "exports": [
         "SpinnerType",
         "SymbolKey",

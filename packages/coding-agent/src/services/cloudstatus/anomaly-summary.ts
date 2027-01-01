@@ -5,7 +5,7 @@ import type { CloudstatusEvidence, CloudstatusFinding } from "./anomalies";
 import { collectNoticeDetails, rankNoticeDetails, selectNoticeDetails } from "./notice-details";
 
 export const CLOUDSTATUS_SEED_REVISION = "cloudstatus-order-v3";
-export const CLOUDSTATUS_RELEVANCE_SEED_REVISION = "cloudstatus-relevance-v4";
+export const CLOUDSTATUS_RELEVANCE_SEED_REVISION = "cloudstatus-relevance-v5";
 const bulletLimit = 5;
 const modelFindingLimit = 32;
 
@@ -218,12 +218,14 @@ export async function summarizeCloudstatusEvidence(
 									revision: seed,
 									question: details ? question : undefined,
 									count: Math.min(eligible.length, bulletLimit),
-									findings: eligible.map(({ source: _source, updates: _updates, ...finding }) => ({
-										...finding,
-										details: rankNoticeDetails(details?.get(finding.id), question ?? ""),
-										start: finding.start === undefined ? undefined : formatTime(finding.start),
-										end: finding.end === undefined ? undefined : formatTime(finding.end),
-									})),
+									findings: eligible.map(
+										({ source: _source, updates: _updates, detailScope: _scope, ...finding }) => ({
+											...finding,
+											details: rankNoticeDetails(details?.get(finding.id), question ?? ""),
+											start: finding.start === undefined ? undefined : formatTime(finding.start),
+											end: finding.end === undefined ? undefined : formatTime(finding.end),
+										}),
+									),
 								}),
 							},
 						],

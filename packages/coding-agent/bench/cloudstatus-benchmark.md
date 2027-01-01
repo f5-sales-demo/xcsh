@@ -59,7 +59,7 @@ report and remove the private captures after review.
 Use the hidden benchmark entry point with stage `relevance` and one exact
 configuration per family. Supply the frozen `relevanceCases` from
 `cloudstatus-fixtures.ts` as the fixtures array. This makes one pass through
-the cases using `cloudstatus-relevance-v4` when a notice has selectable
+the cases using `cloudstatus-relevance-v5` when a notice has selectable
 passages. Check required facts, exclusions, exact provider attribution, and
 zero model requests for the quiet case. The original ordering benchmark remains
 available with its original seed and stages.
