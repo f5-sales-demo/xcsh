@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
+import { alertsHistoryAggregationPath, alertsHistoryScope, validAlertsHistoryRead } from "./alerts-history-survey";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
 import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
 import {
@@ -254,6 +255,15 @@ async function forward(
 	const csdScope = surveyQuery && scopedReport ? csdSurveyScope(scopedReport.path) : undefined;
 	const csdActive = () => csdScope && scopedReport?.currentPage() === `${origin}${options.prefix}${csdScope.landing}`;
 	const csdRead = csdScope && csdActive() && target === csdSurveyReadPath(options.prefix, csdScope);
+	const alertsHistory = surveyQuery && scopedReport ? alertsHistoryScope(scopedReport.path) : undefined;
+	const alertsActive = () =>
+		alertsHistory && scopedReport?.currentPage() === `${origin}${options.prefix}${alertsHistory.landing}`;
+	const alertsRead =
+		alertsHistory &&
+		alertsActive() &&
+		target === alertsHistoryAggregationPath(options.prefix, alertsHistory.namespace)
+			? alertsHistory
+			: undefined;
 	const transitLanding = surveyQuery && scopedReport ? transitUsageLanding(scopedReport.path) : undefined;
 	const transitActive = () => scopedReport?.currentPage() === `${origin}${options.prefix}${transitLanding}`;
 	const transitRequest =
@@ -277,7 +287,7 @@ async function forward(
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
 	const request = transitRequest
 		? { ...transitRequest, jsonBody: "required" as const }
-		: csdRead
+		: alertsRead || csdRead
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
 			: waapRead || auditRead
 				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
@@ -370,6 +380,8 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
+				if (alertsRead && !validAlertsHistoryRead(value as Record<string, unknown>, alertsRead))
+					return refuse(res, 400, "Alerts History read does not match the selected namespace or query shape.");
 				if (
 					csdRead &&
 					csdScope &&
@@ -394,6 +406,8 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
+	if (alertsRead && !alertsActive())
+		return refuse(res, 405, "The selected Alerts History view is no longer active.", "method-refused");
 	if (csdRead && !csdActive())
 		return refuse(res, 405, "The selected Client-Side Defense report is no longer active.", "method-refused");
 	if (transitRequest && !transitActive())

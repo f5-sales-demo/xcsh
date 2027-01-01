@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { type DelegatedTenant, discoverManagedTenants } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { Settings } from "../src/config/settings";
 import { consoleContext } from "../src/internal-urls/console-links";
+import { alertsHistoryScope } from "../src/services/chrome-console/alerts-history-survey";
 import { auditLogSurveyScope } from "../src/services/chrome-console/audit-survey";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
@@ -445,6 +446,7 @@ async function run() {
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
 								auditLogSurveyScope(target.path) ||
+								alertsHistoryScope(target.path) ||
 								csdSurveyScope(target.path) ||
 								transitUsageLanding(target.path) ||
 								siteMapNamespace(target.path) ||

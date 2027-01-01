@@ -12,7 +12,7 @@ export const CLOUDSTATUS_TOOL_NAME = "xcsh_cloudstatus";
 const f5 = /\b(?:f5(?:\s+(?:distributed cloud|xc))?|xc)\b/i;
 const pathVerb = /\b(?:traceroute|tracepath|ping|mtr|path diagnostics|troubleshoot the (?:network )?path)\b/i;
 const statusTerms =
-	/\b(?:status|health|outages?|down|up|operational|incident|incidents|maintenance|uptime|degraded|affected|impaired|unavailable|disruptions?)\b/i;
+	/\b(?:status|health(?![\s-]+checks?\b)|outages?|down|up|operational|incident|incidents|maintenance|uptime|degraded|affected|impaired|unavailable|disruptions?)\b/i;
 const activeQuestion = /\b(?:current|today|latest|active|right now|still|upcoming|recent|scheduled|any)\b/i;
 const explicitHistory =
 	/\b(?:history|last (?:month|week)|past (?:month|week)|historical|(?:last|past) (?!72 hours\b|(?:3|three) days\b)\d+ (?:hours?|days?|weeks?|months?))\b/i;

@@ -3,6 +3,7 @@ import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
+import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-history-survey";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
 import { csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
@@ -804,11 +805,20 @@ export async function visitSurveyPage(target: Target) {
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
 	const transitLanding = transitUsageLanding(path);
 	const transitReads = transitLanding ? transitUsageReadPaths(prefix) : undefined;
+	const alertsHistory = alertsHistoryScope(path);
+	const historyPath = alertsHistory?.landing;
+	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
 	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
 	const readPaths =
-		graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? transitReads ?? (csdRead ? [csdRead] : undefined);
+		graphPaths ??
+		accessLogPaths ??
+		waapPaths ??
+		auditPaths ??
+		transitReads ??
+		(alertsAggregation ? [alertsAggregation] : undefined) ??
+		(csdRead ? [csdRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -854,6 +864,9 @@ export async function visitSurveyPage(target: Target) {
 	};
 	let collecting = true;
 	let action = "navigation";
+	const pendingAlertsReads = new Map<HTTPRequest, string>();
+	let alertsReadsRequested = 0;
+	let alertsReadsInspected = 0;
 	const uninspectedCsdDashboardReads = new Map<HTTPRequest, string>();
 	let csdDashboardReadsRequested = 0;
 	let csdDashboardReadsInspected = 0;
@@ -884,6 +897,10 @@ export async function visitSurveyPage(target: Target) {
 			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
 		)
 			return;
+		if (path === alertsAggregation && request.method() === "POST") {
+			alertsReadsRequested++;
+			pendingAlertsReads.set(request, responseEvidenceKey);
+		}
 		if (path === csdDashboardRead && request.method() === "POST") {
 			csdDashboardReadsRequested++;
 			uninspectedCsdDashboardReads.set(request, responseEvidenceKey);
@@ -983,6 +1000,15 @@ export async function visitSurveyPage(target: Target) {
 					}
 					if (
 						request &&
+						source.pathname === alertsAggregation &&
+						matchingRead &&
+						reply.status === 200 &&
+						reply.jsonReferences &&
+						pendingAlertsReads.delete(request)
+					)
+						alertsReadsInspected++;
+					if (
+						request &&
 						source.pathname === csdDashboardRead &&
 						!source.search &&
 						reply.status === 200 &&
@@ -1011,6 +1037,7 @@ export async function visitSurveyPage(target: Target) {
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
 		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
 		progress.responseGaps = [...responseGaps];
+		for (const key of pendingAlertsReads.values()) responseGaps.add(key);
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
 			result,
@@ -1040,6 +1067,9 @@ export async function visitSurveyPage(target: Target) {
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
+			...(alertsAggregation
+				? { alertsHistoryInspected: alertsReadsInspected > 0, alertsReadsRequested, alertsReadsInspected }
+				: {}),
 			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
 			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
@@ -1247,8 +1277,8 @@ export async function visitSurveyPage(target: Target) {
 		return current;
 	};
 
-	const navigate = async () => {
-		action = "navigation";
+	const navigate = async (destination = path) => {
+		action = destination === path ? "navigation" : "alerts-history";
 		responseEvidenceKey = action;
 		currentResponseGap = false;
 		exactObjectRead = false;
@@ -1262,7 +1292,7 @@ export async function visitSurveyPage(target: Target) {
 			}
 		}
 		const started = performance.now();
-		const reply = await page.goto(proxy.origin + prefix + path, {
+		const reply = await page.goto(proxy.origin + prefix + destination, {
 			waitUntil: "domcontentloaded",
 			timeout: target.timeout?.navigation ?? 30_000,
 			signal,
@@ -1305,6 +1335,12 @@ export async function visitSurveyPage(target: Target) {
 					);
 				if (botCoverageNamespace)
 					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
+				if (
+					destination === historyPath &&
+					alertsAggregation &&
+					(page.url() !== proxy.origin + prefix + historyPath || !inspectedReads.has(alertsAggregation))
+				)
+					return false;
 				if (csdScope && csdRead)
 					return (
 						route === csdScope.landing &&
@@ -1501,9 +1537,21 @@ export async function visitSurveyPage(target: Target) {
 	try {
 		if (!consolePageLink(proxy.origin + prefix + path, proxy.origin, prefix, "survey"))
 			return finish({ outcome: "policy-blocked" });
-		const { current: initial, ...result } = await navigate();
+		let { current: initial, ...result } = await navigate();
 		if (!initial) return finish(result);
 		collect(initial, []);
+		if (result.outcome === "page-rendered" && alertsHistory?.verifyOnOpen && path !== alertsHistory.landing) {
+			const history = await navigate(alertsHistory.landing);
+			if (history.outcome !== "page-rendered" || !history.current)
+				return finish({ outcome: "inconclusive" }, "pending");
+			collect(history.current, []);
+			if (target.discover !== false) {
+				const restored = await navigate();
+				if (restored.outcome !== result.outcome || !restored.current)
+					return finish({ outcome: "inconclusive" }, "pending");
+				initial = restored.current;
+			}
+		}
 		if ((result.outcome !== "page-rendered" && result.outcome !== "subject-verified") || target.discover === false)
 			return finish(result, "complete");
 
