@@ -54,13 +54,12 @@ flowchart TD
 | Maintenance | After readiness, check enabled updates, refresh stale marketplaces and compare versions once. Scan enabled memory queues for eligible work. | Network, Git or SQLite as applicable. Empty queues skip credential resolution. Unstarted extraction claims are released when credentials are unavailable. | Explicit maintenance commands and claimed memory jobs |
 | Herdr | Attached pane and installed input callback | Reporter negotiates over the pane socket, reports lifecycle and session identity, and stops on disposal. | Reporter handshake and acknowledgements |
 
-## Interactive context flow
+## Interactive F5 login flow
 
-The flowchart shows what the editor displays. Startup prepares context guidance only when the session needs it
-and skips the saved-choice lookup for an applied context. Each setup hint places its explanation above the
+The flowchart shows what the editor displays. Startup prepares F5 login guidance when the session needs it and skips the saved-profile
+lookup when a profile is already applied. Each setup hint places its explanation above the
 example command. Quiet startup omits the banner. For an unavailable saved selection or a missing environment
-variable, the banner identifies the affected profile or variable. Unreadable directories show their paths.
-Usable profiles from the other location remain selectable.
+variable, the banner identifies the affected profile or variable. If the shared login-profile directory is unreadable, startup shows its path.
 
 ```mermaid
 flowchart TD
@@ -68,15 +67,15 @@ flowchart TD
     Logo --> Model{Model ready?}
     Model -->|No| Setup[Show provider or model setup]
     Setup -->|Ready| Applied
-    Model -->|Yes| Applied{Context applied?}
+    Model -->|Yes| Applied{F5 login profile applied?}
     Applied -->|Yes| Prompt[Show tenant and namespace in the prompt]
     Applied -->|No| Restore{Unbound restore with no recovery needed?}
     Restore -->|Yes| Editor
     Restore -->|No| Lookup{Available saved choices?}
-    Lookup -->|Only unreadable directories| Recover[Show directory paths]
-    Lookup -->|Only invalid profiles| Inspect[Identify profiles and offer /context]
-    Lookup -->|Saved choices| Choices[Show table and /context]
-    Lookup -->|No choices and credentials missing or incomplete| Wizard[Show /context wizard]
+    Lookup -->|Unreadable login-profile directory| Recover[Show the directory path]
+    Lookup -->|Only invalid profiles| Inspect[Identify profiles and offer /login]
+    Lookup -->|Saved choices| Choices[Show table and /login]
+    Lookup -->|No choices and credentials missing or incomplete| Wizard[Show /login wizard]
     Lookup -->|No choices and credentials complete| Env[Show credential source]
     Prompt --> Editor([Editor ready])
     Inspect --> Editor
@@ -85,8 +84,8 @@ flowchart TD
     Wizard --> Editor
     Env --> Editor
 
-    Editor -->|Submit /context| Picker[Open context picker]
-    Editor -->|Type /context and a space| Complete[Suggest project and global profiles]
+    Editor -->|Submit /login| Picker[Open the F5 login profile picker]
+    Editor -->|Type /login and a space| Complete[Suggest login actions and saved profiles]
     Picker -->|Select| Apply
     Complete -->|Submit a profile| Apply[Apply selected scope and retire startup guidance]
     Apply --> Refresh[Refresh tenant and namespace in the prompt]
@@ -96,7 +95,7 @@ flowchart TD
     Action --> Editor
 ```
 
-An already-applied context validates in the background. Its result refreshes the prompt. Changing the selection while validation is in flight discards the previous selection's result.
+An applied login profile validates in the background. Its result refreshes the prompt. Changing the selection while validation is in flight discards the previous selection's result.
 
 ## Replaying a launch
 

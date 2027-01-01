@@ -70,11 +70,11 @@ Random ciphertext is never compared byte-for-byte.
 
 ```bash
 python3 scripts/uat-blindfold-live.py --executable /absolute/installed/xcsh \
-  --run-dir /private/new-live-run --context approved-context \
+  --run-dir /private/new-live-run --login-profile approved-profile \
   --namespace approved-lab-namespace --timeout 300
 ```
 
-The selected native context must already exist. Its private export supplies the
+The selected F5 login profile must already exist. Its private export supplies the
 same credential snapshot to existing resource commands. The run uses a fresh
 mode-0700 directory, fresh resource names and checked subprocess exits. It
 qualifies public document retrieval, the bare-base64 consumer, canonical

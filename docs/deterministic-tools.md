@@ -4,12 +4,12 @@ Use these commands for structured results from scripts and pipelines.
 
 ```sh
 xcsh cve search --query 'CVE-2024-3094'
-xcsh waf coverage --context "$context" --namespace "$namespace" --app "$app" --query 'CVE-2024-3094'
+xcsh waf coverage --login-profile "$login_profile" --namespace "$namespace" --app "$app" --query 'CVE-2024-3094'
 xcsh json filter --array /items --where /status --equals '"active"' < results.json
 ```
 
-CVE search reads public authorities directly. WAF coverage requires a saved F5
-context and evaluates the effective configuration in the named namespace and
+CVE search reads public authorities directly. WAF coverage requires a saved F5 login
+profile and evaluates the effective configuration in the named namespace and
 application. Use a collection-qualified application such as
 `http_loadbalancers/my-app` when names are ambiguous. The output includes source
 availability, the catalog version when available, and the assessment time.
