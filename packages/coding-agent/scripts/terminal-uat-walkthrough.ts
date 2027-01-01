@@ -1976,21 +1976,6 @@ try {
 			catalog.plugins[0]!.version = version;
 			await Bun.write(file, `${JSON.stringify(catalog, null, 2)}\n`);
 		};
-		const pageReview = async (prefix: string, finalText: string) => {
-			let pages = 0;
-			while (!screen().includes(finalText) && screen().includes("review details") && pages < 16) {
-				const before = screen();
-				send("\x1b[6~", `Page down through ${prefix} review details`);
-				await wait(() => screen() !== before, `${prefix} review page ${pages + 2}`);
-				await capture(`${prefix}-paged-${++pages}`, true);
-			}
-			if (!screen().includes(finalText)) throw new Error(`${prefix} did not expose ${finalText}`);
-			for (let page = 0; page < pages; page++) {
-				const before = screen();
-				send("\x1b[5~", `Page up to restore ${prefix} review`);
-				await wait(() => screen() !== before, `${prefix} previous review page`);
-			}
-		};
 
 		send("/plugins\r", "Open the actual plugin manager against the disposable local marketplace");
 		await wait(
@@ -2042,42 +2027,21 @@ try {
 		send("\x1b", "Close the plugin manager one level after search is clear");
 		await wait(() => !screen().includes("Plugin manager"), "plugin editor return");
 
-		const beforeInstall = await registryBytes();
-		send("/plugins install hello-plugin@test-marketplace\r", "Resolve a typed install and open its shared review");
-		await wait(() => screen().includes("Review plugin installation"), "typed plugin installation review");
-		await capture("plugin-install-review", true);
-		await pageReview("plugin-install-review", "required.");
-		if ((await registryBytes()) !== beforeInstall || (await installed()).length)
-			throw new Error("Plugin install mutated state before review confirmation");
-		send("\r", "Cancel installation from the initially selected action");
-		await wait(() => !screen().includes("Review plugin installation"), "cancelled plugin installation");
-		if ((await registryBytes()) !== beforeInstall || (await installed()).length)
-			throw new Error("Cancelled plugin install changed persistent state");
-
-		send("/plugins install hello-plugin@test-marketplace\r", "Reopen the typed plugin installation review");
-		await wait(() => screen().includes("Review plugin installation"), "second plugin installation review");
-		send("\x1b[B\r", "Confirm the reviewed user-scoped installation");
+		send("/plugins install hello-plugin@test-marketplace\r", "Install the exact plugin in user scope");
 		await wait(
 			() => screen().includes("Installed hello-plugin from test-marketplace"),
 			"plugin installation completion",
 		);
+		if (screen().includes("Review plugin installation")) throw new Error("Unexpected installation confirmation");
 		await capture("plugin-install-success", true);
 		let state = await installed();
 		if (state.length !== 1 || state[0]?.scope !== "user" || state[0].entries[0]?.version !== "1.0.0")
 			throw new Error("Reopened registry did not retain the reviewed 1.0.0 user installation");
 
-		const installedBytes = await registryBytes();
-		send(
-			"/plugins install --force hello-plugin@test-marketplace\r",
-			"Open a force-reinstall review without treating --force as consent",
-		);
-		await wait(() => screen().includes("Review plugin installation"), "force reinstall review");
-		await capture("plugin-force-reinstall-review", true);
-		if (!screen().includes("Reinstalls") && !screen().includes("--force"))
-			throw new Error("Force reinstall review did not explain force semantics");
-		send("\r", "Cancel the force reinstall from the initially selected action");
-		await wait(() => !screen().includes("Review plugin installation"), "cancelled force reinstall");
-		if ((await registryBytes()) !== installedBytes) throw new Error("--force bypassed review or cancellation");
+		send("/plugins install --force hello-plugin@test-marketplace\r", "Reinstall the exact plugin");
+		await wait(() => screen().includes("Installed hello-plugin from test-marketplace"), "force reinstall completion");
+		if (screen().includes("Review plugin installation")) throw new Error("Unexpected reinstall confirmation");
+		await capture("plugin-force-reinstall-success", true);
 
 		send("/plugins disable hello-plugin@test-marketplace\r", "Review disabling the exact user-scoped plugin");
 		await wait(() => screen().includes("Review plugin disable"), "plugin disable review");

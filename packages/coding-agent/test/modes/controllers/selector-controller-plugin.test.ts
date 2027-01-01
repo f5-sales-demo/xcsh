@@ -1,7 +1,7 @@
 import { expect, it, vi } from "bun:test";
 import type { IntegrationSetupPlan } from "../../../src/integrations";
 import type { DashboardPlugin } from "../../../src/modes/components/plugins/types";
-import { catalogCoversSetup, runDashboardPluginSetup } from "../../../src/modes/controllers/dashboard-plugin-setup";
+import { runDashboardPluginSetup } from "../../../src/modes/controllers/dashboard-plugin-setup";
 import type { InteractiveModeContext } from "../../../src/modes/types";
 
 const steps = [
@@ -37,14 +37,6 @@ const plugin: DashboardPlugin = {
 	},
 };
 
-it("binds prepared commands, version and execution order to the catalog effects", () => {
-	expect(catalogCoversSetup(plugin, { ...plan, steps: steps.slice(1) })).toBe(true);
-	expect(catalogCoversSetup(plugin, { ...plan, steps: [...steps].reverse() })).toBe(false);
-	expect(catalogCoversSetup(plugin, { ...plan, steps: [{ ...steps[0], argv: ["different"] }] })).toBe(false);
-	expect(catalogCoversSetup({ ...plugin, version: "old" }, plan)).toBe(false);
-	expect(catalogCoversSetup(plugin, { ...plan, requiredEnvironment: ["UNREVIEWED"] })).toBe(false);
-});
-
 it("resumes a cancelled sign-in on the same installed copy and verifies readiness", async () => {
 	let installed = false;
 	let authenticated = false;
@@ -75,7 +67,7 @@ it("resumes a cancelled sign-in on the same installed copy and verifies readines
 	const run = () =>
 		runDashboardPluginSetup(
 			ctx as unknown as InteractiveModeContext,
-			plugin,
+			{ ...plugin, catalogVersion: "newer" },
 			new AbortController().signal,
 			() => {},
 			async step => {
