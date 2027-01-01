@@ -16,6 +16,7 @@ import { familyPlanEffort, MODEL_FAMILY_TIERS, modelSelector } from "../routing/
 import { discoverAuthStorage } from "../sdk";
 import { readCloudstatusFeeds, selectCloudstatusEvidence } from "../services/cloudstatus/anomalies";
 import {
+	CLOUDSTATUS_RELEVANCE_SEED_REVISION,
 	CLOUDSTATUS_SEED_REVISION,
 	type CloudstatusSummaryRoute,
 	summarizeCloudstatusEvidence,
@@ -39,7 +40,7 @@ type Configuration = {
 export type CloudstatusReplayInput = {
 	family: string;
 	fixtures?: CloudstatusFixture[];
-	stage?: "screen" | "confirm" | "offline" | "probe";
+	stage?: "screen" | "confirm" | "offline" | "probe" | "relevance";
 	configurations?: string[];
 };
 
@@ -103,10 +104,15 @@ function configurationsFor(
 export async function runCloudstatusBenchmark(): Promise<void> {
 	const raw = await readStreamCappedText(Bun.stdin.stream(), { maxBytes: 4 * 1024 * 1024 });
 	const input = JSON.parse(raw) as CloudstatusReplayInput;
-	if (!isModelFamilyId(input.family) || ![undefined, "offline", "screen", "confirm", "probe"].includes(input.stage))
+	if (
+		!isModelFamilyId(input.family) ||
+		![undefined, "offline", "screen", "confirm", "probe", "relevance"].includes(input.stage)
+	)
 		throw new Error("Invalid Cloudstatus benchmark family or stage.");
 	const fixtures = input.fixtures ?? [];
+	const relevance = input.stage === "relevance";
 	if (
+		(relevance && (fixtures.length < 1 || fixtures.length > 24)) ||
 		(input.stage === "probe" && fixtures.length !== 1) ||
 		(input.stage === "screen" && fixtures.length !== 8) ||
 		(input.stage === "confirm" && fixtures.length !== 24)
@@ -160,22 +166,19 @@ export async function runCloudstatusBenchmark(): Promise<void> {
 		emit({
 			type: "assignment",
 			family,
-			seed: CLOUDSTATUS_SEED_REVISION,
+			seed: relevance ? CLOUDSTATUS_RELEVANCE_SEED_REVISION : CLOUDSTATUS_SEED_REVISION,
 			configs: configRows,
 			unavailable: [...MODEL_FAMILY_TIERS, "plan"].filter(tier => !configRows.some(row => row.tier === tier)),
 			bound: Boolean(selection),
 		});
 		if (!input.stage || !configs.length) return;
-		const selected =
-			input.stage === "confirm" || input.stage === "probe"
-				? configs.filter(config => input.configurations?.includes(configId(config)))
-				: configs;
-		if (
-			(input.stage === "confirm" || input.stage === "probe") &&
-			(!selected.length || selected.length !== input.configurations?.length)
-		)
+		const fixedConfigurations = relevance || input.stage === "confirm" || input.stage === "probe";
+		const selected = fixedConfigurations
+			? configs.filter(config => input.configurations?.includes(configId(config)))
+			: configs;
+		if (fixedConfigurations && (!selected.length || selected.length !== input.configurations?.length))
 			throw new Error("Cloudstatus benchmark assignments changed before confirmation.");
-		for (let round = 0; round < (input.stage === "probe" ? 1 : 3); round++) {
+		for (let round = 0; round < (relevance || input.stage === "probe" ? 1 : 3); round++) {
 			for (let index = 0; index < fixtures.length; index++) {
 				const fixture = fixtures[(index + round) % fixtures.length]!;
 				for (let offset = 0; offset < selected.length; offset++) {
@@ -187,6 +190,7 @@ export async function runCloudstatusBenchmark(): Promise<void> {
 					let diagnostic: unknown;
 					const result = await replayCloudstatusFixture(fixture, controller.signal, {
 						model: config.model,
+						selectDetails: relevance,
 						effort: toReasoningEffort(resolveThinkingLevelForModel(config.model, config.thinking)),
 						authorize,
 						onResponse: response => {

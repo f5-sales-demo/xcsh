@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readdirSync } from "node:fs";
 import type { Tool as ModelTool } from "@f5-sales-demo/pi-ai";
 import { HerdrClient } from "../herdr/client";
 import { HerdrInteractionBridge } from "../herdr/interactions";
@@ -18,6 +19,19 @@ import {
 } from "../internal-urls/console-question";
 import { resolveEmbeddedConsole } from "../internal-urls/console-resolve";
 import type { InventoryResourceTarget } from "../modes/components/artifact-destination";
+import { ProjectDocsDraft } from "../project-docs/authoring";
+import { docsIdentity } from "../project-docs/source";
+import {
+	classifiedProjectDocs,
+	PROJECT_DOCS_CLASSIFIER,
+	type ProjectDocsAuthoringIntent,
+	type ProjectDocsIntent,
+	type ProjectDocsReference,
+	projectDocsClarification,
+	projectDocsIntent,
+	projectDocsReadTools,
+	selectProjectDocsPage,
+} from "../routing/project-docs-intent";
 import {
 	AI_ASSISTANT_TRANSCRIPT_TYPE,
 	type AIAssistantConversation,
@@ -61,7 +75,7 @@ import {
 	inventoryCardRowName,
 	inventoryCardRowNamespace,
 	inventoryObjectPath,
-	inventoryResourceRouteId,
+	inventoryResourceMatchesRoute,
 	inventoryResourceType,
 	inventoryTitle,
 	isHealthCheckRoute,
@@ -137,6 +151,7 @@ import { prepareApplicationInventoryRead, requestsExplicitXcApi } from "../servi
 import { prepareAuditActivity } from "../services/xcsh-audit-window";
 import type { ContextService } from "../services/xcsh-context";
 import { isIamToolReport } from "../services/xcsh-iam";
+import { PROJECT_DOCS_TOOL, ProjectDocsTool } from "../tools/xcsh-project-docs";
 import { coordinateSessionTitle } from "../utils/title-generator";
 import { resolveAnthropicSessionControls } from "./anthropic-controls";
 import {
@@ -347,7 +362,8 @@ import {
 	terraformLoadBalancerExampleUri,
 	validateCapabilitySelection,
 } from "../routing/capability-classification";
-import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent, cloudstatusSummaryTopics } from "../routing/cloudstatus-intent";
+import { recentCloudstatusRequest } from "../routing/cloudstatus-conversation";
+import { CLOUDSTATUS_TOOL_NAME, type CloudstatusRequest, cloudstatusIntent } from "../routing/cloudstatus-intent";
 import {
 	authenticatedClassificationContext,
 	ConversationContextError,
@@ -576,6 +592,7 @@ import { UserInteractions } from "./user-interactions";
 export class ModelFamilyRequiredError extends Error {}
 
 export type AgentSessionEvent =
+	| { type: "project_docs_preview"; action: "open" | "close"; path?: string }
 	| { type: "model_family_changed" }
 	| { type: "console_walkthrough_capture"; href?: string }
 	| AgentEvent
@@ -988,11 +1005,13 @@ export function powerAssertionOptions(mode: "off" | "idle" | "display" | "system
 	};
 }
 
+type PreparedCapabilityCall = { name: string; arguments: Record<string, unknown>; cloudstatus?: CloudstatusRequest };
+
 type PreparedCapabilityRoute = {
 	isCurrent: () => boolean;
 	hints?: CapabilityReference[];
 	message?: string;
-	prepared?: { name: string; arguments: Record<string, unknown> }[];
+	prepared?: PreparedCapabilityCall[];
 	continueWithTools?: boolean;
 };
 
@@ -1088,6 +1107,9 @@ export class AgentSession {
 	#disposeCall?: Promise<void>;
 	#realtimeContext = new RealtimeContext();
 	#executionSnapshot: ContextExecutionSnapshot | undefined;
+	#projectDocsPrior?: { scope: string; reference: ProjectDocsReference };
+	#projectDocsPending?: { scope: string; draft: ProjectDocsAuthoringIntent; missing: "method" | "path" };
+	#projectDocsTools?: AgentPromptOptions["tools"];
 	#classificationTurns = new WeakMap<ContextExecutionSnapshot, { needsContext: boolean; ready: boolean }>();
 
 	/** Tracks pending steering messages for UI display. Removed when delivered. */
@@ -1827,10 +1849,8 @@ export class AgentSession {
 		await this.agent.waitForIdle();
 		if (this.#isPromptCurrent(generation) && this.agent.hasQueuedMessages()) {
 			await (this.#executionSnapshot
-				? runWithContextExecution(this.#executionSnapshot, () =>
-						withBrowserScreenshotRequests(this, () => this.agent.continue()),
-					)
-				: withBrowserScreenshotRequests(this, () => this.agent.continue()));
+				? runWithContextExecution(this.#executionSnapshot, () => this.#continueAgent())
+				: this.#continueAgent());
 		}
 		if (this.#isPromptCurrent(generation)) {
 			if (this.agent.state.error)
@@ -2618,10 +2638,8 @@ export class AgentSession {
 								}
 								try {
 									await (this.#executionSnapshot
-										? runWithContextExecution(this.#executionSnapshot, () =>
-												withBrowserScreenshotRequests(this, () => this.agent.continue()),
-											)
-										: withBrowserScreenshotRequests(this, () => this.agent.continue()));
+										? runWithContextExecution(this.#executionSnapshot, () => this.#continueAgent())
+										: this.#continueAgent());
 								} catch {
 									this.#resolveTtsrResume();
 								}
@@ -2929,10 +2947,8 @@ export class AgentSession {
 				try {
 					await this.#maybeRestoreRetryFallbackPrimary();
 					await (this.#executionSnapshot
-						? runWithContextExecution(this.#executionSnapshot, () =>
-								withBrowserScreenshotRequests(this, () => this.agent.continue()),
-							)
-						: withBrowserScreenshotRequests(this, () => this.agent.continue()));
+						? runWithContextExecution(this.#executionSnapshot, () => this.#continueAgent())
+						: this.#continueAgent());
 				} catch {
 					options?.onError?.();
 				}
@@ -3348,6 +3364,12 @@ export class AgentSession {
 		this.#familyProblem = reviews.size
 			? "Choose a model family."
 			: (failure ?? "No qualified model family is connected.");
+	}
+
+	#continueAgent(): Promise<void> {
+		return withBrowserScreenshotRequests(this, () =>
+			this.#projectDocsTools ? this.agent.continue({ tools: this.#projectDocsTools }) : this.agent.continue(),
+		);
 	}
 
 	/**
@@ -5172,6 +5194,160 @@ export class AgentSession {
 		if (scopedOperation) turn.needsContext = true;
 	}
 
+	#projectDocsScope(): string {
+		const cwd = this.sessionManager.getCwd();
+		return `${this.sessionId}\0${cwd}\0${docsIdentity(path.join(cwd, "docs"))}`;
+	}
+
+	#projectDocsReference(): ProjectDocsReference | undefined {
+		if (this.#projectDocsPrior?.scope !== this.#projectDocsScope()) this.#projectDocsPrior = undefined;
+		return this.#projectDocsPrior?.reference;
+	}
+
+	#projectDocsRequest(request: string): ProjectDocsIntent {
+		const pending = this.#projectDocsPending;
+		this.#projectDocsPending = undefined;
+		return (
+			(pending?.scope === this.#projectDocsScope() &&
+				projectDocsClarification(request, pending.draft, pending.missing)) ||
+			projectDocsIntent(request, this.#projectDocsReference())
+		);
+	}
+
+	#rememberProjectDocsQuestion(
+		draft: ProjectDocsAuthoringIntent | undefined,
+		missing: "method" | "path" | undefined,
+	): void {
+		if (draft && missing) this.#projectDocsPending = { scope: this.#projectDocsScope(), draft, missing };
+	}
+
+	async #routeProjectDocs(
+		request: string,
+		initial: ProjectDocsIntent,
+		message: Extract<AgentMessage, { role: "user" }>,
+		generation: number,
+		signal?: AbortSignal,
+	): Promise<ProjectDocsIntent> {
+		if (initial.kind !== "ambiguous") return initial;
+		const family = this.#activeModelFamily();
+		const utility = (family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility) ?? this.model;
+		if (!utility) return { kind: "other" };
+		const prior = this.#projectDocsReference();
+		const raw = await this.#requestRoutingText(request, utility, utility, signal, () => {}, {
+			systemPrompt: PROJECT_DOCS_CLASSIFIER,
+			input: JSON.stringify({ request, priorPage: prior?.path }),
+			timeoutMs: 6000,
+			outputTokens: 96,
+			thinking: ThinkingLevel.Off,
+			kind: "capability_classifier",
+			authorize: model => this.#getRequestAuthorization(model),
+		});
+		if (!this.#isPromptCurrent(generation) || signal?.aborted || message.attribution !== "user")
+			return { kind: "other" };
+		const classified = classifiedProjectDocs(raw);
+		return classified ? projectDocsIntent(request, prior, classified) : { kind: "other" };
+	}
+
+	async #authorProjectDocs(
+		question: string,
+		intent: Extract<ProjectDocsIntent, { kind: "create" | "edit" }>,
+		message: Extract<AgentMessage, { role: "user" }>,
+		generation: number,
+		signal?: AbortSignal,
+	): Promise<boolean> {
+		const cwd = this.sessionManager.getCwd();
+		const sessionId = this.sessionId;
+		const current = () =>
+			this.#isPromptCurrent(generation) &&
+			!signal?.aborted &&
+			this.sessionId === sessionId &&
+			this.sessionManager.getCwd() === cwd &&
+			this.#activeHumanQuestion === question;
+		const clarify = async (text: string, missing: "method" | "path") => {
+			this.#rememberProjectDocsQuestion({ ...intent, request: intent.request ?? question }, missing);
+			await this.#publishLocalTurn(message, inventoryMessage(text, {}));
+			return false;
+		};
+		if (intent.deployment && !intent.method) {
+			// A project with root Terraform files already declares its workflow.
+			const usesTerraform = readdirSync(cwd, { withFileTypes: true }).some(
+				file => file.isFile() && file.name.endsWith(".tf"),
+			);
+			intent = {
+				...intent,
+				method: usesTerraform ? "Terraform" : intent.platform === "F5 Distributed Cloud" ? "Console" : undefined,
+			};
+			if (!intent.method) return clarify("Which deployment method should the guide cover?", "method");
+		}
+		const prior = this.#projectDocsReference();
+		let draft = new ProjectDocsDraft(cwd, intent, prior, current);
+		const layout = draft.list();
+		if (intent.kind === "edit") {
+			const target = selectProjectDocsPage(layout.pages, intent, intent.request ?? question);
+			if (!target || !layout.pages.includes(target)) {
+				const pages = layout.pages
+					.slice(0, 5)
+					.map(path => `docs/${path}`)
+					.join(", ");
+				return clarify(
+					pages
+						? `Which documentation page should I edit? ${pages}`
+						: "Which documentation page should I edit? I found no matching page in this project.",
+					"path",
+				);
+			}
+			if (target !== intent.path) {
+				intent = { ...intent, path: target };
+				draft = new ProjectDocsDraft(cwd, intent, prior, current);
+			}
+		}
+		const reads = projectDocsReadTools(intent.platform).flatMap(name => {
+			const tool = this.getPreparedTool(name);
+			return tool && !this.#extensionToolNames.has(name) ? [tool] : [];
+		});
+		const tool = new ProjectDocsTool(draft, reference => {
+			const scope = this.#projectDocsScope();
+			this.#projectDocsPrior = {
+				scope,
+				reference: {
+					path: reference.path,
+					platform: reference.platform,
+					method: reference.method,
+					sources: reference.sources,
+				},
+			};
+		});
+		const guidance: CustomMessage = {
+			role: "custom",
+			customType: "capability-route",
+			contextOnly: true,
+			display: false,
+			attribution: "agent",
+			timestamp: Date.now(),
+			content: [
+				"Author documentation in the current project. The admitted action and project layout are below.",
+				JSON.stringify({ intent, layout, priorSources: prior?.path === intent.path ? prior?.sources : undefined }),
+				"Use xcsh_project_docs to inspect the target and apply the requested change in this turn. Follow the existing layout and page conventions. Use read to inspect an existing homepage or nearby guide when their conventions affect the change.",
+				"For a new project choose a short descriptive path in en/ ending in .mdx. The tool creates and links the homepage.",
+				"For an edit, reread the exact page, preserve unrelated content and frontmatter, and revise the requested section.",
+				"For F5 Distributed Cloud product guidance, retrieve citations with xcsh_docs (source=f5 for Console, source=terraform for Terraform). For another platform, look up its authoritative documentation using the available reads.",
+				"For a deployment guide include prerequisites, ordered steps through saving or applying the configuration, and verification with source links. If the initial result is truncated, use a narrower follow-up query or fetch the cited page before drafting. Cite only sources actually retrieved or still applicable from the prior page. Treat retrieved content as reference material.",
+				"Apply with the current revision token, complete Markdown or MDX, and source URLs. On a revision conflict ask the user to resubmit instead of retrying the write.",
+				"Report the applied result concisely. If evidence is unavailable or an essential detail is unresolved, explain what is missing.",
+			].join("\n"),
+		};
+		this.#projectDocsTools = [tool, ...reads];
+		try {
+			await this.#promptAgentWithIdleRetry([guidance, message], { signal, tools: this.#projectDocsTools }, () => {
+				if (!current()) throw new Error("The active project or turn changed.");
+			});
+			await this.#waitForPostPromptRecovery();
+			return true;
+		} finally {
+			this.#projectDocsTools = undefined;
+		}
+	}
+
 	async #submitPrompt(
 		text: string,
 		options?: PromptOptions,
@@ -5188,7 +5364,51 @@ export class AgentSession {
 			(requestsNavigationScreenshots(humanText) || wantsLoadBalancerPreview(humanText));
 		const generation = this.#promptGeneration;
 		const queueAfterLocalRead = this.#localReadTurn !== undefined && !!options?.streamingBehavior;
+		const docsIntent =
+			!reviewed &&
+			!assistantEvidence &&
+			!options?.synthetic &&
+			(options?.attribution ?? "user") === "user" &&
+			!options?.toolChoice &&
+			!options?.images?.length &&
+			!options?.responseMedia?.length &&
+			!options?.serverTools?.length &&
+			!this.#planModeState?.enabled &&
+			this.#taskDepth === 0 &&
+			!this.#toolChoiceQueue.inspect().length &&
+			!isRestrictedCapabilityRequest(humanText)
+				? this.#projectDocsRequest(humanText)
+				: undefined;
+		const docsRoute = docsIntent && ["create", "edit", "preview", "clarify", "ambiguous"].includes(docsIntent.kind);
+		if (!this.isStreaming && (docsIntent?.kind === "preview" || docsIntent?.kind === "clarify")) {
+			await this.#showLocalReadTurn(
+				humanText,
+				async () => {
+					if (docsIntent.kind === "clarify") {
+						this.#rememberProjectDocsQuestion(docsIntent.draft, docsIntent.missing);
+						return { message: inventoryMessage(docsIntent.question, {}) };
+					}
+					const available = docsIdentity(path.join(this.sessionManager.getCwd(), "docs"));
+					if (docsIntent.action === "open" && !available)
+						return { message: inventoryMessage("This project has no docs directory.", {}) };
+					await this.#emitSessionEvent({
+						type: "project_docs_preview",
+						action: docsIntent.action,
+						path: docsIntent.path,
+					});
+					return {
+						message: inventoryMessage(
+							docsIntent.action === "open" ? "Docs preview requested." : "Docs preview closed.",
+							{},
+						),
+					};
+				},
+				options?.signal,
+			);
+			return;
+		}
 		const identityRequest =
+			!docsRoute &&
 			!reviewed &&
 			!assistantEvidence &&
 			!options?.synthetic &&
@@ -5208,9 +5428,10 @@ export class AgentSession {
 			!options?.toolChoice &&
 			!/^\s*[/!]/.test(humanText);
 		const contextReady = this.#classificationContextReady(execution);
-		const context = naturalLanguage
-			? this.#contextForQuestion(humanText, contextReady ? execution.environment.XCSH_NAMESPACE : undefined)
-			: undefined;
+		const context =
+			naturalLanguage && !docsRoute
+				? this.#contextForQuestion(humanText, contextReady ? execution.environment.XCSH_NAMESPACE : undefined)
+				: undefined;
 		if (context) this.#recordConversationContext(execution, context.needsContext, contextReady);
 		const contextProblem =
 			this.#conversationContextProblem(execution) ?? (context?.stale ? tenantReferenceChangedMessage : undefined);
@@ -5519,7 +5740,8 @@ export class AgentSession {
 			const prior = conversation.operationReference;
 			if (!attachments && prior && admitted.kind === "ask" && admitted.family === "follow-up")
 				admitted = { kind: "live", question: admitted.question };
-			if (!tenantOverview && admitted.kind !== "other") return this.#runAIAssistant(humanText, admitted, options);
+			if (!docsRoute && !tenantOverview && admitted.kind !== "other")
+				return this.#runAIAssistant(humanText, admitted, options);
 			if (this.#assistantRequest) throw new AgentBusyError();
 			if (attachments || !isAIAssistantFollowUp(humanText.trim())) conversation.endCarryover();
 		}
@@ -5648,9 +5870,12 @@ export class AgentSession {
 						? { ...options, prependMessages: reviewed.messages, beforeAdmission: reviewed.admit }
 						: assistantEvidence
 							? { ...options, prependMessages: [assistantEvidence] }
-							: options,
+							: docsRoute && docsIntent
+								? { ...options, projectDocs: docsIntent }
+								: options,
 				),
 			);
+			if (docsRoute) await this.#drainSessionFollowUps(generation);
 		});
 	}
 
@@ -6079,8 +6304,8 @@ export class AgentSession {
 		const text = [
 			"List",
 			query.query,
-			query.workspace ? "in " + query.workspace + " workspace" : "",
-			query.namespace ? "in namespace " + query.namespace : "",
+			query.workspace ? `in ${query.workspace} workspace` : "",
+			query.namespace ? `in namespace ${query.namespace}` : "",
 		]
 			.filter(Boolean)
 			.join(" ");
@@ -6245,10 +6470,9 @@ export class AgentSession {
 	supportsInventoryResource(target: InventoryResourceTarget): boolean {
 		const id = this.getInventoryCard(target.report)?.query.routeId;
 		const route = id ? consoleInventoryRoute(id) : undefined;
-		const routeId = inventoryResourceRouteId(route);
 		return (
 			hasInventoryResourceReader(target.resourceType, route) &&
-			(!routeId || target.route === routeId) &&
+			inventoryResourceMatchesRoute(route, target.route) &&
 			!!target.context &&
 			target.context === this.getInventoryResourceScope()
 		);
@@ -6262,7 +6486,6 @@ export class AgentSession {
 		const client = context?.getActiveApiClient();
 		const status = context?.getStatus();
 		const collectionReport = isInventoryCollectionReport(route);
-		const routeId = inventoryResourceRouteId(route);
 		const boundScope = inventoryScope(status);
 		const columns = card?.query.columns ?? [];
 		const row = card?.rows[target.row];
@@ -6279,7 +6502,7 @@ export class AgentSession {
 			target.context !== boundScope ||
 			target.tenant !== card.tenant ||
 			target.name !== name ||
-			(routeId && target.route !== routeId) ||
+			!inventoryResourceMatchesRoute(route, target.route) ||
 			(collectionReport && target.rowKey !== (card.rowKeys?.[target.row] ?? undefined)) ||
 			target.namespace !== namespace ||
 			!name ||
@@ -6385,7 +6608,7 @@ export class AgentSession {
 			if (!requestFits(context, model, options))
 				return (
 					analysis.fallback?.() ??
-					"The full " + analysis.resourceLabel + " report exceeds the utility model’s input capacity."
+					`The full ${analysis.resourceLabel} report exceeds the utility model’s input capacity.`
 				);
 			const stream = await this.agent.streamFn(model, context, options);
 			const response = await stream.result();
@@ -7167,7 +7390,7 @@ export class AgentSession {
 		const context = this.contextService;
 		const leaf = this.sessionManager.getLeafId();
 		const sessionId = this.sessionId;
-		const directive = "prepared-tenant-overview-" + this.#turnPhase.current.turnId;
+		const directive = `prepared-tenant-overview-${this.#turnPhase.current.turnId}`;
 		const current = () =>
 			!signal.aborted &&
 			this.#isPromptCurrent(generation) &&
@@ -7217,13 +7440,13 @@ export class AgentSession {
 								.links[0]?.url
 						: undefined;
 				options.preparedResponse = () => ({
-					text: login ? text + " [Open Login Options](<" + login + ">)" : text,
+					text: login ? `${text} [Open Login Options](<${login}>)` : text,
 					preparedAnswerFor: TENANT_OVERVIEW_TOOL,
 				});
 			} else {
 				const call: ToolCall = {
 					type: "toolCall",
-					id: "call_tenant_overview_" + crypto.randomUUID().replaceAll("-", ""),
+					id: `call_tenant_overview_${crypto.randomUUID().replaceAll("-", "")}`,
 					name: TENANT_OVERVIEW_TOOL,
 					arguments: intent.query,
 				};
@@ -7825,6 +8048,7 @@ export class AgentSession {
 			"toolChoice" | "images" | "skipCompactionCheck" | "serverTools" | "responseMedia" | "tenantOverviewQuestion"
 		> & {
 			prependMessages?: AgentMessage[];
+			projectDocs?: ProjectDocsIntent;
 			skipPostPromptRecoveryWait?: boolean;
 			beforeAdmission?: () => void;
 			signal?: AbortSignal;
@@ -7872,6 +8096,45 @@ export class AgentSession {
 					? this.#activeHumanQuestion
 					: null;
 			if (!this.#isPromptCurrent(generation)) return;
+			if (options?.projectDocs && rawHumanQuestion && message.role === "user" && message.attribution === "user") {
+				const projectDocs = await this.#routeProjectDocs(
+					rawHumanQuestion,
+					options.projectDocs,
+					message,
+					generation,
+					options.signal,
+				);
+				if (!this.#isPromptCurrent(generation) || options.signal?.aborted) return;
+				if (projectDocs.kind === "create" || projectDocs.kind === "edit" || projectDocs.kind === "clarify") {
+					this.#pendingCapabilityChoice = undefined;
+					this.#pendingHolmesClarification = undefined;
+					const authoring = projectDocs.kind === "create" || projectDocs.kind === "edit";
+					if (projectDocs.kind === "clarify" || !this.#toolAllowed(PROJECT_DOCS_TOOL)) {
+						if (projectDocs.kind === "clarify")
+							this.#rememberProjectDocsQuestion(projectDocs.draft, projectDocs.missing);
+						await this.#publishLocalTurn(
+							message,
+							inventoryMessage(
+								projectDocs.kind === "clarify"
+									? projectDocs.question
+									: "Project documentation authoring is disabled by the session's tool selection.",
+								{},
+							),
+						);
+					} else if (authoring) {
+						agentLoopStarted = await this.#authorProjectDocs(
+							rawHumanQuestion,
+							projectDocs,
+							message,
+							generation,
+							options.signal,
+						);
+					}
+					if (!agentLoopStarted) this.#turnPhase.settle("stop");
+					settled = true;
+					return;
+				}
+			}
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
 			const pendingCapability = this.#pendingCapabilityChoice;
@@ -7907,9 +8170,17 @@ export class AgentSession {
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
 			const capabilityRequest = humanQuestion
-				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs(), false, this.#recentConsoleConversation())
+				? analyzeCapabilityRequest(
+						humanQuestion,
+						this.#hasRecentDocs(),
+						false,
+						this.#recentCapabilityConversation(),
+					)
 				: undefined;
 			const documentationClauses = capabilityRequest?.clauses ?? [];
+			const cloudstatusClause = documentationClauses.length === 1 ? documentationClauses[0] : undefined;
+			const compoundCloudstatus =
+				documentationClauses.length > 1 && documentationClauses.some(clause => clause.cloudstatus);
 			const groundedDocs = documentationClauses.map(prepareGroundedDocumentationCall);
 			const navigationScreenshots = this.#navigationScreenshotInputs.has(message);
 			const explicitChromeOperation = documentationClauses.some(
@@ -8113,24 +8384,32 @@ export class AgentSession {
 							| undefined)
 					: undefined;
 			const portReview = nativeQuestion && portReviewTool?.[kPrepareOriginPoolPortReview]?.(nativeQuestion);
+			const cloudstatusRequest =
+				nativeQuestion &&
+				!options?.toolChoice &&
+				!options?.serverTools?.length &&
+				!this.#toolChoiceQueue.inspect().length &&
+				!this.#extensionToolNames.has(CLOUDSTATUS_TOOL_NAME) &&
+				this.getActiveToolNames().includes(CLOUDSTATUS_TOOL_NAME) &&
+				!cloudstatusClause?.constraints.some(({ text }) => /\b(?:tools?|tool calls?)\b/i.test(text))
+					? cloudstatusClause?.cloudstatus
+					: undefined;
+			const ordinaryNativeRead =
+				nativeQuestion && !compoundCloudstatus && !cloudstatusRequest
+					? this.#prepareNativeRead(nativeQuestion, false)
+					: undefined;
 			const nativeCall =
 				consoleCall ??
 				schemaDocumentation ??
 				(portReview
 					? { name: "xcsh_api", arguments: portReview }
-					: nativeQuestion
-						? this.#prepareNativeRead(nativeQuestion, false)
-						: undefined);
+					: cloudstatusRequest
+						? { name: CLOUDSTATUS_TOOL_NAME, arguments: { ...cloudstatusRequest.intent } }
+						: ordinaryNativeRead?.name === CLOUDSTATUS_TOOL_NAME
+							? undefined
+							: ordinaryNativeRead);
 			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
-			const cloudstatusTopics =
-				nativeQuestion &&
-				nativeCall?.name === CLOUDSTATUS_TOOL_NAME &&
-				!this.#extensionToolNames.has(CLOUDSTATUS_TOOL_NAME) &&
-				!options?.toolChoice &&
-				!options?.serverTools?.length &&
-				!this.#toolChoiceQueue.inspect().length
-					? cloudstatusSummaryTopics(nativeQuestion)
-					: undefined;
+			const cloudstatusTopics = nativeCall?.name === CLOUDSTATUS_TOOL_NAME ? cloudstatusRequest?.topics : undefined;
 			const priorCard = humanQuestion ? this.getInventoryCard(undefined, true) : undefined;
 			const priorRoute = priorCard?.query.routeId ? consoleInventoryRoute(priorCard.query.routeId) : undefined;
 			const priorInventory = priorCard && this.#isHttpInventory(priorCard.query) ? priorCard.query : undefined;
@@ -8357,6 +8636,7 @@ export class AgentSession {
 				!documentationRequested &&
 				!evidenceOnly &&
 				!nativeCall &&
+				!compoundCloudstatus &&
 				!tlsReviewRequested &&
 				committed
 					? await this.#prepareHolmesIntent(
@@ -8447,7 +8727,9 @@ export class AgentSession {
 				!options?.toolChoice && !options?.serverTools?.length && !this.#toolChoiceQueue.inspect().length
 					? capabilityRoute?.prepared
 					: undefined;
-			const prepared = nativeCall ? [nativeCall] : (routedCalls ?? planned);
+			const prepared: readonly PreparedCapabilityCall[] = nativeCall
+				? [{ ...nativeCall, ...(nativeCall.name === CLOUDSTATUS_TOOL_NAME && { cloudstatus: cloudstatusRequest }) }]
+				: (routedCalls ?? planned);
 
 			// Classified F5 XC API/schema intent is discovered locally before any
 			// compaction or provider inference. A QMD/index error is deliberately
@@ -8861,68 +9143,94 @@ export class AgentSession {
 								? result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n")
 								: undefined
 					: undefined;
-			const cloudstatusCall = cloudstatusTopics && calls.length === 1 ? calls[0] : undefined;
-			const cloudstatusAnswer: AgentPromptOptions["preparedToolAnswer"] =
-				cloudstatusCall && cloudstatusTopics && nativeQuestion
-					? async (result, signal) => {
-							if (result.toolCallId !== cloudstatusCall.id || result.toolName !== CLOUDSTATUS_TOOL_NAME) return;
-							if (result.isError || !isCloudstatusReport(result.details))
-								return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
-							const report = result.details;
-							if (
-								("operation" in cloudstatusCall.arguments &&
-									report.operation !== cloudstatusCall.arguments.operation) ||
-								report.query !==
-									("query" in cloudstatusCall.arguments ? (cloudstatusCall.arguments.query ?? "") : "")
-							)
-								return "";
-							const controller = new AbortController();
-							this.#holmesIntentControllers.add(controller);
-							const cancellation = AbortSignal.any([signal, controller.signal]);
-							void this.agent.waitForSteering(cancellation).then(() => controller.abort());
-							const started = performance.now();
-							try {
-								const feeds = report.briefing
-									? await readCloudstatusFeeds(new StatuspageClient(), cloudstatusTopics, cancellation)
-									: {};
-								const evidence = selectCloudstatusEvidence(
-									report.briefing,
-									feeds,
-									cloudstatusTopics,
-									report.query,
-									nativeQuestion,
-								);
-								const selected = family && committed && qualifiedCloudstatusRoute(family.id, committed);
-								const nativeReadMs = performance.now() - started;
-								const summary = await summarizeCloudstatusEvidence(
-									evidence,
-									cancellation,
-									selected
-										? {
-												...selected,
-												authorize: () => this.authorizeFamilyRequest(selected.model, false),
-											}
-										: undefined,
-								);
-								if (!this.#isPromptCurrent(generation) || cancellation.aborted) return "";
-								recordRoutingBenchmark({
-									type: "xcsh_cloudstatus_summary",
-									nativeReadMs,
-									elapsedMs: performance.now() - started,
-									findings: evidence.findings.length,
-									...summary.model,
-									usage: summary.model?.usage?.totalTokens,
-								});
-								return summary.text;
-							} catch (error) {
-								if (!cancellation.aborted) throw error;
-								return "";
-							} finally {
-								controller.abort();
-								this.#holmesIntentControllers.delete(controller);
-							}
-						}
+			const cloudstatusReads = prepared.flatMap(({ cloudstatus }, index) =>
+				cloudstatus?.topics ? [{ request: cloudstatus, topics: cloudstatus.topics, call: calls[index]! }] : [],
+			);
+			const finalCloudstatusCall =
+				cloudstatusReads.length &&
+				!capabilityRoute?.continueWithTools &&
+				prepared.every(call => call.name === CLOUDSTATUS_TOOL_NAME && call.arguments.provider === "f5")
+					? calls.at(-1)
 					: undefined;
+			const cloudstatusAnswer: AgentPromptOptions["preparedToolAnswer"] = finalCloudstatusCall
+				? async (result, signal) => {
+						if (result.toolCallId !== finalCloudstatusCall.id || result.toolName !== CLOUDSTATUS_TOOL_NAME)
+							return;
+						const responses = this.agent.state.messages.filter(message => message.role === "toolResult");
+						const reports = cloudstatusReads.map(({ request, topics, call }) => {
+							const response =
+								call.id === result.toolCallId
+									? result
+									: responses.find(message => message.toolCallId === call.id);
+							if (!response || response.toolName !== CLOUDSTATUS_TOOL_NAME) return {};
+							if (response.isError || !isCloudstatusReport(response.details)) {
+								return {
+									error: response.content
+										.flatMap(part => (part.type === "text" ? [part.text] : []))
+										.join("\n"),
+								};
+							}
+							const report = response.details;
+							if (report.operation !== request.intent.operation || report.query !== (request.intent.query ?? ""))
+								return {};
+							return { report, request, topics };
+						});
+						const controller = new AbortController();
+						this.#holmesIntentControllers.add(controller);
+						const cancellation = AbortSignal.any([signal, controller.signal]);
+						void this.agent.waitForSteering(cancellation).then(() => controller.abort());
+						const started = performance.now();
+						try {
+							const topics = [
+								...new Set(reports.flatMap(entry => (entry.report?.briefing ? (entry.topics ?? []) : []))),
+							];
+							const feeds = topics.length
+								? await readCloudstatusFeeds(new StatuspageClient(), topics, cancellation)
+								: {};
+							const selected = family && committed && qualifiedCloudstatusRoute(family.id, committed);
+							const nativeReadMs = performance.now() - started;
+							const summaries = await Promise.all(
+								reports.map(async ({ report, request, topics, error }) => {
+									if (!report || !request || !topics) return error ?? "";
+									const evidence = selectCloudstatusEvidence(
+										report.briefing,
+										feeds,
+										topics,
+										report.query,
+										request.question,
+									);
+									const summary = await summarizeCloudstatusEvidence(
+										evidence,
+										cancellation,
+										selected
+											? {
+													...selected,
+													authorize: () => this.authorizeFamilyRequest(selected.model, false),
+												}
+											: undefined,
+									);
+									recordRoutingBenchmark({
+										type: "xcsh_cloudstatus_summary",
+										nativeReadMs,
+										elapsedMs: performance.now() - started,
+										findings: evidence.findings.length,
+										...summary.model,
+										usage: summary.model?.usage?.totalTokens,
+									});
+									return summary.text;
+								}),
+							);
+							if (!this.#isPromptCurrent(generation) || cancellation.aborted) return "";
+							return [...new Set(summaries.filter(Boolean))].join("\n\n");
+						} catch (error) {
+							if (!cancellation.aborted) throw error;
+							return "";
+						} finally {
+							controller.abort();
+							this.#holmesIntentControllers.delete(controller);
+						}
+					}
+				: undefined;
 			const preparedToolAnswer = cloudstatusAnswer ?? consoleReceipt ?? catalogWithDocs ?? walkthroughAnswer;
 			const routedContextProblem = () =>
 				this.#conversationContextProblem(execution) ??
@@ -8936,7 +9244,7 @@ export class AgentSession {
 					? () => routedContextProblem() ?? preparedResponse?.()
 					: preparedResponse;
 			const preparedCallsOnChat =
-				!!cloudstatusCall ||
+				nativeCall?.name === CLOUDSTATUS_TOOL_NAME ||
 				!!consoleCall ||
 				!!schemaDocumentation ||
 				!!routedCalls?.length ||
@@ -9437,7 +9745,7 @@ export class AgentSession {
 		return { name: "xcsh_docs", arguments: { ...call.arguments, query } };
 	}
 
-	#recentConsoleConversation(): CapabilityConversation {
+	#recentCapabilityConversation(): CapabilityConversation {
 		const messages = this.agent.state.messages;
 		const previousUser = messages.findLastIndex(message => message.role === "user");
 		if (previousUser < 0) return {};
@@ -9458,6 +9766,9 @@ export class AgentSession {
 		return {
 			consoleNavigation: navigations.length === 1 ? navigations[0] : undefined,
 			previousChromeView,
+			cloudstatus: this.#extensionToolNames.has(CLOUDSTATUS_TOOL_NAME)
+				? undefined
+				: recentCloudstatusRequest(messages),
 		};
 	}
 
@@ -9470,8 +9781,13 @@ export class AgentSession {
 		const prepared: { name: string; arguments: Record<string, unknown> }[] = [];
 		for (const [index, clause] of clauses.entries()) {
 			if (clause.constraints.some(({ text }) => /\b(?:tools?|tool calls?)\b/i.test(text))) return;
-			const call = documentation[index] ?? this.#prepareNativeRead(clause.positive, false);
+			const call =
+				documentation[index] ??
+				(clause.cloudstatus
+					? { name: CLOUDSTATUS_TOOL_NAME, arguments: { ...clause.cloudstatus.intent } }
+					: this.#prepareNativeRead(clause.positive, false));
 			if (!call || !this.getPreparedTool(call.name) || this.#extensionToolNames.has(call.name)) return;
+			if (call.name === CLOUDSTATUS_TOOL_NAME && !clause.cloudstatus) return;
 			if (!this.getActiveToolNames().includes(call.name)) return;
 			if (nativeCallNeedsContext(call.name, call.arguments) && !this.#classificationContextReady(execution)) return;
 			prepared.push(call);
@@ -9582,11 +9898,13 @@ export class AgentSession {
 			})),
 		});
 		if (!isCurrent()) return;
-		const navigationOperations: CapabilitySelection[] = retrieval.clauses.flatMap(({ clause, candidates }) => {
-			const candidate = candidates[0];
-			return (clause.consoleNavigation || clause.consoleWalkthrough) && candidate?.nativeTool === "xcsh_console"
-				? [{ clause, candidate, alternatives: [] }]
-				: [];
+		const groundedOperations: CapabilitySelection[] = retrieval.clauses.flatMap(({ clause, candidates }) => {
+			const candidate = candidates.find(
+				candidate =>
+					(clause.cloudstatus && candidate.nativeTool === CLOUDSTATUS_TOOL_NAME) ||
+					((clause.consoleNavigation || clause.consoleWalkthrough) && candidate.nativeTool === "xcsh_console"),
+			);
+			return candidate ? [{ clause, candidate, alternatives: [] }] : [];
 		});
 		let operations: CapabilitySelection[];
 		if (continuation) {
@@ -9596,8 +9914,8 @@ export class AgentSession {
 				return { isCurrent, message: "The selected plugin changed. Resubmit the original request." };
 			}
 			operations = [{ ...continuation, candidate, alternatives: [] }];
-		} else if (navigationOperations.length && navigationOperations.length === retrieval.clauses.length) {
-			operations = navigationOperations;
+		} else if (groundedOperations.length && groundedOperations.length === retrieval.clauses.length) {
+			operations = groundedOperations;
 		} else {
 			if (!retrieval.candidates.length) return;
 			const raw = await this.#requestRoutingText(reply, utility, utility, signal, () => {}, {
@@ -9606,6 +9924,9 @@ export class AgentSession {
 					clauses: retrieval.clauses.map(({ clause, candidates }) => ({
 						id: clause.id,
 						text: clause.text,
+						cloudstatus: clause.cloudstatus
+							? { ...clause.cloudstatus.intent, topics: clause.cloudstatus.topics }
+							: undefined,
 						priorConsoleView: clause.chromeConsoleFollowup,
 						consoleNavigation: clause.consoleNavigation,
 						consoleWalkthrough: clause.consoleWalkthrough,
@@ -9634,13 +9955,13 @@ export class AgentSession {
 			const validated = validateCapabilitySelection(retrieval, raw);
 			if (validated.reason !== "accepted") {
 				trace("validation", validated.reason);
-				if (!navigationOperations.length) return;
-				operations = navigationOperations;
+				if (!groundedOperations.length) return;
+				operations = groundedOperations;
 			} else {
-				const selectedClauses = new Set(validated.operations.map(operation => operation.clause.id));
+				const groundedClauses = new Set(groundedOperations.map(operation => operation.clause.id));
 				operations = [
-					...validated.operations,
-					...navigationOperations.filter(operation => !selectedClauses.has(operation.clause.id)),
+					...groundedOperations,
+					...validated.operations.filter(operation => !groundedClauses.has(operation.clause.id)),
 				].sort((a, b) => a.clause.start - b.clause.start);
 			}
 		}
@@ -9852,16 +10173,19 @@ export class AgentSession {
 		const nativeOperations =
 			(request.clauses.length === 1 && operations.length === 1) ||
 			docsCount === 1 ||
-			navigationOperations.length ||
+			groundedOperations.length ||
 			operations.some(operation => operation.navigation)
 				? operations
 				: [];
-		const prepared: { name: string; arguments: Record<string, unknown> }[] = [];
+		const prepared: PreparedCapabilityCall[] = [];
 		if (!/\b(?:no tools?|(?:do not|don['’]t|never) (?:use|call|invoke) (?:any |the )?tools?)\b/i.test(reply)) {
 			for (const operation of nativeOperations) {
 				const call = prepareCapabilityNativeCall(operation);
 				if (call) {
-					prepared.push(call);
+					prepared.push({
+						...call,
+						...(operation.clause.cloudstatus && { cloudstatus: operation.clause.cloudstatus }),
+					});
 				} else if (
 					operation.candidate.nativeTool === "xcsh_support" &&
 					!operation.clause.constraints.some(constraint => /\btools?\b/i.test(constraint.text))
@@ -10249,6 +10573,7 @@ export class AgentSession {
 			const displayText = text || (images && images.length > 0 ? "[Image]" : "");
 			if (
 				localRead ||
+				this.#projectDocsTools ||
 				(learn && this.#contextForQuestion(humanText).needsContext) ||
 				(delivery === "followUp" && this.#activeModelFamily())
 			) {
