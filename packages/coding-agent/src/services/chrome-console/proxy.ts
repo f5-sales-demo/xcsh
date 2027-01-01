@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
-import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
+import { auditLogSurveyScope, auditSurveyReadPaths, validAuditLogRead } from "./audit-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
 	ACCESS_LOG_REPORT,
@@ -270,14 +270,23 @@ async function forward(
 	const auditReport = options.auditLogReport;
 	const auditScope = surveyQuery && auditReport ? auditLogSurveyScope(auditReport.path) : undefined;
 	const auditActive = () => auditReport?.currentPage() === `${origin}${options.prefix}${auditReport?.path}`;
-	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
+	const auditRead = auditScope && auditActive() && auditSurveyReadPaths(options.prefix, auditScope).includes(target);
 	const request = transitRequest
 		? { ...transitRequest, jsonBody: "required" as const }
-		: waapRead || auditRead
-			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
-			: graphRead || accessLogRead
-				? consoleRequest(method, target, options.prefix, acceptsHtml)
-				: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
+		: auditRead
+			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
+			: waapRead
+				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
+				: graphRead || accessLogRead
+					? consoleRequest(method, target, options.prefix, acceptsHtml)
+					: consoleRequestForMode(
+							method,
+							target,
+							options.prefix,
+							acceptsHtml,
+							options.mode,
+							options.bootstrapReads,
+						);
 	if (request === "method-refused") {
 		const message =
 			options.mode === "survey"

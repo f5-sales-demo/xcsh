@@ -3,7 +3,7 @@ import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
-import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
+import { auditLogSurveyScope, auditSurveyReadPaths } from "./audit-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -800,7 +800,7 @@ export async function visitSurveyPage(target: Target) {
 	const waapScope = waapReportScope(path);
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
-	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
+	const auditPaths = auditScope ? auditSurveyReadPaths(prefix, auditScope) : undefined;
 	const transitLanding = transitUsageLanding(path);
 	const transitReads = transitLanding ? transitUsageReadPaths(prefix) : undefined;
 	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? transitReads;
@@ -849,6 +849,9 @@ export async function visitSurveyPage(target: Target) {
 	};
 	let collecting = true;
 	let action = "navigation";
+	const pendingAuditReads = new Map<HTTPRequest, string>();
+	let auditReadsRequested = 0;
+	let auditReadsInspected = 0;
 	const responseGaps = new Set(progress.responseGaps);
 	let currentResponseGap = false;
 	let responseEvidenceKey = "navigation";
@@ -876,6 +879,10 @@ export async function visitSurveyPage(target: Target) {
 			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
 		)
 			return;
+		if (auditPaths?.includes(path) && request.method() === "POST") {
+			auditReadsRequested++;
+			pendingAuditReads.set(request, responseEvidenceKey);
+		}
 		pending.add(request);
 		activity = performance.now();
 	};
@@ -965,6 +972,14 @@ export async function visitSurveyPage(target: Target) {
 					if (navigation === navigationId && reply.status === 200 && reply.jsonReferences && matchingRead) {
 						inspectedReads.add(source.pathname);
 					}
+					if (
+						request &&
+						matchingRead &&
+						reply.status === 200 &&
+						reply.jsonReferences &&
+						pendingAuditReads.delete(request)
+					)
+						auditReadsInspected++;
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
 				} catch {
@@ -984,6 +999,7 @@ export async function visitSurveyPage(target: Target) {
 		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
+		for (const key of pendingAuditReads.values()) responseGaps.add(key);
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
 			result,
@@ -1012,7 +1028,7 @@ export async function visitSurveyPage(target: Target) {
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
-			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
+			...(auditPaths ? { exactAuditLogReads: inspectedReads.size, auditReadsRequested, auditReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
@@ -1286,7 +1302,11 @@ export async function visitSurveyPage(target: Target) {
 				if (auditPaths && auditScope) {
 					return (
 						route === path &&
-						snapshot.auditLogsVisible &&
+						!snapshot.loading &&
+						(auditScope.kind === "events"
+							? snapshot.tableHeaders.join("/") ===
+								"Time/Namespace/Resource Type/Resource/Event Type/Description/User"
+							: snapshot.auditLogsVisible) &&
 						inspectedReads.size === auditPaths.length &&
 						snapshot.controls.some(
 							control => control.label.toLowerCase().replace(/^last /, "") === auditScope.range,

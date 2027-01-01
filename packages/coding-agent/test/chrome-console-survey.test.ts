@@ -311,3 +311,88 @@ test.each(["", prefix])("limits Transit Usage metrics and peer reads to the sele
 		proxy.close();
 	}
 });
+
+test.each(["", prefix])("binds workspace Audit Logs and Platform Events reads (%s)", async scope => {
+	const controller = new AbortController();
+	const time = { start_time: "2026-12-31T21:30:00Z", end_time: "2026-12-31T22:30:00Z" };
+	const cases = [
+		{
+			path: "/web/workspaces/big-ip-utilities/notifications/audit_logs",
+			endpoint: "/api/data/namespaces/system/audit_logs",
+			body: { ...time, namespace: "system", sort: "DESCENDING", aggs: {} },
+		},
+		{
+			path: "/web/workspaces/bot-defense/namespaces/fixture/notifications/audit-logs",
+			endpoint: "/api/data/namespaces/fixture/audit_logs",
+			body: { ...time, namespace: "fixture", sort: "DESCENDING", query: '{dst=~"S:sed|S:josef"}', aggs: {} },
+		},
+		{
+			path: "/web/workspaces/audit-logs-and-alerts/notifications/events",
+			endpoint: "/api/data/namespaces/system/platform_events",
+			body: { ...time, namespace: "system", sort: "DESCENDING", query: '{internal="false"}' },
+		},
+	];
+	let selected = "";
+	let current = "";
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		auditLogReport: {
+			get path() {
+				return selected;
+			},
+			currentPage: (): string => `${proxy.origin}${scope}${current}`,
+		},
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ rows: [] });
+		}) as typeof fetch,
+	});
+	const send = async (operation: string, body: unknown, method = "POST") => {
+		const reply = await fetch(proxy.origin + scope + operation, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		const expected: string[] = [];
+		for (const { path, endpoint, body } of cases) {
+			selected = path;
+			current = path;
+			expect(await send(endpoint, body)).toBe(200);
+			expected.push(`POST ${upstream}${scope}${endpoint}`);
+			expect(await send(endpoint, { ...body, namespace: "outside" })).toBe(400);
+			expect(await send(endpoint, { ...body, query: '{fixture="outside"}' })).toBe(400);
+			expect(await send(endpoint, body, "PUT")).toBe(405);
+			expect(await send(endpoint + "?outside=true", body)).toBe(405);
+			expect(await send(endpoint.replace(`/${body.namespace}/`, "/outside/"), body)).toBe(405);
+			if (endpoint.endsWith("/audit_logs")) {
+				const { sort: _sort, ...summary } = body;
+				const aggregation = {
+					...summary,
+					aggs: { dateAggregation_auto: { date_aggregation: { step: "auto" } } },
+				};
+				expect(await send(endpoint + "/aggregation", aggregation)).toBe(200);
+				expected.push(`POST ${upstream}${scope}${endpoint}/aggregation`);
+			}
+			current = HOME;
+			expect(await send(endpoint, body)).toBe(405);
+		}
+		expect(forwarded).toEqual(expected);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
