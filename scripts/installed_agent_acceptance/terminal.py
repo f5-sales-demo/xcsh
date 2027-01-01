@@ -101,21 +101,7 @@ class Screen:
                 match = re.match(r"\x1b\[([?=>0-9;:]*)([ -/]*)([@-~])", text[i:])
                 if match:
                     args, _, command = match.groups()
-                    private = args.startswith("?")
-                    nums = [
-                        int(n or 0)
-                        for n in args.lstrip("?=>").split(";")
-                        if ":" not in n
-                    ]
-                    n = nums[0] if nums and nums[0] else 1
-                    if private and nums == [1049]:
-                        self.alternate_screen(command)
-                    elif (
-                        private and DEC_AUTOWRAP_MODE in nums and command in ("h", "l")
-                    ):
-                        self.wraparound = command == "h"
-                    elif not private:
-                        self.control(command, nums, n)
+                    self.control_sequence(args, command)
                     i += len(match.group(0))
                     continue
                 if text[i : i + 2] in ("\x1b]", "\x1bP"):
@@ -158,6 +144,18 @@ class Screen:
     def text(self) -> str:
         """Observe text for the acceptance fixture."""
         return "\n".join("".join(row).rstrip() for row in self.cells)
+
+    def control_sequence(self, args: str, command: str) -> None:
+        """Dispatch a complete CSI sequence."""
+        private = args.startswith("?")
+        nums = [int(n or 0) for n in args.lstrip("?=>").split(";") if ":" not in n]
+        if not private:
+            n = nums[0] if nums and nums[0] else 1
+            self.control(command, nums, n)
+        elif nums == [1049]:
+            self.alternate_screen(command)
+        elif DEC_AUTOWRAP_MODE in nums and command in ("h", "l"):
+            self.wraparound = command == "h"
 
     def alternate_screen(self, command: str) -> None:
         """Isolate full-screen selectors and restore the editor's cursor and buffer."""
