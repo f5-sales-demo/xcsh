@@ -253,35 +253,6 @@ export function analyzeCapabilityRequest(
 		for (const constraint of [...constraints].reverse())
 			positive = positive.slice(0, constraint.start - start) + " " + positive.slice(constraint.end - start);
 		positive = positive.trim().replace(/^then\s+/i, "");
-		const consoleNavigation = consoleNavigationQuestion(positive, conversation?.consoleNavigation);
-		const consoleWalkthrough = consoleWalkthroughQuestion(positive);
-		const chromeFollowup = chromeConsoleFollowup(positive, conversation?.previousChromeView);
-		const chromeOperation = !!chromeFollowup || isChromeConsoleOperation(positive);
-		const hasConsoleIntent = !!(consoleNavigation || consoleWalkthrough || chromeOperation);
-		const navigationCandidates = hasConsoleIntent
-			? []
-			: consoleNavigationCandidates(positive, unquotedCapabilityText(positive));
-		const documentationQuestion = !hasConsoleIntent && isDocsQuestion(positive);
-		const cloudstatus =
-			!hasConsoleIntent && !documentationQuestion && !navigationCandidates.length
-				? resolveCloudstatusRequest(unquotedCapabilityText(positive), previousCloudstatus)
-				: undefined;
-		const documentation = documentationQuestion
-			? "question"
-			: !hasConsoleIntent && !cloudstatus && docsContext && isDocsFollowup(positive)
-				? "follow-up"
-				: undefined;
-		if (
-			!cloudstatus &&
-			!operationalText(positive) &&
-			!documentation &&
-			!consoleNavigation &&
-			!chromeFollowup &&
-			!consoleWalkthrough &&
-			!navigationCandidates.length
-		)
-			continue;
-		if (!contextAdmission && clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
 		const preview = pluginInstallPreview.exec(positive);
 		const next = boundaries[index + 1];
 		// Consume the instruction for the command as part of this setup request.
@@ -300,6 +271,36 @@ export function analyzeCapabilityRequest(
 					? "scope"
 					: undefined
 			: undefined;
+		const installationPreview = !!(preview || guidedSetup);
+		const consoleNavigation = consoleNavigationQuestion(positive, conversation?.consoleNavigation);
+		const consoleWalkthrough = consoleWalkthroughQuestion(positive);
+		const chromeFollowup = chromeConsoleFollowup(positive, conversation?.previousChromeView);
+		const chromeOperation = !!chromeFollowup || isChromeConsoleOperation(positive);
+		const hasConsoleIntent = !!(consoleNavigation || consoleWalkthrough || chromeOperation);
+		const navigationCandidates = hasConsoleIntent
+			? []
+			: consoleNavigationCandidates(positive, unquotedCapabilityText(positive));
+		const documentationQuestion = !hasConsoleIntent && isDocsQuestion(positive);
+		const cloudstatus =
+			!installationPreview && !hasConsoleIntent && !documentationQuestion && !navigationCandidates.length
+				? resolveCloudstatusRequest(unquotedCapabilityText(positive), previousCloudstatus)
+				: undefined;
+		const documentation = documentationQuestion
+			? "question"
+			: !hasConsoleIntent && !cloudstatus && docsContext && isDocsFollowup(positive)
+				? "follow-up"
+				: undefined;
+		if (
+			!cloudstatus &&
+			!operationalText(positive) &&
+			!documentation &&
+			!consoleNavigation &&
+			!chromeFollowup &&
+			!consoleWalkthrough &&
+			!navigationCandidates.length
+		)
+			continue;
+		if (!contextAdmission && clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
 		if (guidedSetup && next) {
 			index++;
 			offset = next.index + next[0].length;
@@ -312,7 +313,7 @@ export function analyzeCapabilityRequest(
 			positive,
 			constraints,
 			scope: capabilityInstallScope(positive),
-			...((preview || guidedSetup) && { pluginInstallPreview: true }),
+			...(installationPreview && { pluginInstallPreview: true }),
 			...(pluginInstallReview && { pluginInstallReview }),
 			...(pluginSetupQuestion && { pluginSetupQuestion }),
 			...(documentation && { documentation }),

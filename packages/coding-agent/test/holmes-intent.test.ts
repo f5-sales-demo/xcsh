@@ -2738,7 +2738,7 @@ test.each([
 			"litellm/openai",
 			"openai-responses",
 			false,
-			["chrome_console"],
+			["chrome_console", "xcsh_cloudstatus"],
 			state ? cwd => registerChromeFixture(cwd, [question]) : undefined,
 		);
 		const { session, manager } = fixture;

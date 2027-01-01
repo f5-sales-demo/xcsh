@@ -99,6 +99,15 @@ test.each([
 	expect(retrieve(request, [selected, namesake]).candidates).toEqual([selected]);
 });
 
+test("does not interpret F5 in a qualified Marketplace setup preview as a status request", () => {
+	const request = analyzeCapabilityRequest(
+		"Set up sales-engineer@f5-sales-demo-marketplace in project scope. Give the installation command first.",
+	);
+	expect(request.clauses).toHaveLength(1);
+	expect(request.clauses[0]).toMatchObject({ pluginInstallPreview: true, scope: "project" });
+	expect(request.clauses[0]).not.toHaveProperty("cloudstatus");
+});
+
 test("keeps guided setup read-only and keeps a neighboring operation", () => {
 	const request = analyzeCapabilityRequest(
 		"Set up chart-ledger in project scope. Show me the installation command. Then read status.txt.",
