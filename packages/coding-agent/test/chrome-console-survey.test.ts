@@ -5,7 +5,9 @@ import {
 	BILLING_USAGE_DETAIL,
 	BILLING_USAGE_DETAILS,
 	BILLING_USAGE_SUMMARY_READ,
+	billingSummaryDuration,
 	billingSummaryTypes,
+	billingUsageFeature,
 } from "../src/services/chrome-console/billing-usage-survey";
 import { csdScriptReadQuery } from "../src/services/chrome-console/csd-survey";
 import { type ConsoleReadResponse, startConsoleProxy } from "../src/services/chrome-console/proxy";
@@ -659,6 +661,22 @@ test("binds the Client-Side Defense dashboard's high-risk read to its active nam
 	}
 });
 
+test.each([86_400, 604_800])("recognizes an exact Billing Usage Details window (%d seconds)", seconds => {
+	const label = "Example – Usage";
+	const detail = BILLING_USAGE_DETAILS + "/" + encodeURIComponent(label) + "/details";
+	const path = detail + ";dateTime=" + seconds;
+	const catalogue = new SurveyCatalog(
+		{ routes: [{ template: BILLING_USAGE_DETAIL, labels: [], kinds: [], object_view: true }], controls: [] },
+		null,
+	);
+	expect(billingUsageFeature(path)).toBe(label);
+	expect(billingSummaryDuration(path)).toBe(seconds);
+	expect(catalogue.normalize(detail)).toBe(BILLING_USAGE_DETAIL);
+	expect(catalogue.normalize(path)).toBe(path);
+	expect(billingUsageFeature(path + ";extra=true")).toBeUndefined();
+	expect(billingUsageFeature(detail + ";dateTime=3600")).toBeUndefined();
+});
+
 test("Billing Usage preserves the canonical label in the scoped page and published template", () => {
 	const name = "Example – Usage";
 	expect(
@@ -804,15 +822,25 @@ test.each([
 	}
 });
 
-test.each(["", prefix])("binds Billing Usage Details to the verified active feature (%s)", async scope => {
+test.each([
+	["", "", 86_400],
+	[prefix, "", 86_400],
+	["", ";dateTime=86400", 86_400],
+	[prefix, ";dateTime=86400", 86_400],
+	["", ";dateTime=604800", 604_800],
+	[prefix, ";dateTime=604800", 604_800],
+] as const)("binds Billing Usage Details to the verified active feature (%s, %s)", async (scope, suffix, seconds) => {
 	const controller = new AbortController();
 	const feature = "Example – Usage";
-	const path = BILLING_USAGE_DETAILS + "/" + encodeURIComponent(feature) + "/details";
+	const path = BILLING_USAGE_DETAILS + "/" + encodeURIComponent(feature) + "/details" + suffix;
 	const endpoint = "/api/data/namespaces/system/billing/usage_details";
 	const type = "EXAMPLE_USAGE";
+	const start = "2026-12-01T00:00:00Z";
+	const end = (span: number) => new Date(Date.parse(start) + span * 1000).toISOString();
+	const wrongWindow = seconds === 86_400 ? 604_800 : 86_400;
 	const body = {
-		start_time: "2026-12-31T00:00:00Z",
-		end_time: "2027-01-01T00:00:00Z",
+		start_time: start,
+		end_time: end(seconds),
 		filters: [{ usage_type: type }],
 	};
 	let current = path;
@@ -824,7 +852,10 @@ test.each(["", prefix])("binds Billing Usage Details to the verified active feat
 		signal: controller.signal,
 		mode: "survey",
 		bootstrapReads: true,
-		scopedReport: { path: BILLING_USAGE_DETAILS, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		scopedReport: {
+			path: suffix ? path : BILLING_USAGE_DETAILS,
+			currentPage: (): string => `${proxy.origin}${scope}${current}`,
+		},
 		billingFeatureType: name => (name === feature ? type : undefined),
 		fetch: (async (url, init) => {
 			forwarded.push(`${init?.method} ${url}`);
@@ -848,11 +879,13 @@ test.each(["", prefix])("binds Billing Usage Details to the verified active feat
 		expect(await send(endpoint)).toBe(200);
 		expect(await send(endpoint, { ...body, filters: [{ usage_type: "OTHER" }] })).toBe(400);
 		expect(await send(endpoint, { ...body, filters: [...body.filters, ...body.filters] })).toBe(400);
-		expect(await send(endpoint, { ...body, end_time: "2027-01-01T01:00:00Z" })).toBe(400);
+		expect(await send(endpoint, { ...body, end_time: end(wrongWindow) })).toBe(400);
 		expect(await send(endpoint, body, "PUT")).toBe(405);
 		expect(await send(endpoint.replace("/system/", "/outside/"))).toBe(405);
 		expect(await send(endpoint + "?outside=true")).toBe(405);
-		current = BILLING_USAGE_DETAILS + "/Other/details";
+		current = path + ";unexpected=true";
+		expect(await send(endpoint)).toBe(405);
+		current = BILLING_USAGE_DETAILS + "/Other/details" + suffix;
 		expect(await send(endpoint)).toBe(405);
 		current = HOME;
 		expect(await send(endpoint)).toBe(405);
@@ -1179,6 +1212,306 @@ test.each(["", prefix])("binds HTTP Monitor Health to the active All Monitors vi
 		current = monitors.replace("/default/", "/foreign/");
 		expect(await send()).toBe(405);
 		expect(forwarded).toEqual([{ method: "POST", url: upstream + read }]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each(["", prefix])("binds DNS Performance reads to the exact system view (%s)", async scope => {
+	const controller = new AbortController();
+	const path = "/web/workspaces/dns-management/overview/performance/dashboard";
+	const requests = path.replace(/dashboard$/, "requests");
+	const endpoint = "/api/data/namespaces/system/dns_zones/metrics";
+	const logs = "/api/data/namespaces/system/dns_zones/request_logs";
+	const end = Math.floor(Date.now() / 1000);
+	const payload = {
+		namespace: "system",
+		start_time: String(end - 86_400),
+		end_time: String(end),
+		step: "86400s",
+		filter: "",
+		group_by: ["DNS_ZONE_NAME"],
+	};
+	const requestChart = { ...payload, step: "0s", group_by: ["RESPONSE_CODE"] };
+	const requestLogs = {
+		namespace: payload.namespace,
+		start_time: payload.start_time,
+		end_time: payload.end_time,
+		filter: '{RESPONSE_CODE=~"NOERROR|SERVFAIL|NXDOMAIN|REFUSED|FORMERR|NOTAUTH"}',
+	};
+	let current = path;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ metrics: [] });
+		}) as typeof fetch,
+	});
+	const send = async (target: string, body: unknown = payload, method = "POST") => {
+		const reply = await fetch(proxy.origin + target, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(scope + endpoint)).toBe(200);
+		expect(await send(scope + endpoint, { ...payload, step: "auto", group_by: ["QUERY_TYPE"], limit: 6 })).toBe(200);
+		expect(await send(scope + endpoint, { ...payload, limit: 100 })).toBe(400);
+		expect(await send(scope + endpoint, { ...payload, namespace: "other" })).toBe(400);
+		expect(await send(scope + endpoint, { ...payload, filter: "unsupported" })).toBe(400);
+		expect(await send(scope + endpoint, { ...payload, start_time: String(end - 172_800) })).toBe(400);
+		expect(await send(scope + endpoint, { ...payload, group_by: ["NAME"] })).toBe(400);
+		expect(await send(scope + endpoint, payload, "PUT")).toBe(405);
+		expect(await send(scope + endpoint.replace("/system/", "/other/"))).toBe(405);
+		expect(await send(scope + endpoint + "?outside=true")).toBe(405);
+		expect(await send(scope + logs, requestLogs)).toBe(405);
+		expect(await send(scope + endpoint, requestChart)).toBe(400);
+		current = requests;
+		expect(await send(scope + endpoint, requestChart)).toBe(200);
+		expect(await send(scope + endpoint, payload)).toBe(400);
+		expect(await send(scope + logs, requestLogs)).toBe(200);
+		expect(await send(scope + logs, { ...requestLogs, filter: "" })).toBe(400);
+		expect(await send(scope + logs, { ...requestLogs, limit: 100 })).toBe(400);
+		current = HOME;
+		expect(await send(scope + endpoint)).toBe(405);
+		expect(await send(scope + logs, requestLogs)).toBe(405);
+		expect(forwarded).toEqual([
+			...Array(3).fill(`POST ${upstream}${scope}${endpoint}`),
+			`POST ${upstream}${scope}${logs}`,
+		]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each(["", prefix])("binds workspace Audit Logs and Platform Events reads (%s)", async scope => {
+	const controller = new AbortController();
+	const time = { start_time: "2026-12-31T21:30:00Z", end_time: "2026-12-31T22:30:00Z" };
+	const cases = [
+		{
+			path: "/web/workspaces/big-ip-utilities/notifications/audit_logs",
+			endpoint: "/api/data/namespaces/system/audit_logs",
+			body: { ...time, namespace: "system", sort: "DESCENDING", aggs: {} },
+		},
+		{
+			path: "/web/workspaces/bot-defense/namespaces/fixture/notifications/audit-logs",
+			endpoint: "/api/data/namespaces/fixture/audit_logs",
+			body: { ...time, namespace: "fixture", sort: "DESCENDING", query: '{dst=~"S:sed|S:josef"}', aggs: {} },
+		},
+		{
+			path: "/web/workspaces/audit-logs-and-alerts/notifications/events",
+			endpoint: "/api/data/namespaces/system/platform_events",
+			body: { ...time, namespace: "system", sort: "DESCENDING", query: '{internal="false"}' },
+		},
+	];
+	let selected = "";
+	let current = "";
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		auditLogReport: {
+			get path() {
+				return selected;
+			},
+			currentPage: (): string => `${proxy.origin}${scope}${current}`,
+		},
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ rows: [] });
+		}) as typeof fetch,
+	});
+	const send = async (operation: string, body: unknown, method = "POST") => {
+		const reply = await fetch(proxy.origin + scope + operation, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		const expected: string[] = [];
+		for (const { path, endpoint, body } of cases) {
+			selected = path;
+			current = path;
+			expect(await send(endpoint, body)).toBe(200);
+			expected.push(`POST ${upstream}${scope}${endpoint}`);
+			expect(await send(endpoint, { ...body, namespace: "outside" })).toBe(400);
+			expect(await send(endpoint, { ...body, query: '{fixture="outside"}' })).toBe(400);
+			expect(await send(endpoint, body, "PUT")).toBe(405);
+			expect(await send(endpoint + "?outside=true", body)).toBe(405);
+			expect(await send(endpoint.replace(`/${body.namespace}/`, "/outside/"), body)).toBe(405);
+			if (endpoint.endsWith("/audit_logs")) {
+				const { sort: _sort, ...summary } = body;
+				const aggregation = {
+					...summary,
+					aggs: { dateAggregation_auto: { date_aggregation: { step: "auto" } } },
+				};
+				expect(await send(endpoint + "/aggregation", aggregation)).toBe(200);
+				expected.push(`POST ${upstream}${scope}${endpoint}/aggregation`);
+			}
+			current = HOME;
+			expect(await send(endpoint, body)).toBe(405);
+		}
+		expect(forwarded).toEqual(expected);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each(["", prefix])("binds Virtual Site graphs to the verified object's Site Map (%s)", async scope => {
+	const controller = new AbortController();
+	const detail = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/fixture";
+	const siteMap = detail + "/site_map";
+	const endpoint = "/api/data/namespaces/default/graph/site";
+	const body = {
+		field_selector: { node: { metric: { upstream: ["REQUEST_RATE"] } } },
+		start_time: "2026-12-31T16:00:00Z",
+		end_time: "2026-12-31T17:00:00Z",
+		step: "300s",
+	};
+	let current = detail;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path: detail, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ nodes: [], edges: [] });
+		}) as typeof fetch,
+	});
+	const send = async (path: string, payload: unknown = body, method = "POST") => {
+		const reply = await fetch(proxy.origin + scope + path, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(payload),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(endpoint)).toBe(405);
+		current = siteMap;
+		expect(await send(endpoint)).toBe(200);
+		expect(await send(endpoint.replace(/site$/, "service"), { ...body, group_by: ["SERVICE", "SITE"] })).toBe(200);
+		expect(await send(endpoint, { ...body, namespace: "outside" })).toBe(400);
+		expect(await send(endpoint, { ...body, field_selector: "invalid" })).toBe(400);
+		expect(await send(endpoint + "?outside=true")).toBe(405);
+		expect(await send(endpoint.replace("/default/", "/outside/"))).toBe(405);
+		expect(await send(endpoint, body, "PUT")).toBe(405);
+		current = detail + "/config_map";
+		expect(await send(endpoint)).toBe(405);
+		current = siteMap.replace("/fixture/", "/other/");
+		expect(await send(endpoint)).toBe(405);
+		expect(forwarded).toEqual([
+			`POST ${upstream}${scope}${endpoint}`,
+			`POST ${upstream}${scope}${endpoint.replace(/site$/, "service")}`,
+		]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each(["", prefix])("binds Virtual Site metrics to the verified object's selected subview (%s)", async scope => {
+	const controller = new AbortController();
+	const detail = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/fixture";
+	const pod = "/api/data/namespaces/default/workloads/usage";
+	const pvc = "/api/data/namespaces/default/virtual_k8s/pvc/metrics";
+	const end = Math.floor(Date.now() / 1000);
+	const window = { start_time: String(end - 3600), end_time: String(end), step: "5m", filter: "" };
+	const workload = {
+		...window,
+		group_by: ["POD"],
+		include_system_workloads: false,
+		field_selector: ["CPU_USAGE", "MEMORY_USAGE"],
+	};
+	const volume = {
+		...window,
+		namespace: "default",
+		group_by: ["PVC"],
+		field_selector: ["PVC_USAGE", "PVC_CAPACITY"],
+	};
+	let current = detail + "/config_map";
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path: current, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ metrics: [] });
+		}) as typeof fetch,
+	});
+	const send = async (path: string, body: unknown, method = "POST") => {
+		const reply = await fetch(proxy.origin + scope + path, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(pod, workload)).toBe(405);
+		current = detail + "/pod";
+		expect(await send(pod, workload)).toBe(200);
+		expect(await send(pod, { ...workload, include_system_workloads: true })).toBe(400);
+		expect(await send(pod, { ...workload, group_by: ["OTHER"] })).toBe(400);
+		expect(await send(pod.replace("/default/", "/outside/"), workload)).toBe(405);
+		expect(await send(pvc, volume)).toBe(405);
+		current = detail + "/persistent_volume_claim";
+		expect(await send(pvc, { ...volume, step: "3600s" })).toBe(200);
+		expect(await send(pvc, { ...volume, start_time: String(end - 7200) })).toBe(400);
+		expect(await send(pvc, { ...volume, namespace: "outside" })).toBe(400);
+		expect(await send(pvc, volume, "PUT")).toBe(405);
+		expect(await send(pvc + "?outside=true", volume)).toBe(405);
+		current = current.replace("/fixture/", "/other/");
+		expect(await send(pvc, volume)).toBe(405);
+		expect(forwarded).toEqual([`POST ${upstream}${scope}${pod}`, `POST ${upstream}${scope}${pvc}`]);
 	} finally {
 		controller.abort();
 		proxy.close();
