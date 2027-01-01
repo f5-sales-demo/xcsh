@@ -2799,6 +2799,85 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 	["", "direct"],
 	["/managed_tenant/fixture", "managed_support"],
 ] as const)(
+	"documents the reserved Client-Side Defense Dashboard fallback (%s)",
+	async (prefix, mode) => {
+		const controller = new AbortController();
+		const template = "/web/workspaces/client-side-defense/namespaces/{ns}/monitoring/dashboard";
+		const defaultDashboard = template.replace("{ns}", "default");
+		const endpoint = prefix + "/api/shape/csd/namespaces/default/detectedDomains";
+		let requestDefault = true;
+		const methods: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			fetch: (async (request, init) => {
+				methods.push(init?.method ?? "GET");
+				if (!new URL(String(request)).pathname.endsWith("/monitoring/dashboard")) {
+					return new Response(null, { status: 404 });
+				}
+				const requestRead = requestDefault
+					? `fetch(${JSON.stringify(endpoint)}, {method:"POST",headers:{"content-type":"application/json"},body:"{}"});`
+					: "";
+				return new Response(
+					'<main><h1>Client-Side Defense</h1><vsui-breadcrumbs><span class="breadcrumb-item-title">Client-Side Defense</span>' +
+						'<span class="breadcrumb-item-title">Dashboard</span></vsui-breadcrumbs>' +
+						"<table><tr><th>Domain</th><th>Domain Category</th></tr></table></main>" +
+						`<script>history.replaceState(null, "", ${JSON.stringify(prefix + defaultDashboard)});${requestRead}</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async (namespace: string) => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						template,
+						path: template.replace("{ns}", namespace),
+						catalog,
+						mode,
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2_500, action: 2_500 },
+					});
+				};
+				for (const namespace of ["shared", "system"]) {
+					const result = await visit(namespace);
+					expect(result.result).toEqual({
+						outcome: "unavailable",
+						landing: defaultDashboard,
+						csdDefaultNamespaceBoundary: true,
+					});
+					expect(result.csdDashboardReadsInspected).toBe(0);
+					expect(result.coverage.responses).toBe("complete");
+				}
+				expect((await visit("team")).result.outcome).toBe("inconclusive");
+				requestDefault = false;
+				expect((await visit("system")).result.outcome).toBe("inconclusive");
+				expect(methods).not.toContain("POST");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["", "direct"],
+	["/managed_tenant/fixture", "managed_support"],
+] as const)(
 	"documents the reserved HTTP Monitor namespace fallback (%s)",
 	async (prefix, mode) => {
 		const controller = new AbortController();
