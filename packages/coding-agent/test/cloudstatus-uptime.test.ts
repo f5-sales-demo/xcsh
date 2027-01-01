@@ -2568,3 +2568,19 @@ test("wraps long notice titles and exposes an incident's separately published im
 	expect(expanded).toContain("Impact · Major");
 	expect(expanded.split(major.name)).toHaveLength(2);
 });
+
+test("omits undated trailing cells from the published uptime calendar", async () => {
+	const fixture = calendarResponse("dns", 1);
+	const month = fixture.months[2]!;
+	const future = { color: "#ebedf0" };
+	const calendar = {
+		...fixture,
+		months: [...fixture.months.slice(0, 2), { ...month, days: [...month.days.slice(0, 2), future, future] }],
+	};
+	const client = new StatuspageClient(undefined, { fetch: async () => Response.json(calendar) });
+	const result = await client.uptimeCalendar("dns", 1);
+	expect(result.months[2]?.days.map(day => day.date)).toEqual(["2026-12-01", "2026-12-02"]);
+
+	calendar.months[2]!.days.splice(0, 1, future);
+	await expect(client.uptimeCalendar("dns", 1)).rejects.toThrow("invalid uptime calendar data");
+});
