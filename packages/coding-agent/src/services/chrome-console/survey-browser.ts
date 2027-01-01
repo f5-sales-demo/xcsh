@@ -14,6 +14,7 @@ import {
 	billingUsageFeature,
 	billingUsageRoute,
 } from "./billing-usage-survey";
+import { csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -825,6 +826,9 @@ export async function visitSurveyPage(target: Target) {
 	const historyPath = alertsHistory?.landing;
 	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
 	const countedReadPaths = billingPaths ?? (alertsAggregation ? [alertsAggregation] : []);
+	const csdScope = csdSurveyScope(path);
+	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
+	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
 	const readPaths =
 		graphPaths ??
 		accessLogPaths ??
@@ -832,7 +836,8 @@ export async function visitSurveyPage(target: Target) {
 		auditPaths ??
 		transitReads ??
 		(alertsAggregation ? [alertsAggregation] : undefined) ??
-		billingPaths;
+		billingPaths ??
+		(csdRead ? [csdRead] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -881,6 +886,9 @@ export async function visitSurveyPage(target: Target) {
 	const pendingReportReads = new Map<HTTPRequest, string>();
 	let reportReadsRequested = 0;
 	let reportReadsInspected = 0;
+	const uninspectedCsdDashboardReads = new Map<HTTPRequest, string>();
+	let csdDashboardReadsRequested = 0;
+	let csdDashboardReadsInspected = 0;
 	const responseGaps = new Set(progress.responseGaps);
 	let currentResponseGap = false;
 	let responseEvidenceKey = "navigation";
@@ -912,6 +920,10 @@ export async function visitSurveyPage(target: Target) {
 			reportReadsRequested++;
 			pendingReportReads.set(request, responseEvidenceKey);
 		}
+		if (path === csdDashboardRead && request.method() === "POST") {
+			csdDashboardReadsRequested++;
+			uninspectedCsdDashboardReads.set(request, responseEvidenceKey);
+		}
 		pending.add(request);
 		activity = performance.now();
 	};
@@ -934,6 +946,10 @@ export async function visitSurveyPage(target: Target) {
 			request.method() === "POST" &&
 			reply.status() !== 200
 		) {
+			responseGaps.add(responseEvidenceKey);
+			currentResponseGap = true;
+		}
+		if (csdRead && path === csdRead && request.method() === "POST" && reply.status() >= 400) {
 			responseGaps.add(responseEvidenceKey);
 			currentResponseGap = true;
 		}
@@ -1015,6 +1031,15 @@ export async function visitSurveyPage(target: Target) {
 						pendingReportReads.delete(request)
 					)
 						reportReadsInspected++;
+					if (
+						request &&
+						source.pathname === csdDashboardRead &&
+						!source.search &&
+						reply.status === 200 &&
+						reply.jsonReferences &&
+						uninspectedCsdDashboardReads.delete(request)
+					)
+						csdDashboardReadsInspected++;
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
 				} catch {
@@ -1035,6 +1060,8 @@ export async function visitSurveyPage(target: Target) {
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
 		for (const key of pendingReportReads.values()) responseGaps.add(key);
+		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
+		progress.responseGaps = [...responseGaps];
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
 			result,
@@ -1071,6 +1098,8 @@ export async function visitSurveyPage(target: Target) {
 						alertsReadsInspected: reportReadsInspected,
 					}
 				: {}),
+			...(csdRead ? { csdListInspected: inspectedReads.has(csdRead) } : {}),
+			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
 			...(billingRead
 				? {
@@ -1367,6 +1396,14 @@ export async function visitSurveyPage(target: Target) {
 					(page.url() !== proxy.origin + prefix + historyPath || !inspectedReads.has(alertsAggregation))
 				)
 					return false;
+				if (csdScope && csdRead)
+					return (
+						route === csdScope.landing &&
+						inspectedReads.has(csdRead) &&
+						(csdScope.dashboard
+							? hasMarker(snapshot, landingTemplate(route), target, exactObjectRead)
+							: [...snapshot.headings, ...snapshot.breadcrumbs].includes(csdScope.marker))
+					);
 				if (waapPaths && waapScope) {
 					if (route !== path || inspectedReads.size !== waapPaths.length) return false;
 					if (waapScope.report === "malicious-users") return snapshot.maliciousUsersVisible;

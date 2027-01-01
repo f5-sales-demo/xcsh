@@ -15,6 +15,7 @@ import {
 	validBillingDetailsRead,
 	validBillingSummaryRead,
 } from "./billing-usage-survey";
+import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
 	ACCESS_LOG_REPORT,
@@ -283,6 +284,9 @@ async function forward(
 			? billingUsageFeature(billingPage.slice(billingOrigin.length))
 			: undefined;
 	const billingType = billingFeature ? options.billingFeatureType?.(billingFeature) : undefined;
+	const csdScope = surveyQuery && scopedReport ? csdSurveyScope(scopedReport.path) : undefined;
+	const csdActive = () => csdScope && scopedReport?.currentPage() === `${origin}${options.prefix}${csdScope.landing}`;
+	const csdRead = csdScope && csdActive() && target === csdSurveyReadPath(options.prefix, csdScope);
 	const alertsHistory = surveyQuery && scopedReport ? alertsHistoryScope(scopedReport.path) : undefined;
 	const alertsActive = () =>
 		alertsHistory && scopedReport?.currentPage() === `${origin}${options.prefix}${alertsHistory.landing}`;
@@ -315,7 +319,7 @@ async function forward(
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
 	const request = transitRequest
 		? { ...transitRequest, jsonBody: "required" as const }
-		: alertsRead || billingRequest || billingType
+		: alertsRead || billingRequest || billingType || csdRead
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
 			: waapRead || auditRead
 				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
@@ -418,6 +422,12 @@ async function forward(
 					return refuse(res, 400, "Billing Usage Details require the verified feature and daily window.");
 				if (alertsRead && !validAlertsHistoryRead(value as Record<string, unknown>, alertsRead))
 					return refuse(res, 400, "Alerts History read does not match the selected namespace or query shape.");
+				if (
+					csdRead &&
+					csdScope &&
+					!validCsdSurveyRead(value as Record<string, unknown>, csdScope.namespace, csdScope.dashboard)
+				)
+					return refuse(res, 400, "Client-Side Defense read does not match the selected namespace or list query.");
 				if (transitRequest && !validTransitUsageRead(value as Record<string, unknown>, target))
 					return refuse(res, 400, "Transit Usage read does not match the selected report or query shape.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
@@ -442,6 +452,8 @@ async function forward(
 		return refuse(res, 405, "The selected Billing Usage report is no longer active.", "method-refused");
 	if (alertsRead && !alertsActive())
 		return refuse(res, 405, "The selected Alerts History view is no longer active.", "method-refused");
+	if (csdRead && !csdActive())
+		return refuse(res, 405, "The selected Client-Side Defense report is no longer active.", "method-refused");
 	if (transitRequest && !transitActive())
 		return refuse(res, 405, "The selected Transit Usage report is no longer active.", "method-refused");
 	if (waapRead && !reportActive())

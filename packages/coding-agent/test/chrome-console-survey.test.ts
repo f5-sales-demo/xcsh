@@ -396,6 +396,136 @@ test.each([
 	},
 );
 
+test.each([
+	["", "form-fields", "form-fields/list", "formFields"],
+	[prefix, "network", "network/all-domains", "detectedDomains"],
+])("binds Client-Side Defense list reads to the active report (%s, %s)", async (scope, alias, landing, operation) => {
+	const controller = new AbortController();
+	const monitor = "/web/workspaces/client-side-defense/namespaces/fixture/monitoring";
+	const target = `${scope}/api/shape/csd/namespaces/fixture/${operation}`;
+	const payload = { start_time: "1798670100", end_time: "1798756500", page_size: 50, page_number: 1, page_token: "" };
+	let view = alias;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: {
+			path: `${monitor}/${alias}`,
+			currentPage: (): string => `${proxy.origin}${scope}${monitor}/${view}`,
+		},
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ items: [] });
+		}) as typeof fetch,
+	});
+	const send = async (url: string, body: unknown = payload, method = "POST") => {
+		const reply = await fetch(proxy.origin + url, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(target)).toBe(405);
+		view = landing;
+		expect(await send(target)).toBe(200);
+		expect(await send(target, { ...payload, page_number: 2, namespace: "fixture" })).toBe(200);
+		for (const invalid of [
+			{ namespace: "foreign" },
+			{ end_time: "1798756501" },
+			{ page_size: 51 },
+			{ page_number: 0 },
+			{ page_token: "unknown-cursor" },
+			{ filters: {} },
+			{ tenant: "other" },
+		])
+			expect(await send(target, { ...payload, ...invalid })).toBe(400);
+		expect(await send(target.replace("/fixture/", "/foreign/"))).toBe(405);
+		expect(await send(`${target}?scope=other`)).toBe(405);
+		expect(await send(target, payload, "PUT")).toBe(405);
+		expect(await send(`/managed_tenant/other/api/shape/csd/namespaces/fixture/${operation}`)).toBe(405);
+		view = "other-view";
+		expect(await send(target)).toBe(405);
+		expect(forwarded).toEqual([`POST ${upstream}${target}`, `POST ${upstream}${target}`]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test("binds the Client-Side Defense dashboard's high-risk read to its active namespace", async () => {
+	const controller = new AbortController();
+	const view = "/web/workspaces/client-side-defense/namespaces/default/monitoring/dashboard";
+	const target = prefix + "/api/shape/csd/namespaces/default/detectedDomains";
+	const payload = {
+		start_time: "1700000000",
+		end_time: "1700086400",
+		page_size: 50,
+		page_number: 1,
+		page_token: "",
+		risk: "high",
+	};
+	let page = view;
+	let move = false;
+	const seen: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: {
+			path: view,
+			currentPage: (): string => {
+				const active = proxy.origin + prefix + page;
+				if (move) page = HOME;
+				return active;
+			},
+		},
+		fetch: (async url => {
+			seen.push(String(url));
+			return Response.json({ items: [] });
+		}) as typeof fetch,
+	});
+	const send = async (url: string, body: unknown) => {
+		const reply = await fetch(proxy.origin + url, {
+			method: "POST",
+			headers: {
+				origin: proxy.origin,
+				cookie: SESSION_COOKIE + "=" + proxy.cookie,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(target, payload)).toBe(200);
+		expect(await send(target, { ...payload, risk: "low" })).toBe(400);
+		expect(await send(target, { ...payload, namespace: "foreign" })).toBe(400);
+		expect(await send(target.replace("/default/", "/foreign/"), payload)).toBe(405);
+		expect(await send(target + "?other=true", payload)).toBe(405);
+		move = true;
+		expect(await send(target, payload)).toBe(405);
+		expect(seen).toEqual([upstream + target]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
 test("Billing Usage preserves the canonical label in the scoped page and published template", () => {
 	const name = "Example – Usage";
 	expect(
