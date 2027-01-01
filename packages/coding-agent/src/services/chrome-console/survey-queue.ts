@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFile, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { BILLING_USAGE_DETAIL, billingUsageFeature, validBillingFeatureName } from "./billing-usage-survey";
 import { HOME, surveyConsoleRequest, surveyFilter, withoutSurveyViewState } from "./routes";
 import type { SurveyProgress } from "./survey-browser";
 import { NAMESPACE_DETAIL_TEMPLATE, SUPPORT_DETAIL_TEMPLATE, virtualSiteSubview } from "./survey-object-bindings";
@@ -151,6 +152,7 @@ export class SurveyCatalog {
 	normalize(path: string): string {
 		path = withoutSurveyViewState(path);
 		if (this.routes.has(path)) return path;
+		if (this.routes.has(BILLING_USAGE_DETAIL) && billingUsageFeature(path)) return BILLING_USAGE_DETAIL;
 		const known = this.#patterns.find(({ pattern }) => pattern.test(path));
 		if (known) return known.template;
 		return path
@@ -163,6 +165,7 @@ export class SurveyCatalog {
 
 	plan(job: SurveyJob, namespace: string | undefined, fixtures: SurveyFixtures) {
 		const route = this.routes.get(job.template);
+		const billingDetail = job.template === BILLING_USAGE_DETAIL;
 		const virtualSite = virtualSiteSubview(job.template) !== undefined;
 		const kind =
 			job.template === NAMESPACE_DETAIL_TEMPLATE
@@ -183,7 +186,15 @@ export class SurveyCatalog {
 		const [page, overlay] = job.template.split("(overlay:", 2);
 		const object = Boolean(route?.object_view || job.template.includes("{name}") || overlay);
 		const ns = object ? fixture?.namespace : namespace;
-		if (object && (!fixture || !segment.test(fixture.name) || !segment.test(fixture.namespace))) return undefined;
+		if (
+			object &&
+			(!fixture ||
+				!segment.test(fixture.namespace) ||
+				!(billingDetail
+					? fixture.namespace === "system" && validBillingFeatureName(fixture.name)
+					: segment.test(fixture.name)))
+		)
+			return undefined;
 		if (ns && !segment.test(ns)) return undefined;
 		if (object && fixtureNamespace && fixture?.namespace !== fixtureNamespace) return undefined;
 		const fixedNamespace = pageNamespace.exec(page!)?.[1];
@@ -194,7 +205,10 @@ export class SurveyCatalog {
 		const fill = (part: string, scope: string | undefined) =>
 			part
 				.replaceAll("{ns}", scope ?? "{ns}")
-				.replaceAll("{name}", fixture?.name ?? "{name}")
+				.replaceAll(
+					"{name}",
+					fixture ? (billingDetail ? encodeURIComponent(fixture.name) : fixture.name) : "{name}",
+				)
 				.replaceAll("{filters}", surveyFilter);
 		const path =
 			!object && job.path && !job.template.includes("{filters}") && this.normalize(job.path) === job.template
