@@ -15,7 +15,7 @@ defaults to `XCSH_NAMESPACE`, and secret policy defaults to `shared/ves-io-allow
 
 Use [immutable xcsh v23.0.0](https://github.com/f5-sales-demo/xcsh/releases/tag/v23.0.0) or later for this interchangeability contract. Earlier v22.15.0 compatibility output has different defaults.
 
-After native [context setup](/xcsh/en/f5-distributed-cloud/login-profiles-namespaces/), replace only `vesctl` with `xcsh` in the [frozen BYOC
+After [setting up an F5 login profile](/xcsh/en/f5-distributed-cloud/login-profiles-namespaces/), replace only `vesctl` with `xcsh` in the [frozen BYOC
 article](https://github.com/A-Haines/xc-lb-byoc-demo-automation/blob/e7acf7fd53b2f19d9aca7ca43f23e47c2187ab9e/examples/blindfold/README.md). Keep this work in a private directory
 and set an owner-only umask before shell redirection:
 

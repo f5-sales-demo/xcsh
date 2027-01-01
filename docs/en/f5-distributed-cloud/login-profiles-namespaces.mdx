@@ -1,22 +1,23 @@
 ---
 title: "Manage F5 login profiles and namespaces"
-description: "Select a tenant, check its connection, and manage saved context configuration."
+description: "Select a tenant, check its connection, and manage saved F5 login profiles."
 sidebar:
   order: 1
-  label: "Contexts and namespaces"
+  label: "Login profiles"
 ---
 
-A context chooses the saved operating endpoint and API credential. A tenant selection chooses the operating or managed scope for that profile. A namespace chooses the resource scope inside the active tenant.
+An F5 login profile supplies the saved operating endpoint and API credential. A tenant selection chooses the operating or managed scope for that profile. A namespace chooses the resource scope inside the active tenant.
 
 ## Set up a session
 
-Use `/model` to connect a model provider and `/model` to choose a model. xcsh keeps your draft if it needs either step before sending a model-backed prompt. Once the model is ready, you can chat or use `/login` to configure F5 XC access. The optional profile hint clears after you apply a profile or send your first model-backed prompt.
+Use `/login` to configure F5 XC access. If first-run model setup is open, press Esc to dismiss it. Use `/model` to connect a provider and choose a model for chat. xcsh keeps your draft if it needs either step before sending a model-backed prompt. The optional profile hint clears after you apply a profile or send your first model-backed prompt.
 
 ```mermaid
 flowchart TD
     A["Start or resume"] --> B{"Usable provider?"}
     B -->|No| C["/model"]
     C --> B
+    C -->|Escape| H
     B -->|Yes| D{"Model ready?"}
     D -->|Discovery in progress| E["Wait for model discovery"]
     E --> D
@@ -79,19 +80,19 @@ Use a tenant name or operating HTTPS origin when it matches a single profile. Wh
 the picker shows the endpoint and a distinguishing UUID prefix. Use a full UUID or the exact `tenant@UUID` selector from
 `xcsh login list --json` to select a specific profile.
 
-## Create or edit a context
+## Create or edit a login profile
 
-Run `/login wizard` or choose Create context. Enter the operating tenant's HTTPS API URL and API key.
+Run `/login wizard` or choose Create profile. Enter the operating tenant's HTTPS API URL and API key.
 The wizard masks the key. If the same origin and key are already saved, you can open the existing profile or return to the draft. Press Enter on the API key to verify the operating connection and save the profile. Applying the saved connection checks for managed tenants. When discovery fails, retry, choose Operating tenant, or go back. Press Escape before saving to discard the draft.
 Use the connection's Environment action to manage optional console credentials.
 
-Run `/login edit SELECTOR` or select Edit in the context actions. Leave the API key empty to retain
+Run `/login edit SELECTOR` or select Edit in the profile actions. Leave the API key empty to retain
 it for the same endpoint. Enter a new key when changing the endpoint. Key rotation preserves the profile UUID. You can save multiple keys for the same origin.
 
 ## Where are login profiles stored?
 
 All projects use the saved profiles in `~/.config/xcsh/login-profiles/`, or `$XDG_CONFIG_HOME/xcsh/login-profiles/`.
-Each v4 filename contains the same UUID as its record. Keep credential-bearing files out of Git and shared transcripts.
+Each filename contains the same UUID as its profile record. Keep credential-bearing files out of Git and shared transcripts.
 
 A new interactive session recalls the latest verified connection and tenant scope selected for its launch project.
 Launch with `xcsh --login-profile SELECTOR` to select a profile explicitly. A resumed session restores its own verified profile,
@@ -114,12 +115,10 @@ Type `/namespace` followed by a space and press Tab for verbs and live names. Ta
 
 Namespace changes are confirmed with a fresh read. When the write response is ambiguous, xcsh reports what the fresh read established. [F5 XC namespace API](https://docs.cloud.f5.com/docs/api/namespace)
 
-## How does xcsh apply a context?
+## How does xcsh apply a login profile?
 
-An applied context, including automatic startup selection, controls the F5 endpoint, credentials, tenant,
-console login values and context command variables. Inherited F5 environment values apply only when no context is
-selected. Missing values in an applied context stay absent; they do not inherit credentials or targeting from the
-environment. Locale, browser configuration and plugin timeouts retain their existing behavior.
+An applied login profile controls the F5 endpoint, credentials, tenant, console login values, and profile environment variables.
+Inherited F5 environment values apply when there is no selected profile. The applied profile controls which values are present. Locale, browser configuration and plugin timeouts retain their existing behavior.
 
 ## Automate management
 
@@ -162,4 +161,4 @@ For SCIM reads, pipe the dedicated Bearer token from your secret manager to `xcs
 
 Run `xcsh login scim SELECTOR validate` to check the credential with a one-item Users request. The command reports the HTTP status without displaying the response body. Run `xcsh login scim SELECTOR remove` to remove the credential.
 
-In an xcsh session, explicitly request a SCIM v2 read. The `xcsh_api` tool uses `auth: "scim"` for a single GET on the saved HTTPS tenant. Standard context validation and inventory use the standard API token. SCIM tokens are stored separately from context files and exports. Deleting or replacing the saved context invalidates its SCIM binding.
+In an xcsh session, explicitly request a SCIM v2 read. The `xcsh_api` tool uses `auth: "scim"` for a single GET on the saved HTTPS tenant. Login profile validation and inventory use the standard API token. xcsh stores SCIM tokens separately from profile files and exports. Deleting or replacing the saved login profile invalidates its SCIM binding.

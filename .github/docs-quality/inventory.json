@@ -1834,7 +1834,7 @@
           "legacyConceptIds": [],
           "purpose": "Explain masked credential collection, validation and one review.",
           "readerQuestion": "How do I create or edit a saved context?",
-          "text": "Create or edit a context"
+          "text": "Create or edit a login profile"
         },
         {
           "evidence": [
@@ -1870,7 +1870,7 @@
           "legacyConceptIds": [],
           "purpose": "Explain how the active profile sets the execution environment.",
           "readerQuestion": "Which values does an applied profile supply?",
-          "text": "How does xcsh apply a context?"
+          "text": "How does xcsh apply a login profile?"
         },
         {
           "evidence": [
