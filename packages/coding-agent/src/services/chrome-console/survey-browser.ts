@@ -110,6 +110,7 @@ const controlSelector =
 const botCoverageRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/report\/protection-coverage-report$/;
 const protectedApplicationCollection = "/api/shape/bot/namespaces/{namespace}/protected_applications";
+const botCoverageReadiness = "bot-report-inventory-and-panel";
 const botDeploymentStatusRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
 const botDeploymentStatusHeaders = [
@@ -776,6 +777,9 @@ export async function visitSurveyPage(target: Target) {
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
 		: undefined;
 	const botCoverageNamespace = botCoverageRoute.exec(path)?.[1];
+	const categoriesPath = botCoverageNamespace
+		? `${prefix}/api/shape/bot/namespaces/${botCoverageNamespace}/reporting/endpoint/categories`
+		: undefined;
 	let botCoverageInventory: Awaited<ReturnType<typeof readBotCoverageInventory>>;
 	const inspectedReads = new Set<string>();
 	let navigationId = 0;
@@ -1109,7 +1113,18 @@ export async function visitSurveyPage(target: Target) {
 					prior = undefined;
 					continue;
 				}
-				if (await recoverToast(snapshot.refusalToast, address)) {
+				const knownReportRefusal =
+					snapshot.refusalToast &&
+					wanted === botCoverageReadiness &&
+					route === path &&
+					botCoverageInventory?.empty === true
+						? [...requestSummary.values()].filter(request => request.boundary === "method-refused")
+						: [];
+				const onlyCategoriesRefused =
+					!requestSummaryTruncated &&
+					knownReportRefusal.length > 0 &&
+					knownReportRefusal.every(request => request.method === "POST" && request.refusedPath === categoriesPath);
+				if (!onlyCategoriesRefused && (await recoverToast(snapshot.refusalToast, address))) {
 					reached = false;
 					prior = undefined;
 					await poll(started + budget);
@@ -1195,7 +1210,7 @@ export async function visitSurveyPage(target: Target) {
 			target.subject
 				? "verified-subject"
 				: botCoverageNamespace
-					? "bot-report-inventory-and-panel"
+					? botCoverageReadiness
 					: graphPaths
 						? "site-map-panel-and-reads"
 						: accessLogPaths

@@ -1159,6 +1159,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		let showPanel = true;
 		let redirect = false;
 		let documents = 0;
+		let refusedPath: string | undefined;
 		const proxy = await startConsoleProxy({
 			upstream: "https://fixture.example.test",
 			prefix,
@@ -1175,7 +1176,15 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				const panel = showPanel
 					? "<vs-stellar-bot-defense-protection-coverage-report><volterra-bot-defense-no-applications>No applications</volterra-bot-defense-no-applications></vs-stellar-bot-defense-protection-coverage-report>"
 					: "<h2>No applications</h2>";
-				return new Response(`<main><h1>Bot Defense</h1>${panel}</main>`, {
+				const refusal = refusedPath
+					? `<script>
+						fetch(${JSON.stringify(refusedPath)}, {method:"POST"}).then(response => {
+							if (response.status === 405) document.body.insertAdjacentHTML("beforeend",
+								"<vs-stellar-error-notification><vsui-toast-notification>405 Method Not Allowed Console survey request method refused.</vsui-toast-notification></vs-stellar-error-notification>");
+						});
+					</script>`
+					: "";
+				return new Response(`<main><h1>Bot Defense</h1>${panel}</main>${refusal}`, {
 					headers: { "content-type": "text/html" },
 				});
 			}) as typeof fetch,
@@ -1211,6 +1220,15 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				const missing = await open();
 				expect(missing.result.outcome).toBe("fixture-unavailable");
 				expect(missing.botCoverageInventory).toMatchObject({ status: 200, empty: true });
+				refusedPath = `${prefix}/api/shape/bot/namespaces/default/reporting/endpoint/categories`;
+				const expectedRefusal = await open();
+				expect(expectedRefusal.result.outcome).toBe("fixture-unavailable");
+				expect(expectedRefusal.coverage.responses).toBe("complete");
+				refusedPath = `${prefix}/api/config/namespaces/default/unrelated`;
+				const unexpectedRefusal = await open();
+				expect(unexpectedRefusal.result.outcome).toBe("inconclusive");
+				expect(unexpectedRefusal.coverage.responses).toBe("gap");
+				refusedPath = undefined;
 				showPanel = false;
 				expect((await open()).result.outcome).toBe("inconclusive");
 				showPanel = true;
