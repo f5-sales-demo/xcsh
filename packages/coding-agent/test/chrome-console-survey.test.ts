@@ -233,3 +233,74 @@ test.each([
 		proxy.close();
 	}
 });
+
+test.each([
+	["", "/web/workspaces/audit-logs-and-alerts/notifications/alerts"],
+	[prefix, "/web/workspaces/big-ip-utilities/notifications/alerts"],
+])("binds Alerts History aggregation to the selected tenant and active history view (%s, %s)", async (scope, path) => {
+	const controller = new AbortController();
+	const aggregation = "/api/data/namespaces/system/alerts/history/aggregation";
+	const payload = {
+		namespace: "system",
+		start_time: "2026-12-31T22:30:00Z",
+		end_time: "2026-12-31T22:35:00Z",
+		filter: "",
+		aggs: {
+			dateAggregation_auto: {
+				date_aggregation: {
+					step: "auto",
+					sub_aggs: { SEVERITY_: { field_aggregation: { field: "SEVERITY" } } },
+				},
+			},
+		},
+	};
+	let current = path;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ aggregations: {} });
+		}) as typeof fetch,
+	});
+	const send = async (url: string, body: unknown = payload, method = "POST") => {
+		const reply = await fetch(proxy.origin + url, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(scope + aggregation)).toBe(405);
+		current = `${path};scope=active`;
+		expect(await send(scope + aggregation)).toBe(405);
+		current = `${path};scope=all`;
+		expect(await send(scope + aggregation)).toBe(200);
+		expect(await send(scope + aggregation, { ...payload, namespace: "other" })).toBe(400);
+		expect(await send(scope + aggregation, { ...payload, end_time: "2026-12-31T22:36:00Z" })).toBe(400);
+		expect(await send(scope + aggregation, { ...payload, filter: "unverified" })).toBe(400);
+		expect(await send(scope + aggregation, { ...payload, aggs: { ...payload.aggs, extra: {} } })).toBe(400);
+		expect(await send(scope + aggregation, { ...payload, aggs: {} })).toBe(400);
+		expect(await send(scope + aggregation, payload, "PUT")).toBe(405);
+		expect(await send(`${scope}${aggregation}?other=true`)).toBe(405);
+		expect(await send(`/managed_tenant/other${aggregation}`)).toBe(405);
+		current = `${HOME};scope=all`;
+		expect(await send(scope + aggregation)).toBe(405);
+		expect(forwarded).toEqual([`POST ${upstream}${scope}${aggregation}`]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});

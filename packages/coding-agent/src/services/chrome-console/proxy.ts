@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
+import { alertsHistoryAggregationPath, alertsHistoryPath, validAlertsHistoryRead } from "./alerts-history-survey";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
@@ -249,6 +250,11 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
+	const alertsHistory = surveyQuery && scopedReport && alertsHistoryPath(scopedReport.path);
+	const alertsRead =
+		alertsHistory &&
+		scopedReport?.currentPage() === `${origin}${options.prefix}${alertsHistory}` &&
+		target === alertsHistoryAggregationPath(options.prefix);
 	const activePath =
 		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
 			? scopedReport?.path
@@ -264,8 +270,9 @@ async function forward(
 	const auditScope = surveyQuery && auditReport ? auditLogSurveyScope(auditReport.path) : undefined;
 	const auditActive = () => auditReport?.currentPage() === `${origin}${options.prefix}${auditReport?.path}`;
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
-	const request =
-		waapRead || auditRead
+	const request = alertsRead
+		? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
+		: waapRead || auditRead
 			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
 			: graphRead || accessLogRead
 				? consoleRequest(method, target, options.prefix, acceptsHtml)
@@ -349,6 +356,12 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
+				if (alertsRead && !validAlertsHistoryRead(value as Record<string, unknown>))
+					return refuse(
+						res,
+						400,
+						"Alerts History read does not match the selected namespace or five-minute query.",
+					);
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
 					return refuse(
 						res,

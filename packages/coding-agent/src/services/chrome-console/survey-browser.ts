@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
+import { alertsHistoryAggregationPath, alertsHistoryPath } from "./alerts-history-survey";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -758,7 +759,10 @@ export async function visitSurveyPage(target: Target) {
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
-	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths;
+	const historyPath = alertsHistoryPath(path);
+	const alertsAggregation = historyPath ? alertsHistoryAggregationPath(prefix) : undefined;
+	const readPaths =
+		graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? (alertsAggregation ? [alertsAggregation] : undefined);
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -840,14 +844,19 @@ export async function visitSurveyPage(target: Target) {
 	};
 	const response = (reply: HTTPResponse) => {
 		const request = reply.request();
-		const boundary = privatePath(request) ? reply.headers()[consoleBoundaryHeader] : undefined;
+		const path = privatePath(request);
+		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
+		if (alertsAggregation && path === alertsAggregation && request.method() === "POST" && reply.status() >= 400) {
+			responseGaps.add(responseEvidenceKey);
+			currentResponseGap = true;
+		}
 		if (boundary === "session-expired") localSessionExpired = true;
 		record({
 			method: request.method(),
 			resource: request.resourceType(),
 			status: reply.status(),
 			...(boundary ? { boundary } : {}),
-			...(reply.status() === 405 ? { refusedPath: privatePath(request) } : {}),
+			...(reply.status() === 405 ? { refusedPath: path } : {}),
 			...(reply.status() === 429 ? { retryAfter: reply.headers()["retry-after"] } : {}),
 		});
 		if (reply.status() >= 400 && pending.delete(request)) activity = performance.now();
@@ -957,6 +966,7 @@ export async function visitSurveyPage(target: Target) {
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
+			...(alertsAggregation ? { alertsHistoryInspected: inspectedReads.has(alertsAggregation) } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			responses,
@@ -1190,6 +1200,7 @@ export async function visitSurveyPage(target: Target) {
 										: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
+				if (historyPath === path && alertsAggregation && !inspectedReads.has(alertsAggregation)) return false;
 				if (waapPaths && waapScope) {
 					if (route !== path || inspectedReads.size !== waapPaths.length) return false;
 					if (waapScope.report === "malicious-users") return snapshot.maliciousUsersVisible;
