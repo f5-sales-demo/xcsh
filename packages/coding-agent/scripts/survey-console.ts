@@ -613,6 +613,19 @@ async function run() {
 							{
 								deferInconclusive:
 									values["defer-inconclusive"] && phase === "initial" && !savedResult && job.template !== HOME,
+								retryTransport: receipt =>
+									receipt.bootstrapScriptFailure === true ||
+									(phase === "replay" &&
+										["page-rendered", "subject-verified", "redirect", "unavailable"].includes(
+											receipt.result.outcome,
+										) &&
+										receipt.coverage.responses === "gap" &&
+										receipt.readiness.length > 0 &&
+										receipt.readiness.every(step => step.settled) &&
+										receipt.responses.some(response => response.outcome === "stream-failed") &&
+										receipt.responses.every(
+											response => response.outcome === "stream-failed" || response.outcome === "inspected",
+										)),
 							},
 						);
 					};
