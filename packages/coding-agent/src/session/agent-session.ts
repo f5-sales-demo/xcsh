@@ -9999,7 +9999,6 @@ export class AgentSession {
 					(clause.pluginInstallReview &&
 						candidate.id === `plugin:${clause.pluginInstallReview}` &&
 						candidate.plugin &&
-						candidate.plugin.state !== "ready" &&
 						!candidate.capability) ||
 					(clause.cloudstatus && candidate.nativeTool === CLOUDSTATUS_TOOL_NAME) ||
 					((clause.consoleNavigation || clause.consoleWalkthrough) && candidate.nativeTool === "xcsh_console") ||
@@ -10079,6 +10078,19 @@ export class AgentSession {
 			candidates: [...new Set(operations.map(({ candidate }) => candidate.id))],
 		});
 
+		const readyPreview = operations.length === 1 ? operations[0] : undefined;
+		const readyPlugin = readyPreview?.candidate.plugin;
+		if (readyPreview?.clause.pluginInstallPreview && readyPlugin?.state === "ready") {
+			const { scope } = readyPreview.clause;
+			if (scope === "project" && !projectRegistryPath)
+				return { isCurrent, message: "Open a project workspace to preview a project-scoped plugin installation." };
+			const id = `${readyPlugin.name}@${readyPlugin.marketplace}`;
+			trace("effect", "preview-ready-plugin", { id, scope });
+			return {
+				isCurrent,
+				message: `Installation preview for ${id} in ${scope} scope. The plugin is already available in this workspace.`,
+			};
+		}
 		const clarify = (choices: ReadonlyMap<string, CapabilitySelection>) => {
 			this.#pendingCapabilityChoice = { isCurrent, userTimestamp, request, choices };
 			trace("lifecycle", "clarify", { choices: [...choices.keys()] });
