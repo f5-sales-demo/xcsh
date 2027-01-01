@@ -198,6 +198,7 @@ export class Image implements Component {
 		const maxWidth = Math.max(1, cap != null && cap > 0 ? Math.min(width - 2, cap) : width - 2);
 		let lines: string[];
 		let raster = this.#dimensions;
+		let columns: number | undefined;
 		this.#renderedColumns = maxWidth;
 		const disabled = typeof this.options.disabled === "function" ? this.options.disabled() : this.options.disabled;
 		if (!TERMINAL.imageProtocol || disabled) {
@@ -227,6 +228,8 @@ export class Image implements Component {
 					placementId: 1,
 				});
 				if (result) {
+					// Kitty already carries its fitted columns in the placement command.
+					columns = TERMINAL.imageProtocol === ImageProtocol.Kitty ? undefined : result.columns;
 					const cells = getCellDimensions();
 					this.#renderedColumns = Math.max(
 						1,
@@ -263,6 +266,7 @@ export class Image implements Component {
 			lines.length,
 			raster.widthPx,
 			raster.heightPx,
+			columns,
 		);
 		return lines;
 	}

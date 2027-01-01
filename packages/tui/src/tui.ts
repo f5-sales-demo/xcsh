@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { $flag, getDebugLogPath } from "@f5-sales-demo/pi-utils";
 import { setImageLifecycleCallbacks } from "./components/image";
-import { visibleImageIds } from "./image-frame";
+import { losesRasterDrawing, maskOverlayImages, projectImageFrames, visibleImageIds } from "./image-frame";
 import { isKeyRelease, matchesKey } from "./keys";
 import { type MouseRoutable, routeSgrMouseInput } from "./mouse";
 import { setAlternateScreenActive, type Terminal } from "./terminal";
@@ -447,6 +447,7 @@ export class TUI extends Container {
 	#inputListeners = new Set<InputListener>();
 	#imageLifecycleRelease?: () => void;
 	#paintedImageIds = new Set<number>();
+	#floatingOverlayVisible = false;
 
 	/** Global callback for debug key (Shift+Ctrl+D). Called before input is forwarded to focused component. */
 	onDebug?: () => void;
@@ -1329,8 +1330,10 @@ export class TUI extends Container {
 
 			// Apply maxHeight if specified
 			if (maxHeight !== undefined && overlayLines.length > maxHeight) {
-				overlayLines = overlayLines.slice(0, maxHeight);
+				overlayLines = projectImageFrames(overlayLines, 0, maxHeight);
 			}
+
+			if (overlayLines.length === 0) continue;
 
 			// Get final row/col with actual overlay height
 			const { row, col } = this.#resolveOverlayLayout(options, overlayLines.length, termWidth, termHeight);
@@ -1352,6 +1355,21 @@ export class TUI extends Container {
 		}
 
 		const viewportStart = Math.max(0, workingHeight - termHeight);
+
+		const layers = rendered.map(({ overlayLines, row, col, w }) => ({
+			row: viewportStart + row,
+			col,
+			width: w,
+			height: overlayLines.length,
+		}));
+		const graphics = new Map<number, string[]>();
+		if (layers.length) {
+			maskOverlayImages(result, { row: 0, col: 0 }, layers, graphics, { firstRow: viewportStart });
+			for (const [index, layer] of rendered.entries()) {
+				layer.overlayLines = layer.overlayLines.slice();
+				maskOverlayImages(layer.overlayLines, layers[index]!, layers.slice(index + 1), graphics, { detach: true });
+			}
+		}
 
 		// Track which lines were modified for final verification
 		const modifiedLines = new Set<number>();
@@ -1382,6 +1400,8 @@ export class TUI extends Container {
 			}
 		}
 
+		for (const [row, commands] of graphics) result[row] += commands.join("");
+
 		return result;
 	}
 
@@ -1393,8 +1413,6 @@ export class TUI extends Container {
 		overlayWidth: number,
 		totalWidth: number,
 	): string {
-		if (TERMINAL.isImageLine(baseLine)) return baseLine;
-
 		// Single pass through baseLine extracts both before and after segments
 		const afterStart = startCol + overlayWidth;
 		const base = extractSegments(baseLine, startCol, afterStart, totalWidth - afterStart, true);
@@ -1519,6 +1537,13 @@ export class TUI extends Container {
 			newLines = this.#compositeOverlays(newLines, width, height);
 		}
 
+		const floatingVisible = topOverlay !== undefined;
+		const rasterRepaint =
+			TERMINAL.imageProtocol &&
+			(floatingVisible || this.#floatingOverlayVisible) &&
+			losesRasterDrawing(this.#previousLines, newLines, height);
+		this.#floatingOverlayVisible = floatingVisible;
+
 		// Extract cursor position (marker must be found before diff comparison)
 		const cursorPos = this.#extractCursorPosition(newLines, height);
 
@@ -1540,7 +1565,7 @@ export class TUI extends Container {
 				buffer += TERMINAL.isImageLine(line) ? line : line + reset;
 			}
 			buffer += endFrame;
-			this.terminal.write(this.#retireImageFrames(newLines, height) + buffer);
+			this.terminal.write(beginFrame + this.#retireImageFrames(newLines, height) + buffer.slice(beginFrame.length));
 			this.#cursorRow = Math.max(0, newLines.length - 1);
 			this.#hardwareCursorRow = this.#cursorRow;
 			// Reset max lines when clearing, otherwise track growth
@@ -1594,6 +1619,11 @@ export class TUI extends Container {
 		if (heightChanged && !isTermuxSession() && !isMultiplexer()) {
 			logRedraw(`terminal height changed (${this.#previousHeight} -> ${height})`);
 			fullRender(true, restoredFromFullscreen);
+			return;
+		}
+
+		if (rasterRepaint) {
+			fullRender(true, true);
 			return;
 		}
 
@@ -1673,7 +1703,9 @@ export class TUI extends Container {
 					buffer += `\x1b[${moveUp}A`;
 				}
 				buffer += endFrame;
-				this.terminal.write(this.#retireImageFrames(newLines, height) + buffer);
+				this.terminal.write(
+					beginFrame + this.#retireImageFrames(newLines, height) + buffer.slice(beginFrame.length),
+				);
 				this.#cursorRow = targetRow;
 				this.#hardwareCursorRow = targetRow;
 			}
@@ -1783,7 +1815,7 @@ export class TUI extends Container {
 		}
 
 		// Write entire buffer at once
-		this.terminal.write(this.#retireImageFrames(newLines, height) + buffer);
+		this.terminal.write(beginFrame + this.#retireImageFrames(newLines, height) + buffer.slice(beginFrame.length));
 
 		// Track cursor position for next render
 		// cursorRow tracks end of content (for viewport calculation)

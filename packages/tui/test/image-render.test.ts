@@ -11,7 +11,7 @@ import {
 	TERMINAL,
 } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { type InspectionImage, inspectionImages } from "../src/components/image";
-import { imageFrameMarker, projectImageFrames } from "../src/image-frame";
+import { imageFrameMarker, losesRasterDrawing, maskOverlayImages, projectImageFrames } from "../src/image-frame";
 import { imagePreviewCache } from "../src/image-preview";
 import { fineLinePng, kittyPng } from "./image-quality-fixture";
 
@@ -297,4 +297,20 @@ it("keeps noncroppable terminal images inside a scrolled viewport", () => {
 		expect(projectImageFrames(lines, 1, 4)).toEqual(["", "", image, "after"]);
 		expect(projectImageFrames(lines, 2, 3)).toEqual(["", "", "after"]);
 	}
+});
+
+it("removes unknown multipart graphics without leaving their payload or discarding surrounding text", () => {
+	const original = [
+		"prefix \x1bPqAAAA",
+		"BBBB",
+		"CCCC\x1b\\ suffix",
+		"\x1b]1337;MultipartFile=inline=1\x07\x1b]1337;FilePart=AAAA\x07\x1b]1337;FileEnd\x07 outside",
+	];
+	const composited = original.slice();
+	const positioned = new Map<number, string[]>();
+	maskOverlayImages(composited, { row: 0, col: 0 }, [{ row: 0, col: 0, width: 20, height: 1 }], positioned);
+	expect(composited).toEqual(["prefix ", "", " suffix", " outside"]);
+	expect(positioned.size).toBe(0);
+	expect(losesRasterDrawing(original, composited, 4)).toBe(true);
+	expect(losesRasterDrawing(composited, composited, 4)).toBe(false);
 });
