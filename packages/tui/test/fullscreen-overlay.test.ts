@@ -126,6 +126,79 @@ describe("fullscreen overlay lifecycle", () => {
 		}
 	});
 
+	it("stacks a top pane over chat beside a left dock and routes each region independently", async () => {
+		const terminal = new RecordingTerminal();
+		terminal.columns = 70;
+		terminal.rows = 18;
+		const tui = new TUI(terminal);
+		const editor = new Editor(defaultEditorTheme);
+		const dock = new MouseComponent();
+		const docs = new MouseComponent();
+		const transcript = new MouseComponent();
+		const draft = "existing composer draft";
+		editor.setText(draft);
+		tui.setFocus(editor);
+		const viewport = {
+			render: () => ["CHAT"],
+			project: (lines: string[]) => lines,
+			paint: (lines: string[]) => lines,
+			hasMouseCapture: false,
+			cancelInteraction() {},
+			invalidate() {},
+			routeMouse: (event: SgrMouseEvent, row: number, col: number) => transcript.routeMouse({ ...event, row, col }),
+		};
+		tui.addChild(viewport);
+		tui.addChild(editor);
+		tui.setInlineViewport(viewport, () => true);
+		let docsRows = 8;
+		tui.setInlineSidePane(
+			{
+				width: () => 18,
+				minPrimaryWidth: 20,
+				gutterWidth: 2,
+				render: () => ["COMMAND CENTER"],
+				hasMouseCapture: false,
+				leaveMouse() {},
+				routeMouse: (event, row, col) => dock.routeMouse({ ...event, row, col }),
+			},
+			editor,
+			"left",
+		);
+		tui.setInlineTopPane({
+			layout: () => ({ rows: docsRows, divider: docsRows > 0 }),
+			render: () => ["PROJECT DOCS"],
+			invalidate() {},
+			hasMouseCapture: false,
+			routeMouse: (event, row, col) => docs.routeMouse({ ...event, row, col }),
+		});
+		tui.start();
+		try {
+			await Bun.sleep(0);
+			const output = terminal.writes.join("");
+			expect(output).toMatch(/COMMAND CENTER[^\r\n]*PROJECT DOCS/);
+			expect(output).toContain("CHAT");
+			expect(output).toContain(draft);
+			terminal.input?.("\x1b[<64;25;2M");
+			terminal.input?.("\x1b[<65;25;10M");
+			terminal.input?.("\x1b[<0;25;9M");
+			terminal.input?.("\x1b[<0;2;2M");
+			expect(docs.events.map(({ row, col, wheel }) => [row, col, wheel])).toEqual([
+				[1, 4, -1],
+				[8, 4, null],
+			]);
+			expect(transcript.events[0]).toMatchObject({ row: 0, col: 4, wheel: 1 });
+			expect(dock.events[0]).toMatchObject({ row: 1, col: 1 });
+			docsRows = 0;
+			terminal.writes.length = 0;
+			tui.requestRender();
+			await Bun.sleep(0);
+			expect(editor.getText()).toBe(draft);
+			expect(terminal.writes.join("")).not.toContain("PROJECT DOCS");
+		} finally {
+			tui.stop();
+		}
+	});
+
 	it("leaves ordinary overlays on the normal screen", async () => {
 		const terminal = new RecordingTerminal();
 		const tui = new TUI(terminal);
@@ -305,7 +378,7 @@ it("routes inline mouse reports relative to visible rows after a resize and rest
 
 it("routes the first inline click after startup output when no projection is needed", async () => {
 	const terminal = new VirtualTerminal(40, 8);
-	terminal.write("Retained shell history\r\n" + "Startup output\r\n".repeat(10) + "\x1b[3;1H");
+	terminal.write(`Retained shell history\r\n${"Startup output\r\n".repeat(10)}\x1b[3;1H`);
 	await terminal.flush();
 	expect(terminal.getCursorPosition().row).toBe(2);
 

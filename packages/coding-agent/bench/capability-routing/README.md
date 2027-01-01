@@ -36,3 +36,30 @@ through a shared SDK session and check the visible result, tool order,
 effective scope, and network effects at each step. Fixture context state and
 tool calls are independent of the classifier's model. These inputs remain
 separate from runtime examples and the sealed holdout.
+
+
+## Cloudstatus question matrix
+
+[cloudstatus-conversations.json](cloudstatus-conversations.json) exercises active
+outages and impairments, recoveries, maintenance windows, operational changes
+and customer action, uptime, historical notices, and Regional Edge locations.
+Cases pair topics in a shared read or request separate reads across services
+and regions. They also pair a status check with documentation, a map, or a
+calculation. Controls cover definitions, quoted requests, exclusions, and
+unrelated provider, tenant, or application status.
+
+Conversation transcripts cover changes of region, service, and topic. Each
+follow-up uses the preceding synthetic user, tool call, and result messages.
+Failed reads, compound results, and intervening unrelated turns break the
+reference. Each expected Cloudstatus route records the operation, public
+service or region query, and notice topics where applicable.
+
+Run the matrix and shared classifier checks on Ubuntu from the source checkout.
+
+~~~sh
+bun test --cwd packages/coding-agent cloudstatus-routing capability-classification
+~~~
+
+The matrix replays deterministic clause analysis, candidate retrieval, evidence
+validation, and argument preparation. Live provider replays separately check
+the real classifier response and end-to-end tool execution.

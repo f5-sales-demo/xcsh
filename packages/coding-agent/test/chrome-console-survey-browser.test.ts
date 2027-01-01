@@ -12,6 +12,11 @@ import {
 import { maxSurveyPages, type SurveyProgress, visitSurveyPage } from "../src/services/chrome-console/survey-browser";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { surveyResponseLimit } from "../src/services/chrome-console/survey-response";
+import {
+	TRANSIT_USAGE,
+	TRANSIT_USAGE_LANDING,
+	transitUsageReadPaths,
+} from "../src/services/chrome-console/transit-usage-survey";
 
 const home = "/web/home";
 const workspace = "/web/workspaces/fixture";
@@ -1327,6 +1332,103 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	25_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies the Transit Usage interface list and both inspected JSON reads",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/fixture";
+		const [metrics, peers] = transitUsageReadPaths(prefix);
+		const catalog = new SurveyCatalog({
+			routes: [TRANSIT_USAGE, TRANSIT_USAGE_LANDING].map(template => ({ template, labels: [], kinds: [] })),
+			controls: [],
+		});
+		const requests = [
+			[
+				metrics,
+				{
+					namespace: "system",
+					start_time: "1700000000",
+					end_time: "1700086400",
+					step: "15m",
+					group_by: ["CIRCUIT_ID"],
+					field_selector: [
+						"IN_THROUGHPUT_BYTES",
+						"OUT_THROUGHPUT_BYTES",
+						"IN_THROUGHPUT_PACKETS",
+						"OUT_THROUGHPUT_PACKETS",
+					],
+				},
+			],
+			[peers, { namespace: "system" }],
+		];
+		let currentPage: () => string | undefined = () => undefined;
+		let reportStatus = 200;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path: TRANSIT_USAGE, currentPage: () => currentPage() },
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname;
+				if (path === metrics || path === peers)
+					return Response.json({ items: [] }, { status: path === metrics ? reportStatus : 200 });
+				if (path === prefix + TRANSIT_USAGE)
+					return new Response(null, { status: 302, headers: { location: prefix + TRANSIT_USAGE_LANDING } });
+				if (path !== prefix + TRANSIT_USAGE_LANDING) return new Response(null, { status: 404 });
+				return new Response(
+					'<nav aria-label="Breadcrumb"><a href="/web/home">Routed DDoS</a><a href="/web/home">Secure Backbone</a><a href="/web/home">Traffic Usage</a></nav>' +
+						"<main><table><thead><tr><th>Name</th><th>Outbound Traffic (bps)</th><th>Inbound Traffic (bps)</th></tr></thead></table></main>" +
+						"<script>for (const [url, body] of " +
+						JSON.stringify(requests) +
+						') fetch(url, {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body)}).then(reply => reply.text());</script>',
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: TRANSIT_USAGE,
+						template: TRANSIT_USAGE,
+						catalog,
+						mode: "managed_support",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 4000, action: 2000 },
+					});
+				};
+				expect(await visit()).toMatchObject({
+					result: { outcome: "redirect", landing: TRANSIT_USAGE_LANDING },
+					exactTransitUsageReads: 2,
+					coverage: { responses: "complete" },
+				});
+				reportStatus = 503;
+				expect(await visit()).toMatchObject({
+					result: { outcome: "inconclusive" },
+					exactTransitUsageReads: 1,
+					coverage: { responses: "gap" },
+				});
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
