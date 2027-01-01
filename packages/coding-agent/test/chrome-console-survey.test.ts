@@ -311,3 +311,85 @@ test.each(["", prefix])("limits Transit Usage metrics and peer reads to the sele
 		proxy.close();
 	}
 });
+
+test.each(["", prefix])("binds DNS Performance reads to the exact system view (%s)", async scope => {
+	const controller = new AbortController();
+	const path = "/web/workspaces/dns-management/overview/performance/dashboard";
+	const requests = path.replace(/dashboard$/, "requests");
+	const endpoint = "/api/data/namespaces/system/dns_zones/metrics";
+	const logs = "/api/data/namespaces/system/dns_zones/request_logs";
+	const end = Math.floor(Date.now() / 1000);
+	const payload = {
+		namespace: "system",
+		start_time: String(end - 86_400),
+		end_time: String(end),
+		step: "86400s",
+		filter: "",
+		group_by: ["DNS_ZONE_NAME"],
+	};
+	const requestChart = { ...payload, step: "0s", group_by: ["RESPONSE_CODE"] };
+	const requestLogs = {
+		namespace: payload.namespace,
+		start_time: payload.start_time,
+		end_time: payload.end_time,
+		filter: '{RESPONSE_CODE=~"NOERROR|SERVFAIL|NXDOMAIN|REFUSED|FORMERR|NOTAUTH"}',
+	};
+	let current = path;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ metrics: [] });
+		}) as typeof fetch,
+	});
+	const send = async (target: string, body: unknown = payload, method = "POST") => {
+		const reply = await fetch(proxy.origin + target, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(scope + endpoint)).toBe(200);
+		expect(await send(scope + endpoint, { ...payload, step: "auto", group_by: ["QUERY_TYPE"], limit: 6 })).toBe(200);
+		expect(await send(scope + endpoint, { ...payload, limit: 100 })).toBe(400);
+		expect(await send(scope + endpoint, { ...payload, namespace: "other" })).toBe(400);
+		expect(await send(scope + endpoint, { ...payload, filter: "unsupported" })).toBe(400);
+		expect(await send(scope + endpoint, { ...payload, start_time: String(end - 172_800) })).toBe(400);
+		expect(await send(scope + endpoint, { ...payload, group_by: ["NAME"] })).toBe(400);
+		expect(await send(scope + endpoint, payload, "PUT")).toBe(405);
+		expect(await send(scope + endpoint.replace("/system/", "/other/"))).toBe(405);
+		expect(await send(scope + endpoint + "?outside=true")).toBe(405);
+		expect(await send(scope + logs, requestLogs)).toBe(405);
+		expect(await send(scope + endpoint, requestChart)).toBe(400);
+		current = requests;
+		expect(await send(scope + endpoint, requestChart)).toBe(200);
+		expect(await send(scope + endpoint, payload)).toBe(400);
+		expect(await send(scope + logs, requestLogs)).toBe(200);
+		expect(await send(scope + logs, { ...requestLogs, filter: "" })).toBe(400);
+		expect(await send(scope + logs, { ...requestLogs, limit: 100 })).toBe(400);
+		current = HOME;
+		expect(await send(scope + endpoint)).toBe(405);
+		expect(await send(scope + logs, requestLogs)).toBe(405);
+		expect(forwarded).toEqual([
+			...Array(3).fill(`POST ${upstream}${scope}${endpoint}`),
+			`POST ${upstream}${scope}${logs}`,
+		]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});

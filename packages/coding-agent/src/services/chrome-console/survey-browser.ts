@@ -4,6 +4,7 @@ import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
+import { dnsPerformanceReadPaths, dnsPerformanceRoute } from "./dns-performance-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -803,7 +804,9 @@ export async function visitSurveyPage(target: Target) {
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
 	const transitLanding = transitUsageLanding(path);
 	const transitReads = transitLanding ? transitUsageReadPaths(prefix) : undefined;
-	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? transitReads;
+	const dnsPaths = dnsPerformanceRoute(path) ? dnsPerformanceReadPaths(prefix, path) : undefined;
+	const dnsControlReads = dnsPaths ? dnsPerformanceReadPaths(prefix) : undefined;
+	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths ?? transitReads ?? dnsControlReads;
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
 		? `${prefix}/api/shape/bot/custom/namespaces/${botDeploymentNamespace}/bot_deployments`
@@ -849,6 +852,9 @@ export async function visitSurveyPage(target: Target) {
 	};
 	let collecting = true;
 	let action = "navigation";
+	const pendingDnsReads = new Map<HTTPRequest, string>();
+	let dnsReadsRequested = 0;
+	let dnsReadsInspected = 0;
 	const responseGaps = new Set(progress.responseGaps);
 	let currentResponseGap = false;
 	let responseEvidenceKey = "navigation";
@@ -876,6 +882,10 @@ export async function visitSurveyPage(target: Target) {
 			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
 		)
 			return;
+		if (dnsControlReads?.includes(path) && request.method() === "POST") {
+			dnsReadsRequested++;
+			pendingDnsReads.set(request, responseEvidenceKey);
+		}
 		pending.add(request);
 		activity = performance.now();
 	};
@@ -965,6 +975,14 @@ export async function visitSurveyPage(target: Target) {
 					if (navigation === navigationId && reply.status === 200 && reply.jsonReferences && matchingRead) {
 						inspectedReads.add(source.pathname);
 					}
+					if (
+						request &&
+						matchingRead &&
+						reply.status === 200 &&
+						reply.jsonReferences &&
+						pendingDnsReads.delete(request)
+					)
+						dnsReadsInspected++;
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
 				} catch {
@@ -984,6 +1002,7 @@ export async function visitSurveyPage(target: Target) {
 		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
+		for (const key of pendingDnsReads.values()) responseGaps.add(key);
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
 			result,
@@ -1013,6 +1032,7 @@ export async function visitSurveyPage(target: Target) {
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths ? { exactAuditLogReads: inspectedReads.size } : {}),
+			...(dnsPaths ? { dnsReadsRequested, dnsReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
@@ -1267,6 +1287,12 @@ export async function visitSurveyPage(target: Target) {
 											: "destination-marker",
 			(snapshot, route) => {
 				if (terminalView(snapshot) !== undefined) return true;
+				if (dnsPaths)
+					return (
+						route === path &&
+						dnsPaths.every(read => inspectedReads.has(read)) &&
+						hasMarker(snapshot, landingTemplate(route), target, exactObjectRead)
+					);
 				if (transitReads)
 					return (
 						route === transitLanding &&

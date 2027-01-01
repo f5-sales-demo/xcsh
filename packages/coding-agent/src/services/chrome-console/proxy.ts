@@ -4,6 +4,7 @@ import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
+import { dnsPerformanceOperation, dnsPerformanceRoute, validDnsPerformanceRead } from "./dns-performance-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
 	ACCESS_LOG_REPORT,
@@ -250,6 +251,12 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
+	const dnsPage =
+		surveyQuery && scopedReport && dnsPerformanceRoute(scopedReport.path) ? scopedReport.currentPage() : undefined;
+	const dnsBase = origin + options.prefix;
+	const dnsRead = dnsPage?.startsWith(dnsBase)
+		? dnsPerformanceOperation(options.prefix, dnsPage.slice(dnsBase.length), target)
+		: undefined;
 	const transitLanding = surveyQuery && scopedReport ? transitUsageLanding(scopedReport.path) : undefined;
 	const transitActive = () => scopedReport?.currentPage() === `${origin}${options.prefix}${transitLanding}`;
 	const transitRequest =
@@ -273,11 +280,20 @@ async function forward(
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
 	const request = transitRequest
 		? { ...transitRequest, jsonBody: "required" as const }
-		: waapRead || auditRead
-			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
-			: graphRead || accessLogRead
-				? consoleRequest(method, target, options.prefix, acceptsHtml)
-				: consoleRequestForMode(method, target, options.prefix, acceptsHtml, options.mode, options.bootstrapReads);
+		: dnsRead
+			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
+			: waapRead || auditRead
+				? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
+				: graphRead || accessLogRead
+					? consoleRequest(method, target, options.prefix, acceptsHtml)
+					: consoleRequestForMode(
+							method,
+							target,
+							options.prefix,
+							acceptsHtml,
+							options.mode,
+							options.bootstrapReads,
+						);
 	if (request === "method-refused") {
 		const message =
 			options.mode === "survey"
@@ -357,6 +373,8 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
+				if (dnsRead && !validDnsPerformanceRead(value as Record<string, unknown>, dnsRead))
+					return refuse(res, 400, "DNS Performance read does not match the selected chart or query window.");
 				if (transitRequest && !validTransitUsageRead(value as Record<string, unknown>, target))
 					return refuse(res, 400, "Transit Usage read does not match the selected report or query shape.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
@@ -375,6 +393,8 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
+	if (dnsRead && scopedReport?.currentPage() !== dnsPage)
+		return refuse(res, 405, "The selected DNS Performance view is no longer active.", "method-refused");
 	if (transitRequest && !transitActive())
 		return refuse(res, 405, "The selected Transit Usage report is no longer active.", "method-refused");
 	if (waapRead && !reportActive())
