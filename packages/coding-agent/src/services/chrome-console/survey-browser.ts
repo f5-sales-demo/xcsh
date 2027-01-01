@@ -4,6 +4,7 @@ import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consoleInventoryRoutes, scopedInventoryCollection } from "../console-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
 import { auditLogQueryPaths, auditLogSurveyScope } from "./audit-survey";
+import { cdnPerformanceNamespace, cdnPerformanceReadPath } from "./cdn-performance-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
 	ACCESS_LOG_REPORT,
@@ -800,6 +801,8 @@ export async function visitSurveyPage(target: Target) {
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditLogQueryPaths(prefix) : undefined;
+	const cdnNamespace = cdnPerformanceNamespace(path);
+	const cdnRead = cdnNamespace ? cdnPerformanceReadPath(prefix, cdnNamespace) : undefined;
 	const readPaths = graphPaths ?? accessLogPaths ?? waapPaths ?? auditPaths;
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
 	const botDeploymentListPath = botDeploymentNamespace
@@ -846,6 +849,9 @@ export async function visitSurveyPage(target: Target) {
 	};
 	let collecting = true;
 	let action = "navigation";
+	const uninspectedCdnReads = new Map<HTTPRequest, string>();
+	let cdnReadsRequested = 0;
+	let cdnReadsInspected = 0;
 	const responseGaps = new Set(progress.responseGaps);
 	let currentResponseGap = false;
 	let responseEvidenceKey = "navigation";
@@ -873,6 +879,10 @@ export async function visitSurveyPage(target: Target) {
 			!["document", "script", "stylesheet", "fetch", "xhr", "other"].includes(request.resourceType())
 		)
 			return;
+		if (path === cdnRead && request.method() === "POST") {
+			cdnReadsRequested++;
+			uninspectedCdnReads.set(request, responseEvidenceKey);
+		}
 		pending.add(request);
 		activity = performance.now();
 	};
@@ -957,6 +967,16 @@ export async function visitSurveyPage(target: Target) {
 					if (navigation === navigationId && reply.status === 200 && reply.jsonReferences && matchingRead) {
 						inspectedReads.add(source.pathname);
 					}
+					if (
+						request &&
+						source.pathname === cdnRead &&
+						!source.search &&
+						reply.status === 200 &&
+						reply.jsonReferences &&
+						uninspectedCdnReads.delete(request)
+					) {
+						cdnReadsInspected++;
+					}
 					for (const job of evidence.discovered) add(job);
 					responses.push({ action: issuedBy, category, outcome: "inspected", references: evidence.references });
 				} catch {
@@ -976,6 +996,8 @@ export async function visitSurveyPage(target: Target) {
 		if (localSessionExpired || Date.now() >= proxy.expires * 1000) throw new SurveySessionExpired();
 		const limited = rateLimit();
 		if (limited) result = { outcome: "rate-limited", retryAfterMs: retryAfterMs(limited.retryAfter, 0) };
+		for (const key of uninspectedCdnReads.values()) responseGaps.add(key);
+		progress.responseGaps = [...responseGaps];
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
 		return {
 			result,
@@ -1001,6 +1023,7 @@ export async function visitSurveyPage(target: Target) {
 			...(requestsTruncated ? { requestSummary: [...requestSummary.values()], requestSummaryTruncated } : {}),
 			exactObjectRead,
 			...(botCoverageInventory ? { botCoverageInventory } : {}),
+			...(cdnRead ? { cdnReadsRequested, cdnReadsInspected } : {}),
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),

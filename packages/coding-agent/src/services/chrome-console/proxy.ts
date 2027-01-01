@@ -4,6 +4,7 @@ import { type Duplex, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { untilAborted } from "@f5-sales-demo/pi-utils";
 import { auditLogQueryPaths, auditLogSurveyScope, validAuditLogRead } from "./audit-survey";
+import { cdnPerformanceNamespace, cdnPerformanceReadPath, validCdnPerformanceRead } from "./cdn-performance-survey";
 import {
 	ACCESS_LOG_NAMESPACE,
 	ACCESS_LOG_REPORT,
@@ -249,10 +250,10 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
-	const activePath =
-		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
-			? scopedReport?.path
-			: undefined;
+	const scopedReportActive = () => scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`;
+	const activePath = surveyQuery && scopedReportActive() ? scopedReport?.path : undefined;
+	const cdnNamespace = activePath ? cdnPerformanceNamespace(activePath) : undefined;
+	const cdnRead = cdnNamespace && target === cdnPerformanceReadPath(options.prefix, cdnNamespace);
 	const graphNamespace = activePath ? siteMapNamespace(activePath) : undefined;
 	const graphRead = graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
 	const accessLogRead = activePath === ACCESS_LOG_REPORT && accessLogQueryPaths(options.prefix).includes(target);
@@ -264,8 +265,10 @@ async function forward(
 	const auditScope = surveyQuery && auditReport ? auditLogSurveyScope(auditReport.path) : undefined;
 	const auditActive = () => auditReport?.currentPage() === `${origin}${options.prefix}${auditReport?.path}`;
 	const auditRead = auditScope && auditActive() && auditLogQueryPaths(options.prefix).includes(target);
-	const request =
-		waapRead || auditRead
+	const cdnRequest = cdnRead ? consoleRequest(method, target, options.prefix, acceptsHtml) : undefined;
+	const request = cdnRequest
+		? { ...cdnRequest, jsonBody: "required" as const }
+		: waapRead || auditRead
 			? consoleRequestForMode(method, target, options.prefix, acceptsHtml, "preview")
 			: graphRead || accessLogRead
 				? consoleRequest(method, target, options.prefix, acceptsHtml)
@@ -349,6 +352,8 @@ async function forward(
 					!validAuditLogRead(value as Record<string, unknown>, auditScope, target.endsWith("/aggregation"))
 				)
 					return refuse(res, 400, "Audit Logs read does not match the selected report or window.");
+				if (cdnNamespace && cdnRequest && !validCdnPerformanceRead(value as Record<string, unknown>, cdnNamespace))
+					return refuse(res, 400, "CDN metrics read does not match the selected namespace or report query.");
 				if (accessLogRead && !validAccessLogQuery(value as Record<string, unknown>))
 					return refuse(
 						res,
@@ -365,6 +370,8 @@ async function forward(
 			headers.set("Content-Type", type);
 		}
 	}
+	if (cdnRequest && !scopedReportActive())
+		return refuse(res, 405, "The selected CDN Performance report is no longer active.", "method-refused");
 	if (waapRead && !reportActive())
 		return refuse(res, 405, "The selected WAAP report is no longer active.", "method-refused");
 	if (auditRead && !auditActive())

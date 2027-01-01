@@ -1328,3 +1328,105 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	25_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"inspects each CDN Performance metrics response independently of the report landing",
+	async () => {
+		const controller = new AbortController();
+		const prefix = "/managed_tenant/fixture";
+		const path =
+			"/web/workspaces/web-app-and-api-protection/namespaces/default/overview/security/cdn/example/performance_monitoring/cdn_performance_request";
+		const endpoint = `${prefix}/api/cdn/namespaces/default/cdn_loadbalancer/metrics`;
+		const catalogue = new SurveyCatalog({
+			routes: [{ template: path, kinds: [], labels: ["CDN Performance"] }],
+			controls: [],
+		});
+		const reads = ["HTTP_VERSION", "TLS_VERSION"].map(group => ({
+			namespace: "default",
+			start_time: "1700000000",
+			end_time: "1700000900",
+			filter: [],
+			field_selector: ["REQUEST_TOTAL_SUM"],
+			group_by: [group],
+			step: "900s",
+		}));
+		let sendReads = true;
+		let failOne = false;
+		let currentPage: () => string | undefined = () => undefined;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path, currentPage: () => currentPage() },
+			fetch: (async (url, init) => {
+				const route = new URL(String(url)).pathname;
+				if (route === endpoint) {
+					const body = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array));
+					return failOne && body.group_by[0] === "TLS_VERSION"
+						? new Response("{", { headers: { "content-type": "application/json" } })
+						: Response.json({ series: [] });
+				}
+				if (route !== prefix + path) return new Response(null, { status: 404 });
+				const script = sendReads
+					? "<script>for (const body of " +
+						JSON.stringify(reads) +
+						") fetch(" +
+						JSON.stringify(endpoint) +
+						', {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body)}).then(r => r.text());</script>'
+					: "";
+				return new Response(`<main><h1>CDN Performance</h1></main>${script}`, {
+					headers: { "content-type": "text/html" },
+				});
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog: catalogue,
+						mode: "managed_support",
+						signal: controller.signal,
+						timeout: { navigation: 5000, action: 2500 },
+						discover: false,
+					});
+				};
+				const verified = await visit();
+				expect(verified.result.outcome).toBe("page-rendered");
+				expect(verified).toMatchObject({
+					cdnReadsRequested: 2,
+					cdnReadsInspected: 2,
+					coverage: { responses: "complete" },
+				});
+				failOne = true;
+				expect(await visit()).toMatchObject({
+					cdnReadsRequested: 2,
+					cdnReadsInspected: 1,
+					coverage: { responses: "gap" },
+				});
+				sendReads = false;
+				expect(await visit()).toMatchObject({
+					cdnReadsRequested: 0,
+					cdnReadsInspected: 0,
+					coverage: { responses: "complete" },
+				});
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
+);
