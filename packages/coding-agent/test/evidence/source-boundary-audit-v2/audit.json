@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "cbda0c7bc43a52ad2a66e17b6db5d52d723b6468",
+  "revision": "e5cc9e6d9cfe2757c0f4d158255bd1f6c8e343ec",
   "fingerprint": "2378f1636c6a0b1a5a7fe5db127f9df53b37724678bfa26a4d66ecb8443c826d",
   "counts": {
     "total": 292,
@@ -11750,6 +11750,7 @@
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/chat-handler-context-paths.test.ts",
         "packages/coding-agent/test/chat-handler-slash-commands.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
         "packages/coding-agent/test/cloudstatus-location.test.ts",

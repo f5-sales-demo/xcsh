@@ -90,7 +90,7 @@ it("requires dedicated SCIM authentication and keeps standard token guidance out
 	expect({ requests, error: result.isError, content: result.content }).toEqual({
 		requests: [],
 		error: true,
-		content: [{ type: "text", text: expect.stringContaining("context scim") }],
+		content: [{ type: "text", text: expect.stringContaining("login scim") }],
 	});
 });
 
