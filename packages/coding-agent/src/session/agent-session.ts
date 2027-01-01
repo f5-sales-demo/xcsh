@@ -365,6 +365,7 @@ import {
 	terraformLoadBalancerExampleUri,
 	validateCapabilitySelection,
 } from "../routing/capability-classification";
+import { explicitChromeConsoleOpenIntent } from "../routing/chrome-console-intent";
 import { recentCloudstatusRequest } from "../routing/cloudstatus-conversation";
 import { CLOUDSTATUS_TOOL_NAME, type CloudstatusRequest, cloudstatusIntent } from "../routing/cloudstatus-intent";
 import {
@@ -9994,12 +9995,14 @@ export class AgentSession {
 		});
 		if (!isCurrent()) return;
 		const groundedOperations: CapabilitySelection[] = retrieval.clauses.flatMap(({ clause, candidates }) => {
+			const explicitConsoleOpen = explicitChromeConsoleOpenIntent(clause.positive);
 			const candidate = candidates.find(
 				candidate =>
 					(clause.cloudstatus && candidate.nativeTool === CLOUDSTATUS_TOOL_NAME) ||
 					((clause.consoleNavigation || clause.consoleWalkthrough) && candidate.nativeTool === "xcsh_console") ||
 					((clause.chromeConsoleFollowup || isChromeConsoleOperation(clause.positive)) &&
-						(isChromeConsoleDependency(candidate) || (!allowInstall && isInstalledChromeConsole(candidate)))),
+						(isChromeConsoleDependency(candidate) ||
+							((!allowInstall || explicitConsoleOpen) && isInstalledChromeConsole(candidate)))),
 			);
 			return candidate ? [{ clause, candidate, alternatives: [] }] : [];
 		});
