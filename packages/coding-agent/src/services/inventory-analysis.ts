@@ -1,4 +1,4 @@
-import type { Context, Model } from "@f5-sales-demo/pi-ai";
+import { ABLITERATION_FLASH_MODEL, type Context, type Model } from "@f5-sales-demo/pi-ai";
 import { prompt } from "@f5-sales-demo/pi-utils";
 import summaryTemplate from "../prompts/system/inventory-fact-summary.md" with { type: "text" };
 import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
@@ -15,12 +15,16 @@ export type AnalyzeInventory = (analysis: InventoryAnalysis, signal: AbortSignal
 
 export function inventoryAnalysisMaxTokens(
 	analysis: Pick<InventoryAnalysis, "resourceLabel">,
-	model: Pick<Model, "api" | "reasoning" | "maxTokens">,
+	model: Pick<Model, "api" | "provider" | "id" | "reasoning" | "maxTokens">,
 ): number {
-	// Vertex shares the output budget between reasoning and the JSON answer.
-	if (analysis.resourceLabel === "Origin Pool" && model.api === "google-vertex" && model.reasoning)
-		return Math.min(2048, model.maxTokens);
-	return 540;
+	if (analysis.resourceLabel !== "Origin Pool" || !model.reasoning) return 540;
+	// These utility routes share the completion budget between reasoning and the JSON answer.
+	const sharesBudget =
+		model.api === "google-vertex" ||
+		(model.api === "openai-completions" &&
+			model.provider === "abliteration" &&
+			model.id === ABLITERATION_FLASH_MODEL);
+	return sharesBudget ? Math.min(2048, model.maxTokens) : 540;
 }
 
 export function inventoryReportText(markdown: string): string {

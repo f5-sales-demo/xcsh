@@ -626,9 +626,21 @@ test("reads probe settings only for a currently failing check", async () => {
 	expect(gets.some(path => path.startsWith("healthchecks/"))).toBeFalse();
 });
 
-test("reserves bounded completion space for the reasoning Vertex Origin Pool sidebar", async () => {
-	const vertex = { api: "google-vertex", reasoning: true, maxTokens: 8192 } as const;
-	const liteLLM = { ...vertex, api: "openai-responses" } as const;
+test("reserves bounded completion space for reasoning Origin Pool utility routes", async () => {
+	const vertex = {
+		id: "gemini-helium",
+		provider: "google-vertex",
+		api: "google-vertex",
+		reasoning: true,
+		maxTokens: 8192,
+	} as const;
+	const abliteration = {
+		...vertex,
+		id: "abliterated-model-large-flash",
+		provider: "abliteration",
+		api: "openai-completions",
+	} as const;
+	const liteLLM = { ...vertex, provider: "litellm", api: "openai-responses" } as const;
 	const budgets: number[] = [];
 	const doc = await fixture().document(undefined, async analysis => {
 		budgets.push(
@@ -637,9 +649,13 @@ test("reserves bounded completion space for the reasoning Vertex Origin Pool sid
 			inventoryAnalysisMaxTokens(analysis, { ...vertex, reasoning: false }),
 			inventoryAnalysisMaxTokens(analysis, vertex),
 			inventoryAnalysisMaxTokens(analysis, { ...vertex, maxTokens: 900 }),
+			inventoryAnalysisMaxTokens(analysis, abliteration),
+			inventoryAnalysisMaxTokens(analysis, { ...abliteration, id: "abliterated-model-large-flash-v2" }),
+			inventoryAnalysisMaxTokens(analysis, { ...abliteration, provider: "other-provider" }),
+			inventoryAnalysisMaxTokens({ resourceLabel: "Health Check" }, abliteration),
 		);
 		return analysis.fallback?.();
 	});
 	expect(await doc.analyze?.(signal)).toContain("Configured origin servers");
-	expect(budgets).toEqual([540, 540, 540, 2048, 900]);
+	expect(budgets).toEqual([540, 540, 540, 2048, 900, 2048, 540, 540, 540]);
 });
