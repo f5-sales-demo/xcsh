@@ -46,6 +46,7 @@ import {
 	SurveyFixtureRateLimited,
 } from "../src/services/chrome-console/survey-fixtures";
 import {
+	isNamespaceAlertPoliciesDrawer,
 	NAMESPACE_DETAIL_TEMPLATE,
 	qualifyNamespaceDetail,
 	qualifySupportDetail,
@@ -453,9 +454,13 @@ async function run() {
 					const scoped = catalog.plan(job, namespace, { ...fixtures, [job.template]: qualified.fixture });
 					return scoped ? { target: scoped } : { result: { outcome: "inconclusive" } };
 				}
-				if (target) return { target };
+				const alertNamespaceDrawer = isNamespaceAlertPoliciesDrawer(job.template);
+				if (target && !alertNamespaceDrawer) return { target };
+				const boundNamespace = alertNamespaceDrawer ? catalog.fixtureNamespace(job.template) : undefined;
+				if (alertNamespaceDrawer && (!boundNamespace || !verifiedNamespaces.has(boundNamespace)))
+					return { result: { outcome: "inconclusive" } };
 				const objectKind =
-					job.template === NAMESPACE_DETAIL_TEMPLATE
+					job.template === NAMESPACE_DETAIL_TEMPLATE || alertNamespaceDrawer
 						? "namespace"
 						: job.template === SUPPORT_DETAIL_TEMPLATE && verifiedNamespaces.has("system")
 							? "support_case"
@@ -463,14 +468,20 @@ async function run() {
 								? "virtual_site"
 								: undefined;
 				if (objectKind && client && verifiedNamespaces.size) {
+					const bindingKey = boundNamespace ? "namespace:" + boundNamespace : objectKind;
 					const read =
-						objectBindings.get(objectKind) ??
+						objectBindings.get(bindingKey) ??
 						(objectKind === "namespace"
-							? qualifyNamespaceDetail(client, verifiedNamespaces, tenantIdentity, signal)
+							? qualifyNamespaceDetail(
+									client,
+									boundNamespace ? new Set([boundNamespace]) : verifiedNamespaces,
+									tenantIdentity,
+									signal,
+								)
 							: objectKind === "support_case"
 								? qualifySupportDetail(client, mode, tenant, tenantIdentity, signal)
 								: qualifyVirtualSiteDetail(client, mode, verifiedNamespaces, tenant, tenantIdentity, signal));
-					objectBindings.set(objectKind, read);
+					objectBindings.set(bindingKey, read);
 					const qualified = await read;
 					assertCurrent();
 					await survey.trace({

@@ -34,6 +34,7 @@ import {
 	withoutSurveyViewState,
 } from "./routes";
 import {
+	isNamespaceAlertPoliciesDrawer,
 	NAMESPACE_DETAIL_TEMPLATE,
 	SUPPORT_DETAIL_TEMPLATE,
 	supportDetailReadPath,
@@ -88,6 +89,7 @@ type Structure = {
 	controls: Control[];
 	subjectVerified: boolean;
 	readOnlyDrawerSubject: boolean;
+	drawerFormVisible: boolean;
 	filterRestored: boolean;
 	homeWorkspaceSection?: string[];
 	tableState: number;
@@ -505,6 +507,7 @@ function inspectDocument(
 	// The object editor portal renders the visible dialog outside its host element.
 	const drawer = subject && document.querySelector("vs-stellar-object-editor-overlay") && dialog;
 	let readOnlyDrawerSubject = false;
+	let drawerFormVisible = false;
 	if (subject && drawer && visible(drawer)) {
 		const want = new Set([subject.name, "View", "Form", "JSON"]);
 		const exact = new Set<string>();
@@ -521,12 +524,12 @@ function inspectDocument(
 			)
 				exact.add(value);
 		}
+		drawerFormVisible = exact.has("Form") && exact.has("JSON");
 		// The exact documented GET binds the namespace and resource kind when
 		// the visible dialog renders only the name.
 		readOnlyDrawerSubject =
 			exact.has("View") &&
-			exact.has("Form") &&
-			exact.has("JSON") &&
+			drawerFormVisible &&
 			exact.has(subject.name) &&
 			(!namespaceValues.length || namespaceValues.every(value => value === subject.namespace));
 	}
@@ -605,6 +608,7 @@ function inspectDocument(
 				kindValues.every(value => value === subject.kind),
 		),
 		readOnlyDrawerSubject,
+		drawerFormVisible,
 		filterRestored: labels('[role="status"],[data-testid*="chip"],.mat-chip,.filter-chip', main).some(text =>
 			text.includes(filterValue),
 		),
@@ -1022,10 +1026,17 @@ export async function visitSurveyPage(target: Target) {
 	const botPolicy = botPolicyScope(path, prefix);
 	const defaultPolicyLanding = "/web/workspaces/bot-defense/namespaces/default/manage/bot-policies/endpoint-policy";
 	const systemBotManagement = "/web/workspaces/bot-defense/namespaces/system/manage";
-	const systemBotPolicyFallback = botPolicy?.landing === systemBotManagement + "/bot-policies/endpoint-policy";
+	const requestedBotPolicyRead = botPolicy?.read ?? botDeploymentListPath;
+	const systemBotPolicyFallback =
+		botPolicy?.landing.startsWith(systemBotManagement + "/bot-policies/") || botDeploymentNamespace === "system";
 	const defaultBotPolicyRead = systemBotPolicyFallback
 		? `${prefix}/api/shape/bot/namespaces/default/bot_endpoint_policys`
 		: undefined;
+	const mobileBasePath = "/manage/mobile/mobile-base-configurations";
+	const defaultMobileBase =
+		path === systemBotManagement + "/mobile/mobile-base-configurations"
+			? "/web/workspaces/bot-defense/namespaces/default" + mobileBasePath
+			: undefined;
 	const defaultBotInfrastructure = "/web/workspaces/bot-defense/namespaces/default/manage/bot-infrastructure";
 	const defaultBotSuggestValues =
 		path === systemBotManagement + "/bot-infrastructure"
@@ -1074,14 +1085,32 @@ export async function visitSurveyPage(target: Target) {
 		inspectedReads.has(httpMonitorFallbackList);
 	const scopedRefusalNavigation = new WeakMap<HTTPRequest, number>();
 	const objectReadNavigation = new WeakMap<HTTPRequest, number>();
+	const namespaceAlertLookup =
+		isNamespaceAlertPoliciesDrawer(path) &&
+		target.subject?.kind === "namespace" &&
+		target.subject.name === target.subject.namespace
+			? `${prefix}/api/config/namespaces/${target.subject.namespace}/namespaces`
+			: undefined;
+	let namespaceAlertLookupNotFound = false;
+	const namespaceAlertDrawerBoundary = (route: string, snapshot: Structure) =>
+		route === path &&
+		namespaceAlertLookupNotFound &&
+		!requestSummaryTruncated &&
+		snapshot.drawerFormVisible &&
+		!snapshot.readOnlyDrawerSubject &&
+		!snapshot.subjectVerified;
 	const refusedScopedReads = new Set<string>();
 	const checkedDefaultBotPolicy = (route: string, snapshot: Structure) =>
 		route === defaultPolicyLanding &&
 		defaultBotPolicyRead !== undefined &&
-		botPolicy !== undefined &&
+		requestedBotPolicyRead !== undefined &&
 		inspectedReads.has(defaultBotPolicyRead) &&
-		!inspectedReads.has(botPolicy.read) &&
+		!inspectedReads.has(requestedBotPolicyRead) &&
 		snapshot.botPolicyTableVisible;
+	const checkedDefaultMobileBase = (route: string, snapshot: Structure) =>
+		route === defaultMobileBase &&
+		snapshot.headings.includes("Bot Defense") &&
+		snapshot.breadcrumbs.at(-1) === "Mobile Base Configurations";
 	const checkedDefaultBotInfrastructure = (route: string, snapshot: Structure) =>
 		route === defaultBotInfrastructure &&
 		defaultBotSuggestValues !== undefined &&
@@ -1217,7 +1246,8 @@ export async function visitSurveyPage(target: Target) {
 			new URL(request.url()).search === ""
 		)
 			scopedRefusalNavigation.set(request, navigationId);
-		if (request.method() === "GET" && objectReads.has(path)) objectReadNavigation.set(request, navigationId);
+		if (request.method() === "GET" && (objectReads.has(path) || path === namespaceAlertLookup))
+			objectReadNavigation.set(request, navigationId);
 		if (countedReadPaths.includes(path) && request.method() === "POST") {
 			reportReadsRequested++;
 			pendingReportReads.set(request, responseEvidenceKey);
@@ -1234,13 +1264,22 @@ export async function visitSurveyPage(target: Target) {
 	};
 	const completed = (request: HTTPRequest) => {
 		if (pending.delete(request)) activity = performance.now();
-		if (objectReadNavigation.get(request) === navigationId && request.response()?.status() === 200)
-			exactObjectRead = true;
+		if (objectReadNavigation.get(request) !== navigationId || request.response()?.status() !== 200) return;
+		const path = privatePath(request);
+		if (path && objectReads.has(path)) exactObjectRead = true;
 	};
 	const response = (reply: HTTPResponse) => {
 		const request = reply.request();
 		const path = privatePath(request);
 		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
+		if (
+			path &&
+			path === namespaceAlertLookup &&
+			reply.status() === 404 &&
+			!boundary &&
+			objectReadNavigation.get(request) === navigationId
+		)
+			namespaceAlertLookupNotFound = true;
 		if (
 			path &&
 			boundary === "method-refused" &&
@@ -1439,6 +1478,7 @@ export async function visitSurveyPage(target: Target) {
 			requestsTruncated,
 			...(requestsTruncated ? { requestSummary: [...requestSummary.values()], requestSummaryTruncated } : {}),
 			exactObjectRead,
+			...(namespaceAlertLookup ? { namespaceAlertLookupNotFound } : {}),
 			...(bootstrapScriptFailure ? { bootstrapScriptFailure: true as const } : {}),
 			...(botCoverageInventory ? { botCoverageInventory } : {}),
 			...(cdnRead ? { cdnReadsRequested: reportReadsRequested, cdnReadsInspected: reportReadsInspected } : {}),
@@ -1749,6 +1789,7 @@ export async function visitSurveyPage(target: Target) {
 		responseEvidenceKey = action;
 		currentResponseGap = false;
 		exactObjectRead = false;
+		namespaceAlertLookupNotFound = false;
 		navigationScriptFailure = false;
 		navigationId++;
 		inspectedReads.clear();
@@ -1861,7 +1902,12 @@ export async function visitSurveyPage(target: Target) {
 						snapshot.breadcrumbs.at(-1) === "HTTP Monitors" &&
 						snapshot.breadcrumbs.includes("default")
 					);
-				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
+				if (
+					namespaceNotFound(route) ||
+					terminalView(snapshot) !== undefined ||
+					namespaceAlertDrawerBoundary(route, snapshot)
+				)
+					return true;
 				if (tcp && route === path) {
 					if (tcp.refusedReports.length) return tcpPolicyBoundary(snapshot, route);
 					return (
@@ -1884,6 +1930,7 @@ export async function visitSurveyPage(target: Target) {
 						snapshot.headings.includes("Delivery Resources")
 					);
 				if (defaultBotPolicyRead && route === defaultPolicyLanding) return checkedDefaultBotPolicy(route, snapshot);
+				if (defaultMobileBase && route !== path) return checkedDefaultMobileBase(route, snapshot);
 				if (defaultBotSuggestValues && route === defaultBotInfrastructure)
 					return checkedDefaultBotInfrastructure(route, snapshot);
 				if (botInfrastructureSuggest && route === path)
@@ -2067,6 +2114,13 @@ export async function visitSurveyPage(target: Target) {
 			} as const;
 		}
 		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
+		if (namespaceAlertDrawerBoundary(finalPath, current))
+			return {
+				outcome: "unavailable",
+				landing: template,
+				namespaceAlertPolicyDrawerBoundary: true,
+				current,
+			} as const;
 		if (tcpPolicyBoundary(current, finalPath))
 			return { outcome: "policy-blocked", landing: template, tcpReportPolicyBoundary: true, current } as const;
 		if (httpMonitorDefaultNamespaceBoundary(finalPath))
@@ -2111,8 +2165,15 @@ export async function visitSurveyPage(target: Target) {
 				botDefaultNamespaceBoundary: true,
 				current,
 			} as const;
+		if (checkedDefaultMobileBase(finalPath, current))
+			return {
+				outcome: "unavailable",
+				landing: defaultMobileBase,
+				botDefaultNamespaceBoundary: true,
+				current,
+			} as const;
 		if (checkedDefaultBotPolicy(finalPath, current))
-			return destination === botPolicy?.landing
+			return destination === botPolicy?.landing || botDeploymentNamespace === "system"
 				? ({
 						outcome: "unavailable",
 						landing: defaultPolicyLanding,

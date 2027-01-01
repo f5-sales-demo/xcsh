@@ -53,6 +53,7 @@ export type SurveyResult = {
 	siteMapDefaultNamespaceBoundary?: true;
 	httpMonitorDefaultNamespaceBoundary?: true;
 	tcpReportPolicyBoundary?: true;
+	namespaceAlertPolicyDrawerBoundary?: true;
 	outcome: SurveyOutcome;
 	landing?: string;
 	replay?: SurveyOutcome;
