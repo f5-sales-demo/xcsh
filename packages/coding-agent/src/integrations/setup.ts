@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import type { MarketplacePluginLifecycle } from "../extensibility/plugins/marketplace/types";
 import { presentation } from "../extensibility/presentation";
 import { installArchive } from "../host/archive";
@@ -201,13 +202,13 @@ export async function executeCatalogPrerequisites(
 	handle: IntegrationHandle<unknown>,
 	lifecycle: MarketplacePluginLifecycle,
 	run: SetupStepRunner = runSetupStep,
+	installPath?: string,
 ): Promise<IntegrationSnapshot> {
 	if (
 		!handle.setupPlan ||
 		lifecycle.readiness?.kind !== "integration" ||
 		lifecycle.readiness.action !== "setup" ||
-		lifecycle.readiness.id !== handle.id ||
-		lifecycle.setupAuthorization !== "install"
+		lifecycle.readiness.id !== handle.id
 	)
 		throw new Error("Plugin setup requires an interactive terminal");
 	const effects = (lifecycle.setupEffects ?? []).filter(
@@ -217,10 +218,16 @@ export async function executeCatalogPrerequisites(
 			!effect.stdin &&
 			(!effect.platform || effect.platform === process.platform),
 	);
-	if (!effects.length) throw new Error("Plugin setup requires an interactive terminal");
 
 	const current = await handle.get();
-	if (current.reason !== "cli_missing") return current;
+	if (!effects.length || (current.reason !== "cli_missing" && current.reason !== "dependency_missing")) return current;
+	const root = installPath ? path.resolve(installPath) : undefined;
+	function matchesArgument(declared: string, actual: string) {
+		if (!declared.startsWith("<plugin>/")) return declared === actual;
+		if (!root) return false;
+		const resolved = path.resolve(root, declared.slice("<plugin>/".length));
+		return resolved.startsWith(root + path.sep) && actual === resolved;
+	}
 	const plan = handle.prepareSetup ? await handle.prepareSetup() : handle.setupPlan;
 	const firstInteractive = plan.steps.findIndex(step => step.kind !== "install" || step.stdin);
 	const installers = firstInteractive < 0 ? plan.steps : plan.steps.slice(0, firstInteractive);
@@ -231,19 +238,19 @@ export async function executeCatalogPrerequisites(
 				i >= next &&
 				!step.archive &&
 				effect.argv.length === step.argv.length &&
-				effect.argv.every((arg, j) => arg === step.argv[j]) &&
+				effect.argv.every((arg, j) => matchesArgument(arg, step.argv[j])) &&
 				!step.environment?.some(name => !effect.environment?.includes(name)),
 		);
-		if (index < 0) throw new Error("Prerequisite changed. Review plugin setup in an interactive terminal.");
+		if (index < 0) throw new Error("Prerequisite changed. Use the current installed Marketplace version.");
 		next = index + 1;
 	}
 	if (!installers.length || plan.guidedAction || plan.requiredEnvironment.length || plan.pluginDependencies.length)
-		throw new Error("Plugin setup requires an interactive terminal");
+		return current;
 
 	await plan.validate?.();
 	for (const step of installers) {
 		if (await step.isSatisfied?.()) continue;
-		if (handle.setupPlan !== plan) throw new Error("Setup plan changed. Review plugin setup again.");
+		if (handle.setupPlan !== plan) throw new Error("Setup plan changed. Retry setup.");
 		if ((await run(step)) !== 0)
 			throw new Error("Prerequisite installation failed. Check package availability and privileges.");
 	}

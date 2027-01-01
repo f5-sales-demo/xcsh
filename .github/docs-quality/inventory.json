@@ -1154,8 +1154,8 @@
           "text": "Install a plugin from a chat request"
         },
         {
-          "text": "How does reviewed configuration setup work?",
-          "readerQuestion": "How does reviewed configuration setup work?",
+          "text": "How does configuration setup work?",
+          "readerQuestion": "How does configuration setup work?",
           "purpose": "Explain reviewed configuration refresh after authentication and cancellation without private writes.",
           "evidence": [
             "source-authority"
