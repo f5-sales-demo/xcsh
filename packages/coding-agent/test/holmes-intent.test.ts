@@ -1901,8 +1901,13 @@ for (const family of MODEL_FAMILY_IDS) {
 }
 
 const contextUsageFixture = async (
-	family: "litellm/openai" | "litellm/anthropic" | "openai-codex/openai",
-	api: "openai-responses" | "openai-completions" | "anthropic-messages" | "openai-codex-responses",
+	family:
+		| "litellm/openai"
+		| "litellm/anthropic"
+		| "openai-codex/openai"
+		| typeof VERTEX_FAMILY_ID
+		| typeof ABLITERATION_FAMILY_ID,
+	api: "openai-responses" | "openai-completions" | "anthropic-messages" | "openai-codex-responses" | "google-vertex",
 	maintenance = true,
 	toolNames: string[] = [],
 	prepareExtensions?: (cwd: string) => Promise<string[]>,
@@ -2926,6 +2931,62 @@ test.each([false, true])(
 	},
 	25_000,
 );
+
+test.each([
+	[VERTEX_FAMILY_ID, "google-vertex"],
+	[ABLITERATION_FAMILY_ID, "openai-completions"],
+	["litellm/openai", "openai-responses"],
+] as const)("completes a prepared documentation read on %s", async (family, api) => {
+	const question = "What is a Regional Edge in F5 Distributed Cloud?";
+	const evidence = "A Regional Edge is an F5-operated point of presence. [Reference](https://docs.cloud.f5.com/)";
+	const fixture = await contextUsageFixture(family, api, false, ["xcsh_docs"]);
+	const { session } = fixture;
+	const docs = session.getPreparedTool("xcsh_docs");
+	if (!docs) throw new Error("Expected the built-in documentation tool");
+	const lookup = vi.spyOn(docs, "execute").mockResolvedValue({
+		content: [{ type: "text", text: evidence }],
+		details: { source: "f5", status: "ok", passages: [], gaps: [] },
+	});
+	try {
+		session.agent.streamFn = (model, context) => {
+			if (context.systemPrompt?.includes("Select registered capabilities")) {
+				const operations = [{ clause: 1, id: "native:xcsh_docs", evidence: question }];
+				return fixtureStream(fixtureReply(model, [{ type: "text", text: JSON.stringify({ operations }) }]));
+			}
+			expect(model.api).toBe(api);
+			expect(context.tools).toBeUndefined();
+			expect(context.messages.at(-1)).toMatchObject({
+				role: "toolResult",
+				toolName: "xcsh_docs",
+				content: [{ type: "text", text: evidence }],
+			});
+			const lookupComplete = context.systemPrompt?.includes(
+				"The documentation lookup for the latest request is complete.",
+			);
+			if (!lookupComplete) {
+				// A model can repeat the completed read when the answer prompt still calls for discovery.
+				return fixtureStream(
+					fixtureReply(
+						model,
+						[{ type: "toolCall", id: "repeated-docs", name: "xcsh_docs", arguments: { query: question } }],
+						"toolUse",
+					),
+				);
+			}
+			return fixtureStream(fixtureReply(model, [{ type: "text", text: evidence }]));
+		};
+		await session.prompt(question);
+		expect(lookup).toHaveBeenCalledTimes(1);
+		expect(session.messages.at(-1)).toMatchObject({
+			role: "assistant",
+			stopReason: "stop",
+			content: [{ type: "text", text: evidence }],
+		});
+	} finally {
+		lookup.mockRestore();
+		await fixture.close();
+	}
+});
 
 test("answers the catalog part when a compound turn has no verified documentation", async () => {
 	const navigation = "I need the breadcrumb for TLS Certificates";
