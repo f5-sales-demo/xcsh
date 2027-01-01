@@ -72,7 +72,13 @@ export function qualifiedCloudstatusRoute(family: ModelFamilyId, routes: FamilyR
 	if (modelSelector(model) !== qualified.selector || model.api !== qualified.api) return;
 	try {
 		const effort = toReasoningEffort(resolveThinkingLevelForModel(model, qualified.thinking));
-		if (effort === qualified.effort) return { model, effort };
+		if (effort === qualified.effort)
+			return {
+				model,
+				effort,
+				// The preview uses the matching route with a separately versioned prompt.
+				selectDetails: process.env.XCSH_CLOUDSTATUS_RELEVANCE_PREVIEW === "1",
+			};
 	} catch {
 		// The route's supported effort changed after qualification.
 	}
