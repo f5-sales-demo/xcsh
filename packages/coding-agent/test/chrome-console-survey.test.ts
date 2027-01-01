@@ -762,3 +762,55 @@ test.each(["", prefix])("permits the exact Billing and Device Intelligence docum
 		expect(surveyConsoleRequest("GET", target, scope, true)).toBeUndefined();
 	}
 });
+
+test.each(["", prefix])("scopes the Bot Defense report history read (%s)", async scope => {
+	const controller = new AbortController();
+	const page = "/web/workspaces/bot-defense/namespaces/example/manage/reports/report_history";
+	const api = "/api/report/namespaces/example/report_configs/list-reports-history";
+	const forwarded: string[] = [];
+	let current = page;
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path: page, currentPage: (): string => proxy.origin + scope + current },
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ reports: [] });
+		}) as typeof fetch,
+	});
+	const body = { namespace: "example", include_all: true };
+	const send = async (path: string, value: unknown = body, method = "POST") => {
+		const response = await fetch(proxy.origin + path, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(value),
+		});
+		await response.arrayBuffer();
+		return response.status;
+	};
+	try {
+		expect(await send(scope + api)).toBe(200);
+		expect(await send(scope + api, { ...body, namespace: "outside" })).toBe(400);
+		expect(await send(scope + api, { ...body, include_all: false })).toBe(400);
+		expect(await send(scope + api, { ...body, extra: true })).toBe(400);
+		expect(await send(scope + api, [body])).toBe(400);
+		expect(await send(scope + api.replace("/example/", "/outside/"))).toBe(405);
+		expect(await send(scope + api + "?extra=true")).toBe(405);
+		expect(await send(scope + api, body, "PUT")).toBe(405);
+		expect(await send("/managed_tenant/outside" + api)).toBe(405);
+		current = HOME;
+		expect(await send(scope + api)).toBe(405);
+		expect(forwarded).toEqual([`POST ${upstream}${scope}${api}`]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
