@@ -139,6 +139,9 @@ const botCoverageReadiness = "bot-report-inventory-and-panel";
 const httpMonitorCollection = "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors";
 const botDeploymentStatusRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
+const dataReceiversPath = "/web/workspaces/data-intelligence/manage/data_delivery";
+const dataReceiversCollection = /^\/api\/data-intelligence\/namespaces\/[a-z0-9][a-z0-9-]{0,62}\/receivers$/;
+
 const botDeploymentStatusHeaders = [
 	"Date",
 	"Bot Infrastructure",
@@ -832,6 +835,7 @@ async function readScopedInventory(target: Target, namespace: string, collection
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
+	const dataReceivers = path === dataReceiversPath && template === dataReceiversPath;
 	const namespaceDetail = template === NAMESPACE_DETAIL_TEMPLATE && target.subject?.kind === "namespace";
 	const namespaceNotFound = (route: string) => namespaceDetail && route === "/web/page_not_found";
 	const casePath =
@@ -1144,6 +1148,11 @@ export async function visitSurveyPage(target: Target) {
 								(source.pathname === httpMonitorList &&
 									(!source.search ||
 										(source.searchParams.size === 1 && source.searchParams.has("report_fields")))))) ||
+						(dataReceivers &&
+							method === "GET" &&
+							dataReceiversCollection.test(source.pathname.slice(prefix.length)) &&
+							(!source.search ||
+								(source.searchParams.size === 1 && source.searchParams.has("report_fields")))) ||
 						(method === "GET" &&
 							source.pathname === botPolicy?.read &&
 							source.searchParams.size === 1 &&
@@ -1261,6 +1270,7 @@ export async function visitSurveyPage(target: Target) {
 				: {}),
 			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
 			...(supportRead ? { supportDetailInspected: inspectedReads.has(supportRead) } : {}),
+			...(dataReceivers ? { dataReceiversListInspected: inspectedReads.size > 0 } : {}),
 			...(botDeploymentListPath ? { botDeploymentListInspected: inspectedReads.has(botDeploymentListPath) } : {}),
 			...(atiReads
 				? {
@@ -1565,10 +1575,18 @@ export async function visitSurveyPage(target: Target) {
 										? "audit-log-panel-and-reads"
 										: botPolicy
 											? "bot-policy-panel-and-list"
-											: "destination-marker",
+											: dataReceivers
+												? "data-receivers-panel-and-list"
+												: "destination-marker",
 			(snapshot, route) => {
 				if (namespaceNotFound(route) || terminalView(snapshot) !== undefined) return true;
 				if (siteMapDefaultNamespaceBoundary(route)) return true;
+				if (dataReceivers)
+					return (
+						route === dataReceiversPath &&
+						inspectedReads.size > 0 &&
+						snapshot.breadcrumbs.slice(-3).join("/") === "Data Intelligence/Manage/Data Receivers"
+					);
 				if (httpMonitorList && route === path && snapshot.httpMonitorEmptyState)
 					return snapshot.breadcrumbs.at(-1) === "HTTP Monitors" && inspectedReads.has(httpMonitorList);
 				if (billingRead && billingOverview)
@@ -1702,6 +1720,14 @@ export async function visitSurveyPage(target: Target) {
 				current,
 			} as const;
 
+		const normalized = landingTemplate(finalPath);
+		if (normalized !== template) {
+			if (!(recoverBotPolicyScope && destination === path && finalPath === defaultPolicyLanding))
+				add({ template: normalized, path: finalPath });
+			return { outcome: "redirect", landing: normalized, current } as const;
+		}
+		const terminal = terminalView(current);
+		if (terminal) return { outcome: terminal, current } as const;
 		if (httpMonitorNamespace && finalPath === path && current.httpMonitorEmptyState) {
 			httpMonitorInventory ??= readScopedInventory(target, httpMonitorNamespace, httpMonitorCollection);
 			const evidence = await httpMonitorInventory;
@@ -1714,14 +1740,6 @@ export async function visitSurveyPage(target: Target) {
 			if (!evidence?.empty) return { outcome: "inconclusive" } as const;
 			httpMonitorEmptyInventoryVerified = true;
 		}
-		const normalized = landingTemplate(finalPath);
-		if (normalized !== template) {
-			if (!(recoverBotPolicyScope && destination === path && finalPath === defaultPolicyLanding))
-				add({ template: normalized, path: finalPath });
-			return { outcome: "redirect", landing: normalized, current } as const;
-		}
-		const terminal = terminalView(current);
-		if (terminal) return { outcome: terminal, current } as const;
 		if (botCoverageInventory?.empty && current.botCoverageNoApplications)
 			return { outcome: "fixture-unavailable", current } as const;
 		return { outcome: target.subject ? "subject-verified" : "page-rendered", current } as const;
