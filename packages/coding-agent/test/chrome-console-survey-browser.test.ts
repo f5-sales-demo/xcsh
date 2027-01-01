@@ -573,6 +573,86 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies the Load Balancer panel and all three scoped read responses without clicking Add",
+	async () => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/distributed-apps/namespaces/default/load_balancers/http";
+		const graph = "/api/data/namespaces/default/graph/service";
+		const security = "/api/data/namespaces/default/app_security/events/aggregation";
+		const list = "/api/config/namespaces/default/http_loadbalancers";
+		let currentPage: () => string | undefined = () => undefined;
+		let button = true;
+		let graphStatus = 200;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path, currentPage: () => currentPage() },
+			fetch: (async url => {
+				const requested = new URL(String(url)).pathname;
+				if (requested === graph) return Response.json({}, { status: graphStatus });
+				if (requested === security || requested === list) return Response.json({});
+				if (requested !== path) return new Response(null, { status: 404 });
+				return new Response(
+					`<main><h1>Distributed Apps</h1>
+					${button ? "<button onclick='window.addClicked=true'>Add HTTP Load Balancer</button>" : ""}</main>
+					<script>
+						window.addClicked = false;
+						fetch("${list}?report_fields=");
+						for (const [endpoint, body] of [
+							["${graph}", {field_selector:{},start_time:"1798718400",end_time:"1798722000"}],
+							["${security}",{namespace:"default",query:"",aggs:{},start_time:"2026-12-30T12:00:00Z",end_time:"2026-12-31T12:00:00Z"}]
+						]) fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix: "",
+						path,
+						template: path,
+						catalog,
+						mode: "direct",
+						signal: controller.signal,
+						timeout: { navigation: 3500, action: 4000 },
+					});
+				};
+				const initial = await visit();
+				expect(initial).toMatchObject({
+					result: { outcome: "page-rendered" },
+					loadBalancerBootstrapReadsInspected: 2,
+					loadBalancerListInspected: true,
+				});
+				expect(await browser.page.evaluate("window.addClicked")).toBe(false);
+				button = false;
+				expect((await visit()).result.outcome).toBe("inconclusive");
+				button = true;
+				graphStatus = 404;
+				expect((await visit()).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"verifies the Site Map from its visible panel and both scoped graph reads",
 	async () => {
 		const controller = new AbortController();
