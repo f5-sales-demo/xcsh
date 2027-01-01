@@ -137,6 +137,19 @@ export function inventoryCardRowNamespace(card: InventoryCard, row: number, rout
 	);
 }
 
+export function inventoryFileCollectionNamespace(card: InventoryCard, route: ConsoleInventoryRoute | undefined) {
+	const { namespace, namespaceScope } = card.query;
+	if (
+		route?.reader?.kind === "openapi-files" &&
+		route.scope.kind === "namespace" &&
+		namespaceScope !== "all" &&
+		namespace &&
+		namespace !== "shared" &&
+		isNamespaceName(namespace)
+	)
+		return namespace;
+}
+
 export const originPoolRoutes = routes.filter(isOriginPoolRoute);
 export const tcpInventoryRoute = routes.find(
 	route => route.reader?.kind === "collection" && route.reader.path === TCP_LOAD_BALANCER_COLLECTION_PATH,
