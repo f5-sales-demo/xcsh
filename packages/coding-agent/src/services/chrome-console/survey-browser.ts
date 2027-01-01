@@ -931,6 +931,8 @@ export async function visitSurveyPage(target: Target) {
 	const captures = new Set<Promise<void>>();
 	let activity = performance.now();
 	let exactObjectRead = false;
+	let navigationScriptFailure = false;
+	let bootstrapScriptFailure = false;
 	const requestSummary = new Map<string, RequestStatus & { count: number }>();
 	let requestsTruncated = false;
 	let requestSummaryTruncated = false;
@@ -1061,6 +1063,7 @@ export async function visitSurveyPage(target: Target) {
 			currentResponseGap = true;
 		}
 		if (boundary === "session-expired") localSessionExpired = true;
+		if (path && request.resourceType() === "script" && reply.status() >= 500) navigationScriptFailure = true;
 		record({
 			method: request.method(),
 			resource: request.resourceType(),
@@ -1224,6 +1227,7 @@ export async function visitSurveyPage(target: Target) {
 			requestsTruncated,
 			...(requestsTruncated ? { requestSummary: [...requestSummary.values()], requestSummaryTruncated } : {}),
 			exactObjectRead,
+			...(bootstrapScriptFailure ? { bootstrapScriptFailure: true as const } : {}),
 			...(botCoverageInventory ? { botCoverageInventory } : {}),
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
@@ -1494,6 +1498,7 @@ export async function visitSurveyPage(target: Target) {
 		responseEvidenceKey = action;
 		currentResponseGap = false;
 		exactObjectRead = false;
+		navigationScriptFailure = false;
 		navigationId++;
 		inspectedReads.clear();
 		refusedDefaultGraphs.clear();
@@ -1694,7 +1699,19 @@ export async function visitSurveyPage(target: Target) {
 		);
 		const finalPath = landing();
 		if (!finalPath) return { outcome: "policy-blocked" } as const;
-		if (!current) return { outcome: target.subject ? "subject-unconfirmed" : "inconclusive" } as const;
+		if (!current) {
+			const observed = readiness.at(-1)?.observed;
+			bootstrapScriptFailure = Boolean(
+				navigationScriptFailure &&
+					observed &&
+					!observed.headings.length &&
+					!observed.breadcrumbs.length &&
+					!observed.tableHeaders.length,
+			);
+			return {
+				outcome: target.subject && !bootstrapScriptFailure ? "subject-unconfirmed" : "inconclusive",
+			} as const;
+		}
 		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
 		if (siteMapDefaultNamespaceBoundary(finalPath))
 			return {

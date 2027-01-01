@@ -139,6 +139,36 @@ test("defers a first inconclusive visit and still reopens it through the checkpo
 	}
 });
 
+test("retries a known transport gap once within the visit budget", async () => {
+	const signal = new AbortController().signal;
+	const attemptLog: number[] = [];
+	const resolved = await surveyAttempts(
+		async attempt => {
+			attemptLog.push(attempt);
+			return {
+				result: { outcome: attempt ? ("page-rendered" as const) : ("inconclusive" as const) },
+				transport: !attempt,
+			};
+		},
+		signal,
+		{ deferInconclusive: true, retryTransport: receipt => receipt.transport },
+	);
+	expect(attemptLog).toEqual([0, 1]);
+	expect(resolved.result.outcome).toBe("page-rendered");
+
+	attemptLog.length = 0;
+	const incomplete = await surveyAttempts(
+		async attempt => {
+			attemptLog.push(attempt);
+			return { result: { outcome: "page-rendered" as const }, transport: true };
+		},
+		signal,
+		{ retryTransport: receipt => receipt.transport },
+	);
+	expect(attemptLog).toEqual([0, 1]);
+	expect(incomplete.transport).toBe(true);
+});
+
 test("a discovery pass reopens successful routes and repeats after adding a new route", async () => {
 	const root = await mkdtemp(join(tmpdir(), "xcsh-survey-fixture-"));
 	const identity = { mode: "direct" as const, target: "fixture", baseline: "fixture", fixtureRevision: "fixture" };

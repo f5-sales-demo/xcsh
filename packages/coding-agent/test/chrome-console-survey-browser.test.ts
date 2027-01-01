@@ -265,6 +265,74 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"distinguishes a failed drawer script from a loaded subject mismatch",
+	async () => {
+		const controller = new AbortController();
+		const list = "/web/workspaces/example/namespaces/default/origin-pools";
+		const template = `${list}(overlay:object-editor;mode=view;name={name};namespace=default;objectType=origin_pool)`;
+		const plans = new SurveyCatalog({
+			routes: [{ template, labels: [], kinds: ["origin_pool"], object_view: true }],
+			controls: [],
+		});
+		const plan = plans.plan({ template }, "default", { origin_pool: { namespace: "default", name: "sample" } })!;
+		let status = 503;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async input => {
+				const path = new URL(String(input)).pathname;
+				if (path === "/cdn/drawer.js")
+					return new Response('document.body.innerHTML = "<h1>Other object</h1>"', {
+						status,
+						headers: { "content-type": "application/javascript" },
+					});
+				if (path === list)
+					return new Response('<body></body><script src="/cdn/drawer.js"></script>', {
+						headers: { "content-type": "text/html" },
+					});
+				return new Response(null, { status: 404 });
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						...plan,
+						page: browser.page,
+						proxy,
+						prefix: "",
+						template,
+						catalog: plans,
+						mode: "direct",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2_500, action: 2_500 },
+					});
+				};
+				const interrupted = await visit();
+				expect(interrupted.result.outcome).toBe("inconclusive");
+				expect(interrupted.bootstrapScriptFailure).toBe(true);
+				status = 200;
+				const wrongSubject = await visit();
+				expect(wrongSubject.result.outcome).toBe("subject-unconfirmed");
+				expect(wrongSubject.bootstrapScriptFailure).toBeUndefined();
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"resumes a native pager with different rows after reload",
 	async () => {
 		const controller = new AbortController();
