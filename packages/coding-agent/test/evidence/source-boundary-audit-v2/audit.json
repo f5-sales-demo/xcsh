@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "8f09b3863b35830cb62d965454945aaeb87237b0",
+  "revision": "9082ff934ac9648e3cc0918659c43671d000a9d4",
   "fingerprint": "d8197e54e1a5fbdc8e3ed990192eeceb786b8aad6b8cdebb449edb14cb778ed0",
   "counts": {
     "total": 292,
@@ -678,6 +678,7 @@
         "packages/coding-agent/test/native-api-masking.test.ts",
         "packages/coding-agent/test/native-before-agent-start-failure.test.ts",
         "packages/coding-agent/test/native-lifecycle-acceptance.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/package-build-cleanup.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
         "packages/coding-agent/test/plan-mode-thinking-level.test.ts",
