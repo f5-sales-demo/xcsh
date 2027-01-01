@@ -1,4 +1,5 @@
-import type { Context } from "@f5-sales-demo/pi-ai";
+import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import { ABLITERATION_FLASH_MODEL, type Context, type Model } from "@f5-sales-demo/pi-ai";
 import { prompt } from "@f5-sales-demo/pi-utils";
 import summaryTemplate from "../prompts/system/inventory-fact-summary.md" with { type: "text" };
 import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
@@ -12,6 +13,26 @@ export interface InventoryAnalysis {
 }
 
 export type AnalyzeInventory = (analysis: InventoryAnalysis, signal: AbortSignal) => Promise<string | undefined>;
+
+export function inventoryAnalysisModelOptions(
+	analysis: Pick<InventoryAnalysis, "resourceLabel">,
+	model: Pick<Model, "api" | "provider" | "id" | "reasoning" | "maxTokens" | "thinking">,
+) {
+	const defaults = { maxTokens: 540, thinkingLevel: ThinkingLevel.Low };
+	if (analysis.resourceLabel !== "Origin Pool" || !model.reasoning) return defaults;
+	// Vertex counts reasoning and answer tokens against one output limit.
+	if (model.api === "google-vertex") return { ...defaults, maxTokens: Math.min(2048, model.maxTokens) };
+	// The Flash utility can spend even a larger allowance entirely on reasoning.
+	// This structured summary already receives verified facts and has a separate grounded fallback.
+	if (
+		model.api === "openai-completions" &&
+		model.provider === "abliteration" &&
+		model.id === ABLITERATION_FLASH_MODEL &&
+		model.thinking?.supportedLevels.some(level => level.effort === "none")
+	)
+		return { ...defaults, thinkingLevel: ThinkingLevel.Off };
+	return defaults;
+}
 
 export function inventoryReportText(markdown: string): string {
 	// The sidebar displays labels. Console destinations are transport metadata.
