@@ -444,6 +444,9 @@ describe("Chrome Console routing", () => {
 			"Use the Chrome Console tool chrome_console to open XC Console Home and then Audit Logs for the past week. " +
 			"Take a screenshot after each navigation. Use read-only navigation and include both saved links.";
 		const request = analyzeCapabilityRequest(question);
+		expect(request.clauses[0]?.text).toBe(
+			"Use the Chrome Console tool chrome_console to open XC Console Home and then Audit Logs for the past week",
+		);
 		const retrieval = retrieve(request, chromeNeighbors, rankChromeTools);
 		expect(retrieval.clauses[0]?.candidates).toEqual([chrome]);
 		expect(retrieval.clauses[0]?.candidates[0]?.capability).toBeUndefined();
@@ -457,6 +460,17 @@ describe("Chrome Console routing", () => {
 			chromeConsole,
 		]);
 	});
+	test.each([
+		'"Use chrome_console to open XC Console Home" and then Audit Logs for the past week.',
+		"Do not use chrome_console to open XC Console Home and then Audit Logs for the past week.",
+		"Use chrome_console to open XC Console Home and then Audit Logs link for the past week.",
+		"Use chrome_console to open XC Console Home and then list GitHub pull requests.",
+	])("preserves the clause boundary for %s", question => {
+		expect(analyzeCapabilityRequest(question).clauses.every(clause => !clause.text.includes(" and then "))).toBe(
+			true,
+		);
+	});
+
 	test.each([
 		"Could you bring up the F5 Distributed Cloud Console home page?",
 		"Take me to XC Console Home in Chrome",
