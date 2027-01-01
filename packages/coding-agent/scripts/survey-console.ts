@@ -37,6 +37,8 @@ import {
 } from "../src/services/chrome-console/survey-browser";
 import { loadSurveyCatalogue } from "../src/services/chrome-console/survey-catalog-release";
 import {
+	confirmProtectedDomainIdentityBoundary,
+	PROTECTED_DOMAIN_DRAWER,
 	prepareSurveyFixtures,
 	qualifyCdnPerformanceFixture,
 	SurveyFixtureRateLimited,
@@ -80,7 +82,7 @@ const usage =
 	"bun packages/coding-agent/scripts/survey-console.ts --profile SELECTOR --tenant SLUG " +
 	"--mode direct|managed_support --state-dir PRIVATE_DIRECTORY [--catalog PATH] " +
 	"[--namespace NAME [--prepare-fixtures] | --tenant-wide | --inventory] [--seed-file PATH] [--responses | --bootstrap-reads] " +
-	"[--fixtures PATH] [--screenshots] [--max-routes COUNT [--defer-inconclusive] | --route TEMPLATE [--max-pages COUNT] [--rescan [--restart-controls]]]";
+	"[--fixtures PATH] [--screenshots] [--max-routes COUNT [--defer-inconclusive] | --route TEMPLATE [--route TEMPLATE ...] [--max-pages COUNT] [--rescan [--restart-controls]]]";
 
 class SurveyError extends Error {}
 
@@ -145,7 +147,7 @@ async function run() {
 			"max-routes": { type: "string" },
 			"defer-inconclusive": { type: "boolean" },
 			"max-pages": { type: "string" },
-			route: { type: "string" },
+			route: { type: "string", multiple: true },
 			rescan: { type: "boolean" },
 			"restart-controls": { type: "boolean" },
 		},
@@ -157,7 +159,7 @@ async function run() {
 	const { profile, tenant, mode, catalog: input, "state-dir": stateDir } = values;
 	const limit = values["max-routes"];
 	const maxPages = values["max-pages"] === undefined ? undefined : Number(values["max-pages"]);
-	const max = values.route ? 1 : limit === undefined ? Infinity : Number(limit);
+	const max = values.route?.length ?? (limit === undefined ? Infinity : Number(limit));
 	if (
 		!profile ||
 		!tenant ||
@@ -174,7 +176,7 @@ async function run() {
 				values.inventory ||
 				values.responses ||
 				values["bootstrap-reads"])) ||
-		(values.screenshots && (!values.route || values.responses)) ||
+		(values.screenshots && (values.route?.length !== 1 || values.responses)) ||
 		(values.route && limit) ||
 		(values["defer-inconclusive"] && (!limit || values.responses)) ||
 		(values.rescan && (!values.route || values.responses)) ||
@@ -325,16 +327,12 @@ async function run() {
 		try {
 			if (Object.values(survey.state.results).some(result => result.retryAt && result.retryAt > Date.now()))
 				throw new SurveyError("The saved rate-limit retry window has not ended.");
-			const selectedJob: SurveyVisit | undefined = values.route
-				? values.rescan
-					? survey.pendingDiscovery(values.route)
-					: survey.state.jobs.find(job => job.template === values.route)
-				: undefined;
-			if (values.route && !selectedJob)
+			const selectedJobs = values.route ? survey.selectVisits(values.route, values.rescan) : undefined;
+			if (values.route && !selectedJobs)
 				throw new SurveyError(
 					values.rescan ? "The route has no pending discovery visit." : "The route is not in this survey queue.",
 				);
-			if (!selectedJob && !survey.next()) {
+			if (!selectedJobs && !survey.next()) {
 				console.log(
 					JSON.stringify({
 						mode,
@@ -355,6 +353,27 @@ async function run() {
 				job: SurveyVisit,
 			): Promise<{ target?: NonNullable<ReturnType<SurveyCatalog["plan"]>>; result?: SurveyResult }> => {
 				const target = catalog.plan(job, namespace, fixtures);
+				if (!target && client && sweepScope === "default" && job.template === PROTECTED_DOMAIN_DRAWER) {
+					const boundary = await confirmProtectedDomainIdentityBoundary(
+						client,
+						mode,
+						{ namespace: sweepScope, tenant, tenantId: tenantIdentity },
+						signal,
+					);
+					assertCurrent();
+					if (boundary?.outcome === "rate-limited" || boundary?.outcome === "access-denied")
+						return { result: boundary };
+					if (boundary?.outcome === "policy-blocked") {
+						await survey.trace({ mode, template: job.template, phase: "fixture-identity-boundary", ...boundary });
+						return { result: { outcome: boundary.outcome, protectedDomainInventoryIdentityBoundary: true } };
+					}
+					if (boundary?.outcome === "fixture-unavailable") {
+						const proof = { kind: "protected_domain", outcome: "empty" } as const;
+						await survey.trace({ mode, template: job.template, phase: "fixture-qualification", ...proof });
+						return { result: { outcome: boundary.outcome, fixtureCheck: proof } };
+					}
+					return { result: { outcome: "inconclusive" } };
+				}
 				const billingDetails = job.template === BILLING_USAGE_DETAIL || job.template === BILLING_USAGE_DETAILS;
 				if (billingDetails && client && sweepScope === null) {
 					billingSummary ??= client.readDailyBillingUsageSummary(signal);
@@ -494,7 +513,7 @@ async function run() {
 				if (values.responses) {
 					let completed = 0;
 					while (completed < max) {
-						const job = selectedJob || survey.next();
+						const job = selectedJobs ? selectedJobs[completed] : survey.next();
 						if (!job) break;
 						assertCurrent();
 						const retryAt = survey.state.results[job.template]?.retryAt;
@@ -556,7 +575,7 @@ async function run() {
 				let completed = 0;
 				const attempted = new Set<string>();
 				while (completed < max) {
-					const job = selectedJob || survey.next(attempted);
+					const job = selectedJobs ? selectedJobs[completed] : survey.next(attempted);
 					if (!job) break;
 					attempted.add(job.scan ? `scan:${job.template}` : job.template);
 					assertCurrent();

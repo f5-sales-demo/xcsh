@@ -572,6 +572,111 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	30_000,
 );
 
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
+	"verifies system Bot Defense fallbacks with their exact default reads (%s)",
+	async prefix => {
+		const controller = new AbortController();
+		const base = "/web/workspaces/bot-defense/namespaces/";
+		const roles = "/manage/bot-policies/endpoint-policy";
+		const infrastructure = "/manage/bot-infrastructure";
+		const policyList = "/api/shape/bot/namespaces/default/bot_endpoint_policys";
+		const suggest = "/api/shape/bot/namespaces/default/suggest-values";
+		const visited: string[] = [];
+		let servePolicyList = true;
+		let useSuggest = true;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname.slice(prefix.length);
+				if (path === policyList) return Response.json({ items: [] });
+				if (!path.startsWith(base)) return new Response(null, { status: 404 });
+				visited.push(path);
+				if (path.startsWith(base + "system/")) {
+					const defaultPage = path.endsWith(infrastructure) ? infrastructure : roles;
+					return new Response(null, {
+						status: 302,
+						headers: { location: prefix + base + "default" + defaultPage },
+					});
+				}
+				if (path === base + "default" + roles) {
+					return new Response(
+						`<main><h1>Endpoint Policy</h1>
+						<volterra-bot-defense-bot-policies><volterra-common-bot-policy-table-wrapper>Policies</volterra-common-bot-policy-table-wrapper></volterra-bot-defense-bot-policies>
+						</main>${servePolicyList ? `<script>fetch("${prefix + policyList}?report_fields=")</script>` : ""}`,
+						{ headers: { "content-type": "text/html" } },
+					);
+				}
+				return new Response(
+					`<main><h1>Bot Infrastructure</h1></main>
+					${useSuggest ? `<script>fetch("${prefix + suggest}",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});</script>` : ""}`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = async (scope: string, leaf: string) => {
+					const path = base + scope + leaf;
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode: prefix ? "managed_support" : "direct",
+						signal: controller.signal,
+						timeout: { navigation: 3500, action: 4000 },
+					});
+				};
+				for (const leaf of ["/manage/applications", "/manage/bot-policies", roles]) {
+					visited.length = 0;
+					expect(await visit("system", leaf)).toMatchObject({
+						result: {
+							outcome: "unavailable",
+							landing: base + "default" + roles,
+							botDefaultNamespaceBoundary: true,
+						},
+						defaultBotPolicyListInspected: true,
+						botPolicyListInspected: false,
+					});
+					expect(visited).toContain(base + "system" + roles);
+				}
+				expect(await visit("system", infrastructure)).toMatchObject({
+					result: {
+						outcome: "unavailable",
+						landing: base + "default" + infrastructure,
+						botDefaultNamespaceBoundary: true,
+					},
+					defaultBotSuggestValuesRefused: true,
+				});
+				expect((await visit("default", roles)).result.outcome).toBe("page-rendered");
+				expect(await visit("default", infrastructure)).toMatchObject({
+					result: { outcome: "page-rendered", botInfrastructureSuggestPolicyBoundary: true },
+					botInfrastructureSuggestRefused: true,
+				});
+				servePolicyList = false;
+				expect((await visit("system", roles)).result.outcome).toBe("inconclusive");
+				useSuggest = false;
+				expect((await visit("system", infrastructure)).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	35_000,
+);
+
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"verifies the Load Balancer panel and all three scoped read responses without clicking Add",
 	async () => {
