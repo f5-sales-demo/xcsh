@@ -17,20 +17,42 @@ import type { XCSHApiClient } from "./xcsh-api-client";
 import { isNamespaceName } from "./xcsh-namespace";
 
 type Scope = InventorySubject & { namespace: string };
-type FieldValue = { value: string | number; summarize?: boolean; partial?: boolean };
+type FieldValue = {
+	value: string | number;
+	referenceCount?: number;
+	unavailable?: true;
+	invalidReferences?: boolean;
+	truncatedReferences?: boolean;
+};
 
-function fieldAt(object: unknown, path: string): unknown {
-	return path.split(".").reduce<unknown>((parent, key) => {
-		const record = apiFields(parent);
-		return record && Object.hasOwn(record, key) ? record[key] : undefined;
-	}, object);
+const malformed = Symbol("malformed inventory setting");
+const unavailable: FieldValue = { value: "Unavailable", unavailable: true };
+const displayLimit = 180;
+const referenceLimit = 6;
+
+function fieldAt(object: unknown, field: DocumentedInventoryField): unknown {
+	const keys = field.path.split(".");
+	let current = object;
+	for (const [index, key] of keys.entries()) {
+		const record = apiFields(current);
+		if (!record) return malformed;
+		if (!Object.hasOwn(record, key)) return field.required && index === keys.length - 1 ? malformed : undefined;
+		current = record[key];
+	}
+	return current;
+}
+
+function containsSecret(value: string, scope: Scope) {
+	return scope.secrets?.some(secret => secret && value.includes(secret)) ?? false;
 }
 
 function reference(value: unknown, scope: Scope) {
 	const ref = apiFields(value);
 	if (!ref || !isInventoryObjectName(ref.name) || !inventoryTenantMatches(scope, ref.tenant)) return;
 	const namespace = ref.namespace ?? scope.namespace;
-	if (typeof namespace === "string" && isNamespaceName(namespace)) return `${namespace}/${ref.name}`;
+	if (typeof namespace !== "string" || !isNamespaceName(namespace)) return;
+	const name = `${namespace}/${ref.name}`;
+	if (!containsSecret(name, scope)) return name;
 }
 
 function cidr(value: string) {
@@ -42,31 +64,30 @@ function cidr(value: string) {
 function projectField(field: DocumentedInventoryField, value: unknown, scope: Scope): FieldValue | undefined {
 	switch (field.format) {
 		case "number":
-			if (typeof value === "number" && Number.isFinite(value)) return { value, summarize: true };
+			if (typeof value === "number" && Number.isFinite(value)) return { value };
 			return;
 		case "integer-string":
-			if (typeof value === "string" && /^-?\d{1,20}$/.test(value)) return { value, summarize: true };
+			if (typeof value === "string" && /^-?\d{1,20}$/.test(value)) return { value };
 			return;
 		case "boolean":
-			if (typeof value === "boolean") return { value: value ? "Yes" : "No", summarize: true };
+			if (typeof value === "boolean") return { value: value ? "Yes" : "No" };
 			return;
 		case "enum":
-			if (typeof value === "string" && field.values.includes(value)) return { value, summarize: true };
+			if (typeof value === "string" && field.values.includes(value)) return { value };
 			return;
 		case "count":
-			if (Array.isArray(value)) return { value: value.length, summarize: true };
+			if (Array.isArray(value)) return { value: value.length };
 			return;
 		case "map-count": {
 			const map = apiFields(value);
-			if (map) return { value: Object.keys(map).length, summarize: true };
+			if (map) return { value: Object.keys(map).length };
 			return;
 		}
 		case "duration":
-			if (typeof value === "string" && /^\d{1,20}(?:\.\d{1,9})?[smhd]$/.test(value))
-				return { value, summarize: true };
+			if (typeof value === "string" && /^\d{1,20}(?:\.\d{1,9})?[smhd]$/.test(value)) return { value };
 			return;
 		case "presence":
-			if (apiFields(value)) return { value: "Configured", summarize: true };
+			if (apiFields(value)) return { value: "Configured" };
 			return;
 		case "name":
 			if (isInventoryObjectName(value)) return { value };
@@ -92,15 +113,22 @@ function projectField(field: DocumentedInventoryField, value: unknown, scope: Sc
 			return;
 		case "reference": {
 			const resolved = reference(value, scope);
-			if (resolved) return { value: resolved };
-			return value === undefined ? undefined : { value: "Unavailable", partial: true };
+			return resolved
+				? { value: resolved, referenceCount: 1, truncatedReferences: resolved.length > displayLimit }
+				: { ...unavailable, invalidReferences: true };
 		}
 		case "references": {
 			if (!Array.isArray(value)) return;
-			const names = value.slice(0, 6).flatMap(item => reference(item, scope) ?? []);
+			const checked = value.slice(0, referenceLimit);
+			const names = checked.flatMap(item => reference(item, scope) ?? []);
+			const joined = names.join(", ");
+			const invalidReferences = names.length !== checked.length;
 			return {
-				value: names.length ? names.join(", ") : value.length ? "Unavailable" : "None",
-				partial: names.length !== value.length,
+				value: joined || (value.length ? "Unavailable" : "None"),
+				unavailable: !names.length && value.length ? true : undefined,
+				referenceCount: names.length || !value.length ? names.length : undefined,
+				invalidReferences,
+				truncatedReferences: value.length > referenceLimit || joined.length > displayLimit,
 			};
 		}
 	}
@@ -128,7 +156,7 @@ export async function readDocumentedInventoryReport(
 	available();
 	const object = namedInventoryItem(response, scope, name);
 	const secrets = scope.secrets ?? [];
-	const { text, link, consoleLinks } = inventoryResourceDocument(secrets, console);
+	const { text, link, consoleLinks } = inventoryResourceDocument(secrets, console, displayLimit);
 	if (!object) return { markdown: `## ${text(title)}\n\nXC could not find this resource.` };
 
 	const detailRoute = (console && contract.consoleDetailRoutes?.[console.mode]) ?? route.detailRoute;
@@ -136,38 +164,48 @@ export async function readDocumentedInventoryReport(
 	const collection = consoleLinks.size ? undefined : consoleInventoryLink(console, route, scope.namespace)?.url;
 	if (collection && !secrets.some(secret => secret && collection.includes(secret))) consoleLinks.add(collection);
 	const projected = contract.fields.flatMap(field => {
-		const value = projectField(field, fieldAt(object.item, field.path), scope);
-		const display = value && text(value.value);
-		return value && display ? [{ label: field.label, display, ...value }] : [];
+		const raw = fieldAt(object.item, field);
+		if (raw === undefined) return [];
+		const projectedValue = projectField(field, raw, scope) ?? unavailable;
+		const value = containsSecret(String(projectedValue.value), scope) ? unavailable : projectedValue;
+		return [{ ...value, field, display: text(value.value)! }];
 	});
-	const fields = projected.map(({ label, display }) => [label, display] as const);
-	const coverage = projected.some(field => field.partial)
-		? "Some configured references are unavailable or exceed the display limit."
-		: fields.length
+	const fields = projected.map(({ field, display }) => [field.label, display] as const);
+	const limitations = [
+		projected.some(field => field.unavailable && !field.invalidReferences) &&
+			"Some configured settings are missing or invalid.",
+		projected.some(field => field.invalidReferences) && "Some configured references are unavailable.",
+		projected.some(field => field.truncatedReferences) && "Some configured references exceed the display limit.",
+	].filter(Boolean);
+	const verifiedCount = projected.filter(field => !field.unavailable).length;
+	const coverage = limitations.length
+		? limitations.join(" ")
+		: verifiedCount
 			? "Values reflect the named configuration returned by XC."
 			: "XC did not return verified settings for this report.";
 	const facts = Object.fromEntries(
 		projected
-			.filter(field => field.summarize)
-			.slice(0, 3)
-			.map(({ label, display }, index) => [`setting${index + 1}`, `${label} · ${display}`]),
+			.filter(({ field, unavailable }) => field.summaryPriority !== undefined && !unavailable)
+			.sort((a, b) => a.field.summaryPriority! - b.field.summaryPriority!)
+			.map(({ field, display, referenceCount }) => [
+				`setting${field.summaryPriority}`,
+				`${field.label} · ${referenceCount === undefined ? display : `${referenceCount} verified reference${referenceCount === 1 ? "" : "s"}`}`,
+			]),
 	);
-	if (fields.length && !Object.keys(facts).length) {
-		const verified = projected.filter(field => !field.partial).length;
-		facts.settings = verified
-			? `XC verified ${verified} configured field${verified === 1 ? "" : "s"}.`
-			: "The configured reference identities could not be fully verified.";
-	}
+	if (verifiedCount && !Object.keys(facts).length)
+		facts.settings = `XC verified ${verifiedCount} configured field${verifiedCount === 1 ? "" : "s"}.`;
+
 	return {
 		markdown: joinInventorySections([
 			`## ${collection && consoleLinks.has(collection) ? `[${text(title)}](<${collection}>)` : heading}`,
+			collection && consoleLinks.has(collection) ? "Console destination · Collection" : "",
 			fields.length ? "### Resource configuration" : "",
 			inventoryValuesTable(fields),
 			coverage,
 		]),
 		consoleLinks,
 		...(analyze &&
-			fields.length > 0 && {
+			Object.keys(facts).length > 0 && {
 				analyze: analysisSignal =>
 					analyzeInventoryFacts(route.label, facts, coverage, analyze, checkCurrent, analysisSignal),
 			}),
