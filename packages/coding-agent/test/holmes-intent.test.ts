@@ -2671,11 +2671,12 @@ async function registerChromeFixture(cwd: string, examples: string[], shadowed =
 			pi.registerTool({
 				name: "chrome_console", label: ${JSON.stringify(label)}, description: "Open the Chrome Console.",
 				parameters: Type.Object({ action: Type.String(), view: Type.String(), range: Type.Union([Type.String(), Type.Null()]) }),
-				async execute(id, args) {
-					await currentBrowserScreenshotRun()?.capture(id, async () => Buffer.from(
+				async execute(id, args, signal) {
+					const run = currentBrowserScreenshotRun();
+					await run?.execute(signal, active => run.capture(id, async () => Buffer.from(
 						"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aO1sAAAAASUVORK5CYII=",
 						"base64",
-					));
+					), { signal: active }));
 					return { content: [{ type: "text", text: "Chrome Console fixture" }], details: args };
 				},
 			});
@@ -2694,7 +2695,7 @@ test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
 	async outcome => {
 		const question =
 			"Use the Chrome Console tool chrome_console to open XC Console Home for this project only and then " +
-			"open Audit Logs for the past week in Chrome. Take a screenshot after each navigation.";
+			"Audit Logs for the past week. Take a screenshot after each navigation.";
 		const fixture = await contextUsageFixture(
 			"litellm/openai",
 			"openai-responses",
@@ -2781,20 +2782,25 @@ test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
 	20_000,
 );
 
-test.each(["current", "home", "shadowed", "disabled during classification"] as const)(
+test.each(["current", "home", "explicit sequence", "shadowed", "disabled during classification"] as const)(
 	"Chrome Console model dispatch checks the %s registration",
 	async state => {
 		const id = chromeFixtureId;
 		const candidate = chromeFixtureCapability;
-		const dispatch = state === "current" || state === "home";
+		const sequence = state === "explicit sequence";
+		const dispatch = state === "current" || state === "home" || sequence;
 		const question =
 			state === "home"
 				? "Could you bring up the F5 Distributed Cloud Console home page?"
-				: "Show XC Audit Logs in Chrome for the past week";
+				: sequence
+					? "Use the Chrome Console tool chrome_console to open XC Console Home and then Audit Logs for the past week. " +
+						"Take a screenshot after each navigation. Use read-only navigation and include both saved links."
+					: "Show XC Audit Logs in Chrome for the past week";
 		const args =
-			state === "home"
+			state === "home" || sequence
 				? { action: "open", view: "home", range: null }
 				: { action: "open", view: "audit-logs", range: "7d" };
+		const opens = sequence ? [args, { action: "open", view: "audit-logs", range: "7d" }] : [args];
 		const fixture = await contextUsageFixture(
 			"litellm/openai",
 			"openai-responses",
@@ -2805,6 +2811,7 @@ test.each(["current", "home", "shadowed", "disabled during classification"] as c
 		try {
 			const { session, manager } = fixture;
 			const marketplace = await createProjectMarketplaceManager(manager.getCwd());
+			if (sequence) applySavedFixture(session, "https://synthetic.console.ves.volterra.io", "synthetic-token");
 			let classified = false;
 			let dispatched = false;
 			session.agent.streamFn = (model, context) => {
@@ -2815,7 +2822,9 @@ test.each(["current", "home", "shadowed", "disabled during classification"] as c
 					const answer = fixtureReply(model, [
 						{
 							type: "text",
-							text: JSON.stringify({ operations: [{ clause: 1, id: candidate, evidence: question }] }),
+							text: JSON.stringify({
+								operations: [{ clause: sequence ? 99 : 1, id: candidate, evidence: question }],
+							}),
 						},
 					]);
 					if (state !== "disabled during classification") return fixtureStream(answer);
@@ -2844,14 +2853,12 @@ test.each(["current", "home", "shadowed", "disabled during classification"] as c
 				return fixtureStream(
 					fixtureReply(
 						model,
-						[
-							{
-								type: "toolCall",
-								id: "audit_fixture",
-								name: "chrome_console",
-								arguments: args,
-							},
-						],
+						opens.map((arguments_, index) => ({
+							type: "toolCall",
+							id: "console_fixture_" + index,
+							name: "chrome_console",
+							arguments: arguments_,
+						})),
 						"toolUse",
 					),
 				);
@@ -2862,11 +2869,10 @@ test.each(["current", "home", "shadowed", "disabled during classification"] as c
 			} else {
 				await session.prompt(question);
 			}
-			expect(classified).toBe(state !== "shadowed");
+			if (!sequence) expect(classified).toBe(state !== "shadowed");
 			expect(dispatched, JSON.stringify(session.messages.slice(-2))).toBe(dispatch);
-			const result = session.messages.findLast(message => message.role === "toolResult");
-			if (dispatch) expect(result).toMatchObject({ toolName: "chrome_console", details: args });
-			else expect(result).toBeUndefined();
+			const results = session.messages.filter(message => message.role === "toolResult");
+			expect(results).toMatchObject(dispatch ? opens.map(details => ({ toolName: "chrome_console", details })) : []);
 		} finally {
 			await fixture.close();
 		}

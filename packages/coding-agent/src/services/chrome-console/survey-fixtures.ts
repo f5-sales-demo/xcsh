@@ -1,8 +1,10 @@
 import type { ConsoleAccess } from "../../internal-urls/console-link-types";
 import { consoleNamedInventoryMappings } from "../../internal-urls/console-links";
+import { apiFields, hasContinuation } from "../../tools/xcsh-api-presentation";
 import {
 	consoleInventoryRoutes,
 	type InventorySubject,
+	inventoryTenantMatches,
 	isInventoryNameForRoute,
 	namedInventoryItem,
 	scopedInventoryCollection,
@@ -81,6 +83,78 @@ function collectionReaders(mode: ConsoleAccess) {
 		}
 	}
 	return readers;
+}
+
+export const PROTECTED_DOMAIN_DRAWER =
+	"/web/workspaces/client-side-defense/namespaces/{ns}/manage/configuration(overlay:object-editor;mode=view;name={name};namespace={ns};objectType=protected_domain)";
+
+export async function confirmProtectedDomainIdentityBoundary(
+	client: Pick<XCSHApiClient, "readConsoleInventory">,
+	mode: ConsoleAccess,
+	subject: InventorySubject & { namespace: "default" },
+	signal: AbortSignal,
+) {
+	const readers = collectionReaders(mode).get("protected_domain");
+	const route = readers?.size === 1 ? readers.values().next().value : undefined;
+	if (
+		route?.reader?.kind !== "collection" ||
+		route.reader.path !== "/api/shape/csd/namespaces/{namespace}/protected_domains"
+	)
+		return;
+	let initialRows: number | undefined;
+	try {
+		for (const phase of ["initial", "replay"]) {
+			const response = await client.readConsoleInventory(route.id, subject.namespace, signal);
+			signal.throwIfAborted();
+			if (response.status === 429)
+				return {
+					outcome: "rate-limited" as const,
+					retryAt: Date.now() + Math.max(1000, retryAfterMs(response.retryAfter, 0)),
+				};
+			if (response.status === 401 || response.status === 403) return { outcome: "access-denied" as const };
+			const body = apiFields(response.body);
+			if (
+				response.status !== 200 ||
+				response.invalidBody ||
+				!body ||
+				!Array.isArray(body.items) ||
+				!inventoryTenantMatches(subject, body.tenant) ||
+				(body.namespace != null && body.namespace !== subject.namespace) ||
+				hasContinuation(body) ||
+				(body.next != null && body.next !== "") ||
+				body.has_more === true ||
+				body.partial === true ||
+				(body.total_count != null && body.total_count !== body.items.length) ||
+				(body.errors != null && (!Array.isArray(body.errors) || body.errors.length > 0))
+			)
+				return;
+			const blank = body.items.every(value => {
+				const row = apiFields(value);
+				const metadata = apiFields(row?.metadata);
+				const system = apiFields(row?.system_metadata);
+				const tenants = [row?.tenant, metadata?.tenant, system?.tenant].map(id => (id === "" ? undefined : id));
+				return (
+					row?.name === "" &&
+					row.namespace === "" &&
+					(metadata?.name == null || metadata.name === "") &&
+					(metadata?.namespace == null || metadata.namespace === "") &&
+					(system?.name == null || system.name === "") &&
+					(system?.namespace == null || system.namespace === "") &&
+					inventoryTenantMatches(subject, ...tenants)
+				);
+			});
+			if (!blank) return;
+			if (phase === "initial") initialRows = body.items.length;
+			else if (initialRows === body.items.length)
+				return {
+					outcome: initialRows === 0 ? ("fixture-unavailable" as const) : ("policy-blocked" as const),
+					initialRows,
+					replayRows: body.items.length,
+				};
+		}
+	} catch {
+		signal.throwIfAborted();
+	}
 }
 
 export async function prepareSurveyFixtures(

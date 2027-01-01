@@ -921,6 +921,13 @@ export async function visitSurveyPage(target: Target) {
 	const loadBalancerList = loadBalancerReads
 		? `${prefix}/api/config/namespaces/default/http_loadbalancers`
 		: undefined;
+	const botInfrastructure =
+		/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-infrastructure$/.exec(
+			path,
+		)?.[1];
+	const botInfrastructureSuggest = botInfrastructure
+		? `${prefix}/api/shape/bot/namespaces/${botInfrastructure}/suggest-values`
+		: undefined;
 	const readPaths =
 		(cdnRead ? [cdnRead] : undefined) ??
 		atiReads ??
@@ -939,6 +946,16 @@ export async function visitSurveyPage(target: Target) {
 		: undefined;
 	const botPolicy = botPolicyScope(path, prefix);
 	const defaultPolicyLanding = "/web/workspaces/bot-defense/namespaces/default/manage/bot-policies/endpoint-policy";
+	const systemBotManagement = "/web/workspaces/bot-defense/namespaces/system/manage";
+	const systemBotPolicyFallback = botPolicy?.landing === systemBotManagement + "/bot-policies/endpoint-policy";
+	const defaultBotPolicyRead = systemBotPolicyFallback
+		? `${prefix}/api/shape/bot/namespaces/default/bot_endpoint_policys`
+		: undefined;
+	const defaultBotInfrastructure = "/web/workspaces/bot-defense/namespaces/default/manage/bot-infrastructure";
+	const defaultBotSuggestValues =
+		path === systemBotManagement + "/bot-infrastructure"
+			? `${prefix}/api/shape/bot/namespaces/default/suggest-values`
+			: undefined;
 	const recoverBotPolicyScope =
 		target.mode === "managed_support" &&
 		botPolicy &&
@@ -980,22 +997,35 @@ export async function visitSurveyPage(target: Target) {
 		route === defaultHttpMonitorDashboard &&
 		httpMonitorFallbackList !== undefined &&
 		inspectedReads.has(httpMonitorFallbackList);
-	const defaultFallbackRequestNavigation = new WeakMap<HTTPRequest, number>();
+	const scopedRefusalNavigation = new WeakMap<HTTPRequest, number>();
 	const objectReadNavigation = new WeakMap<HTTPRequest, number>();
-	const refusedDefaultReads = new Set<string>();
+	const refusedScopedReads = new Set<string>();
+	const checkedDefaultBotPolicy = (route: string, snapshot: Structure) =>
+		route === defaultPolicyLanding &&
+		defaultBotPolicyRead !== undefined &&
+		botPolicy !== undefined &&
+		inspectedReads.has(defaultBotPolicyRead) &&
+		!inspectedReads.has(botPolicy.read) &&
+		snapshot.botPolicyTableVisible;
+	const checkedDefaultBotInfrastructure = (route: string, snapshot: Structure) =>
+		route === defaultBotInfrastructure &&
+		defaultBotSuggestValues !== undefined &&
+		refusedScopedReads.has(defaultBotSuggestValues) &&
+		hasMarker(snapshot, catalog.normalize(route), target, false);
+
 	const cdnDefaultNamespaceBoundary = (route: string) =>
 		route === defaultCdnPerformance &&
 		defaultCdnMetrics !== undefined &&
-		refusedDefaultReads.has(defaultCdnMetrics) &&
+		refusedScopedReads.has(defaultCdnMetrics) &&
 		inspectedReads.size === 0;
 	const csdDefaultNamespaceBoundary = (route: string) =>
 		route === defaultCsdDashboard &&
 		defaultCsdDashboardRead !== undefined &&
-		refusedDefaultReads.has(defaultCsdDashboardRead) &&
+		refusedScopedReads.has(defaultCsdDashboardRead) &&
 		inspectedReads.size === 0;
 	const siteMapDefaultNamespaceBoundary = (route: string) =>
 		route === defaultSiteMap &&
-		defaultGraphsOnRestrictedSiteMap?.every(graph => refusedDefaultReads.has(graph)) &&
+		defaultGraphsOnRestrictedSiteMap?.every(graph => refusedScopedReads.has(graph)) &&
 		inspectedReads.size === 0;
 	let navigationId = 0;
 	const cdp = await page.createCDPSession();
@@ -1094,10 +1124,12 @@ export async function visitSurveyPage(target: Target) {
 			request.method() === "POST" &&
 			(defaultGraphsOnRestrictedSiteMap?.includes(path) ||
 				path === defaultCdnMetrics ||
-				path === defaultCsdDashboardRead) &&
+				path === defaultCsdDashboardRead ||
+				path === defaultBotSuggestValues ||
+				path === botInfrastructureSuggest) &&
 			new URL(request.url()).search === ""
 		)
-			defaultFallbackRequestNavigation.set(request, navigationId);
+			scopedRefusalNavigation.set(request, navigationId);
 		if (request.method() === "GET" && objectReads.has(path)) objectReadNavigation.set(request, navigationId);
 		if (countedReadPaths.includes(path) && request.method() === "POST") {
 			reportReadsRequested++;
@@ -1126,9 +1158,9 @@ export async function visitSurveyPage(target: Target) {
 			path &&
 			boundary === "method-refused" &&
 			reply.status() === 405 &&
-			defaultFallbackRequestNavigation.get(request) === navigationId
+			scopedRefusalNavigation.get(request) === navigationId
 		)
-			refusedDefaultReads.add(path);
+			refusedScopedReads.add(path);
 		if (
 			path &&
 			(billingPaths?.includes(path) || transitReads?.includes(path)) &&
@@ -1231,7 +1263,7 @@ export async function visitSurveyPage(target: Target) {
 							(!source.search ||
 								(source.searchParams.size === 1 && source.searchParams.has("report_fields")))) ||
 						(method === "GET" &&
-							source.pathname === botPolicy?.read &&
+							(source.pathname === botPolicy?.read || source.pathname === defaultBotPolicyRead) &&
 							source.searchParams.size === 1 &&
 							source.searchParams.get("report_fields") === "");
 					if (navigation === navigationId && reply.status === 200 && reply.jsonReferences && matchingRead) {
@@ -1388,6 +1420,14 @@ export async function visitSurveyPage(target: Target) {
 				: {}),
 			...(botPolicy ? { botPolicyListInspected: inspectedReads.has(botPolicy.read) } : {}),
 			...(botPolicyScopeRecoveries ? { botPolicyScopeRecoveries } : {}),
+			...(defaultBotPolicyRead ? { defaultBotPolicyListInspected: inspectedReads.has(defaultBotPolicyRead) } : {}),
+			...(botInfrastructureSuggest
+				? { botInfrastructureSuggestRefused: refusedScopedReads.has(botInfrastructureSuggest) }
+				: {}),
+			...(defaultBotSuggestValues
+				? { defaultBotSuggestValuesRefused: refusedScopedReads.has(defaultBotSuggestValues) }
+				: {}),
+
 			responses,
 			readiness,
 			...(widenedViewport ? { widenedViewport: true } : {}),
@@ -1607,7 +1647,7 @@ export async function visitSurveyPage(target: Target) {
 		navigationScriptFailure = false;
 		navigationId++;
 		inspectedReads.clear();
-		refusedDefaultReads.clear();
+		refusedScopedReads.clear();
 		if (botCoverageNamespace) {
 			botCoverageInventory = await readScopedInventory(target, botCoverageNamespace, protectedApplicationCollection);
 			if (botCoverageInventory?.status === 429) {
@@ -1700,6 +1740,11 @@ export async function visitSurveyPage(target: Target) {
 						snapshot.breadcrumbs.at(-1) === "Performance" &&
 						snapshot.headings.includes("Delivery Resources")
 					);
+				if (defaultBotPolicyRead && route === defaultPolicyLanding) return checkedDefaultBotPolicy(route, snapshot);
+				if (defaultBotSuggestValues && route === defaultBotInfrastructure)
+					return checkedDefaultBotInfrastructure(route, snapshot);
+				if (botInfrastructureSuggest && route === path)
+					return refusedScopedReads.has(botInfrastructureSuggest) && hasMarker(snapshot, template, target, false);
 				if (route === protectedApplicationDrawerPath || route === endpointPolicyDrawerPath)
 					return hasMarker(snapshot, template, target, exactObjectRead);
 				if (destination === path && strippedProtectedApplicationDrawer(route))
@@ -1884,6 +1929,29 @@ export async function visitSurveyPage(target: Target) {
 				current,
 			} as const;
 
+		if (
+			requestSummaryTruncated &&
+			((defaultBotPolicyRead && finalPath === defaultPolicyLanding) ||
+				(defaultBotSuggestValues && finalPath === defaultBotInfrastructure))
+		)
+			return { outcome: "inconclusive" } as const;
+		if (checkedDefaultBotInfrastructure(finalPath, current))
+			return {
+				outcome: "unavailable",
+				landing: defaultBotInfrastructure,
+				botDefaultNamespaceBoundary: true,
+				current,
+			} as const;
+		if (checkedDefaultBotPolicy(finalPath, current))
+			return destination === botPolicy?.landing
+				? ({
+						outcome: "unavailable",
+						landing: defaultPolicyLanding,
+						botDefaultNamespaceBoundary: true,
+						current,
+					} as const)
+				: ({ outcome: "redirect", landing: defaultPolicyLanding, current } as const);
+
 		const terminal = terminalView(current);
 		if (
 			terminal &&
@@ -1915,6 +1983,10 @@ export async function visitSurveyPage(target: Target) {
 		}
 		if (botCoverageInventory?.empty && current.botCoverageNoApplications)
 			return { outcome: "fixture-unavailable", current } as const;
+		if (botInfrastructureSuggest && finalPath === path)
+			return requestSummaryTruncated
+				? ({ outcome: "inconclusive" } as const)
+				: ({ outcome: "page-rendered", botInfrastructureSuggestPolicyBoundary: true, current } as const);
 		return { outcome: target.subject ? "subject-verified" : "page-rendered", current } as const;
 	};
 
@@ -1933,12 +2005,13 @@ export async function visitSurveyPage(target: Target) {
 			return loadPage(protectedApplicationDrawerPath);
 		}
 		if (
-			!recoverBotPolicyScope ||
+			(!recoverBotPolicyScope && !systemBotPolicyFallback) ||
 			destination !== path ||
 			opened.outcome !== "redirect" ||
 			landing() !== defaultPolicyLanding
 		)
 			return opened;
+		if (!botPolicy || botPolicy.landing === path) return opened;
 		const recovered = await loadPage(botPolicy.landing);
 		if (recovered.outcome === "redirect" && inspectedReads.has(botPolicy.read)) botPolicyScopeRecoveries++;
 		return recovered;

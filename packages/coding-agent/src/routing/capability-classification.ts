@@ -6,7 +6,13 @@ import {
 } from "../internal-urls/console-navigation";
 import { consoleWalkthroughQuestion } from "../services/chrome-console/load-balancer-walkthrough";
 import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
-import { chromeConsoleFollowup, chromeConsoleIntent, chromeConsoleOpenIntent } from "./chrome-console-intent";
+import {
+	chromeConsoleAuditDestination,
+	chromeConsoleFollowup,
+	chromeConsoleIntent,
+	chromeConsoleOpenIntent,
+	explicitChromeConsoleOpenIntent,
+} from "./chrome-console-intent";
 import {
 	CLOUDSTATUS_TOOL_NAME,
 	type CloudstatusRequest,
@@ -206,7 +212,16 @@ export function analyzeCapabilityRequest(
 	const boundaryText = question.replace(capabilityQuotes, quote => " ".repeat(quote.length));
 	const boundaries = [];
 	let segmentStart = 0;
-	for (const boundary of [...boundaryText.matchAll(separators), { index: question.length, 0: "" }]) {
+	const separatorsAndEnd = [...boundaryText.matchAll(separators), { index: question.length, 0: "" }];
+	for (const [index, boundary] of separatorsAndEnd.entries()) {
+		const next = separatorsAndEnd[index + 1];
+		if (
+			next &&
+			/\bthen\s*$/i.test(boundary[0]) &&
+			explicitChromeConsoleOpenIntent(boundaryText.slice(segmentStart, boundary.index)) &&
+			chromeConsoleAuditDestination(boundaryText.slice(boundary.index + boundary[0].length, next.index))
+		)
+			continue;
 		for (const join of cloudstatusServiceJoins(boundaryText.slice(segmentStart, boundary.index)))
 			boundaries.push({ index: segmentStart + join.index!, 0: join[0] });
 		boundaries.push(boundary);
