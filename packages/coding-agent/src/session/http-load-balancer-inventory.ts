@@ -1,5 +1,12 @@
 import type { PreparedAnalysis } from "@f5-sales-demo/pi-agent-core";
-import { consoleInventoryRoute, isOriginPoolRoute } from "../services/console-inventory";
+import type { HolmesXcReadEvidence } from "../routing/holmes-reads";
+import {
+	consoleInventoryRoute,
+	inventoryCardRowName,
+	inventoryCardRowNamespace,
+	inventoryPort,
+	isOriginPoolRoute,
+} from "../services/console-inventory";
 import { DEFAULT_INVENTORY_COLUMNS, inventoryFieldLabel, inventoryRecord } from "../services/http-load-balancer-fields";
 import type { InventoryAction } from "../services/http-load-balancer-intent";
 import {
@@ -7,8 +14,11 @@ import {
 	type InventoryCard,
 	type InventoryQuery,
 	type InventoryResults,
+	isInventoryObjectName,
 } from "../services/http-load-balancer-inventory";
+import { originPoolSettings } from "../services/origin-pool-inventory";
 import type { ContextStatus } from "../services/xcsh-context";
+import { isNamespaceName } from "../services/xcsh-namespace";
 import type { CustomMessage } from "./messages";
 import type { SessionEntry } from "./session-manager";
 
@@ -59,6 +69,31 @@ export function findAdjacentInventoryCards(branch: readonly SessionEntry[], scop
 		if (card?.scope === scope && !card.state && !cards.some(previous => previous.id === card.id)) cards.unshift(card);
 	}
 	return cards;
+}
+
+export function adjacentOriginPoolPort(
+	branch: readonly SessionEntry[],
+	scope: string,
+): HolmesXcReadEvidence | undefined {
+	const [card, other] = findAdjacentInventoryCards(branch, scope);
+	if (!card || other || card.matched !== 1 || card.examined !== 1 || card.rows.length !== 1) return;
+	const route = card.query.routeId && consoleInventoryRoute(card.query.routeId);
+	if (!route || !isOriginPoolRoute(route) || card.query.originPoolRelationship) return;
+
+	const name = inventoryCardRowName(card, 0);
+	const namespace = inventoryCardRowNamespace(card, 0, route);
+	const value = card.rows[0]?.[card.query.columns.indexOf("port")];
+	const port = typeof value === "string" ? inventoryPort(value) : undefined;
+	if (
+		!isInventoryObjectName(name) ||
+		name !== card.query.filters.exactName ||
+		!isNamespaceName(namespace) ||
+		namespace !== card.query.namespace ||
+		port === undefined ||
+		port !== originPoolSettings(inventoryRecord(card.rowConfigurations?.[0]?.spec)).port
+	)
+		return;
+	return { name, namespace, port, resource: "origin_pools", outcome: "verified" };
 }
 
 export function findOriginPoolRoute(branch: readonly SessionEntry[], status: ContextStatus | undefined) {

@@ -163,6 +163,7 @@ import {
 	requestFits,
 } from "./context-budget";
 import {
+	adjacentOriginPoolPort,
 	findAdjacentInventoryCards,
 	findInventoryCard,
 	findOriginPoolRoute,
@@ -9427,7 +9428,19 @@ export class AgentSession {
 				? [receipt.evidence]
 				: [];
 		});
-		return holmesPortRecap(question, evidence);
+		const preparedRecap = holmesPortRecap(question, evidence);
+		if (preparedRecap) return preparedRecap;
+
+		const status = this.contextService?.getStatus();
+		const cardScope = inventoryScope(status);
+		if (!cardScope || !authenticatedClassificationContext(status, execution)) return;
+		const earlier = branch.findLastIndex(
+			(entry, index) => index < previous && entry.type === "message" && entry.message.role === "user",
+		);
+		if (earlier < 0 || branch.slice(earlier + 1).some(entry => entry.type === "context_change")) return;
+		const first = adjacentOriginPoolPort(branch.slice(earlier + 1, previous), cardScope);
+		const second = adjacentOriginPoolPort(branch.slice(previous + 1), cardScope);
+		if (first && second) return holmesPortRecap(question, [first, second]);
 	}
 
 	#historicalHolmesReads(): HolmesHistory {

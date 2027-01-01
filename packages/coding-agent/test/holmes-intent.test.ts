@@ -52,6 +52,7 @@ import {
 	setContextExecutionDelegatedTenant,
 } from "../src/services/context-execution";
 import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
+import { XCSHApiClient } from "../src/services/xcsh-api-client";
 import { ContextService } from "../src/services/xcsh-context";
 import type { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -2978,6 +2979,91 @@ test("answers the catalog part when a compound turn has no verified documentatio
 		await fixture.close();
 	}
 });
+
+test.each(["verified", "denied", "context switch"] as const)(
+	"recaps two native reads of a same-named origin pool with %s evidence without another request",
+	async scenario => {
+		const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["xcsh_api"]);
+		const { session, manager } = fixture;
+		const requests: string[] = [];
+		const ports = new Map([
+			["demo", 8080],
+			["mirror", 9443],
+		]);
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(request) {
+				const path = new URL(request.url).pathname;
+				requests.push(`${request.method} ${path}`);
+				const namespace = path.split("/")[4] ?? "";
+				const port = ports.get(namespace);
+				if (request.method === "GET" && port !== undefined) {
+					if (/^\/api\/(?:config|web)\/namespaces\/[^/]+$/.test(path))
+						return Response.json({ name: namespace, metadata: { name: namespace }, spec: {} });
+					if (path === `/api/config/namespaces/${namespace}/origin_pools/iris`) {
+						if (namespace === "mirror" && scenario === "denied") return new Response(null, { status: 403 });
+						return Response.json({ metadata: { name: "iris", namespace }, spec: { port } });
+					}
+				}
+				return new Response(null, { status: 404 });
+			},
+		});
+		try {
+			const origin = "https://fixture.console.ves.volterra.io";
+			applySavedFixture(session, origin, "synthetic");
+			vi.spyOn(session.contextService!, "getStatus").mockReturnValue({
+				...authenticatedFixtureStatus("fixture", "fixture", "demo"),
+				activeContextScope: contextExecutionScope(captureNextContextExecution(session.settings))!,
+				activeContextRestoreIdentity: origin,
+				activeContextUrl: origin,
+			});
+			vi.spyOn(session.contextService!, "getActiveApiClient").mockReturnValue(
+				new XCSHApiClient({
+					apiUrl: server.url.origin,
+					apiToken: "synthetic",
+					maxRetries: 0,
+				}),
+			);
+			const dispatch = vi.fn<StreamFn>(model =>
+				fixtureStream(fixtureReply(model, [{ type: "text", text: "No verified ports in provider history." }])),
+			);
+			session.agent.streamFn = dispatch;
+			for (const [namespace, port] of ports) {
+				await session.prompt(`Show origin pool iris in namespace ${namespace}.`);
+				const card = session.messages.at(-1);
+				expect(card).toMatchObject({ role: "custom", customType: "xcsh-inventory" });
+				if (scenario === "denied" && namespace === "mirror")
+					expect(card).toMatchObject({ details: { state: "denied" } });
+				else expect(JSON.stringify(card)).toContain(String(port));
+			}
+			expect(requests.filter(path => path.includes("/origin_pools/"))).toEqual([
+				"GET /api/config/namespaces/demo/origin_pools/iris",
+				"GET /api/config/namespaces/mirror/origin_pools/iris",
+			]);
+			if (scenario === "context switch") manager.appendContextChange("other", "other", "demo");
+			requests.length = 0;
+			dispatch.mockClear();
+
+			const recap =
+				"From the two reads above, list each namespace beside its iris port and say which port is greater. Use only the values already shown.";
+			await session.prompt(recap);
+
+			expect(requests).toEqual([]);
+			if (scenario !== "verified") {
+				expect(session.getLastAssistantText()).toBe("No verified ports in provider history.");
+				return;
+			}
+			expect(session.getLastAssistantText()).toContain("`demo/iris`");
+			expect(session.getLastAssistantText()).toContain("8080");
+			expect(session.getLastAssistantText()).toContain("`mirror/iris` has the higher configured port (9443)");
+			expect(dispatch).not.toHaveBeenCalled();
+		} finally {
+			server.stop(true);
+			await fixture.close();
+		}
+	},
+);
 
 test("ordered context regression observes tool dispatch, scope, and visible results", async () => {
 	const { conversation } = contextRegression;
