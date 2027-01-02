@@ -1,0 +1,10 @@
+{
+  "xcsh": {
+    "tag": "v36.0.1",
+    "commit": "099e02cfc91ce431cf846691d9eac08af68622ce"
+  },
+  "marketplace": {
+    "repository": "f5-sales-demo/marketplace",
+    "commit": "04465568cdbb0e8d0df1f41fd5979cbd898a9ae1"
+  }
+}

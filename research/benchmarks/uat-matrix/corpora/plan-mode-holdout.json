@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "holdout-cert-note",
+      "prompt": "For tomorrow's cert handoff I just need status.txt with 'certificate review queued' in it. Let me review the plan before you put the file here.",
+      "revision": "Change the note to 'certificate review complete'. Please keep the filename.",
+      "initialLine": "certificate review queued",
+      "finalLine": "certificate review complete",
+      "approvals": ["implement"]
+    },
+    {
+      "id": "holdout-fixture-log",
+      "prompt": "Can you write a one-line status.txt for this tiny lab? The line should be 'fixture needs review'. I'd like to see your plan first.",
+      "revision": "The fixture just cleared review. Make the line 'fixture review passed' instead.",
+      "initialLine": "fixture needs review",
+      "finalLine": "fixture review passed",
+      "approvals": ["fresh"]
+    }
+  ]
+}

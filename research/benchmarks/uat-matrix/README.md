@@ -4,7 +4,7 @@ A comprehensive, **human-watchable** UAT matrix that feeds natural-language prom
 `xcsh --print` and verifies outcomes across four modalities:
 
 | Modality | Input corpus | What it tests | Verify |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | **console** | `corpora/console.yaml` (deep-nested) | NL → live console UI via `catalog_workflow_runner` (observable, watched in Chrome) | runner step-table + API GET |
 | **json** | `corpora/crud.yaml` | NL → API CRUD | API GET (200/404) |
 | **hcl** | `corpora/terraform.yaml` | NL → Terraform HCL | `terraform validate` (or keyword presence) |
@@ -16,6 +16,11 @@ can watch every create/read/delete, including deep-nested object creation
 `waap-full-stack`). All console resources use the `uat-` prefix.
 
 The corpora are maintained release-validation inputs. They do not modify the built-in autoresearch subsystem or the console catalogue.
+
+## Interactive Plan Mode
+
+Use the [Plan Mode UAT matrix](PLAN-MODE.md) for the prompt library, release
+inventory and Herdr approval replays.
 
 ## Prerequisites
 
