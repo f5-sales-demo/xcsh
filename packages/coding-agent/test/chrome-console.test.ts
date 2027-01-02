@@ -30,7 +30,7 @@ import {
 	surveyFilter,
 	surveyFilterValue,
 } from "../src/services/chrome-console/routes";
-import { readChromeConsoleEvidence } from "../src/services/chrome-console/session";
+import { navigateChromeConsoleDocument, readChromeConsoleEvidence } from "../src/services/chrome-console/session";
 import { consoleContextChangeSignal, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 
 const token = "fixture-token";
@@ -1165,6 +1165,48 @@ test.skipIf(process.platform !== "linux" || process.env.XCSH_CHROME_CONSOLE_TEST
 		}
 	},
 	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"names the Console view and distinguishes a delayed document from a stalled page load",
+	async () => {
+		const controller = new AbortController();
+		const pending = Promise.withResolvers<void>();
+		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
+		try {
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				signal: controller.signal,
+				mode: "preview",
+				fetch: (async url => {
+					const path = new URL(String(url)).pathname;
+					if (path === prefix + HOME || path === "/cdn/pending-script.js") await pending.promise;
+					if (path === prefix + AUDIT_LOGS) {
+						return new Response('<script src="/cdn/pending-script.js"></script>', {
+							headers: { "content-type": "text/html" },
+						});
+					}
+					return new Response(null, { status: 404 });
+				}) as typeof fetch,
+			});
+			browser = await launchConsoleBrowser({ signal: controller.signal, proxy: active, headless: true });
+			const page = browser.page;
+			const app = active.origin + prefix;
+			await expect(
+				navigateChromeConsoleDocument(page, app + HOME, "Console Home", controller.signal, 2000),
+			).rejects.toThrow("Chrome did not receive the document for Console Home.");
+			await expect(
+				navigateChromeConsoleDocument(page, app + AUDIT_LOGS, "Audit Logs", controller.signal, 2000),
+			).rejects.toThrow("Chrome received the document for Audit Logs, but it did not finish loading.");
+		} finally {
+			controller.abort();
+			pending.resolve();
+			await browser?.close();
+		}
+	},
+	15_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(

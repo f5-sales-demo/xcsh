@@ -201,11 +201,54 @@ const scopedDefaultViews = [
 		boundary: "csdDefaultNamespaceBoundary",
 	},
 	{
+		path: "/web/workspaces/client-side-defense/namespaces/{ns}/notifications/alerts",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["Client-Side Defense", "Alerts"],
+		refusedReads: [alertsHistoryAggregationPath("", "default")],
+		optionalRefusals: true,
+		boundary: "csdDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/client-side-defense/namespaces/{ns}/notifications/audit_logs",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["Client-Side Defense", "Audit Logs"],
+		refusedReads: auditLogQueryPaths("", "default"),
+		boundary: "csdDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/client-side-defense/namespaces/{ns}/workspace-info/about",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["Client-Side Defense", "About"],
+		heading: "Client-Side Defense",
+		boundary: "csdDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/alert_config/active_alert_policies",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["Active Alert Policies"],
+		heading: "Content Delivery Network",
+		boundary: "cdnDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/alert_config/alert_policies",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["Alert Policies"],
+		heading: "Content Delivery Network",
+		boundary: "cdnDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/alert_config/alert_receivers",
+		namespaces: ["system"],
+		breadcrumbs: ["Alert Receivers"],
+		heading: "Content Delivery Network",
+		boundary: "cdnDefaultNamespaceBoundary",
+	},
+	{
 		path: "/web/workspaces/bot-defense/namespaces/{ns}/manage/saved_filters",
 		namespaces: ["system"],
 		breadcrumbs: ["Saved Filters"],
 		heading: "Bot and Risk Management",
-		refusedRead: "/api/config/namespaces/default/filter_sets/find",
+		refusedReads: ["/api/config/namespaces/default/filter_sets/find"],
 		boundary: "botDefaultNamespaceBoundary",
 	},
 	{
@@ -228,7 +271,7 @@ const scopedDefaultViews = [
 		namespaces: ["system"],
 		breadcrumbs: ["Peer Comparison"],
 		heading: "Bot and Risk Management",
-		refusedRead: "/api/shape/bot/namespaces/default/v2/reporting/peers/check",
+		refusedReads: ["/api/shape/bot/namespaces/default/v2/reporting/peers/check"],
 		boundary: "botDefaultNamespaceBoundary",
 	},
 	{
@@ -236,7 +279,7 @@ const scopedDefaultViews = [
 		namespaces: ["system"],
 		breadcrumbs: ["Protection Coverage Report"],
 		heading: "Bot and Risk Management",
-		refusedRead: "/api/shape/bot/namespaces/default/reporting/endpoint/categories",
+		refusedReads: ["/api/shape/bot/namespaces/default/reporting/endpoint/categories"],
 		boundary: "botDefaultNamespaceBoundary",
 	},
 ] satisfies {
@@ -245,8 +288,9 @@ const scopedDefaultViews = [
 	namespaces: string[];
 	breadcrumbs: string[];
 	heading?: string;
-	refusedRead?: string;
-	boundary: "csdDefaultNamespaceBoundary" | "botDefaultNamespaceBoundary";
+	refusedReads?: readonly string[];
+	optionalRefusals?: boolean;
+	boundary: "csdDefaultNamespaceBoundary" | "botDefaultNamespaceBoundary" | "cdnDefaultNamespaceBoundary";
 }[];
 const botDeploymentStatusRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
@@ -1114,7 +1158,8 @@ export async function visitSurveyPage(target: Target) {
 					),
 					breadcrumbs: ["Client-Side Defense", csdFallbackScope.marker],
 					heading: undefined,
-					refusedRead: csdSurveyReadPath("", { ...csdFallbackScope, namespace: "default" }),
+					refusedReads: [csdSurveyReadPath("", { ...csdFallbackScope, namespace: "default" })],
+					optionalRefusals: false,
 					boundary: "csdDefaultNamespaceBoundary" as const,
 				}
 			: undefined;
@@ -1125,7 +1170,8 @@ export async function visitSurveyPage(target: Target) {
 			}
 		: defaultCsdMonitoring;
 	const defaultViewLanding = defaultView?.landing;
-	const defaultViewRead = defaultView?.refusedRead ? prefix + defaultView.refusedRead : undefined;
+	const defaultViewReads = new Set(defaultView?.refusedReads?.map(read => prefix + read));
+	const optionalDefaultViewRefusals = defaultView && "optionalRefusals" in defaultView && defaultView.optionalRefusals;
 	const cdnNamespace = cdnPerformanceNamespace(path);
 	const cdnRead = cdnNamespace ? cdnPerformanceReadPath(prefix, cdnNamespace) : undefined;
 	const defaultCdnPerformance = "/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance";
@@ -1446,11 +1492,13 @@ export async function visitSurveyPage(target: Target) {
 		route === defaultViewLanding &&
 		!requestSummaryTruncated &&
 		(!botCoverageNamespace || botCoverageInventory?.empty === true) &&
-		(!defaultViewRead || refusedScopedReads.has(defaultViewRead)) &&
+		(optionalDefaultViewRefusals || [...defaultViewReads].every(read => refusedScopedReads.has(read))) &&
 		[...requestSummary.values()].every(
 			request =>
 				request.boundary !== "method-refused" ||
-				(request.method === "POST" && request.refusedPath === defaultViewRead),
+				(request.method === "POST" &&
+					request.refusedPath !== undefined &&
+					defaultViewReads.has(request.refusedPath)),
 		) &&
 		defaultView.breadcrumbs.every(
 			(label, index) => snapshot.breadcrumbs.at(index - defaultView.breadcrumbs.length) === label,
@@ -1510,7 +1558,7 @@ export async function visitSurveyPage(target: Target) {
 				path === defaultBotSuggestValues ||
 				path === defaultBotHistoryRead ||
 				defaultBotAuditReads?.includes(path) ||
-				path === defaultViewRead ||
+				defaultViewReads.has(path) ||
 				path === botInfrastructureSuggest ||
 				path === botCoverageSummary ||
 				tcp?.refusedReports.includes(path)) &&
@@ -2121,7 +2169,7 @@ export async function visitSurveyPage(target: Target) {
 				if (
 					!onlyExpectedReportRefusals &&
 					!onlyExpectedAuditRefusals &&
-					!(action === "navigation" && defaultViewRead && checkedDefaultView(route, snapshot)) &&
+					!(action === "navigation" && defaultViewReads.size > 0 && checkedDefaultView(route, snapshot)) &&
 					(await recoverToast(snapshot.refusalToast, address))
 				) {
 					reached = false;

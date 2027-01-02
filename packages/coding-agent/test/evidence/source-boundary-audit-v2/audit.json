@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b72ab2e092a73ebc3a744e947178d957034529d8",
+  "revision": "a39419ba0a9434633966617187a06a8d522b094b",
   "fingerprint": "b35aff87b83ac1b2026dba6cf1d1a7ad50d642b90ae0065524b61bcf25fe1ce3",
   "counts": {
     "total": 292,
@@ -658,6 +658,7 @@
         "packages/coding-agent/test/memories-runtime.test.ts",
         "packages/coding-agent/test/memories/instructions.test.ts",
         "packages/coding-agent/test/model-family-selector.test.ts",
+        "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/model-resolver.test.ts",
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
         "packages/coding-agent/test/modes/components/copy-selector.test.ts",
@@ -4904,6 +4905,7 @@
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
         "packages/coding-agent/test/mermaid-palette.test.ts",
+        "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/modes/components/status-line/hex-ansi.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-dump.test.ts",

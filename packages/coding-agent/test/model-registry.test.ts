@@ -2396,6 +2396,43 @@ describe("ModelRegistry", () => {
 			expect(registry.find("litellm", "gpt-5.6-sol")).toBeUndefined();
 		});
 
+		test("discovers audited environment-only LiteLLM models in the supported registry", async () => {
+			const base = "https://gateway.example.test";
+			const key = "audited-environment-key";
+			const previousBase = Bun.env.LITELLM_BASE_URL;
+			const previousKey = Bun.env.LITELLM_API_KEY;
+			try {
+				Bun.env.LITELLM_BASE_URL = base;
+				Bun.env.LITELLM_API_KEY = key;
+				const gateway = liteLLMGateway(`${base}/v1`, key);
+				seedLiteLLMQualifications(tempDir, gateway, ["gpt-qualified"]);
+				seedLiteLLMQualifications(tempDir, liteLLMGateway(gateway.primary, "different-key"), [
+					"gpt-wrong-credential",
+				]);
+				using _hook = hookFetch((input, init) => {
+					expect(String(input)).toBe(`${gateway.catalog}/models`);
+					expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${key}`);
+					return Response.json({
+						data: ["gpt-qualified", "gpt-wrong-credential", "gpt-unqualified"].map(id => ({ id })),
+					});
+				});
+				const registry = new ModelRegistry(authStorage, modelsJsonPath, { supportedModelsOnly: true });
+				await registry.refreshProvider("litellm", "online");
+
+				expect(registry.getProviderDiscoveryState("litellm")).toMatchObject({
+					status: "ok",
+					stale: false,
+					models: ["gpt-qualified"],
+				});
+				expect(registry.find("litellm", "gpt-qualified")?.litellmAudit?.capability).toBe("agent");
+			} finally {
+				if (previousBase === undefined) delete Bun.env.LITELLM_BASE_URL;
+				else Bun.env.LITELLM_BASE_URL = previousBase;
+				if (previousKey === undefined) delete Bun.env.LITELLM_API_KEY;
+				else Bun.env.LITELLM_API_KEY = previousKey;
+			}
+		});
+
 		test("generated config preserves GPT-5.6 Sol effort metadata after discovery", async () => {
 			const previousBaseUrl = Bun.env.LITELLM_BASE_URL;
 			const previousApiKey = Bun.env.LITELLM_API_KEY;
@@ -2421,7 +2458,7 @@ describe("ModelRegistry", () => {
 					"unrelated-model",
 				]);
 
-				const registry = new ModelRegistry(authStorage, generatedModelsPath);
+				const registry = new ModelRegistry(authStorage, generatedModelsPath, { supportedModelsOnly: true });
 				await registry.refreshProvider("litellm", "online");
 
 				const model = registry.find("litellm", "gpt-5.6-sol");
