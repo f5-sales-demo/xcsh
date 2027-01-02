@@ -154,6 +154,15 @@ const botCoverageRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/report\/protection-coverage-report$/;
 const protectedApplicationCollection = "/api/shape/bot/namespaces/{namespace}/protected_applications";
 const botCoverageReadiness = "bot-report-inventory-and-panel";
+const botCoverageReportPaths = [
+	"/reporting/endpoint/categories",
+	"/v2/reporting/traffic/malicious/overview/actions",
+	"/reporting/endpoints",
+	"/v1/reporting/forensic/fields",
+	"/reporting/endpoint/list",
+	"/v3/reporting/traffic/overview",
+	"/v2/reporting/endpoint/summary",
+];
 const httpMonitorCollection = "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors";
 const systemBotManagementBreadcrumbs = new Map([
 	["/mobile/mobile-base-configurations", "Mobile Base Configurations"],
@@ -162,6 +171,7 @@ const systemBotManagementBreadcrumbs = new Map([
 	["/mobile/mobile-sdks", "Mobile SDKs"],
 	["/reports/bot_detection_rule_updates", "Bot Detection Rule Updates"],
 	["/reports/report_management", "Reports Management"],
+	["/reports/report_history", "Reports History"],
 ]);
 const botDeploymentStatusRoute =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-policies\/bot-deployment-status$/;
@@ -917,7 +927,11 @@ async function readScopedInventory(target: Target, namespace: string, collection
 		if (response.status === 429) return { status: 429, empty: false, retryAfter: response.retryAfter };
 		if (response.status !== 200) return { status: response.status, empty: false };
 		const { verified, incomplete } = scopedInventoryCollection(response, { namespace, tenant, tenantId }, signal);
-		return { status: 200, empty: !incomplete && verified.length === 0 };
+		return {
+			status: 200,
+			empty: !incomplete && verified.length === 0,
+			hasSubjects: !incomplete && verified.length > 0,
+		};
 	} catch {
 		signal.throwIfAborted();
 		return undefined;
@@ -998,6 +1012,8 @@ export async function visitSurveyPage(target: Target) {
 	const atiReads = atiPaths ? [...atiPaths.keys()] : undefined;
 	const botReportNamespace = botReportHistoryNamespace(path);
 	const botReportRead = botReportNamespace ? botReportHistoryReadPath(prefix, botReportNamespace) : undefined;
+	const defaultBotHistoryRead =
+		botReportNamespace === "system" ? botReportHistoryReadPath(prefix, "default") : undefined;
 	const httpMonitorNamespace = httpMonitorViewNamespace(path);
 	const allMonitors = httpMonitorNamespace ? allHttpMonitorsPath(httpMonitorNamespace) : undefined;
 	const httpMonitorHealthRead = httpMonitorNamespace
@@ -1111,8 +1127,13 @@ export async function visitSurveyPage(target: Target) {
 		(route === legacyApplicationDrawer.landing ||
 			(target.mode === "managed_support" && route === defaultPolicyLanding));
 	const botCoverageNamespace = botCoverageRoute.exec(path)?.[1];
-	const categoriesPath = botCoverageNamespace
-		? `${prefix}/api/shape/bot/namespaces/${botCoverageNamespace}/reporting/endpoint/categories`
+	const botCoverageApi = botCoverageNamespace
+		? `${prefix}/api/shape/bot/namespaces/${botCoverageNamespace}`
+		: undefined;
+	const categoriesPath = botCoverageApi ? botCoverageApi + "/reporting/endpoint/categories" : undefined;
+	const botCoverageSummary = botCoverageApi ? botCoverageApi + "/v2/reporting/endpoint/summary" : undefined;
+	const botCoverageReads = botCoverageApi
+		? new Set(botCoverageReportPaths.map(suffix => botCoverageApi + suffix))
 		: undefined;
 	let botCoverageInventory: Awaited<ReturnType<typeof readScopedInventory>>;
 	let httpMonitorInventory: ReturnType<typeof readScopedInventory> | undefined;
@@ -1171,7 +1192,8 @@ export async function visitSurveyPage(target: Target) {
 	const checkedDefaultBotManagementView = (route: string, snapshot: Structure) =>
 		route === defaultBotManagementView &&
 		snapshot.breadcrumbs.at(-1) === managementBreadcrumb &&
-		(managementBreadcrumb !== "Mobile Base Configurations" || snapshot.headings.includes("Bot Defense"));
+		(managementBreadcrumb !== "Mobile Base Configurations" || snapshot.headings.includes("Bot Defense")) &&
+		(!defaultBotHistoryRead || (!requestSummaryTruncated && refusedScopedReads.has(defaultBotHistoryRead)));
 	const checkedDefaultBotInfrastructure = (route: string, snapshot: Structure) =>
 		route === defaultBotInfrastructure &&
 		defaultBotSuggestValues !== undefined &&
@@ -1250,6 +1272,14 @@ export async function visitSurveyPage(target: Target) {
 					? snapshot.tcpDashboardVisible
 					: snapshot.tableHeaders[0] === "Traffic from Country" && snapshot.tableHeaders[1] === "Traffic to Site"),
 		);
+	const checkedBotCoveragePolicy = (snapshot: Structure, route: string) =>
+		route === path &&
+		botCoverageInventory?.hasSubjects === true &&
+		botCoverageSummary !== undefined &&
+		refusedScopedReads.has(botCoverageSummary) &&
+		!requestSummaryTruncated &&
+		(snapshot.headings.includes("Protection Coverage Report") ||
+			snapshot.breadcrumbs.at(-1) === "Protection Coverage Report");
 	let currentResponseGap = false;
 	let responseEvidenceKey = "navigation";
 
@@ -1302,7 +1332,9 @@ export async function visitSurveyPage(target: Target) {
 				path === defaultCdnMetrics ||
 				path === defaultCsdDashboardRead ||
 				path === defaultBotSuggestValues ||
+				path === defaultBotHistoryRead ||
 				path === botInfrastructureSuggest ||
+				path === botCoverageSummary ||
 				tcp?.refusedReports.includes(path)) &&
 			new URL(request.url()).search === ""
 		)
@@ -1784,18 +1816,26 @@ export async function visitSurveyPage(target: Target) {
 					prior = undefined;
 					continue;
 				}
+				const coveragePolicy = checkedBotCoveragePolicy(snapshot, route);
 				const knownReportRefusal =
 					snapshot.refusalToast &&
 					wanted === botCoverageReadiness &&
 					route === path &&
-					botCoverageInventory?.empty === true
+					(botCoverageInventory?.empty === true || coveragePolicy)
 						? [...requestSummary.values()].filter(request => request.boundary === "method-refused")
 						: [];
-				const onlyCategoriesRefused =
+				const onlyExpectedReportRefusals =
 					!requestSummaryTruncated &&
 					knownReportRefusal.length > 0 &&
-					knownReportRefusal.every(request => request.method === "POST" && request.refusedPath === categoriesPath);
-				if (!onlyCategoriesRefused && (await recoverToast(snapshot.refusalToast, address))) {
+					knownReportRefusal.every(
+						request =>
+							request.method === "POST" &&
+							request.refusedPath !== undefined &&
+							(coveragePolicy
+								? botCoverageReads?.has(request.refusedPath)
+								: request.refusedPath === categoriesPath),
+					);
+				if (!onlyExpectedReportRefusals && (await recoverToast(snapshot.refusalToast, address))) {
 					reached = false;
 					prior = undefined;
 					await poll(started + budget);
@@ -2087,7 +2127,10 @@ export async function visitSurveyPage(target: Target) {
 					);
 				}
 				if (botCoverageNamespace)
-					return route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications;
+					return (
+						checkedBotCoveragePolicy(snapshot, route) ||
+						(route === path && botCoverageInventory?.empty === true && snapshot.botCoverageNoApplications)
+					);
 				if (
 					destination === historyPath &&
 					alertsAggregation &&
@@ -2303,6 +2346,8 @@ export async function visitSurveyPage(target: Target) {
 			if (!evidence?.empty) return { outcome: "inconclusive" } as const;
 			httpMonitorEmptyInventoryVerified = true;
 		}
+		if (checkedBotCoveragePolicy(current, finalPath))
+			return { outcome: "policy-blocked", landing: template, botCoveragePolicyBoundary: true, current } as const;
 		if (botCoverageInventory?.empty && current.botCoverageNoApplications)
 			return { outcome: "fixture-unavailable", current } as const;
 		if (botInfrastructureSuggest && finalPath === path)

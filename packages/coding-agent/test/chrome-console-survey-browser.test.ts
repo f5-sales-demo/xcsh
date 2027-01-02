@@ -1951,6 +1951,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		const alternate = path.replace("/default/", "/other/");
 		let inventory: { status: number; body: unknown; retryAfter?: string } = { status: 200, body: { items: [] } };
 		let showPanel = true;
+		let showCoverageMarker = false;
 		let redirect = false;
 		let documents = 0;
 		let refusedPath: string | undefined;
@@ -1978,7 +1979,8 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						});
 					</script>`
 					: "";
-				return new Response(`<main><h1>Bot Defense</h1>${panel}</main>${refusal}`, {
+				const title = showCoverageMarker ? "Protection Coverage Report" : "Bot Defense";
+				return new Response(`<main><h1>${title}</h1>${panel}</main>${refusal}`, {
 					headers: { "content-type": "text/html" },
 				});
 			}) as typeof fetch,
@@ -2029,7 +2031,16 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				redirect = true;
 				expect((await open()).result.outcome).toBe("inconclusive");
 				redirect = false;
-				inventory = { status: 200, body: { items: [{ name: "eligible", namespace: "default" }] } };
+				const applications = [{ name: "eligible", namespace: "default" }];
+				inventory = { status: 200, body: { items: applications } };
+				expect((await open()).result.outcome).toBe("inconclusive");
+				showCoverageMarker = true;
+				refusedPath = prefix + "/api/shape/bot/namespaces/default/v2/reporting/endpoint/summary";
+				expect(await open()).toMatchObject({
+					result: { outcome: "policy-blocked", landing: path, botCoveragePolicyBoundary: true },
+					coverage: { responses: "complete" },
+				});
+				inventory = { status: 200, body: { items: applications, partial: true } };
 				expect((await open()).result.outcome).toBe("inconclusive");
 				inventory = { status: 200, body: { items: [], partial: true } };
 				expect((await open()).result.outcome).toBe("inconclusive");
@@ -3985,4 +3996,63 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 		}
 	},
 	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
+	"verifies the system Reports History boundary from the default view and refused read (%s)",
+	async prefix => {
+		const controller = new AbortController();
+		const requested = "/web/workspaces/bot-defense/namespaces/system/manage/reports/report_history";
+		const landing = requested.replace("/system/", "/default/");
+		const read = prefix + "/api/report/namespaces/default/report_configs/list-reports-history";
+		let attemptRead = true;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async input => {
+				const path = new URL(String(input)).pathname;
+				if (path === prefix + requested)
+					return new Response(null, { status: 302, headers: { Location: prefix + landing } });
+				if (path !== prefix + landing) return new Response(null, { status: 404 });
+				const query = attemptRead ? `<script>fetch(${JSON.stringify(read)}, { method: "POST" });</script>` : "";
+				return new Response(`<main><span class="breadcrumb-item">Reports History</span></main>${query}`, {
+					headers: { "content-type": "text/html" },
+				});
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const open = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: requested,
+						template: requested,
+						catalog,
+						mode: prefix ? "managed_support" : "direct",
+						signal: controller.signal,
+						timeout: { navigation: 2500, action: 1000 },
+					});
+				};
+				expect(await open()).toMatchObject({
+					result: { outcome: "unavailable", landing, botDefaultNamespaceBoundary: true },
+					coverage: { responses: "complete" },
+				});
+				attemptRead = false;
+				expect((await open()).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
 );

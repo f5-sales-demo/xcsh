@@ -8,6 +8,7 @@ import {
 	isInventoryNameForRoute,
 	namedInventoryItem,
 	scopedInventoryCollection,
+	scopedInventoryItem,
 } from "../console-inventory";
 import { isInventoryObjectName } from "../http-load-balancer-inventory";
 import type { XCSHApiClient } from "../xcsh-api-client";
@@ -174,6 +175,20 @@ export async function confirmProtectedDomainIdentityBoundary(
 	}
 }
 
+function isInheritedRegistry(value: unknown, subject: InventorySubject): boolean {
+	const item = apiFields(value);
+	const metadata = apiFields(item?.metadata);
+	const system = apiFields(item?.system_metadata);
+	const matchesTenant = [item?.tenant, metadata?.tenant, system?.tenant].some(
+		id => typeof id === "string" && (id === subject.tenant || id === subject.tenantId),
+	);
+	return (
+		matchesTenant &&
+		(item?.namespace ?? metadata?.namespace) === "shared" &&
+		scopedInventoryItem(value, { ...subject, namespace: "shared" }) !== undefined
+	);
+}
+
 async function qualifyFixture(
 	client: FixtureClient,
 	kind: string,
@@ -192,7 +207,12 @@ async function qualifyFixture(
 			: await client.readConsoleInventory(route!.id, subject.namespace, signal);
 		if (response.status === 429) throw new SurveyFixtureRateLimited(response.retryAfter);
 		if (response.status === 401 || response.status === 403) return { outcome: "access-denied" };
-		collection = scopedInventoryCollection(response, subject, signal);
+		// Namespace Registry lists can include inherited rows whose drawers belong to Shared Configuration.
+		const include =
+			kind === "container_registry" && subject.namespace !== "shared"
+				? (value: unknown) => !isInheritedRegistry(value, subject)
+				: undefined;
+		collection = scopedInventoryCollection(response, subject, signal, include);
 	} catch (error) {
 		signal.throwIfAborted();
 		if (error instanceof SurveyFixtureRateLimited) throw error;
