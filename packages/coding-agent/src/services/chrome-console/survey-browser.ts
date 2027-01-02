@@ -1149,8 +1149,22 @@ export function retryableSurveyStreamFailure(
 
 const cdnCacheRulesPath = "/web/workspaces/distributed-apps/namespaces/default/manage/cdn_cache_rule";
 
+const mcnDefaultManagePath = "/web/workspaces/multi-cloud-app-connect/namespaces/default/manage";
+const mcnDiscoveryPath = `${mcnDefaultManagePath}/discovery`;
+const mcnDiscoveryLanding = `${mcnDiscoveryPath}/k8s`;
+const mcnDefaultViews = new Map([
+	[`${mcnDefaultManagePath}/cdn_cache_rule`, { breadcrumb: "CDN Cache Rules", tab: undefined }],
+	[mcnDiscoveryLanding, { breadcrumb: "Service Discoveries", tab: "K8s" }],
+	[`${mcnDiscoveryPath}/cbip`, { breadcrumb: "Service Discoveries", tab: "BIG-IP" }],
+	[`${mcnDiscoveryPath}/consul`, { breadcrumb: "Service Discoveries", tab: "Consul" }],
+	[`${mcnDiscoveryPath}/third-party`, { breadcrumb: "Service Discoveries", tab: "Third-Party" }],
+]);
+
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
+
+	const mcnLanding = path === mcnDiscoveryPath ? mcnDiscoveryLanding : path;
+	const mcnDefaultView = mcnDefaultViews.get(mcnLanding);
 	const objectReads = await subjectReads(target);
 	const dataReceivers = path === dataReceiversPath && template === dataReceiversPath;
 	const namespaceDetail = template === NAMESPACE_DETAIL_TEMPLATE && target.subject?.kind === "namespace";
@@ -2551,6 +2565,22 @@ export async function visitSurveyPage(target: Target) {
 						(snapshot.controls.some(control => comparable(control.label) === "add http load balancer") ||
 							hasMarker(snapshot, template, target, exactObjectRead))
 					);
+				if (mcnDefaultView) {
+					if (
+						snapshot.loading ||
+						route !== mcnLanding ||
+						!snapshot.headings.includes("Multi-Cloud App Connect") ||
+						snapshot.breadcrumbs.at(-1) !== mcnDefaultView.breadcrumb
+					)
+						return false;
+					if (!mcnDefaultView.tab) return true;
+					const selected = snapshot.controls.filter(control => control.role === "tab" && control.selected);
+					if (selected.length !== 1) return false;
+					// The Third-Party tab includes the Early Access badge and its tooltip.
+					const label = comparable(selected[0]!.label.replace(/ EAfilters active This is in Early Access$/, ""));
+					const tab = comparable(mcnDefaultView.tab);
+					return label === tab || label === `${tab} ${tab}`;
+				}
 				if (path === cdnCacheRulesPath && template === cdnCacheRulesPath)
 					return route === cdnCacheRulesPath && snapshot.breadcrumbs.at(-1) === "CDN Cache Rules";
 				if (dataReceivers)
@@ -3261,6 +3291,11 @@ export async function visitSurveyPage(target: Target) {
 		if (cdnRequestsScope && !rateLimit() && landing() !== path) {
 			const restored = await navigate();
 			if (restored.outcome !== "subject-verified") return finish({ outcome: "subject-unconfirmed" }, "pending");
+		}
+		if (mcnDefaultView && !rateLimit() && landing() !== mcnLanding) {
+			const restored = await navigate();
+			if (restored.outcome !== result.outcome || landing() !== mcnLanding)
+				return finish({ outcome: "inconclusive" }, "pending");
 		}
 		return finish(result, progress.pending.length || paginationGaps.size ? "pending" : "complete");
 	} catch {
