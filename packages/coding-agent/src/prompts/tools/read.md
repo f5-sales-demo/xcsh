@@ -57,7 +57,7 @@ When used against a SQLite database (`.sqlite`, `.sqlite3`, `.db`, `.db3`), retu
 
 # URLs
 
-- Extract information from web pages, GitHub issues/PRs, Stack Overflow, Wikipedia, Reddit, NPM, arXiv, technical blogs, RSS/Atom feeds, JSON endpoints
+- Extract information from web pages, GitHub issues/PRs, Stack Overflow, Wikipedia, Reddit, npm, arXiv, technical blogs, RSS/Atom feeds, JSON endpoints
 - `sel="raw"` for untouched HTML or debugging
 - `timeout` to override the default request timeout
 </instruction>
