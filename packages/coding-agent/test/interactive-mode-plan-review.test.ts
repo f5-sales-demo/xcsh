@@ -380,8 +380,12 @@ describe("InteractiveMode plan review rendering", () => {
 		};
 		session.agent.setTools([research, toolRegistry.get(questionCall.name)!]);
 		const requests: string[][] = [];
+		const restrictions: boolean[] = [];
+		const instructions: boolean[] = [];
 		session.agent.streamFn = (_model, context) => {
 			requests.push(context.tools?.map(tool => tool.name) ?? []);
+			restrictions.push(context.restrictToolCalls === true);
+			instructions.push(context.systemPrompt?.includes("Plan Mode decision point. Research is paused.") === true);
 			if (requests.length <= 5) {
 				return complete(
 					assistant([{ type: "toolCall", id: `read-${requests.length}`, name: "read", arguments: {} }], "toolUse"),
@@ -397,6 +401,8 @@ describe("InteractiveMode plan review rendering", () => {
 		expect(requests.slice(0, 5).every(tools => tools.includes("read"))).toBe(true);
 		expect(requests[5]).toEqual(["request_user_input"]);
 		expect(requests[6]).toContain("read");
+		expect(restrictions).toEqual([false, false, false, false, false, true, false]);
+		expect(instructions).toEqual(restrictions);
 		expect(picks).toEqual(["Detailed"]);
 		expect(session.conversationPlans.current?.markdown).toBe("Use the detailed format.");
 	});

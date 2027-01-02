@@ -13,7 +13,7 @@ entry. Fifty-five operation rows need an independent readback contract before
 stateful fixture execution. It also inventories 17,263 documentation entries,
 10,396 API operation and schema entries, 78 native and project slash entries,
 59 built-in and hidden tools, and 25 Marketplace plugins. Two independent generations produced the same
-SHA-256, `1b6b6a40ffef07328214cf9fe67c8957a5831f259e860ac9b3d985b8df9c6014`. The authored
+SHA-256, `fb1cd244d148a91364440dc2340ce4acb26567f51a459081c37dfe0966b1da82`. The authored
 research corpus adds 58 prompts and four reserved variants.
 
 The Ubuntu contract test resolved all 301 operation routes. The same test
@@ -112,6 +112,20 @@ evidence choices. The replay driver accepts the visible free-answer row for
 a known fixture response when the provider's option labels differ. Both
 observed question sets match the fixture. The eligibility check still requires
 the question to match an authorized fixture decision.
+
+The Vertex adapter uses optional validated function calling at the decision
+point, so the model can ask through the current picker or answer in text.
+A live replay reached a persisted review without a failed read or XC API
+call. It first attempted six empty picker calls. The waiting-tool schema now
+requires a question and a choice. The first live replay with the schema
+had zero tool errors before opening the picker, but the driver rejected its
+placeholder question. The decision instruction now goes in the system
+prompt and asks for a complete, specific question grounded in the evidence.
+
+The first persisted review omitted saved Terraform plan review,
+`docs/as-built.md`, and teardown. The compound case now checks the persisted
+plan for these requirements. It includes a correction through Stay in Plan
+mode and requires a separately persisted revision.
 
 ## Gates tracked in issue #7475
 

@@ -69,6 +69,11 @@ export class AgentBusyError extends Error {
 		this.name = "AgentBusyError";
 	}
 }
+type SessionToolProjection = (
+	messages: readonly AgentMessage[],
+	tools: AgentTool[],
+) => { tools: AgentTool[]; instruction: string } | undefined;
+
 export interface AgentOptions {
 	beforeRecoveryRetry?: AgentLoopConfig["beforeRecoveryRetry"];
 	getRecoveryOptions?: () => import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryOptions;
@@ -285,7 +290,7 @@ export class Agent {
 	#getProseToolRecovery?: AgentLoopConfig["getProseToolRecovery"];
 	#transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
 	#sessionContextTransform?: (messages: AgentMessage[]) => AgentMessage[];
-	#sessionToolProjection?: (messages: readonly AgentMessage[], tools: AgentTool[]) => AgentTool[];
+	#sessionToolProjection?: SessionToolProjection;
 	#steeringQueue: AgentMessage[] = [];
 	#steeringWaiters = new Set<() => void>();
 	#followUpQueue: AgentMessage[] = [];
@@ -639,9 +644,7 @@ export class Agent {
 	}
 
 	/** Limit the tools available for an individual request without changing session tool registration. */
-	setSessionToolProjection(
-		project: (messages: readonly AgentMessage[], tools: AgentTool[]) => AgentTool[],
-	): () => void {
+	setSessionToolProjection(project: SessionToolProjection): () => void {
 		this.#sessionToolProjection = project;
 		return () => {
 			if (this.#sessionToolProjection === project) this.#sessionToolProjection = undefined;
@@ -986,10 +989,16 @@ export class Agent {
 					if (this.#listeners.size > 0) {
 						await Bun.sleep(0);
 					}
-					context.systemPrompt = this.#state.systemPrompt;
 					const tools = options?.tools ?? this.#state.tools;
-					context.tools = this.#sessionToolProjection?.(context.messages, tools) ?? tools;
-					projectedTools = context.tools === tools ? undefined : context.tools;
+					const projection = this.#sessionToolProjection?.(context.messages, tools);
+					projectedTools = projection?.tools;
+					context.tools = projectedTools ?? tools;
+					context.restrictToolCalls = !!projection;
+					context.systemPrompt = projection
+						? `${this.#state.systemPrompt}
+
+${projection.instruction}`
+						: this.#state.systemPrompt;
 				},
 				cursorExecHandlers: this.#cursorExecHandlers,
 				cursorOnToolResult,

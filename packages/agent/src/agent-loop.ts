@@ -1072,6 +1072,7 @@ async function streamAssistantResponse(
 						.join("\n\n")
 				: context.systemPrompt,
 		messages: normalizedMessages,
+		restrictToolCalls: context.restrictToolCalls,
 		tools: chatOnly
 			? undefined
 			: logger.ttftAttr("ttft.normalize-tools", () => normalizeTools(context.tools, !!config.intentTracing)),

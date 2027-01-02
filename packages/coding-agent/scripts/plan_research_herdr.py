@@ -403,6 +403,11 @@ def grade_review(
     )
     evidence = research_groups(after)
     missing = set(case["research"]) - evidence.keys()
+    missing.update(
+        check["name"]
+        for check in case.get("planChecks", [])
+        if not re.search(check["pattern"], proposals[-1], re.IGNORECASE)
+    )
     if (
         case.get("requiresClarification", bool(case.get("clarifications")))
         and not answered

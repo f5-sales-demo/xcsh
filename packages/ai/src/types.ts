@@ -647,6 +647,8 @@ export interface Context {
 	systemPrompt?: string;
 	messages: Message[];
 	tools?: Tool[];
+	/** Enforce the declared tools while permitting a text response where the provider supports it. */
+	restrictToolCalls?: boolean;
 }
 
 export type AssistantMessageEvent =

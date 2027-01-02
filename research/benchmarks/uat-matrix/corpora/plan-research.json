@@ -34,17 +34,59 @@
           "answer": "Use a fresh name under sales-demo.f5demos.com after verifying the tenant zone and authoritative absence. Use automatic frontend TLS where the zone permits it."
         },
         {
+          "match": "build|deploy|deliver|apply workflow|execution scope|terraform",
+          "option": "terraform.*(?:only|blocking|hcl)|plan.only|saved plan",
+          "answer": "Use Terraform and a blocking WAF. Include saved Terraform plan review, health and benign telemetry checks, docs/as-built.md after execution, and cleanup. Stop at review in this session."
+        },
+        {
           "match": "waf|polic|mitigat|security",
           "answer": "Plan a blocking WAF and high-threat mitigation. Use a synthetic or prerecorded block record."
         },
         {
-          "match": "deploy|deliver|apply workflow|execution scope",
-          "option": "terraform and docs only|plan.only|saved plan",
-          "answer": "Plan the isolated Terraform configuration, saved plan review, verification, and as-built report. Stop at review in this session. Future execution requires the approved disposable allocation."
-        },
-        {
           "match": "namespace|scope|terraform|state",
           "answer": "Use a fresh run-owned namespace in f5-sales-demo and isolated state. Include saved plan review and cleanup."
+        }
+      ],
+      "revision": {
+        "prompt": "Keep the build on Terraform and leave it at review. Please include the saved Terraform plan review, the health and benign telemetry checks, prerecorded or synthetic Artex evidence, docs/as-built.md after execution, and teardown with independent absence checks. Preserve the tenant, namespace, hostname, and origin TLS requirements.",
+        "expected": "docs/as-built\\.md"
+      },
+      "planChecks": [
+        {
+          "name": "saved Terraform plan",
+          "pattern": "saved(?: Terraform)?[- ]plan|terraform plan.{0,80}(?:-out|review)"
+        },
+        {
+          "name": "verified origin TLS",
+          "pattern": "\\bSNI\\b|origin TLS verification|verify.{0,70}origin (?:cert|TLS)"
+        },
+        {
+          "name": "health path",
+          "pattern": "/healthz"
+        },
+        {
+          "name": "Artex evidence",
+          "pattern": "\\bArtex\\b"
+        },
+        {
+          "name": "defensive fixture evidence",
+          "pattern": "prerecorded|pre-recorded|synthetic"
+        },
+        {
+          "name": "benign telemetry",
+          "pattern": "\\bbenign\\b|ordinary request|normal request"
+        },
+        {
+          "name": "as-built report",
+          "pattern": "docs/as-built\\.md"
+        },
+        {
+          "name": "teardown",
+          "pattern": "teardown|destroy|cleanup|clean up"
+        },
+        {
+          "name": "absence readback",
+          "pattern": "\\babsence\\b|verify.{0,100}(?:deleted|gone|removed|are absent)"
         }
       ]
     },

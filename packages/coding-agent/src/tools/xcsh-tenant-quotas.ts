@@ -20,8 +20,12 @@ import type { ToolSession } from "./index";
 const objectCount = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 
 const selection = {
-	key: Type.Optional(Type.String()),
-	category: Type.Optional(Type.Union([Type.Literal("objects"), Type.Literal("resources"), Type.Literal("apis")])),
+	key: Type.Optional(Type.String({ description: "Exact quota counter key. Use this field for a named counter." })),
+	category: Type.Optional(
+		Type.Union([Type.Literal("objects"), Type.Literal("resources"), Type.Literal("apis")], {
+			description: "Filter by objects, resources, or apis. Omit category to include all three.",
+		}),
+	),
 	count: Type.Optional(objectCount),
 	verifyLimits: Type.Optional(Type.Boolean()),
 	inventoryNamespace: Type.Optional(Type.String()),

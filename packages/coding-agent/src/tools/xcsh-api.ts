@@ -277,11 +277,15 @@ const xcshApiSchema = Type.Object({
 		),
 	),
 	path: Type.Optional(
-		Type.String({ description: "API path, e.g. /api/config/namespaces/{namespace}/http_loadbalancers" }),
+		Type.String({
+			description:
+				"Use the exact path from xcsh://api-catalog/. Keep service prefixes. DNS zones use /api/config/dns/namespaces/{namespace}/dns_zones, as listed in xcsh://api-catalog/dns-dns-zones.",
+		}),
 	),
 	paths: Type.Optional(
 		Type.Array(Type.String(), {
-			description: "Concurrent GET paths grouped by resource type. Overrides path when nonempty.",
+			description:
+				"Concurrent GET paths from xcsh://api-catalog/. Keep each operation’s service prefix. Overrides path when nonempty.",
 		}),
 	),
 	params: Type.Optional(

@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
+import { Value } from "@sinclair/typebox/value";
 import { UserInteractions } from "../src/session/user-interactions";
-import { RequestUserInputAsyncTool, RequestUserInputTool } from "../src/tools/request-user-input";
+import {
+	RequestUserInputAsyncTool,
+	RequestUserInputTool,
+	requestUserInputSchema,
+} from "../src/tools/request-user-input";
 
 function session(plan = true) {
 	const owner = new UserInteractions();
@@ -34,6 +39,12 @@ const input = {
 		},
 	],
 };
+
+test("waiting tool schema requires a question and a choice", () => {
+	expect(Value.Check(requestUserInputSchema, input)).toBe(true);
+	expect(Value.Check(requestUserInputSchema, { questions: [] })).toBe(false);
+	expect(Value.Check(requestUserInputSchema, { questions: [{ ...input.questions[0], options: [] }] })).toBe(false);
+});
 
 test("waiting tool is headless and returns the unmodified Codex answer payload", async () => {
 	const { owner, tool } = session();

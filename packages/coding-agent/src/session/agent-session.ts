@@ -1432,7 +1432,9 @@ export class AgentSession {
 		);
 		this.addDisposeHook(
 			this.agent.setSessionToolProjection((messages, tools) =>
-				this.#planModeState?.enabled && this.#taskDepth === 0 ? projectPlanResearchTools(messages, tools) : tools,
+				this.#planModeState?.enabled && this.#taskDepth === 0
+					? projectPlanResearchTools(messages, tools)
+					: undefined,
 			),
 		);
 		this.#restoreModelFamilyFromBranch();
