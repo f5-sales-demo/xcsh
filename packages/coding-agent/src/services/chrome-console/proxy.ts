@@ -18,6 +18,7 @@ import {
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { cdnPerformanceNamespace, cdnPerformanceReadPath, validCdnPerformanceRead } from "./cdn-performance-survey";
 import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
+import { distributedAppsActiveReads } from "./distributed-apps-survey";
 import { dnsPerformanceOperation, dnsPerformanceRoute, validDnsPerformanceRead } from "./dns-performance-survey";
 import {
 	allHttpMonitorsPath,
@@ -365,9 +366,21 @@ async function forward(
 			? virtualSubview
 			: undefined;
 	const virtualGraphActive = () => virtualBase && scopedReport?.currentPage() === virtualBase + "/site_map";
-	const graphNamespace = virtualGraphActive() ? "default" : activePath ? siteMapNamespace(activePath) : undefined;
+	const distributedPage = surveyQuery ? scopedReport?.currentPage() : undefined;
+	const distributedBase = origin + options.prefix;
+	const distributedRead =
+		scopedReport &&
+		distributedPage?.startsWith(distributedBase + "/web/") &&
+		distributedAppsActiveReads(
+			scopedReport.path,
+			distributedPage.slice(distributedBase.length),
+			options.prefix,
+		).includes(target);
+	const graphNamespace =
+		virtualGraphActive() || distributedRead ? "default" : activePath ? siteMapNamespace(activePath) : undefined;
 	const graphRead = graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
-	const accessLogRead = activePath === ACCESS_LOG_REPORT && accessLogQueryPaths(options.prefix).includes(target);
+	const accessLogRead =
+		(activePath === ACCESS_LOG_REPORT || distributedRead) && accessLogQueryPaths(options.prefix).includes(target);
 	const selected = options.waapReport;
 	const waapScope = surveyQuery && selected ? waapReportScope(selected.path) : undefined;
 	const reportActive = () => selected?.currentPage() === `${origin}${options.prefix}${selected?.path}`;
@@ -559,6 +572,8 @@ async function forward(
 		return refuse(res, 405, "The selected CDN Performance report is no longer active.", "method-refused");
 	if (virtualMetric && scopedReport?.currentPage() !== virtualPage)
 		return refuse(res, 405, "The selected Virtual Site workload view is no longer active.", "method-refused");
+	if (distributedRead && scopedReport?.currentPage() !== distributedPage)
+		return refuse(res, 405, "The selected Distributed Apps view is no longer active.", "method-refused");
 	if (graphRead && virtualBase && !virtualGraphActive())
 		return refuse(res, 405, "The selected Virtual Site map is no longer active.", "method-refused");
 	if (billingType && billingReport?.currentPage() !== billingPage)
@@ -661,8 +676,13 @@ async function forward(
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		res.setHeader("Referrer-Policy", "no-referrer");
 		res.statusCode = upstream.status;
+		const captureGraphUnavailable =
+			distributedRead && graphRead && upstream.status === 404 && isSurveyJson(contentType);
 		if (method === "HEAD" || !upstream.body) res.end();
-		else if (capture && upstream.ok && (contentType === "text/html" || isSurveyJson(contentType))) {
+		else if (
+			capture &&
+			(captureGraphUnavailable || (upstream.ok && (contentType === "text/html" || isSurveyJson(contentType))))
+		) {
 			// Inspect the same decoded bytes Chrome receives. JSON needs only the
 			// validated reference strings, while HTML keeps its bounded body capture.
 			const json = !atiRead && isSurveyJson(contentType) ? inspectSurveyJson(url) : undefined;

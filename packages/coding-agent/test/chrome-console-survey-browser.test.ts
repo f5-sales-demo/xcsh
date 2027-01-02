@@ -4333,3 +4333,211 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 	},
 	35_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
+	"verifies each fixed Distributed Apps view through its scoped reads (%s)",
+	async prefix => {
+		const controller = new AbortController();
+		const root = "/web/workspaces/distributed-apps/namespaces/default";
+		const mesh = `${root}/mesh/service_mesh/default`;
+		const sites = `${root}/sites`;
+		const traffic = `${sites}/app_traffic`;
+		const api = "/api/data/namespaces/default";
+		const graph = `${api}/graph/service`;
+		const site = `${api}/graph/site`;
+		const logs = `${api}/access_logs`;
+		const views = [
+			{
+				route: `${mesh}/alerts`,
+				tag: ["vs-stellar-service-mesh-alerts", "vs-stellar-node-alerts-table"],
+				reads: [],
+			},
+			{
+				route: `${mesh}/connections`,
+				tag: ["vs-stellar-service-mesh-request"],
+				reads: [logs, `${logs}/aggregation`],
+			},
+			{ route: `${mesh}/dashboard`, tag: ["vs-stellar-service-mesh-dashboard"], reads: [graph] },
+			{ route: `${mesh}/endpoints`, tag: ["vs-stellar-service-mesh", "vs-stellar-endpoints"], reads: [graph] },
+			{ route: `${mesh}/graph`, tag: ["vs-stellar-service-mesh-graph"], reads: [graph] },
+			{ route: `${mesh}/metrics`, tag: ["vs-stellar-service-mesh-metrics"], reads: [graph] },
+			{
+				route: `${mesh}/virtual_services`,
+				tag: ["vs-stellar-service-mesh", "vs-stellar-virtual-services-table"],
+				reads: [graph],
+			},
+			{
+				route: traffic,
+				landing: `${traffic}/graph`,
+				tag: ["vs-stellar-app-traffic", "vs-stellar-traffic-graph"],
+				reads: [site, graph],
+			},
+			{
+				route: `${traffic}/graph`,
+				tag: ["vs-stellar-app-traffic", "vs-stellar-traffic-graph"],
+				reads: [site, graph],
+			},
+			{ route: `${traffic}/metrics`, tag: ["vs-stellar-app-traffic-metrics"], reads: [site] },
+			{ route: `${sites}/site_list`, tag: ["vs-stellar-site-list-table"], reads: [site, graph] },
+		];
+		const localCatalog = new SurveyCatalog({
+			routes: views.map(({ route }) => ({ template: route, labels: [], kinds: [] })),
+			controls: [],
+		});
+		let entry = views[0]!;
+		let showMarker = true;
+		let wrongNamespace = false;
+		let extraRead = false;
+		let wrongLanding = false;
+		let graphUnavailable = false;
+		let activePage: () => string | undefined = () => undefined;
+		const sent: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			mode: "survey",
+			bootstrapReads: true,
+			signal: controller.signal,
+			scopedReport: {
+				get path() {
+					return entry.route;
+				},
+				currentPage: () => activePage(),
+			},
+			fetch: (async (input, init) => {
+				const route = new URL(String(input)).pathname.slice(prefix.length);
+				if (init?.method === "POST") {
+					sent.push(route);
+					if (graphUnavailable && route === graph) return Response.json({ code: 5 }, { status: 404 });
+					return Response.json({ items: [] });
+				}
+				const landing = wrongLanding ? `${mesh}/other` : (entry.landing ?? entry.route);
+				if (route === entry.route && route !== landing)
+					return new Response(null, { status: 302, headers: { location: prefix + landing } });
+				if (route !== landing) return new Response(null, { status: 404 });
+				const marker = showMarker
+					? entry.tag.reduceRight((html, tag) => `<${tag}>${html}</${tag}>`, "<p>Fixture view</p>")
+					: "<p>Other</p>";
+				const end = Date.now();
+				const post = (extraRead ? [...entry.reads, site] : entry.reads).map(read => ({
+					path: prefix + read,
+					body: read.startsWith(logs)
+						? {
+								namespace: wrongNamespace ? "foreign" : "default",
+								query: "",
+								aggs: {},
+								start_time: new Date(end - 3600000).toISOString(),
+								end_time: new Date(end).toISOString(),
+							}
+						: { namespace: wrongNamespace ? "foreign" : "default", field_selector: {} },
+				}));
+				return new Response(
+					`<main><h1>Distributed Apps</h1>${marker}</main>
+					<script>
+						${JSON.stringify(post)}.forEach(({path,body}) => fetch(path,{method:"POST",headers:{
+							"content-type":"application/json"
+						},body:JSON.stringify(body)}));
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			activePage = () => browser.page.url();
+			try {
+				const open = async () => {
+					sent.length = 0;
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: entry.route,
+						template: entry.route,
+						catalog: localCatalog,
+						mode: prefix ? "managed_support" : "direct",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2300, action: 1000 },
+					});
+				};
+				for (entry of views) {
+					const result = await open();
+					expect(result).toMatchObject({
+						result: entry.landing
+							? { outcome: "redirect", landing: entry.landing }
+							: { outcome: "page-rendered" },
+						coverage: { responses: "complete" },
+						distributedAppsDistinctReads: entry.reads.length,
+						distributedAppsReadsInspected: entry.reads.length,
+					});
+					expect([...sent].sort()).toEqual([...entry.reads].sort());
+				}
+				entry = views[2]!;
+				graphUnavailable = true;
+				expect(await open()).toMatchObject({
+					result: { outcome: "unavailable", landing: entry.route, distributedAppsGraphBoundary: true },
+					coverage: { responses: "complete" },
+					distributedAppsReadsRequested: 1,
+					distributedAppsReadsInspected: 0,
+					distributedAppsGraphReadsUnavailable: 1,
+				});
+				graphUnavailable = false;
+				await open();
+				const follow = (url: string, endpoint: string, body: object) =>
+					browser.page.evaluate(
+						async (landing, path, query) => {
+							const { history } = globalThis as typeof globalThis & {
+								history: { replaceState(state: unknown, title: string, url: string): void };
+							};
+							history.replaceState(null, "", landing);
+							const response = await fetch(path, {
+								method: "POST",
+								headers: { "content-type": "application/json" },
+								body: JSON.stringify(query),
+							});
+							return response.status;
+						},
+						prefix + url,
+						prefix + endpoint,
+						body,
+					);
+				const end = Date.now();
+				expect(
+					await follow(`${mesh}/connections`, logs, {
+						namespace: "default",
+						query: "",
+						aggs: {},
+						start_time: new Date(end - 3600000).toISOString(),
+						end_time: new Date(end).toISOString(),
+					}),
+				).toBe(200);
+				expect(await follow(`${mesh}/alerts;scope=all`, graph, { field_selector: {} })).toBe(200);
+				expect(await follow(`${mesh}/alerts;scope=other`, graph, { field_selector: {} })).toBe(405);
+				expect(await follow(`${traffic}/graph`, graph, { field_selector: {} })).toBe(405);
+				extraRead = true;
+				await open();
+				expect(sent).toEqual([graph]);
+				extraRead = false;
+				wrongNamespace = true;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				expect(sent).toEqual([]);
+				wrongNamespace = false;
+				showMarker = false;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				showMarker = true;
+				wrongLanding = true;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				expect(sent).toEqual([]);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	35_000,
+);

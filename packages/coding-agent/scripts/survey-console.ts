@@ -22,6 +22,7 @@ import {
 	cdnPerformanceNamespace,
 } from "../src/services/chrome-console/cdn-performance-survey";
 import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
+import { distributedAppsSurvey } from "../src/services/chrome-console/distributed-apps-survey";
 import { dnsPerformanceRoute } from "../src/services/chrome-console/dns-performance-survey";
 import { httpMonitorViewNamespace } from "../src/services/chrome-console/http-monitor-health-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
@@ -728,6 +729,7 @@ async function run() {
 								transitUsageLanding(target.path) ||
 								(target.subject?.kind === "virtual_site" && virtualSiteBasePath(target.path)) ||
 								siteMapNamespace(target.path) ||
+								distributedAppsSurvey(target.path, prefix) ||
 								target.path === DEFAULT_HTTP_LOAD_BALANCERS ||
 								target.path === ACCESS_LOG_REPORT)
 								? target.path

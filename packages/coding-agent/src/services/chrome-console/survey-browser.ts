@@ -18,6 +18,7 @@ import {
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { cdnPerformanceNamespace, cdnPerformanceReadPath } from "./cdn-performance-survey";
 import { csdNetworkList, csdScriptReadQuery, csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
+import { distributedAppsSurvey } from "./distributed-apps-survey";
 import { DNS_PERFORMANCE_REQUESTS, dnsPerformanceReadPaths, dnsPerformanceRoute } from "./dns-performance-survey";
 import { allHttpMonitorsPath, httpMonitorHealthReadPath, httpMonitorViewNamespace } from "./http-monitor-health-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
@@ -99,6 +100,7 @@ type Structure = {
 	notificationControlUnavailable: boolean;
 	refusalToast?: RefusalToast;
 	siteMapVisible: boolean;
+	distributedAppsViewVisible?: boolean;
 	accessLogsVisible: boolean;
 	auditLogsVisible: boolean;
 	auditFilterRestored: boolean;
@@ -333,6 +335,7 @@ function inspectDocument(
 	subject: Subject | undefined,
 	workspaceLabels: string[],
 	filterValue: string,
+	distributedAppsMarker: string | undefined,
 	click: Control | undefined,
 	identify: typeof controlIdentity,
 	locate: typeof locateControl,
@@ -687,6 +690,9 @@ function inspectDocument(
 		siteMapVisible: Array.from(
 			document.querySelectorAll("vs-stellar-site-map vs-stellar-graph-container vscv-simple-map"),
 		).some(visible),
+		...(distributedAppsMarker
+			? { distributedAppsViewVisible: Array.from(document.querySelectorAll(distributedAppsMarker)).some(visible) }
+			: {}),
 		auditLogsVisible: ["ves-audit-log ves-audit-logs-nav", "ves-audit-log ves-audit-log-table"].every(selector =>
 			Array.from(document.querySelectorAll(selector)).some(visible),
 		),
@@ -866,7 +872,14 @@ async function inspect(
 		worldName: "xcsh-console-survey",
 	});
 	const workspaceLabels = target.catalog.workspaceLabels();
-	const args = [controlSelector, target.subject ?? null, workspaceLabels, surveyFilterValue, click ?? null]
+	const args = [
+		controlSelector,
+		target.subject ?? null,
+		workspaceLabels,
+		surveyFilterValue,
+		distributedAppsSurvey(target.path, target.prefix)?.marker ?? null,
+		click ?? null,
+	]
 		.map(item => JSON.stringify(item))
 		.join(",");
 	const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", {
@@ -1028,6 +1041,9 @@ export async function visitSurveyPage(target: Target) {
 	const virtualMetricRead = isVirtualSiteMetricsView(metricsSubview)
 		? virtualSiteMetricsPath(prefix, metricsSubview)
 		: undefined;
+	const distributedView = distributedAppsSurvey(path, prefix);
+	const distributedGraphPaths = distributedView ? siteMapGraphPaths(prefix, "default") : undefined;
+	const unavailableGraphPaths = new Set<string>();
 	const accessLogPaths =
 		path === ACCESS_LOG_REPORT && template === ACCESS_LOG_REPORT ? accessLogQueryPaths(prefix) : undefined;
 	const waapScope = waapReportScope(path);
@@ -1094,6 +1110,7 @@ export async function visitSurveyPage(target: Target) {
 		dnsControlReads ??
 		auditPaths ??
 		virtualReads ??
+		distributedView?.observedReads ??
 		(countedReadPath ? [countedReadPath] : []);
 	const scopedRead = csdRead ?? botReportRead ?? httpMonitorHealthRead;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
@@ -1119,6 +1136,7 @@ export async function visitSurveyPage(target: Target) {
 		(cdnRead ? [cdnRead] : undefined) ??
 		atiReads ??
 		graphPaths ??
+		distributedView?.observedReads ??
 		virtualReads ??
 		accessLogPaths ??
 		waapPaths ??
@@ -1318,6 +1336,7 @@ export async function visitSurveyPage(target: Target) {
 	let readSequence = 0;
 	let reportReadsRequested = 0;
 	let reportReadsInspected = 0;
+	let distributedAppsGraphReadsUnavailable = 0;
 	const uninspectedCsdDashboardReads = new Map<HTTPRequest, string>();
 	let csdDashboardReadsRequested = 0;
 	let csdDashboardReadsInspected = 0;
@@ -1576,6 +1595,17 @@ export async function visitSurveyPage(target: Target) {
 							(source.pathname === botPolicy?.read || source.pathname === defaultBotPolicyRead) &&
 							source.searchParams.size === 1 &&
 							source.searchParams.get("report_fields") === "");
+					const graphUnavailable =
+						request &&
+						reply.status === 404 &&
+						reply.jsonReferences &&
+						matchingRead &&
+						distributedGraphPaths?.includes(source.pathname) &&
+						pendingReportReads.delete(request);
+					if (graphUnavailable) {
+						distributedAppsGraphReadsUnavailable++;
+						if (navigation === navigationId) unavailableGraphPaths.add(source.pathname);
+					}
 					if (navigation === navigationId && reply.status === 200 && reply.jsonReferences && matchingRead) {
 						inspectedReads.add(source.pathname);
 					}
@@ -1667,6 +1697,16 @@ export async function visitSurveyPage(target: Target) {
 			...(botCoverageInventory ? { botCoverageInventory } : {}),
 			...(cdnRead ? { cdnReadsRequested: reportReadsRequested, cdnReadsInspected: reportReadsInspected } : {}),
 			...(graphPaths ? { exactSiteMapReads: inspectedReads.size } : {}),
+			...(distributedView
+				? {
+						distributedAppsReadsRequested: reportReadsRequested,
+						distributedAppsReadsInspected: reportReadsInspected,
+						distributedAppsDistinctReads: distributedView.reads.filter(
+							read => inspectedReads.has(read) || unavailableGraphPaths.has(read),
+						).length,
+						distributedAppsGraphReadsUnavailable,
+					}
+				: {}),
 			...(accessLogPaths ? { exactAccessLogReads: inspectedReads.size } : {}),
 			...(waapPaths ? { exactWaapReads: inspectedReads.size } : {}),
 			...(auditPaths
@@ -2003,6 +2043,7 @@ export async function visitSurveyPage(target: Target) {
 		navigationScriptFailure = false;
 		navigationId++;
 		inspectedReads.clear();
+		unavailableGraphPaths.clear();
 		refusedScopedReads.clear();
 		if (tcp?.name && destination === path) {
 			const scope = target.inventoryContext;
@@ -2066,6 +2107,7 @@ export async function visitSurveyPage(target: Target) {
 			verifiedVirtualEntry = true;
 			navigationId++;
 			inspectedReads.clear();
+			unavailableGraphPaths.clear();
 		}
 		const started = performance.now();
 		const reply = await page.goto(proxy.origin + prefix + destination, {
@@ -2275,6 +2317,12 @@ export async function visitSurveyPage(target: Target) {
 						(!auditScope.filtered || snapshot.auditFilterRestored)
 					);
 				}
+				if (distributedView)
+					return (
+						route === distributedView.landing &&
+						snapshot.distributedAppsViewVisible === true &&
+						distributedView.reads.every(read => inspectedReads.has(read) || unavailableGraphPaths.has(read))
+					);
 				if (accessLogPaths)
 					return route === path && snapshot.accessLogsVisible && inspectedReads.size === accessLogPaths.length;
 				if (atiReads)
@@ -2333,6 +2381,17 @@ export async function visitSurveyPage(target: Target) {
 				outcome: target.subject && !bootstrapScriptFailure ? "subject-unconfirmed" : "inconclusive",
 			} as const;
 		}
+		if (
+			distributedView &&
+			finalPath === distributedView.landing &&
+			distributedView.reads.some(read => !inspectedReads.has(read) && unavailableGraphPaths.has(read))
+		)
+			return {
+				outcome: "unavailable",
+				landing: distributedView.landing,
+				distributedAppsGraphBoundary: true,
+				current,
+			} as const;
 		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
 		if (cdnRequestsBoundary(finalPath, current))
 			return {
