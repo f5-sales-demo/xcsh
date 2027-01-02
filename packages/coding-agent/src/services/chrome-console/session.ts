@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { postmortem } from "@f5-sales-demo/pi-utils";
-import type { Page } from "puppeteer-core";
+import type { HTTPResponse, Page } from "puppeteer-core";
 import { consoleContext, lookupConsole } from "../../internal-urls/console-links";
 import { type BrowserScreenshotRun, browserScreenshotPurpose, settledViewport } from "../browser-screenshots";
 import {
@@ -86,6 +86,47 @@ export async function readChromeConsoleEvidence(
 		}
 	} finally {
 		await cdp.detach().catch(() => {});
+	}
+}
+
+type ConsolePageLabel = "Console Home" | "Audit Logs" | "the Console page";
+
+export async function navigateChromeConsoleDocument(
+	page: Page,
+	href: string,
+	label: ConsolePageLabel,
+	signal?: AbortSignal,
+	timeout = 20_000,
+): Promise<void> {
+	const target = new URL(href);
+	target.hash = "";
+	let documentStatus: number | undefined;
+	const observeDocument = (response: HTTPResponse) => {
+		const request = response.request();
+		if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+		const first = request.redirectChain()[0] ?? request;
+		if (first.url().split("#", 1)[0] !== target.href) return;
+		// Only the final document response establishes the start of rendering.
+		const status = response.status();
+		if (status < 300 || status === 304 || status >= 400) documentStatus = status;
+	};
+	page.on("response", observeDocument);
+	try {
+		const response = await page.goto(href, { waitUntil: "domcontentloaded", timeout, signal });
+		documentStatus = response?.status() ?? documentStatus;
+	} catch {
+		signal?.throwIfAborted();
+		if (documentStatus === undefined) throw new Error(`Chrome did not receive the document for ${label}.`);
+		if (documentStatus < 400)
+			throw new Error(`Chrome received the document for ${label}, but it did not finish loading.`);
+	} finally {
+		page.off("response", observeDocument);
+	}
+	if (documentStatus === 401 || documentStatus === 403) {
+		throw new Error(`XC refused ${label}. Check the selected profile and tenant with /login.`);
+	}
+	if (documentStatus !== undefined && documentStatus >= 400) {
+		throw new Error(`XC returned HTTP ${documentStatus} for ${label}.`);
 	}
 }
 
@@ -284,7 +325,12 @@ export class ChromeConsoleSession {
 		const current = this.#session;
 		if (!current?.proxy) throw new Error("The Chrome Console session closed. Reopen it with /chrome-console.");
 		try {
-			await this.#navigate(current, current.proxy.origin + destination, signal);
+			await this.#navigate(
+				current,
+				current.proxy.origin + destination,
+				signal,
+				view === "home" ? "Console Home" : "Audit Logs",
+			);
 			const evidence = await this.#inspect(current, signal, expectedAuditRange);
 			const rangeReady =
 				!expectedAuditRange ||
@@ -350,22 +396,23 @@ export class ChromeConsoleSession {
 			throw new Error("The active /login changed or the Chrome window closed. Reopen the Console.");
 	}
 
-	async #navigate(session: OpenSession, href: string, signal?: AbortSignal): Promise<void> {
+	async #navigate(
+		session: OpenSession,
+		href: string,
+		signal?: AbortSignal,
+		label: ConsolePageLabel = "the Console page",
+	): Promise<void> {
 		this.#assertCurrent(session, signal);
 		if (!consolePageLink(href, session.proxy!.origin, session.prefix, session.mode))
 			throw new Error("Open a Console page in the active context first.");
 		const page = session.browser!.page;
 		session.lastInspection = undefined;
 		session.previewReads?.reset();
-		const response = await page.goto(href, { waitUntil: "domcontentloaded", timeout: 20_000, signal }).catch(() => {
+		await navigateChromeConsoleDocument(page, href, label, signal).catch(error => {
 			this.#assertCurrent(session, signal);
-			throw new Error("Chrome could not load the Console page.");
+			throw error;
 		});
 		this.#assertCurrent(session, signal);
-		if (response && [401, 403].includes(response.status())) {
-			throw new Error("XC refused this Console page. Check the selected profile and tenant with /login.");
-		}
-		if (response && response.status() >= 400) throw new Error(`XC Console page returned HTTP ${response.status()}.`);
 		await page.waitForNetworkIdle({ idleTime: 400, timeout: 4500, signal }).catch(() => {});
 	}
 

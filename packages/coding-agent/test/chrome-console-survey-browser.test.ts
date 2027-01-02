@@ -4200,10 +4200,16 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
-	"qualifies the scoped CSD and Bot report fallbacks independently (%s)",
+	"qualifies the scoped CSD, CDN, and Bot report fallbacks independently (%s)",
 	async prefix => {
 		const controller = new AbortController();
 		const csd = "/web/workspaces/client-side-defense/namespaces/{ns}/";
+		const cdn = "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/alert_config/";
+		const auditReads = [
+			"/api/data/namespaces/default/audit_logs",
+			"/api/data/namespaces/default/audit_logs/aggregation",
+		];
+		const alertsRead = "/api/data/namespaces/default/alerts/history/aggregation";
 		const monitoring = [
 			{
 				label: "Form Fields",
@@ -4227,7 +4233,14 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 		const bot = "/web/workspaces/bot-defense/namespaces/{ns}/";
 		const peers = "/api/shape/bot/namespaces/default/v2/reporting/peers/check";
 		const categories = "/api/shape/bot/namespaces/default/reporting/endpoint/categories";
-		const cases: { template: string; namespace: string; label: string; read?: string; landing?: string }[] = [
+		const cases: {
+			template: string;
+			namespace: string;
+			label: string;
+			read?: string;
+			reads?: string[];
+			landing?: string;
+		}[] = [
 			{ template: csd + "manage/configuration", namespace: "shared", label: "Configuration" },
 			{ template: csd + "manage/configuration", namespace: "system", label: "Configuration" },
 			{ template: csd + "manage/reports", namespace: "system", label: "Reports" },
@@ -4243,6 +4256,19 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 					})),
 				),
 			),
+			...["shared", "system"].flatMap(namespace => [
+				{
+					template: csd + "notifications/alerts",
+					namespace,
+					label: "Alerts",
+					reads: namespace === "shared" ? [] : [alertsRead],
+				},
+				{ template: csd + "notifications/audit_logs", namespace, label: "Audit Logs", reads: auditReads },
+				{ template: csd + "workspace-info/about", namespace, label: "About" },
+				{ template: cdn + "alert_policies", namespace, label: "Alert Policies" },
+				{ template: cdn + "active_alert_policies", namespace, label: "Active Alert Policies" },
+			]),
+			{ template: cdn + "alert_receivers", namespace: "system", label: "Alert Receivers" },
 			{
 				template: bot + "manage/saved_filters",
 				namespace: "system",
@@ -4295,7 +4321,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 					current.template.startsWith(csd) && showWorkspace
 						? '<span class="breadcrumb-item">Client-Side Defense</span>'
 						: "";
-				const heading = current.template.startsWith(bot) && showWorkspace ? "Bot and Risk Management" : "Fixture";
+				let heading = "Fixture";
+				if (showWorkspace) {
+					if (current.template.startsWith(bot)) heading = "Bot and Risk Management";
+					if (current.template.startsWith(cdn)) heading = "Content Delivery Network";
+					if (current.template.endsWith("/about")) heading = "Client-Side Defense";
+				}
 				return new Response(
 					`<main><h1>${heading}</h1>${crumbs}<span class="breadcrumb-item">${showMarker ? current.label : "Other"}</span></main>
 					<script>
@@ -4341,10 +4372,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 				};
 				for (const entry of cases) {
 					current = entry;
-					refused = entry.read ? [entry.read] : [];
+					refused = entry.reads ?? (entry.read ? [entry.read] : []);
 					const boundary = entry.template.startsWith(csd)
 						? "csdDefaultNamespaceBoundary"
-						: "botDefaultNamespaceBoundary";
+						: entry.template.startsWith(cdn)
+							? "cdnDefaultNamespaceBoundary"
+							: "botDefaultNamespaceBoundary";
 					expect(await open()).toMatchObject({
 						result: {
 							outcome: "unavailable",

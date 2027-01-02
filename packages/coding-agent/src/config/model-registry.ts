@@ -1307,7 +1307,7 @@ export class ModelRegistry {
 		this.#pickerMetadata = pickerMetadata;
 		this.#equivalenceConfig = equivalence;
 
-		if (!this.options.supportedModelsOnly) this.#addImplicitDiscoverableProviders(configuredProviders);
+		this.#addImplicitDiscoverableProviders(configuredProviders);
 		const builtInModels = this.#applyHardcodedModelPolicies(this.#loadBuiltInModels(overrides));
 		const cachedDiscoveries = this.#applyHardcodedModelPolicies(this.#loadCachedDiscoverableModels(), true);
 		const resolvedDefaults = this.#mergeResolvedModels(builtInModels, cachedDiscoveries);
@@ -1527,6 +1527,8 @@ export class ModelRegistry {
 				discovery: { type: "openai-compat", modelFamily: "gpt" },
 			});
 		}
+
+		if (this.options.supportedModelsOnly) return;
 
 		if (!configuredProviders.has("ollama")) {
 			this.#discoverableProviders.push({
