@@ -1925,8 +1925,22 @@ export async function visitSurveyPage(target: Target) {
 		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
 		progress.responseGaps = [...responseGaps];
 		const finalUrl = URL.canParse(page.url()) ? new URL(page.url()) : undefined;
+		const leftScopeAfterBootstrap =
+			result.outcome === "policy-blocked" && finalUrl?.origin === proxy.origin && !landing();
+		const bootstrapAuthorizationFailed =
+			(result.outcome === "access-denied" ||
+				((leftScopeAfterBootstrap ||
+					result.outcome === "inconclusive" ||
+					result.outcome === "subject-unconfirmed") &&
+					readiness.some(step => step.action === "navigation" && !step.settled))) &&
+			[...requests, ...requestSummary.values()].some(
+				request =>
+					request.method === "GET" && request.status === 401 && request.boundary === "upstream-authorization",
+			);
+		if (bootstrapAuthorizationFailed && leftScopeAfterBootstrap) result = { outcome: "access-denied" };
 		return {
 			result,
+			...(bootstrapAuthorizationFailed ? { bootstrapAuthorizationFailed: true as const } : {}),
 			coverage: {
 				interactions,
 				responses:
