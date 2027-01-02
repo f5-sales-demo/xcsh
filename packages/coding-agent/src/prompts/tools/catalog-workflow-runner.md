@@ -6,6 +6,7 @@ Runs a workflow from the F5 XC console catalog against a live browser session.
 - Resolves {param} placeholders from the provided params map
 - Supports conditional steps, sub-steps, and presentation profiles (fast / guided / instructor / capture)
 - Use this tool when you need to automate F5 XC console operations defined in catalog workflows
+- For recreation, use the named resource and namespace from the active login profile. If the object exists, ask the user to review its removal through the /delete resource command. Resume recreation only after a fresh named read verifies absence.
 </instruction>
 
 <output>

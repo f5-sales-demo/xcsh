@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
+import { ResourceClient, validMutationSegment } from "@f5-sales-demo/pi-resource-management";
 import { logger, prompt, untilAborted } from "@f5-sales-demo/pi-utils";
+import { kindResolver, SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
 import { parse as parseYaml } from "yaml";
 import { selectProvider } from "../browser";
@@ -11,14 +13,18 @@ import type { BrowserProvider } from "../browser/provider";
 import { CONSOLE_CATALOG_DATA } from "../internal-urls/console-catalog.generated";
 import catalogWorkflowRunnerDescription from "../prompts/tools/catalog-workflow-runner.md" with { type: "text" };
 import {
-	captureContextExecution,
+	assertCurrentConversationContext,
+	type ContextExecutionSnapshot,
+	captureXcshToolExecution,
+	consoleContextChangeSignal,
 	currentContextExecution,
 	executionEnvironmentValue,
+	isUnchangedConsoleExecution,
 } from "../services/context-execution";
 import { ContextService } from "../services/xcsh-context";
-import { apiItemPath } from "../sweep/sweep-scoring";
+import { apiItemPath, apiKindFor } from "../sweep/sweep-scoring";
 import type { ToolSession } from ".";
-import { type IdempotencyMode, isTrustedApiUrl, resolvePreflightAction } from "./idempotency";
+import { isTrustedApiUrl } from "./idempotency";
 import type { OutputMeta } from "./output-meta";
 import { ToolError, throwIfAborted } from "./tool-errors";
 import { toolResult } from "./tool-result";
@@ -54,7 +60,7 @@ const catalogWorkflowRunnerSchema = Type.Object({
 			["skip", "recreate", "error"].map(m => Type.Literal(m)),
 			{
 				description:
-					"Create idempotency: 'skip' (default — no-op if the object already exists), 'recreate' (delete-first), or 'error' (run anyway and surface the console error).",
+					"Create idempotency: 'skip' (default — no-op if the object already exists), 'recreate' (requires verified absence after any separately reviewed removal), or 'error' (run anyway and surface the console error).",
 			},
 		),
 	),
@@ -649,18 +655,73 @@ export class CatalogWorkflowRunnerTool
 		return false;
 	}
 
-	/** Best-effort API delete for the recreate idempotency mode. */
-	async #apiDelete(resource: string, name: string, namespace: string, baseUrl: string): Promise<void> {
-		const token = executionEnvironmentValue("XCSH_API_TOKEN");
-		// Never send the API token to an untrusted host (SSRF / credential leak).
-		if (!token || !isTrustedApiUrl(baseUrl, executionEnvironmentValue("XCSH_API_URL"))) return;
-		for (const ns of [namespace, "system"]) {
-			await fetch(`${baseUrl.replace(/\/+$/, "")}${apiItemPath(resource, ns, name)}`, {
-				method: "DELETE",
-				headers: { Authorization: `APIToken ${token}` },
-				signal: AbortSignal.timeout(8000),
-			}).catch(() => {});
+	/**
+	 * A recreation can only start from a verified absent target. Existing objects
+	 * are handled by the resource command's independent review and readback.
+	 */
+	async #requireRecreationAbsence(
+		resource: string,
+		params: Record<string, unknown>,
+		baseUrl: string,
+		execution: ContextExecutionSnapshot,
+		assertCurrent: () => void,
+		signal?: AbortSignal,
+	): Promise<void> {
+		const environment = execution.environment;
+		const apiUrl = environment.XCSH_API_URL;
+		const apiToken = environment.XCSH_API_TOKEN;
+		if (execution.authority !== "context" || !environment.XCSH_LOGIN_PROFILE || !apiUrl || !apiToken)
+			throw new ToolError("Recreation needs an active direct F5 XC login profile.");
+		const { name, namespace } = params;
+		if (
+			typeof name !== "string" ||
+			typeof namespace !== "string" ||
+			!validMutationSegment(name) ||
+			!validMutationSegment(namespace)
+		)
+			throw new ToolError("Recreation needs an exact resource name and namespace.");
+		if (namespace !== environment.XCSH_NAMESPACE)
+			throw new ToolError("Recreation must use the selected namespace. Select the intended namespace first.");
+
+		const origin = URL.parse(apiUrl);
+		const console = URL.parse(baseUrl);
+		if (
+			!origin ||
+			!console ||
+			origin.origin !== console.origin ||
+			`${origin.origin}/` !== origin.href ||
+			`${console.origin}/` !== console.href ||
+			!isTrustedApiUrl(baseUrl, apiUrl)
+		)
+			throw new ToolError("Recreation must use the active F5 XC origin.");
+
+		const kind = kindResolver.resolveKind(apiKindFor(resource).slice(0, -1));
+		if (
+			!kind.paths.get.includes("{namespace}") ||
+			!kind.paths.get.includes("{name}") ||
+			!kind.mutationContract?.("delete").notFound
+		)
+			throw new ToolError("The API catalog cannot verify absence for this resource in the selected namespace.");
+
+		const client = new ResourceClient({
+			apiUrl: origin.origin,
+			apiToken,
+			namespace,
+			transport: new SingleAttemptTransport(apiToken, signal),
+			signal,
+			assertCurrent,
+		});
+		const inspection = await client.inspectForMutation(kind, name, namespace);
+		assertCurrent();
+		if (inspection.status === 404) return;
+		if (inspection.status === 200 && inspection.body) {
+			throw new ToolError(
+				`Recreation requires reviewed removal of ${kind.kind} ${JSON.stringify(name)} in namespace ${JSON.stringify(namespace)} at ${origin.origin}. Use the reviewed /delete command for this target and rerun the workflow after it verifies absence.`,
+			);
 		}
+		throw new ToolError(
+			"Could not verify resource absence in the selected namespace. Check the current state before retrying.",
+		);
 	}
 
 	// -------------------------------------------------------------------------
@@ -673,11 +734,25 @@ export class CatalogWorkflowRunnerTool
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<CatalogWorkflowRunnerDetails>> {
 		return untilAborted(signal, async () => {
-			if (captureContextExecution(this.#toolSession.settings).delegatedTenant)
+			const settings = this.#toolSession.settings;
+			const execution = captureXcshToolExecution(settings);
+			if (execution.delegatedTenant)
 				throw new ToolError(
 					"Console workflows are unavailable in managed tenant contexts. Use scoped XC API operations.",
 				);
 			const totalStart = performance.now();
+			const mode = inputParams.idempotency ?? "skip";
+			const recreating = inputParams.operation === "create" && mode === "recreate";
+			const contextSignal = recreating ? consoleContextChangeSignal(settings) : undefined;
+			const runSignal =
+				contextSignal && signal ? AbortSignal.any([signal, contextSignal]) : (contextSignal ?? signal);
+			const assertRecreationCurrent = () => {
+				if (!recreating) return;
+				if (contextSignal?.aborted || !isUnchangedConsoleExecution(settings, execution))
+					throw new ToolError("The F5 XC scope changed during the recreation preflight.");
+				throwIfAborted(runSignal);
+				assertCurrentConversationContext();
+			};
 
 			// Load & validate
 			const workflow = this.#loadWorkflow({
@@ -699,9 +774,11 @@ export class CatalogWorkflowRunnerTool
 			// Default the namespace param from the active context when absent.
 			if (params.namespace === undefined) {
 				try {
-					const ns = currentContextExecution()
-						? executionEnvironmentValue("XCSH_NAMESPACE")
-						: ContextService.instance.activeNamespace;
+					const ns = recreating
+						? execution.environment.XCSH_NAMESPACE
+						: currentContextExecution()
+							? executionEnvironmentValue("XCSH_NAMESPACE")
+							: ContextService.instance.activeNamespace;
 					if (ns) params.namespace = ns;
 				} catch {
 					/* no active context; validateParams will report if required */
@@ -719,11 +796,39 @@ export class CatalogWorkflowRunnerTool
 			} catch {
 				activeApiUrl = null; // ContextService not initialized (e.g. unit context)
 			}
-			const baseUrl = inputParams.base_url ?? executionEnvironmentValue("XCSH_API_URL") ?? activeApiUrl ?? "";
+			const baseUrl =
+				inputParams.base_url ??
+				(recreating
+					? execution.environment.XCSH_API_URL
+					: (executionEnvironmentValue("XCSH_API_URL") ?? activeApiUrl)) ??
+				"";
 			if (!baseUrl) {
 				throw new ToolError(
 					"No base_url provided, XCSH_API_URL is not set, and no active tenant context. Run `/login activate <name>` or pass base_url.",
 				);
+			}
+
+			const stepResults: StepResult[] = [];
+			if (recreating) {
+				const start = performance.now();
+				if (workflow.resource !== inputParams.resource || workflow.operation !== "create")
+					throw new ToolError("The loaded workflow does not match the requested recreation target.");
+				assertRecreationCurrent();
+				await this.#requireRecreationAbsence(
+					inputParams.resource,
+					params,
+					baseUrl,
+					execution,
+					assertRecreationCurrent,
+					runSignal,
+				);
+				stepResults.push({
+					stepId: "pre-create-check",
+					action: "pre-create-check",
+					description: "Absence verified by exact resource read",
+					status: "pass",
+					durationMs: performance.now() - start,
+				});
 			}
 
 			// Options
@@ -734,55 +839,44 @@ export class CatalogWorkflowRunnerTool
 				fs.mkdirSync(screenshotDir, { recursive: true });
 			}
 
-			// Open browser session — auto-selects the extension (if connected) or falls back to CDP.
-			// Reuse an injected shared provider when present (batch sweeps),
-			// else auto-select the extension (or fall back to CDP).
-			const provider = this.#injectedProvider ?? (await selectProvider(this.#toolSession.settings));
-			const acquired = await provider.acquire(baseUrl);
-			const page = acquired.page;
-
 			const axes = resolveProfile(
 				inputParams.presentation,
 				inputParams.pace_ms !== undefined ? { paceMs: inputParams.pace_ms } : undefined,
-				this.#toolSession.settings.get("browser.presentation") as string | undefined,
+				settings.get("browser.presentation") as string | undefined,
 			);
-			if (axes.annotations && page.setExplainMode) await page.setExplainMode(true).catch(() => {});
 
-			// PRE-FLIGHT IDEMPOTENCY CHECK (create only). Creating an object that
-			// already exists errors on the console. Check existence via the API
-			// first and act on the configured mode: skip (no-op), recreate
-			// (delete-first), or error (run anyway). Default skip = idempotent.
-			const stepResults: StepResult[] = [];
-			let skipSteps = false;
-			if (inputParams.operation === "create" && typeof params.name === "string") {
-				const mode: IdempotencyMode = (inputParams.idempotency as IdempotencyMode) ?? "skip";
-				const exists = await this.#resourceExists(
-					inputParams.resource,
-					params.name,
-					typeof params.namespace === "string" ? params.namespace : "system",
-					baseUrl,
-				);
-				const action = resolvePreflightAction(exists, mode);
-				if (action === "skip") {
-					stepResults.push({
-						stepId: "pre-create-check",
-						action: "pre-create-check",
-						description: `${inputParams.resource} "${params.name}" already exists — skipped (idempotent)`,
-						status: "pass",
-						durationMs: 0,
-					});
-					skipSteps = true;
-				} else if (action === "delete-first") {
-					await this.#apiDelete(inputParams.resource, params.name, params.namespace as string, baseUrl);
-				}
-			}
-
-			// Execute steps
+			// Reuse an injected shared provider when present, otherwise attach through the configured provider.
+			const provider = this.#injectedProvider ?? (await selectProvider(settings));
+			assertRecreationCurrent();
+			const acquired = await provider.acquire(baseUrl);
+			const page = acquired.page;
 			let failedAtStep: string | undefined;
 
 			try {
+				assertRecreationCurrent();
+				if (axes.annotations && page.setExplainMode) await page.setExplainMode(true).catch(() => {});
+				let skipSteps = false;
+				if (mode === "skip" && inputParams.operation === "create" && typeof params.name === "string") {
+					skipSteps = await this.#resourceExists(
+						inputParams.resource,
+						params.name,
+						typeof params.namespace === "string" ? params.namespace : "system",
+						baseUrl,
+					);
+					if (skipSteps) {
+						stepResults.push({
+							stepId: "pre-create-check",
+							action: "pre-create-check",
+							description: `${inputParams.resource} "${params.name}" already exists — skipped (idempotent)`,
+							status: "pass",
+							durationMs: 0,
+						});
+					}
+				}
+
 				for (let i = 0; !skipSteps && i < workflow.steps.length; i++) {
-					throwIfAborted(signal);
+					throwIfAborted(runSignal);
+					assertRecreationCurrent();
 					const step = workflow.steps[i]!;
 					// Step-level retry: browser automation against a heavy SPA is
 					// transiently flaky (an element mid-animation, a debugger context
@@ -802,16 +896,24 @@ export class CatalogWorkflowRunnerTool
 						catalogPath: inputParams.catalog_path,
 						depth: 0,
 					};
-					let stepResult = await this.#executeStep(step, params, baseUrl, page, { ...opts, attempt: 0 }, signal);
+					let stepResult = await this.#executeStep(
+						step,
+						params,
+						baseUrl,
+						page,
+						{ ...opts, attempt: 0 },
+						runSignal,
+					);
 					for (let attempt = 1; attempt <= 2 && stepResult.status === "fail"; attempt++) {
-						throwIfAborted(signal);
+						throwIfAborted(runSignal);
 						logger.warn("catalog-workflow-runner: retrying failed step", {
 							step: step.id,
 							attempt,
 							error: stepResult.error,
 						});
 						await new Promise(r => setTimeout(r, 1000 * attempt));
-						stepResult = await this.#executeStep(step, params, baseUrl, page, { ...opts, attempt }, signal);
+						assertRecreationCurrent();
+						stepResult = await this.#executeStep(step, params, baseUrl, page, { ...opts, attempt }, runSignal);
 					}
 					stepResults.push(stepResult);
 

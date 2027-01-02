@@ -1,25 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { isAlreadyExistsError, isTrustedApiUrl, resolvePreflightAction } from "../../src/tools/idempotency";
-
-describe("resolvePreflightAction", () => {
-	it("proceeds when the object does not exist (any mode)", () => {
-		expect(resolvePreflightAction(false, "skip")).toBe("proceed");
-		expect(resolvePreflightAction(false, "recreate")).toBe("proceed");
-		expect(resolvePreflightAction(false, "error")).toBe("proceed");
-	});
-
-	it("skips an existing object in skip mode (idempotent no-op)", () => {
-		expect(resolvePreflightAction(true, "skip")).toBe("skip");
-	});
-
-	it("deletes first when recreate mode and the object exists", () => {
-		expect(resolvePreflightAction(true, "recreate")).toBe("delete-first");
-	});
-
-	it("proceeds (surfaces the console error) in error mode", () => {
-		expect(resolvePreflightAction(true, "error")).toBe("proceed");
-	});
-});
+import { isAlreadyExistsError, isTrustedApiUrl } from "../../src/tools/idempotency";
 
 describe("isAlreadyExistsError", () => {
 	it("detects already-exists phrasings", () => {
