@@ -872,9 +872,10 @@ export function prepareCapabilityNativeCall(selection: CapabilitySelection):
 }
 
 function capabilityInstallScope(question: string): "user" | "project" {
-	return /\b(?:project[- ]scoped?|in project scope|(?:in|for|to) (?:this|the) (?:project|workspace) only|--scope[ =]+project)\b/i.test(
-		question,
-	)
+	const projectScope =
+		/\b(?:project[- ]scoped?|in project scope|(?:in|for|to) (?:this|the) (?:project|workspace) only|--scope[ =]+project)\b/i;
+	const consoleProject = /\b(?:in|for) (?:this|the) (?:project|workspace)\b/i;
+	return projectScope.test(question) || (isChromeConsoleOperation(question) && consoleProject.test(question))
 		? "project"
 		: "user";
 }

@@ -1,7 +1,7 @@
 const requestLead =
 	/^(?:(?:please|also|now|(?:can|could|would|will) you|(?:i|we) (?:want|need|would like) (?:you )?to|(?:i|we)['’]d like (?:you )?to)\s+)+/i;
 const toolLead =
-	/^(?:use|call|invoke|run)\s+(?:the\s+)?(?:chrome console tool(?:\s+chrome_console)?|chrome_console)\s+to\s+/i;
+	/^(?:use|call|invoke|run)\s+(?:the\s+)?(?:chrome console tool(?:\s+chrome_console)?|chrome(?: console)? plugin|chrome_console)(?:\s+(?:in|for)\s+(?:this|the)\s+(?:project|workspace))?\s+to\s+/i;
 const openAction = /^(?:open|launch|go to|navigate to|pull up|bring up|show(?: me)?|display|take me to)\s+/i;
 const inspectAction = /^(?:inspect|check|look at|take a look at|describe|what['’]s on|what is on)\s+/i;
 const followAction = /^(?:follow|open|click(?: on)?|navigate to)\s+/i;

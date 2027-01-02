@@ -132,7 +132,9 @@ test("classifications follow effective installation, reload, disable and removal
 		const dialog = await reviewNext(1);
 		dialog.handleInput?.("\x1b[B");
 		dialog.handleInput?.("\r");
-		await expect(approved).resolves.toContain("Resubmit your original request");
+		const message = await approved;
+		expect(message).toBeString();
+		expect(message).not.toContain("Resubmit your original request");
 		expect(ready).toBe(1);
 		expect(await Bun.file(installs).exists()).toBe(false);
 		const installed = (await manager.listInstalledPlugins()).find(summary => summary.id === id)!.entries[0]!;

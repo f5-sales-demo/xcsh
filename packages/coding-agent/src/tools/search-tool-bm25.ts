@@ -87,9 +87,7 @@ function buildSearchToolBm25Content(details: SearchToolBm25Details): string {
 		outcome: details.outcome,
 		matches: details.tools.map(({ name, match_kind, activated }) => ({ name, match_kind, activated })),
 		already_active_tools: details.already_active_tools,
-		...(details.outcome === "no_match"
-			? { message: "No matching tools. You can retry with a more specific capability or tool name." }
-			: {}),
+		...(details.outcome === "no_match" ? { message: "No matching tools." } : {}),
 	});
 }
 
@@ -241,7 +239,7 @@ export class SearchToolBm25Tool implements AgentTool<typeof searchToolBm25Schema
 					: [];
 			}),
 			details,
-			...(outcome === "no_match" || outcome === "activation_incomplete" ? { isWarning: true } : {}),
+			...(outcome === "activation_incomplete" ? { isWarning: true } : {}),
 		};
 	}
 }

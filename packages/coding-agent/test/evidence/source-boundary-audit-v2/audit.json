@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5502d62af0985baa07146ec6f648330729035995",
-  "fingerprint": "fd459f6c31e49e965d9047df6cc91826694415dfd427a4eb4a76be0153c07e8d",
+  "revision": "0489a268e499faa8956870b73495f66753bb3945",
+  "fingerprint": "f6e7ae430440dcc8b437299f159c4209c7ca5b8e2d7061b47bdbefb35b52f2c8",
   "counts": {
     "total": 292,
     "components": 136,
@@ -12325,7 +12325,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "418d00a6fd7937d1255ed3a5a7aeadd69087a8124db596d0127e7a6882ad77cc",
+      "sha256": "6a4950d4281f7e802b5c496f237eed7afd7afdf2db13ed61af2f329a41da5f03",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -16692,7 +16692,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "8b5bc2f0b4f751094ecfb6acc8843686645ebadf5ad158fc3aad1738d2fde841",
+      "sha256": "6e894cd85844e03ef8b68a7f610ba6333613ed24d1aff92ccde9923249fd6712",
       "exports": [
         "SearchToolBm25Details",
         "SearchToolBm25Tool",
@@ -19466,6 +19466,7 @@
         "packages/coding-agent/test/tools/openwebui-image-transport.test.ts",
         "packages/coding-agent/test/tools/render-mermaid-tool.test.ts",
         "packages/coding-agent/test/tools/resolve.test.ts",
+        "packages/coding-agent/test/tools/search-tool-bm25.test.ts",
         "packages/coding-agent/test/tools/shell-lex.test.ts",
         "packages/coding-agent/test/tools/todo-write.test.ts",
         "packages/coding-agent/test/tools/vim.test.ts",
