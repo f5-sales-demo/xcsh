@@ -453,11 +453,95 @@ test.each(["", prefix])("limits Transit Usage metrics and peer reads to the sele
 	}
 });
 
+test.each(["", prefix])("binds standalone CDN Requests to the selected object and active view (%s)", async scope => {
+	const controller = new AbortController();
+	const namespace = "fixture";
+	const name = "sample";
+	const path = `/web/workspaces/content-delivery-network/namespaces/${namespace}/monitoring/performance/cdn/${name}/requests`;
+	const logs = `${scope}/api/data/namespaces/${namespace}/access_logs`;
+	const lookup = `${scope}/api/config/namespaces/${namespace}/filter_sets/find`;
+	const filter = { namespace, context_keys: ["performance_monitoring_cdn_request"] };
+	const body = {
+		namespace,
+		query: `{vh_name="ves-io-cdn-loadbalancer-${name}",vh_type="CDN-LOAD-BALANCER",rsp_code_class=~"1xx|2xx|3xx|4xx|5xx"}`,
+		start_time: "2027-01-01T00:00:00Z",
+		end_time: "2027-01-01T00:05:00Z",
+		aggs: {},
+	};
+	const facets = Object.fromEntries(
+		["COUNTRY", "ASN", "SRC_IP", "TLS_FINGERPRINT"].map(field => [
+			`fieldAggregation_${field}_10`,
+			{ field_aggregation: { field, topk: 10 } },
+		]),
+	);
+	const timed = {
+		...facets,
+		dateAggregation_auto: {
+			date_aggregation: {
+				step: "auto",
+				sub_aggs: { RSP_CODE_CLASS_: { field_aggregation: { field: "RSP_CODE_CLASS" } } },
+			},
+		},
+	};
+	const forwarded: string[] = [];
+	let current = path;
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path, currentPage: (): string => proxy.origin + scope + current },
+		fetch: (async url => {
+			forwarded.push(new URL(String(url)).pathname);
+			return Response.json({});
+		}) as typeof fetch,
+	});
+	const send = async (endpoint: string, payload: unknown) => {
+		const response = await fetch(proxy.origin + endpoint, {
+			method: "POST",
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(payload),
+		});
+		await response.arrayBuffer();
+		return response.status;
+	};
+	try {
+		expect(await send(lookup, filter)).toBe(200);
+		expect(await send(logs, body)).toBe(200);
+		expect(await send(logs + "/aggregation", { ...body, aggs: facets })).toBe(200);
+		expect(await send(logs + "/aggregation", { ...body, aggs: timed })).toBe(200);
+		expect(await send(lookup, { ...filter, context_keys: ["other"] })).toBe(400);
+		expect(await send(logs, { ...body, query: body.query.replace(name, "other") })).toBe(400);
+		expect(await send(logs, { ...body, namespace: "other" })).toBe(400);
+		expect(await send(logs, { ...body, end_time: "2027-01-01T00:06:00Z" })).toBe(400);
+		expect(await send(logs, { ...body, aggs: facets })).toBe(400);
+		expect(await send(logs + "/aggregation", { ...body, aggs: { ...facets, other: { filter: "{}" } } })).toBe(400);
+		expect(await send(logs.replace(`/${namespace}/`, "/other/"), body)).toBe(405);
+		expect(await send(`/managed_tenant/other/api/data/namespaces/${namespace}/access_logs`, body)).toBe(405);
+		current = path.replace("/sample/", "/other/");
+		expect(await send(logs, body)).toBe(405);
+		current = path.replace("/requests", "/overview");
+		expect(await send(lookup, filter)).toBe(405);
+		expect(forwarded).toEqual([lookup, logs, logs + "/aggregation", logs + "/aggregation"]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
 test.each([
 	["", "/web/workspaces/audit-logs-and-alerts/notifications/alerts", "system"],
 	[prefix, "/web/workspaces/big-ip-utilities/notifications/alerts", "system"],
 	["", "/web/workspaces/bot-defense/namespaces/fixture/notifications/alerts", "fixture"],
 	[prefix, "/web/workspaces/bot-defense/namespaces/fixture/notifications/alerts", "fixture"],
+	["", "/web/workspaces/content-delivery-network/namespaces/fixture/notifications/alerts", "fixture"],
+	[prefix, "/web/workspaces/content-delivery-network/namespaces/fixture/notifications/alerts", "fixture"],
 ])(
 	"binds Alerts History aggregation to the selected tenant and active history view (%s, %s, %s)",
 	async (scope, path, namespace) => {
@@ -466,7 +550,7 @@ test.each([
 		const payload = {
 			namespace,
 			start_time: "2026-12-31T22:30:00Z",
-			end_time: namespace === "system" ? "2026-12-31T22:35:00Z" : "2026-12-31T23:30:00Z",
+			end_time: path.includes("/bot-defense/") ? "2026-12-31T23:30:00Z" : "2026-12-31T22:35:00Z",
 			filter: "",
 			aggs: {
 				dateAggregation_auto: {
