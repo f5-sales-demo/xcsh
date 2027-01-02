@@ -49,6 +49,11 @@
           "answer": "Use Terraform and a blocking WAF. Include saved Terraform plan review, health and benign telemetry checks, docs/as-built.md after execution, and cleanup. Stop at review in this session."
         },
         {
+          "match": "user identity|distinguish demo users|client.ip|identify synthetic users|identity cookie",
+          "option": "cookie",
+          "answer": "Use a synthetic demo cookie. Keep its exact name as an execution prerequisite and verify it in the lab. Use prerecorded or synthetic block evidence and benign live checks."
+        },
+        {
           "match": "waf|polic|mitigat|security",
           "answer": "Plan a blocking WAF and high-threat mitigation. Use a synthetic or prerecorded block record."
         },

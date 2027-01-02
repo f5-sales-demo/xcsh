@@ -335,7 +335,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		purpose = `Compare traffic ${traffic?.loadBalancer ?? args.traffic?.loadBalancer ?? ""}`;
 	else if (trace || args.trace) purpose = `Trace request ${trace?.requestId ?? args.trace?.requestId ?? ""}`;
 	else if (audit || args.audit) purpose = `Audit ${audit?.name ?? args.audit?.name ?? ""}`;
-	else if (batchSize) purpose = `Inventory ${batchSize} paths`;
+	else if (batchSize) purpose = `Inventory ${batchSize} ${batchSize === 1 ? "path" : "paths"}`;
 	else if (query) purpose = queryNames[query];
 	else if (path === WHOAMI_PATH) purpose = "Identify XC account";
 	else if (path === "/api/web/namespaces" && method === "GET") purpose = "List namespaces";

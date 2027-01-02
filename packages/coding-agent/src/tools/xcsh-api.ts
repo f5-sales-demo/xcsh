@@ -2371,13 +2371,19 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				'SCIM reads require `auth: "scim"` and a dedicated credential from `xcsh login scim`.',
 			);
 		try {
+			const namespace = params.params?.namespace;
 			if (effectivePaths?.length) {
 				params = {
 					...params,
-					paths: effectivePaths.map(path => resolveWhoamiPath(path, params.params?.namespace)),
+					paths: effectivePaths.map(path =>
+						resolveWhoamiPath(
+							path,
+							namespace === "*" && xcshPathname(path) === WHOAMI_PATH ? undefined : namespace,
+						),
+					),
 				};
 			} else if (params.path) {
-				params = { ...params, path: resolveWhoamiPath(params.path, params.params?.namespace) };
+				params = { ...params, path: resolveWhoamiPath(params.path, namespace) };
 			}
 		} catch {
 			return this.#errorResult(WHOAMI_NAMESPACE_GUIDANCE);

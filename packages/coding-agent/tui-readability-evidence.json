@@ -792,14 +792,14 @@
       "823b9507"
     ],
     "packages/coding-agent/src/tools/xcsh-api-renderer.ts": [
-      "b699e4d7",
-      "b62ba7ea",
-      "0edde6b7",
-      "e78c79fa",
-      "18ae881a",
-      "3b2b4e24",
-      "41bf156e",
-      "562a71f9"
+      "66b62aea",
+      "a47227cb",
+      "5a2f1495",
+      "5fed93d5",
+      "3952604d",
+      "7696d319",
+      "9fbae464",
+      "275c8275"
     ],
     "packages/coding-agent/src/tools/xcsh-login-renderer.ts": [
       "f322585b",

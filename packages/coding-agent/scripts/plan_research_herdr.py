@@ -39,7 +39,7 @@ TOOLS = (
 )
 
 PICKER = re.compile(r"\bsubmit(?: all)?\b.*\binterrupt\b", re.IGNORECASE)
-INVENTORY_STATUS = re.compile(r"\bInventory \d+ paths · [^\r\n]+")
+INVENTORY_STATUS = re.compile(r"\bInventory \d+ paths? · [^\r\n]+")
 
 
 SNAPSHOT = r"""import hashlib, json, os, pathlib, sys
@@ -344,7 +344,11 @@ def await_review(
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
         visible = screen(pane)
-        observed = {status.strip() for status in INVENTORY_STATUS.findall(visible)}
+        observed = {
+            status.strip()
+            for status in INVENTORY_STATUS.findall(visible)
+            if not status.strip().endswith(" · Pending")
+        }
         if observed - inventory_statuses:
             inventory_statuses.update(observed)
             record_evidence(path, pane, case_id, "inventory-status")

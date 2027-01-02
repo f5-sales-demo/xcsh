@@ -1578,9 +1578,9 @@ describe("XcshApiTool", () => {
 				cacheDir,
 			);
 			const query = { method: "GET", params: { namespace: "*" }, expandDiscovery: true, fresh: true } as const;
-			const mixed = await tool.execute("mixed", { ...query, paths: [namespaceRoute, collection] });
-			expect(mixed.details).toMatchObject({ batchSize: 3, batchSuccessCount: 3, batchTotalItems: 2 });
-			expect(seen).toEqual([namespaceRoute, namespaceRoute, ...namedCollections]);
+			const mixed = await tool.execute("mixed", { ...query, paths: [namespaceRoute, WHOAMI_PATH, collection] });
+			expect(mixed.details).toMatchObject({ batchSize: 4, batchSuccessCount: 4, batchTotalItems: 2 });
+			expect(seen).toEqual([namespaceRoute, namespaceRoute, WHOAMI_PATH, ...namedCollections]);
 			seen.length = 0;
 			const targeted = await tool.execute("targeted", { ...query, path: collection });
 			expect(targeted.details).toMatchObject({ batchSize: 2, batchSuccessCount: 2, batchTotalItems: 2 });
