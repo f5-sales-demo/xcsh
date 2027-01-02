@@ -76,7 +76,9 @@ export default class Login extends Command {
 			} else if (args.value === "unset") {
 				if (!args.values?.length) throw new CliUsageError("xcsh login env SELECTOR unset requires keys");
 				unset = args.values;
-			} else if (args.value !== "list") throw new CliUsageError("xcsh login env action must be list, set or unset");
+			} else if (args.value === "list") {
+				if (args.values?.length) throw new CliUsageError("Use xcsh login env SELECTOR list [--json].");
+			} else throw new CliUsageError("xcsh login env action must be list, set or unset");
 		}
 		try {
 			let bundle: unknown;

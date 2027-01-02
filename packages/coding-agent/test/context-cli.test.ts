@@ -79,6 +79,13 @@ describe("deterministic login CLI", () => {
 		expect(JSON.parse(result.stdout).context.selector).toBe("tenant@627dadac-72f5-414f-a586-042fdbb6b244");
 		const exported = await invoke(["export", "tenant"]);
 		expect(JSON.parse(exported.stdout).tokensMasked).toBe(true);
+		const implicitEnv = await invoke(["env", "tenant", "--json"]);
+		const explicitEnv = await invoke(["env", "tenant", "list", "--json"]);
+		expect(explicitEnv.code).toBe(0);
+		expect(explicitEnv.stdout).toBe(implicitEnv.stdout);
+		const invalidEnv = await invoke(["env", "tenant", "list", "unexpected", "--json"]);
+		expect(invalidEnv.code).toBe(2);
+		expect(invalidEnv.stdout).toBe("");
 	}, 20_000);
 	it("returns execution exit 1 and safe parse errors", async () => {
 		expect((await invoke(["show", "missing", "--json"])).code).toBe(1);
