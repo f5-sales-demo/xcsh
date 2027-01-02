@@ -31,6 +31,141 @@ import {
 const upstream = "https://fixture.example.test";
 const prefix = "/managed_tenant/fixture";
 
+test.each(["", prefix])(
+	"binds Security Monitoring report reads to the selected HTTP load balancer (%s)",
+	async scope => {
+		const namespace = "fixture";
+		const name = "fixture-lb";
+		const host = "ves-io-http-loadbalancer-fixture-lb";
+		const base = `/web/workspaces/distributed-apps/namespaces/${namespace}/load_balancers/http/${host}/security_monitoring`;
+		const data = `/api/data/namespaces/${namespace}`;
+		const config = `/api/config/namespaces/${namespace}`;
+		const timeRange = { namespace, start_time: "2027-01-02T15:00:00Z", end_time: "2027-01-02T15:05:00Z" };
+		const cases = [
+			{
+				view: "endpoints",
+				endpoint: `${config}/http_loadbalancers/get_security_config`,
+				body: { namespace, http_loadbalancers_list: { http_loadbalancer: [name] } },
+			},
+			{
+				view: "ddos",
+				landing: "ddos;data_view=MAP",
+				endpoint: `${data}/graph/service`,
+				body: {
+					start_time: "1798902000",
+					end_time: "1798902300",
+					field_selector: { node: { metric: { downstream: ["HTTP_INGRESS_REQUEST_RATE"] } } },
+					group_by: ["VHOST", "NAMESPACE"],
+					label_filter: [{ label: "LABEL_VHOST", op: "EQ", value: host }],
+					step: "auto",
+				},
+			},
+			{
+				view: "ddos",
+				landing: "ddos;view=auto_mitigations",
+				endpoint: `${data}/app_security/events`,
+				body: {
+					...timeRange,
+					aggs: {},
+					query: `{vh_name="${host}",sec_event_type=~"ddos_sec_event|dos_sec_event"}`,
+				},
+			},
+			{
+				view: "request",
+				endpoint: `${data}/access_logs`,
+				body: {
+					...timeRange,
+					aggs: {},
+					query: `{vh_name="${host}",vh_type="HTTP-LOAD-BALANCER",user_agent!="Envoy/HC",rsp_code_class=~"1xx|2xx|3xx|4xx|5xx"}`,
+				},
+			},
+			{
+				view: "security_analytics",
+				landing: "security_analytics/events",
+				endpoint: `${config}/filter_sets/find`,
+				body: { namespace, context_keys: ["security_monitoring_http_analytics_events"] },
+			},
+			{
+				view: "security_analytics/incidents",
+				endpoint: `${data}/app_security/incidents`,
+				body: { ...timeRange, query: `{vh_name="${host}"}` },
+			},
+			{
+				view: "malicious_users",
+				endpoint: `${data}/app_security/suspicious_user_logs`,
+				body: {
+					...timeRange,
+					aggs: {},
+					query: `{vh_name="${host}",messageid="00000000-0000-0000-0000-000000000001"}`,
+				},
+			},
+		];
+		const controller = new AbortController();
+		const forwarded: string[] = [];
+		let path = "";
+		let current = "";
+		const proxy = await startConsoleProxy({
+			upstream,
+			prefix: scope,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: {
+				get path() {
+					return path;
+				},
+				currentPage: (): string => proxy.origin + scope + current,
+			},
+			fetch: (async input => {
+				forwarded.push(new URL(String(input)).pathname);
+				return Response.json({ items: [] });
+			}) as typeof fetch,
+		});
+		const post = (endpoint: string, body: Record<string, unknown>) =>
+			fetch(proxy.origin + scope + endpoint, {
+				method: "POST",
+				headers: {
+					cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+					origin: proxy.origin,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify(body),
+			});
+		try {
+			for (const { view, landing, endpoint, body } of cases) {
+				path = `${base}/${view}`;
+				current = `${base}/${landing ?? view}`;
+				if (view === "ddos") {
+					expect(surveyConsoleRequest("GET", scope + current, scope, true)?.kind).toBe("page");
+					expect(withoutSurveyViewState(current)).toBe(path);
+					for (const state of [";view=detections", ";data_view=CHART"]) {
+						expect(surveyConsoleRequest("GET", scope + path + state, scope, true)?.kind).toBe("page");
+						expect(withoutSurveyViewState(path + state)).toBe(path);
+					}
+					expect(surveyConsoleRequest("GET", scope + path + ";data_view=OVERRIDE", scope, true)).toBeUndefined();
+				}
+				expect((await post(endpoint, body)).status).toBe(200);
+				if (view === "malicious_users" && "query" in body && typeof body.query === "string") {
+					const unbound = await post(endpoint, { ...body, query: body.query.replace(host, "undefined") });
+					expect(unbound.status).toBe(400);
+					expect(unbound.headers.get("x-xcsh-console-boundary")).toBe("missing-subject");
+				}
+				expect((await post(endpoint, { ...body, namespace: "another" })).status).toBe(400);
+				const wrongSubject = JSON.parse(JSON.stringify(body).replaceAll(name, "other-lb"));
+				if (JSON.stringify(wrongSubject) !== JSON.stringify(body))
+					expect((await post(endpoint, wrongSubject)).status).toBe(400);
+				current = current.replace(host, "ves-io-http-loadbalancer-other-lb");
+				expect((await post(endpoint, body)).status).toBe(405);
+			}
+			expect(forwarded).toEqual(cases.map(({ endpoint }) => scope + endpoint));
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+);
+
 test("the survey proxy forwards only scoped GET and HEAD and strips view-only URL state", async () => {
 	const forwarded: string[] = [];
 	let redirect: string | undefined;
