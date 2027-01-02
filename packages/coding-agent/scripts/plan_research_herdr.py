@@ -129,6 +129,15 @@ def question_visible(pane: str, position: int, total: int) -> bool:
     return f"{position} of {total}" in screen(pane)
 
 
+def open_other_answer(pane: str, options: list[dict]) -> None:
+    """Use the visible free-answer row for an already authorized fixture response."""
+    position = len(options) + 1
+    if not re.search(rf"\b{position}\.\s+None of the above\b", screen(pane)):
+        msg = "No unique offered choice or visible free-answer row matched the case clarification"
+        raise ValueError(msg)
+    keys(pane, *("down",) * (position - 1), "enter")
+
+
 def answer_questions(pane: str, call: dict, case: dict) -> None:
     """Match every question to the case manifest before sending any answer."""
     answers = []
@@ -168,10 +177,10 @@ def answer_questions(pane: str, call: dict, case: dict) -> None:
                 for index, option in enumerate(question["options"])
                 if re.search(option_pattern, option["label"], re.IGNORECASE)
             ]
-            if len(matching_options) != 1:
-                msg = "No unique offered choice matched the case option pattern"
-                raise ValueError(msg)
-            keys(pane, *("down",) * matching_options[0], "tab")
+            if len(matching_options) == 1:
+                keys(pane, *("down",) * matching_options[0], "tab")
+            else:
+                open_other_answer(pane, question["options"])
         elif question.get("options"):
             # Supply the manifest's answer as visible notes. The picker returns both
             # the highlighted choice and notes, so select a compatible option first.
@@ -208,12 +217,9 @@ def answer_questions(pane: str, call: dict, case: dict) -> None:
                 for i, option in enumerate(question["options"])
             ]
             ranks.sort(reverse=True)
-            if question.get("isOther") and (not ranks or ranks[0][0] == ranks[-1][0]):
-                keys(pane, *("down",) * len(question["options"]), "enter")
+            if not ranks[0][0] or (len(ranks) > 1 and ranks[0][0] == ranks[1][0]):
+                open_other_answer(pane, question["options"])
             else:
-                if not ranks[0][0] or (len(ranks) > 1 and ranks[0][0] == ranks[1][0]):
-                    msg = "No unique offered choice matched the case clarification"
-                    raise ValueError(msg)
                 keys(pane, *("down",) * ranks[0][1], "tab")
         herdr("pane", "send-text", pane, answer)
         keys(pane, "enter")

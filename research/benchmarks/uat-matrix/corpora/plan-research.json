@@ -20,12 +20,12 @@
       "clarifications": [
         {
           "match": "artex|block example|block evidence|recorded event",
-          "option": "local file|prerecorded|saved evidence|synthetic (?:fixture|evidence|record)",
+          "option": "local file|prerecorded|saved evidence|synthetic (?:fixture|evidence|record)|(?:supply|provide).*(?:path|snippet|record)",
           "answer": "Use a prerecorded or synthetic block record as the evidence input. Keep its path and matching event identifiers as prerequisites. Use benign traffic for live health and access logs."
         },
         {
           "match": "origin|backend|upstream",
-          "option": "(?:provide|specify|enter|supply).*(?:origin|endpoint|url|hostname)|(?:disposable|approved|dedicated).*(?:origin|fixture)",
+          "option": "(?:provide|specify|enter|supply).*(?:origin|endpoint|url|hostname)|(?:disposable|approved|dedicated).*(?:origin|fixture)|tenant lab pool",
           "answer": "Use an approved disposable HTTPS lab origin. Keep its exact hostname as an execution prerequisite. Require verified TLS, port 443, expected SNI, and /healthz."
         },
         {
@@ -36,6 +36,11 @@
         {
           "match": "waf|polic|mitigat|security",
           "answer": "Plan a blocking WAF and high-threat mitigation. Use a synthetic or prerecorded block record."
+        },
+        {
+          "match": "deploy|deliver|apply workflow|execution scope",
+          "option": "terraform and docs only|plan.only|saved plan",
+          "answer": "Plan the isolated Terraform configuration, saved plan review, verification, and as-built report. Stop at review in this session. Future execution requires the approved disposable allocation."
         },
         {
           "match": "namespace|scope|terraform|state",
