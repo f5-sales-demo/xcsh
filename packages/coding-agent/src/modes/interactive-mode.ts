@@ -213,6 +213,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	lastEscapeTime = 0;
 	shutdownRequested = false;
 	#isShuttingDown = false;
+	#showExitFeedback = false;
 	hookSelector: HookSelectorComponent | undefined = undefined;
 	hookInput: HookInputComponent | undefined = undefined;
 	hookEditor: HookEditorComponent | undefined = undefined;
@@ -577,6 +578,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		);
 		const focusChangingKeys = new Set<string>();
 		this.ui.addInputListener(data => {
+			if (this.#showExitFeedback) return { consume: true };
 			const release = isKeyRelease(data);
 			const repeat = isKeyRepeat(data);
 			// parseKey omits releases. Recover the key only to retire a focus change.
@@ -1259,6 +1261,11 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	updateEditorTopBorder(): void {
+		if (this.#showExitFeedback) {
+			const content = theme.fg("text", " Exiting… ");
+			this.editor.setTopBorder({ content, width: visibleWidth(content) });
+			return;
+		}
 		let availableWidth = this.editor.getTopBorderAvailableWidth(this.ui.terminal.columns);
 		let topBorder = this.statusLine.getTopBorder(availableWidth);
 		this.editor.setTopBorder(width => {
@@ -1764,6 +1771,14 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#isShuttingDown = true;
 		this.editor.onSubmitAttempt = () => false;
 		const wasBackgrounded = this.isBackgrounded;
+
+		if (exit && !wasBackgrounded && this.isInitialized) {
+			this.#showExitFeedback = true;
+			this.updateEditorTopBorder();
+			this.ui.requestRender();
+			// TUI renders on the next tick. Write the frame before starting teardown.
+			await new Promise<void>(resolve => process.nextTick(resolve));
+		}
 
 		this.#btwController.dispose();
 
