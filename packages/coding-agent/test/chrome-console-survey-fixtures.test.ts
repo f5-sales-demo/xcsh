@@ -229,3 +229,49 @@ test("only a complete inventory establishes an empty fixture", async () => {
 		),
 	).rejects.toBeInstanceOf(SurveyFixtureRateLimited);
 });
+
+test.each(["direct", "managed_support"] as const)(
+	"qualifies Container Registries without treating inherited shared rows as local fixtures (%s)",
+	async mode => {
+		const { client } = fixture();
+		const signal = new AbortController().signal;
+		const shared = { name: "inherited", namespace: "shared", tenant: scope.tenantId };
+		const requested = { name: "local", namespace: scope.namespace, tenant: scope.tenantId };
+		const reads: string[] = [];
+		async function qualify(body: object, namespace = scope.namespace) {
+			return qualifySurveyFixture(
+				{
+					...client,
+					readConsoleInventory: async () => ({ status: 200, body }),
+					readConsoleInventoryObject: async (_id, selected, name) => {
+						reads.push([selected, name].join(":"));
+						return {
+							path: `/api/config/namespaces/${selected}/container_registrys/${name}`,
+							status: 200,
+							body: { metadata: { namespace: selected, name }, spec: {} },
+						};
+					},
+				},
+				"container_registry",
+				mode,
+				{ ...scope, namespace },
+				signal,
+			);
+		}
+		expect(await qualify({ items: [shared], total_count: 1 })).toEqual({ outcome: "empty" });
+		expect(await qualify({ items: [shared], has_more: true })).toEqual({ outcome: "list-unverified" });
+		expect(await qualify({ items: [{ ...shared, tenant: "other-tenant" }] })).toEqual({ outcome: "list-unverified" });
+		expect(await qualify({ items: [{ ...shared, tenant: undefined }] })).toEqual({ outcome: "list-unverified" });
+		expect(await qualify({ items: [{ ...shared, namespace: "other" }] })).toEqual({ outcome: "list-unverified" });
+		expect(reads).toEqual([]);
+		expect(await qualify({ items: [shared, requested] })).toEqual({
+			outcome: "verified",
+			fixture: { namespace: scope.namespace, name: requested.name },
+		});
+		expect(await qualify({ items: [shared] }, "shared")).toEqual({
+			outcome: "verified",
+			fixture: { namespace: "shared", name: shared.name },
+		});
+		expect(reads).toEqual(["scope:local", "shared:inherited"]);
+	},
+);

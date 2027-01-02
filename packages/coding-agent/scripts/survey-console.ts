@@ -778,6 +778,7 @@ async function run() {
 					const needsReplay =
 						!job.scan &&
 						(first.result.tcpReportPolicyBoundary === true ||
+							first.result.botCoveragePolicyBoundary === true ||
 							[
 								"page-rendered",
 								"subject-verified",

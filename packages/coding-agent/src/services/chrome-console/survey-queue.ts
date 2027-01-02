@@ -53,6 +53,7 @@ export type SurveyResult = {
 	siteMapDefaultNamespaceBoundary?: true;
 	httpMonitorDefaultNamespaceBoundary?: true;
 	tcpReportPolicyBoundary?: true;
+	botCoveragePolicyBoundary?: true;
 	namespaceAlertPolicyDrawerBoundary?: true;
 	botDetectionRuleDrawerBoundary?: true;
 	cdnRequestsConfigurationBoundary?: true;
@@ -304,7 +305,7 @@ export function surveyGap(result: SurveyResult | undefined): boolean {
 		result.coverage?.interactions === "pending" ||
 		result.coverage?.responses === "gap" ||
 		result.replayCoverage?.responses === "gap" ||
-		(result.tcpReportPolicyBoundary === true &&
+		((result.tcpReportPolicyBoundary === true || result.botCoveragePolicyBoundary === true) &&
 			(result.replay !== "policy-blocked" || result.replayCoverage?.responses !== "complete")) ||
 		result.replay === "rate-limited" ||
 		result.replay === "inconclusive" ||
