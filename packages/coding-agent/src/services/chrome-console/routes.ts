@@ -92,7 +92,7 @@ const viewOverlay =
 const writeFlow = /(?:^|\/)(?:add|create|edit|new|delete|remove|clone|duplicate|import)(?:\/|$)/i;
 
 const alertsTab =
-	/^(\/web\/workspaces\/[\w.-]+(?:\/namespaces\/[\w.-]+)?\/notifications\/alerts);scope=(?:all|active)$/;
+	/^(\/web\/workspaces\/(?:[\w.-]+(?:\/namespaces\/[\w.-]+)?\/notifications\/alerts|distributed-apps\/namespaces\/default\/mesh\/service_mesh\/default\/alerts));scope=(?:all|active)$/;
 
 const billingCatalogSelection = /^\/web\/workspaces\/billing\/catalog\/workspaces;id=[a-z]+(?:-[a-z]+)*$/;
 const deviceIntelligenceTraffic =

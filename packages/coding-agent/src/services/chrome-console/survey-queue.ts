@@ -63,6 +63,7 @@ export type SurveyResult = {
 	namespaceAlertPolicyDrawerBoundary?: true;
 	botDetectionRuleDrawerBoundary?: true;
 	cdnRequestsConfigurationBoundary?: true;
+	distributedAppsGraphBoundary?: true;
 	outcome: SurveyOutcome;
 	landing?: string;
 	replay?: SurveyOutcome;
