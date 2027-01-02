@@ -36,6 +36,7 @@ import {
 import {
 	httpLoadBalancerSecurityView,
 	httpSecurityReads,
+	suspiciousUserLogHasNoSubject,
 	validHttpSecurityRead,
 } from "./http-load-balancer-security-survey";
 import {
@@ -58,6 +59,7 @@ import {
 	SESSION_COOKIE,
 	siteMapGraphPaths,
 	siteMapNamespace,
+	withoutSurveyViewState,
 } from "./routes";
 import { virtualSiteView } from "./survey-object-bindings";
 import { inspectAtiSurveyJson, inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
@@ -71,7 +73,12 @@ import { validWaapDashboardRead, waapReportReads, waapReportScope } from "./waap
 
 const MAX_BODY = 1024 * 1024;
 export const consoleBoundaryHeader = "x-xcsh-console-boundary";
-export type ConsoleBoundary = "session-expired" | "upstream-authorization" | "method-refused" | "scope-refused";
+export type ConsoleBoundary =
+	| "session-expired"
+	| "upstream-authorization"
+	| "method-refused"
+	| "scope-refused"
+	| "missing-subject";
 const ttlSeconds = 60 * 60;
 const requestHeaders = [
 	"accept",
@@ -369,6 +376,10 @@ async function forward(
 		if (monitoringRead === "alerts-history") return current === expected + ";scope=all";
 		return (
 			current === expected ||
+			(securityView && current === origin + options.prefix + securityView.landing) ||
+			(securityView?.view === "ddos" &&
+				current?.startsWith(origin + options.prefix + "/web/") &&
+				withoutSurveyViewState(current.slice(origin.length + options.prefix.length)) === securityView.landing) ||
 			(securityView?.view === "alerts" &&
 				(current === expected + ";scope=all" || current === expected + ";scope=active"))
 		);
@@ -569,6 +580,17 @@ async function forward(
 					return refuse(res, 400, "Bot Defense read does not match the selected view or namespace.");
 				if (httpMonitorHealthRead && !validHttpMonitorHealthRead(value as Record<string, unknown>))
 					return refuse(res, 400, "HTTP Monitor Health requires the selected namespace’s monitor names.");
+				if (
+					httpSecurityRead === "suspicious-user-logs" &&
+					securityView &&
+					suspiciousUserLogHasNoSubject(value as Record<string, unknown>, securityView)
+				)
+					return refuse(
+						res,
+						400,
+						"Console did not identify the load balancer for this detail read.",
+						"missing-subject",
+					);
 				if (
 					httpSecurityRead &&
 					securityView &&

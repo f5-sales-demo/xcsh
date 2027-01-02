@@ -98,6 +98,8 @@ const writeFlow = /(?:^|\/)(?:add|create|edit|new|delete|remove|clone|duplicate|
 const alertsTab =
 	/^(\/web\/workspaces\/(?:[\w.-]+(?:\/namespaces\/[\w.-]+)?\/notifications\/alerts|distributed-apps\/namespaces\/default\/mesh\/service_mesh\/default\/alerts|(?:distributed-apps\/namespaces\/[a-z][a-z0-9-]{0,62}\/load_balancers|multi-cloud-app-connect\/namespaces\/[a-z][a-z0-9-]{0,62}\/overview\/applications|web-app-and-api-protection\/namespaces\/[a-z][a-z0-9-]{0,62}\/overview\/security)\/http\/ves-io-http-loadbalancer-[\w.-]+\/security_monitoring\/alerts));scope=(?:all|active)$/;
 
+const httpDdosDisplayState =
+	/^(\/web\/workspaces\/(?:distributed-apps\/namespaces\/[a-z][a-z0-9-]{0,62}\/load_balancers\/http|multi-cloud-app-connect\/namespaces\/[a-z][a-z0-9-]{0,62}\/overview\/applications\/http|web-app-and-api-protection\/namespaces\/[a-z][a-z0-9-]{0,62}\/overview\/security\/http)\/ves-io-http-loadbalancer-[\w.-]+\/security_monitoring\/ddos)(?:;view=(?:auto_mitigations|detections)|;data_view=(?:MAP|CHART))$/;
 const billingCatalogSelection = /^\/web\/workspaces\/billing\/catalog\/workspaces;id=[a-z]+(?:-[a-z]+)*$/;
 const deviceIntelligenceTraffic =
 	/^\/web\/workspaces\/bot-defense\/namespaces\/[a-z][a-z0-9-]{0,62}\/overview\/device-intelligence;trafficTypeFilter=%5B%22Human%22%5D$/;
@@ -106,7 +108,8 @@ export function withoutSurveyViewState(path: string): string {
 	return path
 		.replace(/;initialActiveTab=(?:Form|JSON)\)$/, ")")
 		.replace(/(;objectType=http_loadbalancer);initialActiveTab=Visualization\)$/, "$1)")
-		.replace(alertsTab, "$1");
+		.replace(alertsTab, "$1")
+		.replace(httpDdosDisplayState, "$1");
 }
 
 export function surveyConsoleRequest(
@@ -127,6 +130,7 @@ export function surveyConsoleRequest(
 		overlayIndex < 0 &&
 		matrixIndex >= 0 &&
 		!alertsTab.test(scoped) &&
+		!httpDdosDisplayState.test(scoped) &&
 		!billingCatalogSelection.test(scoped) &&
 		!deviceIntelligenceTraffic.test(scoped) &&
 		!/^(?:;dateTime=\d+(?:,\d+)?|;logsFilter=[\w%.,:~-]+|;events=securityEvents)+$/.test(path.slice(matrixIndex))
