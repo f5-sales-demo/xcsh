@@ -382,6 +382,8 @@ it("routes before reading, projects mixed results and admits only the requested 
 			expect(requests).toHaveLength(4);
 			const analysis = requests.at(-1)!;
 			expect(analysis.tools).toBeUndefined();
+			expect(analysis.systemPrompt).toStartWith("Analyze only the requested IAM field");
+			expect(analysis.systemPrompt).toContain("without requesting tools");
 			expect(states.at(-1)).toEqual({ sessionId: undefined, preferWebsockets: false });
 			expect(JSON.stringify(analysis.messages)).toContain("Active");
 			expect(JSON.stringify(analysis.messages)).toContain("Disabled");
