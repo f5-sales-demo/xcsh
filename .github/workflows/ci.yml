@@ -1304,7 +1304,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@dcff7f5dae3e911882429b0e51235119a0b0271a
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@21d4d2834dc27f11d1f406ff7b07b6016e0f71b1
     with:
       release_arch: ${{ matrix.arch }}
       intel_on_imac: ${{ vars.XCSH_IMAC_INTEL_SIGNING == 'true' }}
@@ -1335,7 +1335,7 @@ jobs:
       github.ref == 'refs/heads/main' && inputs.qualify_intel_signing &&
       inputs.macos_recovery_tag != '' && inputs.macos_recovery_run_id != ''
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@dcff7f5dae3e911882429b0e51235119a0b0271a
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@21d4d2834dc27f11d1f406ff7b07b6016e0f71b1
     with:
       release_arch: x64
       intel_on_imac: true
