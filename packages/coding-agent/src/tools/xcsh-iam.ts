@@ -71,12 +71,12 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 		this.#api = new XcshApiTool(session);
 	}
 
-	[kPrepareIamAnalysis](callId: string, selection: IamAnalysis, binding: string): () => void {
+	readonly [kPrepareIamAnalysis] = (callId: string, selection: IamAnalysis, binding: string): (() => void) => {
 		this.#preparedAnalyses.set(callId, { selection, binding });
 		return () => {
 			this.#preparedAnalyses.delete(callId);
 		};
-	}
+	};
 
 	async execute(id: string, params: IamQuery, signal?: AbortSignal): Promise<IamToolResult> {
 		const analysis = this.#preparedAnalyses.get(id);
