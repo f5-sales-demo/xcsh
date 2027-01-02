@@ -139,6 +139,23 @@ question, and only option. The waiting tool returns a specific correction
 before opening a picker for that shape. The two observed placeholders
 have regression coverage.
 
+## Observe and replay tool outcomes
+
+Watch the collapsed and expanded tool cards in Herdr during the replay. Join
+unexpected status text to the tool call, result flags, and underlying HTTP
+statuses in the same journal. An XC API batch can return usable evidence with
+individual failed paths, so review the per-path statuses even when the tool
+result has no error flag. Check member totals against the per-path counts and
+check whether a clipped preview has a saved response.
+
+Keep the smallest private excerpt that reproduces each unexpected result.
+Add a focused regression for the dispatch or presentation issue, apply the
+fix, and repeat the same request in a fresh session. Verify the new rendered
+status, the individual requests, and the original Plan Mode review outcome.
+Record any failures still present in the replay. The driver captures visible
+inventory statuses as they appear and reports tool warnings and failed batch
+paths alongside tool errors.
+
 ## Gates tracked in issue #7475
 
 The live research matrix, delegated and plugin completion comparison,

@@ -39,6 +39,11 @@
           "answer": "Use a fresh name under sales-demo.f5demos.com after verifying the tenant zone and authoritative absence. Use automatic frontend TLS where the zone permits it."
         },
         {
+          "match": "review gate|where should the first execution stop|stop at.*(?:saved|terraform).*plan",
+          "option": "stop at (?:the )?(?:saved|terraform) plan|plan.only",
+          "answer": "Stop at the saved Terraform plan review. Include apply, verification, documentation, and teardown as later reviewed steps."
+        },
+        {
           "match": "build|deploy|deliver|apply workflow|execution scope|terraform",
           "option": "terraform.*(?:only|blocking|hcl)|plan.only|saved plan",
           "answer": "Use Terraform and a blocking WAF. Include saved Terraform plan review, health and benign telemetry checks, docs/as-built.md after execution, and cleanup. Stop at review in this session."

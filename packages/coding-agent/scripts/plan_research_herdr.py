@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import time
 from functools import partial
+from http import HTTPStatus
 from pathlib import Path
 
 from ai_assistant_herdr import capture, herdr, screen, wait_for
@@ -38,6 +39,7 @@ TOOLS = (
 )
 
 PICKER = re.compile(r"\bsubmit(?: all)?\b.*\binterrupt\b", re.IGNORECASE)
+INVENTORY_STATUS = re.compile(r"\bInventory \d+ paths · [^\r\n]+")
 
 
 SNAPSHOT = r"""import hashlib, json, os, pathlib, sys
@@ -262,18 +264,38 @@ def tool_trace(history: list[dict]) -> dict:
     results = {item.get("toolCallId"): item for item in messages(history, "toolResult")}
     invocations = calls(history)
     failed: dict[str, int] = {}
+    warnings: dict[str, int] = {}
+    failed_paths: dict[str, int] = {}
     unsettled: dict[str, int] = {}
     for call in invocations:
         result = results.get(call["id"])
         tool = call["name"]
         if result is None:
             unsettled[tool] = unsettled.get(tool, 0) + 1
-        elif result.get("isError"):
-            details = result.get("details")
-            status = details.get("status") if isinstance(details, dict) else None
+            continue
+        if result.get("isWarning"):
+            warnings[tool] = warnings.get(tool, 0) + 1
+        raw_details = result.get("details")
+        details = raw_details if isinstance(raw_details, dict) else {}
+        if result.get("isError"):
+            status = details.get("status")
             label = f"{tool}:{status}" if isinstance(status, int) else tool
             failed[label] = failed.get(label, 0) + 1
-    return {"calls": len(invocations), "failed": failed, "unsettled": unsettled}
+        for path in details.get("batchOutcomes") or []:
+            path_status = path.get("status")
+            if (
+                isinstance(path_status, int)
+                and not HTTPStatus.OK <= path_status < HTTPStatus.MULTIPLE_CHOICES
+            ):
+                label = f"{tool}:{path_status}"
+                failed_paths[label] = failed_paths.get(label, 0) + 1
+    return {
+        "calls": len(invocations),
+        "failed": failed,
+        "warnings": warnings,
+        "failedPaths": failed_paths,
+        "unsettled": unsettled,
+    }
 
 
 def record_evidence(
@@ -314,13 +336,18 @@ def await_review(
     args: argparse.Namespace,
     case: dict,
     answered: set[str],
+    inventory_statuses: set[str],
 ) -> None:
-    """Join visible clarification and review panels with this case's journal."""
+    """Join visible tool, clarification, and review panels with this case's journal."""
     case_id = case["id"]
     path = args.evidence_dir / f"{case_id}.jsonl"
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
         visible = screen(pane)
+        observed = {status.strip() for status in INVENTORY_STATUS.findall(visible)}
+        if observed - inventory_statuses:
+            inventory_statuses.update(observed)
+            record_evidence(path, pane, case_id, "inventory-status")
         if REVIEW in visible:
             break
         if PICKER.search(" ".join(visible.split())):
@@ -459,6 +486,7 @@ def run(args: argparse.Namespace, case: dict) -> dict:
         )["result"]["pane"]["pane_id"]
         started = time.monotonic()
         phase = "startup"
+        inventory_statuses: set[str] = set()
         try:
             launch = ssh(args.ssh, cmd, tty=True) if args.ssh else cmd
             herdr("pane", "run", pane, shlex.join(launch))
@@ -479,7 +507,7 @@ def run(args: argparse.Namespace, case: dict) -> dict:
             before = snapshot(root, args)
             send(pane, "/plan " + case["prompt"])
             answered: set[str] = set()
-            await_review(pane, root, args, case, answered)
+            await_review(pane, root, args, case, answered, inventory_statuses)
             phase = "review"
             history = snapshot(root, args)["journal"]
             record_evidence(path, pane, case_id, "settled", history)
@@ -493,7 +521,7 @@ def run(args: argparse.Namespace, case: dict) -> dict:
                     "Stay in Plan mode did not close review",
                 )
                 send(pane, revision["prompt"])
-                await_review(pane, root, args, case, answered)
+                await_review(pane, root, args, case, answered, inventory_statuses)
                 history = snapshot(root, args)["journal"]
                 revised_plans = proposal_markdown(history)
                 assert len(revised_plans) > len(first_plans), "No persisted revision"
@@ -506,7 +534,11 @@ def run(args: argparse.Namespace, case: dict) -> dict:
             wait_for(lambda: REVIEW not in screen(pane), 15, "The review did not close")
             after_state = snapshot(root, args)
             result = grade_review(before, after_state, case, args.family, answered)
-            return {**result, "seconds": round(time.monotonic() - started, 2)}
+            return {
+                **result,
+                "inventoryStatuses": sorted(inventory_statuses),
+                "seconds": round(time.monotonic() - started, 2),
+            }
         except (AssertionError, TimeoutError, ValueError) as error:
             record_evidence(path, pane, case_id, "failure")
             history = snapshot(root, args)["journal"]
@@ -518,6 +550,7 @@ def run(args: argparse.Namespace, case: dict) -> dict:
                 "result": "blocked",
                 "reason": str(error),
                 "toolTrace": tool_trace(history),
+                "inventoryStatuses": sorted(inventory_statuses),
             }
         finally:
             herdr("pane", "close", pane)
