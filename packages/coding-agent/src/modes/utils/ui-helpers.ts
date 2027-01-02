@@ -1,7 +1,6 @@
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message } from "@f5-sales-demo/pi-ai";
 import { Spacer, Text, TruncatedText } from "@f5-sales-demo/pi-tui";
-import { projectDocumentationTranscript } from "../../internal-urls/public-citations";
 import { createMarkdownMediaOptions } from "../../media/markdown-resolver";
 import { AnswerRecapComponent } from "../../modes/components/answer-recap";
 import { AssistantMessageComponent } from "../../modes/components/assistant-message";
@@ -739,7 +738,7 @@ export class UiHelpers {
 	}
 
 	findLastAssistantMessage(): AssistantMessage | undefined {
-		const messages = projectDocumentationTranscript(this.ctx.session.messages);
+		const messages = this.ctx.session.displayMessages;
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const message = messages[i];
 			if (message?.role === "assistant") {
