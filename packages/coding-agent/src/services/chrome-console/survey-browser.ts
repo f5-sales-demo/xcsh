@@ -953,6 +953,8 @@ export function retryableSurveyStreamFailure(
 	);
 }
 
+const cdnCacheRulesPath = "/web/workspaces/distributed-apps/namespaces/default/manage/cdn_cache_rule";
+
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
 	const objectReads = await subjectReads(target);
@@ -2065,6 +2067,8 @@ export async function visitSurveyPage(target: Target) {
 						(snapshot.controls.some(control => comparable(control.label) === "add http load balancer") ||
 							hasMarker(snapshot, template, target, exactObjectRead))
 					);
+				if (path === cdnCacheRulesPath && template === cdnCacheRulesPath)
+					return route === cdnCacheRulesPath && snapshot.breadcrumbs.at(-1) === "CDN Cache Rules";
 				if (dataReceivers)
 					return (
 						route === dataReceiversPath &&

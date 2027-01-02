@@ -361,7 +361,14 @@ async function run() {
 			let billingTypes = new Map<string, string>();
 			const planVisit = async (job: SurveyVisit): Promise<PlannedVisit> => {
 				const target = catalog.plan(job, namespace, fixtures);
-				if (!target && client && sweepScope === "default" && job.template === PROTECTED_DOMAIN_DRAWER) {
+				if (
+					!target &&
+					client &&
+					typeof sweepScope === "string" &&
+					verifiedNamespaces.has(sweepScope) &&
+					job.template === PROTECTED_DOMAIN_DRAWER &&
+					catalog.fixtureNamespace(job.template) === sweepScope
+				) {
 					const boundary = await confirmProtectedDomainIdentityBoundary(
 						client,
 						mode,
@@ -380,7 +387,6 @@ async function run() {
 						await survey.trace({ mode, template: job.template, phase: "fixture-qualification", ...proof });
 						return { result: { outcome: boundary.outcome, fixtureCheck: proof } };
 					}
-					return { result: { outcome: "inconclusive" } };
 				}
 				const namedFeature = target ? billingUsageFeature(target.path) : undefined;
 				const billingDetails =

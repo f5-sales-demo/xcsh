@@ -109,7 +109,7 @@ export const PROTECTED_DOMAIN_DRAWER =
 export async function confirmProtectedDomainIdentityBoundary(
 	client: Pick<XCSHApiClient, "readConsoleInventory">,
 	mode: ConsoleAccess,
-	subject: InventorySubject & { namespace: "default" },
+	subject: InventorySubject & { namespace: string },
 	signal: AbortSignal,
 ) {
 	const readers = collectionReaders(mode).get("protected_domain");

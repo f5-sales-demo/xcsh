@@ -150,7 +150,7 @@ test.each([
 test.each(["direct", "managed_support"] as const)(
 	"requires two complete Protected Domain lists with blank identities (%s)",
 	async mode => {
-		const subject = { tenant: "sample", tenantId: "sample-id", namespace: "default" as const };
+		const subject = { tenant: "sample", tenantId: "sample-id", namespace: "survey-fixture" };
 		const signal = new AbortController().signal;
 		const emptyIdentity = { tenant: "", namespace: "", name: "" };
 		const body = { items: [emptyIdentity, emptyIdentity], errors: [] };
@@ -172,7 +172,7 @@ test.each(["direct", "managed_support"] as const)(
 			);
 		const reply = { status: 200, body };
 		expect(await run([reply, reply])).toEqual({ outcome: "policy-blocked", initialRows: 2, replayRows: 2 });
-		expect(calls).toEqual(["default", "default"]);
+		expect(calls).toEqual([subject.namespace, subject.namespace]);
 
 		for (const rejected of [
 			{ ...body, items: [{ ...emptyIdentity, name: "still-named" }] },
@@ -185,7 +185,7 @@ test.each(["direct", "managed_support"] as const)(
 		]) {
 			calls = [];
 			expect(await run([{ status: 200, body: rejected }])).toBeUndefined();
-			expect(calls).toEqual(["default"]);
+			expect(calls).toEqual([subject.namespace]);
 		}
 
 		const empty = { status: 200, body: { items: [] } };
