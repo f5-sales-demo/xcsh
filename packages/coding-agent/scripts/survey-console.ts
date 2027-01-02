@@ -531,6 +531,17 @@ async function run() {
 				try {
 					const qualified = await read;
 					assertCurrent();
+					if (qualified.outcome === "shared-ownership-boundary") {
+						await survey.trace({
+							mode,
+							template: job.template,
+							phase: "fixture-identity-boundary",
+							kind,
+							namespace: fixtureNamespace,
+							...qualified,
+						});
+						return { result: { outcome: "policy-blocked", virtualSiteInventoryOwnershipBoundary: true } };
+					}
 					await survey.trace({
 						mode,
 						template: job.template,

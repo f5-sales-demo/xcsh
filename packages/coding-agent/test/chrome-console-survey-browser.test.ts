@@ -4120,3 +4120,74 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 	},
 	20_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
+	"verifies the system Audit Logs fallback with both refused default-namespace reads (%s)",
+	async prefix => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/bot-defense/namespaces/system/notifications/audit-logs";
+		const landing = path.replace("/system/", "/default/");
+		const queryPaths = auditLogQueryPaths(prefix, "default");
+		let reads = [...queryPaths];
+		let label = "Audit Logs";
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async input => {
+				const route = new URL(String(input)).pathname;
+				if (route === prefix + path)
+					return new Response(null, { status: 302, headers: { Location: prefix + landing } });
+				if (route !== prefix + landing) return new Response(null, { status: 404 });
+				return new Response(
+					`<main><span class="breadcrumb-item">${label}</span></main><script>
+					Promise.all(${JSON.stringify(reads)}.map(url => fetch(url, { method: "POST" }))).then(
+						results => {
+							if (results.every(response => response.status === 405)) document.body.insertAdjacentHTML(
+								"beforeend", '<vs-stellar-error-notification><vsui-toast-notification>405 Method Not Allowed Console survey request method refused.</vsui-toast-notification></vs-stellar-error-notification>'
+							);
+						}
+					);
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const open = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode: prefix ? "managed_support" : "direct",
+						signal: controller.signal,
+						timeout: { navigation: 2700, action: 1000 },
+					});
+				};
+				expect(await open()).toMatchObject({
+					result: { outcome: "unavailable", landing, botDefaultNamespaceBoundary: true },
+					coverage: { responses: "complete" },
+				});
+				reads = [queryPaths[0]];
+				expect((await open()).result.outcome).toBe("inconclusive");
+				reads = [...queryPaths];
+				label = "Other";
+				expect((await open()).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);

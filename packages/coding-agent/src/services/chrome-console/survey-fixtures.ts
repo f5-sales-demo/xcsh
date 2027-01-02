@@ -3,6 +3,7 @@ import { consoleNamedInventoryMappings } from "../../internal-urls/console-links
 import { apiFields, hasContinuation } from "../../tools/xcsh-api-presentation";
 import {
 	consoleInventoryRoutes,
+	type InventoryResponse,
 	type InventorySubject,
 	inventoryTenantMatches,
 	isInventoryNameForRoute,
@@ -58,7 +59,7 @@ export async function qualifyCdnPerformanceFixture(
 
 type FixtureClient = Pick<
 	XCSHApiClient,
-	"readConsoleInventory" | "readConsoleInventoryObject" | "readHttpLoadBalancerInventory"
+	"readConsoleInventory" | "readConsoleInventoryObject" | "readHttpLoadBalancerInventory" | "readTenantVirtualSite"
 >;
 type Outcome =
 	| "existing"
@@ -67,11 +68,13 @@ type Outcome =
 	| "access-denied"
 	| "empty"
 	| "list-unverified"
+	| "shared-ownership-boundary"
 	| "subject-unconfirmed";
 
 type FixtureQualification =
 	| { outcome: "verified"; fixture: SurveyFixture }
-	| { outcome: Exclude<Outcome, "existing" | "verified"> };
+	| { outcome: "shared-ownership-boundary"; initialRows: number; replayRows: number; foreignRows: number }
+	| { outcome: Exclude<Outcome, "existing" | "verified" | "shared-ownership-boundary"> };
 
 export class SurveyFixtureRateLimited extends Error {
 	readonly retryAt: number;
@@ -130,23 +133,9 @@ export async function confirmProtectedDomainIdentityBoundary(
 					retryAt: Date.now() + Math.max(1000, retryAfterMs(response.retryAfter, 0)),
 				};
 			if (response.status === 401 || response.status === 403) return { outcome: "access-denied" as const };
-			const body = apiFields(response.body);
-			if (
-				response.status !== 200 ||
-				response.invalidBody ||
-				!body ||
-				!Array.isArray(body.items) ||
-				!inventoryTenantMatches(subject, body.tenant) ||
-				(body.namespace != null && body.namespace !== subject.namespace) ||
-				hasContinuation(body) ||
-				(body.next != null && body.next !== "") ||
-				body.has_more === true ||
-				body.partial === true ||
-				(body.total_count != null && body.total_count !== body.items.length) ||
-				(body.errors != null && (!Array.isArray(body.errors) || body.errors.length > 0))
-			)
-				return;
-			const blank = body.items.every(value => {
+			const items = completeInventoryItems(response, subject);
+			if (!items) return;
+			const blank = items.every(value => {
 				const row = apiFields(value);
 				const metadata = apiFields(row?.metadata);
 				const system = apiFields(row?.system_metadata);
@@ -162,17 +151,74 @@ export async function confirmProtectedDomainIdentityBoundary(
 				);
 			});
 			if (!blank) return;
-			if (phase === "initial") initialRows = body.items.length;
-			else if (initialRows === body.items.length)
+			if (phase === "initial") initialRows = items.length;
+			else if (initialRows === items.length)
 				return {
 					outcome: initialRows === 0 ? ("fixture-unavailable" as const) : ("policy-blocked" as const),
 					initialRows,
-					replayRows: body.items.length,
+					replayRows: items.length,
 				};
 		}
 	} catch {
 		signal.throwIfAborted();
 	}
+}
+
+function completeInventoryItems(response: InventoryResponse, subject: InventorySubject) {
+	const body = apiFields(response.body);
+	if (
+		response.status !== 200 ||
+		response.invalidBody ||
+		!body ||
+		!Array.isArray(body.items) ||
+		!inventoryTenantMatches(subject, body.tenant) ||
+		(body.namespace != null && body.namespace !== subject.namespace) ||
+		hasContinuation(body) ||
+		(body.next != null && body.next !== "") ||
+		body.has_more === true ||
+		body.partial === true ||
+		(body.total_count != null && body.total_count !== body.items.length) ||
+		(body.errors != null && (!Array.isArray(body.errors) || body.errors.length > 0))
+	)
+		return;
+	return body.items;
+}
+
+function sharedVirtualSiteInventory(response: InventoryResponse, subject: InventorySubject) {
+	const items = completeInventoryItems(response, subject);
+	if (!items) return;
+	const identities = new Set<string>();
+	let foreignRows = 0;
+	for (const value of items) {
+		const item = apiFields(value);
+		const metadata = apiFields(item?.metadata);
+		const system = apiFields(item?.system_metadata);
+		const owner = item?.tenant;
+		const name = item?.name;
+		if (
+			item?.namespace !== "shared" ||
+			typeof name !== "string" ||
+			!isInventoryObjectName(name) ||
+			typeof owner !== "string" ||
+			!owner.trim()
+		)
+			return;
+		const owned = inventoryTenantMatches(subject, owner);
+		if (
+			[metadata, system].some(
+				fields =>
+					(fields?.name != null && fields.name !== name) ||
+					(fields?.namespace != null && fields.namespace !== "shared") ||
+					(fields?.tenant != null &&
+						fields.tenant !== owner &&
+						(!owned || !inventoryTenantMatches(subject, fields.tenant))),
+			)
+		)
+			return;
+		identities.add(JSON.stringify([owned ? subject.tenantId : owner, name]));
+		if (!owned) foreignRows++;
+	}
+	if (foreignRows && identities.size === items.length) return { identities: [...identities].sort(), foreignRows };
 }
 
 function isInheritedRegistry(value: unknown, subject: InventorySubject): boolean {
@@ -207,6 +253,31 @@ async function qualifyFixture(
 			: await client.readConsoleInventory(route!.id, subject.namespace, signal);
 		if (response.status === 429) throw new SurveyFixtureRateLimited(response.retryAfter);
 		if (response.status === 401 || response.status === 403) return { outcome: "access-denied" };
+		if (
+			kind === "virtual_site" &&
+			subject.namespace !== "shared" &&
+			route?.reader?.kind === "collection" &&
+			route.reader.path === "/api/config/namespaces/{namespace}/virtual_sites"
+		) {
+			const initial = sharedVirtualSiteInventory(response, subject);
+			if (initial) {
+				const replay = await client.readConsoleInventory(route.id, subject.namespace, signal);
+				signal.throwIfAborted();
+				if (replay.status === 429) throw new SurveyFixtureRateLimited(replay.retryAfter);
+				if (replay.status === 401 || replay.status === 403) return { outcome: "access-denied" };
+				const confirmed = sharedVirtualSiteInventory(replay, subject);
+				return confirmed &&
+					confirmed.foreignRows === initial.foreignRows &&
+					JSON.stringify(confirmed.identities) === JSON.stringify(initial.identities)
+					? {
+							outcome: "shared-ownership-boundary",
+							initialRows: initial.identities.length,
+							replayRows: confirmed.identities.length,
+							foreignRows: confirmed.foreignRows,
+						}
+					: { outcome: "list-unverified" };
+			}
+		}
 		// Namespace Registry lists can include inherited rows whose drawers belong to Shared Configuration.
 		const include =
 			kind === "container_registry" && subject.namespace !== "shared"
@@ -227,7 +298,9 @@ async function qualifyFixture(
 		try {
 			const detail = loadBalancer
 				? await client.readHttpLoadBalancerInventory(subject.namespace, { name }, crypto.randomUUID(), signal)
-				: await client.readConsoleInventoryObject(route!.id, subject.namespace, name, signal);
+				: kind === "virtual_site"
+					? await client.readTenantVirtualSite(subject.namespace, name, signal)
+					: await client.readConsoleInventoryObject(route!.id, subject.namespace, name, signal);
 			if (detail.status === 429) throw new SurveyFixtureRateLimited(detail.retryAfter);
 			if (namedInventoryItem(detail, subject, name))
 				return { outcome: "verified", fixture: { name, namespace: subject.namespace } };
