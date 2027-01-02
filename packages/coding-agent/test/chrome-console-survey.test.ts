@@ -1786,11 +1786,16 @@ test.each(["", prefix].flatMap(scope => ["default", "fixture-scope"].map(namespa
 	},
 );
 
-test.each(["", prefix])("binds Virtual Site metrics to the verified object's selected subview (%s)", async scope => {
+test.each([
+	{ scope: "", namespace: "default" },
+	{ scope: prefix, namespace: "default" },
+	{ scope: "", namespace: "fixture-scope" },
+	{ scope: prefix, namespace: "fixture-scope" },
+])("binds Virtual Site metrics to the exact namespace and object subview (%s)", async ({ scope, namespace }) => {
 	const controller = new AbortController();
-	const detail = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/fixture";
-	const pod = "/api/data/namespaces/default/workloads/usage";
-	const pvc = "/api/data/namespaces/default/virtual_k8s/pvc/metrics";
+	const detail = `/web/workspaces/distributed-apps/namespaces/${namespace}/applications/virtual_sites/fixture`;
+	const pod = `/api/data/namespaces/${namespace}/workloads/usage`;
+	const pvc = `/api/data/namespaces/${namespace}/virtual_k8s/pvc/metrics`;
 	const end = Math.floor(Date.now() / 1000);
 	const window = { start_time: String(end - 3600), end_time: String(end), step: "5m", filter: "" };
 	const workload = {
@@ -1801,11 +1806,12 @@ test.each(["", prefix])("binds Virtual Site metrics to the verified object's sel
 	};
 	const volume = {
 		...window,
-		namespace: "default",
+		namespace,
 		group_by: ["PVC"],
 		field_selector: ["PVC_USAGE", "PVC_CAPACITY"],
 	};
 	let current = detail + "/config_map";
+	const activeReport = { path: current, currentPage: (): string => `${proxy.origin}${scope}${current}` };
 	const forwarded: string[] = [];
 	const proxy = await startConsoleProxy({
 		upstream,
@@ -1814,7 +1820,7 @@ test.each(["", prefix])("binds Virtual Site metrics to the verified object's sel
 		signal: controller.signal,
 		mode: "survey",
 		bootstrapReads: true,
-		scopedReport: { path: current, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+		scopedReport: activeReport,
 		fetch: (async (url, init) => {
 			forwarded.push(`${init?.method} ${url}`);
 			return Response.json({ metrics: [] });
@@ -1836,12 +1842,15 @@ test.each(["", prefix])("binds Virtual Site metrics to the verified object's sel
 	try {
 		expect(await send(pod, workload)).toBe(405);
 		current = detail + "/pod";
+		if (namespace !== "default") expect(await send(pod, workload)).toBe(405);
+		activeReport.path = current;
 		expect(await send(pod, workload)).toBe(200);
 		expect(await send(pod, { ...workload, include_system_workloads: true })).toBe(400);
 		expect(await send(pod, { ...workload, group_by: ["OTHER"] })).toBe(400);
-		expect(await send(pod.replace("/default/", "/outside/"), workload)).toBe(405);
+		expect(await send(pod.replace(`/${namespace}/`, "/outside/"), workload)).toBe(405);
 		expect(await send(pvc, volume)).toBe(405);
 		current = detail + "/persistent_volume_claim";
+		activeReport.path = current;
 		expect(await send(pvc, { ...volume, step: "3600s" })).toBe(200);
 		expect(await send(pvc, { ...volume, start_time: String(end - 7200) })).toBe(400);
 		expect(await send(pvc, { ...volume, namespace: "outside" })).toBe(400);

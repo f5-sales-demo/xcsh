@@ -246,8 +246,29 @@ const scopedDefaultViews = [
 	},
 	{
 		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/alert_config/alert_receivers",
-		namespaces: ["system"],
+		namespaces: ["shared", "system"],
 		breadcrumbs: ["Alert Receivers"],
+		heading: "Content Delivery Network",
+		boundary: "cdnDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/cdn_cache_rule",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["CDN Cache Rules"],
+		heading: "Content Delivery Network",
+		boundary: "cdnDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/cdn_enabled_http_lbs",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["CDN Enabled HTTP LBs"],
+		heading: "Content Delivery Network",
+		boundary: "cdnDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/distributions",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["CDN Distributions"],
 		heading: "Content Delivery Network",
 		boundary: "cdnDefaultNamespaceBoundary",
 	},
@@ -1134,12 +1155,12 @@ export async function visitSurveyPage(target: Target) {
 		siteNamespace === "shared" || siteNamespace === "system" ? siteMapGraphPaths(prefix, "default") : undefined;
 	const virtualGraph = virtualSite ? virtualSite.base + "/site_map" : undefined;
 	const virtualGraphPaths = virtualSite ? siteMapGraphPaths(prefix, virtualSite.namespace) : undefined;
-	const virtualMetrics = virtualSite?.namespace === "default" ? virtualSiteMetricsPaths(prefix) : [];
+	const virtualMetrics = virtualSite ? virtualSiteMetricsPaths(prefix, virtualSite.namespace) : [];
 	const virtualReads = virtualGraphPaths ? [...virtualGraphPaths, ...virtualMetrics] : undefined;
 	const metricsSubview = virtualSite?.subview ?? "";
 	const virtualMetricRead =
-		virtualSite?.namespace === "default" && isVirtualSiteMetricsView(metricsSubview)
-			? virtualSiteMetricsPath(prefix, metricsSubview)
+		virtualSite && isVirtualSiteMetricsView(metricsSubview)
+			? virtualSiteMetricsPath(prefix, virtualSite.namespace, metricsSubview)
 			: undefined;
 	const distributedView = distributedAppsSurvey(path, prefix);
 	const distributedGraphPaths = distributedView ? siteMapGraphPaths(prefix, "default") : undefined;
