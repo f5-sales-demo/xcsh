@@ -3079,6 +3079,12 @@ test.each(["current", "home", "explicit sequence", "shadowed", "disabled during 
 			if (sequence) applySavedFixture(session, "https://synthetic.console.ves.volterra.io", "synthetic-token");
 			let classified = false;
 			let dispatched = false;
+			const invalidLink = "screenshot://ffffffffffffffffffffffffffffffff/1";
+			const screenshotLinks: string[] = [];
+			let displayedAnswer: unknown;
+			session.subscribe(event => {
+				if (event.type === "message_end" && event.message.role === "assistant") displayedAnswer = event.message;
+			});
 			session.agent.streamFn = (model, context) => {
 				const messages = JSON.stringify(context.messages);
 				if (context.systemPrompt?.includes("Select registered capabilities")) {
@@ -3108,8 +3114,13 @@ test.each(["current", "home", "explicit sequence", "shadowed", "disabled during 
 					);
 					return stream;
 				}
-				if (!dispatch || context.messages.some(message => message.role === "toolResult"))
-					return fixtureStream(fixtureReply(model, [{ type: "text", text: "Fixture answer." }]));
+				if (!dispatch || context.messages.some(message => message.role === "toolResult")) {
+					if (!sequence) return fixtureStream(fixtureReply(model, [{ type: "text", text: "Fixture answer." }]));
+					screenshotLinks.push(...new Set(messages.match(/screenshot:\/\/[a-f0-9]{32}\/[1-9][0-9]*/g)));
+					expect(screenshotLinks).toHaveLength(2);
+					const text = "[Console Home](" + invalidLink + ") and [Audit Logs](" + screenshotLinks[1] + ").";
+					return fixtureStream(fixtureReply(model, [{ type: "text", text }]));
+				}
 				expect(messages).toContain("The current request matched these registered capabilities");
 				expect(context.tools?.find(tool => tool.name === "chrome_console")).toMatchObject({
 					label: "Installed Chrome Console",
@@ -3138,6 +3149,18 @@ test.each(["current", "home", "explicit sequence", "shadowed", "disabled during 
 			expect(dispatched, JSON.stringify(session.messages.slice(-2))).toBe(dispatch);
 			const results = session.messages.filter(message => message.role === "toolResult");
 			expect(results).toMatchObject(dispatch ? opens.map(details => ({ toolName: "chrome_console", details })) : []);
+			if (sequence) {
+				expect(JSON.stringify(session.messages.at(-1))).toContain(invalidLink);
+				for (const answer of [
+					displayedAnswer,
+					session.displayMessages.at(-1),
+					session.buildDisplaySessionContext().messages.at(-1),
+				]) {
+					const projected = JSON.stringify(answer);
+					expect(projected).not.toContain(invalidLink);
+					for (const link of screenshotLinks) expect(projected.split(link)).toHaveLength(2);
+				}
+			}
 		} finally {
 			await fixture.close();
 		}
@@ -3413,7 +3436,7 @@ test.each(["verified", "denied", "missing", "context switch", "handoff"] as cons
 		const requests: string[] = [];
 		const ports = new Map([
 			["demo", 8080],
-			["mirror", 9443],
+			["example-peer-ns", 9443],
 		]);
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
@@ -3427,8 +3450,10 @@ test.each(["verified", "denied", "missing", "context switch", "handoff"] as cons
 					if (/^\/api\/(?:config|web)\/namespaces\/[^/]+$/.test(path))
 						return Response.json({ name: namespace, metadata: { name: namespace }, spec: {} });
 					if (path === `/api/config/namespaces/${namespace}/origin_pools/iris`) {
-						if (namespace === "mirror" && scenario === "denied") return new Response(null, { status: 403 });
-						if (namespace === "mirror" && scenario === "missing") return new Response(null, { status: 404 });
+						if (namespace === "example-peer-ns" && scenario === "denied")
+							return new Response(null, { status: 403 });
+						if (namespace === "example-peer-ns" && scenario === "missing")
+							return new Response(null, { status: 404 });
 						return Response.json({
 							metadata: { name: "iris", namespace, description: "PRIVATE_INVENTORY_SENTINEL" },
 							spec: { port },
@@ -3462,9 +3487,9 @@ test.each(["verified", "denied", "missing", "context switch", "handoff"] as cons
 				await session.prompt(`Show origin pool iris in namespace ${namespace}.`);
 				const card = session.messages.at(-1);
 				expect(card).toMatchObject({ role: "custom", customType: "xcsh-inventory" });
-				if (scenario === "denied" && namespace === "mirror") {
+				if (scenario === "denied" && namespace === "example-peer-ns") {
 					expect(card).toMatchObject({ details: { state: "denied", originPoolReadStatus: 403 } });
-				} else if (scenario === "missing" && namespace === "mirror") {
+				} else if (scenario === "missing" && namespace === "example-peer-ns") {
 					expect(card).toMatchObject({
 						details: { matched: 0, originPoolReadStatus: 404, note: "Origin pool not found (HTTP 404)." },
 					});
@@ -3472,7 +3497,7 @@ test.each(["verified", "denied", "missing", "context switch", "handoff"] as cons
 			}
 			expect(requests.filter(path => path.includes("/origin_pools/"))).toEqual([
 				"GET /api/config/namespaces/demo/origin_pools/iris",
-				"GET /api/config/namespaces/mirror/origin_pools/iris",
+				"GET /api/config/namespaces/example-peer-ns/origin_pools/iris",
 			]);
 			if (scenario === "context switch") manager.appendContextChange("other", "other", "demo");
 			requests.length = 0;
@@ -3505,10 +3530,10 @@ test.each(["verified", "denied", "missing", "context switch", "handoff"] as cons
 						priorInventoryEvidence: [
 							{ name: "iris", namespace: "demo", port: 8080 },
 							scenario === "handoff"
-								? { name: "iris", namespace: "mirror", port: 9443 }
+								? { name: "iris", namespace: "example-peer-ns", port: 9443 }
 								: {
 										name: "iris",
-										namespace: "mirror",
+										namespace: "example-peer-ns",
 										outcome: scenario === "denied" ? "access-denied" : "not-found",
 										httpStatus: scenario === "denied" ? 403 : 404,
 									},
@@ -3527,7 +3552,9 @@ test.each(["verified", "denied", "missing", "context switch", "handoff"] as cons
 			}
 			expect(session.getLastAssistantText()).toContain("`demo/iris`");
 			expect(session.getLastAssistantText()).toContain("8080");
-			expect(session.getLastAssistantText()).toContain("`mirror/iris` has the higher configured port (9443)");
+			expect(session.getLastAssistantText()).toContain(
+				"`example-peer-ns/iris` has the higher configured port (9443)",
+			);
 			expect(dispatch).not.toHaveBeenCalled();
 		} finally {
 			server.stop(true);
@@ -4014,7 +4041,7 @@ test.each([
 		const operating = scope === "direct" ? "synthetic" : "support-fixture";
 		const origin = "https://" + operating + ".console.ves.volterra.io";
 		const delegated =
-			scope === "managed" ? { routeName: "customer-fixture", tenantId: "customer-fixture-id" } : undefined;
+			scope === "managed" ? { routeName: "customer-fixture", tenantId: "example-managed-read" } : undefined;
 		const apiBase = delegated ? origin + "/managed_tenant/" + delegated.routeName : origin;
 		const apply = (namespace: string) => {
 			applySavedFixture(session, origin, "synthetic-token", namespace);
@@ -4163,7 +4190,7 @@ test("conversation discovers scoped tools only in an authenticated applied conte
 		status.mockReturnValue({ ...connected, tokenHealth: "expired" });
 		await check("expired", false);
 
-		const delegated = { routeName: "managed", tenantId: "managed-id" };
+		const delegated = { routeName: "managed", tenantId: "example-managed-retry" };
 		setContextExecutionDelegatedTenant(session.settings, `${origin}/managed_tenant/managed`, delegated, true);
 		status.mockReturnValue({
 			...connected,

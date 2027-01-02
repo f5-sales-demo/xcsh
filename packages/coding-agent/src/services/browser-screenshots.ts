@@ -5,6 +5,7 @@ import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
+import type { AssistantMessage } from "@f5-sales-demo/pi-ai";
 import { readBoundedFile } from "../utils/bounded-file";
 
 export const BROWSER_SCREENSHOT_ENTRY = "browser_screenshot";
@@ -124,6 +125,40 @@ export function browserScreenshotHref(record: BrowserScreenshotRecord): string {
 export function parseBrowserScreenshotHref(href: string): { runId: string; order: number } | undefined {
 	const match = screenshotHrefPattern.exec(href);
 	if (match && Number.isSafeInteger(Number(match[2]))) return { runId: match[1]!, order: Number(match[2]) };
+}
+
+/** Project saved evidence into completed answer text without modifying the provider reply. */
+export function projectBrowserScreenshotAnswer(
+	message: AssistantMessage,
+	records: readonly BrowserScreenshotRecord[],
+	caption: (record: BrowserScreenshotRecord) => string,
+): AssistantMessage {
+	if (message.stopReason !== "stop" || records.length === 0) return message;
+
+	const links = new Map(
+		records.filter(record => record.path !== undefined).map(record => [browserScreenshotHref(record), record]),
+	);
+	const unlinked = new Set(links.keys());
+	let changed = false;
+	const content = message.content.map(block => {
+		if (block.type !== "text" || block.phase === "commentary") return block;
+		const text = block.text.replace(/\[([^\]\n]+)\]\((screenshot:[^\s)]+)\)/g, (link, label, href) => {
+			if (links.has(href)) {
+				unlinked.delete(href);
+				return link;
+			}
+			return label;
+		});
+		if (text === block.text) return block;
+		changed = true;
+		return { ...block, text };
+	});
+	if (unlinked.size > 0) {
+		const evidence = [...unlinked].map(href => `[${caption(links.get(href)!)}](${href})`);
+		content.push({ type: "text", text: `\n\n${evidence.join(" · ")}` });
+		changed = true;
+	}
+	return changed ? { ...message, content } : message;
 }
 
 export function requestsNavigationScreenshots(text: string): boolean {

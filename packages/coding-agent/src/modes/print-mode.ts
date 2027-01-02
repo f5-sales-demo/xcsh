@@ -8,7 +8,6 @@
 import type { AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage, ImageContent, Model } from "@f5-sales-demo/pi-ai";
 import { CONSOLE_TRANSCRIPT } from "../internal-urls/console-question";
-import { projectDocumentationTranscript } from "../internal-urls/public-citations";
 import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../services/ai-assistant";
 import { INVENTORY_TRANSCRIPT } from "../services/http-load-balancer-inventory";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
@@ -303,7 +302,7 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 	}
 
 	const state = session.state;
-	const projected = projectDocumentationTranscript(state.messages);
+	const projected = session.displayMessages;
 	const lastMessage = projected[projected.length - 1];
 	const assistantMsg = lastMessage?.role === "assistant" ? (lastMessage as AssistantMessage) : undefined;
 	const direct =

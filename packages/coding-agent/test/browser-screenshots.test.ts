@@ -3,13 +3,17 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
+import type { AssistantMessage } from "@f5-sales-demo/pi-ai";
 import {
 	admitBrowserScreenshotRequest,
 	type BrowserScreenshotRecord,
 	BrowserScreenshotRun,
 	browserScreenshotAnswerContext,
+	browserScreenshotHref,
+	browserScreenshotLabel,
 	browserScreenshotPurpose,
 	currentBrowserScreenshotRun,
+	projectBrowserScreenshotAnswer,
 	readBrowserScreenshot,
 	requestsNavigationScreenshots,
 	withBrowserScreenshotRequests,
@@ -189,6 +193,37 @@ test("provides only verified links from the active request as model context", as
 		expect(text.text).toContain("Weekly Audit Logs capture unavailable");
 		expect(text.text).not.toContain("screenshot://" + run.id + "/3");
 		expect(text.text).not.toContain("images/");
+	} finally {
+		await run.close();
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("an answer projects only saved links for the current capture records", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "xcsh-screenshot-links-"));
+	const records: BrowserScreenshotRecord[] = [];
+	const run = new BrowserScreenshotRun(dir, new AbortController().signal, record => records.push(record));
+	try {
+		await run.capture("home", async () => new Uint8Array([1]), { label: "Console Home" });
+		await run.capture("logs", async () => {
+			throw new Error("capture unavailable");
+		});
+		const good = browserScreenshotHref(records[0]!);
+		const failed = browserScreenshotHref(records[1]!);
+		const prior = "screenshot://ffffffffffffffffffffffffffffffff/1";
+		const answer = (text: string): AssistantMessage =>
+			({ role: "assistant", stopReason: "stop", content: [{ type: "text", text }] }) as AssistantMessage;
+		const valid = answer(`[Console Home](${good})`);
+		expect(projectBrowserScreenshotAnswer(valid, records, browserScreenshotLabel)).toBe(valid);
+		const wrong = answer(`[Old link](${prior}), [Audit Logs](${failed}).`);
+		expect(projectBrowserScreenshotAnswer(wrong, [], browserScreenshotLabel)).toBe(wrong);
+		expect(projectBrowserScreenshotAnswer(wrong, records, browserScreenshotLabel).content).toEqual([
+			{ type: "text", text: "Old link, Audit Logs." },
+			{ type: "text", text: `\n\n[Console Home](${good})` },
+		]);
+		expect(projectBrowserScreenshotAnswer(wrong, records.slice(1), browserScreenshotLabel).content).toEqual([
+			{ type: "text", text: "Old link, Audit Logs." },
+		]);
 	} finally {
 		await run.close();
 		await rm(dir, { recursive: true, force: true });
