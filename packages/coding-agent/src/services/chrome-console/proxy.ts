@@ -404,11 +404,12 @@ async function forward(
 	const virtualSubview =
 		virtualBase && virtualPage?.startsWith(virtualBase + "/") ? virtualPage.slice(virtualBase.length + 1) : undefined;
 	const virtualMetric =
-		virtualSite?.namespace === "default" &&
+		virtualSite &&
 		virtualSubview &&
+		(virtualSite.namespace === "default" || virtualSite.subview === virtualSubview) &&
 		isVirtualSiteMetricsView(virtualSubview) &&
-		target === virtualSiteMetricsPath(options.prefix, virtualSubview)
-			? virtualSubview
+		target === virtualSiteMetricsPath(options.prefix, virtualSite.namespace, virtualSubview)
+			? { namespace: virtualSite.namespace, view: virtualSubview }
 			: undefined;
 	const virtualGraphActive = () =>
 		virtualBase &&
@@ -535,7 +536,14 @@ async function forward(
 				const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 				if (!value || typeof value !== "object" || Array.isArray(value))
 					return refuse(res, 400, "Console read requests require a JSON object.");
-				if (virtualMetric && !validVirtualSiteMetricsRead(value as Record<string, unknown>, virtualMetric))
+				if (
+					virtualMetric &&
+					!validVirtualSiteMetricsRead(
+						value as Record<string, unknown>,
+						virtualMetric.namespace,
+						virtualMetric.view,
+					)
+				)
 					return refuse(res, 400, "Virtual Site metrics read does not match the active view or query window.");
 				if (atiRead && !validAtiSurveyRead(value as Record<string, unknown>, atiRead))
 					return refuse(res, 400, "ATI read does not match the selected report and query.");
