@@ -127,6 +127,13 @@ The first persisted review omitted saved Terraform plan review,
 plan for these requirements. It includes a correction through Stay in Plan
 mode and requires a separately persisted revision.
 
+With the updated tool constraints, Gemini accepted specific picker answers.
+The only tool error in that replay was the missing automatic Vertex web
+search adapter. It reached the deadline after five more research rounds.
+After a picker answer, the candidate now allows two targeted follow-up
+rounds before presenting the next decision point. A new user turn starts
+a fresh research sequence.
+
 ## Gates tracked in issue #7475
 
 The live research matrix, delegated and plugin completion comparison,

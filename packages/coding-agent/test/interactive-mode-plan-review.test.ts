@@ -386,7 +386,7 @@ describe("InteractiveMode plan review rendering", () => {
 			requests.push(context.tools?.map(tool => tool.name) ?? []);
 			restrictions.push(context.restrictToolCalls === true);
 			instructions.push(context.systemPrompt?.includes("Plan Mode decision point. Research is paused.") === true);
-			if (requests.length <= 5) {
+			if (requests.length <= 5 || requests.length === 7 || requests.length === 8) {
 				return complete(
 					assistant([{ type: "toolCall", id: `read-${requests.length}`, name: "read", arguments: {} }], "toolUse"),
 				);
@@ -397,11 +397,13 @@ describe("InteractiveMode plan review rendering", () => {
 		await session.prompt("Plan the report.");
 		await session.waitForIdle();
 
-		expect(requests).toHaveLength(7);
+		expect(requests).toHaveLength(9);
 		expect(requests.slice(0, 5).every(tools => tools.includes("read"))).toBe(true);
 		expect(requests[5]).toEqual(["request_user_input"]);
 		expect(requests[6]).toContain("read");
-		expect(restrictions).toEqual([false, false, false, false, false, true, false]);
+		expect(requests[7]).toContain("read");
+		expect(requests[8]).toEqual(["request_user_input"]);
+		expect(restrictions).toEqual([false, false, false, false, false, true, false, false, true]);
 		expect(instructions).toEqual(restrictions);
 		expect(picks).toEqual(["Detailed"]);
 		expect(session.conversationPlans.current?.markdown).toBe("Use the detailed format.");
