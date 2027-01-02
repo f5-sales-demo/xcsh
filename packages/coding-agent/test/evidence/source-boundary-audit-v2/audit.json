@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "29410ce7e3eda80b283fb697000b2232ab60d348",
+  "revision": "aa4adad559dfe35f8037605f504c695e14aae058",
   "fingerprint": "b35aff87b83ac1b2026dba6cf1d1a7ad50d642b90ae0065524b61bcf25fe1ce3",
   "counts": {
     "total": 292,
@@ -14660,6 +14660,7 @@
         "packages/coding-agent/test/chat-handler-slash-commands.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
+        "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/chrome-diagnostics.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -21634,6 +21635,7 @@
         "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/catalog-workflow-runner-embedded.test.ts",
         "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
+        "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/chrome-deployment-verification.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cloudstatus.test.ts",

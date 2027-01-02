@@ -15,6 +15,7 @@ import {
 	billingUsageFeature,
 	billingUsageRoute,
 } from "./billing-usage-survey";
+import { botDefenseSurveyRead } from "./bot-defense-survey";
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { cdnPerformanceNamespace, cdnPerformanceReadPath } from "./cdn-performance-survey";
 import { csdNetworkList, csdScriptReadQuery, csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
@@ -184,9 +185,25 @@ const scopedDefaultViews = [
 	},
 	{
 		path: "/web/workspaces/client-side-defense/namespaces/{ns}/manage/reports",
-		namespaces: ["system"],
+		namespaces: ["shared", "system"],
 		breadcrumbs: ["Client-Side Defense", "Reports"],
 		boundary: "csdDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/bot-defense/namespaces/{ns}/manage/saved_filters",
+		namespaces: ["system"],
+		breadcrumbs: ["Saved Filters"],
+		heading: "Bot and Risk Management",
+		refusedRead: "/api/config/namespaces/default/filter_sets/find",
+		boundary: "botDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/bot-defense/namespaces/{ns}/overview/insights",
+		landing: "/web/workspaces/bot-defense/namespaces/default/overview/monitor",
+		namespaces: ["system"],
+		breadcrumbs: ["Monitor"],
+		heading: "Bot and Risk Management",
+		boundary: "botDefaultNamespaceBoundary",
 	},
 	{
 		path: "/web/workspaces/bot-defense/namespaces/{ns}/report/known-bot-report",
@@ -213,6 +230,7 @@ const scopedDefaultViews = [
 	},
 ] satisfies {
 	path: string;
+	landing?: string;
 	namespaces: string[];
 	breadcrumbs: string[];
 	heading?: string;
@@ -1055,10 +1073,36 @@ export async function visitSurveyPage(target: Target) {
 			? path.replace("/system/", "/default/")
 			: undefined;
 	const defaultBotAuditReads = defaultBotAuditView ? auditLogQueryPaths(prefix, "default") : undefined;
-	const defaultView = scopedDefaultViews.find(view =>
+	const configuredDefaultView = scopedDefaultViews.find(view =>
 		view.namespaces.some(namespace => path === view.path.replace("{ns}", namespace)),
 	);
-	const defaultViewLanding = defaultView?.path.replace("{ns}", "default");
+	const csdList = csdNetworkList(path, prefix);
+	const csdScope = csdSurveyScope(path);
+	const csdFallbackScope = csdList
+		? csdSurveyScope(path.replace(/\/(?:allow|mitigate)-list$/, "/all-domains"))
+		: csdScope;
+	const defaultCsdMonitoring =
+		csdFallbackScope &&
+		!csdFallbackScope.dashboard &&
+		(csdFallbackScope.namespace === "shared" || csdFallbackScope.namespace === "system")
+			? {
+					landing: csdFallbackScope.landing.replace(
+						`/namespaces/${csdFallbackScope.namespace}/`,
+						"/namespaces/default/",
+					),
+					breadcrumbs: ["Client-Side Defense", csdFallbackScope.marker],
+					heading: undefined,
+					refusedRead: csdSurveyReadPath("", { ...csdFallbackScope, namespace: "default" }),
+					boundary: "csdDefaultNamespaceBoundary" as const,
+				}
+			: undefined;
+	const defaultView = configuredDefaultView
+		? {
+				...configuredDefaultView,
+				landing: configuredDefaultView.landing ?? configuredDefaultView.path.replace("{ns}", "default"),
+			}
+		: defaultCsdMonitoring;
+	const defaultViewLanding = defaultView?.landing;
 	const defaultViewRead = defaultView?.refusedRead ? prefix + defaultView.refusedRead : undefined;
 	const cdnNamespace = cdnPerformanceNamespace(path);
 	const cdnRead = cdnNamespace ? cdnPerformanceReadPath(prefix, cdnNamespace) : undefined;
@@ -1082,6 +1126,7 @@ export async function visitSurveyPage(target: Target) {
 	const dnsControlReads = dnsPaths ? dnsPerformanceReadPaths(prefix) : undefined;
 	const atiPaths = atiSurveyReads(prefix, path);
 	const atiReads = atiPaths ? [...atiPaths.keys()] : undefined;
+	const botDefenseRead = botDefenseSurveyRead(path, prefix);
 	const botReportNamespace = botReportHistoryNamespace(path);
 	const botReportRead = botReportNamespace ? botReportHistoryReadPath(prefix, botReportNamespace) : undefined;
 	const defaultBotHistoryRead =
@@ -1099,11 +1144,10 @@ export async function visitSurveyPage(target: Target) {
 		httpMonitorNamespace === "shared" || httpMonitorNamespace === "system"
 			? prefix + httpMonitorCollection.replace("{namespace}", "default")
 			: undefined;
-	const csdList = csdNetworkList(path, prefix);
-	const csdScope = csdSurveyScope(path);
 	const csdRead = csdScope ? csdSurveyReadPath(prefix, csdScope) : undefined;
 	const csdScriptRead = csdScope?.operation === "scripts" ? csdRead : undefined;
-	const countedReadPath = cdnRead ?? alertsAggregation ?? botReportRead ?? httpMonitorHealthRead ?? csdScriptRead;
+	const countedReadPath =
+		cdnRead ?? alertsAggregation ?? botReportRead ?? botDefenseRead?.path ?? httpMonitorHealthRead ?? csdScriptRead;
 	const countedReadPaths =
 		atiReads ??
 		billingPaths ??
@@ -1112,7 +1156,7 @@ export async function visitSurveyPage(target: Target) {
 		virtualReads ??
 		distributedView?.observedReads ??
 		(countedReadPath ? [countedReadPath] : []);
-	const scopedRead = csdRead ?? botReportRead ?? httpMonitorHealthRead;
+	const scopedRead = csdRead ?? botReportRead ?? botDefenseRead?.path ?? httpMonitorHealthRead;
 	const csdDashboardRead = csdScope?.dashboard ? csdRead : undefined;
 	const defaultCsdDashboard = "/web/workspaces/client-side-defense/namespaces/default/monitoring/dashboard";
 	const defaultCsdDashboardRead =
@@ -1774,6 +1818,12 @@ export async function visitSurveyPage(target: Target) {
 							: {}),
 					}
 				: {}),
+			...(botDefenseRead
+				? {
+						botDefenseReadsRequested: reportReadsRequested,
+						botDefenseReadsInspected: reportReadsInspected,
+					}
+				: {}),
 			...(botReportRead
 				? {
 						botReportHistoryReadsRequested: reportReadsRequested,
@@ -2147,7 +2197,8 @@ export async function visitSurveyPage(target: Target) {
 													? "http-load-balancer-list-and-reads"
 													: "destination-marker",
 			(snapshot, route) => {
-				if (defaultView && route !== path) return checkedDefaultView(route, snapshot);
+				if (defaultView && route !== path && route !== csdScope?.landing)
+					return checkedDefaultView(route, snapshot);
 				const monitorLandingNamespace = httpMonitorNamespace && httpMonitorViewNamespace(route);
 				if (monitorLandingNamespace && monitorLandingNamespace !== httpMonitorNamespace)
 					return (
@@ -2334,6 +2385,13 @@ export async function visitSurveyPage(target: Target) {
 				if (allMonitors === path)
 					return (
 						route === path && snapshot.controls.some(control => control.selected && isAllMonitorsTab(control))
+					);
+				if (botDefenseRead)
+					return (
+						route === path &&
+						inspectedReads.has(botDefenseRead.path) &&
+						snapshot.breadcrumbs.at(-1) === botDefenseRead.marker &&
+						snapshot.headings.includes("Bot and Risk Management")
 					);
 				if (botReportRead)
 					return (

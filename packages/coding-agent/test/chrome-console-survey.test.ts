@@ -530,6 +530,90 @@ test.each([
 );
 
 test.each([
+	[
+		"",
+		"manage/saved_filters",
+		"/api/config/namespaces/fixture/filter_sets/find",
+		{ context_keys: ["fixture"] },
+		{ context_keys: [1] },
+	],
+	[
+		prefix,
+		"overview/insights",
+		"/api/shape/bot/namespaces/fixture/reporting/insight/credential-stuffing-attack",
+		{ date: "2027-01-01", region: "fixture" },
+		{ region: null },
+	],
+	[
+		prefix,
+		"report/peer-comparison",
+		"/api/shape/bot/namespaces/fixture/v2/reporting/peers/check",
+		{},
+		{ region: "fixture" },
+	],
+])("binds Bot Defense reads to the exact active view (%s, %s)", async (scope, view, endpoint, fields, invalid) => {
+	const controller = new AbortController();
+	const path = `/web/workspaces/bot-defense/namespaces/fixture/${view}`;
+	const target = scope + endpoint;
+	const payload = { ...fields, namespace: "fixture" };
+	let current = `${path}/other`;
+	let leaveAfterCheck = false;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: {
+			path,
+			currentPage: (): string => {
+				const active = proxy.origin + scope + current;
+				if (leaveAfterCheck) current = HOME;
+				return active;
+			},
+		},
+		fetch: (async (url, init) => {
+			forwarded.push(`${init?.method} ${url}`);
+			return Response.json({ items: [] });
+		}) as typeof fetch,
+	});
+	const send = async (url: string, body: unknown = payload, method = "POST") => {
+		const reply = await fetch(proxy.origin + url, {
+			method,
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(target)).toBe(405);
+		current = path;
+		expect(await send(target)).toBe(200);
+		expect(await send(target, { ...payload, ...invalid })).toBe(400);
+		expect(await send(target, { namespace: "foreign" })).toBe(400);
+		expect(await send(target, fields)).toBe(400);
+		expect(await send(target, { ...payload, other: "bad" })).toBe(400);
+		expect(await send(target.replace("/namespaces/fixture/", "/namespaces/default/"))).toBe(405);
+		expect(await send(`${target}?scope=other`)).toBe(405);
+		expect(await send(`/managed_tenant/other${endpoint}`)).toBe(405);
+		expect(await send(target, payload, "PUT")).toBe(405);
+		leaveAfterCheck = true;
+		expect(await send(target)).toBe(405);
+		expect(forwarded).toEqual([`POST ${upstream}${target}`]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each([
 	["", "form-fields", "form-fields/list", "formFields"],
 	[prefix, "network", "network/all-domains", "detectedDomains"],
 	["", "script-list", "script-list/list", "scripts"],
