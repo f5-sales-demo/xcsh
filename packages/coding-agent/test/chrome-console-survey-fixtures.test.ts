@@ -31,6 +31,9 @@ function fixture(listStatus = 200, namedNamespace = scope.namespace, hasItem = t
 		readConsoleInventoryObject: async () => {
 			throw new Error("Unexpected named reader");
 		},
+		readTenantVirtualSite: async () => {
+			throw new Error("Unexpected Virtual Sites reader");
+		},
 		readHttpLoadBalancerInventory: async (namespace: string, options: { name?: string }) => {
 			reads.push({ namespace, name: options.name });
 			return options.name
@@ -91,6 +94,9 @@ test("a documented collection shares its named GET mapping with the inventory cl
 			if (!path) throw new Error("The fixture's documented reader is unavailable.");
 			namedPaths.push(path);
 			return { path, status: 200, body: { metadata: { namespace, name }, spec: {} } };
+		},
+		readTenantVirtualSite: async () => {
+			throw new Error("Unexpected Virtual Sites reader");
 		},
 		readHttpLoadBalancerInventory: async () => {
 			throw new Error("Unexpected load balancer reader");
@@ -273,5 +279,65 @@ test.each(["direct", "managed_support"] as const)(
 			fixture: { namespace: "shared", name: shared.name },
 		});
 		expect(reads).toEqual(["scope:local", "shared:inherited"]);
+	},
+);
+
+test.each(["direct", "managed_support"] as const)(
+	"records a Virtual Sites boundary only when two complete mixed-authority Shared reads agree (%s)",
+	async mode => {
+		const signal = new AbortController().signal;
+		const { client } = fixture();
+		const owned = { name: "owned-shared", namespace: "shared", tenant: scope.tenantId };
+		const foreign = { name: "unbound-shared", namespace: "shared", tenant: "different-tenant" };
+		const local = { name: "local", namespace: scope.namespace, tenant: scope.tenantId };
+		const reads: Array<[string, string?]> = [];
+		const response = (items: unknown[], extra = {}) => ({ status: 200, body: { items, ...extra } });
+		const qualify = (replies: Array<ReturnType<typeof response>>) =>
+			qualifySurveyFixture(
+				{
+					...client,
+					async readConsoleInventory(_route, namespace) {
+						reads.push([namespace]);
+						const reply = replies.shift();
+						if (!reply) throw new Error("Unexpected inventory read");
+						return reply;
+					},
+					async readTenantVirtualSite(namespace: string, name: string) {
+						reads.push([namespace, name]);
+						return { status: 200, body: { metadata: { namespace, name }, spec: {} } };
+					},
+				},
+				"virtual_site",
+				mode,
+				scope,
+				signal,
+			);
+		const shared = response([owned, foreign]);
+		expect(await qualify([shared, response([foreign, owned])])).toEqual({
+			outcome: "shared-ownership-boundary",
+			initialRows: 2,
+			replayRows: 2,
+			foreignRows: 1,
+		});
+		expect(reads.splice(0)).toEqual([[scope.namespace], [scope.namespace]]);
+		for (const rejected of [
+			response([owned, foreign], { has_more: true }),
+			response([owned, { ...foreign, namespace: "another" }]),
+			response([owned, { ...foreign, tenant: "" }]),
+			response([owned, { ...foreign, system_metadata: { tenant: scope.tenantId } }]),
+			response([owned, owned, foreign]),
+		]) {
+			expect(await qualify([rejected])).toEqual({ outcome: "list-unverified" });
+			expect(reads.splice(0)).toEqual([[scope.namespace]]);
+		}
+		expect(await qualify([shared, response([owned, { ...foreign, name: "changed" }])])).toEqual({
+			outcome: "list-unverified",
+		});
+		expect(reads.splice(0)).toEqual([[scope.namespace], [scope.namespace]]);
+		expect(await qualify([response([owned, foreign, local])])).toEqual({
+			outcome: "verified",
+			fixture: { namespace: scope.namespace, name: local.name },
+		});
+		expect(reads).toEqual([[scope.namespace], [scope.namespace, local.name]]);
 	},
 );

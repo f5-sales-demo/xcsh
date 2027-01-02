@@ -5,7 +5,7 @@ import { consoleInventoryRoutes, namedInventoryItem, scopedInventoryCollection }
 import type { XCSHApiClient } from "../xcsh-api-client";
 import { alertsHistoryAggregationPath, alertsHistoryScope } from "./alerts-history-survey";
 import { type AtiMonthlyRead, atiMonthlyQuery, atiSurveyReads, confirmedAtiMonthlyCancellations } from "./ati-survey";
-import { auditLogSurveyScope, auditSurveyReadPaths } from "./audit-survey";
+import { auditLogQueryPaths, auditLogSurveyScope, auditSurveyReadPaths } from "./audit-survey";
 import {
 	BILLING_USAGE_DETAILS,
 	BILLING_USAGE_DETAILS_READ,
@@ -990,6 +990,11 @@ export async function visitSurveyPage(target: Target) {
 	const waapPaths = waapScope ? [...waapReportReads(prefix, waapScope).keys()] : undefined;
 	const auditScope = auditLogSurveyScope(path);
 	const auditPaths = auditScope ? auditSurveyReadPaths(prefix, auditScope) : undefined;
+	const defaultBotAuditView =
+		path === "/web/workspaces/bot-defense/namespaces/system/notifications/audit-logs"
+			? path.replace("/system/", "/default/")
+			: undefined;
+	const defaultBotAuditReads = defaultBotAuditView ? auditLogQueryPaths(prefix, "default") : undefined;
 	const cdnNamespace = cdnPerformanceNamespace(path);
 	const cdnRead = cdnNamespace ? cdnPerformanceReadPath(prefix, cdnNamespace) : undefined;
 	const defaultCdnPerformance = "/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance";
@@ -1196,6 +1201,11 @@ export async function visitSurveyPage(target: Target) {
 		snapshot.breadcrumbs.at(-1) === managementBreadcrumb &&
 		(managementBreadcrumb !== "Mobile Base Configurations" || snapshot.headings.includes("Bot Defense")) &&
 		(!defaultBotHistoryRead || (!requestSummaryTruncated && refusedScopedReads.has(defaultBotHistoryRead)));
+	const checkedDefaultBotAuditView = (route: string, snapshot: Structure) =>
+		route === defaultBotAuditView &&
+		defaultBotAuditReads?.every(read => refusedScopedReads.has(read)) === true &&
+		!requestSummaryTruncated &&
+		snapshot.breadcrumbs.at(-1) === "Audit Logs";
 	const checkedDefaultBotInfrastructure = (route: string, snapshot: Structure) =>
 		route === defaultBotInfrastructure &&
 		defaultBotSuggestValues !== undefined &&
@@ -1335,6 +1345,7 @@ export async function visitSurveyPage(target: Target) {
 				path === defaultCsdDashboardRead ||
 				path === defaultBotSuggestValues ||
 				path === defaultBotHistoryRead ||
+				defaultBotAuditReads?.includes(path) ||
 				path === botInfrastructureSuggest ||
 				path === botCoverageSummary ||
 				tcp?.refusedReports.includes(path)) &&
@@ -1837,7 +1848,23 @@ export async function visitSurveyPage(target: Target) {
 								? botCoverageReads?.has(request.refusedPath)
 								: request.refusedPath === categoriesPath),
 					);
-				if (!onlyExpectedReportRefusals && (await recoverToast(snapshot.refusalToast, address))) {
+				const onlyExpectedAuditRefusals =
+					snapshot.refusalToast &&
+					route === defaultBotAuditView &&
+					!requestSummaryTruncated &&
+					defaultBotAuditReads?.some(read => refusedScopedReads.has(read)) &&
+					[...requestSummary.values()].every(
+						request =>
+							request.boundary !== "method-refused" ||
+							(request.method === "POST" &&
+								request.refusedPath !== undefined &&
+								defaultBotAuditReads.includes(request.refusedPath)),
+					);
+				if (
+					!onlyExpectedReportRefusals &&
+					!onlyExpectedAuditRefusals &&
+					(await recoverToast(snapshot.refusalToast, address))
+				) {
 					reached = false;
 					prior = undefined;
 					await poll(started + budget);
@@ -2165,6 +2192,7 @@ export async function visitSurveyPage(target: Target) {
 						return waapScope.markers.every(marker => snapshot.headings.includes(marker));
 					return hasMarker(snapshot, landingTemplate(route), target, exactObjectRead);
 				}
+				if (defaultBotAuditView && route !== path) return checkedDefaultBotAuditView(route, snapshot);
 				if (auditPaths && auditScope) {
 					return (
 						route === path &&
@@ -2301,6 +2329,13 @@ export async function visitSurveyPage(target: Target) {
 			return {
 				outcome: "unavailable",
 				landing: defaultBotInfrastructure,
+				botDefaultNamespaceBoundary: true,
+				current,
+			} as const;
+		if (checkedDefaultBotAuditView(finalPath, current))
+			return {
+				outcome: "unavailable",
+				landing: defaultBotAuditView,
 				botDefaultNamespaceBoundary: true,
 				current,
 			} as const;

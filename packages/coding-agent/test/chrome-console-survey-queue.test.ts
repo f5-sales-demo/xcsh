@@ -691,3 +691,23 @@ test("a missing binding remains open until inventory or browser evidence establi
 	expect(scoped.fixtureNamespace(view.replace("namespace={ns};", "namespace=system;"))).toBe("system");
 	expect(scoped.fixtureNamespace(list.replace("{ns}", "shared"))).toBe("shared");
 });
+
+test("binds scoped Virtual Site detail and supported subviews to an owned fixture", () => {
+	const catalogue = new SurveyCatalog({ routes: [], controls: [] }, "scope");
+	const base = "/web/workspaces/distributed-apps/namespaces/{ns}/applications/virtual_sites";
+	const detail = base + "/{name}";
+	const drawer = base + "(overlay:object-editor;mode=view;name={name};namespace={ns};objectType=virtual_site)";
+	const fixture = { name: "local", namespace: "scope" };
+	for (const template of [detail, detail + "/config_map", detail + "/site_map", drawer]) {
+		expect(catalogue.fixtureKind(template)).toBe("virtual_site");
+		expect(catalogue.fixtureNamespace(template)).toBe("scope");
+		expect(catalogue.plan({ template }, "scope", { "scope:virtual_site": fixture })?.subject).toEqual({
+			...fixture,
+			kind: "virtual_site",
+		});
+		expect(
+			catalogue.plan({ template }, "scope", { virtual_site: { ...fixture, namespace: "shared" } }),
+		).toBeUndefined();
+	}
+	expect(catalogue.fixtureKind(detail + "/unsupported")).toBeUndefined();
+});

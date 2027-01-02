@@ -5,7 +5,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { BILLING_USAGE_DETAIL, billingUsageFeature, validBillingFeatureName } from "./billing-usage-survey";
 import { HOME, surveyConsoleRequest, surveyFilter, withoutSurveyViewState } from "./routes";
 import type { SurveyProgress } from "./survey-browser";
-import { NAMESPACE_DETAIL_TEMPLATE, SUPPORT_DETAIL_TEMPLATE, virtualSiteSubview } from "./survey-object-bindings";
+import {
+	isScopedVirtualSiteTemplate,
+	NAMESPACE_DETAIL_TEMPLATE,
+	SUPPORT_DETAIL_TEMPLATE,
+	virtualSiteSubview,
+} from "./survey-object-bindings";
 
 type Mode = "direct" | "managed_support";
 type Route = {
@@ -48,6 +53,7 @@ export type SurveyResult = {
 	botDefaultNamespaceBoundary?: true;
 	botInfrastructureSuggestPolicyBoundary?: true;
 	protectedDomainInventoryIdentityBoundary?: true;
+	virtualSiteInventoryOwnershipBoundary?: true;
 	cdnDefaultNamespaceBoundary?: true;
 	csdDefaultNamespaceBoundary?: true;
 	siteMapDefaultNamespaceBoundary?: true;
@@ -181,7 +187,7 @@ export class SurveyCatalog {
 	fixtureKind(template: string) {
 		if (template === NAMESPACE_DETAIL_TEMPLATE) return "namespace";
 		if (template === SUPPORT_DETAIL_TEMPLATE) return "support_case";
-		if (virtualSiteSubview(template) !== undefined) return "virtual_site";
+		if (virtualSiteSubview(template) !== undefined || isScopedVirtualSiteTemplate(template)) return "virtual_site";
 		const route = this.routes.get(template);
 		return route?.kinds.length === 1 ? route.kinds[0] : /;objectType=([\w.-]+)\)$/.exec(template)?.[1];
 	}

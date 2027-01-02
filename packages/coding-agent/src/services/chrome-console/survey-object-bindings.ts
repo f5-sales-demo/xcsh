@@ -14,7 +14,8 @@ export function isNamespaceAlertPoliciesDrawer(path: string): boolean {
 
 export const SUPPORT_DETAIL_TEMPLATE = "/web/workspaces/administration/support/requests/{name}";
 export const NAMESPACE_DETAIL_TEMPLATE = "/web/workspaces/administration/personal-management/namespaces/{name}";
-const virtualSiteDetail = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/{name}";
+const virtualSiteCollection = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites";
+const virtualSiteDetail = virtualSiteCollection + "/{name}";
 const virtualSiteSubviews = new Set([
 	"config_map",
 	"crds",
@@ -39,6 +40,16 @@ export function virtualSiteSubview(template: string): string | undefined {
 	if (!template.startsWith(prefix)) return;
 	const subview = template.slice(prefix.length);
 	return virtualSiteSubviews.has(subview) ? subview : undefined;
+}
+
+export function isScopedVirtualSiteTemplate(template: string): boolean {
+	const route = "/web/workspaces/distributed-apps/namespaces/{ns}/applications/virtual_sites";
+	if (!template.startsWith(route)) return false;
+	const drawer = "(overlay:object-editor;mode=view;name={name};namespace={ns};objectType=virtual_site)";
+	return (
+		template === route + drawer ||
+		virtualSiteSubview(virtualSiteCollection + template.slice(route.length)) !== undefined
+	);
 }
 
 export function virtualSiteBasePath(path: string): string | undefined {
