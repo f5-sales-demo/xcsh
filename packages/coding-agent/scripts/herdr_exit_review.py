@@ -584,7 +584,7 @@ def pane_dimensions(pane: Pane) -> tuple[int, int, int]:
 
 
 def narrow_pane(pane: Pane, columns: int) -> None:
-    """Shrink the right sibling to the requested test width."""
+    """Resize the right sibling to the requested test width."""
     for _ in range(4):
         width, _, layout_width = pane_dimensions(pane)
         if width == columns:
@@ -610,12 +610,13 @@ def review_feedback(pane: Pane, fixture: Fixture, record: Callable[..., None]) -
     original = fixture.seed()
     marker = fixture.root / "disposal"
     command = "resume " + shlex.quote(str(original))
+    initial_width, _, _ = pane_dimensions(pane)
     for attempt in range(1, 4):
+        marker.unlink(missing_ok=True)
+        status = pane.launch(command, ORIGINAL)
         if attempt == 3:
             narrow_pane(pane, 40)
         columns, rows, _ = pane_dimensions(pane)
-        marker.unlink(missing_ok=True)
-        status = pane.launch(command, ORIGINAL)
         start, first = pane.first_exit_frame()
         wait_for(
             lambda: marker.is_file() and marker.read_text() == "holding",
@@ -647,6 +648,7 @@ def review_feedback(pane: Pane, fixture: Fixture, record: Callable[..., None]) -
             held_visible_ms=round(held * 1000, 1),
             shell_return_ms=round(shell * 1000, 1),
         )
+    narrow_pane(pane, initial_width)
     pane.exit(pane.launch(command, ORIGINAL))
 
 
