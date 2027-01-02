@@ -2919,6 +2919,7 @@ test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
 					name: "chrome",
 					marketplace: "f5-sales-demo-marketplace",
 					scope: "project",
+					requireReview: true,
 				});
 				expect(await request.revalidate?.()).toBe(true);
 				expect(session.getToolByName("chrome_console")).toBeUndefined();

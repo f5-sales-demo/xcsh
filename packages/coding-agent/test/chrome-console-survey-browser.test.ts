@@ -4191,3 +4191,145 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 	},
 	20_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
+	"qualifies the scoped CSD and Bot report fallbacks independently (%s)",
+	async prefix => {
+		const controller = new AbortController();
+		const csd = "/web/workspaces/client-side-defense/namespaces/{ns}/manage/";
+		const bot = "/web/workspaces/bot-defense/namespaces/{ns}/report/";
+		const peers = "/api/shape/bot/namespaces/default/v2/reporting/peers/check";
+		const categories = "/api/shape/bot/namespaces/default/reporting/endpoint/categories";
+		const cases = [
+			{ template: csd + "configuration", namespace: "shared", label: "Configuration" },
+			{ template: csd + "configuration", namespace: "system", label: "Configuration" },
+			{ template: csd + "reports", namespace: "system", label: "Reports" },
+			{ template: bot + "known-bot-report", namespace: "system", label: "Known Bot Report" },
+			{ template: bot + "peer-comparison", namespace: "system", label: "Peer Comparison", read: peers },
+			{
+				template: bot + "protection-coverage-report",
+				namespace: "system",
+				label: "Protection Coverage Report",
+				read: categories,
+			},
+		];
+		const scopedCatalogue = new SurveyCatalog({
+			routes: cases.map(({ template, label }) => ({ template, labels: [label], kinds: [] })),
+			controls: [],
+		});
+		let current = cases[0]!;
+		let redirect = true;
+		let wrongLanding = false;
+		let showMarker = true;
+		let showWorkspace = true;
+		let empty = true;
+		let refused: string[] = [];
+		const forwarded: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async (input, init) => {
+				forwarded.push(init?.method ?? "GET");
+				const route = new URL(String(input)).pathname;
+				const requested = prefix + current.template.replace("{ns}", current.namespace);
+				const fallback = prefix + current.template.replace("{ns}", wrongLanding ? "unrelated" : "default");
+				if (redirect && route === requested)
+					return new Response(null, { status: 302, headers: { Location: fallback } });
+				if (route !== (redirect ? fallback : requested)) return new Response(null, { status: 404 });
+				const crumbs =
+					current.template.startsWith(csd) && showWorkspace
+						? '<span class="breadcrumb-item">Client-Side Defense</span>'
+						: "";
+				const heading = current.template.startsWith(bot) && showWorkspace ? "Bot and Risk Management" : "Fixture";
+				return new Response(
+					`<main><h1>${heading}</h1>${crumbs}<span class="breadcrumb-item">${showMarker ? current.label : "Other"}</span></main>
+					<script>
+						Promise.all(${JSON.stringify(refused.map(read => prefix + read))}.map(url => fetch(url, { method: "POST" }))).then(
+							results => {
+								if (results.some(response => response.status === 405)) document.body.insertAdjacentHTML(
+									"beforeend", '<vs-stellar-error-notification><vsui-toast-notification>405 Method Not Allowed Console survey request method refused.</vsui-toast-notification></vs-stellar-error-notification>'
+								);
+							}
+						);
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const open = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: current.template.replace("{ns}", current.namespace),
+						template: current.template,
+						catalog: scopedCatalogue,
+						mode: prefix ? "managed_support" : "direct",
+						signal: controller.signal,
+						discover: false,
+						timeout: { navigation: 2500, action: 1000 },
+						inventoryContext: {
+							tenant: "fixture",
+							tenantId: "fixture-id",
+							client: {
+								readConsoleInventory: async (_id, namespace) => {
+									expect(namespace).toBe("system");
+									return { status: 200, body: { items: empty ? [] : [{ namespace, name: "application" }] } };
+								},
+							},
+						},
+					});
+				};
+				for (const entry of cases) {
+					current = entry;
+					refused = entry.read ? [entry.read] : [];
+					const boundary = entry.template.startsWith(csd)
+						? "csdDefaultNamespaceBoundary"
+						: "botDefaultNamespaceBoundary";
+					expect(await open()).toMatchObject({
+						result: {
+							outcome: "unavailable",
+							landing: entry.template.replace("{ns}", "default"),
+							[boundary]: true,
+						},
+						coverage: { responses: "complete" },
+					});
+				}
+				refused = [];
+				expect((await open()).result.outcome).toBe("inconclusive");
+				refused = [categories];
+				empty = false;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				empty = true;
+				refused = [categories, "/api/config/namespaces/default/unrelated"];
+				expect((await open()).result.outcome).toBe("inconclusive");
+				current = cases[0]!;
+				refused = [];
+				showMarker = false;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				showMarker = true;
+				showWorkspace = false;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				showWorkspace = true;
+				wrongLanding = true;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				redirect = false;
+				expect((await open()).result.outcome).toBe("page-rendered");
+				expect(forwarded).not.toContain("POST");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	35_000,
+);
