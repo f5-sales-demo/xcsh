@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0466d2e68db19409801ede344fa9c5cf85545dab",
-  "fingerprint": "043f08da64090b8715dc248e2126b08d583759d94a9de97728ad2d8c7feba30e",
+  "revision": "07d5d46dfac5b1fae43c90aedded5bfcd9d188c8",
+  "fingerprint": "5ea79303eec980cd7521a449647c5425c70cb6aa8ea1a7253f17fd462f88da06",
   "counts": {
     "total": 292,
     "components": 136,
@@ -10185,7 +10185,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "35a83031af1f3925852f33e65f30e30949288235f578dd6848a1e7e0637c63fa",
+      "sha256": "9c21d15f42f426d2c9ea8b6e650937e8619444fabf8c384e411f83b2b4d0acf5",
       "exports": [
         "PrintModeOptions",
         "buildJsonAgentEventLine",
@@ -10261,7 +10261,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "352b29e95f678bc4056b75fd4dc782ad7994f137c3d7a2c74fbbabbe5d43ef81",
+      "sha256": "e5d15153ade770f75443fe11c61734611cd88fa33d1bf3bb2f532de244dc1b26",
       "exports": [
         "PendingExtensionRequest",
         "requestRpcEditor",
@@ -11566,7 +11566,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "a30da490f550f7e13e04e6c306ffe901c0fd47416c3635c5ff3e2f7af03a01d8",
+      "sha256": "632e511985788f6d4adbbe17608f5b3bc2a65ea7c0d7bed0704d49de13131496",
       "exports": [
         "UiHelpers"
       ],

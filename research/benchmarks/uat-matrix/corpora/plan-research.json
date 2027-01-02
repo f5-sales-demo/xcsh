@@ -275,9 +275,9 @@
           "option": "generic-http"
         },
         {
-          "match": "console mode|workflow automation|console execution",
-          "answer": "Console steps and API diff. Compare the complete before and after configuration.",
-          "option": "console steps and api diff"
+          "match": "console mode|workflow automation|execution",
+          "option": "manual console (?:edit|ui)|console steps and api diff",
+          "answer": "Use a manual Console edit for any approved later execution. Verify by independent API reads and a full configuration diff."
         }
       ]
     },
@@ -775,7 +775,8 @@
           "answer": "General preview. Keep it read-only and use the plugin's documented status sources.",
           "option": "general preview"
         }
-      ]
+      ],
+      "requiresClarification": false
     },
     {
       "id": "market-artex",
@@ -895,6 +896,16 @@
           "match": "run timing|time window",
           "answer": "Use run timestamps. Use the interrupted run start and last recorded request to bound the verification window.",
           "option": "use run timestamps"
+        },
+        {
+          "match": "run evidence|establish the two targets",
+          "option": "original run record",
+          "answer": "Require the original run record to identify both objects, the scope, and the expected values."
+        },
+        {
+          "match": "attribution|who changed|one match",
+          "option": "require run evidence",
+          "answer": "Require the saved evidence for attribution. Report current state separately and leave unverified actions pending."
         }
       ]
     },

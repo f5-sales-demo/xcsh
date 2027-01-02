@@ -58,10 +58,13 @@ import {
 import {
 	admitBrowserScreenshotRequest,
 	BROWSER_SCREENSHOT_ENTRY,
+	type BrowserScreenshotRecord,
 	BrowserScreenshotRun,
 	browserScreenshotAnswerContext,
 	browserScreenshotHref,
+	browserScreenshotRecord,
 	currentBrowserScreenshotRun,
+	projectBrowserScreenshotAnswer,
 	requestsNavigationScreenshots,
 	withBrowserScreenshotRequests,
 } from "../services/browser-screenshots";
@@ -2245,18 +2248,25 @@ export class AgentSession {
 				assistantMessageEvent: { ...update, partial: projectStreamMessage(update.partial) },
 			};
 		}
-		if (event.type === "message_end" && event.message.role === "assistant") {
-			this.#citationStreams.clear();
-			return { ...event, message: projectAssistantDocumentationCitations(event.message, resolve) };
+		if ((event.type === "message_end" || event.type === "turn_end") && event.message.role === "assistant") {
+			if (event.type === "message_end") this.#citationStreams.clear();
+			const message = projectAssistantDocumentationCitations(event.message, resolve);
+			const screenshots = currentBrowserScreenshotRun();
+			return {
+				...event,
+				message: screenshots
+					? projectBrowserScreenshotAnswer(message, this.#currentTurnScreenshotRecords(screenshots.id), record =>
+							this.sessionManager.browserScreenshotCaption(record),
+						)
+					: message,
+			};
 		}
 		if (event.type === "assistant_checkpoint")
-			return { ...event, message: projectAssistantDocumentationCitations(event.message, resolve) };
-		if (event.type === "turn_end" && event.message.role === "assistant")
 			return { ...event, message: projectAssistantDocumentationCitations(event.message, resolve) };
 		if (event.type === "agent_end")
 			return {
 				...event,
-				messages: projectDocumentationTranscript(event.messages),
+				messages: this.#projectDisplayTranscript(event.messages),
 			};
 		return event;
 	}
@@ -4787,14 +4797,49 @@ export class AgentSession {
 		return this.agent.state.messages;
 	}
 
-	/** Render saved assistant evidence through the current verified public citation map. */
+	#currentTurnScreenshotRecords(runId: string): BrowserScreenshotRecord[] {
+		const branch = this.sessionManager.getBranch();
+		const from = branch.findLastIndex(entry => entry.type === "message" && entry.message.role === "user");
+		return branch.slice(from + 1).flatMap(entry => {
+			if (entry.type !== "custom" || entry.customType !== BROWSER_SCREENSHOT_ENTRY) return [];
+			const record = browserScreenshotRecord(entry.data);
+			return record?.runId === runId ? [record] : [];
+		});
+	}
+
+	#projectDisplayTranscript(messages: readonly AgentMessage[]): AgentMessage[] {
+		const manager = this.sessionManager;
+		const captures = new Map<number, BrowserScreenshotRecord[]>();
+		let pending: BrowserScreenshotRecord[] = [];
+		for (const entry of manager.getBranch()) {
+			if (entry.type === "custom" && entry.customType === BROWSER_SCREENSHOT_ENTRY) {
+				const record = browserScreenshotRecord(entry.data);
+				if (record) pending.push(record);
+			}
+			if (entry.type !== "message") continue;
+			if (entry.message.role === "user") pending = [];
+			if (entry.message.role === "assistant" && entry.message.stopReason === "stop" && pending.length > 0) {
+				captures.set(entry.message.timestamp, pending);
+				pending = [];
+			}
+		}
+		return projectDocumentationTranscript(messages).map(message =>
+			message.role === "assistant"
+				? projectBrowserScreenshotAnswer(message, captures.get(message.timestamp) ?? [], record =>
+						manager.browserScreenshotCaption(record),
+					)
+				: message,
+		);
+	}
+
+	/** Render assistant evidence using the verified citations and screenshots saved in this session. */
 	get displayMessages(): AgentMessage[] {
-		return projectDocumentationTranscript(this.messages);
+		return this.#projectDisplayTranscript(this.messages);
 	}
 
 	buildDisplaySessionContext(): SessionContext {
 		const context = deobfuscateSessionContext(this.sessionManager.buildSessionContext(), this.#obfuscator);
-		context.messages = projectDocumentationTranscript(context.messages);
+		context.messages = this.#projectDisplayTranscript(context.messages);
 		context.usedTokens = calculateUsedTokens(context.messages);
 		return context;
 	}

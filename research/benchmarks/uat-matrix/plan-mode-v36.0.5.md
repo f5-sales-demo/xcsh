@@ -13,7 +13,7 @@ entry. Fifty-five operation rows need an independent readback contract before
 stateful fixture execution. It also inventories 17,263 documentation entries,
 10,396 API operation and schema entries, 78 native and project slash entries,
 59 built-in and hidden tools, and 25 Marketplace plugins. Two independent generations produced the same
-SHA-256, `a21d66298d1c491218c84f5b25fc1784d9f91df52e992637c809f571086b87ab`. The authored
+SHA-256, `6c30dff7a80c1e4c34318a03605fb075a8376423973392e2637adc115b6e927e`. The authored
 research corpus adds 58 prompts and four reserved variants.
 
 The Ubuntu contract test resolved all 301 operation routes. The same test
@@ -34,7 +34,8 @@ Stateful browser execution requires separate fixture evidence.
   operating scope on the demo tenant and the default namespace. An
   independent inventory found one exact zone match in `system`, zero
   listener collisions, and authoritative absence for the proposed hostname
-  on both nameservers. The run stopped short of allocation.
+  on both nameservers. The same independent checks returned the same result
+  after the compound runs. No allocation was made.
 - The first compound Gemini turn used `gemini-4-hydrogen` in Plan Mode.
   It made 87 tool calls, with seven error results and no picker or persisted
   proposal before the deadline. The trace showed an incorrect DNS collection
@@ -76,7 +77,17 @@ Stateful browser execution requires separate fixture evidence.
   `9a338ff1510b7b308b178d23b5c6a154381ba625` passed the fresh-thread live
   read-only smoke on Ubuntu with OpenAI Codex and Abliteration. The approval
   driver waits for the persisted execution reply so an older visible marker
-  cannot satisfy the check.
+  cannot satisfy the check. Gemini also passed the fresh-thread fixture,
+  with `gemini-4-hydrogen` planning and `gemini-4-neon` doing the approved
+  file read. The broader Gemini docs replay returned 41 successful tool
+  calls before its deadline without a persisted review.
+
+- OpenAI produced a Cloudstatus planning review with the pinned plugin
+  selector, official Marketplace guide, and readiness steps. The plan
+  was dismissed without adding a registry entry. The interruption replay
+  requested the original run record and independent attribution evidence.
+  Those decisions are included in the fixture and the live recovery gate
+  remains open.
 
 ## Gates tracked in issue #7475
 
