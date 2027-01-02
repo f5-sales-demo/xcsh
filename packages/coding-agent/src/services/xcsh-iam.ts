@@ -77,6 +77,7 @@ export type IamRow = {
 	[key: string]: string | number | boolean | null | string[] | Assignment[] | Element[];
 };
 type Fields = Record<string, unknown>;
+export type IamAccountAnalysisField = "created" | "otpEnabled";
 
 export interface IamReadResult {
 	status: number;
@@ -396,8 +397,19 @@ function projectIamInventory<Row>(
 	return { rows, completeness: incomplete ? "partial" : "complete" };
 }
 
-export function parseIamInventory(collection: IamCollection, value: unknown, now = Date.now()): Inventory {
-	return projectIamInventory(collection, value, (item, name) => normalize(collection, item, name, now));
+export function parseIamInventory(
+	collection: IamCollection,
+	value: unknown,
+	now = Date.now(),
+	accountField?: IamAccountAnalysisField,
+): Inventory {
+	return projectIamInventory(collection, value, (item, name) => {
+		const row = normalize(collection, item, name, now);
+		if (collection === "users" && accountField === "created") row.created = date(item.creation_timestamp);
+		if (collection === "users" && accountField === "otpEnabled")
+			row.otpEnabled = typeof item.otp_enabled === "boolean" ? item.otp_enabled : null;
+		return row;
+	});
 }
 
 export function parseIamUserAccounts(value: unknown) {
@@ -414,7 +426,7 @@ export async function readIamReport(
 	read: IamRead,
 	signal?: AbortSignal,
 	now = Date.now(),
-	{ exactName = false }: { exactName?: boolean } = {},
+	{ exactName = false, accountField }: { exactName?: boolean; accountField?: IamAccountAnalysisField } = {},
 ): Promise<IamReport> {
 	const report: IamReport = {
 		schemaVersion: 1,
@@ -445,7 +457,7 @@ export async function readIamReport(
 	const inventory = async (collection: IamCollection, inventoryOnly = false): Promise<Inventory> => {
 		const label = iamCollections[collection].label;
 		const value = await request(label, iamListPath(collection, inventoryOnly));
-		const result = parseIamInventory(collection, value, now);
+		const result = parseIamInventory(collection, value, now, accountField);
 		if (exactName && collection === query.collection && (collection === "apiGroups" || collection === "roles")) {
 			const entries = value?.items;
 			if (Array.isArray(entries))
@@ -560,7 +572,7 @@ export async function readIamReport(
 			await Promise.all(required.slice(index, index + 6).map(row => mergeDetail(row, keys)));
 	};
 
-	if (collection === "users" && rows.some(row => row.lastLogin === null)) {
+	if (collection === "users" && !accountField && rows.some(row => row.lastLogin === null)) {
 		const response = await request("Users last login", iamLastLoginPath);
 		const map = fields(response?.last_login_map);
 		if (map) {
@@ -638,7 +650,8 @@ export async function readIamReport(
 		}
 	}
 
-	const unavailable = new Set(rows.flatMap(row => missing(row, requiredFields[collection])));
+	const coverageFields = collection === "users" && accountField ? [accountField] : requiredFields[collection];
+	const unavailable = new Set(rows.flatMap(row => missing(row, coverageFields)));
 	if (unavailable.size && report.lookup !== "ambiguous")
 		warn(`${label}: some values are unavailable (${[...unavailable].join(", ")}).`);
 	// List rows use the inventory fields. Named reports include membership and element definitions.
