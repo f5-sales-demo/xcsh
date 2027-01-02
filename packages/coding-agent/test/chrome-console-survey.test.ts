@@ -18,6 +18,7 @@ import {
 	SESSION_COOKIE,
 	siteMapGraphPaths,
 	surveyConsoleRequest,
+	withoutSurveyViewState,
 } from "../src/services/chrome-console/routes";
 import { SurveyCatalog } from "../src/services/chrome-console/survey-queue";
 import { confirmedReadCancellations } from "../src/services/chrome-console/survey-read-cancellations";
@@ -1302,6 +1303,163 @@ test.each(["", prefix])("binds HTTP Monitor Health to the active All Monitors vi
 	}
 });
 
+test.each(["", prefix])("limits Primary DNS Zones metrics to the active primary view (%s)", async scope => {
+	const controller = new AbortController();
+	const alias = "/web/workspaces/dns-management/overview/dns_zones";
+	const primary = `${alias}/primary`;
+	const endpoint = `${scope}/api/data/namespaces/system/dns_zones/metrics`;
+	let current = alias;
+	const forwarded: string[] = [];
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path: alias, currentPage: (): string => proxy.origin + scope + current },
+		fetch: (async url => {
+			forwarded.push(String(url));
+			return Response.json({ items: [] });
+		}) as typeof fetch,
+	});
+	const end = Math.floor(Date.now() / 1000);
+	const query = {
+		namespace: "system",
+		start_time: String(end - 86_400),
+		end_time: String(end),
+		step: "86400s",
+		filter: "",
+		group_by: ["DNS_ZONE_NAME"],
+	};
+	const send = async (path: string, body: unknown = query) => {
+		const reply = await fetch(proxy.origin + path, {
+			method: "POST",
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		await reply.arrayBuffer();
+		return reply.status;
+	};
+	try {
+		expect(await send(endpoint)).toBe(405);
+		current = primary;
+		expect(await send(endpoint)).toBe(200);
+		expect(await send(endpoint, { ...query, namespace: "default" })).toBe(400);
+		expect(await send(endpoint, { ...query, start_time: String(end - 3600) })).toBe(400);
+		expect(await send(endpoint, { ...query, filter: "fixture" })).toBe(400);
+		expect(await send(endpoint, { ...query, group_by: ["COUNTRY_CODE"] })).toBe(400);
+		expect(await send(endpoint, { ...query, step: "auto" })).toBe(400);
+		expect(await send(endpoint, { ...query, limit: 1 })).toBe(400);
+		expect(await send(endpoint.replace("/system/", "/default/"))).toBe(405);
+		expect(await send(`${endpoint}?other=true`)).toBe(405);
+		current = "/web/workspaces/dns-management/overview/performance/dashboard";
+		expect(await send(endpoint)).toBe(405);
+		expect(forwarded).toEqual([upstream + endpoint]);
+	} finally {
+		controller.abort();
+		proxy.close();
+	}
+});
+
+test.each([
+	["", "distributed-apps", "load_balancers/http"],
+	[prefix, "multi-cloud-app-connect", "overview/applications/http"],
+	[prefix, "web-app-and-api-protection", "overview/security/http"],
+])(
+	"limits Application Inventory and chart reads to the exact App Firewall subject (%s, %s)",
+	async (scope, workspace, segment) => {
+		const controller = new AbortController();
+		const base = `/web/workspaces/${workspace}/namespaces/fixture/${segment}/ves-io-http-loadbalancer-demo/security_monitoring`;
+		const view = `${base}/app_firewall`;
+		const endpoint = `${scope}/api/config/namespaces/fixture/application_inventory`;
+		let current = `${base}/alerts`;
+		const forwarded: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream,
+			prefix: scope,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path: view, currentPage: (): string => proxy.origin + scope + current },
+			fetch: (async url => {
+				forwarded.push(String(url));
+				return Response.json({ items: [] });
+			}) as typeof fetch,
+		});
+		const send = async (path: string, body: unknown = {}, method = "POST") => {
+			const reply = await fetch(proxy.origin + path, {
+				method,
+				headers: {
+					origin: proxy.origin,
+					cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify(body),
+			});
+			await reply.arrayBuffer();
+			return reply.status;
+		};
+		try {
+			expect(await send(endpoint)).toBe(405);
+			current = view;
+			expect(await send(endpoint)).toBe(200);
+			expect(await send(endpoint, { namespace: "fixture" })).toBe(400);
+			expect(await send(endpoint, [])).toBe(400);
+			expect(await send(endpoint, {}, "PUT")).toBe(405);
+			expect(await send(endpoint.replace("/fixture/application_inventory", "/default/application_inventory"))).toBe(
+				405,
+			);
+			expect(await send(`${endpoint}?other=true`)).toBe(405);
+			const reads = `${scope}/api/data/namespaces/fixture/app_security/events`;
+			const stats = `${scope}/api/ml/data/namespaces/fixture/api_endpoints/stats`;
+			const filters = `${scope}/api/config/namespaces/fixture/filter_sets/find`;
+			const host = "ves-io-http-loadbalancer-demo";
+			const query = {
+				namespace: "fixture",
+				query: `{sec_event_type=~"waf_sec_event|api_sec_event",api_endpoint!="UNKNOWN",vh_name="${host}"}`,
+				aggs: {},
+				start_time: "2027-01-01T00:00:00Z",
+				end_time: "2027-01-01T01:00:00Z",
+			};
+			const classifier = {
+				namespace: "fixture",
+				vhosts_filter: [host],
+				vhosts_types_filter: [],
+				include_per_vhost_stats: true,
+			};
+			expect(await send(`${reads}/aggregation`, query)).toBe(200);
+			expect(await send(`${reads}/aggregation`, { ...query, namespace: "default" })).toBe(400);
+			expect(await send(`${reads}/aggregation`, { ...query, query: query.query.replace(host, "other") })).toBe(400);
+			expect(
+				await send(`${reads}/aggregation`, { ...query, query: query.query.replace("sec_event_type", "other") }),
+			).toBe(400);
+			expect(await send(reads, { ...query, limit: 20 })).toBe(200);
+			expect(await send(reads, query)).toBe(400);
+			expect(await send(stats, classifier)).toBe(200);
+			expect(await send(stats, { ...classifier, vhosts_filter: [host, "other"] })).toBe(400);
+			expect(
+				await send(filters, { namespace: "fixture", context_keys: ["security_monitoring_http_dashboard"] }),
+			).toBe(200);
+			expect(await send(filters, { namespace: "fixture", context_keys: ["other"] })).toBe(400);
+			current = view.replace("loadbalancer-demo", "loadbalancer-other");
+			expect(await send(endpoint)).toBe(405);
+			expect(await send(`${reads}/aggregation`, query)).toBe(405);
+			expect(forwarded).toEqual(
+				[endpoint, `${reads}/aggregation`, reads, stats, filters].map(path => upstream + path),
+			);
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+);
+
 test.each(["", prefix])("binds DNS Performance reads to the exact system view (%s)", async scope => {
 	const controller = new AbortController();
 	const path = "/web/workspaces/dns-management/overview/performance/dashboard";
@@ -1599,5 +1757,79 @@ test.each(["", prefix])("binds Virtual Site metrics to the verified object's sel
 	} finally {
 		controller.abort();
 		proxy.close();
+	}
+});
+
+test("recognizes only the supported Alert scopes on the HTTP load balancer view", () => {
+	const path =
+		"/web/workspaces/distributed-apps/namespaces/default/load_balancers/http/ves-io-http-loadbalancer-fixture/security_monitoring/alerts";
+	for (const scope of ["all", "active"]) {
+		const scoped = `${path};scope=${scope}`;
+		expect(surveyConsoleRequest("GET", prefix + scoped, prefix, true)?.kind).toBe("page");
+		expect(withoutSurveyViewState(scoped)).toBe(path);
+	}
+	expect(surveyConsoleRequest("GET", prefix + path + ";scope=hidden", prefix, true)).toBeUndefined();
+	expect(
+		surveyConsoleRequest("GET", prefix + path.replace("/alerts", "/app_firewall") + ";scope=all", prefix, true),
+	).toBeUndefined();
+});
+
+test.each(["", prefix])("binds load balancer alert history to the All Alerts control and subject", async scope => {
+	const controller = new AbortController();
+	const namespace = "fixture";
+	const name = "fixture-lb";
+	const path = `/web/workspaces/distributed-apps/namespaces/${namespace}/load_balancers/http/ves-io-http-loadbalancer-${name}/security_monitoring/alerts`;
+	const endpoint = `${scope}/api/data/namespaces/${namespace}/alerts/history/aggregation`;
+	let activeView = path;
+	let forwarded = 0;
+	const proxy = await startConsoleProxy({
+		upstream,
+		prefix: scope,
+		token: "fixture",
+		signal: controller.signal,
+		mode: "survey",
+		bootstrapReads: true,
+		scopedReport: { path, currentPage: () => proxy.origin + scope + activeView },
+		fetch: (async (_url: Parameters<typeof fetch>[0]) => {
+			forwarded++;
+			return Response.json({ items: [] });
+		}) as typeof fetch,
+	});
+	const end = new Date();
+	const history = {
+		namespace,
+		filter: `{vh_name="ves-io-http-loadbalancer-${name}"}`,
+		start_time: new Date(end.getTime() - 300_000).toISOString(),
+		end_time: end.toISOString(),
+		aggs: {
+			dateAggregation_auto: {
+				date_aggregation: { step: "auto", sub_aggs: { SEVERITY_: { field_aggregation: { field: "SEVERITY" } } } },
+			},
+		},
+	};
+	const send = (value = history, target = endpoint) =>
+		fetch(proxy.origin + target, {
+			method: "POST",
+			headers: {
+				origin: proxy.origin,
+				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(value),
+		});
+	try {
+		expect((await send()).status).toBe(405);
+		activeView = `${path};scope=active`;
+		expect((await send()).status).toBe(405);
+		activeView = `${path};scope=all`;
+		expect((await send()).status).toBe(200);
+		expect((await send({ ...history, namespace: "foreign" })).status).toBe(400);
+		expect((await send({ ...history, filter: "" })).status).toBe(400);
+		expect((await send({ ...history, filter: history.filter.replace(name, "other-lb") })).status).toBe(400);
+		expect((await send(history, endpoint.replace("/fixture/", "/foreign/"))).status).toBe(405);
+		expect(forwarded).toBe(1);
+	} finally {
+		proxy.close();
+		controller.abort();
 	}
 });

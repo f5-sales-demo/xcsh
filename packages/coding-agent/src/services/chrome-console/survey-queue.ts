@@ -3,6 +3,7 @@ import { appendFile, open, readFile, rename, rm, stat, writeFile } from "node:fs
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { BILLING_USAGE_DETAIL, billingUsageFeature, validBillingFeatureName } from "./billing-usage-survey";
+import { httpLoadBalancerSecurityView } from "./http-load-balancer-security-survey";
 import { HOME, surveyConsoleRequest, surveyFilter, withoutSurveyViewState } from "./routes";
 import type { SurveyProgress } from "./survey-browser";
 import {
@@ -190,6 +191,7 @@ export class SurveyCatalog {
 		if (template === SUPPORT_DETAIL_TEMPLATE) return "support_case";
 		if (virtualSiteSubview(template) !== undefined || isScopedVirtualSiteTemplate(template)) return "virtual_site";
 		const route = this.routes.get(template);
+		if (route?.kinds.length === 0 && httpLoadBalancerSecurityView(template)) return "http_loadbalancer";
 		return route?.kinds.length === 1 ? route.kinds[0] : /;objectType=([\w.-]+)\)$/.exec(template)?.[1];
 	}
 

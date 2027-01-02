@@ -25,13 +25,13 @@ function exactObject(value: unknown, keys: number): value is Record<string, unkn
 
 export function validAlertsHistoryRead(
 	body: Record<string, unknown>,
-	scope: NonNullable<ReturnType<typeof alertsHistoryScope>>,
+	scope: { namespace: string; span: number; filter?: string },
 ): boolean {
 	const { namespace, filter, start_time: start, end_time: end, aggs } = body;
 	if (
 		Object.keys(body).length !== 5 ||
 		namespace !== scope.namespace ||
-		filter !== "" ||
+		filter !== (scope.filter ?? "") ||
 		typeof start !== "string" ||
 		typeof end !== "string" ||
 		!timestamp.test(start) ||

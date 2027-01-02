@@ -24,7 +24,8 @@ import {
 } from "../src/services/chrome-console/cdn-performance-survey";
 import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
 import { distributedAppsSurvey } from "../src/services/chrome-console/distributed-apps-survey";
-import { dnsPerformanceRoute } from "../src/services/chrome-console/dns-performance-survey";
+import { dnsPerformanceRoute, dnsPrimaryZonesLanding } from "../src/services/chrome-console/dns-performance-survey";
+import { httpLoadBalancerSecurityView } from "../src/services/chrome-console/http-load-balancer-security-survey";
 import { httpMonitorViewNamespace } from "../src/services/chrome-console/http-monitor-health-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import {
@@ -726,6 +727,10 @@ async function run() {
 							botNamespaceInventory ??= readVerifiedNamespaces();
 							await botNamespaceInventory;
 						}
+						const securityView =
+							target.subject?.kind === "http_loadbalancer"
+								? httpLoadBalancerSecurityView(target.path)
+								: undefined;
 						const report =
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
@@ -737,6 +742,8 @@ async function run() {
 								httpMonitorViewNamespace(target.path) ||
 								atiSurveyReads(prefix, target.path) ||
 								dnsPerformanceRoute(target.path) ||
+								dnsPrimaryZonesLanding(target.path) ||
+								(securityView && verifiedNamespaces.has(securityView.namespace)) ||
 								csdSurveyScope(target.path) ||
 								cdnPerformanceNamespace(target.path) ||
 								transitUsageLanding(target.path) ||
