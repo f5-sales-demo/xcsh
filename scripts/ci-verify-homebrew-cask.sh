@@ -342,11 +342,13 @@ done
 
 verify_current_install fresh
 if [[ "$homebrew_layout" == app && "${XCSH_RELEASE_HAS_PYTHON_SMOKE:-true}" != false ]]; then
-  python_smoke_dir=$(mktemp -d)
+  # The packaged Python smoke has its own workspace on the runner volume.
+  python_smoke_parent="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+  python_smoke_dir=$(TMPDIR="$python_smoke_parent" mktemp -d "${python_smoke_parent%/}/xcsh-python-smoke.XXXXXXXX")
   (
     trap 'rm -rf "$python_smoke_dir"' EXIT
     cd "$python_smoke_dir"
-    HOME="$python_smoke_dir" PI_CODING_AGENT_DIR="$python_smoke_dir" \
+    HOME="$python_smoke_dir" TMPDIR="$python_smoke_dir" PI_CODING_AGENT_DIR="$python_smoke_dir" \
       PATH="" "$installed_link" --xcsh-python-smoke
   )
 fi
