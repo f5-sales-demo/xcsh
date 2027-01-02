@@ -42,13 +42,17 @@ function fakeSession(
 	},
 ): { session: AgentSession; dispose: ReturnType<typeof mock> } {
 	const dispose = mock(async () => {});
+	const state = { messages: [message] };
 	const session = {
 		sessionManager,
 		model: undefined,
 		thinkingLevel: undefined,
 		extensionRunner: undefined,
 		subscribe: () => () => {},
-		state: { messages: [message] },
+		state,
+		get displayMessages() {
+			return state.messages;
+		},
 		dispose,
 	} as unknown as AgentSession;
 	return { session, dispose };

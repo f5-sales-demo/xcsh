@@ -68,6 +68,9 @@ test("required print prompts execute a tool once and allow the final model turn"
 		thinkingLevel: undefined,
 		extensionRunner: undefined,
 		state: agent.state,
+		get displayMessages() {
+			return agent.state.messages;
+		},
 		toolChoiceQueue: queue,
 		getActiveToolNames: () => [tool.name],
 		subscribe: (callback: Parameters<typeof agent.subscribe>[0]) => agent.subscribe(callback),
@@ -102,6 +105,7 @@ test("required print prompts execute a tool once and allow the final model turn"
 
 test("required print mode rejects a provider that answers without executing tools", async () => {
 	let invoked = 0;
+	const state = { messages: [] };
 	const session = {
 		sessionManager: { getHeader: () => null, ensureOnDisk: async () => {} },
 		model: undefined,
@@ -113,7 +117,10 @@ test("required print mode rejects a provider that answers without executing tool
 		prompt: async () => {
 			invoked++;
 		},
-		state: { messages: [] },
+		state,
+		get displayMessages() {
+			return state.messages;
+		},
 	} as unknown as AgentSession;
 	expect(await runPrintMode(session, { mode: "json", requireToolCall: true, initialMessage: "fixture" })).toBe(1);
 	expect(invoked).toBe(3);
