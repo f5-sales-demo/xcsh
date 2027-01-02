@@ -4362,6 +4362,133 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
+	"verifies fixed Multi-Cloud App Connect routes and selected discovery tabs (%s)",
+	async prefix => {
+		const controller = new AbortController();
+		const base = "/web/workspaces/multi-cloud-app-connect/namespaces/default/manage";
+		const discovery = base + "/discovery";
+		const kubernetes = discovery + "/k8s";
+		const bigIp = discovery + "/cbip";
+		const cache = base + "/cdn_cache_rule";
+		const cases = [
+			{ path: cache, landing: cache, tab: "", outcome: "page-rendered" },
+			{ path: discovery, landing: kubernetes, tab: "K8s K8s", outcome: "redirect" },
+			{ path: kubernetes, landing: kubernetes, tab: "K8s K8s", outcome: "page-rendered" },
+			{ path: bigIp, landing: bigIp, tab: "BIG-IP BIG-IP", outcome: "page-rendered" },
+			{
+				path: discovery + "/consul",
+				landing: discovery + "/consul",
+				tab: "Consul Consul",
+				outcome: "page-rendered",
+			},
+			{
+				path: discovery + "/third-party",
+				landing: discovery + "/third-party",
+				tab: "Third-Party Third-Party EAfilters active This is in Early Access",
+				outcome: "page-rendered",
+			},
+		];
+		const catalogueRoutes = cases.map(({ path }) => ({ template: path, labels: [], kinds: [] }));
+		const catalog = new SurveyCatalog({ routes: catalogueRoutes, controls: [] });
+		const discoveryCatalog = new SurveyCatalog({
+			routes: catalogueRoutes.filter(route => route.template !== bigIp),
+			controls: [],
+		});
+		let active = cases[0]!;
+		let wrongWorkspace = false;
+		let wrongTab = false;
+		let missingTab = false;
+		let wrongLanding = false;
+		let exploreSibling = false;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async input => {
+				const route = new URL(String(input)).pathname;
+				const landing = prefix + (wrongLanding ? bigIp : active.landing);
+				if (route === prefix + active.path && route !== landing)
+					return new Response(null, { status: 302, headers: { Location: landing } });
+				const onBigIp = route === prefix + bigIp;
+				if (route !== landing && !(exploreSibling && onBigIp)) return new Response(null, { status: 404 });
+				const heading = wrongWorkspace ? "Distributed Apps" : "Multi-Cloud App Connect";
+				const breadcrumb = active.path === cache ? "CDN Cache Rules" : "Service Discoveries";
+				const selected = wrongTab ? "Consul Consul" : exploreSibling && onBigIp ? cases[3]!.tab : active.tab;
+				const marker = selected ? `<button role="tab" aria-selected="${!missingTab}">${selected}</button>` : "";
+				const sibling =
+					exploreSibling && !onBigIp
+						? `<button id="big-ip" role="tab" aria-selected="false">BIG-IP BIG-IP</button>
+						<script>document.querySelector("#big-ip").onclick = () => location.assign(${JSON.stringify(prefix + bigIp)});</script>`
+						: "";
+				return new Response(
+					`<main><h1>${heading}</h1><span class="breadcrumb-item">${breadcrumb}</span>${marker}${sibling}</main>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const open = async (discover = false) => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: active.path,
+						template: active.path,
+						catalog: discover ? discoveryCatalog : catalog,
+						mode: prefix ? "managed_support" : "direct",
+						signal: controller.signal,
+						discover,
+						timeout: { navigation: 1700, action: 2500 },
+					});
+				};
+				for (const candidate of cases) {
+					active = candidate;
+					expect(await open()).toMatchObject({
+						result: { outcome: active.outcome },
+						privateLandingPath: prefix + active.landing,
+						coverage: { responses: "complete" },
+					});
+				}
+				active = cases[2]!;
+				exploreSibling = true;
+				expect(await open(true)).toMatchObject({
+					result: { outcome: "page-rendered" },
+					privateLandingPath: prefix + kubernetes,
+					coverage: { interactions: "complete", responses: "complete" },
+					discovered: expect.arrayContaining([{ template: bigIp, path: bigIp }]),
+				});
+				exploreSibling = false;
+				active = cases[3]!;
+				wrongTab = true;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				wrongTab = false;
+				missingTab = true;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				missingTab = false;
+				active = cases[1]!;
+				wrongLanding = true;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				wrongLanding = false;
+				active = cases[0]!;
+				wrongWorkspace = true;
+				expect((await open()).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
 	"qualifies the scoped CSD, CDN, and Bot report fallbacks independently (%s)",
 	async prefix => {
 		const controller = new AbortController();
