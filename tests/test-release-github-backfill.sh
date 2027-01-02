@@ -17,8 +17,8 @@ test -x "$script" || fail "backfill script is not executable"
 test -f "$job_validator" || fail "source-run job validator is missing"
 
 signer="$repo_root/.github/workflows/macos-release-signing.yml"
-if grep -Fq '<<' "$signer"; then
-  fail "release signing must keep Bash here-documents and here-strings off the system disk"
+if grep -Fq '<<' "$signer" "$script"; then
+  fail "release signing and backfill must keep Bash here-documents and here-strings off the system disk"
 fi
 if grep -Eq 'mktemp( -d)?\)' "$script" "$0"; then
   fail "release backfill must pass explicit temporary paths to mktemp"
