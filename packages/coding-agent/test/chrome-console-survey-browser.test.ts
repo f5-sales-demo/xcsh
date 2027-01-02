@@ -2422,17 +2422,21 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 	15_000,
 );
 
-test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
-	"verifies a Client-Side Defense alias only after the canonical list and scoped read are visible",
-	async () => {
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["default", "shared"] as const)(
+	"verifies a Client-Side Defense alias only after the canonical list and scoped read are visible (%s)",
+	async namespace => {
 		const controller = new AbortController();
 		const prefix = "/managed_tenant/fixture";
-		const base = "/web/workspaces/client-side-defense/namespaces/default/monitoring";
+		const base = `/web/workspaces/client-side-defense/namespaces/${namespace}/monitoring`;
 		const alias = `${base}/form-fields`;
 		const path = `${alias}/list`;
-		const endpoint = `${prefix}/api/shape/csd/namespaces/default/formFields`;
+		const endpoint = `${prefix}/api/shape/csd/namespaces/${namespace}/formFields`;
 		const catalogue = new SurveyCatalog({
-			routes: [alias, path].map(template => ({ template, kinds: [], labels: [] })),
+			routes: [alias, path].map(page => ({
+				template: page.replace(`/namespaces/${namespace}/`, "/namespaces/{ns}/"),
+				kinds: [],
+				labels: [],
+			})),
 			controls: [],
 		});
 		let currentPage: () => string | undefined = () => undefined;
@@ -2478,7 +2482,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						proxy,
 						prefix,
 						path: alias,
-						template: alias,
+						template: alias.replace(`/namespaces/${namespace}/`, "/namespaces/{ns}/"),
 						catalog: catalogue,
 						mode: "managed_support",
 						signal: controller.signal,
@@ -2487,7 +2491,10 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					});
 				};
 				const verified = await visit();
-				expect(verified.result).toMatchObject({ outcome: "redirect", landing: path });
+				expect(verified.result).toMatchObject({
+					outcome: "redirect",
+					landing: path.replace(`/namespaces/${namespace}/`, "/namespaces/{ns}/"),
+				});
 				expect(verified.csdListInspected).toBe(true);
 				expect(verified.coverage.responses).toBe("complete");
 				marker = "Unrelated";
@@ -4196,18 +4203,62 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 	"qualifies the scoped CSD and Bot report fallbacks independently (%s)",
 	async prefix => {
 		const controller = new AbortController();
-		const csd = "/web/workspaces/client-side-defense/namespaces/{ns}/manage/";
-		const bot = "/web/workspaces/bot-defense/namespaces/{ns}/report/";
+		const csd = "/web/workspaces/client-side-defense/namespaces/{ns}/";
+		const monitoring = [
+			{
+				label: "Form Fields",
+				landing: "form-fields/list",
+				operation: "formFields",
+				routes: ["form-fields", "form-fields/list"],
+			},
+			{
+				label: "Network",
+				landing: "network/all-domains",
+				operation: "detectedDomains",
+				routes: ["network", "network/all-domains", "network/allow-list", "network/mitigate-list"],
+			},
+			{
+				label: "Script List",
+				landing: "script-list/list",
+				operation: "scripts",
+				routes: ["script-list", "script-list/list"],
+			},
+		];
+		const bot = "/web/workspaces/bot-defense/namespaces/{ns}/";
 		const peers = "/api/shape/bot/namespaces/default/v2/reporting/peers/check";
 		const categories = "/api/shape/bot/namespaces/default/reporting/endpoint/categories";
-		const cases = [
-			{ template: csd + "configuration", namespace: "shared", label: "Configuration" },
-			{ template: csd + "configuration", namespace: "system", label: "Configuration" },
-			{ template: csd + "reports", namespace: "system", label: "Reports" },
-			{ template: bot + "known-bot-report", namespace: "system", label: "Known Bot Report" },
-			{ template: bot + "peer-comparison", namespace: "system", label: "Peer Comparison", read: peers },
+		const cases: { template: string; namespace: string; label: string; read?: string; landing?: string }[] = [
+			{ template: csd + "manage/configuration", namespace: "shared", label: "Configuration" },
+			{ template: csd + "manage/configuration", namespace: "system", label: "Configuration" },
+			{ template: csd + "manage/reports", namespace: "system", label: "Reports" },
+			{ template: csd + "manage/reports", namespace: "shared", label: "Reports" },
+			...monitoring.flatMap(({ label, landing, operation, routes }) =>
+				["shared", "system"].flatMap(namespace =>
+					routes.map(route => ({
+						template: csd + "monitoring/" + route,
+						namespace,
+						label,
+						read: `/api/shape/csd/namespaces/default/${operation}`,
+						landing: csd + "monitoring/" + landing,
+					})),
+				),
+			),
 			{
-				template: bot + "protection-coverage-report",
+				template: bot + "manage/saved_filters",
+				namespace: "system",
+				label: "Saved Filters",
+				read: "/api/config/namespaces/default/filter_sets/find",
+			},
+			{
+				template: bot + "overview/insights",
+				landing: bot + "overview/monitor",
+				namespace: "system",
+				label: "Monitor",
+			},
+			{ template: bot + "report/known-bot-report", namespace: "system", label: "Known Bot Report" },
+			{ template: bot + "report/peer-comparison", namespace: "system", label: "Peer Comparison", read: peers },
+			{
+				template: bot + "report/protection-coverage-report",
 				namespace: "system",
 				label: "Protection Coverage Report",
 				read: categories,
@@ -4235,7 +4286,8 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 				forwarded.push(init?.method ?? "GET");
 				const route = new URL(String(input)).pathname;
 				const requested = prefix + current.template.replace("{ns}", current.namespace);
-				const fallback = prefix + current.template.replace("{ns}", wrongLanding ? "unrelated" : "default");
+				const fallback =
+					prefix + (current.landing ?? current.template).replace("{ns}", wrongLanding ? "unrelated" : "default");
 				if (redirect && route === requested)
 					return new Response(null, { status: 302, headers: { Location: fallback } });
 				if (route !== (redirect ? fallback : requested)) return new Response(null, { status: 404 });
@@ -4296,7 +4348,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 					expect(await open()).toMatchObject({
 						result: {
 							outcome: "unavailable",
-							landing: entry.template.replace("{ns}", "default"),
+							landing: (entry.landing ?? entry.template).replace("{ns}", "default"),
 							[boundary]: true,
 						},
 						coverage: { responses: "complete" },
@@ -4310,6 +4362,13 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 				empty = true;
 				refused = [categories, "/api/config/namespaces/default/unrelated"];
 				expect((await open()).result.outcome).toBe("inconclusive");
+				current = cases.find(entry => entry.template.endsWith("/network/allow-list"))!;
+				refused = ["/api/shape/csd/namespaces/default/scripts"];
+				expect((await open()).result.outcome).toBe("inconclusive");
+				refused = [current.read!];
+				showMarker = false;
+				expect((await open()).result.outcome).toBe("inconclusive");
+				showMarker = true;
 				current = cases[0]!;
 				refused = [];
 				showMarker = false;
@@ -4331,7 +4390,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 			proxy.close();
 		}
 	},
-	35_000,
+	90_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(

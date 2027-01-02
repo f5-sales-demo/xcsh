@@ -20,6 +20,9 @@ signer="$repo_root/.github/workflows/macos-release-signing.yml"
 if grep -Fq '<<' "$signer"; then
   fail "release signing must keep Bash here-documents and here-strings off the system disk"
 fi
+if grep -Fq '<<' "$script"; then
+  fail "release backfill must stream inputs without here-documents or here-strings"
+fi
 if grep -Eq 'mktemp( -d)?\)' "$script" "$0"; then
   fail "release backfill must pass explicit temporary paths to mktemp"
 fi

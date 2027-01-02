@@ -61,7 +61,12 @@ expected_assets=(
   xcsh-windows-x64.exe
 )
 
-IFS=. read -r release_major release_minor release_patch <<<"${tag#v}"
+# System Bash can place here-strings on the system volume even with SSD scratch.
+release_version=${tag#v}
+release_series=${release_version%.*}
+release_major=${release_series%%.*}
+release_minor=${release_series#*.}
+release_patch=${release_version##*.}
 if ((release_major > 25 || (release_major == 25 && (release_minor > 2 || (release_minor == 2 && release_patch >= 4))))); then
   expected_assets+=(
     xcsh-darwin-arm64.dmg
@@ -83,7 +88,7 @@ gh api "repos/${repository}/immutable-releases" | jq -e '.enabled == true' >/dev
 # directly rather than re-listing and risking a stale CDN response.
 release_list_url="repos/${repository}/releases?per_page=100&cache_bust=$(date +%s)"
 releases=$(gh api "$release_list_url")
-release=$(jq -c --arg tag "$tag" '[.[] | select(.tag_name == $tag)] | if length == 0 then null elif length == 1 then .[0] else error("duplicate release tag") end' <<<"$releases")
+release=$(printf '%s\n' "$releases" | jq -c --arg tag "$tag" '[.[] | select(.tag_name == $tag)] | if length == 0 then null elif length == 1 then .[0] else error("duplicate release tag") end')
 if [ "$release" = "null" ]; then
   release=$(gh api --method POST "repos/${repository}/releases" \
     -f tag_name="$tag" \
@@ -91,8 +96,8 @@ if [ "$release" = "null" ]; then
     -F prerelease=false \
     -F generate_release_notes=true)
 fi
-jq -e --arg tag "$tag" '.tag_name == $tag and .draft == true and .prerelease == false and .immutable == false' <<<"$release" >/dev/null
-release_id=$(jq -r '.id' <<<"$release")
+printf '%s\n' "$release" | jq -e --arg tag "$tag" '.tag_name == $tag and .draft == true and .prerelease == false and .immutable == false' >/dev/null
+release_id=$(printf '%s\n' "$release" | jq -r '.id')
 
 upload_asset() {
   local name=$1
@@ -105,8 +110,8 @@ upload_asset() {
   local attempt
   size=$(file_size "$asset")
   digest="sha256:$(file_sha256 "$asset")"
-  existing=$(jq -c --arg name "$name" '[.assets[] | select(.name == $name)] | if length == 0 then null elif length == 1 then .[0] else error("duplicate asset name") end' <<<"$release")
-  if [ "$existing" != "null" ] && jq -e --argjson size "$size" --arg digest "$digest" '.state == "uploaded" and .size == $size and .digest == $digest' <<<"$existing" >/dev/null; then
+  existing=$(printf '%s\n' "$release" | jq -c --arg name "$name" '[.assets[] | select(.name == $name)] | if length == 0 then null elif length == 1 then .[0] else error("duplicate asset name") end')
+  if [ "$existing" != "null" ] && printf '%s\n' "$existing" | jq -e --argjson size "$size" --arg digest "$digest" '.state == "uploaded" and .size == $size and .digest == $digest' >/dev/null; then
     echo "Already verified: $name"
     printf 'resumed\n' >"$work/$name.result"
     return
@@ -168,7 +173,7 @@ resumed_count=$({ grep -l '^resumed$' "$work"/*.result 2>/dev/null || true; } | 
 echo "Release upload complete: uploaded=$uploaded_count resumed=$resumed_count elapsed=$((SECONDS - upload_started))s"
 
 release=$(gh api "repos/${repository}/releases/${release_id}")
-jq -r '.assets[] | [.name, (.size | tostring), (.digest // "")] | @tsv' <<<"$release" | LC_ALL=C sort >"$work/actual-assets"
+printf '%s\n' "$release" | jq -r '.assets[] | [.name, (.size | tostring), (.digest // "")] | @tsv' | LC_ALL=C sort >"$work/actual-assets"
 : >"$work/expected-assets"
 for name in "${expected_assets[@]}"; do
   asset="$assets_dir/$name"
@@ -190,12 +195,12 @@ fi
 # Refresh the head of the published stable series before finalizing. An
 # older recovery remains discoverable by tag without replacing Latest.
 current_releases=$(gh api "$release_list_url")
-newest_stable=$(jq -r '
+newest_stable=$(printf '%s\n' "$current_releases" | jq -r '
   [.[] | select(.draft == false and .prerelease == false) | .tag_name]
   | map(select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))
   | map({tag: ., version: (ltrimstr("v") | split(".") | map(tonumber))})
   | max_by(.version) | .tag // empty
-' <<<"$current_releases")
+')
 latest=false
 if [ -z "$newest_stable" ] || [ "$(printf '%s\n%s\n' "$tag" "$newest_stable" | LC_ALL=C sort -V | tail -n 1)" = "$tag" ]; then
   latest=true

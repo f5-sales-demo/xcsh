@@ -15,6 +15,7 @@ import {
 	validBillingDetailsRead,
 	validBillingSummaryRead,
 } from "./billing-usage-survey";
+import { botDefenseSurveyRead, validBotDefenseSurveyRead } from "./bot-defense-survey";
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
 import { cdnPerformanceNamespace, cdnPerformanceReadPath, validCdnPerformanceRead } from "./cdn-performance-survey";
 import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
@@ -337,6 +338,8 @@ async function forward(
 		surveyQuery && scopedReport?.currentPage() === `${origin}${options.prefix}${scopedReport?.path}`
 			? scopedReport?.path
 			: undefined;
+	const botDefenseRead = activePath ? botDefenseSurveyRead(activePath, options.prefix) : undefined;
+	const scopedBotDefenseRead = botDefenseRead?.path === target ? botDefenseRead : undefined;
 	const atiRead = activePath ? atiSurveyReads(options.prefix, activePath)?.get(target) : undefined;
 	const httpMonitorNamespace = surveyQuery && scopedReport ? httpMonitorViewNamespace(scopedReport.path) : undefined;
 	const httpMonitorActive = () =>
@@ -402,6 +405,7 @@ async function forward(
 				virtualMetric ||
 				atiRead ||
 				botReportRead ||
+				scopedBotDefenseRead ||
 				httpMonitorHealthRead
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
 			: httpLoadBalancerRead
@@ -496,6 +500,11 @@ async function forward(
 						value.include_all !== true)
 				)
 					return refuse(res, 400, "Bot Defense Report History requires the verified namespace and report query.");
+				if (
+					scopedBotDefenseRead &&
+					!validBotDefenseSurveyRead(value as Record<string, unknown>, scopedBotDefenseRead)
+				)
+					return refuse(res, 400, "Bot Defense read does not match the selected view or namespace.");
 				if (httpMonitorHealthRead && !validHttpMonitorHealthRead(value as Record<string, unknown>))
 					return refuse(res, 400, "HTTP Monitor Health requires the selected namespace’s monitor names.");
 				if (httpLoadBalancerRead) {
@@ -586,6 +595,8 @@ async function forward(
 		return refuse(res, 405, "The selected Client-Side Defense report is no longer active.", "method-refused");
 	if (atiRead && scopedReport?.currentPage() !== origin + options.prefix + activePath)
 		return refuse(res, 405, "The selected ATI report is no longer active.", "method-refused");
+	if (scopedBotDefenseRead && !botReportActive())
+		return refuse(res, 405, "The selected Bot Defense view is no longer active.", "method-refused");
 	if (botReportRead && !botReportActive())
 		return refuse(res, 405, "The selected Bot Defense Report History view is no longer active.", "method-refused");
 	if (httpMonitorHealthRead && !httpMonitorActive())

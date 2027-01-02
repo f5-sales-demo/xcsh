@@ -15,6 +15,7 @@ import {
 	billingSummaryTypes,
 	billingUsageFeature,
 } from "../src/services/chrome-console/billing-usage-survey";
+import { botDefenseSurveyRead } from "../src/services/chrome-console/bot-defense-survey";
 import { botReportHistoryNamespace } from "../src/services/chrome-console/bot-report-history";
 import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import {
@@ -260,14 +261,19 @@ async function run() {
 		let tenantIdentity = managed?.tenantId ?? selected.name;
 		const verifiedNamespaces = new Set<string>();
 		const client = service.getApiClient();
-		if (values.inventory || sweepScope !== undefined) {
+		const readVerifiedNamespaces = async () => {
 			if (!client) throw new SurveyError("The verified tenant has no namespace inventory client.");
 			const inventory = await client.readNamespaceInventory(signal);
 			assertCurrent();
-			if (!inventory.tenantId || (managed && inventory.tenantId !== managed.tenantId))
+			const { tenantId } = inventory;
+			if (!tenantId || (managed && tenantId !== managed.tenantId))
 				throw new SurveyError("The namespace inventory does not match the verified tenant identity.");
-			tenantIdentity = inventory.tenantId;
 			for (const name of inventory.names) verifiedNamespaces.add(name);
+			return { inventory, tenantId, client };
+		};
+		if (values.inventory || sweepScope !== undefined) {
+			const { inventory, tenantId, client: verifiedClient } = await readVerifiedNamespaces();
+			tenantIdentity = tenantId;
 			if (values.namespace !== undefined && !inventory.names.includes(values.namespace))
 				throw new SurveyError("The requested namespace is absent from the verified inventory.");
 			if (values["prepare-fixtures"] && values.namespace) {
@@ -283,7 +289,7 @@ async function run() {
 					});
 					if (existing) throw new SurveyError("Prepare namespace fixtures before creating its survey checkpoint.");
 					const { fixtures: verified, outcomes } = await prepareSurveyFixtures(
-						client,
+						verifiedClient,
 						catalog,
 						mode,
 						{ namespace: values.namespace, tenant, tenantId: tenantIdentity },
@@ -358,6 +364,7 @@ async function run() {
 			}
 			const objectBindings = new Map<string, ReturnType<typeof qualifyNamespaceDetail>>();
 			const fixtureReads = new Map<string, ReturnType<typeof qualifySurveyFixture>>();
+			let botNamespaceInventory: ReturnType<typeof readVerifiedNamespaces> | undefined;
 			let billingSummary: ReturnType<NonNullable<typeof client>["readDailyBillingUsageSummary"]> | undefined;
 			let billingTypes = new Map<string, string>();
 			const planVisit = async (job: SurveyVisit): Promise<PlannedVisit> => {
@@ -714,6 +721,11 @@ async function run() {
 							(!job.scan &&
 								savedResult?.coverage?.responses === "gap" &&
 								savedResult.coverage.interactions === "complete");
+						const botDefense = values["bootstrap-reads"] ? botDefenseSurveyRead(target.path, prefix) : undefined;
+						if (botDefense && sweepScope === undefined) {
+							botNamespaceInventory ??= readVerifiedNamespaces();
+							await botNamespaceInventory;
+						}
 						const report =
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
@@ -721,6 +733,7 @@ async function run() {
 								billingSummaryDuration(target.path) ||
 								alertsHistoryScope(target.path) ||
 								botReportHistoryNamespace(target.path) ||
+								(botDefense && verifiedNamespaces.has(botDefense.namespace)) ||
 								httpMonitorViewNamespace(target.path) ||
 								atiSurveyReads(prefix, target.path) ||
 								dnsPerformanceRoute(target.path) ||
