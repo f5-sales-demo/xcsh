@@ -37,11 +37,15 @@ const schema = Type.Object(
 			Type.Array(Type.Object(selection, { additionalProperties: false }), {
 				minItems: 2,
 				maxItems: 12,
+				description:
+					"Use only for separate quota requests explicitly stated in the current user message. Keep their order and omit other arguments.",
 			}),
 		),
 		checks: Type.Optional(
 			Type.Array(Type.Object({ key: Type.String(), count: objectCount }, { additionalProperties: false }), {
 				minItems: 2,
+				description:
+					"Check headroom for multiple planned object kinds together. Supply the exact key and proposed count for each kind.",
 			}),
 		),
 		followUp: Type.Optional(Type.Boolean()),
@@ -55,7 +59,7 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 	readonly name = "xcsh_quotas";
 	readonly label = "Tenant quotas";
 	readonly description =
-		"Read F5 quotas by category or exact key. Use requests for ordered category, counter, capacity, configured-limit comparison, or named namespace inventory. Use count or checks for object capacity. Follow up after /quotas or chat.";
+		"Read F5 quotas by category or exact key. For planned object capacity, use key and count for one kind or checks for several. Use requests for separate quota selections explicitly stated in the current user message. Follow up after /quotas or chat.";
 	readonly parameters = schema;
 	readonly strict = false;
 	readonly concurrency = "exclusive";

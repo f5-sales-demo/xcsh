@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "297c6af4c3ee807f58358f8322d03136fb549856",
-  "fingerprint": "9b7780ffce7ee3ceacee280b1ea9c6cddba75a033a1f81144245719b4aeab289",
+  "revision": "f675efdf9763bda3cd6e82ef6651d71173105efa",
+  "fingerprint": "c9e95c4e5eed7cc5356724a81dc5b07cc5d07864a148a1d15a5b5a31ab5e1847",
   "counts": {
     "total": 292,
     "components": 136,
@@ -12645,6 +12645,7 @@
         "packages/coding-agent/test/system-prompt-deprecations.test.ts",
         "packages/coding-agent/test/system-prompt-templates.test.ts",
         "packages/coding-agent/test/tenant-quota-browsing.test.ts",
+        "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terraform-measurement.test.ts",
         "packages/coding-agent/test/terraform-skill.test.ts",
@@ -16651,6 +16652,7 @@
         "packages/coding-agent/test/task/render-yield-shape.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/tenant-quota-report.test.ts",
+        "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/theme-powerline-required-keys.test.ts",
         "packages/coding-agent/test/tls-audit-readiness-view.test.ts",
         "packages/coding-agent/test/tls-audit-review.test.ts",
@@ -17372,7 +17374,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "61a4873eaa7a6c3222efa72c27d8b2fc10d4f441aae14deb384bb0aade2b6af8",
+      "sha256": "0c706f00f53d23021a58989f5375843e5b289cf5de337c4815d72a4ea7038d60",
       "exports": [
         "XcshTenantQuotasTool",
         "xcshTenantQuotasRenderer"
