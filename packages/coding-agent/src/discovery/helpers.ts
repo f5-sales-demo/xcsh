@@ -1063,10 +1063,11 @@ let lastPreloadHome: string | undefined;
  * Call during session initialization, after dir resolution completes
  * but before any LSP config is read.
  */
-export async function preloadPluginRoots(home: string, cwd?: string): Promise<void> {
+export async function preloadPluginRoots(home: string, cwd?: string): Promise<readonly XcshPluginRoot[]> {
 	lastPreloadHome = home;
 	const { roots } = await listXcshPluginRoots(home, cwd);
 	preloadedPluginRoots = roots;
+	return roots;
 }
 
 /**

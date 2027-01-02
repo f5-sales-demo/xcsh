@@ -14,12 +14,7 @@ import * as TypeBox from "@sinclair/typebox";
 import { type ExtensionModule, extensionModuleCapability } from "../../capability/extension-module";
 import { clearCache as clearCapabilityFsCache } from "../../capability/fs";
 import { loadCapability } from "../../discovery";
-import {
-	clearXcshPluginRootsCache,
-	getExtensionNameFromPath,
-	getPreloadedPluginRoots,
-	preloadPluginRoots,
-} from "../../discovery/helpers";
+import { clearXcshPluginRootsCache, getExtensionNameFromPath, preloadPluginRoots } from "../../discovery/helpers";
 import type { ExecOptions } from "../../exec/exec";
 import { execCommand } from "../../exec/exec";
 import { host } from "../../host/host";
@@ -666,7 +661,7 @@ export async function discoverAndLoadExtensions(
 	// plugin-root view for an install, enable, or reload in the same session.
 	clearCapabilityFsCache();
 	clearXcshPluginRootsCache({ rewarm: false });
-	await preloadPluginRoots(pluginHome, cwd);
+	const pluginRoots = await preloadPluginRoots(pluginHome, cwd);
 	const allPaths: string[] = [];
 	const seen = new Set<string>();
 	const disabled = new Set(disabledExtensionIds);
@@ -704,7 +699,7 @@ export async function discoverAndLoadExtensions(
 	// 2b. Discover extension entry points from marketplace-cached plugins
 	const marketplaceDiagnostics: Array<{ path: string; error: string }> = [];
 	await logger.time("ext:marketplaceRoots", async () => {
-		for (const root of getPreloadedPluginRoots()) {
+		for (const root of pluginRoots) {
 			try {
 				const rootPath = await fs.realpath(root.path);
 				const canonicalPath = path.join(rootPath, ".xcsh-plugin", "plugin.json");

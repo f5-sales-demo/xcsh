@@ -67,7 +67,6 @@ export function virtualSiteView(path: string) {
 	if (!match) return;
 	const [, collection, namespace, name, subview] = match;
 	if (!name || !isInventoryObjectName(name) || (subview && !virtualSiteSubviews.has(subview))) return;
-	if (namespace !== "default" && subview && subview !== "site_map" && subview !== "config_map") return;
 	return { collection: collection!, namespace: namespace!, name, subview, base: collection + "/" + name };
 }
 

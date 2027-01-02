@@ -2827,14 +2827,15 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
-	{ namespace: "default", fixtureNamespace: "shared" },
-	{ namespace: "fixture-scope", fixtureNamespace: "fixture-scope" },
+	{ namespace: "default", fixtureNamespace: "shared", tab: "config_map", label: "Config Maps" },
+	{ namespace: "fixture-scope", fixtureNamespace: "fixture-scope", tab: "config_map", label: "Config Maps" },
+	{ namespace: "fixture-scope", fixtureNamespace: "fixture-scope", tab: "deployment", label: "Deployments" },
 ])(
 	"inspects the Virtual Sites inventory and the exact named tab (%s)",
-	async ({ namespace, fixtureNamespace }) => {
+	async ({ namespace, fixtureNamespace, tab, label }) => {
 		const controller = new AbortController();
 		const prefix = "/managed_tenant/fixture";
-		const template = `/web/workspaces/distributed-apps/namespaces/${namespace === "default" ? "default" : "{ns}"}/applications/virtual_sites/{name}/config_map`;
+		const template = `/web/workspaces/distributed-apps/namespaces/${namespace === "default" ? "default" : "{ns}"}/applications/virtual_sites/{name}/${tab}`;
 		const path = template.replace("{name}", "fixture").replace("{ns}", namespace);
 		const inventory = `${prefix}/api/config/namespaces/${namespace}/virtual_sites`;
 		const objectPath = path.slice(0, path.lastIndexOf("/"));
@@ -2870,7 +2871,9 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 					'<main><nav><a href="' +
 						prefix +
 						navigation +
-						'">Config Maps</a></nav>' +
+						'">' +
+						label +
+						"</a></nav>" +
 						(namespace === "default"
 							? ""
 							: `<button role="tab" aria-selected="false" onclick="location.assign('${prefix + sibling}')">Site Map Site Map</button>`) +
@@ -4363,7 +4366,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 	async prefix => {
 		const controller = new AbortController();
 		const csd = "/web/workspaces/client-side-defense/namespaces/{ns}/";
-		const cdn = "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/alert_config/";
+		const cdn = "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/";
 		const auditReads = [
 			"/api/data/namespaces/default/audit_logs",
 			"/api/data/namespaces/default/audit_logs/aggregation",
@@ -4424,10 +4427,13 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 				},
 				{ template: csd + "notifications/audit_logs", namespace, label: "Audit Logs", reads: auditReads },
 				{ template: csd + "workspace-info/about", namespace, label: "About" },
-				{ template: cdn + "alert_policies", namespace, label: "Alert Policies" },
-				{ template: cdn + "active_alert_policies", namespace, label: "Active Alert Policies" },
+				{ template: cdn + "alert_config/alert_policies", namespace, label: "Alert Policies" },
+				{ template: cdn + "alert_config/active_alert_policies", namespace, label: "Active Alert Policies" },
+				{ template: cdn + "alert_config/alert_receivers", namespace, label: "Alert Receivers" },
+				{ template: cdn + "cdn_cache_rule", namespace, label: "CDN Cache Rules" },
+				{ template: cdn + "cdn_enabled_http_lbs", namespace, label: "CDN Enabled HTTP LBs" },
+				{ template: cdn + "distributions", namespace, label: "CDN Distributions" },
 			]),
-			{ template: cdn + "alert_receivers", namespace: "system", label: "Alert Receivers" },
 			{
 				template: bot + "manage/saved_filters",
 				namespace: "system",
@@ -4561,7 +4567,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 				showMarker = false;
 				expect((await open()).result.outcome).toBe("inconclusive");
 				showMarker = true;
-				current = cases[0]!;
+				current = cases.find(entry => entry.template.endsWith("/cdn_cache_rule"))!;
 				refused = [];
 				showMarker = false;
 				expect((await open()).result.outcome).toBe("inconclusive");
