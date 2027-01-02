@@ -578,7 +578,7 @@ async function runLoop(
 							})
 						: undefined;
 				const scheduler = createToolScheduler(
-					currentContext.tools,
+					currentContext,
 					signal,
 					stream,
 					config.getSteeringMessages,
@@ -1641,7 +1641,7 @@ function withoutToolCalls(message: AssistantMessage): AssistantMessage {
  * Execute tool calls from an assistant message.
  */
 function createToolScheduler(
-	tools: AgentTool<any>[] | undefined,
+	{ tools, restrictToolCalls }: Pick<AgentContext, "tools" | "restrictToolCalls">,
 	signal: AbortSignal | undefined,
 	stream: EventStream<AgentEvent, AgentMessage[]>,
 	getSteeringMessages?: AgentLoopConfig["getSteeringMessages"],
@@ -1811,7 +1811,13 @@ function createToolScheduler(
 		let isError = false;
 
 		try {
-			if (!tool) throw new Error(`Tool ${toolCall.name} not found`);
+			if (!tool) {
+				throw new Error(
+					restrictToolCalls
+						? `Tool ${toolCall.name} is unavailable in this step. Use an offered tool or respond with the available evidence.`
+						: `Tool ${toolCall.name} not found`,
+				);
+			}
 
 			let effectiveArgs: Record<string, unknown>;
 			try {

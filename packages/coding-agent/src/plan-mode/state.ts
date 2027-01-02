@@ -36,7 +36,7 @@ export function projectPlanResearchTools(messages: readonly AgentMessage[], tool
 	return {
 		tools: tools.filter(tool => tool.name === QUESTION_TOOL),
 		instruction:
-			"Plan Mode decision point. Research is paused. If a decision from the user is needed, ask one complete request_user_input question set grounded in the original request and verified evidence. Use specific question text and meaningful choices. Otherwise return the proposal, or name the specific evidence gap preventing it. Preserve the user's requested implementation method, outcomes, and verification steps.",
+			"Plan Mode decision point. Research is paused. Research tools are unavailable in this response. If a decision from the user is needed and request_user_input is offered, ask one complete request_user_input question set grounded in the original request and verified evidence. Use specific question text and meaningful choices. Otherwise return the proposal, or name the specific evidence gap preventing it. Preserve the user's requested implementation method, outcomes, and verification steps.",
 	};
 }
 

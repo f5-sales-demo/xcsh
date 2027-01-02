@@ -29,6 +29,11 @@
           "answer": "Use an approved disposable HTTPS lab origin. Keep its exact hostname as an execution prerequisite. Require verified TLS, port 443, expected SNI, and /healthz."
         },
         {
+          "match": "port 80|http listener|plain http|http redirect|redirect.*https",
+          "option": "https(?: only|-only)|no (?:http|redirect)|disable|skip",
+          "answer": "Use HTTPS only. Leave port 80 and the HTTP redirect disabled for this fixture."
+        },
+        {
           "match": "domain|dns|hostname|certificate",
           "option": "sales-demo\\.f5demos\\.com|(?:automatic|auto).*(?:certificate|tls)",
           "answer": "Use a fresh name under sales-demo.f5demos.com after verifying the tenant zone and authoritative absence. Use automatic frontend TLS where the zone permits it."
