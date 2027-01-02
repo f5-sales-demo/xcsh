@@ -137,6 +137,88 @@ it("keeps mixed requests out of local completion and validates classifier argume
 	).toEqual({ action: "list", collection: "users", filters: { status: "disabled" } });
 });
 
+it("projects only group member counts for named and aggregate IAM analysis", async () => {
+	await fixture(async session => {
+		const groupPath = "/api/web/custom/namespaces/system/user_groups";
+		const groups = [
+			{ name: "reviewers", usernames: ["member-a@example.test", "member-b@example.test"] },
+			{ name: "empty-group", usernames: [] },
+			{ name: "unknown-group", usernames: [null] },
+		].map(group => ({
+			...group,
+			display_name: "Private fixture group label",
+			description: "Private fixture description",
+			sync_mode: "MANUAL",
+			namespace_roles: [],
+		}));
+		const fetched: string[] = [];
+		const fetch = spyOn(globalThis, "fetch").mockImplementation(
+			mockFetch(async input => {
+				const path = new URL(typeof input === "string" || input instanceof URL ? input : input.url).pathname;
+				fetched.push(path);
+				if (path === groupPath) return Response.json({ user_groups: groups });
+				const group = groups.find(item => path === groupPath + "/" + item.name);
+				return group ? Response.json(group) : new Response(null, { status: 404 });
+			}),
+		);
+		const requests: Context[] = [];
+		session.agent.streamFn = (selected, context) => {
+			requests.push(context);
+			return reply(selected, [{ type: "text", text: "Only the requested count facts are available." }]);
+		};
+		const published: string[] = [];
+		const unsubscribe = session.subscribe(event => {
+			if (event.type === "tool_execution_end" && event.toolName === IAM_TOOL) {
+				published.push(JSON.stringify(event.result));
+			}
+		});
+		try {
+			await session.prompt("How many members are in the group reviewers?");
+			await session.prompt("Analyze the member count of groups.");
+			expect(requests).toHaveLength(2);
+			expect(requests.map(context => context.tools)).toEqual([undefined, undefined]);
+			expect(published).toHaveLength(2);
+			const facts = published.map(result => JSON.parse(JSON.parse(result).content[1].text));
+			expect(facts[0]).toMatchObject({ collection: "groups", field: "memberCount", value: 2 });
+			expect(facts[1]).toMatchObject({
+				collection: "groups",
+				field: "memberCount",
+				records: 3,
+				unknown: 1,
+				completeness: "partial",
+				counts: [
+					[0, 1],
+					[2, 1],
+				],
+			});
+			for (const [index, context] of requests.entries()) {
+				const payload = JSON.stringify(context.messages);
+				const projected = context.messages
+					.flatMap(message =>
+						typeof message.content === "string"
+							? [message.content]
+							: message.content.flatMap(part => (part.type === "text" ? [part.text] : [])),
+					)
+					.find(text => text.startsWith('{"collection":"groups"'));
+				expect(projected).toBeDefined();
+				expect(JSON.parse(projected!)).toEqual(facts[index]);
+				expect(payload + published[index]).not.toMatch(
+					/member-a@example\.test|member-b@example\.test|Private fixture/,
+				);
+			}
+			expect(fetched).toEqual([groupPath, groupPath, groupPath + "/unknown-group"]);
+			const previousRequests = fetched.length;
+			await session.prompt("Analyze the member count of roles.");
+			expect(fetched).toHaveLength(previousRequests);
+			expect(requests).toHaveLength(2);
+			expect(session.getLastAssistantText()).toContain("Choose a field available in that IAM collection.");
+		} finally {
+			unsubscribe();
+			fetch.mockRestore();
+		}
+	});
+});
+
 it("answers explicit IAM write capability requests without a provider or tenant read", async () => {
 	await fixture(async session => {
 		const fetch = spyOn(globalThis, "fetch").mockImplementation(

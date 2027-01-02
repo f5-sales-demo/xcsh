@@ -50,8 +50,13 @@ export function findIamReport(branch: readonly SessionEntry[], binding: string):
 	}
 }
 
-type AnalysisField = "status" | "tenantOwner" | "groups" | "namespaces" | "assignments" | "expiry";
+type AnalysisField = "status" | "tenantOwner" | "groups" | "namespaces" | "assignments" | "expiry" | "memberCount";
 export type IamAnalysis = { field: AnalysisField; aggregate: boolean };
+const analysisAliases: Record<string, AnalysisField | undefined> = {
+	"tenant ownership": "tenantOwner",
+	"member count": "memberCount",
+	"membership count": "memberCount",
+};
 export const IAM_ANALYSIS_EVIDENCE = "xcsh-iam-analysis-evidence";
 export const IAM_ANALYSIS_READ = "Read the requested IAM analysis facts.";
 
@@ -224,16 +229,22 @@ export function prepareIamIntent(input: string, prior?: IamToolReport): IamInten
 		const read = parseIamRead(acronymRequest[1], prior);
 		if (read && typeof read !== "string") return { queries: [read], acronym: acronymRequest[2] };
 	}
+	const groupMembers = targeted(`how many members (?:are )?in (?:the )?group ${canonical}`, question);
+	if (groupMembers)
+		return { queries: [show("groups", groupMembers[1])], analysis: { field: "memberCount", aggregate: false } };
+
 	const analysis = targeted(
-		`(?:analy[sz]e|assess|compare) (?:the )?(status|tenant ownership|groups|namespaces|assignments|expiry) (?:of|for|across) (?:(the|those|that) )?(${collectionPattern})(?: ${canonical})?`,
+		`(?:analy[sz]e|assess|compare) (?:the )?(status|tenant ownership|groups|namespaces|assignments|expiry|member count|membership count) (?:of|for|across) (?:(the|those|that) )?(${collectionPattern})(?: ${canonical})?`,
 		question,
 	);
 	if (analysis) {
 		const [, label, reference, noun, name] = analysis;
 		if (!noun) return;
 		const collection = collectionFor(noun);
-		const field = label.toLowerCase() === "tenant ownership" ? "tenantOwner" : (label.toLowerCase() as AnalysisField);
+		const key = label.toLowerCase();
+		const field = analysisAliases[key] ?? (key as AnalysisField);
 		if (
+			(field === "memberCount" && collection !== "groups") ||
 			(field === "tenantOwner" && collection !== "users") ||
 			(field === "expiry" && collection !== "serviceCredentials") ||
 			(field === "status" && !["users", "tenantAccess", "serviceCredentials"].includes(collection)) ||
@@ -322,8 +333,13 @@ export function parseIamRoute(raw: string | undefined, question: string): IamQue
 export function iamAnalysisFacts(report: IamToolReport, selection: IamAnalysis): string | undefined {
 	if (report.completeness === "unavailable" || report.lookup === "ambiguous" || report.lookup === "not-found") return;
 	const { field, aggregate } = selection;
-	const values = report.rows.map(row => row[field] ?? null);
-	const frequency = new Map<string | boolean, number>();
+	if (field === "memberCount" && report.collection !== "groups") return;
+	const values = report.rows.map(row => {
+		if (field !== "memberCount") return row[field] ?? null;
+		const count = row.users;
+		return typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : null;
+	});
+	const frequency = new Map<string | boolean | number, number>();
 	if (aggregate) {
 		for (const value of values) {
 			const categories = Array.isArray(value)
@@ -332,7 +348,7 @@ export function iamAnalysisFacts(report: IamToolReport, selection: IamAnalysis):
 					)
 				: [value];
 			for (const category of new Set<unknown>(categories)) {
-				if (typeof category === "string" || typeof category === "boolean")
+				if (typeof category === "string" || typeof category === "boolean" || typeof category === "number")
 					frequency.set(category, (frequency.get(category) ?? 0) + 1);
 			}
 		}
