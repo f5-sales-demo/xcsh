@@ -272,7 +272,7 @@ jobs:
             --keychain "$KEYCHAIN_PATH" \
             --wait --output-format json)
           echo "$NOTARY_OUTPUT"
-          jq -e '.status == "Accepted"' <<<"$NOTARY_OUTPUT" >/dev/null
+          printf '%s\n' "$NOTARY_OUTPUT" | jq -e '.status == "Accepted"' >/dev/null
       - name: Verify native addons are signed + notarized
         run: bun run ci:release:verify-native-signing
       - name: Build macOS binary
@@ -474,7 +474,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 - "$RUNNER_TEMP" <<'PYTHON'
+          # System Bash keeps here-document files on the internal disk.
+          python3 -c '
           from pathlib import Path
           import shlex
           import subprocess
@@ -498,7 +499,7 @@ jobs:
           finally:
               for file in [search_list, default_keychain, *certificates]:
                   file.unlink(missing_ok=True)
-          PYTHON
+          ' "$RUNNER_TEMP"
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash

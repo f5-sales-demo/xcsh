@@ -16,6 +16,14 @@ test -f "$ci_workflow" || fail "CI workflow is missing"
 test -x "$script" || fail "backfill script is not executable"
 test -f "$job_validator" || fail "source-run job validator is missing"
 
+signer="$repo_root/.github/workflows/macos-release-signing.yml"
+if grep -Fq '<<' "$signer"; then
+  fail "release signing must keep Bash here-documents and here-strings off the system disk"
+fi
+if grep -Eq 'mktemp( -d)?\)' "$script" "$0"; then
+  fail "release backfill must pass explicit temporary paths to mktemp"
+fi
+
 verifier="$repo_root/.github/workflows/macos-release-verification.yml"
 assembler="$repo_root/scripts/ci-assemble-verified-macos-release.sh"
 handoff="$repo_root/scripts/ci-macos-release-handoff.py"
@@ -52,7 +60,7 @@ grep -Fq 'jq -e -f "$script_dir/ci-release-source-jobs.jq"' "$qualifier" ||
   fail "source prerequisite qualifier bypasses the required job policy"
 
 (
-  scratch=$(mktemp -d)
+  scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcsh-release.XXXXXXXX")
   trap 'rm -rf -- "$scratch"' EXIT
   arm64="$scratch/downloads/release-binaries-macos-arm64-signed"
   intel="$scratch/downloads/release-binaries-macos-x64-signed"
@@ -125,7 +133,7 @@ if grep -Fq 'gh release create "$tag"' "$script"; then
   fail "draft creation must not depend on a follow-up release-list read"
 fi
 
-invalid_concurrency_assets=$(mktemp -d)
+invalid_concurrency_assets=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcsh-release.XXXXXXXX")
 if XCSH_RELEASE_UPLOAD_CONCURRENCY=5 "$uploader_bash" "$script" f5-sales-demo/xcsh v1.2.3 "$invalid_concurrency_assets" >/dev/null 2>&1; then
   fail "out-of-range upload concurrency was accepted"
 fi
@@ -133,7 +141,7 @@ if XCSH_RELEASE_UPLOAD_CONCURRENCY=parallel "$uploader_bash" "$script" f5-sales-
   fail "non-numeric upload concurrency was accepted"
 fi
 
-behavior_root=$(mktemp -d)
+behavior_root=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcsh-release.XXXXXXXX")
 fake_bin="$behavior_root/bin"
 behavior_assets="$behavior_root/assets"
 valid_jobs=
@@ -500,10 +508,10 @@ if run_uploader_case mutable-publication published-mutable 4 0; then
 fi
 test -f "$behavior_root/mutable-publication/published" || fail "mutable final-state regression never reached publication"
 
-valid_jobs=$(mktemp)
-extra_jobs=$(mktemp)
-failed_jobs=$(mktemp)
-failed_split_jobs=$(mktemp)
+valid_jobs=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcsh-release.XXXXXXXX")
+extra_jobs=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcsh-release.XXXXXXXX")
+failed_jobs=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcsh-release.XXXXXXXX")
+failed_split_jobs=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcsh-release.XXXXXXXX")
 
 jq -n '{jobs: [
   {name: "check", conclusion: "success"},
