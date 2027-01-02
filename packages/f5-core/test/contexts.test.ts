@@ -120,6 +120,10 @@ test("old profile storage and export bundles cannot activate a login profile", a
 		expect(() =>
 			store.prepareImport({ version: 2, tokensMasked: false, contexts: [record] }, { overwrite: false }),
 		).toThrow();
+		expect(() =>
+			store.prepareImport({ version: 3, tokensMasked: false, profiles: [record] }, { overwrite: false }),
+		).toThrow("Expected a v5 connection.");
+		expect(await store.listContexts()).toEqual([]);
 		expect(readdirSync(join(root, "contexts"))).toEqual([`${id}.json`]);
 	} finally {
 		rmSync(root, { recursive: true, force: true });

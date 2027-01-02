@@ -632,7 +632,9 @@ export class ProfileStore {
 			const id = raw?.id;
 			const profile = isContextId(id) && this.#validateContextShape(structuredClone(raw), id);
 			if (!profile)
-				throw new ContextError(`Import entry ${index + 1} is an invalid profile. Expected a v4 connection.`);
+				throw new ContextError(
+					`Import entry ${index + 1} is an invalid profile. Expected a v${CURRENT_SCHEMA_VERSION} connection.`,
+				);
 			if (proposed.has(id)) throw new ContextError(`Import bundle contains duplicate profile ID ${id}.`);
 			proposed.set(id, profile);
 		}

@@ -80,6 +80,8 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 
 	async execute(id: string, params: IamQuery, signal?: AbortSignal): Promise<IamToolResult> {
 		const analysis = this.#preparedAnalyses.get(id);
+		const field = analysis?.selection.field;
+		const accountField = field === "created" || field === "otpEnabled" ? field : undefined;
 		if (params && typeof params === "object" && ("page" in params || "pageSize" in params))
 			return failure("IAM reports now return all matches. Omit page and pageSize.");
 		if (!Value.Check(schema, params)) return failure("Provide a read-only IAM action and supported arguments.");
@@ -108,7 +110,7 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 						]);
 						if (shown.has(reportKey)) return;
 					}
-					if (binding && isIamFollowUp(this.session.getActiveHumanQuestion?.() ?? "")) {
+					if (!accountField && binding && isIamFollowUp(this.session.getActiveHumanQuestion?.() ?? "")) {
 						const previous = findIamReport(this.session.getSessionManager?.().getBranch() ?? [], binding);
 						const reused = previous && reuseIamList(previous, params);
 						if (reused) return reused;
@@ -122,7 +124,7 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 						)
 							return { ...previous, reused: true };
 					}
-					const report = await readIamReport(params, scope, get, signal);
+					const report = await readIamReport(params, scope, get, signal, undefined, { accountField });
 					const context = consoleContext(snapshot);
 					const collections = report.collection ? [report.collection] : iamCollectionNames;
 					const consoleLinks = collections.flatMap(
