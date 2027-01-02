@@ -2066,6 +2066,73 @@ test.each([
 	}
 });
 
+test("publishes only Support status and update time without comments or model requests", async () => {
+	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false, ["xcsh_support"]);
+	const { session } = fixture;
+	const origin = "https://support-fixture.console.ves.volterra.io";
+	const detail = "/api/web/namespaces/system/customer_supports/";
+	const update = "2026-12-30T16:20:00Z";
+	applySavedFixture(session, origin, "synthetic-support-token");
+	const requests: string[] = [];
+	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async (input: string | URL | Request, init?: RequestInit) => {
+				const path = new URL(String(input)).pathname;
+				requests.push(path);
+				expect(init?.method).toBe("GET");
+				if (path === detail + "8148") return Response.json({}, { status: 403 });
+				if (path !== detail + "8146" && path !== detail + "8147") return Response.json({}, { status: 404 });
+				return Response.json({
+					metadata: { name: "private-support-object" },
+					spec: {
+						tp_id: path.split("/").at(-1),
+						status: "STATUS_OPEN",
+						updated_at: path.endsWith("8146") ? update : "PRIVATE_INVALID_UPDATE",
+						created_at: "2026-12-01T00:00:00Z",
+						subject: "PRIVATE_SUPPORT_SUBJECT",
+						description: "PRIVATE_SUPPORT_DESCRIPTION",
+						product_data: "PRIVATE_PRODUCT_DATA",
+					},
+				});
+			},
+			{ preconnect() {} },
+		),
+	);
+	const modelCalls: string[] = [];
+	session.agent.streamFn = model => {
+		modelCalls.push(model.id);
+		return fixtureStream(fixtureReply(model, [{ type: "text", text: "Unexpected model request." }]));
+	};
+	const published: unknown[] = [];
+	const unsubscribe = session.subscribe(event => {
+		if (event.type === "tool_execution_end" && event.toolName === "xcsh_support") {
+			published.push(event.result);
+		}
+	});
+	try {
+		for (const id of ["8146", "8147", "8148"]) {
+			await session.prompt("Show the status and last update for Support case " + id + ".");
+		}
+		expect(requests).toEqual([detail + "8146", detail + "8147", detail + "8148"]);
+		expect(modelCalls).toEqual([]);
+		expect(published).toHaveLength(3);
+		expect(published[0]).toMatchObject({
+			content: [{ type: "text", text: "Case 8146\nStatus · Open\nLast update · " + update }],
+			details: { action: "status", caseId: "8146", status: "Open", updatedAt: update },
+		});
+		expect(published[1]).toMatchObject({
+			content: [{ type: "text", text: "Case 8147\nStatus · Open\nLast update · Unavailable" }],
+			isWarning: true,
+		});
+		expect(JSON.stringify(published[2])).toContain("HTTP 403");
+		expect(JSON.stringify(published)).not.toMatch(/PRIVATE_|private-support-object|2026-12-01T00:00:00Z/);
+	} finally {
+		unsubscribe();
+		fetchSpy.mockRestore();
+		await fixture.close();
+	}
+});
+
 test("summarizes filtered Support cases inline and resolves follow-up ticket references", async () => {
 	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false, ["xcsh_support"]);
 	const { session, tiers } = fixture;

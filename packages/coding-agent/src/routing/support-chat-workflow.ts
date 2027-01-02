@@ -10,7 +10,8 @@ export interface SupportWorkflowReference {
 type SupportCaseAction = "open" | "reply" | "verify" | "verify-quota";
 type SupportWorkflow =
 	| { action: "overview"; listQuestion: string; limit: number }
-	| { action: SupportCaseAction; caseId?: string };
+	| { action: SupportCaseAction; caseId?: string }
+	| { action: "status"; caseId: string };
 
 const collection = /\b(?:support (?:tickets|cases|requests)|tickets|cases)\b/i;
 const verification =
@@ -22,6 +23,12 @@ const verifyReference =
 const fix =
 	/\b(?:fix(?:ed)?|resolv(?:ed|ution)|recover(?:ed|y)|work(?:ing|s) (?:now|again)|(?:the|reported) change)\b/i;
 const explicitTicket = /\b(?:case|ticket|support request)\s+(?:(?:number|no\.?)\s+)?#?(\d{1,20})(?![\w-])/gi;
+const statusProjection = String.raw`(?:(?:the )?status and (?:the )?last update(?: time)?|(?:the )?last update(?: time)? and (?:the )?status)`;
+const statusTicket = String.raw`(?:(?:F5 XC|F5|XC) )?(?:Support (?:case|ticket|request)|case|ticket) (?:(?:number|no\.?) )?#?\d{1,20}`;
+const statusQuestion = new RegExp(
+	String.raw`^(?:(?:can|could|would) you )?(?:please )?(?:show(?: me)?|read|report|check|give(?: me)?|what(?:['’]s| is| are)) (?:only )?(?:${statusProjection} (?:for|of|on) ${statusTicket}|${statusTicket}(?:['’]s)? (?:only )?${statusProjection})(?: only)?[.!?]*$`,
+	"i",
+);
 const ordinal = /\b(?:first|second|third|1st|2nd|3rd)(?=\s+(?:one|(?:support )?(?:case|ticket|request))\b)/i;
 const ordinalIndex: Record<string, number> = { first: 0, "1st": 0, second: 1, "2nd": 1, third: 2, "3rd": 2 };
 const countWords: Record<string, number> = { one: 1, two: 2, three: 3 };
@@ -54,10 +61,11 @@ export function prepareSupportWorkflow(
 ): SupportWorkflow | undefined {
 	const input = supportReadQuestion(question);
 	if (!input) return;
+	const ids = [...new Set(Array.from(input.matchAll(explicitTicket), match => match[1]))];
+	if (ids.length === 1 && statusQuestion.test(input)) return { action: "status", caseId: ids[0] };
 	const collectionSummary = overview(input);
 	if (collectionSummary) return collectionSummary;
 
-	const ids = [...new Set(Array.from(input.matchAll(explicitTicket), match => match[1]))];
 	const ordinalMatch = ordinal.exec(input);
 	const followUpNumber = reference?.awaitingAction && /^#?(\d{1,20})[.!?]*$/.exec(input)?.[1];
 	const caseId =
