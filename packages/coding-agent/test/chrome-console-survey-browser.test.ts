@@ -4366,7 +4366,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 	async prefix => {
 		const controller = new AbortController();
 		const csd = "/web/workspaces/client-side-defense/namespaces/{ns}/";
-		const cdn = "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/";
+		const cdn = "/web/workspaces/content-delivery-network/namespaces/{ns}/";
 		const auditReads = [
 			"/api/data/namespaces/default/audit_logs",
 			"/api/data/namespaces/default/audit_logs/aggregation",
@@ -4427,12 +4427,20 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 				},
 				{ template: csd + "notifications/audit_logs", namespace, label: "Audit Logs", reads: auditReads },
 				{ template: csd + "workspace-info/about", namespace, label: "About" },
-				{ template: cdn + "alert_config/alert_policies", namespace, label: "Alert Policies" },
-				{ template: cdn + "alert_config/active_alert_policies", namespace, label: "Active Alert Policies" },
-				{ template: cdn + "alert_config/alert_receivers", namespace, label: "Alert Receivers" },
-				{ template: cdn + "cdn_cache_rule", namespace, label: "CDN Cache Rules" },
-				{ template: cdn + "cdn_enabled_http_lbs", namespace, label: "CDN Enabled HTTP LBs" },
-				{ template: cdn + "distributions", namespace, label: "CDN Distributions" },
+				{
+					template: cdn + "notifications/alerts",
+					namespace,
+					label: "Alerts",
+					reads: namespace === "shared" ? [] : [alertsRead],
+				},
+				{ template: cdn + "notifications/audit_logs", namespace, label: "Audit Logs", reads: auditReads },
+				{ template: cdn + "workspace-info/about", namespace, label: "About" },
+				{ template: cdn + "manage/alert_config/alert_policies", namespace, label: "Alert Policies" },
+				{ template: cdn + "manage/alert_config/active_alert_policies", namespace, label: "Active Alert Policies" },
+				{ template: cdn + "manage/alert_config/alert_receivers", namespace, label: "Alert Receivers" },
+				{ template: cdn + "manage/cdn_cache_rule", namespace, label: "CDN Cache Rules" },
+				{ template: cdn + "manage/cdn_enabled_http_lbs", namespace, label: "CDN Enabled HTTP LBs" },
+				{ template: cdn + "manage/distributions", namespace, label: "CDN Distributions" },
 			]),
 			{
 				template: bot + "manage/saved_filters",
@@ -4490,7 +4498,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 				if (showWorkspace) {
 					if (current.template.startsWith(bot)) heading = "Bot and Risk Management";
 					if (current.template.startsWith(cdn)) heading = "Content Delivery Network";
-					if (current.template.endsWith("/about")) heading = "Client-Side Defense";
+					if (current.template === csd + "workspace-info/about") heading = "Client-Side Defense";
 				}
 				return new Response(
 					`<main><h1>${heading}</h1>${crumbs}<span class="breadcrumb-item">${showMarker ? current.label : "Other"}</span></main>
@@ -4567,6 +4575,11 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 				showMarker = false;
 				expect((await open()).result.outcome).toBe("inconclusive");
 				showMarker = true;
+				current = cases.find(entry => entry.template === cdn + "notifications/audit_logs")!;
+				refused = [auditReads[0]!];
+				expect((await open()).result.outcome).toBe("inconclusive");
+				refused = [...auditReads, "/api/config/namespaces/default/unrelated"];
+				expect((await open()).result.outcome).toBe("inconclusive");
 				current = cases.find(entry => entry.template.endsWith("/cdn_cache_rule"))!;
 				refused = [];
 				showMarker = false;
@@ -4588,7 +4601,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 			proxy.close();
 		}
 	},
-	90_000,
+	120_000,
 );
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
