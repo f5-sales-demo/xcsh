@@ -190,13 +190,16 @@ hidden command pending. These internal safeguards must preserve extension callba
 
 ## How do confirmation and review screens work?
 
-Enter from a browse list opens details; it must not install, remove, or toggle the selected item.
-Details list only actions backed by a persistent manager operation.
+When a browse list binds Enter to an operation, display the action and its target. Use Enter
+to open details when the selected row has no primary operation. Details list actions backed by
+the manager.
 
-Installation review identifies the source, destination scope, and declared prerequisites before an
-install action is available. Removal confirmation starts on `Cancel removal`, not on the destructive
-choice. A bulk action is a visible row such as `Review recommended setup…`; its review lists every
-affected plugin, the destination scope, prerequisite commands, and partial failures.
+An installation review identifies the source, destination scope, and declared prerequisites.
+A removal confirmation starts on `Cancel removal`.
+
+In the plugin manager, **Install recommended plugins** starts a user-scope batch installation.
+F2 opens the batch details with the destination scope and prerequisites. The result shows
+completed installations, items that still need setup, and partial failures.
 
 Clipboard reviews identify the source and replacement effect without reading existing clipboard data.
 Explain that clipboard-history services may retain the text. Wait for the backing copy operation;
