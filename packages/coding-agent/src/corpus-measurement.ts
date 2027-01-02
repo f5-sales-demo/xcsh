@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { BUILD_INFO } from "./internal-urls/build-info.generated";
-import { isOfflineMeasurementDocsUrl, parseMeasurementDocsUrl } from "./internal-urls/measurement-docs";
+import { isOfflineMeasurementDocsUrl } from "./internal-urls/measurement-docs";
+import { parseInternalUrl } from "./internal-urls/parse";
 import { PUBLIC_CITATION_SOURCES } from "./internal-urls/public-citation-destinations.generated";
 
 export function validateCorpusMeasurementRequests(input: unknown): string[] {
 	if (!Array.isArray(input) || !input.length || input.length > 10000 || input.some(uri => typeof uri !== "string"))
 		throw new Error("Corpus measurement requires one to 10000 offline corpus URIs");
 	for (const uri of input) {
-		const parsed = parseMeasurementDocsUrl(uri);
+		const parsed = parseInternalUrl(uri);
 		const offline =
 			parsed.rawHost === "api-spec" ||
 			parsed.rawHost === "api-catalog" ||
@@ -50,7 +51,7 @@ export async function runCorpusMeasurement(file: string): Promise<string> {
 	const { InternalDocsProtocolHandler } = await import("./internal-urls/xcsh-protocol");
 	const handler = new InternalDocsProtocolHandler();
 	const results = await measureCorpusRequests(JSON.parse(input.toString("utf8")), uri =>
-		handler.resolve(parseMeasurementDocsUrl(uri)),
+		handler.resolve(parseInternalUrl(uri)),
 	);
 	return JSON.stringify({
 		schema_version: 1,

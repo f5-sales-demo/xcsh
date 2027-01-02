@@ -43,5 +43,6 @@ test("measurement never accepts oversized or non-deterministic complete response
 test("request preflight rejects malformed input before index materialization", () => {
 	expect(() => validateTerraformMeasurementRequests(["file:///tmp/fixture"])).toThrow("Terraform documentation");
 	expect(() => validateTerraformMeasurementRequests([search, "https://example.invalid"])).toThrow();
+	expect(() => validateTerraformMeasurementRequests(["xcsh://terraform-documentation/"])).toThrow();
 	expect(validateTerraformMeasurementRequests([search])).toEqual([search]);
 });

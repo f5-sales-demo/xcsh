@@ -144,8 +144,7 @@ expected_resources = [
     "xcsh://docs/f5/docs-cloud-f5-com/administration/assets/9b018ba3f71b1f3a7068267cb30fefe9362cfa13e8fd90e1f14e6c67fbfe480c.svg",
 ]
 actual_resources = [entry["resource"] for entry in trace if "resource" in entry]
-legacy_resources = [uri.replace("xcsh://docs/f5/", "xcsh://documentation/", 1) for uri in expected_resources]
-assert actual_resources in (expected_resources, legacy_resources), trace
+assert actual_resources == expected_resources, trace
 for entry in trace[1:3]:
     assert entry.get("title") == "Create Web Application Firewall", entry
     assert entry.get("source") == "docs-cloud-f5-com", entry

@@ -27,4 +27,4 @@ GPT-6 Sol at low reasoning completed five measured runs for each documentation s
 - tools-disabled disclosure without a fabricated answer; and
 - a two-turn DNS documentation flow that re-read the exact pinned document on follow-up.
 
-A live probe initially found that an explicit documentation URL containing a `limit` query parameter could trigger API-catalog preflight. The classifier now treats `xcsh://documentation/` as an explicit documentation route, and its regression test passes while the frozen API benchmark remains unchanged.
+A live probe initially found that an explicit documentation URL containing a `limit` query parameter could trigger API-catalog preflight. The classifier now treats `xcsh://docs/f5/` as an explicit documentation route, and its regression test passes while the frozen API benchmark remains unchanged.

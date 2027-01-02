@@ -8,9 +8,8 @@ test("installed corpus measurement restricts reads to offline corpus routes", ()
 	expect(() =>
 		validateCorpusMeasurementRequests(["xcsh://docs/terraform/release/v1.2.3/documentation/index.md"]),
 	).toThrow();
-	expect(validateCorpusMeasurementRequests(["xcsh://documentation/", "xcsh://terraform-documentation/"])).toHaveLength(
-		2,
-	);
+	for (const uri of ["xcsh://documentation/", "xcsh://terraform-documentation/"])
+		expect(() => validateCorpusMeasurementRequests([uri])).toThrow("offline corpus URIs");
 	expect(
 		validateCorpusMeasurementRequests([
 			"xcsh://docs/f5/",
