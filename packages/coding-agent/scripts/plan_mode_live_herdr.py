@@ -96,6 +96,24 @@ def journal_entries(content: str) -> list[dict]:
     ]
 
 
+def live_arguments(root: str, tools: str) -> list[str]:
+    """Use an isolated project, journal, and tool list for a live replay."""
+    return [
+        "--cd",
+        root,
+        "--session-dir",
+        root + "/sessions",
+        "--tools",
+        tools,
+        "--no-lsp",
+        "--no-memories",
+        "--no-extensions",
+        "--no-skills",
+        "--no-rules",
+        "--no-title",
+    ]
+
+
 def run(args: argparse.Namespace, prompt: str) -> dict:
     """Drive one approval with the real composer and inspect the work turn."""
     with workspace(args.ssh) as root:
@@ -103,18 +121,7 @@ def run(args: argparse.Namespace, prompt: str) -> dict:
             args.executable,
             "--model-family",
             args.family,
-            "--cd",
-            root,
-            "--session-dir",
-            root + "/sessions",
-            "--tools",
-            "read",
-            "--no-lsp",
-            "--no-memories",
-            "--no-extensions",
-            "--no-skills",
-            "--no-rules",
-            "--no-title",
+            *live_arguments(root, "read"),
         ]
         pane = json.loads(
             herdr(

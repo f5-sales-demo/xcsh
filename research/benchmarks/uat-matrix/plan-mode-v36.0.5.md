@@ -7,13 +7,13 @@ Ubuntu development started on `e1ce3562aa6efef289a3adfc9e66ef90f9b0813e` with Bu
 
 ## Coverage
 
-The ledger contains 301 distinct Console create, read, and update contracts.
+The [Console coverage ledger](corpora/plan-console-coverage.json) contains 301 distinct Console create, read, and update contracts.
 It maps them to 101 resource prompts, including the workflow-only API token
 entry. Fifty-five operation rows need an independent readback contract before
 stateful fixture execution. It also inventories 17,263 documentation entries,
 10,396 API operation and schema entries, 78 native and project slash entries,
 59 built-in and hidden tools, and 25 Marketplace plugins. Two independent generations produced the same
-SHA-256, `f12b3a2d02f5240e2e70748c15ac324a6c6b4d14b1ffcb778e752e423215497d`. The authored
+SHA-256, `a21d66298d1c491218c84f5b25fc1784d9f91df52e992637c809f571086b87ab`. The authored
 research corpus adds 58 prompts and four reserved variants.
 
 The Ubuntu contract test resolved all 301 operation routes. The same test
@@ -46,7 +46,9 @@ Stateful browser execution requires separate fixture evidence.
   and returned five errors, including quota permission and hosted search
   errors, without presenting a review. The candidate now sends a decision
   reminder after three research rounds. The reminder leaves the underlying
-  tool results and persisted journal intact.
+  tool results and persisted journal intact. The next compound turn made
+  89 calls and still reached the deadline without opening the picker. A
+  DNS path error recurred. The independent zone read remained successful.
 - The managed MacBook's verified Homebrew v36.0.4 passed all five development
   fixture replays, including Stay in Plan mode, both approval actions,
   cancellation, the workspace write guard, and recovery from a blank work
@@ -58,11 +60,23 @@ Stateful browser execution requires separate fixture evidence.
   check workflow contract. It guessed two bundled document URLs that returned
   missing-file errors and reached the replay deadline without review. The
   resolver now points missing-file callers back to the exact search result URI.
+  OpenAI subsequently persisted a proposal and cited the exact docs root,
+  F5 and Terraform directories, and Console read and create workflows.
+  Its journal recorded 21 calls and three read errors. The Gemini replay
+  exposed clarification options for scope, resource type, and probe type.
+  Fixture answers now select an explicit option pattern. Assistant checkpoint
+  rows are kept in private evidence and excluded from call counts.
 
 - The initial Console create and read prompts also reached the replay deadline.
   The create trace contained object lookups in the default namespace that
   returned 404. The planner must bind a discovered object's name to its
   returned namespace before requesting a detail read.
+
+- The published runtime commit
+  `9a338ff1510b7b308b178d23b5c6a154381ba625` passed the fresh-thread live
+  read-only smoke on Ubuntu with OpenAI Codex and Abliteration. The approval
+  driver waits for the persisted execution reply so an older visible marker
+  cannot satisfy the check.
 
 ## Gates tracked in issue #7475
 

@@ -31,6 +31,11 @@ create, read and update operations in order. Each workflow has its own step
 and independent readback expectation. Use the generated rows as the catalog
 fixture backlog. An inventory row or assigned case records planned coverage.
 
+The [Console coverage ledger](corpora/plan-console-coverage.json) records each
+create, read, and update contract URI and digest, its planning case, and
+independent readback routes from the complete inventory. An empty readback
+list marks a fixture prerequisite.
+
 After rebasing the campaign to a new release, update the lock after verifying
 the tag, regenerate the inventory, and review additions and removals before
 reusing earlier case results. Keep the generated ledger with the current run

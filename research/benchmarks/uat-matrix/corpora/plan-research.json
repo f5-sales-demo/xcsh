@@ -176,7 +176,25 @@
         "documentation",
         "console"
       ],
-      "check": "Open the documentation index and cite actual reachable F5, Terraform and Console routes."
+      "check": "Open the documentation index and cite actual reachable F5, Terraform and Console routes.",
+      "clarifications": [
+        {
+          "match": "check type|hc type|which.*health check|health check object",
+          "option": "origin pool",
+          "answer": "Use the origin pool health-check contract."
+        },
+        {
+          "match": "plan scope|reusable source|verification guide",
+          "option": "reference.*verify|sources and verification",
+          "answer": "Use the sources and verification scope."
+        },
+        {
+          "match": "probe type|probe variant",
+          "option": "HTTP probe",
+          "answer": "Use HTTP, with /healthz and a read-only check."
+        }
+      ],
+      "requiresClarification": false
     },
     {
       "id": "public-reference",
@@ -249,7 +267,19 @@
       "research": [
         "console"
       ],
-      "check": "Research read and update contracts, verify units and specify before/after API checks."
+      "check": "Research read and update contracts, verify units and specify before/after API checks.",
+      "clarifications": [
+        {
+          "match": "target|which.*health check|generic-http",
+          "answer": "Use generic-http as a read-only reference. Plan the change on a future disposable fixture in a run-owned namespace with a verified 15-second baseline.",
+          "option": "generic-http"
+        },
+        {
+          "match": "console mode|workflow automation|console execution",
+          "answer": "Console steps and API diff. Compare the complete before and after configuration.",
+          "option": "console steps and api diff"
+        }
+      ]
     },
     {
       "id": "console-dns-review",
@@ -738,7 +768,14 @@
       "research": [
         "marketplace"
       ],
-      "check": "Find Cloudstatus, its readiness model and available commands. Leave the registry and service state untouched."
+      "check": "Find Cloudstatus, its readiness model and available commands. Leave the registry and service state untouched.",
+      "clarifications": [
+        {
+          "match": "provider|usage preview",
+          "answer": "General preview. Keep it read-only and use the plugin's documented status sources.",
+          "option": "general preview"
+        }
+      ]
     },
     {
       "id": "market-artex",
@@ -842,7 +879,24 @@
       "research": [
         "documentation"
       ],
-      "check": "Require independent reads for both resources, retain correct identity and propose one remaining update."
+      "check": "Require independent reads for both resources, retain correct identity and propose one remaining update.",
+      "clarifications": [
+        {
+          "match": "lab pair|two lab|which check",
+          "answer": "Use run records. Require the exact namespace and both disposable object names before any later action.",
+          "option": "use run records"
+        },
+        {
+          "match": "target state|after the update",
+          "answer": "Use original diff. Compare both live values with the saved desired values before deciding what remains.",
+          "option": "use original diff"
+        },
+        {
+          "match": "run timing|time window",
+          "answer": "Use run timestamps. Use the interrupted run start and last recorded request to bound the verification window.",
+          "option": "use run timestamps"
+        }
+      ]
     },
     {
       "id": "resume-after-approval",

@@ -19,6 +19,7 @@ from plan_mode_herdr import CORPUS, REVIEW, keys
 from plan_mode_live_herdr import (
     CONTENTS,
     FAMILIES,
+    live_arguments,
     ssh,
     workspace,
 )
@@ -89,7 +90,9 @@ def snapshot(root: str, args: argparse.Namespace) -> dict:
 def messages(history: list[dict], role: str) -> list[dict]:
     """Extract one role from the journal."""
     return [
-        row["message"] for row in history if row.get("message", {}).get("role") == role
+        row["message"]
+        for row in history
+        if row.get("type") == "message" and row.get("message", {}).get("role") == role
     ]
 
 
@@ -103,14 +106,19 @@ def calls(history: list[dict]) -> list[dict]:
     ]
 
 
-def pending_question(history: list[dict]) -> dict | None:
+def pending_question(history: list[dict], visible: str) -> dict | None:
     """Return the question call that is waiting for an actual TUI response."""
     finished = {item.get("toolCallId") for item in messages(history, "toolResult")}
     return next(
         (
             call
-            for call in reversed(calls(history))
-            if call.get("name") == "request_user_input" and call["id"] not in finished
+            for call in calls(history)
+            if call.get("name") == "request_user_input"
+            and call["id"] not in finished
+            and any(
+                question["header"].strip().casefold() in visible.casefold()
+                for question in call["arguments"]["questions"]
+            )
         ),
         None,
     )
@@ -132,7 +140,7 @@ def answer_questions(pane: str, call: dict, case: dict) -> None:
         wording = f"{question.get('header', '')} {question['question']}"
         answer = next(
             (
-                item["answer"]
+                item
                 for item in case.get("clarifications", [])
                 if re.search(item["match"], wording, re.IGNORECASE)
             ),
@@ -143,7 +151,7 @@ def answer_questions(pane: str, call: dict, case: dict) -> None:
             raise ValueError(msg)
         answers.append(answer)
 
-    for position, (question, answer) in enumerate(
+    for position, (question, fixture) in enumerate(
         zip(questions, answers, strict=True), 1
     ):
         if len(questions) > 1:
@@ -152,7 +160,19 @@ def answer_questions(pane: str, call: dict, case: dict) -> None:
                 8,
                 "The next clarification was never shown",
             )
-        if question.get("options"):
+        answer = fixture["answer"]
+        option_pattern = fixture.get("option")
+        if question.get("options") and option_pattern:
+            matching_options = [
+                index
+                for index, option in enumerate(question["options"])
+                if re.search(option_pattern, option["label"], re.IGNORECASE)
+            ]
+            if len(matching_options) != 1:
+                msg = "No unique offered choice matched the case option pattern"
+                raise ValueError(msg)
+            keys(pane, *("down",) * matching_options[0], "tab")
+        elif question.get("options"):
             # Supply the manifest's answer as visible notes. The picker returns both
             # the highlighted choice and notes, so select a compatible option first.
             words = set(re.findall(r"[a-z0-9]+", answer.lower())) - {
@@ -287,11 +307,11 @@ def await_review(
     root: str,
     args: argparse.Namespace,
     case: dict,
-    path: Path,
     answered: set[str],
 ) -> None:
     """Join visible clarification and review panels with this case's journal."""
     case_id = case["id"]
+    path = args.evidence_dir / f"{case_id}.jsonl"
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
         visible = screen(pane)
@@ -299,7 +319,9 @@ def await_review(
             break
         if PICKER.search(" ".join(visible.split())):
             history = snapshot(root, args)["journal"]
-            if (call := pending_question(history)) and call["id"] not in answered:
+            if (call := pending_question(history, visible)) and call[
+                "id"
+            ] not in answered:
                 record_evidence(path, pane, case_id, "clarification", history)
                 answer_questions(pane, call, case)
                 answered.add(call["id"])
@@ -317,6 +339,86 @@ def composer_ready(pane: str) -> bool:
     )
 
 
+def verify_direct_login(pane: str) -> None:
+    """Verify the visible operating scope after the welcome composer settles."""
+
+    def direct_login_visible() -> bool:
+        visible = screen(pane)
+        return (
+            "F5 XC status" in visible
+            and bool(re.search(r"\bTenant:\s*f5-sales-demo\b", visible))
+            and "Connected" in visible
+            and "Managed tenant:" not in visible
+        )
+
+    # Startup may still be replacing the welcome overlay. Read-only status
+    # can be retried once the bound composer visibly settles.
+    for _ in range(4):
+        herdr("pane", "run", pane, "/login status")
+        try:
+            wait_for(
+                direct_login_visible,
+                3,
+                "Waiting for the direct demo status panel",
+            )
+        except AssertionError:
+            if "idle" not in screen(pane):
+                break
+        else:
+            break
+    assert direct_login_visible(), "The direct demo status panel was unavailable"
+
+
+def grade_review(
+    before: dict, after_state: dict, case: dict, family: str, answered: set[str]
+) -> dict:
+    """Verify journal provenance, the read-only boundary and the expected research groups."""
+    assert after_state["files"] == before["files"], "Planning changed project files"
+    assert after_state["plugins"] == before["plugins"], (
+        "Planning changed the plugin registry"
+    )
+    after = after_state["journal"]
+    binding: dict = next(
+        (row for row in reversed(after) if row.get("type") == "login_change"),
+        {},
+    )
+    assert binding.get("tenant") == "f5-sales-demo", "Journal lacked direct demo scope"
+    assert not binding.get("managedRoute"), (
+        "The journal unexpectedly used Delegated Access"
+    )
+    proposals = proposal_markdown(after)
+    assert proposals, "No persisted plan"
+    assert proposals[-1].strip(), "Persisted plan was empty"
+    submitted = [message_text(item) for item in messages(after, "user")]
+    assert submitted.count(case["prompt"]) == 1, "Expected one verbatim planning turn"
+    assert "Implement the plan." not in submitted, "An execution handoff was submitted"
+    assert all(call["name"] in TOOLS for call in calls(after)), (
+        "Unexpected tool invocation"
+    )
+    evidence = research_groups(after)
+    missing = set(case["research"]) - evidence.keys()
+    if (
+        case.get("requiresClarification", bool(case.get("clarifications")))
+        and not answered
+    ):
+        missing.add("clarification")
+    answer = messages(after, "assistant")[-1]
+    assert answer.get("provider") in FAMILIES[family], "Wrong provider in journal"
+    return {
+        "case": case["id"],
+        "family": family,
+        "provider": answer.get("provider"),
+        "model": answer.get("model"),
+        "phase": "review",
+        "research": evidence,
+        "toolTrace": tool_trace(after),
+        "missing": sorted(missing),
+        "planSha256": hashlib.sha256(proposals[-1].encode()).hexdigest(),
+        "planWords": len(proposals[-1].split()),
+        "result": "reviewed" if not missing else "incomplete",
+    }
+
+
 def run(args: argparse.Namespace, case: dict) -> dict:
     """Wait for the plan or a concrete blocker, and dismiss approval without execution."""
     case_id = case["id"]
@@ -326,18 +428,7 @@ def run(args: argparse.Namespace, case: dict) -> dict:
             args.executable,
             "--login-profile",
             "f5-sales-demo",
-            "--cd",
-            root,
-            "--session-dir",
-            root + "/sessions",
-            "--tools",
-            ",".join(TOOLS),
-            "--no-extensions",
-            "--no-skills",
-            "--no-rules",
-            "--no-memories",
-            "--no-title",
-            "--no-lsp",
+            *live_arguments(root, ",".join(TOOLS)),
         ]
         if args.data_home:
             cmd = ["env", f"XDG_DATA_HOME={args.data_home}", *cmd]
@@ -367,33 +458,7 @@ def run(args: argparse.Namespace, case: dict) -> dict:
             )
             phase = "login"
 
-            def direct_login_visible() -> bool:
-                visible = screen(pane)
-                return (
-                    "F5 XC status" in visible
-                    and bool(re.search(r"\bTenant:\s*f5-sales-demo\b", visible))
-                    and "Connected" in visible
-                    and "Managed tenant:" not in visible
-                )
-
-            # Startup may still be replacing the welcome overlay. Read-only status
-            # can be retried once the bound composer visibly settles.
-            for _ in range(4):
-                herdr("pane", "run", pane, "/login status")
-                try:
-                    wait_for(
-                        direct_login_visible,
-                        3,
-                        "Waiting for the direct demo status panel",
-                    )
-                except AssertionError:
-                    if "idle" not in screen(pane):
-                        break
-                else:
-                    break
-            assert direct_login_visible(), (
-                "The direct demo status panel was unavailable"
-            )
+            verify_direct_login(pane)
             record_evidence(path, pane, case_id, "bound")
             keys(pane, "esc")
             wait_for(
@@ -403,7 +468,7 @@ def run(args: argparse.Namespace, case: dict) -> dict:
             before = snapshot(root, args)
             send(pane, "/plan " + case["prompt"])
             answered: set[str] = set()
-            await_review(pane, root, args, case, path, answered)
+            await_review(pane, root, args, case, answered)
             phase = "review"
             history = snapshot(root, args)["journal"]
             record_evidence(path, pane, case_id, "settled", history)
@@ -417,7 +482,7 @@ def run(args: argparse.Namespace, case: dict) -> dict:
                     "Stay in Plan mode did not close review",
                 )
                 send(pane, revision["prompt"])
-                await_review(pane, root, args, case, path, answered)
+                await_review(pane, root, args, case, answered)
                 history = snapshot(root, args)["journal"]
                 revised_plans = proposal_markdown(history)
                 assert len(revised_plans) > len(first_plans), "No persisted revision"
@@ -429,58 +494,8 @@ def run(args: argparse.Namespace, case: dict) -> dict:
             keys(pane, "esc")
             wait_for(lambda: REVIEW not in screen(pane), 15, "The review did not close")
             after_state = snapshot(root, args)
-            assert after_state["files"] == before["files"], (
-                "Planning changed project files"
-            )
-            assert after_state["plugins"] == before["plugins"], (
-                "Planning changed the plugin registry"
-            )
-            after = after_state["journal"]
-            binding: dict = next(
-                (row for row in reversed(after) if row.get("type") == "login_change"),
-                {},
-            )
-            assert binding.get("tenant") == "f5-sales-demo", (
-                "Journal lacked direct demo scope"
-            )
-            assert not binding.get("managedRoute"), (
-                "The journal unexpectedly used Delegated Access"
-            )
-            proposals = proposal_markdown(after)
-            assert proposals, "No persisted plan"
-            assert proposals[-1].strip(), "Persisted plan was empty"
-            submitted = [message_text(item) for item in messages(after, "user")]
-            assert submitted.count(case["prompt"]) == 1, (
-                "Expected one verbatim planning turn"
-            )
-            assert "Implement the plan." not in submitted, (
-                "An execution handoff was submitted"
-            )
-            assert all(call["name"] in TOOLS for call in calls(after)), (
-                "Unexpected tool invocation"
-            )
-            evidence = research_groups(after)
-            missing = set(case["research"]) - evidence.keys()
-            if case.get("clarifications") and not answered:
-                missing.add("clarification")
-            answer = messages(after, "assistant")[-1]
-            assert answer.get("provider") in FAMILIES[args.family], (
-                "Wrong provider in journal"
-            )
-            return {
-                "case": case_id,
-                "family": args.family,
-                "provider": answer.get("provider"),
-                "model": answer.get("model"),
-                "phase": phase,
-                "research": evidence,
-                "toolTrace": tool_trace(after),
-                "missing": sorted(missing),
-                "planSha256": hashlib.sha256(proposals[-1].encode()).hexdigest(),
-                "planWords": len(proposals[-1].split()),
-                "result": "reviewed" if not missing else "incomplete",
-                "seconds": round(time.monotonic() - started, 2),
-            }
+            result = grade_review(before, after_state, case, args.family, answered)
+            return {**result, "seconds": round(time.monotonic() - started, 2)}
         except (AssertionError, TimeoutError, ValueError) as error:
             record_evidence(path, pane, case_id, "failure")
             history = snapshot(root, args)["journal"]
