@@ -154,10 +154,36 @@ def run(args: argparse.Namespace, prompt: str) -> dict:
             if args.approval == "fresh":
                 keys(pane, "down")
             keys(pane, "enter")
+
+            def completed_handoff() -> bool:
+                visible = screen(pane)
+                if RECORD not in visible or "idle" not in visible:
+                    return False
+                for path, log in state(root, args.ssh)["journals"].items():
+                    if (path == source) == (args.approval == "fresh"):
+                        continue
+                    records = [
+                        row["message"]
+                        for row in journal_entries(log)
+                        if row.get("type") == "message"
+                    ]
+                    if (
+                        records
+                        and records[-1]["role"] == "assistant"
+                        and RECORD in message_text(records[-1])
+                        and any(
+                            item["role"] == "user"
+                            and message_text(item) == "Implement the plan."
+                            for item in records
+                        )
+                    ):
+                        return True
+                return False
+
             wait_for(
-                lambda: RECORD in screen(pane) and "idle" in screen(pane),
+                completed_handoff,
                 120,
-                "The automatic execution turn did not report the fixture record",
+                "The automatic execution turn did not persist the fixture result",
             )
             after = state(root, args.ssh)
             assert after["fixture"] == CONTENTS

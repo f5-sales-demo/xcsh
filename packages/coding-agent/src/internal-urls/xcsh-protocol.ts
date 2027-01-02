@@ -110,6 +110,7 @@ export function isTenantReadableDocumentation(input: string): boolean {
 	if (host === API_CATALOG_HOST) return true;
 	if (host === DOCS_HOST) {
 		const pathname = url.rawPathname ?? url.pathname;
+		if (pathname === "" || pathname === "/") return !url.search;
 		return /^\/(?:f5|terraform)(?:\/|$)/.test(pathname) && !/^\/terraform\/release(?:\/|$)/.test(pathname);
 	}
 	if (referenceGuides.has(host)) return true;
@@ -570,6 +571,10 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			};
 		}
 
+		if (host === DOCS_HOST && !url.search && ["", "/"].includes(url.rawPathname ?? url.pathname)) {
+			return this.#listDocs(url);
+		}
+
 		if (host === DOCS_HOST && /^\/terraform\/release(?:\/|$)/.test(url.rawPathname ?? url.pathname)) {
 			return this.#providerDocumentation.resolve(url);
 		}
@@ -676,6 +681,8 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			fleetEntry,
 			apiSpecEntry,
 			apiCatalogEntry,
+			"- [console/](xcsh://console/) — Console resource, form and workflow contracts",
+			"- [plugin/](xcsh://plugin/) — installed plugin capabilities and documentation",
 			`- [${API_TOOL_REFERENCE_HOST}](${SCHEME_PREFIX}${API_TOOL_REFERENCE_HOST}) — XC API payload examples`,
 			"- [terraform-workflow](xcsh://terraform-workflow) — Terraform evidence and configuration workflow",
 			documentationEntry,

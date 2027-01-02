@@ -5,6 +5,7 @@ import type { RuntimeBuildInfo } from "../../src/internal-urls/build-info-runtim
 import { EMBEDDED_DOC_FILENAMES } from "../../src/internal-urls/docs-index.generated";
 import extensionApiContent from "../../src/internal-urls/extension-api.md" with { type: "text" };
 import { EXTENSION_TOOL_REFERENCE } from "../../src/internal-urls/extension-tools.generated";
+import { isTenantReadableDocumentation } from "../../src/internal-urls/xcsh-protocol";
 
 function injectedInfo(overrides: Partial<RuntimeBuildInfo> = {}): RuntimeBuildInfo {
 	return {
@@ -236,6 +237,14 @@ describe("canonical awareness routes", () => {
 });
 
 describe("xcsh:// root listing", () => {
+	it.each(["xcsh://docs", "xcsh://docs/"])("opens the documentation index at %s", async uri => {
+		const router = createRouter();
+		const expected = await router.resolve("xcsh://");
+		expect((await router.resolve(uri)).content).toBe(expected.content);
+		expect(isTenantReadableDocumentation(uri)).toBe(true);
+		expect(isTenantReadableDocumentation("xcsh://docs/terraform/release")).toBe(false);
+	});
+
 	it("advertised count equals the number of entries actually listed", async () => {
 		const resource = await createRouter().resolve("xcsh://");
 		const advertised = Number(resource.content.match(/^(\d+) files available:$/m)?.[1]);

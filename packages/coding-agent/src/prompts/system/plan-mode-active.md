@@ -23,6 +23,7 @@ You may explore and execute **non-mutating** actions that improve the plan. You 
 Actions that gather truth, reduce ambiguity, or validate feasibility without changing repo-tracked state. Examples:
 
 * Reading or searching files, configs, schemas, types, manifests, and docs
+* Researching F5 Console forms and workflows through `xcsh://console/`. Running a browser workflow requires implementation approval, including workflows labeled read.
 * Static analysis, inspection, and repo exploration
 * Dry-run style commands when they do not edit repo-tracked files
 * Tests, builds, or checks that may write to caches or build artifacts (for example, `target/`, `.cache/`, or snapshots) so long as they do not edit repo-tracked files
@@ -44,9 +45,11 @@ Begin by grounding yourself in the actual environment. Eliminate unknowns in the
 
 Before asking the user any question, perform at least one targeted non-mutating exploration pass (for example: search relevant files, inspect likely entrypoints/configs, confirm current implementation shape), unless no local environment/repo is available.
 
+Tie each read to a decision or an independent check. Prefer the exact bundled contract and a scoped inventory read over repeated searches. If a material choice blocks the next useful read, ask the user and wait before researching dependent branches.
+
 Exception: you may ask clarifying questions about the user's prompt before exploring, ONLY if there are obvious ambiguities or contradictions in the prompt itself. However, if ambiguity might be resolved by exploring, always prefer exploring first.
 
-Do not ask questions that can be answered from the repo or system (for example, "where is this struct?" or "which UI component should we use?" when exploration can make it clear). Only ask once you have exhausted reasonable non-mutating exploration.
+Do not ask questions that can be answered from the repo or system (for example, "where is this struct?" or "which UI component should we use?" when exploration can make it clear). Ask once targeted reads cannot resolve the choice.
 
 ## PHASE 2 — Intent chat (what they actually want)
 

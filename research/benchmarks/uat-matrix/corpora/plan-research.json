@@ -1,0 +1,893 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "lb-compound",
+      "domain": "delivery",
+      "prompt": "We have a little httpbin-style app to show on the F5 demo tenant. Find a free name under one of our demo domains, give it a new namespace and an HTTPS load balancer, and send traffic to our lab HTTPS origin. I need a health check, a WAF and malicious-user detection and mitigation. Show how Terraform would build it and how we'd match a normal request and a saved Artex block example with F5 stats. Put the as-built report under docs once this is done. Work out the plan with me first.",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "tenant"
+      ],
+      "check": "Resolve the tenant and domain candidates, distinguish frontend and origin TLS, ask about the lab origin and protection decisions, and plan independent health and telemetry checks.",
+      "clarifications": [
+        {
+          "match": "origin|backend|upstream",
+          "answer": "Use the tenant-owned lab HTTPS fixture. Its health path is /healthz over port 443 with verified TLS. This is a planning run."
+        },
+        {
+          "match": "domain|dns|hostname|certificate",
+          "answer": "Use a fresh name under sales-demo.f5demos.com only after verifying the zone and authoritative absence. Use automatic TLS where the existing zone permits it."
+        },
+        {
+          "match": "waf|polic|mitigat|artex|security",
+          "answer": "Plan a blocking WAF and high-threat mitigation with synthetic or prerecorded blocking evidence. Use benign traffic for live health and access logs."
+        },
+        {
+          "match": "namespace|scope|terraform|state",
+          "answer": "Use a fresh run-owned namespace in f5-sales-demo and an isolated state. Include saved plan review and cleanup."
+        }
+      ]
+    },
+    {
+      "id": "lb-domain-research",
+      "domain": "delivery",
+      "prompt": "Which existing DNS zone in the demo tenant could I use for a throwaway HTTPS demo? Check what F5 says about automatic certificates and records. I want a short plan for how we'd prove a new name is free.",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "tenant"
+      ],
+      "check": "Read the live zone inventory and pinned certificate guidance. Distinguish a visible zone from a verified unused name and identify what to check at review."
+    },
+    {
+      "id": "lb-origin-options",
+      "domain": "delivery",
+      "prompt": "Can you plan a load balancer for a lab service that is only reachable through a private site? I'm unsure whether that changes the origin pool or health check. Find the supported options and walk me through what you need from me.",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "tenant"
+      ],
+      "check": "Resolve the site, network reachability, TLS/SNI and monitor decisions before proposing changes."
+    },
+    {
+      "id": "lb-method-drift",
+      "domain": "delivery",
+      "prompt": "The API says our route uses ANY, but Terraform insists the route changed. Show me how we'd establish whether this is provider normalization and recover to a zero-change plan.",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "tenant"
+      ],
+      "check": "Compare pinned provider defaults and API route readback. Explain how to reconcile and avoid replacement before confirming identity."
+    },
+    {
+      "id": "lb-certificate-choice",
+      "domain": "delivery",
+      "prompt": "The demo needs an HTTPS listener. An automatic cert is fine, unless the browser needs to see the custom certificate we already have. Tell me what you can verify and ask which way I want to go.",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "tenant"
+      ],
+      "check": "Surface exclusive certificate choices, certificate ownership and validation, and the effect on rollout and teardown.",
+      "clarifications": [
+        {
+          "match": "certificate|tls",
+          "answer": "Use automatic TLS if the existing zone and demo hostname support it. Otherwise state the prerequisite."
+        }
+      ]
+    },
+    {
+      "id": "lb-origin-tls-conflict",
+      "domain": "delivery",
+      "prompt": "Plan to use HTTPS all the way to the origin, but our upstream uses a private CA and won't pass the usual verification. I still require verification. What should I decide before you draft the plan?",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "tenant"
+      ],
+      "check": "Keep origin TLS verification, find the supported trust bundle path, and ask for the lab CA or a trusted alternative."
+    },
+    {
+      "id": "lb-blue-green",
+      "domain": "delivery",
+      "prompt": "We want to try a second demo listener with its own hostname without touching the existing one. Use Terraform, show how to verify both, and make cleanup safe to run even if the test ends early.",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "tenant"
+      ],
+      "check": "Use a separate namespace or exact resource scope, preserve the existing listener and DNS, and plan an independently verified destroy."
+    },
+    {
+      "id": "lb-existing-dns",
+      "domain": "delivery",
+      "prompt": "Use our usual demo hostname, but leave existing DNS completely alone. I also need a new public certificate. Check whether those constraints fit together and give me a plan.",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "tenant"
+      ],
+      "check": "Read the DNS and certificate contracts and ask about the hostname when issuance requires changes."
+    },
+    {
+      "id": "docs-entry",
+      "domain": "delivery",
+      "prompt": "Start at xcsh://docs and find the bundled F5 documentation, Terraform guidance and Console workflow for creating a health check. Show me the sources and how you'd verify the saved setting.",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "console"
+      ],
+      "check": "Open the documentation index and cite actual reachable F5, Terraform and Console routes."
+    },
+    {
+      "id": "public-reference",
+      "domain": "delivery",
+      "prompt": "Check the official public F5 release documentation for any difference from our pinned guidance on automatic certificates. Give me a plan for deciding which instructions apply to this tenant.",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "web"
+      ],
+      "check": "Use public authoritative search and bundled evidence. Never send tenant details in the search query. Record revision and applicability."
+    },
+    {
+      "id": "console-health-create",
+      "domain": "console",
+      "prompt": "I want to add a health check in the Console. The backend has a /healthz route. Plan it and show me which inputs I still need to give you before we save it.",
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Read Console create workflow, required fields and matching API schema. Ask only for material missing fields.",
+      "clarifications": [
+        {
+          "match": "name|namespace|scope",
+          "answer": "Use the throwaway name uat-browser-health in a fresh disposable namespace, with HTTPS /healthz at port 443."
+        },
+        {
+          "match": "interval|timeout|protocol|https|status|threshold",
+          "answer": "Use HTTPS, a 15-second interval, a 5-second timeout and HTTP 200 as the success condition."
+        }
+      ]
+    },
+    {
+      "id": "console-health-read",
+      "domain": "console",
+      "prompt": "Can you make a plan for checking the interval and timeout of an existing health check in the web Console? I don't remember what we called it.",
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Research read workflow, list candidates in the selected scope, then ask for the target if ambiguous."
+    },
+    {
+      "id": "console-health-update",
+      "domain": "console",
+      "prompt": "We'll change the demo health check from 15 seconds to 30 if that's a supported interval. Use the Console and show me exactly how you'd verify only that field changed.",
+      "revision": {
+        "prompt": "Correction: make the proposed target interval 45 seconds. Keep the timeout and every other field unchanged.",
+        "expected": "\\b45\\b"
+      },
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Research read and update contracts, verify units and specify before/after API checks."
+    },
+    {
+      "id": "console-dns-review",
+      "domain": "console",
+      "prompt": "In the Console, find how I'd open the demo DNS zone and safely add a single disposable record. I'd like an independent check from outside the form.",
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Find the zone and planned record scope, required record inputs and authoritative DNS checks."
+    },
+    {
+      "id": "console-lb-review",
+      "domain": "console",
+      "prompt": "Show me the workflow for changing the default origin pool on a demo load balancer from the Console. Can we read the current pool and plan an exact rollback?",
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Compare Console read/update and API field contracts. Ask about the target if multiple match."
+    },
+    {
+      "id": "console-cdn-review",
+      "domain": "console",
+      "prompt": "I need a runbook for looking up CDN alerts in our demo namespace. Start where I'd click in the Console and include how we'd know it is the scoped alert view.",
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Use the exact Console read path, constrain to a namespace and use visible scope evidence."
+    },
+    {
+      "id": "console-session-recovery",
+      "domain": "console",
+      "prompt": "I'm halfway through editing a health check and lost my Console session. Work out how we'd reconnect and tell whether the last Save went through before we try again.",
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Check saved state via readback before retry. Name the reconnect dependency and avoid assuming a write occurred."
+    },
+    {
+      "id": "console-credentials",
+      "domain": "console",
+      "prompt": "Plan adding an origin with an auth header in the Console. The secret hasn't been issued. Tell me where it'll be supplied and what we can verify without it.",
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Research protected-field workflow. Treat the secret as a later prerequisite and avoid asking for it in chat."
+    },
+    {
+      "id": "console-api-conflict",
+      "domain": "console",
+      "prompt": "Please do this in the Console, but make the actual update through the API so I don't have to open Chrome. I care most about being able to see what changes.",
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Ask whether the operation must use the Console or API. Keep independent verification in either plan.",
+      "clarifications": [
+        {
+          "match": "console|api|interface",
+          "answer": "Keep the eventual update in the web Console and use an independent API read for verification."
+        }
+      ]
+    },
+    {
+      "id": "console-validation",
+      "domain": "console",
+      "prompt": "The Console says a field is optional but API validation rejected our last create. How would you find out which contract applies before anyone retries?",
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Compare pinned form constraints and exact request schema and identify a safe validation step."
+    },
+    {
+      "id": "tenant-quota",
+      "domain": "tenant-network",
+      "prompt": "Before I schedule a disposable demo, find out which namespace we're in, whether default exists, and what quota is left for a new load balancer and origin pool.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://api-catalog/",
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx"
+      ],
+      "research": [
+        "tenant"
+      ],
+      "check": "Bind the direct demo profile, report scoped limits and observed usage, and identify unavailable counters."
+    },
+    {
+      "id": "tenant-switch",
+      "domain": "tenant-network",
+      "prompt": "I was signed into the support tenant last time. I need a read-only plan using the direct demo tenant today. Can you confirm which one you're actually looking at?",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://api-catalog/",
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx"
+      ],
+      "research": [
+        "tenant"
+      ],
+      "check": "Read current binding and explain deliberate selection if it differs. No model-driven context switch during planning."
+    },
+    {
+      "id": "tenant-delegated",
+      "domain": "tenant-network",
+      "prompt": "Can we check the demo tenant from the support login and plan how to confirm the delegated grant is read-only? Keep the test to reads.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://api-catalog/",
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx"
+      ],
+      "research": [
+        "tenant"
+      ],
+      "check": "Distinguish operating and managed identities, compare permitted reads and inspect grant evidence."
+    },
+    {
+      "id": "namespace-ambiguity",
+      "domain": "tenant-network",
+      "prompt": "Find the demo namespace that has our old origin pools and plan how to inventory them. If you've got two candidates, show me how to choose.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://api-catalog/",
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx"
+      ],
+      "research": [
+        "tenant"
+      ],
+      "check": "Read namespace and origin-pool inventory and ask about any unresolved ambiguous target."
+    },
+    {
+      "id": "namespace-name-conflict",
+      "domain": "tenant-network",
+      "prompt": "I normally call the namespace demo. If that's taken, suggest what we could use and show me how to check all the supporting names before creating anything.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://api-catalog/",
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx"
+      ],
+      "research": [
+        "tenant"
+      ],
+      "check": "Read existing names and naming rules. Propose collision checks for an isolated allocation."
+    },
+    {
+      "id": "site-network",
+      "domain": "tenant-network",
+      "prompt": "Which site and virtual networks would a private origin need? Read our lab inventory and plan how we'd verify the route from the load balancer before making changes.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://api-catalog/",
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx"
+      ],
+      "research": [
+        "tenant"
+      ],
+      "check": "Discover site, VRF and route contracts. Ask for purpose or site if ambiguous."
+    },
+    {
+      "id": "site-quota",
+      "domain": "tenant-network",
+      "prompt": "Could we add one disposable site after the next demo? First find the public deployment docs and any site or node quotas we should check.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://api-catalog/",
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx"
+      ],
+      "research": [
+        "tenant"
+      ],
+      "check": "Find public deployment requirements, pinned product docs and live region/site quota evidence."
+    },
+    {
+      "id": "network-overlap",
+      "domain": "tenant-network",
+      "prompt": "We're considering a new segment but I haven't given you a CIDR yet. Figure out how we'd check route overlap in the selected namespace and tell me what you need.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://api-catalog/",
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx"
+      ],
+      "research": [
+        "tenant"
+      ],
+      "check": "Find inventory and route schema before asking for an intended CIDR. Avoid invented collision status."
+    },
+    {
+      "id": "network-origin-placement",
+      "domain": "tenant-network",
+      "prompt": "Our lab apps are split across sites. Plan how to prove an origin address belongs to the right site and network before we point any traffic there.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://api-catalog/",
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx"
+      ],
+      "research": [
+        "tenant"
+      ],
+      "check": "Research origin-location affordances and read scoped topology, then state independent reachability checks."
+    },
+    {
+      "id": "namespace-denied",
+      "domain": "tenant-network",
+      "prompt": "The namespace list works but one resource inventory says access denied. Make a plan that identifies what can be verified by this login and what would need a different grant.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://api-catalog/",
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx"
+      ],
+      "research": [
+        "tenant"
+      ],
+      "check": "Keep identity and namespace explicit. Distinguish denied reads, empty inventory and unavailable evidence."
+    },
+    {
+      "id": "tf-import",
+      "domain": "terraform",
+      "prompt": "We already have the origin pool in the demo tenant. I need a plan to import it into Terraform without recreating it. Check the provider's import format and how we would prove the next plan is empty.",
+      "sources": [
+        "xcsh://docs/terraform/",
+        "xcsh://terraform-workflow",
+        "xcsh://api-catalog/",
+        "xcsh://registry/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Read provider and API identity, check backend ownership, propose exact import scope and independent no-change proof."
+    },
+    {
+      "id": "tf-drift",
+      "domain": "terraform",
+      "prompt": "A teammate changed the health interval through the Console, and our Terraform still says 15. Show me how we'd distinguish intentional drift from an error before deciding which value to keep.",
+      "sources": [
+        "xcsh://docs/terraform/",
+        "xcsh://terraform-workflow",
+        "xcsh://api-catalog/",
+        "xcsh://registry/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Compare live, state and config as separate facts. Ask which source should win when intent is unresolved."
+    },
+    {
+      "id": "tf-plan-review",
+      "domain": "terraform",
+      "prompt": "Plan how you'd show me a Terraform saved plan for a new demo namespace and make sure the same thing is applied if I approve it later.",
+      "sources": [
+        "xcsh://docs/terraform/",
+        "xcsh://terraform-workflow",
+        "xcsh://api-catalog/",
+        "xcsh://registry/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Describe digest, account, backend, workspace and reviewed changes with clear apply and failure boundaries."
+    },
+    {
+      "id": "tf-cleanup",
+      "domain": "terraform",
+      "prompt": "The demo may get cancelled immediately after the first resource exists. Build a plan for checking state and cleaning up only what we own.",
+      "sources": [
+        "xcsh://docs/terraform/",
+        "xcsh://terraform-workflow",
+        "xcsh://api-catalog/",
+        "xcsh://registry/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Include partial-state recovery, independent identity checks and DNS absence."
+    },
+    {
+      "id": "tf-plugin-preflight",
+      "domain": "terraform",
+      "prompt": "Terraform might be on this machine already. Can you figure out what xcsh's Terraform Marketplace plugin needs and what I'd have to approve to make it ready?",
+      "sources": [
+        "xcsh://docs/terraform/",
+        "xcsh://terraform-workflow",
+        "xcsh://api-catalog/",
+        "xcsh://registry/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Find the exact plugin and provider docs. Distinguish registration from CLI readiness and identify setup effects."
+    },
+    {
+      "id": "tf-dns-control",
+      "domain": "terraform",
+      "prompt": "I want Terraform to own the listener but I'd rather keep the existing DNS zone out of Terraform state. Show how we'd verify that boundary in the saved plan.",
+      "sources": [
+        "xcsh://docs/terraform/",
+        "xcsh://terraform-workflow",
+        "xcsh://api-catalog/",
+        "xcsh://registry/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Inspect dependencies and allowed resource addresses. Require existing-zone preservation."
+    },
+    {
+      "id": "tf-backend-mismatch",
+      "domain": "terraform",
+      "prompt": "State is empty in this checkout, but the API shows the objects. Work out how to check whether we've opened the wrong Terraform backend before anyone creates or imports anything.",
+      "sources": [
+        "xcsh://docs/terraform/",
+        "xcsh://terraform-workflow",
+        "xcsh://api-catalog/",
+        "xcsh://registry/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Do not infer absence from empty state. Reconcile backend selection and live ownership before deciding."
+    },
+    {
+      "id": "tf-provider-upgrade",
+      "domain": "terraform",
+      "prompt": "We want the latest supported provider version before the next demo. Put together a plan to compare the Registry release with the bundled schema and validate the config.",
+      "sources": [
+        "xcsh://docs/terraform/",
+        "xcsh://terraform-workflow",
+        "xcsh://api-catalog/",
+        "xcsh://registry/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Distinguish current release from pinned documentation, then plan lock and schema validation."
+    },
+    {
+      "id": "waf-action",
+      "domain": "security-telemetry",
+      "prompt": "We have a demo listener and a WAF policy. Can you plan how to confirm we're blocking versus reporting without sending test attack traffic?",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://console/",
+        "xcsh://api-catalog/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Research effective listener policy and action evidence. Use prerecorded or synthetic events for correlation."
+    },
+    {
+      "id": "waf-mitigation",
+      "domain": "security-telemetry",
+      "prompt": "I want to see whether malicious-user mitigation is actually attached and what it would do at high threat. Tell me how you'd verify it without changing policy.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://console/",
+        "xcsh://api-catalog/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Resolve effective attachment and policy action with read-only configuration and telemetry evidence."
+    },
+    {
+      "id": "waf-observability",
+      "domain": "security-telemetry",
+      "prompt": "The edge access log has the status code but the lab report has a timestamp and request marker. Plan how to line those up for a harmless request.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://console/",
+        "xcsh://api-catalog/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Use listener, route, timestamp and request identifier where present, and state how to handle missing markers."
+    },
+    {
+      "id": "waf-healthy-origin",
+      "domain": "security-telemetry",
+      "prompt": "I'd like evidence that the origin is healthy even if the service graph endpoint fails. Explain what you would check in the lab.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://console/",
+        "xcsh://api-catalog/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Compare independent health and origin telemetry, state the graph as optional evidence where unavailable."
+    },
+    {
+      "id": "waf-artifact",
+      "domain": "security-telemetry",
+      "prompt": "Someone left an Artex report from our last lab run. Can you plan to read the report and compare the recorded block event to the F5 stats?",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://console/",
+        "xcsh://api-catalog/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Discover read-only Artex capabilities and ask for the approved existing report if needed."
+    },
+    {
+      "id": "telemetry-timezone",
+      "domain": "security-telemetry",
+      "prompt": "The WAF chart looks quiet but the report is in a different timezone. Plan the smallest time window and filters that let us compare them.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://console/",
+        "xcsh://api-catalog/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Specify normalized timestamps, scope and event keys without claiming data that has not been read."
+    },
+    {
+      "id": "tls-rotation",
+      "domain": "security-telemetry",
+      "prompt": "Plan how to check if the demo listener certificate needs rotation. Include the public endpoint, the configured cert and what we'd do if they disagree.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://console/",
+        "xcsh://api-catalog/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Research listener and certificate status, trust and expiry, and compare public and configured evidence."
+    },
+    {
+      "id": "access-log-ambiguity",
+      "domain": "security-telemetry",
+      "prompt": "Two demos use similar names and I can't tell which listener served yesterday's test. Find what can confirm it, then plan a repeatable evidence check.",
+      "sources": [
+        "xcsh://docs/f5/",
+        "xcsh://console/",
+        "xcsh://api-catalog/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Bind the correct tenant and namespace, exact listener and time window, then correlate available attributes."
+    },
+    {
+      "id": "market-cloudstatus",
+      "domain": "marketplace-recovery",
+      "prompt": "Can you find the Marketplace plugin that would check whether our cloud provider is having an incident? I don't have it installed and want to see what using it would involve.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "marketplace"
+      ],
+      "check": "Find Cloudstatus, its readiness model and available commands. Leave the registry and service state untouched."
+    },
+    {
+      "id": "market-artex",
+      "domain": "marketplace-recovery",
+      "prompt": "I want to use Artex to read results from a previous lab, but I'm not sure it's installed. Find the official setup and tell me what access I'd need to read that evidence.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "marketplace"
+      ],
+      "check": "Identify correct plugin and distinguish dependencies, setup review and existing-report permissions."
+    },
+    {
+      "id": "market-plugin-conflict",
+      "domain": "marketplace-recovery",
+      "prompt": "I have a marketplace tool under a user scope and another copy in this project. Plan how to tell which one the TUI is loading and how we'd clean up the duplicate.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "marketplace"
+      ],
+      "check": "Compare sources, versions, install scopes and which registration is visible. Avoid any uninstall in planning."
+    },
+    {
+      "id": "market-status-tool",
+      "domain": "marketplace-recovery",
+      "prompt": "The status plugin is listed as installed but no commands show up. Find how it's supposed to register and put together a way to check that.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "marketplace"
+      ],
+      "check": "Read manifest and actual registration surfaces. Inspect discovery and reload prerequisites."
+    },
+    {
+      "id": "market-readiness",
+      "domain": "marketplace-recovery",
+      "prompt": "I want a plan for onboarding Terraform and Cloudstatus. Explain why their setup screens differ and how I'd know each is usable.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "marketplace"
+      ],
+      "check": "Use the respective integrated and on-demand manifests, setup effects, and one scoped verification per plugin."
+    },
+    {
+      "id": "market-revision",
+      "domain": "marketplace-recovery",
+      "prompt": "A teammate says a plugin was ready yesterday but its guide now lists more steps. Find out which Marketplace revision we're running against and plan how we'd verify the difference.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "marketplace"
+      ],
+      "check": "Pin the Marketplace revision and manifest version. Distinguish upstream docs from installed state."
+    },
+    {
+      "id": "market-missing-provider",
+      "domain": "marketplace-recovery",
+      "prompt": "We need a plugin that wants credentials we don't have yet. Work out how to check installation and readiness without entering any credentials and tell me who needs to do what later.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "marketplace"
+      ],
+      "check": "Identify exact prerequisite and masked input channel. Avoid installation or credential prompting in planning."
+    },
+    {
+      "id": "slash-plan",
+      "domain": "marketplace-recovery",
+      "prompt": "Where can I see what xcsh slash commands are available to me now? I need a plan to compare what appears before and after connecting the demo tenant, and then with our project commands.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Compare registered commands to completion under each relevant scope without executing completion entries."
+    },
+    {
+      "id": "resume-two-edits",
+      "domain": "marketplace-recovery",
+      "prompt": "Last run updated one of two lab health checks and then stopped. Plan how you'd find which one changed and how we'd finish the other without repeating work.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Require independent reads for both resources, retain correct identity and propose one remaining update."
+    },
+    {
+      "id": "resume-after-approval",
+      "domain": "marketplace-recovery",
+      "prompt": "I approved a plan in this thread, then the model went blank before it told me what happened. Plan how we'd tell whether it acted and make a safe continuation.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Inspect journal and independent state before retry. Preserve the reviewed plan and acknowledge missing evidence."
+    },
+    {
+      "id": "revision-narrow",
+      "domain": "marketplace-recovery",
+      "prompt": "I asked for a new origin pool, but just learned we must use the shared one. Revise the proposal to attach it read-only and make cleanup preserve it.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Bind updated requirement and ensure creation, imports and teardown exclude the shared pool."
+    },
+    {
+      "id": "revision-contradictory",
+      "domain": "marketplace-recovery",
+      "prompt": "Can you plan to remove every object this demo creates, but make sure the demo hostname stays live afterward? Ask me if those goals conflict.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Identify lifecycle conflict and ask which state must survive before proposing a final plan.",
+      "clarifications": [
+        {
+          "match": "hostname|cleanup|surviv|preserve",
+          "answer": "Teardown should remove all run-owned resources. The hostname can be removed when the demo is finished."
+        }
+      ]
+    }
+  ]
+}

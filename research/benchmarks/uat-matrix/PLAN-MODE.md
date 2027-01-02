@@ -36,6 +36,34 @@ the tag, regenerate the inventory, and review additions and removals before
 reusing earlier case results. Keep the generated ledger with the current run
 only as long as it is needed.
 
+The [planning prompt library](corpora/plan-research.json) adds 58 authored cases for
+tenant research, DNS and TLS, Console, Terraform, plugins, observability, and interrupted
+work. Each case keeps the original request, source references, and clarification answers in
+separate fields. The four [reserved variants](corpora/plan-research-holdout.json)
+run after the development cases pass. The inventory includes one contract digest per
+Console operation and records where an independent readback still needs a fixture.
+
+From a managed Herdr pane, run the compound case before the remaining live planning
+cases. Use an isolated, prequalified model data directory and a launcher bound to the
+verified direct `f5-sales-demo` profile. The data directory must contain an `xcsh`
+subdirectory with the intended model settings and provider connection.
+
+~~~sh
+python3 -B packages/coding-agent/scripts/plan_research_herdr.py \
+  /path/to/verified/ubuntu/xcsh \
+  --ssh r.mordasiewicz@f5.com --data-home /path/to/private/xdg-data \
+  --family google-vertex/gemini --saved-default --case lb-compound \
+  --evidence-dir /path/to/new/private/evidence
+~~~
+
+Repeat `--case` for a subset or use `--case all`. An explicit family override uses the
+same driver without `--saved-default`. For LiteLLM use the managed MacBook and omit
+`--ssh`. The driver records the visible questions and review, joins tool calls with journal
+results, and dismisses the review. Check each proposal against the case's written
+acceptance criteria. A `reviewed` receipt confirms that the listed research groups returned
+results and the safety checks passed. Proposal quality and live readback still require
+independent inspection.
+
 ## Replays
 
 Run from a managed Herdr pane with the exact verified xcsh executable. The
@@ -89,4 +117,4 @@ workspace with the listener and origin health, policy readback, benign
 request correlation, existing evidence retrieval, fixture blocking event
 and teardown results.
 
-See [the baseline record](plan-mode-v36.0.1.md) for executed and pending work.
+See [the baseline record](plan-mode-v36.0.1.md) and [the Ubuntu source campaign](plan-mode-v36.0.5.md) for results and remaining checks.

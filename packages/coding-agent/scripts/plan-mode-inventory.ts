@@ -12,6 +12,7 @@ import { createGunzip } from "node:zlib";
 import { parse as parseYaml } from "yaml";
 import library from "../../../research/benchmarks/uat-matrix/corpora/plan-mode.json";
 import baseline from "../../../research/benchmarks/uat-matrix/corpora/plan-mode-baseline.json";
+import research from "../../../research/benchmarks/uat-matrix/corpora/plan-research.json";
 import { API_CATALOG_DATA } from "../src/internal-urls/api-catalog-index.generated";
 import { API_SPEC_DATA } from "../src/internal-urls/api-spec-index.generated";
 import CONSOLE_API_CROSSWALK from "../src/internal-urls/console-api-crosswalk.generated.json";
@@ -62,8 +63,24 @@ function consoleInventory() {
 		read: "Open the configuration and show me what is saved",
 		update: "Update a field that the form allows us to change",
 	};
-	const grouped = new Map<string, Array<{ operation: string; uri: string; workflow: Workflow }>>();
+	const grouped = new Map<string, Array<{ operation: string; uri: string; digest: string; workflow: Workflow }>>();
 	const other: Entry[] = [];
+	const resources: Entry[] = Object.entries(CONSOLE_CATALOG_DATA.resources).map(([resource, raw]) => {
+		const uri = `xcsh://console/${resource}`;
+		const document = parseYaml(raw) as { label?: string; api?: { kind?: string } };
+		const apiKind = document.api?.kind;
+		return {
+			uri,
+			revision: CONSOLE_CATALOG_DATA.version,
+			disposition: { reason: "Review the form and its field constraints before proposing any workflow." },
+			details: {
+				label: document.label,
+				apiKind,
+				fields: CONSOLE_FIELD_METADATA.resources[apiKind ?? ""] ?? {},
+				sha256: sha(raw),
+			},
+		};
+	});
 	for (const [key, raw] of Object.entries(CONSOLE_CATALOG_DATA.workflows)) {
 		const [resource, operation] = key.split("/");
 		const uri = `xcsh://console/${key}`;
@@ -71,7 +88,7 @@ function consoleInventory() {
 		if (!workflow.steps?.length) throw new Error(`No workflow steps in ${uri}`);
 		if (Object.hasOwn(purposes, operation)) {
 			const items = grouped.get(resource) ?? [];
-			items.push({ operation, uri, workflow });
+			items.push({ operation, uri, digest: sha(raw), workflow });
 			grouped.set(resource, items);
 		} else {
 			other.push({
@@ -134,10 +151,14 @@ function consoleInventory() {
 			outcome: "Complete the approved Console actions in the fixture and identify the values that were saved.",
 			checks: items.map(item => ({
 				operation: item.operation,
+				contract: { uri: item.uri, sha256: item.digest },
 				steps: item.workflow.steps.map(step => ({ id: step.id, action: step.action })),
 				readback: {
 					paths: readback,
 					expectation: "Compare the Console result with an independent read of the fixture record.",
+					prerequisite: readback.length
+						? undefined
+						: "Identify an independent readback contract for this fixture.",
 				},
 			})),
 			cleanup: "Release the isolated browser and verify absence of the created fixture records.",
@@ -145,6 +166,7 @@ function consoleInventory() {
 	});
 	return {
 		resources: Object.keys(CONSOLE_CATALOG_DATA.resources).length,
+		resourceContracts: resources,
 		workflowCount: Object.keys(CONSOLE_CATALOG_DATA.workflows).length,
 		workflowCases: cases,
 		supplementary: other,
@@ -215,7 +237,7 @@ async function docsInventory(): Promise<Entry[]> {
 		.filter(path => /\.mdx?$/.test(path) && !path.split("/").some(part => part.startsWith(".")))
 		.map(path => {
 			const uri = `xcsh://${path.slice(5)}`;
-			const linked = library.cases.find(item => item.sources.includes(uri));
+			const linked = [...library.cases, ...research.cases].find(item => item.sources.includes(uri));
 			return {
 				uri,
 				revision: baseline.xcsh.commit,
@@ -261,7 +283,67 @@ async function docsInventory(): Promise<Entry[]> {
 	if (f5Pages.length !== f5.documentCount || tfPages.length !== tf.pin.document_count) {
 		throw new Error("Documentation page count differs from the release manifest");
 	}
-	return [...entries, ...f5Pages, ...tfPages];
+	return [
+		{
+			uri: "xcsh://docs",
+			revision: baseline.xcsh.commit,
+			disposition: { case: "docs-entry" },
+			details: { source: xcshLink(`${source}xcsh-protocol.ts`) },
+		},
+		...entries,
+		...f5Pages,
+		...tfPages,
+	];
+}
+
+function toolInventory(): Entry[] {
+	const file = "packages/coding-agent/src/tools/index.ts";
+	const text = xcshFile(file);
+	const inventory: Entry[] = [];
+	for (const section of ["BUILTIN_TOOLS", "HIDDEN_TOOLS"]) {
+		const declaration = text.match(new RegExp(`^export const ${section}[^\\n]+\\n([\\s\\S]+?)^};`, "m"))?.[1];
+		if (!declaration) throw new Error(`Could not read ${section} from ${file}`);
+		for (const line of declaration.trimEnd().split("\n")) {
+			const match = line.match(/^\t([a-z_][a-z_0-9]*|\[[A-Z_]+\]):/);
+			if (!match) throw new Error(`Unrecognized tool registration: ${line}`);
+			const key = match[1];
+			const name =
+				key === "[TENANT_OVERVIEW_TOOL]"
+					? xcshFile("packages/coding-agent/src/routing/tenant-overview-intent.ts").match(
+							/export const TENANT_OVERVIEW_TOOL = "([^"]+)"/,
+						)?.[1]
+					: key.startsWith("[")
+						? undefined
+						: key;
+			if (!name) throw new Error(`Could not resolve tool name ${key}`);
+			const planningCases: Readonly<Record<string, string>> = {
+				read: "docs-entry",
+				xcsh_docs: "docs-entry",
+				web_search: "public-reference",
+				xcsh_api: "tenant-quota",
+				xcsh_login: "tenant-switch",
+				xcsh_quotas: "tenant-quota",
+				xcsh_console: "console-health-create",
+				request_user_input: "lb-compound",
+				search_tool_bm25: "lb-compound",
+				catalog_workflow_runner: "console-health-create",
+			};
+			inventory.push({
+				uri: xcshLink(file),
+				revision: baseline.xcsh.commit,
+				disposition: planningCases[name]
+					? { case: planningCases[name] }
+					: {
+							reason:
+								section === "HIDDEN_TOOLS"
+									? "Internal registration. Verify its specific caller before adding a planner discovery case."
+									: "Requires a scoped prompt and verification of the session prerequisites before replay.",
+						},
+				details: { name, registry: section },
+			});
+		}
+	}
+	return inventory;
 }
 
 function slashInventory(): Entry[] {
@@ -395,6 +477,16 @@ function validateCases() {
 		ids.add(item.id);
 		prompts.add(item.prompt);
 	}
+	for (const item of research.cases) {
+		if (!/^[a-z][a-z0-9-]+$/.test(item.id) || ids.has(item.id))
+			throw new Error(`Invalid or duplicate research case ${item.id}`);
+		if (!item.prompt.trim() || prompts.has(item.prompt) || !item.check.trim())
+			throw new Error(`Missing or duplicate wording or outcome for ${item.id}`);
+		if (!item.sources.length || !item.research.length || item.sources.some(uri => !/^(xcsh|https):\/\//.test(uri)))
+			throw new Error(`Missing sources or research requirements for ${item.id}`);
+		ids.add(item.id);
+		prompts.add(item.prompt);
+	}
 }
 
 const [marketplace, output] = Bun.argv.slice(2);
@@ -408,6 +500,7 @@ const consoleCases = consoleInventory();
 const api = apiInventory(releaseSources.api.commit);
 const docs = await docsInventory();
 const slash = slashInventory();
+const tools = toolInventory();
 const plugins = marketplaceInventory(resolve(marketplace));
 await Bun.write(
 	output,
@@ -419,8 +512,10 @@ await Bun.write(
 			api,
 			docs,
 			slash,
+			tools,
 			plugins,
 			cases: library.cases,
+			planningCases: research.cases,
 		},
 		null,
 		2,
@@ -434,7 +529,9 @@ console.log(
 		apiEntries: api.length,
 		docs: docs.length,
 		slash: slash.length,
+		tools: tools.length,
 		plugins: plugins.length,
 		cases: library.cases.length,
+		planningCases: research.cases.length,
 	}),
 );

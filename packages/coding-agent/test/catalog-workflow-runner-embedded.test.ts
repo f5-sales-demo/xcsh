@@ -8,6 +8,23 @@ import { ToolError } from "../src/tools/tool-errors";
 
 const catalogIsEmpty = Object.keys(CONSOLE_CATALOG_DATA.workflows).length === 0;
 
+describe("CatalogWorkflowRunnerTool in Plan Mode", () => {
+	const tool = new CatalogWorkflowRunnerTool({
+		settings: { get: () => undefined },
+		getPlanModeState: () => ({ enabled: true }),
+	} as never);
+
+	it.each(["create", "read", "update"])("rejects %s before loading a browser workflow", async operation => {
+		await expect(
+			tool.execute("t", {
+				catalog_path: "/unused-plan-mode-catalog",
+				resource: "health-check",
+				operation,
+			}),
+		).rejects.toThrow("Plan mode: Console workflow execution requires approval");
+	});
+});
+
 // Catalogue `params` is a map keyed by name (urn:xcsh:console:workflow:v1).
 // Validation runs before any browser session opens, so this exercises the map
 // iteration without driving a real browser (it threw "{} is not iterable" when

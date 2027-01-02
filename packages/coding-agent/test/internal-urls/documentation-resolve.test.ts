@@ -294,6 +294,11 @@ describe("xcsh://docs/f5", () => {
 		expect(result.contentType).toBe("text/markdown");
 	});
 
+	it("directs a missing document read to pinned search results", async () => {
+		const result = router().resolve("xcsh://docs/f5/www-f5-com/missing-document/index.md");
+		await expect(result).rejects.toThrow("Search xcsh://docs/f5/?search=<topic> and use the exact result URI.");
+	});
+
 	it("returns exact heading-bounded Markdown for anchored reads", async () => {
 		const result = await router().resolve(
 			"xcsh://docs/f5/docs-cloud-f5-com/web-app-and-api-protection/index.md#protect-applications",

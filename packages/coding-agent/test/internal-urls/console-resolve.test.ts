@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { CONSOLE_CATALOG_DATA } from "../../src/internal-urls/console-catalog.generated";
-import { canonicalizeResource, createConsoleResolver } from "../../src/internal-urls/console-resolve";
+import {
+	canonicalizeResource,
+	createConsoleResolver,
+	resolveEmbeddedConsole,
+} from "../../src/internal-urls/console-resolve";
 import { parseInternalUrl } from "../../src/internal-urls/parse";
 
 const catalog = {
@@ -109,5 +113,19 @@ describe.skipIf(!has)("console resource canonicalization", () => {
 		} as never);
 		expect(res.content).toMatch(/Available resources/);
 		expect(res.content).toMatch(/health-check/);
+	});
+});
+
+describe("embedded Console planning contracts", () => {
+	const workflows = Object.keys(CONSOLE_CATALOG_DATA.workflows).filter(key => /\/(?:create|read|update)$/.test(key));
+
+	it.skipIf(workflows.length === 0)("renders every create, read and update step contract", async () => {
+		for (const key of workflows) {
+			const uri = `xcsh://console/${key}`;
+			const resolved = await resolveEmbeddedConsole(uri);
+			expect(resolved.sourcePath).toBe(uri);
+			expect(resolved.content).toContain("## Steps");
+			expect(resolved.content).toMatch(/^1\. \*\*\w+/m);
+		}
 	});
 });

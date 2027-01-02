@@ -103,6 +103,8 @@ Example — advertise on a Customer Edge virtual site, inside and outside:
 
 `site_type`: `CUSTOMER_EDGE` for CE/SMSv2 sites · `REGIONAL_EDGE` for PoPs · `NGINX_ONE` for NGINX One nodes. The `ves.io/siteName` label is automatically applied to all sites — use it in expressions to target specific CE sites by name.
 
+**DNS zone inventory** — Use `GET /api/config/dns/namespaces/{namespace}/dns_zones` for a zone list. Read the catalog operation for its scope and use the returned namespace and name for a zone lookup. Check the operation path before interpreting a 404 as an absent zone.
+
 **Resource disambiguation**: Several F5 XC resource types have similar names but different API paths. When the user's intent maps to one of these, use the exact API path shown:
 
 |User says|Catalog category|API path segment|NOT|
