@@ -1939,6 +1939,14 @@ test.each([
 		include_system_workloads: false,
 		field_selector: ["CPU_USAGE", "MEMORY_USAGE"],
 	};
+	const collection = detail.slice(0, detail.lastIndexOf("/"));
+	const siteUsage = {
+		...window,
+		filter: '{SITE="fixture-site"}',
+		step: "3600s",
+		group_by: ["SITE"],
+		field_selector: ["CPU_USAGE", "MEMORY_USAGE"],
+	};
 	const volume = {
 		...window,
 		namespace,
@@ -1976,6 +1984,13 @@ test.each([
 	};
 	try {
 		expect(await send(pod, workload)).toBe(405);
+		expect(await send(pod, siteUsage)).toBe(405);
+		current = collection;
+		expect(await send(pod, siteUsage)).toBe(200);
+		expect(await send(pod, workload)).toBe(400);
+		expect(await send(pod, { ...siteUsage, filter: '{SITE=~".*"}' })).toBe(400);
+		expect(await send(pod, { ...siteUsage, namespace: "outside" })).toBe(400);
+		expect(await send(pod.replace("/" + namespace + "/", "/outside/"), siteUsage)).toBe(405);
 		current = detail + "/pod";
 		if (namespace !== "default") expect(await send(pod, workload)).toBe(405);
 		activeReport.path = current;
@@ -1993,7 +2008,11 @@ test.each([
 		expect(await send(pvc + "?outside=true", volume)).toBe(405);
 		current = current.replace("/fixture/", "/other/");
 		expect(await send(pvc, volume)).toBe(405);
-		expect(forwarded).toEqual([`POST ${upstream}${scope}${pod}`, `POST ${upstream}${scope}${pvc}`]);
+		expect(forwarded).toEqual([
+			`POST ${upstream}${scope}${pod}`,
+			`POST ${upstream}${scope}${pod}`,
+			`POST ${upstream}${scope}${pvc}`,
+		]);
 	} finally {
 		controller.abort();
 		proxy.close();
