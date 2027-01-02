@@ -711,3 +711,31 @@ test("binds scoped Virtual Site detail and supported subviews to an owned fixtur
 	}
 	expect(catalogue.fixtureKind(detail + "/unsupported")).toBeUndefined();
 });
+
+test("binds catalogue Security Monitoring routes with an explicit HTTP load balancer path", () => {
+	const tail = "ves-io-http-loadbalancer-{name}/security_monitoring";
+	const bases = [
+		"/web/workspaces/distributed-apps/namespaces/{ns}/load_balancers/http",
+		"/web/workspaces/multi-cloud-app-connect/namespaces/{ns}/overview/applications/http",
+		"/web/workspaces/web-app-and-api-protection/namespaces/{ns}/overview/security/http",
+	];
+	const routes = bases.flatMap(base =>
+		["alerts", "app_firewall", "bot_defense"].map(view => `${base}/${tail}/${view}`),
+	);
+	const unrelated = `/web/workspaces/unrelated/namespaces/{ns}/overview/security/http/${tail}/alerts`;
+	const catalogue = new SurveyCatalog(
+		{
+			routes: [...routes, unrelated].map(template => ({ template, labels: [], kinds: [] })),
+			controls: [],
+		},
+		"fixture",
+	);
+	const fixture = { namespace: "fixture", name: "fixture-lb" };
+	for (const template of routes) {
+		expect(catalogue.plan({ template }, "fixture", { "fixture:http_loadbalancer": fixture })).toEqual({
+			path: template.replace("{ns}", fixture.namespace).replace("{name}", fixture.name),
+			subject: { ...fixture, kind: "http_loadbalancer" },
+		});
+	}
+	expect(catalogue.plan({ template: unrelated }, "fixture", { "fixture:http_loadbalancer": fixture })).toBeUndefined();
+});

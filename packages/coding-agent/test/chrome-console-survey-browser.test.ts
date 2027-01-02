@@ -4600,3 +4600,120 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 	},
 	35_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"recovers the exact cancelled App Firewall read and records linked monitoring tabs as destinations",
+	async () => {
+		const controller = new AbortController();
+		const namespace = "default";
+		const name = "fixture-lb";
+		const base = `/web/workspaces/distributed-apps/namespaces/${namespace}/load_balancers/http/ves-io-http-loadbalancer-${name}/security_monitoring`;
+		const path = `${base}/app_firewall`;
+		const linked = `${base}/endpoints`;
+		const config = `/api/config/namespaces/${namespace}`;
+		const events = `/api/data/namespaces/${namespace}/app_security/events`;
+		const query = {
+			namespace,
+			query: `{vh_name="ves-io-http-loadbalancer-${name}"}`,
+			start_time: "2026-12-31T01:00:00Z",
+			end_time: "2026-12-31T01:05:00Z",
+		};
+		const cancelled = { ...query, aggs: { chart: { size: 1 } } };
+		const current = { ...query, aggs: { chart: { size: 2 }, another: { size: 1 } } };
+		const browserRead = (url: string, body: object, signal = "undefined") =>
+			`fetch(${JSON.stringify(url)}, { method: "POST", headers: {"content-type": "application/json"},
+				body: ${JSON.stringify(JSON.stringify(body))}, signal: ${signal} }).then(response => response.text()).catch(() => {})`;
+		const catalogue = new SurveyCatalog({ routes: [{ template: path, labels: [], kinds: [] }], controls: [] });
+		const aggregations: unknown[] = [];
+		let currentPage: () => string | undefined = () => undefined;
+		let linkedVisits = 0;
+		let cancelFirstAggregation = true;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path, currentPage: () => currentPage() },
+			fetch: (async (url, init) => {
+				const endpoint = new URL(String(url)).pathname;
+				if (endpoint === path)
+					return new Response(
+						`<main><span class="breadcrumb-item">HTTP Load Balancer: ${name}</span><h1>API Classification</h1>
+						<a href="${linked}"><span role="tab" aria-selected="false">API Endpoints</span></a>
+						<button role="tab" aria-selected="false" onclick="this.setAttribute('aria-selected', 'true')">Area</button>
+						<button aria-expanded="false" aria-controls="support-panel"
+							onkeydown="if (event.key === 'Enter') {this.setAttribute('aria-expanded', 'true'); document.getElementById('support-panel').hidden = false;}">Support</button>
+						<div id="support-panel" hidden>Help topics</div>
+						</main><script>
+						const abort = new AbortController();
+						${browserRead(`${events}/aggregation`, cancelled, "abort.signal")};
+						setTimeout(() => abort.abort(), 200);
+						${browserRead(`${events}/aggregation`, current)};
+						${browserRead(`${config}/application_inventory`, {})};
+						${browserRead(`${config}/filter_sets/find`, { namespace, context_keys: ["security_monitoring_http_dashboard"] })};
+						${browserRead(events, { ...current, limit: 20 })};
+						${browserRead(`/api/ml/data/namespaces/${namespace}/api_endpoints/stats`, {
+							namespace,
+							vhosts_filter: [`ves-io-http-loadbalancer-${name}`],
+							vhosts_types_filter: ["http_loadbalancer"],
+							include_per_vhost_stats: false,
+						})};
+						</script>`,
+						{ headers: { "content-type": "text/html" } },
+					);
+				if (endpoint === linked) linkedVisits++;
+				if (endpoint === `${events}/aggregation`) {
+					const body = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array));
+					aggregations.push(body);
+					if (body.aggs.chart.size === 1 && cancelFirstAggregation) {
+						cancelFirstAggregation = false;
+						const signal = init?.signal;
+						return new Promise<Response>((_resolve, reject) => {
+							if (signal?.aborted) reject(signal.reason);
+							else signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+						});
+					}
+				}
+				return Response.json({ items: [] });
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
+			try {
+				const visit = await visitSurveyPage({
+					page: browser.page,
+					proxy,
+					prefix: "",
+					path,
+					template: path,
+					subject: { kind: "http_loadbalancer", namespace, name },
+					catalog: catalogue,
+					mode: "direct",
+					signal: controller.signal,
+					timeout: { navigation: 6000, action: 2500 },
+				});
+				expect(visit).toMatchObject({
+					result: { outcome: "subject-verified" },
+					coverage: { interactions: "complete", responses: "complete" },
+					httpSecurityReadsCancelled: 1,
+				});
+				expect(
+					aggregations.filter(body => JSON.stringify(body) === JSON.stringify(cancelled)).length,
+				).toBeGreaterThanOrEqual(2);
+				expect(visit.discovered).toContainEqual({ template: linked, path: linked });
+				expect(visit.controls).toContainEqual(expect.objectContaining({ label: "Area", selected: true }));
+				expect(visit.controls).toContainEqual(expect.objectContaining({ label: "Support", selected: true }));
+				expect(linkedVisits).toBe(0);
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);

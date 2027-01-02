@@ -20,7 +20,17 @@ import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-repor
 import { cdnPerformanceNamespace, cdnPerformanceReadPath, validCdnPerformanceRead } from "./cdn-performance-survey";
 import { csdSurveyReadPath, csdSurveyScope, validCsdSurveyRead } from "./csd-survey";
 import { distributedAppsActiveReads } from "./distributed-apps-survey";
-import { dnsPerformanceOperation, dnsPerformanceRoute, validDnsPerformanceRead } from "./dns-performance-survey";
+import {
+	dnsPerformanceOperation,
+	dnsPerformanceRoute,
+	dnsPrimaryZonesLanding,
+	validDnsPerformanceRead,
+} from "./dns-performance-survey";
+import {
+	httpLoadBalancerSecurityView,
+	httpSecurityReads,
+	validHttpSecurityRead,
+} from "./http-load-balancer-security-survey";
 import {
 	allHttpMonitorsPath,
 	httpMonitorHealthReadPath,
@@ -282,12 +292,16 @@ async function forward(
 	const acceptsHtml = req.headers.accept?.includes("text/html") ?? false;
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
+	const dnsRequested = surveyQuery ? scopedReport?.path : undefined;
+	const dnsPrimary = dnsRequested ? dnsPrimaryZonesLanding(dnsRequested) : undefined;
 	const dnsPage =
-		surveyQuery && scopedReport && dnsPerformanceRoute(scopedReport.path) ? scopedReport.currentPage() : undefined;
+		dnsRequested && (dnsPrimary || dnsPerformanceRoute(dnsRequested)) ? scopedReport?.currentPage() : undefined;
 	const dnsBase = origin + options.prefix;
-	const dnsRead = dnsPage?.startsWith(dnsBase)
-		? dnsPerformanceOperation(options.prefix, dnsPage.slice(dnsBase.length), target)
-		: undefined;
+	const dnsPath = dnsPage?.startsWith(dnsBase) ? dnsPage.slice(dnsBase.length) : undefined;
+	const dnsRead =
+		dnsPath && (dnsPrimary ? dnsPath === dnsPrimary : dnsPerformanceRoute(dnsPath))
+			? dnsPerformanceOperation(options.prefix, dnsPath, target)
+			: undefined;
 	const billingDuration = surveyQuery && scopedReport ? billingSummaryDuration(scopedReport.path) : undefined;
 	const billingReport = billingDuration === undefined ? undefined : scopedReport;
 	const billingActive = (current = billingReport?.currentPage()) => {
@@ -340,6 +354,19 @@ async function forward(
 			: undefined;
 	const botDefenseRead = activePath ? botDefenseSurveyRead(activePath, options.prefix) : undefined;
 	const scopedBotDefenseRead = botDefenseRead?.path === target ? botDefenseRead : undefined;
+	const securityView = surveyQuery && scopedReport ? httpLoadBalancerSecurityView(scopedReport.path) : undefined;
+	const monitoringRead = securityView ? httpSecurityReads(options.prefix, securityView).get(target) : undefined;
+	const securityViewActive = () => {
+		const expected = origin + options.prefix + scopedReport?.path;
+		const current = scopedReport?.currentPage();
+		if (monitoringRead === "alerts-history") return current === expected + ";scope=all";
+		return (
+			current === expected ||
+			(securityView?.view === "alerts" &&
+				(current === expected + ";scope=all" || current === expected + ";scope=active"))
+		);
+	};
+	const httpSecurityRead = monitoringRead && securityViewActive() ? monitoringRead : undefined;
 	const atiRead = activePath ? atiSurveyReads(options.prefix, activePath)?.get(target) : undefined;
 	const httpMonitorNamespace = surveyQuery && scopedReport ? httpMonitorViewNamespace(scopedReport.path) : undefined;
 	const httpMonitorActive = () =>
@@ -406,6 +433,7 @@ async function forward(
 				atiRead ||
 				botReportRead ||
 				scopedBotDefenseRead ||
+				httpSecurityRead ||
 				httpMonitorHealthRead
 			? { kind: "api" as const, path: target, query: "", jsonBody: "required" as const }
 			: httpLoadBalancerRead
@@ -507,6 +535,12 @@ async function forward(
 					return refuse(res, 400, "Bot Defense read does not match the selected view or namespace.");
 				if (httpMonitorHealthRead && !validHttpMonitorHealthRead(value as Record<string, unknown>))
 					return refuse(res, 400, "HTTP Monitor Health requires the selected namespace’s monitor names.");
+				if (
+					httpSecurityRead &&
+					securityView &&
+					!validHttpSecurityRead(value as Record<string, unknown>, httpSecurityRead, securityView)
+				)
+					return refuse(res, 400, "Security Monitoring read does not match the selected load balancer and view.");
 				if (httpLoadBalancerRead) {
 					const query = value as Record<string, unknown>;
 					const valid =
@@ -605,6 +639,8 @@ async function forward(
 		return refuse(res, 405, "The selected DNS Performance view is no longer active.", "method-refused");
 	if (transitRequest && !transitActive())
 		return refuse(res, 405, "The selected Transit Usage report is no longer active.", "method-refused");
+	if (httpSecurityRead && !securityViewActive())
+		return refuse(res, 405, "The selected Security Monitoring view is no longer active.", "method-refused");
 	if (httpLoadBalancerRead && !httpLoadBalancerActive())
 		return refuse(res, 405, "The selected HTTP Load Balancers view is no longer active.", "method-refused");
 	if (waapRead && !reportActive())

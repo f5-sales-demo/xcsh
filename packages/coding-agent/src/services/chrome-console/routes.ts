@@ -92,7 +92,7 @@ const viewOverlay =
 const writeFlow = /(?:^|\/)(?:add|create|edit|new|delete|remove|clone|duplicate|import)(?:\/|$)/i;
 
 const alertsTab =
-	/^(\/web\/workspaces\/(?:[\w.-]+(?:\/namespaces\/[\w.-]+)?\/notifications\/alerts|distributed-apps\/namespaces\/default\/mesh\/service_mesh\/default\/alerts));scope=(?:all|active)$/;
+	/^(\/web\/workspaces\/(?:[\w.-]+(?:\/namespaces\/[\w.-]+)?\/notifications\/alerts|distributed-apps\/namespaces\/default\/mesh\/service_mesh\/default\/alerts|(?:distributed-apps\/namespaces\/[a-z][a-z0-9-]{0,62}\/load_balancers|multi-cloud-app-connect\/namespaces\/[a-z][a-z0-9-]{0,62}\/overview\/applications|web-app-and-api-protection\/namespaces\/[a-z][a-z0-9-]{0,62}\/overview\/security)\/http\/ves-io-http-loadbalancer-[\w.-]+\/security_monitoring\/alerts));scope=(?:all|active)$/;
 
 const billingCatalogSelection = /^\/web\/workspaces\/billing\/catalog\/workspaces;id=[a-z]+(?:-[a-z]+)*$/;
 const deviceIntelligenceTraffic =

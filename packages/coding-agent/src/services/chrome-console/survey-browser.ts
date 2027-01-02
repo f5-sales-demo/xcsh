@@ -20,7 +20,17 @@ import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-repor
 import { cdnPerformanceNamespace, cdnPerformanceReadPath } from "./cdn-performance-survey";
 import { csdNetworkList, csdScriptReadQuery, csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
 import { distributedAppsSurvey } from "./distributed-apps-survey";
-import { DNS_PERFORMANCE_REQUESTS, dnsPerformanceReadPaths, dnsPerformanceRoute } from "./dns-performance-survey";
+import {
+	DNS_PERFORMANCE_REQUESTS,
+	dnsPerformanceReadPaths,
+	dnsPerformanceRoute,
+	dnsPrimaryZonesLanding,
+} from "./dns-performance-survey";
+import {
+	httpLoadBalancerSecurityView,
+	httpSecurityReads,
+	validHttpSecurityRead,
+} from "./http-load-balancer-security-survey";
 import { allHttpMonitorsPath, httpMonitorHealthReadPath, httpMonitorViewNamespace } from "./http-monitor-health-survey";
 import { type ConsoleProxy, consoleBoundaryHeader } from "./proxy";
 import {
@@ -75,6 +85,7 @@ type Control = {
 	open: boolean;
 	panelVisible: boolean;
 	selected: boolean;
+	focused?: true;
 };
 type Structure = {
 	title: string;
@@ -327,6 +338,7 @@ interface BrowserElement extends BrowserParent {
 declare const document: BrowserParent & {
 	title: string;
 	readyState: string;
+	activeElement: BrowserElement | null;
 	getElementById(id: string): BrowserElement | null;
 	elementFromPoint(x: number, y: number): BrowserElement | null;
 };
@@ -354,6 +366,7 @@ function inspectDocument(
 	workspaceLabels: string[],
 	filterValue: string,
 	distributedAppsMarker: string | undefined,
+	linkMonitoringTabs: boolean,
 	click: Control | undefined,
 	identify: typeof controlIdentity,
 	locate: typeof locateControl,
@@ -444,7 +457,12 @@ function inspectDocument(
 		} else if (nav && !open && !panelVisible && !panel && (popup === "menu" || popup === "true")) {
 			action = "hover";
 		}
-		const linked = element.tagName === "A" ? element.href : undefined;
+		const linked =
+			element.tagName === "A"
+				? element.href
+				: linkMonitoringTabs && role === "tab"
+					? element.closest("a[href]")?.href
+					: undefined;
 		const href = linked?.startsWith(`${location.origin}/`) ? linked.slice(location.origin.length) : linked;
 		const hierarchy: string[] = [];
 		for (let parent = element.parentElement; parent && hierarchy.length < 6; parent = parent.parentElement) {
@@ -466,6 +484,9 @@ function inspectDocument(
 			label: text,
 			hierarchy,
 			href,
+			...(linkMonitoringTabs && role === "button" && text === "Support" && element === document.activeElement
+				? { focused: true as const }
+				: {}),
 			selector: stableSelector(element),
 			action,
 			...(action === "expand" && notificationDropdown ? { notificationToggle: true as const } : {}),
@@ -896,6 +917,7 @@ async function inspect(
 		workspaceLabels,
 		surveyFilterValue,
 		distributedAppsSurvey(target.path, target.prefix)?.marker ?? null,
+		target.subject?.kind === "http_loadbalancer" && Boolean(httpLoadBalancerSecurityView(target.path)),
 		click ?? null,
 	]
 		.map(item => JSON.stringify(item))
@@ -1122,8 +1144,20 @@ export async function visitSurveyPage(target: Target) {
 	const alertsHistory = alertsHistoryScope(path);
 	const historyPath = alertsHistory?.landing;
 	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
-	const dnsPaths = dnsPerformanceRoute(path) ? dnsPerformanceReadPaths(prefix, path) : undefined;
-	const dnsControlReads = dnsPaths ? dnsPerformanceReadPaths(prefix) : undefined;
+	const dnsPrimary = dnsPrimaryZonesLanding(path);
+	const dnsView = dnsPrimary ?? (dnsPerformanceRoute(path) ? path : undefined);
+	const dnsPaths = dnsView ? dnsPerformanceReadPaths(prefix, dnsView) : undefined;
+	const dnsControlReads = dnsPrimary ? dnsPaths : dnsPaths ? dnsPerformanceReadPaths(prefix) : undefined;
+	const securityView = target.subject?.kind === "http_loadbalancer" ? httpLoadBalancerSecurityView(path) : undefined;
+	const monitoringReads = securityView ? httpSecurityReads(prefix, securityView) : undefined;
+	const httpSecurityPaths = monitoringReads ? [...monitoringReads.keys()] : undefined;
+	const monitoringAggregation = httpSecurityPaths?.find(
+		endpoint => monitoringReads?.get(endpoint) === "event-aggregation",
+	);
+	const monitoringHistory =
+		securityView?.view === "alerts" ? alertsHistoryAggregationPath(prefix, securityView.namespace) : undefined;
+	const activeMonitoringHistory = () => page.url() === proxy.origin + prefix + path + ";scope=all";
+	const monitoringTab = securityView?.view === "alerts" ? "Alerts" : "Bot Defense";
 	const atiPaths = atiSurveyReads(prefix, path);
 	const atiReads = atiPaths ? [...atiPaths.keys()] : undefined;
 	const botDefenseRead = botDefenseSurveyRead(path, prefix);
@@ -1152,6 +1186,7 @@ export async function visitSurveyPage(target: Target) {
 		atiReads ??
 		billingPaths ??
 		dnsControlReads ??
+		httpSecurityPaths ??
 		auditPaths ??
 		virtualReads ??
 		distributedView?.observedReads ??
@@ -1189,6 +1224,7 @@ export async function visitSurveyPage(target: Target) {
 		(alertsAggregation ? [alertsAggregation] : undefined) ??
 		billingPaths ??
 		loadBalancerReads ??
+		httpSecurityPaths ??
 		(scopedRead ? [scopedRead] : undefined) ??
 		dnsControlReads;
 	const botDeploymentNamespace = botDeploymentStatusRoute.exec(path)?.[1];
@@ -1377,6 +1413,7 @@ export async function visitSurveyPage(target: Target) {
 	const pendingReportReads = new Map<HTTPRequest, string>();
 	const atiMonthlyReads = new Map<HTTPRequest, AtiMonthlyRead>();
 	const csdScriptReads = new Map<HTTPRequest, SurveyRead<string>>();
+	const monitoringAggregations = new Map<HTTPRequest, SurveyRead<string>>();
 	let readSequence = 0;
 	let reportReadsRequested = 0;
 	let reportReadsInspected = 0;
@@ -1491,6 +1528,27 @@ export async function visitSurveyPage(target: Target) {
 			if (atiPaths?.get(path) === "bot/transactions") retainQuery(request, atiMonthlyReads, atiMonthlyQuery);
 			if (path === csdScriptRead && csdScope && new URL(request.url()).search === "")
 				retainQuery(request, csdScriptReads, postData => csdScriptReadQuery(postData, csdScope.namespace));
+			if (
+				path === monitoringAggregation &&
+				securityView &&
+				page.url() === proxy.origin + prefix + target.path &&
+				!new URL(request.url()).search
+			)
+				retainQuery(request, monitoringAggregations, postData => {
+					if (postData === undefined) return;
+					try {
+						const value: unknown = JSON.parse(postData);
+						if (
+							value &&
+							typeof value === "object" &&
+							!Array.isArray(value) &&
+							validHttpSecurityRead(value as Record<string, unknown>, "event-aggregation", securityView)
+						)
+							return postData;
+					} catch {
+						return;
+					}
+				});
 		}
 		if (path === csdDashboardRead && request.method() === "POST") {
 			csdDashboardReadsRequested++;
@@ -1559,7 +1617,7 @@ export async function visitSurveyPage(target: Target) {
 		if (reply.status() >= 400 && pending.delete(request)) activity = performance.now();
 	};
 	const failed = (request: HTTPRequest) => {
-		const read = atiMonthlyReads.get(request) ?? csdScriptReads.get(request);
+		const read = atiMonthlyReads.get(request) ?? csdScriptReads.get(request) ?? monitoringAggregations.get(request);
 		if (
 			read &&
 			pendingReportReads.has(request) &&
@@ -1662,7 +1720,8 @@ export async function visitSurveyPage(target: Target) {
 						pendingReportReads.delete(request)
 					) {
 						reportReadsInspected++;
-						const read = atiMonthlyReads.get(request) ?? csdScriptReads.get(request);
+						const read =
+							atiMonthlyReads.get(request) ?? csdScriptReads.get(request) ?? monitoringAggregations.get(request);
 						if (read) read.inspected = true;
 					}
 					if (
@@ -1708,6 +1767,9 @@ export async function visitSurveyPage(target: Target) {
 		);
 		for (const [request, read] of csdScriptReads)
 			if (cancelledCsdScriptReads.has(read.sequence)) pendingReportReads.delete(request);
+		const cancelledMonitoringReads = confirmedReadCancellations(monitoringAggregations.values(), (a, b) => a === b);
+		for (const [request, read] of monitoringAggregations)
+			if (cancelledMonitoringReads.has(read.sequence)) pendingReportReads.delete(request);
 		for (const key of pendingReportReads.values()) responseGaps.add(key);
 		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
 		progress.responseGaps = [...responseGaps];
@@ -1777,6 +1839,14 @@ export async function visitSurveyPage(target: Target) {
 					}
 				: {}),
 			...(csdDashboardRead ? { csdDashboardReadsRequested, csdDashboardReadsInspected } : {}),
+			...(httpSecurityPaths
+				? {
+						httpSecurityReadsRequested: reportReadsRequested,
+						httpSecurityReadsInspected: reportReadsInspected,
+						httpSecurityReadsCancelled: cancelledMonitoringReads.size,
+						...(monitoringHistory ? { httpSecurityHistoryInspected: inspectedReads.has(monitoringHistory) } : {}),
+					}
+				: {}),
 			...(dnsPaths ? { dnsReadsRequested: reportReadsRequested, dnsReadsInspected: reportReadsInspected } : {}),
 			...(transitReads ? { exactTransitUsageReads: inspectedReads.size } : {}),
 			...(billingRead
@@ -1876,6 +1946,7 @@ export async function visitSurveyPage(target: Target) {
 				panelVisible: _visible,
 				panel: _panel,
 				notificationToggle: _notifications,
+				focused: _focus,
 				...control
 			} = candidate;
 			if (noAction.test(control.label)) continue;
@@ -1957,6 +2028,36 @@ export async function visitSurveyPage(target: Target) {
 		};
 	};
 
+	// The page can abort a distinct aggregation as its widgets initialize. Read that
+	// exact query once through the same proxy while the verified view is still active.
+	const recoverMonitoringAggregation = async (address: string, body: string, remaining: number) => {
+		signal.throwIfAborted();
+		const { frameTree } = await cdp.send("Page.getFrameTree");
+		const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
+			frameId: frameTree.frame.id,
+			worldName: "xcsh-console-survey",
+		});
+		signal.throwIfAborted();
+		await cdp.send("Runtime.evaluate", {
+			contextId: executionContextId,
+			awaitPromise: true,
+			expression: `(async ([address, endpoint, body, remaining]) => {
+				if (location.href !== address) return;
+				try {
+					const reply = await fetch(endpoint, {
+						method: "POST",
+						mode: "same-origin",
+						redirect: "error",
+						headers: { "content-type": "application/json" },
+						body,
+						signal: AbortSignal.timeout(remaining),
+					});
+					await reply.body?.pipeTo(new WritableStream());
+				} catch {}
+			})(${JSON.stringify([address, monitoringAggregation, body, remaining])})`,
+		});
+	};
+
 	const waitFor = async (
 		started: number,
 		budget: number,
@@ -1972,6 +2073,8 @@ export async function visitSurveyPage(target: Target) {
 		let observed: Readiness["observed"];
 		let controlState: Readiness["controlState"];
 		const recoverToast = recoverRefusalToast("readiness");
+		const recoveredAggregations = new Set<string>();
+		let activatedSupportByKeyboard = false;
 		while (performance.now() < started + budget) {
 			signal.throwIfAborted();
 			if (rateLimit()) break;
@@ -2028,8 +2131,9 @@ export async function visitSurveyPage(target: Target) {
 				}
 				const { headings, breadcrumbs, tableHeaders, loading } = snapshot;
 				observed = { headings, breadcrumbs, tableHeaders, loading };
+				const activeControl = choice && locateControl(snapshot.controls, choice, controlIdentity);
 				if (choice) {
-					const control = locateControl(snapshot.controls, choice, controlIdentity);
+					const control = activeControl;
 					controlState = {
 						found: Boolean(control),
 						selected: Boolean(control?.selected),
@@ -2045,6 +2149,33 @@ export async function visitSurveyPage(target: Target) {
 					(!snapshot.loading || (action === "navigation" && tcpPolicyBoundary(snapshot, route))) &&
 					match(snapshot, route);
 				if (!reached) stableSince = now;
+				// The native Support button can take pointer focus without expanding.
+				// Activate the same focused button with Enter if it is still closed and idle.
+				if (
+					!reached &&
+					securityView &&
+					choice?.label === "Support" &&
+					choice.role === "button" &&
+					choice.action === "expand" &&
+					choice.panel &&
+					activeControl?.focused &&
+					!activeControl.open &&
+					!activeControl.panelVisible &&
+					route === path &&
+					!snapshot.loading &&
+					!activatedSupportByKeyboard &&
+					!pending.size &&
+					!captures.size &&
+					now - Math.max(started, activity) >= 1000 &&
+					now < started + budget &&
+					page.url() === address
+				) {
+					signal.throwIfAborted();
+					activatedSupportByKeyboard = true;
+					await page.keyboard.press("Enter");
+					prior = undefined;
+					continue;
+				}
 				if (
 					reached &&
 					!pending.size &&
@@ -2052,6 +2183,26 @@ export async function visitSurveyPage(target: Target) {
 					now - Math.max(stableSince, activity) >= 1000 &&
 					now <= started + budget
 				) {
+					if (monitoringAggregation && address === proxy.origin + prefix + path) {
+						const reads = [...monitoringAggregations.values()].filter(
+							read => read.navigation === navigationId && read.action === responseEvidenceKey,
+						);
+						const matched = confirmedReadCancellations(reads, (a, b) => a === b);
+						const cancelled = reads.find(
+							read =>
+								read.query !== undefined &&
+								read.cancelledAfter !== undefined &&
+								!matched.has(read.sequence) &&
+								!recoveredAggregations.has(read.query),
+						);
+						const remaining = Math.floor(started + budget - now);
+						if (cancelled?.query !== undefined && remaining > 0) {
+							recoveredAggregations.add(cancelled.query);
+							await recoverMonitoringAggregation(address, cancelled.query, remaining);
+							prior = undefined;
+							continue;
+						}
+					}
 					settled = true;
 					current = snapshot;
 					break;
@@ -2291,6 +2442,30 @@ export async function visitSurveyPage(target: Target) {
 						(!virtualMetricRead || inspectedReads.has(virtualMetricRead)) &&
 						inspectedReads.has(virtualInventory) &&
 						snapshot.controls.some(control => control.href && routePath(control.href, target) === virtualLanding)
+					);
+				if (securityView && httpSecurityPaths)
+					return (
+						route === path &&
+						snapshot.breadcrumbs.at(-1) === `HTTP Load Balancer: ${securityView.name}` &&
+						httpSecurityPaths.every(
+							read => (read === monitoringHistory && !activeMonitoringHistory()) || inspectedReads.has(read),
+						) &&
+						(securityView.view === "app_firewall"
+							? snapshot.headings.includes("API Classification")
+							: snapshot.controls.some(
+									control =>
+										control.role === "tab" &&
+										control.selected &&
+										(control.label === monitoringTab ||
+											control.label === `${monitoringTab} ${monitoringTab}`),
+								))
+					);
+				if (dnsPrimary && dnsPaths)
+					return (
+						route === dnsPrimary &&
+						dnsPaths.every(read => inspectedReads.has(read)) &&
+						snapshot.breadcrumbs.slice(-3).join("/") === "DNS Management/Overview/DNS Zones" &&
+						snapshot.headings.includes("DNS Zones")
 					);
 				if (dnsPaths)
 					return (
@@ -2681,7 +2856,11 @@ export async function visitSurveyPage(target: Target) {
 			wanted,
 			(snapshot, route) => {
 				const settledAction = actionSignal(choice, before, snapshot);
-				if (route === from) return settledAction;
+				if (route === from)
+					return (
+						settledAction &&
+						(!monitoringHistory || !activeMonitoringHistory() || inspectedReads.has(monitoringHistory))
+					);
 				return (
 					(choice.action === "select" && settledAction) ||
 					terminalView(snapshot) !== undefined ||
@@ -2709,8 +2888,11 @@ export async function visitSurveyPage(target: Target) {
 		)
 			paginationGaps.add("next-control-unavailable");
 		for (const control of current.controls) {
-			if (!control.action || noAction.test(control.label) || (control.href && !routePath(control.href, target)))
+			if (!control.action || noAction.test(control.label)) continue;
+			const destination = control.href && routePath(control.href, target);
+			if (control.href && (!destination || (securityView && control.role === "tab" && destination !== path)))
 				continue;
+			// The link is recorded by collect and surveyed with the destination's proxy.
 			// Reopening the page can change the first-page fingerprint or unread count.
 			// Keep the saved traversal of either top-level control.
 			if (

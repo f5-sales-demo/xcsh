@@ -20,6 +20,8 @@ async function run(mode: string, overrides: Record<string, string> = {}) {
 		`#!/usr/bin/env bash
 set -eu
 printf '%s|%s|%s\\n' "$1" "$2" "$3" >> "$TEST_ROOT/calls"
+printf '%s\n' "$TMPDIR" >> "$TEST_ROOT/tickets"
+touch "$TMPDIR/stub.ticket"
 count_file="$TEST_ROOT/$2.count"
 count=0; test ! -f "$count_file" || count=$(cat "$count_file")
 count=$((count+1)); echo "$count" > "$count_file"
@@ -35,6 +37,7 @@ exit 0
 			...process.env,
 			PATH: `${root}:${process.env.PATH}`,
 			TEST_ROOT: root,
+			RUNNER_TEMP: root,
 			MODE: mode,
 			XCSH_STAPLER_INITIAL_DELAY_SECONDS: "0",
 			XCSH_STAPLER_MAX_ATTEMPTS: "3",
@@ -63,6 +66,15 @@ describe("bounded macOS ticket delivery", () => {
 			...Array(3).fill(`stapler|validate|${r.pkg}`),
 		]);
 		expect(r.text).not.toContain("notarytool");
+	});
+	it("keeps both ticket operations on the runner scratch volume and cleans up afterward", async () => {
+		const r = await run("success", { TMPDIR: os.tmpdir() });
+		expect(r.code).toBe(0);
+		const paths = (await fs.readFile(path.join(root, "tickets"), "utf8")).trim().split("\n");
+		expect(paths).toHaveLength(2);
+		expect(new Set(paths).size).toBe(1);
+		expect(path.dirname(paths[0]!.replace(/\/$/, ""))).toBe(root);
+		await expect(fs.stat(paths[0]!)).rejects.toMatchObject({ code: "ENOENT" });
 	});
 	it("fails after a bounded number of transient attempts", async () => {
 		const r = await run("exhausted");

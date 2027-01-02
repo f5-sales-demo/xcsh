@@ -11,14 +11,14 @@ if ! [[ "$attempts" =~ ^[1-8]$ ]] || ! [[ "$delay" =~ ^[0-9]+$ ]] || [ "$delay" 
   echo 'Invalid bounded stapler retry settings' >&2
   exit 2
 fi
-work=$(mktemp -d)
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcsh-stapler.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 retry_ticket() {
   local operation=$1 attempt exit_code wait_seconds
   wait_seconds=$delay
   for ((attempt = 1; attempt <= attempts; attempt++)); do
     exit_code=0
-    xcrun stapler "$operation" "$2" >"$work/output" 2>&1 || exit_code=$?
+    TMPDIR="$work/" xcrun stapler "$operation" "$2" >"$work/output" 2>&1 || exit_code=$?
     cat "$work/output"
     if [ "$exit_code" -eq 0 ]; then
       return 0
