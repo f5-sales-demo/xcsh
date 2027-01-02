@@ -19,7 +19,7 @@ describe("Plan Mode research context", () => {
 			toolCallId: "3",
 			content: [
 				{ type: "text", text: "research result" },
-				{ type: "text", text: expect.stringContaining("ask through request_user_input now") },
+				{ type: "text", text: expect.stringMatching(/ask through request_user_input now/i) },
 			],
 		});
 		expect(messages.at(-1)).toMatchObject({ content: [{ type: "text", text: "research result" }] });

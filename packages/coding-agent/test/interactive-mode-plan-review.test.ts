@@ -367,6 +367,40 @@ describe("InteractiveMode plan review rendering", () => {
 		);
 	});
 
+	it("offers only the picker at the decision point and restores research after the answer", async () => {
+		installQuestionTool();
+		await mode.handlePlanModeCommand();
+		const picks = acceptQuestion();
+		const research: AgentTool = {
+			name: "read",
+			label: "Read",
+			description: "Read planning evidence",
+			parameters: Type.Object({}),
+			execute: async () => ({ content: [{ type: "text", text: "fixture read" }], details: {} }),
+		};
+		session.agent.setTools([research, toolRegistry.get(questionCall.name)!]);
+		const requests: string[][] = [];
+		session.agent.streamFn = (_model, context) => {
+			requests.push(context.tools?.map(tool => tool.name) ?? []);
+			if (requests.length <= 5) {
+				return complete(
+					assistant([{ type: "toolCall", id: `read-${requests.length}`, name: "read", arguments: {} }], "toolUse"),
+				);
+			}
+			if (requests.length === 6) return complete(assistant([questionCall], "toolUse"));
+			return complete(answer("Use the detailed format."));
+		};
+		await session.prompt("Plan the report.");
+		await session.waitForIdle();
+
+		expect(requests).toHaveLength(7);
+		expect(requests.slice(0, 5).every(tools => tools.includes("read"))).toBe(true);
+		expect(requests[5]).toEqual(["request_user_input"]);
+		expect(requests[6]).toContain("read");
+		expect(picks).toEqual(["Detailed"]);
+		expect(session.conversationPlans.current?.markdown).toBe("Use the detailed format.");
+	});
+
 	it("accepts a direct question call without a corrective request", async () => {
 		installQuestionTool();
 		await mode.handlePlanModeCommand();

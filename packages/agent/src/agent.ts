@@ -285,6 +285,7 @@ export class Agent {
 	#getProseToolRecovery?: AgentLoopConfig["getProseToolRecovery"];
 	#transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
 	#sessionContextTransform?: (messages: AgentMessage[]) => AgentMessage[];
+	#sessionToolProjection?: (messages: readonly AgentMessage[], tools: AgentTool[]) => AgentTool[];
 	#steeringQueue: AgentMessage[] = [];
 	#steeringWaiters = new Set<() => void>();
 	#followUpQueue: AgentMessage[] = [];
@@ -637,6 +638,16 @@ export class Agent {
 		};
 	}
 
+	/** Limit the tools available for an individual request without changing session tool registration. */
+	setSessionToolProjection(
+		project: (messages: readonly AgentMessage[], tools: AgentTool[]) => AgentTool[],
+	): () => void {
+		this.#sessionToolProjection = project;
+		return () => {
+			if (this.#sessionToolProjection === project) this.#sessionToolProjection = undefined;
+		};
+	}
+
 	setContextMessagesProvider(provider?: AgentLoopConfig["getContextMessages"]): () => void {
 		this.#contextMessages = provider;
 		return () => {
@@ -916,9 +927,14 @@ export class Agent {
 						}
 					: undefined;
 
-			const getToolChoice = () =>
-				this.#getToolChoice?.() ??
-				refreshToolChoiceForActiveTools(options?.toolChoice, options?.tools ?? this.#state.tools);
+			let projectedTools: AgentTool[] | undefined;
+			const getToolChoice = () => {
+				const directive = this.#getToolChoice?.();
+				return projectedTools
+					? refreshToolChoiceForActiveTools(directive ?? options?.toolChoice, projectedTools)
+					: (directive ??
+							refreshToolChoiceForActiveTools(options?.toolChoice, options?.tools ?? this.#state.tools));
+			};
 
 			const config: AgentLoopConfig = {
 				...this.#anthropicControls,
@@ -971,7 +987,9 @@ export class Agent {
 						await Bun.sleep(0);
 					}
 					context.systemPrompt = this.#state.systemPrompt;
-					context.tools = options?.tools ?? this.#state.tools;
+					const tools = options?.tools ?? this.#state.tools;
+					context.tools = this.#sessionToolProjection?.(context.messages, tools) ?? tools;
+					projectedTools = context.tools === tools ? undefined : context.tools;
 				},
 				cursorExecHandlers: this.#cursorExecHandlers,
 				cursorOnToolResult,

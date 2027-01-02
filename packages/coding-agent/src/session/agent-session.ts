@@ -337,7 +337,7 @@ import {
 import { executeOneShotPython } from "../ipy/one-shot";
 import { getCurrentThemeName, theme } from "../modes/theme/theme";
 import type { PersonProfileService } from "../person-profile/service";
-import { type PlanModeState, projectPlanResearchContext } from "../plan-mode/state";
+import { type PlanModeState, projectPlanResearchContext, projectPlanResearchTools } from "../plan-mode/state";
 import autoHandoffThresholdFocusPrompt from "../prompts/system/auto-handoff-threshold-focus.md" with { type: "text" };
 import capabilityClassificationPrompt from "../prompts/system/capability-classification.md" with { type: "text" };
 import capabilityRoutePrompt from "../prompts/system/capability-route.md" with { type: "text" };
@@ -1429,6 +1429,11 @@ export class AgentSession {
 					? projectPlanResearchContext(projected)
 					: projected;
 			}),
+		);
+		this.addDisposeHook(
+			this.agent.setSessionToolProjection((messages, tools) =>
+				this.#planModeState?.enabled && this.#taskDepth === 0 ? projectPlanResearchTools(messages, tools) : tools,
+			),
 		);
 		this.#restoreModelFamilyFromBranch();
 		this.#preferSavedModelFamily =

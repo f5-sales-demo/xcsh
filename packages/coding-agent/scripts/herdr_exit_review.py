@@ -27,7 +27,7 @@ from threading import Event, Lock, Thread
 from typing import TYPE_CHECKING, Any
 
 from ai_assistant_herdr import herdr, wait_for
-from xcsh_release_herdr import message_text
+from xcsh_release_herdr import message_text, server_event
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -42,6 +42,9 @@ PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
 )
 CONTINUE = "To continue this session, run:"
+EXIT_NOTICE = "Exiting…"
+EXIT_BUDGET = 0.1
+DISPOSAL_HOLD_MS = 750
 
 
 def require(condition: object, message: str) -> None:
@@ -79,7 +82,9 @@ def digest(*parts: str) -> str:
     return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
 
 
-def verify_prototype(store: Path, head: str) -> tuple[Path, dict[str, Any]]:
+def verify_prototype(
+    store: Path, head: str, launcher: Path | None
+) -> tuple[Path, dict[str, Any]]:
     """Bind runtime execution to the installed candidate receipt and expected SHA."""
     selected = json.loads((store / "selection.json").read_text())["current"]
     receipt = json.loads((store / selected / "receipt.json").read_text())
@@ -92,7 +97,7 @@ def verify_prototype(store: Path, head: str) -> tuple[Path, dict[str, Any]]:
         receipt["gates"]["macbook_smoke"] is True,
         "Prototype installation checks are incomplete",
     )
-    launcher = store / "bin/xcsh-prototype"
+    launcher = launcher or store / "bin/xcsh-prototype"
     require(
         json.loads(run(str(launcher), "--prototype-identity")) == expected,
         "Prototype runtime identity differs",
@@ -147,6 +152,29 @@ class Pane:
         self.type(text)
         self.key("enter")
 
+    def notice_visible(self) -> bool:
+        """Detect the shutdown label inside the visible composer border."""
+        return any(
+            line.startswith("╭─") and EXIT_NOTICE in line
+            for line in self.view().splitlines()
+        )
+
+    def first_exit_frame(self) -> tuple[float, float]:
+        """Sample the first visible frame, timing from before dispatching Enter."""
+        self.type("/exit")
+        start = time.monotonic()
+        self.key("enter")
+        while True:
+            visible = self.notice_visible()
+            elapsed = time.monotonic() - start
+            if visible or elapsed >= EXIT_BUDGET:
+                require(
+                    visible and elapsed <= EXIT_BUDGET,
+                    f"Exit frame missed {EXIT_BUDGET * 1000:.0f} ms budget ({elapsed * 1000:.1f} ms sampled)",
+                )
+                return start, elapsed
+            time.sleep(0.005)
+
     def launch(self, arguments: str = "", transcript: str | None = None) -> str:
         """Launch the selected binary and wait for its interactive editor."""
         self.sequence += 1
@@ -162,6 +190,10 @@ class Pane:
     def exit(self, status: str) -> list[str]:
         """Submit exit once and collect its summary after the shell regains control."""
         self.submit("/exit")
+        return self.exit_output(status)
+
+    def exit_output(self, status: str) -> list[str]:
+        """Read the exit summary after the shell has recorded the exit code."""
         marker = status + "=0"
 
         def shell_output() -> str | None:
@@ -192,7 +224,7 @@ def review_pane() -> Iterator[Pane]:
     )
     if rect is None:
         raise RuntimeError("Current pane is missing from the Herdr layout")
-    direction = "right" if rect["width"] >= 135 else "down"
+    direction = "right" if rect["width"] >= 100 else "down"
     result = json.loads(
         herdr("pane", "split", "--current", "--direction", direction, "--no-focus")
     )
@@ -235,6 +267,9 @@ def provider() -> Iterator[tuple[str, Callable[[], tuple[dict[str, bool], ...]]]
 
         def do_POST(self) -> None:  # pylint: disable=invalid-name
             """Hold the interrupted response or return a completed synthetic turn."""
+            if self.path != "/v1/responses":
+                self.send_error(404)
+                return
             body = self.rfile.read(
                 int(self.headers.get("Content-Length", "0"))
             ).decode()
@@ -248,39 +283,27 @@ def provider() -> Iterator[tuple[str, Callable[[], tuple[dict[str, bool], ...]]]
                 release.wait(75)
                 return
 
-            def chunk(choices: list[dict], usage: dict | None = None) -> None:
-                payload = {
-                    "id": "fixture-completion",
-                    "object": "chat.completion.chunk",
-                    "created": 1,
-                    "model": json.loads(body).get("model", MODELS[1]),
-                    "choices": choices,
-                }
-                if usage:
-                    payload["usage"] = usage
-                self.wfile.write(("data: " + json.dumps(payload) + "\n\n").encode())
-
+            message = {"type": "message", "id": "fixture-output", "role": "assistant"}
             with suppress(OSError):
-                chunk(
-                    [
-                        {
-                            "index": 0,
-                            "delta": {"role": "assistant", "content": REPLY},
-                            "finish_reason": None,
-                        }
-                    ]
+                self.wfile.write(
+                    server_event(
+                        "response.output_item.added",
+                        output_index=0,
+                        item={**message, "content": []},
+                    )
+                    + server_event(
+                        "response.output_item.done",
+                        output_index=0,
+                        item={
+                            **message,
+                            "content": [{"type": "output_text", "text": REPLY}],
+                        },
+                    )
+                    + server_event(
+                        "response.completed",
+                        response={"id": "fixture-response", "status": "completed"},
+                    )
                 )
-                chunk([{"index": 0, "delta": {}, "finish_reason": "stop"}])
-                chunk(
-                    [],
-                    {
-                        "prompt_tokens": 12,
-                        "completion_tokens": 4,
-                        "total_tokens": 16,
-                        "prompt_tokens_details": {"cached_tokens": 3},
-                    },
-                )
-                self.wfile.write(b"data: [DONE]\n\n")
 
     def observations() -> tuple[dict[str, bool], ...]:
         with lock:
@@ -301,7 +324,13 @@ class Fixture:
     """Own the independent application profile and session directory for a case."""
 
     def __init__(
-        self, root: Path, launcher: Path, endpoint: str, *, custom: bool = False
+        self,
+        root: Path,
+        launcher: Path,
+        endpoint: str,
+        *,
+        custom: bool = False,
+        hold_disposal: bool = False,
     ) -> None:
         """Seed the isolated model configuration and optional credential store."""
         self.root = root
@@ -312,6 +341,7 @@ class Fixture:
             path.mkdir(parents=True, mode=0o700, exist_ok=True)
         (self.agent / "config.yml").write_text(
             'autoResume: false\nstartup:\n  checkUpdate: false\nmarketplace:\n  autoUpdate: "off"\n'
+            "routing:\n  defaultModelFamily: litellm/openai\n"
         )
         base = endpoint + "/v1"
         key = "synthetic-herdr-provider-key"
@@ -330,7 +360,7 @@ class Fixture:
                         "checkedAt": int(time.time() * 1000),
                         "base": digest(base),
                         "status": "agent",
-                        "transport": "openai-completions",
+                        "transport": "openai-responses",
                     }
                 )
             )
@@ -360,8 +390,9 @@ class Fixture:
         }
         self.env.update(
             {
+                "HOME": str(root),
                 "PI_CODING_AGENT_DIR": str(self.agent),
-                "PI_CONFIG_DIR": os.path.relpath(root / "config", Path.home()),
+                "PI_CONFIG_DIR": "config",
                 "TMPDIR": str(root),
                 "XCSH_PROFILE_DISCOVERY": "0",
                 "BASH_SILENCE_DEPRECATION_WARNING": "1",
@@ -411,6 +442,10 @@ class Fixture:
                     )
         self.ready = "XCSH_REVIEW_READY_" + root.name
         self.ended = "XCSH_REVIEW_ENDED_" + root.name
+        if hold_disposal:
+            extension = root / "hold-disposal.ts"
+            write_shutdown_hold(extension, root / "disposal")
+            flags[0:1] = ["--extension", str(extension)]
         rc = root / "acceptance.rc"
         rc.write_text(
             f'xcsh() {{ {shlex.quote(str(launcher))} "$@" {shlex.join(flags)}; }}\n'
@@ -524,6 +559,97 @@ def resume_command(summary: list[str], target: str | Path) -> str:
         "Incorrect resume target",
     )
     return commands[0].removeprefix("xcsh ")
+
+
+def write_shutdown_hold(extension: Path, marker: Path) -> None:
+    """Hold session disposal via an ordinary test extension."""
+    extension.write_text(
+        f"""
+export default function (pi) {{
+    pi.on("session_shutdown", async () => {{
+        await Bun.write({json.dumps(str(marker))}, "holding");
+        await Bun.sleep({DISPOSAL_HOLD_MS});
+        await Bun.write({json.dumps(str(marker))}, "released");
+    }});
+}}
+"""
+    )
+
+
+def pane_dimensions(pane: Pane) -> tuple[int, int, int]:
+    """Return the actual pane dimensions and enclosing layout width."""
+    layout = json.loads(herdr("pane", "layout", "--pane", pane.id))["result"]["layout"]
+    rect = next(item["rect"] for item in layout["panes"] if item["pane_id"] == pane.id)
+    return rect["width"], rect["height"], layout["area"]["width"]
+
+
+def narrow_pane(pane: Pane, columns: int) -> None:
+    """Resize the right sibling to the requested test width."""
+    for _ in range(4):
+        width, _, layout_width = pane_dimensions(pane)
+        if width == columns:
+            return
+        herdr(
+            "pane",
+            "resize",
+            "--pane",
+            pane.id,
+            "--direction",
+            "right" if width > columns else "left",
+            "--amount",
+            str(abs(width - columns) / (layout_width - 1)),
+        )
+    require(
+        pane_dimensions(pane)[0] == columns,
+        f"Could not resize Herdr pane to {columns} columns",
+    )
+
+
+def review_feedback(pane: Pane, fixture: Fixture, record: Callable[..., None]) -> None:
+    """Measure three held exits and reopen the exact journal each time."""
+    original = fixture.seed()
+    marker = fixture.root / "disposal"
+    command = "resume " + shlex.quote(str(original))
+    initial_width, _, _ = pane_dimensions(pane)
+    for attempt in range(1, 4):
+        marker.unlink(missing_ok=True)
+        status = pane.launch(command, ORIGINAL)
+        if attempt == 3:
+            narrow_pane(pane, 40)
+        columns, rows, _ = pane_dimensions(pane)
+        start, first = pane.first_exit_frame()
+        wait_for(
+            lambda: marker.is_file() and marker.read_text() == "holding",
+            0.5,
+            "Disposal hook did not start",
+        )
+        pane.key("enter")
+        time.sleep(0.2)
+        require(
+            pane.notice_visible() and marker.read_text() == "holding",
+            "Notice was absent during the disposal hold",
+        )
+        held = time.monotonic() - start
+        command = resume_command(pane.exit_output(status), original)
+        shell = time.monotonic() - start
+        require(
+            marker.read_text() == "released",
+            "Shell returned before the disposal hold ended",
+        )
+        require(
+            not pane.notice_visible(), "Exit notice remained after the shell returned"
+        )
+        record(
+            "held_exit_feedback",
+            attempt=attempt,
+            columns=columns,
+            rows=rows,
+            first_visible_ms=round(first * 1000, 1),
+            held_visible_ms=round(held * 1000, 1),
+            shell_return_ms=round(shell * 1000, 1),
+        )
+    narrow_pane(pane, initial_width)
+    pane.exit(pane.launch(command, ORIGINAL))
 
 
 def review_custom(
@@ -741,7 +867,15 @@ def main() -> None:
         required=True,
         help="Full Git SHA to verify against the running prototype",
     )
+    parser.add_argument(
+        "--launcher", type=Path, help="Verified launcher when outside the store"
+    )
     parser.add_argument("--receipt", type=Path, help="Write a sanitized JSON receipt")
+    parser.add_argument(
+        "--feedback-only",
+        action="store_true",
+        help="Run only the held exit timing and resume cases",
+    )
     args = parser.parse_args()
     require(
         os.environ.get("HERDR_ENV") == "1",
@@ -753,7 +887,7 @@ def main() -> None:
         "The inherited Herdr server is unavailable",
     )
     launcher, identity = verify_prototype(
-        args.store.resolve(strict=True), args.expect_head
+        args.store.resolve(strict=True), args.expect_head, args.launcher
     )
     receipt = {
         "schema": 1,
@@ -786,14 +920,29 @@ def main() -> None:
         ):
             root = Path(temporary).resolve()
             receipt["pane"] = pane.id
-            for name, test in (("custom", review_custom), ("default", review_default)):
-                with provider() as (endpoint, observations):
-                    fixture = Fixture(
-                        root / name, launcher, endpoint, custom=name == "custom"
-                    )
-                    fixture.start_shell(pane)
-                    test(pane, fixture, observations, record)
-                    fixture.end_shell(pane)
+            if not args.feedback_only:
+                for name, test in (
+                    ("custom", review_custom),
+                    ("default", review_default),
+                ):
+                    with provider() as (endpoint, observations):
+                        fixture = Fixture(
+                            root / name, launcher, endpoint, custom=name == "custom"
+                        )
+                        fixture.start_shell(pane)
+                        test(pane, fixture, observations, record)
+                        fixture.end_shell(pane)
+            with provider() as (endpoint, _):
+                fixture = Fixture(
+                    root / "feedback",
+                    launcher,
+                    endpoint,
+                    custom=True,
+                    hold_disposal=True,
+                )
+                fixture.start_shell(pane)
+                review_feedback(pane, fixture, record)
+                fixture.end_shell(pane)
         receipt["passed"] = True
         print(f"{len(receipt['cases'])} Herdr cases passed on {identity['build_id']}")
     finally:

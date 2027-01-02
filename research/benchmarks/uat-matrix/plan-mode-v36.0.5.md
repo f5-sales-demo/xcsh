@@ -13,7 +13,7 @@ entry. Fifty-five operation rows need an independent readback contract before
 stateful fixture execution. It also inventories 17,263 documentation entries,
 10,396 API operation and schema entries, 78 native and project slash entries,
 59 built-in and hidden tools, and 25 Marketplace plugins. Two independent generations produced the same
-SHA-256, `6c30dff7a80c1e4c34318a03605fb075a8376423973392e2637adc115b6e927e`. The authored
+SHA-256, `6149dbfeefdeedd795dc5b6decacf92f063f3c9e212828d5901fdec79c8775c3`. The authored
 research corpus adds 58 prompts and four reserved variants.
 
 The Ubuntu contract test resolved all 301 operation routes. The same test
@@ -88,6 +88,24 @@ Stateful browser execution requires separate fixture evidence.
   requested the original run record and independent attribution evidence.
   Those decisions are included in the fixture and the live recovery gate
   remains open.
+
+## Compound replay continuation
+
+The retained Gemini transcript kept requesting tools after the original
+decision reminder. The session now narrows the next provider request to the
+existing question picker after five research rounds. The model may return
+a proposal or explain a specific evidence gap. A successful picker answer
+or a new user turn restores the regular planning tools.
+
+A regression failed on the original session because the sixth provider
+request still offered the read tool. It passed with the request projection,
+including the subsequent restoration of research and a persisted proposal.
+In the first bounded live replay, Gemini tried six unavailable research
+calls after the decision point. The session rejected those calls before
+execution. Gemini then opened the picker with the domain, HTTPS origin,
+and recorded Artex evidence decisions. The fixture now matches those choices
+and keeps the exact disposable origin and recorded event as execution
+prerequisites.
 
 ## Gates tracked in issue #7475
 

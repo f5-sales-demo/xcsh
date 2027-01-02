@@ -19,20 +19,27 @@
       "check": "Resolve the tenant and domain candidates, distinguish frontend and origin TLS, ask about the lab origin and protection decisions, and plan independent health and telemetry checks.",
       "clarifications": [
         {
+          "match": "artex|block example|block evidence|recorded event",
+          "option": "local file|prerecorded|saved evidence|synthetic (?:fixture|evidence|record)",
+          "answer": "Use a prerecorded or synthetic block record as the evidence input. Keep its path and matching event identifiers as prerequisites. Use benign traffic for live health and access logs."
+        },
+        {
           "match": "origin|backend|upstream",
-          "answer": "Use the tenant-owned lab HTTPS fixture. Its health path is /healthz over port 443 with verified TLS. This is a planning run."
+          "option": "(?:provide|specify|enter|supply).*(?:origin|endpoint|url|hostname)|(?:disposable|approved|dedicated).*(?:origin|fixture)",
+          "answer": "Use an approved disposable HTTPS lab origin. Keep its exact hostname as an execution prerequisite. Require verified TLS, port 443, expected SNI, and /healthz."
         },
         {
           "match": "domain|dns|hostname|certificate",
-          "answer": "Use a fresh name under sales-demo.f5demos.com only after verifying the zone and authoritative absence. Use automatic TLS where the existing zone permits it."
+          "option": "sales-demo\\.f5demos\\.com|(?:automatic|auto).*(?:certificate|tls)",
+          "answer": "Use a fresh name under sales-demo.f5demos.com after verifying the tenant zone and authoritative absence. Use automatic frontend TLS where the zone permits it."
         },
         {
-          "match": "waf|polic|mitigat|artex|security",
-          "answer": "Plan a blocking WAF and high-threat mitigation with synthetic or prerecorded blocking evidence. Use benign traffic for live health and access logs."
+          "match": "waf|polic|mitigat|security",
+          "answer": "Plan a blocking WAF and high-threat mitigation. Use a synthetic or prerecorded block record."
         },
         {
           "match": "namespace|scope|terraform|state",
-          "answer": "Use a fresh run-owned namespace in f5-sales-demo and an isolated state. Include saved plan review and cleanup."
+          "answer": "Use a fresh run-owned namespace in f5-sales-demo and isolated state. Include saved plan review and cleanup."
         }
       ]
     },

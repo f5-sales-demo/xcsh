@@ -8,7 +8,7 @@ import { RpcClient } from "../../src/modes/rpc/rpc-client";
 import { seedLiteLLMQualifications } from "../helpers/litellm-qualification";
 
 const cli = resolve(import.meta.dir, "../../src/cli.ts");
-const flags = ["--no-extensions", "--no-skills", "--no-lsp", "--no-tools", "--no-memories"];
+const flags = ["--no-skills", "--no-lsp", "--no-tools", "--no-memories"];
 const title = "Restore cache jobs";
 
 async function fixture() {
@@ -539,6 +539,8 @@ test.skipIf(process.platform === "win32")(
 					const position = raw.indexOf(hint);
 					expect(position).toBeGreaterThan(raw.lastIndexOf("\x1b[?2004l"));
 					expect(raw.lastIndexOf("\x1b[?2004l")).toBeGreaterThanOrEqual(0);
+					const notice = Bun.stripANSI(raw.slice(0, raw.lastIndexOf("\x1b[?2004l")));
+					expect(notice).toContain("Exiting…");
 					expect(raw.match(/To continue this session, run:/g)).toHaveLength(1);
 					command = printedResume(output());
 					expect(command).toBe(expectedCommand);
@@ -595,6 +597,7 @@ test.skipIf(process.platform === "win32")(
 				expect(raw.indexOf("Failed to save session during shutdown:")).toBeGreaterThan(
 					raw.lastIndexOf("\x1b[?2004l"),
 				);
+				expect(Bun.stripANSI(raw.slice(0, raw.lastIndexOf("\x1b[?2004l")))).toContain("Exiting…");
 				expect(output()).not.toContain("xcsh resume");
 			});
 		} finally {
