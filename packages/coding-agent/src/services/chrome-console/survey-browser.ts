@@ -22,9 +22,11 @@ import { csdNetworkList, csdScriptReadQuery, csdSurveyReadPath, csdSurveyScope }
 import { distributedAppsSurvey } from "./distributed-apps-survey";
 import {
 	DNS_PERFORMANCE_REQUESTS,
+	DNS_SECONDARY_ZONES,
 	dnsPerformanceReadPaths,
 	dnsPerformanceRoute,
-	dnsPrimaryZonesLanding,
+	dnsZoneMetricsLanding,
+	dnsZoneSibling,
 } from "./dns-performance-survey";
 import {
 	httpLoadBalancerSecurityView,
@@ -50,8 +52,8 @@ import {
 	NAMESPACE_DETAIL_TEMPLATE,
 	SUPPORT_DETAIL_TEMPLATE,
 	supportDetailReadPath,
-	virtualSiteBasePath,
-	virtualSiteSubview,
+	virtualSiteTabSubview,
+	virtualSiteView,
 } from "./survey-object-bindings";
 import {
 	retryAfterMs,
@@ -1107,24 +1109,32 @@ export async function visitSurveyPage(target: Target) {
 			? supportDetailReadPath(target.mode, target.subject.name)
 			: undefined;
 	const supportRead = casePath ? prefix + casePath : undefined;
-	const virtualSubview = target.subject?.kind === "virtual_site" ? virtualSiteSubview(template) : undefined;
-	const virtualLanding = virtualSubview === "" ? path + "/site_map" : path;
-	const virtualInventory =
-		virtualSubview === undefined ? undefined : prefix + "/api/config/namespaces/default/virtual_sites";
+	const boundVirtualSite = target.subject?.kind === "virtual_site" ? virtualSiteView(path) : undefined;
+	const virtualSite =
+		boundVirtualSite?.name === target.subject?.name &&
+		(boundVirtualSite?.namespace === target.subject?.namespace ||
+			(boundVirtualSite?.namespace === "default" && target.subject?.namespace === "shared"))
+			? boundVirtualSite
+			: undefined;
+	const virtualLanding = virtualSite && !virtualSite.subview ? virtualSite.base + "/site_map" : path;
+	const virtualInventory = virtualSite
+		? `${prefix}/api/config/namespaces/${virtualSite.namespace}/virtual_sites`
+		: undefined;
 	const routedDdos = routedDdosDestination(path);
 	const siteNamespace = siteMapNamespace(path);
 	const graphPaths = siteNamespace ? siteMapGraphPaths(prefix, siteNamespace) : undefined;
 	const defaultSiteMap = "/web/workspaces/distributed-apps/namespaces/default/sites/site_map";
 	const defaultGraphsOnRestrictedSiteMap =
 		siteNamespace === "shared" || siteNamespace === "system" ? siteMapGraphPaths(prefix, "default") : undefined;
-	const virtualSite = target.subject?.kind === "virtual_site" ? virtualSiteBasePath(path) : undefined;
-	const virtualGraph = virtualSite ? virtualSite + "/site_map" : undefined;
-	const virtualGraphPaths = virtualGraph ? siteMapGraphPaths(prefix, "default") : undefined;
-	const virtualReads = virtualGraphPaths ? [...virtualGraphPaths, ...virtualSiteMetricsPaths(prefix)] : undefined;
-	const metricsSubview = virtualSite ? path.slice(virtualSite.length + 1) : "";
-	const virtualMetricRead = isVirtualSiteMetricsView(metricsSubview)
-		? virtualSiteMetricsPath(prefix, metricsSubview)
-		: undefined;
+	const virtualGraph = virtualSite ? virtualSite.base + "/site_map" : undefined;
+	const virtualGraphPaths = virtualSite ? siteMapGraphPaths(prefix, virtualSite.namespace) : undefined;
+	const virtualMetrics = virtualSite?.namespace === "default" ? virtualSiteMetricsPaths(prefix) : [];
+	const virtualReads = virtualGraphPaths ? [...virtualGraphPaths, ...virtualMetrics] : undefined;
+	const metricsSubview = virtualSite?.subview ?? "";
+	const virtualMetricRead =
+		virtualSite?.namespace === "default" && isVirtualSiteMetricsView(metricsSubview)
+			? virtualSiteMetricsPath(prefix, metricsSubview)
+			: undefined;
 	const distributedView = distributedAppsSurvey(path, prefix);
 	const distributedGraphPaths = distributedView ? siteMapGraphPaths(prefix, "default") : undefined;
 	const unavailableGraphPaths = new Set<string>();
@@ -1190,10 +1200,10 @@ export async function visitSurveyPage(target: Target) {
 	const alertsHistory = alertsHistoryScope(path);
 	const historyPath = alertsHistory?.landing;
 	const alertsAggregation = alertsHistory ? alertsHistoryAggregationPath(prefix, alertsHistory.namespace) : undefined;
-	const dnsPrimary = dnsPrimaryZonesLanding(path);
-	const dnsView = dnsPrimary ?? (dnsPerformanceRoute(path) ? path : undefined);
+	const dnsZoneLanding = dnsZoneMetricsLanding(path);
+	const dnsView = dnsZoneLanding ?? (dnsPerformanceRoute(path) ? path : undefined);
 	const dnsPaths = dnsView ? dnsPerformanceReadPaths(prefix, dnsView) : undefined;
-	const dnsControlReads = dnsPrimary ? dnsPaths : dnsPaths ? dnsPerformanceReadPaths(prefix) : undefined;
+	const dnsControlReads = dnsZoneLanding ? dnsPaths : dnsPaths ? dnsPerformanceReadPaths(prefix) : undefined;
 	const securityView = target.subject?.kind === "http_loadbalancer" ? httpLoadBalancerSecurityView(path) : undefined;
 	const monitoringReads = securityView ? httpSecurityReads(prefix, securityView) : undefined;
 	const httpSecurityPaths = monitoringReads ? [...monitoringReads.keys()] : undefined;
@@ -2332,9 +2342,9 @@ export async function visitSurveyPage(target: Target) {
 				return { outcome: "rate-limited" } as const;
 			}
 		}
-		if (virtualInventory && virtualSubview !== undefined && !verifiedVirtualEntry) {
-			const list = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites";
-			const object = virtualSubview ? path.slice(0, -virtualSubview.length - 1) : path;
+		if (virtualInventory && virtualSite && !verifiedVirtualEntry) {
+			const list = virtualSite.collection;
+			const object = virtualSite.base;
 			const started = performance.now();
 			const navigationTimeout = target.timeout?.navigation ?? 30_000;
 			const reply = await page.goto(proxy.origin + prefix + list, {
@@ -2508,12 +2518,16 @@ export async function visitSurveyPage(target: Target) {
 											control.label === `${monitoringTab} ${monitoringTab}`),
 								))
 					);
-				if (dnsPrimary && dnsPaths)
+				if (dnsZoneLanding && dnsPaths)
 					return (
-						route === dnsPrimary &&
+						route === dnsZoneLanding &&
 						dnsPaths.every(read => inspectedReads.has(read)) &&
 						snapshot.breadcrumbs.slice(-3).join("/") === "DNS Management/Overview/DNS Zones" &&
-						snapshot.headings.includes("DNS Zones")
+						snapshot.headings.includes("DNS Zones") &&
+						(dnsZoneLanding !== DNS_SECONDARY_ZONES ||
+							snapshot.controls.some(
+								control => control.role === "tab" && control.selected && control.label === "Secondary",
+							))
 					);
 				if (dnsPaths)
 					return (
@@ -2925,6 +2939,19 @@ export async function visitSurveyPage(target: Target) {
 		progress.responseGaps = [...responseGaps];
 		await target.onProgress?.(progress, [...discovered.values()]);
 	};
+	const queueSiblingTab = (control: Control) => {
+		if (control.role !== "tab" || control.action !== "select") return false;
+		const linked = control.href ? routePath(control.href, target) : undefined;
+		let destination = dnsZoneLanding ? dnsZoneSibling(dnsZoneLanding, control.label) : undefined;
+		if (virtualSite && virtualSite.namespace !== "default") {
+			const view = virtualSiteTabSubview(comparable(control.label));
+			if (view) destination = virtualSite.base + "/" + view;
+			if (destination === virtualLanding) return false;
+		}
+		if (!destination || (control.href && linked !== destination)) return false;
+		add({ template: catalog.normalize(destination), path: destination });
+		return true;
+	};
 	const done = new Set(progress.done);
 	const queued = new Set(progress.pending.map(branch => branch.at(-1)!.key));
 	const enqueue = (current: Structure, trail: Branch, before?: Structure) => {
@@ -2937,6 +2964,7 @@ export async function visitSurveyPage(target: Target) {
 			paginationGaps.add("next-control-unavailable");
 		for (const control of current.controls) {
 			if (!control.action || noAction.test(control.label)) continue;
+			if (queueSiblingTab(control)) continue;
 			const destination = control.href && routePath(control.href, target);
 			if (control.href && (!destination || (securityView && control.role === "tab" && destination !== path)))
 				continue;
@@ -3015,6 +3043,8 @@ export async function visitSurveyPage(target: Target) {
 		if ((result.outcome !== "page-rendered" && result.outcome !== "subject-verified") || target.discover === false)
 			return finish(result, "complete");
 
+		if (dnsZoneLanding || (virtualSite && virtualSite.namespace !== "default"))
+			progress.pending = progress.pending.filter(branch => !branch.some(({ control }) => queueSiblingTab(control)));
 		let current = initial;
 		let trail: Branch = [];
 		let steps = 0;

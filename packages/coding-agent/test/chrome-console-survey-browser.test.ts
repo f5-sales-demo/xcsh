@@ -2813,15 +2813,17 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	15_000,
 );
 
-test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
-	"inspects the default Virtual Sites inventory and the exact inherited object's tab",
-	async () => {
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	{ namespace: "default", fixtureNamespace: "shared" },
+	{ namespace: "fixture-scope", fixtureNamespace: "fixture-scope" },
+])(
+	"inspects the Virtual Sites inventory and the exact named tab (%s)",
+	async ({ namespace, fixtureNamespace }) => {
 		const controller = new AbortController();
 		const prefix = "/managed_tenant/fixture";
-		const template =
-			"/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/{name}/config_map";
-		const path = template.replace("{name}", "fixture");
-		const inventory = prefix + "/api/config/namespaces/default/virtual_sites";
+		const template = `/web/workspaces/distributed-apps/namespaces/${namespace === "default" ? "default" : "{ns}"}/applications/virtual_sites/{name}/config_map`;
+		const path = template.replace("{name}", "fixture").replace("{ns}", namespace);
+		const inventory = `${prefix}/api/config/namespaces/${namespace}/virtual_sites`;
 		const objectPath = path.slice(0, path.lastIndexOf("/"));
 		const listPath = objectPath.slice(0, objectPath.lastIndexOf("/"));
 		const catalogue = new SurveyCatalog({
@@ -2829,6 +2831,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 			controls: [],
 		});
 		let navigation = path;
+		const sibling = objectPath + "/site_map";
 		const proxy = await startConsoleProxy({
 			upstream: "https://fixture.example.test",
 			prefix,
@@ -2854,7 +2857,11 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					'<main><nav><a href="' +
 						prefix +
 						navigation +
-						'">Config Maps</a></nav></main>' +
+						'">Config Maps</a></nav>' +
+						(namespace === "default"
+							? ""
+							: `<button role="tab" aria-selected="false" onclick="location.assign('${prefix + sibling}')">Site Map Site Map</button>`) +
+						"</main>" +
 						"<script>fetch(" +
 						JSON.stringify(inventory) +
 						").then(response => response.text())</script>",
@@ -2874,18 +2881,22 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 						path,
 						template,
 						catalog: catalogue,
-						subject: { name: "fixture", namespace: "shared", kind: "virtual_site" },
+						subject: { name: "fixture", namespace: fixtureNamespace, kind: "virtual_site" },
 						mode: "managed_support",
 						signal: controller.signal,
-						discover: false,
+						discover: namespace !== "default",
 						timeout: { navigation: 3000, action: 1500 },
 					});
 				};
-				expect(await visit()).toMatchObject({
+				const receipt = await visit();
+				expect(receipt).toMatchObject({
 					result: { outcome: "subject-verified" },
 					virtualSiteInventoryInspected: true,
+					privateLandingPath: prefix + path,
 					coverage: { responses: "complete" },
 				});
+				if (namespace !== "default")
+					expect(receipt.discovered).toContainEqual({ template: catalogue.normalize(sibling), path: sibling });
 				navigation = path.replace("/fixture/", "/foreign/");
 				expect((await visit()).result.outcome).toBe("subject-unconfirmed");
 			} finally {
@@ -3628,6 +3639,141 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 					result: { outcome: "inconclusive" },
 					coverage: { responses: "gap" },
 					dnsReadsRequested: 2,
+					dnsReadsInspected: 1,
+				});
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	15_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
+	"keeps Primary DNS Zone evidence when discovering the href-less Secondary tab (%s)",
+	async prefix => {
+		const controller = new AbortController();
+		const base = "/web/workspaces/dns-management/overview/dns_zones";
+		const primary = base + "/primary";
+		const secondary = base + "/secondary";
+		const metrics = "/api/data/namespaces/system/dns_zones/metrics";
+		const end = Math.floor(Date.now() / 1000);
+		const chart = {
+			namespace: "system",
+			start_time: String(end - 86_400),
+			end_time: String(end),
+			step: "86400s",
+			group_by: ["DNS_ZONE_NAME"],
+			filter: "",
+		};
+		const catalog = new SurveyCatalog({
+			routes: [{ template: primary, labels: ["DNS Zones"], kinds: [] }],
+			controls: [],
+		});
+		let selected = primary;
+		let currentPage: () => string | undefined = () => undefined;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: {
+				get path() {
+					return selected;
+				},
+				currentPage: () => currentPage(),
+			},
+			fetch: (async url => {
+				const pathname = new URL(String(url)).pathname;
+				if (pathname === prefix + metrics) return Response.json({ metrics: [] });
+				if (pathname !== prefix + primary && pathname !== prefix + secondary)
+					return new Response(null, { status: 404 });
+				const onPrimary = pathname === prefix + primary;
+				return new Response(
+					`<main><h1>DNS Zones</h1>
+					<span class="breadcrumb-item">DNS Management</span><span class="breadcrumb-item">Overview</span><span class="breadcrumb-item">DNS Zones</span>
+					<button role="tab" aria-selected="${onPrimary}">Primary</button>
+					<button id="secondary" role="tab" aria-selected="${!onPrimary}">Secondary</button></main>
+					<script>
+						document.querySelector("#secondary").onclick = () => location.assign(${JSON.stringify(prefix + secondary)});
+						fetch(${JSON.stringify(prefix + metrics)}, { method: "POST", headers: {"content-type": "application/json"},
+							body: ${JSON.stringify(JSON.stringify(chart))} }).then(reply => reply.json());
+					</script>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			currentPage = () => browser.page.url();
+			try {
+				const resumed: SurveyProgress = {
+					pending: [
+						[
+							{
+								key: "saved-secondary-tab",
+								control: {
+									role: "tab",
+									label: "Secondary",
+									hierarchy: [],
+									action: "select",
+									open: false,
+									panelVisible: false,
+									selected: false,
+								},
+							},
+						],
+					],
+					done: [],
+					controls: [],
+				};
+				for (const progress of [undefined, resumed]) {
+					await browser.page.goto("about:blank");
+					const result = await visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: primary,
+						template: primary,
+						catalog,
+						mode: prefix ? "managed_support" : "direct",
+						signal: controller.signal,
+						progress,
+						timeout: { navigation: 4000, action: 2500 },
+					});
+					expect(result).toMatchObject({
+						result: { outcome: "page-rendered" },
+						coverage: { interactions: "complete", responses: "complete" },
+						privateLandingPath: prefix + primary,
+						dnsReadsInspected: 1,
+						discovered: [{ template: secondary, path: secondary }],
+						progress: { pending: [] },
+					});
+				}
+				selected = secondary;
+				await browser.page.goto("about:blank");
+				expect(
+					await visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path: secondary,
+						template: secondary,
+						catalog,
+						mode: prefix ? "managed_support" : "direct",
+						signal: controller.signal,
+						timeout: { navigation: 4000, action: 2500 },
+						discover: false,
+					}),
+				).toMatchObject({
+					result: { outcome: "page-rendered" },
+					coverage: { responses: "complete" },
+					privateLandingPath: prefix + secondary,
 					dnsReadsInspected: 1,
 				});
 			} finally {

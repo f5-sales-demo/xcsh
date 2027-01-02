@@ -23,7 +23,7 @@ import { distributedAppsActiveReads } from "./distributed-apps-survey";
 import {
 	dnsPerformanceOperation,
 	dnsPerformanceRoute,
-	dnsPrimaryZonesLanding,
+	dnsZoneMetricsLanding,
 	validDnsPerformanceRead,
 } from "./dns-performance-survey";
 import {
@@ -52,7 +52,7 @@ import {
 	siteMapGraphPaths,
 	siteMapNamespace,
 } from "./routes";
-import { virtualSiteBasePath } from "./survey-object-bindings";
+import { virtualSiteView } from "./survey-object-bindings";
 import { inspectAtiSurveyJson, inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
 import { transitUsageLanding, transitUsageReadPaths, validTransitUsageRead } from "./transit-usage-survey";
 import {
@@ -293,13 +293,13 @@ async function forward(
 	const surveyQuery = options.mode === "survey" && options.bootstrapReads && method === "POST";
 	const scopedReport = options.scopedReport;
 	const dnsRequested = surveyQuery ? scopedReport?.path : undefined;
-	const dnsPrimary = dnsRequested ? dnsPrimaryZonesLanding(dnsRequested) : undefined;
+	const dnsZoneLanding = dnsRequested ? dnsZoneMetricsLanding(dnsRequested) : undefined;
 	const dnsPage =
-		dnsRequested && (dnsPrimary || dnsPerformanceRoute(dnsRequested)) ? scopedReport?.currentPage() : undefined;
+		dnsRequested && (dnsZoneLanding || dnsPerformanceRoute(dnsRequested)) ? scopedReport?.currentPage() : undefined;
 	const dnsBase = origin + options.prefix;
 	const dnsPath = dnsPage?.startsWith(dnsBase) ? dnsPage.slice(dnsBase.length) : undefined;
 	const dnsRead =
-		dnsPath && (dnsPrimary ? dnsPath === dnsPrimary : dnsPerformanceRoute(dnsPath))
+		dnsPath && (dnsZoneLanding ? dnsPath === dnsZoneLanding : dnsPerformanceRoute(dnsPath))
 			? dnsPerformanceOperation(options.prefix, dnsPath, target)
 			: undefined;
 	const billingDuration = surveyQuery && scopedReport ? billingSummaryDuration(scopedReport.path) : undefined;
@@ -384,18 +384,23 @@ async function forward(
 	const { securityEvents, serviceGraph } = httpLoadBalancerBootstrapPaths(options.prefix);
 	const httpLoadBalancerRead =
 		surveyQuery && httpLoadBalancerActive() && (target === securityEvents || target === serviceGraph);
-	const virtualSite = surveyQuery && scopedReport ? virtualSiteBasePath(scopedReport.path) : undefined;
-	const virtualBase = virtualSite ? origin + options.prefix + virtualSite : undefined;
+	const virtualSite = surveyQuery && scopedReport ? virtualSiteView(scopedReport.path) : undefined;
+	const virtualBase = virtualSite ? origin + options.prefix + virtualSite.base : undefined;
 	const virtualPage = virtualBase ? scopedReport?.currentPage() : undefined;
 	const virtualSubview =
 		virtualBase && virtualPage?.startsWith(virtualBase + "/") ? virtualPage.slice(virtualBase.length + 1) : undefined;
 	const virtualMetric =
+		virtualSite?.namespace === "default" &&
 		virtualSubview &&
 		isVirtualSiteMetricsView(virtualSubview) &&
 		target === virtualSiteMetricsPath(options.prefix, virtualSubview)
 			? virtualSubview
 			: undefined;
-	const virtualGraphActive = () => virtualBase && scopedReport?.currentPage() === virtualBase + "/site_map";
+	const virtualGraphActive = () =>
+		virtualBase &&
+		(virtualSite?.namespace === "default" || !virtualSite?.subview || virtualSite.subview === "site_map") &&
+		scopedReport?.currentPage() === virtualBase + "/site_map";
+	const virtualGraphNamespace = virtualGraphActive() ? virtualSite?.namespace : undefined;
 	const distributedPage = surveyQuery ? scopedReport?.currentPage() : undefined;
 	const distributedBase = origin + options.prefix;
 	const distributedRead =
@@ -407,7 +412,7 @@ async function forward(
 			options.prefix,
 		).includes(target);
 	const graphNamespace =
-		virtualGraphActive() || distributedRead ? "default" : activePath ? siteMapNamespace(activePath) : undefined;
+		virtualGraphNamespace ?? (distributedRead ? "default" : activePath ? siteMapNamespace(activePath) : undefined);
 	const graphRead = graphNamespace !== undefined && siteMapGraphPaths(options.prefix, graphNamespace).includes(target);
 	const accessLogRead =
 		(activePath === ACCESS_LOG_REPORT || distributedRead) && accessLogQueryPaths(options.prefix).includes(target);
@@ -635,6 +640,8 @@ async function forward(
 		return refuse(res, 405, "The selected Bot Defense Report History view is no longer active.", "method-refused");
 	if (httpMonitorHealthRead && !httpMonitorActive())
 		return refuse(res, 405, "The All Monitors view is no longer active.", "method-refused");
+	if (graphRead && virtualGraphNamespace && !virtualGraphActive())
+		return refuse(res, 405, "The selected Virtual Site map is no longer active.", "method-refused");
 	if (dnsRead && scopedReport?.currentPage() !== dnsPage)
 		return refuse(res, 405, "The selected DNS Performance view is no longer active.", "method-refused");
 	if (transitRequest && !transitActive())

@@ -16,23 +16,30 @@ export const SUPPORT_DETAIL_TEMPLATE = "/web/workspaces/administration/support/r
 export const NAMESPACE_DETAIL_TEMPLATE = "/web/workspaces/administration/personal-management/namespaces/{name}";
 const virtualSiteCollection = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites";
 const virtualSiteDetail = virtualSiteCollection + "/{name}";
-const virtualSiteSubviews = new Set([
-	"config_map",
-	"crds",
-	"cron_job",
-	"custom_resources",
-	"daemon_set",
-	"deployment",
-	"job",
-	"persistent_volume_claim",
-	"pod",
-	"replica_set",
-	"secret",
-	"service",
-	"service_account",
-	"site_map",
-	"stateful_set",
+const virtualSiteSubviews = new Map([
+	["config_map", ["config maps", "configmaps", "config map"]],
+	["crds", ["crds"]],
+	["cron_job", ["cron jobs"]],
+	["custom_resources", ["custom resources"]],
+	["daemon_set", ["daemon sets"]],
+	["deployment", ["deployments"]],
+	["job", ["jobs"]],
+	["persistent_volume_claim", ["pvcs", "persistent volume claims"]],
+	["pod", ["pods"]],
+	["replica_set", ["replica sets"]],
+	["secret", ["secrets"]],
+	["service", ["services"]],
+	["service_account", ["service accounts"]],
+	["site_map", ["site map"]],
+	["stateful_set", ["stateful sets"]],
 ]);
+
+export function virtualSiteTabSubview(label: string): string | undefined {
+	for (const [view, titles] of virtualSiteSubviews) {
+		if (titles.some(title => label === title || label === `${title} ${title}`)) return view;
+	}
+	return undefined;
+}
 
 export function virtualSiteSubview(template: string): string | undefined {
 	if (template === virtualSiteDetail) return "";
@@ -52,15 +59,16 @@ export function isScopedVirtualSiteTemplate(template: string): boolean {
 	);
 }
 
-export function virtualSiteBasePath(path: string): string | undefined {
+export function virtualSiteView(path: string) {
 	const match =
-		/^\/web\/workspaces\/distributed-apps\/namespaces\/default\/applications\/virtual_sites\/([^/]+)(?:\/([a-z_]+))?$/.exec(
+		/^(\/web\/workspaces\/distributed-apps\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/applications\/virtual_sites)\/([^/]+)(?:\/([a-z_]+))?$/.exec(
 			path,
 		);
-	const name = match?.[1];
-	const subview = match?.[2];
+	if (!match) return;
+	const [, collection, namespace, name, subview] = match;
 	if (!name || !isInventoryObjectName(name) || (subview && !virtualSiteSubviews.has(subview))) return;
-	return virtualSiteDetail.replace("{name}", name);
+	if (namespace !== "default" && subview && subview !== "site_map" && subview !== "config_map") return;
+	return { collection: collection!, namespace: namespace!, name, subview, base: collection + "/" + name };
 }
 
 type ObjectBinding =

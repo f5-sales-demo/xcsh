@@ -1303,68 +1303,77 @@ test.each(["", prefix])("binds HTTP Monitor Health to the active All Monitors vi
 	}
 });
 
-test.each(["", prefix])("limits Primary DNS Zones metrics to the active primary view (%s)", async scope => {
-	const controller = new AbortController();
-	const alias = "/web/workspaces/dns-management/overview/dns_zones";
-	const primary = `${alias}/primary`;
-	const endpoint = `${scope}/api/data/namespaces/system/dns_zones/metrics`;
-	let current = alias;
-	const forwarded: string[] = [];
-	const proxy = await startConsoleProxy({
-		upstream,
-		prefix: scope,
-		token: "fixture",
-		signal: controller.signal,
-		mode: "survey",
-		bootstrapReads: true,
-		scopedReport: { path: alias, currentPage: (): string => proxy.origin + scope + current },
-		fetch: (async url => {
-			forwarded.push(String(url));
-			return Response.json({ items: [] });
-		}) as typeof fetch,
-	});
-	const end = Math.floor(Date.now() / 1000);
-	const query = {
-		namespace: "system",
-		start_time: String(end - 86_400),
-		end_time: String(end),
-		step: "86400s",
-		filter: "",
-		group_by: ["DNS_ZONE_NAME"],
-	};
-	const send = async (path: string, body: unknown = query) => {
-		const reply = await fetch(proxy.origin + path, {
-			method: "POST",
-			headers: {
-				origin: proxy.origin,
-				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
-				"content-type": "application/json",
+test.each(["", prefix].flatMap(scope => ["primary", "secondary"].map(view => ({ scope, view }))))(
+	"limits DNS Zones metrics to the selected %s",
+	async ({ scope, view }) => {
+		const controller = new AbortController();
+		const alias = "/web/workspaces/dns-management/overview/dns_zones";
+		const landing = `${alias}/${view}`;
+		const sibling = `${alias}/${view === "primary" ? "secondary" : "primary"}`;
+		const endpoint = `${scope}/api/data/namespaces/system/dns_zones/metrics`;
+		let current = alias;
+		const forwarded: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream,
+			prefix: scope,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: {
+				path: view === "primary" ? alias : landing,
+				currentPage: (): string => proxy.origin + scope + current,
 			},
-			body: JSON.stringify(body),
+			fetch: (async url => {
+				forwarded.push(String(url));
+				return Response.json({ items: [] });
+			}) as typeof fetch,
 		});
-		await reply.arrayBuffer();
-		return reply.status;
-	};
-	try {
-		expect(await send(endpoint)).toBe(405);
-		current = primary;
-		expect(await send(endpoint)).toBe(200);
-		expect(await send(endpoint, { ...query, namespace: "default" })).toBe(400);
-		expect(await send(endpoint, { ...query, start_time: String(end - 3600) })).toBe(400);
-		expect(await send(endpoint, { ...query, filter: "fixture" })).toBe(400);
-		expect(await send(endpoint, { ...query, group_by: ["COUNTRY_CODE"] })).toBe(400);
-		expect(await send(endpoint, { ...query, step: "auto" })).toBe(400);
-		expect(await send(endpoint, { ...query, limit: 1 })).toBe(400);
-		expect(await send(endpoint.replace("/system/", "/default/"))).toBe(405);
-		expect(await send(`${endpoint}?other=true`)).toBe(405);
-		current = "/web/workspaces/dns-management/overview/performance/dashboard";
-		expect(await send(endpoint)).toBe(405);
-		expect(forwarded).toEqual([upstream + endpoint]);
-	} finally {
-		controller.abort();
-		proxy.close();
-	}
-});
+		const end = Math.floor(Date.now() / 1000);
+		const query = {
+			namespace: "system",
+			start_time: String(end - 86_400),
+			end_time: String(end),
+			step: "86400s",
+			filter: "",
+			group_by: ["DNS_ZONE_NAME"],
+		};
+		const send = async (path: string, body: unknown = query) => {
+			const reply = await fetch(proxy.origin + path, {
+				method: "POST",
+				headers: {
+					origin: proxy.origin,
+					cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify(body),
+			});
+			await reply.arrayBuffer();
+			return reply.status;
+		};
+		try {
+			expect(await send(endpoint)).toBe(405);
+			current = sibling;
+			expect(await send(endpoint)).toBe(405);
+			current = landing;
+			expect(await send(endpoint)).toBe(200);
+			expect(await send(endpoint, { ...query, namespace: "default" })).toBe(400);
+			expect(await send(endpoint, { ...query, start_time: String(end - 3600) })).toBe(400);
+			expect(await send(endpoint, { ...query, filter: "fixture" })).toBe(400);
+			expect(await send(endpoint, { ...query, group_by: ["COUNTRY_CODE"] })).toBe(400);
+			expect(await send(endpoint, { ...query, step: "auto" })).toBe(400);
+			expect(await send(endpoint, { ...query, limit: 1 })).toBe(400);
+			expect(await send(endpoint.replace("/system/", "/default/"))).toBe(405);
+			expect(await send(`${endpoint}?other=true`)).toBe(405);
+			current = "/web/workspaces/dns-management/overview/performance/dashboard";
+			expect(await send(endpoint)).toBe(405);
+			expect(forwarded).toEqual([upstream + endpoint]);
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+);
 
 test.each([
 	["", "distributed-apps", "load_balancers/http"],
@@ -1627,68 +1636,71 @@ test.each(["", prefix])("binds workspace Audit Logs and Platform Events reads (%
 	}
 });
 
-test.each(["", prefix])("binds Virtual Site graphs to the verified object's Site Map (%s)", async scope => {
-	const controller = new AbortController();
-	const detail = "/web/workspaces/distributed-apps/namespaces/default/applications/virtual_sites/fixture";
-	const siteMap = detail + "/site_map";
-	const endpoint = "/api/data/namespaces/default/graph/site";
-	const body = {
-		field_selector: { node: { metric: { upstream: ["REQUEST_RATE"] } } },
-		start_time: "2026-12-31T16:00:00Z",
-		end_time: "2026-12-31T17:00:00Z",
-		step: "300s",
-	};
-	let current = detail;
-	const forwarded: string[] = [];
-	const proxy = await startConsoleProxy({
-		upstream,
-		prefix: scope,
-		token: "fixture",
-		signal: controller.signal,
-		mode: "survey",
-		bootstrapReads: true,
-		scopedReport: { path: detail, currentPage: (): string => `${proxy.origin}${scope}${current}` },
-		fetch: (async (url, init) => {
-			forwarded.push(`${init?.method} ${url}`);
-			return Response.json({ nodes: [], edges: [] });
-		}) as typeof fetch,
-	});
-	const send = async (path: string, payload: unknown = body, method = "POST") => {
-		const reply = await fetch(proxy.origin + scope + path, {
-			method,
-			headers: {
-				origin: proxy.origin,
-				cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
-				"content-type": "application/json",
-			},
-			body: JSON.stringify(payload),
+test.each(["", prefix].flatMap(scope => ["default", "fixture-scope"].map(namespace => ({ scope, namespace }))))(
+	"binds Virtual Site graphs to the verified object's Site Map (%s)",
+	async ({ scope, namespace }) => {
+		const controller = new AbortController();
+		const detail = `/web/workspaces/distributed-apps/namespaces/${namespace}/applications/virtual_sites/fixture`;
+		const siteMap = detail + "/site_map";
+		const endpoint = `/api/data/namespaces/${namespace}/graph/site`;
+		const body = {
+			field_selector: { node: { metric: { upstream: ["REQUEST_RATE"] } } },
+			start_time: "2026-12-31T16:00:00Z",
+			end_time: "2026-12-31T17:00:00Z",
+			step: "300s",
+		};
+		let current = detail;
+		const forwarded: string[] = [];
+		const proxy = await startConsoleProxy({
+			upstream,
+			prefix: scope,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			bootstrapReads: true,
+			scopedReport: { path: detail, currentPage: (): string => `${proxy.origin}${scope}${current}` },
+			fetch: (async (url, init) => {
+				forwarded.push(`${init?.method} ${url}`);
+				return Response.json({ nodes: [], edges: [] });
+			}) as typeof fetch,
 		});
-		await reply.arrayBuffer();
-		return reply.status;
-	};
-	try {
-		expect(await send(endpoint)).toBe(405);
-		current = siteMap;
-		expect(await send(endpoint)).toBe(200);
-		expect(await send(endpoint.replace(/site$/, "service"), { ...body, group_by: ["SERVICE", "SITE"] })).toBe(200);
-		expect(await send(endpoint, { ...body, namespace: "outside" })).toBe(400);
-		expect(await send(endpoint, { ...body, field_selector: "invalid" })).toBe(400);
-		expect(await send(endpoint + "?outside=true")).toBe(405);
-		expect(await send(endpoint.replace("/default/", "/outside/"))).toBe(405);
-		expect(await send(endpoint, body, "PUT")).toBe(405);
-		current = detail + "/config_map";
-		expect(await send(endpoint)).toBe(405);
-		current = siteMap.replace("/fixture/", "/other/");
-		expect(await send(endpoint)).toBe(405);
-		expect(forwarded).toEqual([
-			`POST ${upstream}${scope}${endpoint}`,
-			`POST ${upstream}${scope}${endpoint.replace(/site$/, "service")}`,
-		]);
-	} finally {
-		controller.abort();
-		proxy.close();
-	}
-});
+		const send = async (path: string, payload: unknown = body, method = "POST") => {
+			const reply = await fetch(proxy.origin + scope + path, {
+				method,
+				headers: {
+					origin: proxy.origin,
+					cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify(payload),
+			});
+			await reply.arrayBuffer();
+			return reply.status;
+		};
+		try {
+			expect(await send(endpoint)).toBe(405);
+			current = siteMap;
+			expect(await send(endpoint)).toBe(200);
+			expect(await send(endpoint.replace(/site$/, "service"), { ...body, group_by: ["SERVICE", "SITE"] })).toBe(200);
+			expect(await send(endpoint, { ...body, namespace: "outside" })).toBe(400);
+			expect(await send(endpoint, { ...body, field_selector: "invalid" })).toBe(400);
+			expect(await send(endpoint + "?outside=true")).toBe(405);
+			expect(await send(endpoint.replace(`/${namespace}/`, "/outside/"))).toBe(405);
+			expect(await send(endpoint, body, "PUT")).toBe(405);
+			current = detail + "/config_map";
+			expect(await send(endpoint)).toBe(405);
+			current = siteMap.replace("/fixture/", "/other/");
+			expect(await send(endpoint)).toBe(405);
+			expect(forwarded).toEqual([
+				`POST ${upstream}${scope}${endpoint}`,
+				`POST ${upstream}${scope}${endpoint.replace(/site$/, "service")}`,
+			]);
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+);
 
 test.each(["", prefix])("binds Virtual Site metrics to the verified object's selected subview (%s)", async scope => {
 	const controller = new AbortController();
