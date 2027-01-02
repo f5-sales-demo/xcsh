@@ -952,6 +952,8 @@ describe("PluginDashboard interaction contract", () => {
 		);
 		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\x1b[B");
+		expect(text(dashboard)).toContain("Install recommended plugins");
+		expect(text(dashboard)).toContain("Enter: Install recommended plugins");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		const rendered = text(dashboard);

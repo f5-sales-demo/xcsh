@@ -57,6 +57,7 @@ type View = "browse" | "details" | "bulk-review" | "upgrade-results";
 type BrowseFocus = "plugin" | "upgrade-all" | "uninstall" | "recommended";
 
 const UPGRADE_PLUGIN = "Upgrade plugin";
+const INSTALL_RECOMMENDED_PLUGINS = "Install recommended plugins";
 
 interface InstalledAction {
 	label: string;
@@ -1353,7 +1354,7 @@ export class PluginDashboard extends Container {
 		const actions = [
 			actionRow(batchLabel, "upgrade-all", targets.length > 0),
 			recommended
-				? actionRow("Review recommended setup…", "recommended", true)
+				? actionRow(INSTALL_RECOMMENDED_PLUGINS, "recommended", true)
 				: actionRow(removalLabel, "uninstall", !!removalLabel),
 		];
 		let enter = "";
@@ -1368,7 +1369,7 @@ export class PluginDashboard extends Container {
 					if (removalLabel !== fullRemovalLabel) overflowTarget = name;
 					break;
 				case "recommended":
-					enter = "Enter: Review recommended setup";
+					enter = `Enter: ${INSTALL_RECOMMENDED_PLUGINS}`;
 					break;
 				case "plugin":
 					if (selected) {
