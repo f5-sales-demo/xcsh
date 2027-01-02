@@ -21,6 +21,7 @@ import type { IntegrationHandle, IntegrationSetupPlan } from "../integrations/ty
 import { contextProfileRows } from "../modes/components/context-profile-display";
 import { reviewIntegrationConfiguration } from "../modes/components/integration-configuration";
 import { type ActionReview, executeReviewedAction, StaleActionReviewError } from "../modes/components/reviewed-action";
+import { runReviewedAction } from "../modes/components/reviewed-action-dialog";
 import { createInteractiveSetupRunner } from "../modes/controllers/dashboard-plugin-setup";
 import { theme } from "../modes/theme/theme";
 import type { InteractiveModeContext } from "../modes/types";
@@ -149,6 +150,7 @@ export interface InteractivePluginInstallRequest {
 	scope: PluginScope;
 	force?: boolean;
 	catalogRevision?: string;
+	requireReview?: boolean;
 	isCurrent?: () => boolean;
 	isScopeCurrent?: () => boolean;
 	revalidate?: () => Promise<boolean>;
@@ -176,8 +178,24 @@ export async function reviewInteractivePluginInstall(
 		return current;
 	};
 	const prepared = await resolve();
-	request.onReview?.(prepared.review);
-	const { installPath: installedPath } = await executePluginInstall(manager, prepared.target, assertCurrent);
+	let installedPath: string | undefined;
+	if (request.requireReview) {
+		const outcome = await runReviewedAction(ctx, "plugin installation", {
+			review: prepared.review,
+			onOpen: () => request.onReview?.(prepared.review),
+			resolve,
+			execute: async target => {
+				installedPath = (await executePluginInstall(manager, target, assertCurrent)).installPath;
+			},
+			confirmLabel: "Install plugin",
+		});
+		if (outcome === "busy") return "Another reviewed action is already open.";
+		if (outcome === "unresolved") return "Plugin installation remains unresolved; retry from a fresh review.";
+		if (outcome !== "succeeded") return;
+	} else {
+		request.onReview?.(prepared.review);
+		installedPath = (await executePluginInstall(manager, prepared.target, assertCurrent)).installPath;
+	}
 	const installedId = `${name}@${marketplace}`;
 	const installedCopy = (await manager.listInstalledPlugins({ readOnly: true })).find(
 		entry => entry.id === installedId && entry.scope === scope,
