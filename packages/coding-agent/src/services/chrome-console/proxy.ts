@@ -66,6 +66,7 @@ import { inspectAtiSurveyJson, inspectSurveyJson, isSurveyJson, surveyResponseLi
 import { transitUsageLanding, transitUsageReadPaths, validTransitUsageRead } from "./transit-usage-survey";
 import {
 	isVirtualSiteMetricsView,
+	validVirtualSiteCollectionUsage,
 	validVirtualSiteMetricsRead,
 	virtualSiteMetricsPath,
 } from "./virtual-site-metrics-survey";
@@ -418,6 +419,10 @@ async function forward(
 	const virtualSite = surveyQuery && scopedReport ? virtualSiteView(scopedReport.path) : undefined;
 	const virtualBase = virtualSite ? origin + options.prefix + virtualSite.base : undefined;
 	const virtualPage = virtualBase ? scopedReport?.currentPage() : undefined;
+	const virtualCollectionUsage =
+		virtualSite &&
+		virtualPage === origin + options.prefix + virtualSite.collection &&
+		target === virtualSiteMetricsPath(options.prefix, virtualSite.namespace, "pod");
 	const virtualSubview =
 		virtualBase && virtualPage?.startsWith(virtualBase + "/") ? virtualPage.slice(virtualBase.length + 1) : undefined;
 	const virtualMetric =
@@ -467,6 +472,7 @@ async function forward(
 				billingType ||
 				csdRead ||
 				virtualMetric ||
+				virtualCollectionUsage ||
 				atiRead ||
 				botReportRead ||
 				scopedBotDefenseRead ||
@@ -553,6 +559,12 @@ async function forward(
 				const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 				if (!value || typeof value !== "object" || Array.isArray(value))
 					return refuse(res, 400, "Console read requests require a JSON object.");
+				if (virtualCollectionUsage && !validVirtualSiteCollectionUsage(value as Record<string, unknown>))
+					return refuse(
+						res,
+						400,
+						"Virtual Sites collection usage requires a literal site and the one-hour CPU and memory query.",
+					);
 				if (
 					virtualMetric &&
 					!validVirtualSiteMetricsRead(
@@ -675,7 +687,7 @@ async function forward(
 	}
 	if (cdnRequest && scopedReport?.currentPage() !== origin + options.prefix + activePath)
 		return refuse(res, 405, "The selected CDN Performance report is no longer active.", "method-refused");
-	if (virtualMetric && scopedReport?.currentPage() !== virtualPage)
+	if ((virtualMetric || virtualCollectionUsage) && scopedReport?.currentPage() !== virtualPage)
 		return refuse(res, 405, "The selected Virtual Site workload view is no longer active.", "method-refused");
 	if (distributedRead && scopedReport?.currentPage() !== distributedPage)
 		return refuse(res, 405, "The selected Distributed Apps view is no longer active.", "method-refused");
