@@ -1,3 +1,4 @@
+import type { ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import type { ContextExecutionSnapshot } from "../services/context-execution";
 import { XCSH_API_URL, XCSH_LOGIN_PROFILE } from "../services/xcsh-env";
 import { type IamQuery, type IamToolReport, isIamToolReport, validateIamQuery } from "../services/xcsh-iam";
@@ -43,6 +44,7 @@ export function findIamReport(branch: readonly SessionEntry[], binding: string):
 			continue;
 		const report = entry.message.details;
 		if (isIamToolReport(report)) return report.binding === binding ? report : undefined;
+		if (publishedIamAnalysisFacts(entry.message) !== undefined) continue;
 		const content = entry.message.content[0];
 		if (content?.type !== "text" || content.text !== IAM_REPORT_ALREADY_SHOWN) return;
 	}
@@ -50,6 +52,23 @@ export function findIamReport(branch: readonly SessionEntry[], binding: string):
 
 type AnalysisField = "status" | "tenantOwner" | "groups" | "namespaces" | "assignments" | "expiry";
 export type IamAnalysis = { field: AnalysisField; aggregate: boolean };
+export const IAM_ANALYSIS_EVIDENCE = "xcsh-iam-analysis-evidence";
+export const IAM_ANALYSIS_READ = "Read the requested IAM analysis facts.";
+
+export function publishedIamAnalysisFacts(
+	result: Pick<ToolResultMessage, "content" | "details" | "isError">,
+): string | undefined {
+	const [notice, evidence] = result.content;
+	if (
+		!result.isError &&
+		result.details === undefined &&
+		notice?.type === "text" &&
+		notice.text === IAM_ANALYSIS_READ &&
+		evidence?.type === "text"
+	)
+		return evidence.text;
+}
+
 type IamIntent = { queries: IamQuery[]; analysis?: IamAnalysis; acronym?: string } | { message: string };
 
 const collections: Record<string, IamCollection> = {

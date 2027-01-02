@@ -9,8 +9,11 @@ import { iamCollectionNames, iamCollections } from "../services/xcsh-iam-paths";
 import { xcshRequestScope } from "../services/xcsh-request-scope";
 import {
 	findIamReport,
+	IAM_ANALYSIS_READ,
 	IAM_REPORT_ALREADY_SHOWN,
 	IAM_TOOL,
+	type IamAnalysis,
+	iamAnalysisFacts,
 	iamBinding,
 	isIamFollowUp,
 } from "../session/xcsh-iam-intent";
@@ -43,7 +46,9 @@ const schema = Type.Object(
 );
 
 export { type IamToolReport, isIamToolReport } from "../services/xcsh-iam";
+
 export type IamToolResult = AgentToolResult<IamToolReport | undefined> & { isError?: boolean };
+export const kPrepareIamAnalysis = Symbol("prepareIamAnalysis");
 
 function failure(message: string): IamToolResult {
 	return { content: [{ type: "text", text: message }], details: undefined, isError: true };
@@ -59,13 +64,22 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 	readonly lenientArgValidation = true;
 	readonly concurrency = "exclusive";
 	readonly #api: XcshApiTool;
+	readonly #preparedAnalyses = new Map<string, { selection: IamAnalysis; binding: string }>();
 	readonly #shownReports = new WeakMap<ActiveHumanInput, Set<string>>();
 
 	constructor(private readonly session: ToolSession) {
 		this.#api = new XcshApiTool(session);
 	}
 
-	async execute(_id: string, params: IamQuery, signal?: AbortSignal): Promise<IamToolResult> {
+	[kPrepareIamAnalysis](callId: string, selection: IamAnalysis, binding: string): () => void {
+		this.#preparedAnalyses.set(callId, { selection, binding });
+		return () => {
+			this.#preparedAnalyses.delete(callId);
+		};
+	}
+
+	async execute(id: string, params: IamQuery, signal?: AbortSignal): Promise<IamToolResult> {
+		const analysis = this.#preparedAnalyses.get(id);
 		if (params && typeof params === "object" && ("page" in params || "pageSize" in params))
 			return failure("IAM reports now return all matches. Omit page and pageSize.");
 		if (!Value.Check(schema, params)) return failure("Provide a read-only IAM action and supported arguments.");
@@ -120,6 +134,19 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 				signal,
 			);
 			if (!report) return { content: [{ type: "text", text: IAM_REPORT_ALREADY_SHOWN }], details: undefined };
+			if (analysis) {
+				if (signal?.aborted || report.binding !== analysis.binding)
+					return failure("The IAM analysis was superseded.");
+				const facts = iamAnalysisFacts(report, analysis.selection);
+				if (!facts) return failure("The requested IAM facts could not be verified.");
+				return {
+					content: [
+						{ type: "text", text: IAM_ANALYSIS_READ },
+						{ type: "text", text: facts },
+					],
+					details: undefined,
+				};
+			}
 			if (turn && shown && reportKey && report.completeness === "complete") {
 				shown.add(reportKey);
 				this.#shownReports.set(turn, shown);

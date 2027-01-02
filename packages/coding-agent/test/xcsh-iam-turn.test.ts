@@ -364,10 +364,26 @@ it("routes before reading, projects mixed results and admits only the requested 
 			]);
 			expect(JSON.stringify(mixed)).not.toMatch(/account-000|private-fixture|synthetic-secret/);
 
-			await session.prompt("Analyze the status of users.");
+			const publishedResults: unknown[] = [];
+			const unsubscribe = session.subscribe(event => {
+				if (event.type === "tool_execution_end" && event.toolName === IAM_TOOL) {
+					publishedResults.push(event.result);
+				}
+			});
+			try {
+				await session.prompt("Analyze the status of users.");
+			} finally {
+				unsubscribe();
+			}
+			expect(publishedResults).toHaveLength(1);
+			expect(JSON.stringify(publishedResults)).not.toMatch(
+				/account-000|private-fixture|synthetic-secret|tenantOwner|consoleLinks/,
+			);
 			expect(requests).toHaveLength(4);
 			const analysis = requests.at(-1)!;
 			expect(analysis.tools).toBeUndefined();
+			expect(analysis.systemPrompt).toStartWith("Analyze only the requested IAM field");
+			expect(analysis.systemPrompt).toContain("without requesting tools");
 			expect(states.at(-1)).toEqual({ sessionId: undefined, preferWebsockets: false });
 			expect(JSON.stringify(analysis.messages)).toContain("Active");
 			expect(JSON.stringify(analysis.messages)).toContain("Disabled");
@@ -381,7 +397,12 @@ it("routes before reading, projects mixed results and admits only the requested 
 			const messages = restored.buildSessionContext().messages;
 			expect(
 				messages.filter(message => message.role === "toolResult" && isIamToolReport(message.details)),
-			).toHaveLength(3);
+			).toHaveLength(2);
+			const savedAnalysis = messages.findLast(
+				message => message.role === "toolResult" && message.toolName === IAM_TOOL,
+			);
+			expect(savedAnalysis).toBeDefined();
+			expect(JSON.stringify(savedAnalysis)).not.toMatch(/account-000|private-fixture|tenantOwner|consoleLinks/);
 			const serialized = serializeConversationForSummary(convertToLlm(messages));
 			expect(serialized).toContain(IAM_MODEL_ACK);
 			expect(serialized).not.toMatch(/account-000|private-fixture|LOCAL_ANALYSIS_ANSWER/);
