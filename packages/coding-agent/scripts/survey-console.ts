@@ -777,9 +777,21 @@ async function run() {
 								? target.path
 								: undefined;
 						let restartAfterStreamFailure = false;
+						let reopenAuthorizationSession = false;
 						return surveyAttempts(
-							async attempt =>
-								session.use(async ({ proxy, browser }) => {
+							async attempt => {
+								if (reopenAuthorizationSession) {
+									reopenAuthorizationSession = false;
+									await session.close();
+									await survey.trace({
+										mode,
+										template: job.template,
+										phase,
+										attempt,
+										event: "upstream-authorization-reopen",
+									});
+								}
+								return session.use(async ({ proxy, browser }) => {
 									assertCurrent();
 									if (!browser) throw new SurveyError("The survey browser was not opened.");
 									await browser.page.goto("about:blank", { waitUntil: "domcontentloaded", signal });
@@ -820,15 +832,21 @@ async function run() {
 									const { progress: _progress, ...trace } = receipt;
 									await survey.trace({ mode, template: job.template, phase, attempt, ...trace });
 									return receipt;
-								}, report),
+								}, report);
+							},
 							signal,
 							{
 								deferInconclusive:
 									values["defer-inconclusive"] && phase === "initial" && !savedResult && job.template !== HOME,
 								retryTransport: receipt => {
+									reopenAuthorizationSession = receipt.bootstrapAuthorizationFailed === true;
 									restartAfterStreamFailure =
 										phase !== "discovery" && retryableSurveyStreamFailure(receipt, phase === "replay");
-									return receipt.bootstrapScriptFailure === true || restartAfterStreamFailure;
+									return (
+										reopenAuthorizationSession ||
+										receipt.bootstrapScriptFailure === true ||
+										restartAfterStreamFailure
+									);
 								},
 							},
 						);

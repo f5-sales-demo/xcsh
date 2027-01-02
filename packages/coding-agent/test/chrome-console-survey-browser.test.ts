@@ -26,6 +26,7 @@ import {
 } from "../src/services/chrome-console/survey-object-bindings";
 import { SurveyCatalog, surveyAttempts } from "../src/services/chrome-console/survey-queue";
 import { surveyResponseLimit } from "../src/services/chrome-console/survey-response";
+import { createSurveySession } from "../src/services/chrome-console/survey-session";
 import {
 	TRANSIT_USAGE,
 	TRANSIT_USAGE_LANDING,
@@ -101,6 +102,114 @@ const catalog = new SurveyCatalog({
 	],
 	controls: [{ type: "tile", label: "Fixture workspace" }],
 });
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
+	["", true],
+	["/managed_tenant/fixture", true],
+	["", false],
+	["/managed_tenant/fixture", false],
+] as const)(
+	"reopens the same view in a fresh browser after an upstream bootstrap 401 (%s, recovers %s)",
+	async (prefix, recovers) => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/example/overview";
+		const inventory = prefix + "/api/config/namespaces/default/application_inventory";
+		const catalog = new SurveyCatalog({
+			routes: [{ template: path, labels: ["Verified Overview"], kinds: [] }],
+			controls: [],
+		});
+		const visits: string[] = [];
+		let opens = 0;
+		let closes = 0;
+		let reopen = false;
+		const session = createSurveySession(
+			async () => {
+				const failure = ++opens === 1 || !recovers;
+				const proxy = await startConsoleProxy({
+					upstream: "https://fixture.example.test",
+					prefix,
+					token: "fixture",
+					mode: "survey",
+					signal: controller.signal,
+					fetch: (async input => {
+						const route = new URL(String(input)).pathname;
+						if (route === inventory)
+							return failure ? new Response(null, { status: 401 }) : Response.json({ items: [] });
+						if (route !== prefix + path) return new Response(null, { status: 404 });
+						visits.push(route);
+						return new Response(
+							`<main id="overview"></main><script>
+							fetch(${JSON.stringify(inventory)}).then(reply => {
+								if (!reply.ok) history.replaceState(null, "", ${JSON.stringify(prefix + "/")});
+								else document.querySelector("#overview").innerHTML = "<h1>Verified Overview</h1>";
+							});
+							</script>`,
+							{ headers: { "content-type": "text/html" } },
+						);
+					}) as typeof fetch,
+				});
+				try {
+					const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+					return {
+						proxy,
+						browser,
+						async close() {
+							closes++;
+							await browser.close();
+							proxy.close();
+						},
+					};
+				} catch (error) {
+					proxy.close();
+					throw error;
+				}
+			},
+			controller.signal,
+			async () => {},
+		);
+		try {
+			const result = await surveyAttempts(
+				async () => {
+					if (reopen) await session.close();
+					const receipt = await session.use(({ browser, proxy }) =>
+						visitSurveyPage({
+							page: browser.page,
+							proxy,
+							prefix,
+							path,
+							template: path,
+							catalog,
+							mode: prefix ? "managed_support" : "direct",
+							signal: controller.signal,
+							discover: false,
+							timeout: { navigation: 5000, action: 2500 },
+						}),
+					);
+					if (opens === 1) {
+						expect(receipt.result.outcome).toBe("access-denied");
+						expect(receipt.bootstrapAuthorizationFailed).toBe(true);
+						expect(receipt.requests).toContainEqual(
+							expect.objectContaining({ status: 401, boundary: "upstream-authorization" }),
+						);
+					}
+					return receipt;
+				},
+				controller.signal,
+				{ retryTransport: receipt => (reopen = receipt.bootstrapAuthorizationFailed === true) },
+			);
+			expect(result.result.outcome).toBe(recovers ? "page-rendered" : "access-denied");
+			expect(result.bootstrapAuthorizationFailed).toBe(recovers ? undefined : true);
+			expect(result.coverage.responses).toBe(recovers ? "complete" : "gap");
+			expect(visits).toEqual([prefix + path, prefix + path]);
+			expect(opens).toBe(2);
+			expect(closes).toBe(1);
+		} finally {
+			await session.close();
+			controller.abort();
+		}
+	},
+	20_000,
+);
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	"discovers pagination and selected same-page controls without activating a write control",
