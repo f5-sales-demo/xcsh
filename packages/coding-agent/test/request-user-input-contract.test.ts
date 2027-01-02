@@ -62,6 +62,16 @@ test("waiting tool rejects Default mode and empty options", async () => {
 		new RequestUserInputTool(session().tool).execute("call", { questions: [{ ...input.questions[0], options: [] }] }),
 	).rejects.toThrow("request_user_input requires non-empty options for every question");
 });
+test.each(["x", "temp"])("waiting tool rejects the repeated placeholder %s before showing a picker", async text => {
+	const { owner, tool } = session();
+	await expect(
+		new RequestUserInputTool(tool).execute("placeholder", {
+			questions: [{ id: text, header: text, question: text, options: [{ label: text, description: text }] }],
+		}),
+	).rejects.toThrow("Ask a specific question");
+	expect(owner.pending()).toHaveLength(0);
+});
+
 test("async tool immediately acknowledges and preserves pending attention without blocking", async () => {
 	const { owner, tool } = session(false);
 	const result = await new RequestUserInputAsyncTool(tool).execute("call", {

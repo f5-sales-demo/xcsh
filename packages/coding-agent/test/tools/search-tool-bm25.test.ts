@@ -274,7 +274,7 @@ describe("generic progressive tool discovery", () => {
 		expect(second.details?.active_selected_tools).toEqual(["github_create_issue", "github_list_pull_requests"]);
 	});
 
-	it("fails closed for invalid queries and warns when no tool matches", async () => {
+	it("rejects invalid input and reports an empty search without a warning", async () => {
 		const tool = new SearchToolBm25Tool(createSession());
 		await expect(tool.execute("empty", { query: "   " })).rejects.toThrow("Query is required");
 		await expect(tool.execute("limit", { query: "github", limit: 0 as never })).rejects.toThrow(
@@ -290,9 +290,9 @@ describe("generic progressive tool discovery", () => {
 			outcome: "no_match",
 			matches: [],
 			already_active_tools: [],
-			message: "No matching tools. You can retry with a more specific capability or tool name.",
+			message: "No matching tools.",
 		});
-		expect(missing.isWarning).toBe(true);
+		expect(missing.isWarning).toBeUndefined();
 	});
 
 	it("leaves active tools in place and adds no schemas for weak matches at limit 12", async () => {
@@ -318,8 +318,8 @@ describe("generic progressive tool discovery", () => {
 		expect(result.tools).toEqual([]);
 		expect(result.content[0]).toMatchObject({
 			type: "text",
-			text: expect.stringContaining("retry with a more specific capability or tool name"),
+			text: expect.stringContaining("No matching tools."),
 		});
-		expect(result.isWarning).toBe(true);
+		expect(result.isWarning).toBeUndefined();
 	});
 });

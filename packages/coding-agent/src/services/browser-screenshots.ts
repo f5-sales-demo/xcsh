@@ -169,7 +169,7 @@ export function requestsNavigationScreenshots(text: string): boolean {
 	const request =
 		/(?:^|[.!?;\n]\s*|\b(?:and|then)\s+|,\s+)(?:(?:please|also|now|can you|could you|would you|i want you to)\s+)*(?:take|taking|capture|capturing|save|saving|include|including)\s+(?:(?:a|one|the)\s+)?(?:saved\s+)?screenshots?\s+(?:(?:after|for|on|of)\s+(?:each|every)\s+(?:(?:completed|new|browser)\s+)?(?:navigation|page(?:\s+you\s+(?:visit|open))?|route(?:\s+change)?)|as\s+you\s+navigate)\b/i;
 	const asksForScreenshot =
-		/(?:^|\b(?:and|then)\s+|[,–—]\s+)(?:(?:please|also|can you|could you|would you)\s+)*(?:include|take|capture|provide|attach|show(?: me)?)\s+(?:(?:a|the|one|some)\s+)?screenshots?\b/i;
+		/(?:^|\b(?:and|then)\s+|[,–—]\s+)(?:(?:please|also|can you|could you|would you)\s+)*(?:include|take|capture|save|provide|attach|show(?: me)?)\s+(?:(?:a|the|one|some)\s+)?(?:(?:private|local|saved)\s+)?screenshots?\b/i;
 	const hasBrowserTarget =
 		/\b(?:chrome|browser|xc console|f5 distributed cloud console|audit logs?|pages?|website|navigate|visit|https?:\/\/)\b/i.test(
 			visible,

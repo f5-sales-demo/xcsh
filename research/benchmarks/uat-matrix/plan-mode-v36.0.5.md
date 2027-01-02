@@ -134,6 +134,11 @@ After a picker answer, the candidate now allows two targeted follow-up
 rounds before presenting the next decision point. A new user turn starts
 a fresh research sequence.
 
+An observed Vertex reply repeated the same placeholder as the header,
+question, and only option. The waiting tool returns a specific correction
+before opening a picker for that shape. The two observed placeholders
+have regression coverage.
+
 ## Gates tracked in issue #7475
 
 The live research matrix, delegated and plugin completion comparison,

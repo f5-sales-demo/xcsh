@@ -10397,11 +10397,13 @@ export class AgentSession {
 				return { isCurrent, message: `This operation needs ${id}. Install it with \`${command}\` and retry.` };
 			}
 			try {
-				const operation = choices.get(id)!;
 				const resumeConsole =
 					!continuation &&
-					isChromeConsoleDependency(operation.candidate) &&
-					isChromeConsoleOperation(operation.clause.positive);
+					isChromeConsoleDependency(choices.get(id)!.candidate) &&
+					operations.some(
+						({ candidate, clause }) =>
+							isChromeConsoleDependency(candidate) && isChromeConsoleOperation(clause.positive),
+					);
 				let ready = false;
 				const message = await this.#pluginInstallReviewer(catalog.manager, {
 					name: plugin.name,

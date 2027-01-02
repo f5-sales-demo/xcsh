@@ -84,6 +84,18 @@ export class RequestUserInputTool implements AgentTool<typeof requestUserInputSc
 			throw new ToolError("request_user_input is unavailable in Default mode");
 		if (args.questions.some(question => !question.options?.length))
 			throw new ToolError("request_user_input requires non-empty options for every question");
+		const placeholder = args.questions.some(({ header, question, options }) => {
+			const text = question.trim().toLowerCase();
+			return (
+				options.length === 1 &&
+				header.trim().toLowerCase() === text &&
+				options[0]!.label.trim().toLowerCase() === text
+			);
+		});
+		if (placeholder)
+			throw new ToolError(
+				"Ask a specific question with meaningful choices, or return the proposal in text if no user decision is needed.",
+			);
 		const owner = this.session.getUserInteractions?.();
 		if (!owner) throw new ToolError("Session interaction owner unavailable");
 		const response = await owner.requestInput(
