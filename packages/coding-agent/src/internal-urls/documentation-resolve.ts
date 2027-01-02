@@ -292,7 +292,11 @@ export function createDocumentationResolver(repository: DocumentationRepository)
 				if (anchor && (anchor.length > 1024 || !/^[\p{L}\p{N}\p{M}_-]+$/u.test(anchor)))
 					throw new Error("Invalid documentation anchor");
 				const document = await repository.readDocument(source, stablePath, anchor);
-				if (!document) throw new Error(`Documentation file not found: ${source}/${stablePath}/index.md`);
+				if (!document) {
+					throw new Error(
+						`Documentation file not found: ${source}/${stablePath}/index.md. Search xcsh://docs/f5/?search=<topic> and use the exact result URI.`,
+					);
+				}
 				const warning =
 					!document.lifecycle || document.lifecycle === "current"
 						? ""

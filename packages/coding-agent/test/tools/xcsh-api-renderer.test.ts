@@ -221,7 +221,7 @@ it("explains legacy partial inventory and retains its evidence once", () => {
 		},
 	);
 	result.content = [{ type: "text", text: "legacy relationship: checkout-ready" }];
-	expect(paint(result, false)[0]).toContain("Incomplete");
+	expect(paint(result, false)[0]).toContain("1 path failed");
 	const text = paint(result, true).join("\n");
 	for (const evidence of [
 		"Completed paths: 1/2",
@@ -234,6 +234,26 @@ it("explains legacy partial inventory and retains its evidence once", () => {
 		expect(text).toContain(evidence);
 	}
 	expect(text.match(/legacy relationship/g)).toHaveLength(1);
+});
+
+it("shows confirmed inventory alongside successful responses without member counts", () => {
+	const result = fixture(
+		collection,
+		{},
+		{
+			batchSize: 2,
+			batchSuccessCount: 2,
+			batchTotalItems: 0,
+			batchOutcomes: [
+				{ path: collection, status: 200, counts: { confirmed: 4, external: 0, unknown: 0 } },
+				{ path: "/api/web/namespaces", status: 200 },
+			],
+		},
+	);
+	expect(paint(result, false)[0]).toContain("4 confirmed");
+	const expanded = paint(result, true).join("\n");
+	expect(expanded).toContain("Completed paths: 2/2");
+	expect(expanded).toContain("Response returned");
 });
 
 it("keeps nested aggregation fields, matching counts, and request evidence independent of journal formatting", () => {

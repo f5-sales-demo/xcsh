@@ -16,7 +16,7 @@ const schema = Type.Object(
 			Type.String({
 				maxLength: DOCS_MAX_QUERY_BYTES,
 				description:
-					"The user's documentation question, with its project, requested language or exact Terraform role and field path intact. Omit for the portal directory.",
+					"The user's documentation question. Include any project name, requested language, or exact Terraform role and field path in this query string. Omit for the portal directory.",
 			}),
 		),
 		source: Type.Optional(
@@ -39,7 +39,7 @@ export class XcshDocsTool implements AgentTool<typeof schema, DocsResult> {
 	readonly name = DOCS_TOOL_NAME;
 	readonly label = "Documentation";
 	readonly description =
-		"Retrieve cited sales demo, project, F5 product or Terraform provider documentation. Results include provenance and evidence gaps.";
+		"Retrieve cited sales demo, project, F5 product or Terraform provider documentation. The only arguments are query and source. Results include provenance and evidence gaps.";
 	readonly parameters = schema;
 
 	constructor(private readonly session: ToolSession) {}

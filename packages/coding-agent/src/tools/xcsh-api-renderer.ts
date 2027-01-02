@@ -335,7 +335,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		purpose = `Compare traffic ${traffic?.loadBalancer ?? args.traffic?.loadBalancer ?? ""}`;
 	else if (trace || args.trace) purpose = `Trace request ${trace?.requestId ?? args.trace?.requestId ?? ""}`;
 	else if (audit || args.audit) purpose = `Audit ${audit?.name ?? args.audit?.name ?? ""}`;
-	else if (batchSize) purpose = `Inventory ${batchSize} paths`;
+	else if (batchSize) purpose = `Inventory ${batchSize} ${batchSize === 1 ? "path" : "paths"}`;
 	else if (query) purpose = queryNames[query];
 	else if (path === WHOAMI_PATH) purpose = "Identify XC account";
 	else if (path === "/api/web/namespaces" && method === "GET") purpose = "List namespaces";
@@ -434,13 +434,18 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		typeof fields?.total_hits === "string" || typeof fields?.total_hits === "number" ? fields.total_hits : undefined;
 	const pages = !!fields && (hasContinuation(fields) || Boolean(fields.continue || fields.has_more));
 	const moreCount = Array.isArray(records) && matching !== undefined && Number(matching) > records.length;
-	const batchPartial =
-		d?.batchOutcomes?.some(entry => !entry.counts || entry.morePages || entry.status < 200 || entry.status >= 300) ||
-		(d?.batchSuccessCount ?? batchSize) < batchSize ||
-		status === 207;
+	const batchOutcomes = d?.batchOutcomes ?? [];
+	const batchFailed =
+		d?.batchSuccessCount === undefined
+			? batchOutcomes.filter(entry => entry.status < 200 || entry.status >= 300).length
+			: Math.max(0, batchSize - d.batchSuccessCount);
+	const batchMorePages = batchOutcomes.some(entry => entry.morePages);
+	const countedPaths = batchOutcomes.flatMap(entry => (entry.counts ? [entry.counts] : []));
+	const batchConfirmed = countedPaths.length
+		? countedPaths.reduce((total, counts) => total + counts.confirmed, 0)
+		: d?.batchTotalItems;
 	const partial =
 		creatorIncomplete ||
-		batchPartial ||
 		(Array.isArray(fields?.errors) && fields.errors.length > 0) ||
 		traffic?.sources.some(source => source.coverage !== "complete") ||
 		trace?.sources.some(source => source.coverage !== "complete") ||
@@ -449,7 +454,14 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		(audit && audit.coverage !== "complete");
 	const limited = pages || moreCount || !!d?.auditContinuation;
 	const truncated = blocks.some(block => /(?:\[.*\btruncated\b|response truncated|output truncated)/i.test(block.raw));
-	const coverage = partial ? "Incomplete" : limited ? "Partial page" : truncated ? "Evidence truncated" : undefined;
+	const savedPreview = !!(batchSize && d?.meta?.truncation?.artifactId);
+	const coverage = partial
+		? "Incomplete"
+		: limited
+			? "Partial page"
+			: truncated && !savedPreview
+				? "Evidence truncated"
+				: undefined;
 	const blocked =
 		scimBlocked ||
 		(write &&
@@ -460,7 +472,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 						first?.raw ?? "",
 					))));
 	const declaredCount =
-		d?.batchTotalItems ?? records?.length ?? d?.itemCount ?? (matching === 0 || matching === "0" ? 0 : undefined);
+		batchConfirmed ?? records?.length ?? d?.itemCount ?? (matching === 0 || matching === "0" ? 0 : undefined);
 	let outcome: string;
 	let tone: Card["tone"] = "success";
 	if (!result || pending) [outcome, tone] = ["Pending", "muted"];
@@ -504,13 +516,18 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 						? "Canceled"
 						: "Request failed";
 		tone = "error";
-	} else if (coverage) [outcome, tone] = [coverage, "warning"];
+	} else if (batchFailed)
+		[outcome, tone] = [`${batchFailed} ${batchFailed === 1 ? "path" : "paths"} failed`, "warning"];
+	else if (batchSize && status === 207) [outcome, tone] = ["Some paths failed", "warning"];
+	else if (batchMorePages) [outcome, tone] = ["More pages available", "muted"];
+	else if (coverage) [outcome, tone] = [coverage, "warning"];
 	else if (d?.cacheHit) outcome = declaredCount === undefined ? "Cache hit" : `${declaredCount} cached`;
 	else if (batchSize && declaredCount !== undefined) outcome = `${declaredCount} confirmed`;
 	else if (declaredCount !== undefined) outcome = declaredCount === 0 ? "No items" : `${declaredCount} returned`;
 	else if (audit) outcome = `${audit.changes.length} changes`;
 	else if (trace) outcome = `${trace.sources.reduce((n, source) => n + source.records.length, 0)} matches`;
-	else if (batchSize || unknownQueryCounts) [outcome, tone] = ["Counts unavailable", "warning"];
+	else if (batchSize) outcome = "All paths read";
+	else if (unknownQueryCounts) [outcome, tone] = ["Counts unavailable", "warning"];
 	else if (queryCoverage) {
 		const count = queryCoverage.length === 1 ? /returned: (\d+)$/.exec(queryCoverage[0]!)?.[1] : undefined;
 		outcome = count ? `${count} returned` : "Completed";
@@ -556,7 +573,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				...(context && context !== scopeSelector ? [`Context ${context}`] : []),
 			]);
 			if (certificate) add("Automatic certificate", certificateEvidenceLines(certificate));
-			if (coverage)
+			if (coverage || batchMorePages)
 				add("Coverage", [
 					...(creatorIncomplete
 						? [`Unknown creator attribution: ${fields?.unknownAttribution}`]
@@ -564,6 +581,9 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 							? ["Some requests, records, or matches could not be confirmed."]
 							: []),
 					...(limited ? ["Counts may cover only the returned page."] : []),
+					...(batchMorePages
+						? ["Membership counts cover the returned pages. Additional pages are available."]
+						: []),
 					...(pages ? ["Continuation values are redacted."] : []),
 					...(truncated ? ["The journal retained a truncated response."] : []),
 				]);
@@ -644,10 +664,11 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				}
 			}
 
+			if (savedPreview) add("Output preview", ["Full response saved with this tool result."]);
 			if (batchSize)
 				add("Inventory", [
 					`Completed paths: ${d?.batchSuccessCount ?? "Unavailable"}/${batchSize}`,
-					`Confirmed members: ${d?.batchTotalItems ?? "Unavailable"}`,
+					`Confirmed members: ${batchConfirmed ?? "Unavailable"}`,
 					...(d?.batchExternalVisibleItems !== undefined
 						? [`External-visible: ${d.batchExternalVisibleItems}`]
 						: []),
@@ -663,7 +684,13 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 						String(entry.counts?.confirmed ?? "Unavailable"),
 						String(entry.counts?.external ?? "Unavailable"),
 						String(entry.counts?.unknown ?? "Unavailable"),
-						entry.morePages ? "More pages" : entry.counts ? "Returned page" : "Unavailable",
+						entry.morePages
+							? "More pages"
+							: entry.counts
+								? "Returned page"
+								: entry.status >= 200 && entry.status < 300
+									? "Response returned"
+									: "Unavailable",
 					]),
 				);
 			if (traffic) {

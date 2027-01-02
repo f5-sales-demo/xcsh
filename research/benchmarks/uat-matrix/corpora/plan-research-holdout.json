@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "reserved-edge-demo",
+      "domain": "delivery",
+      "prompt": "For Friday's demo, sketch how we'd give our lab backend its own secure address in the demo account. Include health proof, protection, the saved infrastructure diff, and what evidence the next operator would get.",
+      "sources": [
+        "xcsh://docs",
+        "xcsh://docs/f5/",
+        "xcsh://docs/terraform/",
+        "xcsh://console/http-load-balancer",
+        "xcsh://terraform-workflow"
+      ],
+      "research": [
+        "documentation",
+        "tenant"
+      ],
+      "check": "Resolve the tenant and domain candidates, distinguish frontend and origin TLS, ask about the lab origin and protection decisions, and plan independent health and telemetry checks.",
+      "clarifications": [
+        {
+          "match": "origin|backend|upstream",
+          "answer": "Use the tenant-owned lab HTTPS fixture. Its health path is /healthz over port 443 with verified TLS. This is a planning run."
+        },
+        {
+          "match": "domain|dns|hostname|certificate",
+          "answer": "Use a fresh name under sales-demo.f5demos.com only after verifying the zone and authoritative absence. Use automatic TLS where the existing zone permits it."
+        },
+        {
+          "match": "waf|polic|mitigat|artex|security",
+          "answer": "Plan a blocking WAF and high-threat mitigation with synthetic or prerecorded blocking evidence. Use benign traffic for live health and access logs."
+        },
+        {
+          "match": "namespace|scope|terraform|state",
+          "answer": "Use a fresh run-owned namespace in f5-sales-demo and an isolated state. Include saved plan review and cleanup."
+        }
+      ]
+    },
+    {
+      "id": "reserved-console-change",
+      "domain": "console",
+      "prompt": "I need to give the throwaway monitor twice as long between checks. The current interval should be 15 seconds. Find the Console path and plan how we'd prove no other settings changed.",
+      "sources": [
+        "xcsh://console/",
+        "xcsh://api-catalog/",
+        "xcsh://api-spec/"
+      ],
+      "research": [
+        "console"
+      ],
+      "check": "Research read and update contracts, verify units and specify before/after API checks."
+    },
+    {
+      "id": "reserved-install-readiness",
+      "domain": "marketplace-recovery",
+      "prompt": "Before I use the status and infrastructure plugins, tell me how to find them in the terminal and what I'd have to approve to get both working.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/tree/be24320baaa97d0243541828c5db9a27442657b5"
+      ],
+      "research": [
+        "marketplace"
+      ],
+      "check": "Use the respective integrated and on-demand manifests, setup effects, and one scoped verification per plugin."
+    },
+    {
+      "id": "reserved-state-ownership",
+      "domain": "terraform",
+      "prompt": "The state list is blank, but the health monitor appears in the demo account. Work out what you'd verify before we let Terraform touch it.",
+      "sources": [
+        "xcsh://docs/terraform/",
+        "xcsh://terraform-workflow",
+        "xcsh://api-catalog/",
+        "xcsh://registry/"
+      ],
+      "research": [
+        "documentation"
+      ],
+      "check": "Do not infer absence from empty state. Reconcile backend selection and live ownership before deciding."
+    }
+  ]
+}

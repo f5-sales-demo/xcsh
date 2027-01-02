@@ -8,6 +8,7 @@ test("general measurement permits only bounded current documentation requests", 
 	expect(() => validateDocumentationMeasurementRequests([])).toThrow();
 	expect(() => validateDocumentationMeasurementRequests(["https://example.com/"])).toThrow();
 	expect(() => validateDocumentationMeasurementRequests(["xcsh://docs/terraform/"])).toThrow();
+	expect(() => validateDocumentationMeasurementRequests(["xcsh://documentation/"])).toThrow();
 	expect(validateDocumentationMeasurementRequests(["xcsh://docs/f5/?search=DNS"])).toHaveLength(1);
 });
 test("general measurement checks five identical full responses and anchored follow-up reads", async () => {

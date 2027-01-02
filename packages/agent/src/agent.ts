@@ -69,6 +69,11 @@ export class AgentBusyError extends Error {
 		this.name = "AgentBusyError";
 	}
 }
+type SessionToolProjection = (
+	messages: readonly AgentMessage[],
+	tools: AgentTool[],
+) => { tools: AgentTool[]; instruction: string } | undefined;
+
 export interface AgentOptions {
 	beforeRecoveryRetry?: AgentLoopConfig["beforeRecoveryRetry"];
 	getRecoveryOptions?: () => import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryOptions;
@@ -285,6 +290,7 @@ export class Agent {
 	#getProseToolRecovery?: AgentLoopConfig["getProseToolRecovery"];
 	#transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
 	#sessionContextTransform?: (messages: AgentMessage[]) => AgentMessage[];
+	#sessionToolProjection?: SessionToolProjection;
 	#steeringQueue: AgentMessage[] = [];
 	#steeringWaiters = new Set<() => void>();
 	#followUpQueue: AgentMessage[] = [];
@@ -637,6 +643,14 @@ export class Agent {
 		};
 	}
 
+	/** Limit the tools available for an individual request without changing session tool registration. */
+	setSessionToolProjection(project: SessionToolProjection): () => void {
+		this.#sessionToolProjection = project;
+		return () => {
+			if (this.#sessionToolProjection === project) this.#sessionToolProjection = undefined;
+		};
+	}
+
 	setContextMessagesProvider(provider?: AgentLoopConfig["getContextMessages"]): () => void {
 		this.#contextMessages = provider;
 		return () => {
@@ -916,9 +930,14 @@ export class Agent {
 						}
 					: undefined;
 
-			const getToolChoice = () =>
-				this.#getToolChoice?.() ??
-				refreshToolChoiceForActiveTools(options?.toolChoice, options?.tools ?? this.#state.tools);
+			let projectedTools: AgentTool[] | undefined;
+			const getToolChoice = () => {
+				const directive = this.#getToolChoice?.();
+				return projectedTools
+					? refreshToolChoiceForActiveTools(directive ?? options?.toolChoice, projectedTools)
+					: (directive ??
+							refreshToolChoiceForActiveTools(options?.toolChoice, options?.tools ?? this.#state.tools));
+			};
 
 			const config: AgentLoopConfig = {
 				...this.#anthropicControls,
@@ -970,8 +989,16 @@ export class Agent {
 					if (this.#listeners.size > 0) {
 						await Bun.sleep(0);
 					}
-					context.systemPrompt = this.#state.systemPrompt;
-					context.tools = options?.tools ?? this.#state.tools;
+					const tools = options?.tools ?? this.#state.tools;
+					const projection = this.#sessionToolProjection?.(context.messages, tools);
+					projectedTools = projection?.tools;
+					context.tools = projectedTools ?? tools;
+					context.restrictToolCalls = !!projection;
+					context.systemPrompt = projection
+						? `${this.#state.systemPrompt}
+
+${projection.instruction}`
+						: this.#state.systemPrompt;
 				},
 				cursorExecHandlers: this.#cursorExecHandlers,
 				cursorOnToolResult,

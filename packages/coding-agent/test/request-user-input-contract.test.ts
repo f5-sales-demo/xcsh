@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
+import { Value } from "@sinclair/typebox/value";
 import { UserInteractions } from "../src/session/user-interactions";
-import { RequestUserInputAsyncTool, RequestUserInputTool } from "../src/tools/request-user-input";
+import {
+	RequestUserInputAsyncTool,
+	RequestUserInputTool,
+	requestUserInputSchema,
+} from "../src/tools/request-user-input";
 
 function session(plan = true) {
 	const owner = new UserInteractions();
@@ -35,6 +40,12 @@ const input = {
 	],
 };
 
+test("waiting tool schema requires a question and a choice", () => {
+	expect(Value.Check(requestUserInputSchema, input)).toBe(true);
+	expect(Value.Check(requestUserInputSchema, { questions: [] })).toBe(false);
+	expect(Value.Check(requestUserInputSchema, { questions: [{ ...input.questions[0], options: [] }] })).toBe(false);
+});
+
 test("waiting tool is headless and returns the unmodified Codex answer payload", async () => {
 	const { owner, tool } = session();
 	const request = new RequestUserInputTool(tool).execute("call", input);
@@ -51,6 +62,16 @@ test("waiting tool rejects Default mode and empty options", async () => {
 		new RequestUserInputTool(session().tool).execute("call", { questions: [{ ...input.questions[0], options: [] }] }),
 	).rejects.toThrow("request_user_input requires non-empty options for every question");
 });
+test.each(["x", "temp"])("waiting tool rejects the repeated placeholder %s before showing a picker", async text => {
+	const { owner, tool } = session();
+	await expect(
+		new RequestUserInputTool(tool).execute("placeholder", {
+			questions: [{ id: text, header: text, question: text, options: [{ label: text, description: text }] }],
+		}),
+	).rejects.toThrow("Ask a specific question");
+	expect(owner.pending()).toHaveLength(0);
+});
+
 test("async tool immediately acknowledges and preserves pending attention without blocking", async () => {
 	const { owner, tool } = session(false);
 	const result = await new RequestUserInputAsyncTool(tool).execute("call", {

@@ -347,6 +347,26 @@ test("an empty optional inventory namespace does not turn an explicit limit veri
 	}
 });
 
+test("an implicit quota batch in a planning revision gets capacity argument guidance", async () => {
+	const tool = new XcshTenantQuotasTool({
+		settings: { get: () => undefined },
+		getActiveHumanQuestion: () =>
+			"Keep the build on Terraform and leave it at review. Include the saved plan review and docs/as-built.md after execution. Preserve the tenant, namespace, hostname, and origin TLS requirements.",
+	} as unknown as ToolSession);
+	const keys = [
+		"namespace",
+		"http_loadbalancer",
+		"origin_pool",
+		"healthcheck",
+		"app_firewall",
+		"malicious_user_mitigation",
+	];
+	const query = { requests: keys.map(key => ({ key })) };
+	await expect(tool.execute("fixture", query)).rejects.toThrow(
+		"use checks with an exact key and count per object kind",
+	);
+});
+
 test("human quota intent controls arguments, clarification, comparison, and inventory", async () => {
 	const owner = { getSessionId: () => "intent" };
 	let question = "";

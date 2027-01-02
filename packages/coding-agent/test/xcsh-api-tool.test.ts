@@ -1556,6 +1556,40 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("expands only the requested namespaced routes and counts mixed inventory responses", async () => {
+		const namespaceRoute = "/api/web/namespaces";
+		const collection = "/api/config/namespaces/{namespace}/malicious_user_mitigations";
+		const namespaces = ["demo-east", "demo-west"];
+		const namedCollections = namespaces.map(namespace => collection.replace("{namespace}", namespace));
+		const seen: string[] = [];
+		const fixtureFetch = async (input: string | URL | Request, init?: RequestInit) => {
+			if (init?.method === "HEAD") return new Response(null, { status: 200 });
+			const pathname = new URL(String(input)).pathname;
+			seen.push(pathname);
+			if (pathname === namespaceRoute) return Response.json({ items: namespaces.map(name => ({ name })) });
+			return Response.json({ items: [{ name: "fixture", namespace: pathname.split("/").at(-2) }] });
+		};
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(fixtureFetch, { preconnect: () => {} }),
+		);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" }),
+				cacheDir,
+			);
+			const query = { method: "GET", params: { namespace: "*" }, expandDiscovery: true, fresh: true } as const;
+			const mixed = await tool.execute("mixed", { ...query, paths: [namespaceRoute, WHOAMI_PATH, collection] });
+			expect(mixed.details).toMatchObject({ batchSize: 4, batchSuccessCount: 4, batchTotalItems: 2 });
+			expect(seen).toEqual([namespaceRoute, namespaceRoute, WHOAMI_PATH, ...namedCollections]);
+			seen.length = 0;
+			const targeted = await tool.execute("targeted", { ...query, path: collection });
+			expect(targeted.details).toMatchObject({ batchSize: 2, batchSuccessCount: 2, batchTotalItems: 2 });
+			expect(seen).toEqual([namespaceRoute, ...namedCollections]);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("uses a process-environment namespace for wildcard membership classification", async () => {
 		const originalFetch = globalThis.fetch;
 		const originalUrl = process.env.XCSH_API_URL;

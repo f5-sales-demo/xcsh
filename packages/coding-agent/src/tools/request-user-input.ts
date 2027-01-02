@@ -26,6 +26,7 @@ export const requestUserInputSchema = Type.Object(
 							{ additionalProperties: false },
 						),
 						{
+							minItems: 1,
 							description:
 								'Provide 2-3 mutually exclusive choices. Put the recommended option first and suffix its label with "(Recommended)". Do not include an "Other" option in this list; the client will add a free-form "Other" option automatically.',
 						},
@@ -33,7 +34,7 @@ export const requestUserInputSchema = Type.Object(
 				},
 				{ additionalProperties: false },
 			),
-			{ description: "Questions to show the user. Prefer 1 and do not exceed 3" },
+			{ minItems: 1, description: "Questions to show the user. Prefer 1 and do not exceed 3" },
 		),
 	},
 	{ additionalProperties: false },
@@ -83,6 +84,18 @@ export class RequestUserInputTool implements AgentTool<typeof requestUserInputSc
 			throw new ToolError("request_user_input is unavailable in Default mode");
 		if (args.questions.some(question => !question.options?.length))
 			throw new ToolError("request_user_input requires non-empty options for every question");
+		const placeholder = args.questions.some(({ header, question, options }) => {
+			const text = question.trim().toLowerCase();
+			return (
+				options.length === 1 &&
+				header.trim().toLowerCase() === text &&
+				options[0]!.label.trim().toLowerCase() === text
+			);
+		});
+		if (placeholder)
+			throw new ToolError(
+				"Ask a specific question with meaningful choices, or return the proposal in text if no user decision is needed.",
+			);
 		const owner = this.session.getUserInteractions?.();
 		if (!owner) throw new ToolError("Session interaction owner unavailable");
 		const response = await owner.requestInput(

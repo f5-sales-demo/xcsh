@@ -789,7 +789,9 @@ export function constrainQuotaArguments(
 				safe.choices[index].some(choice => normalized(choice) === normalized(request)),
 			)
 		)
-			throw new Error("Provide each quota category, exact key, quantity, or inventory namespace in the request.");
+			throw new Error(
+				"Use requests only for ordered quota selections explicitly stated in the current user message. For planned object capacity, use checks with an exact key and count per object kind. To read a single counter, use key.",
+			);
 		return query;
 	}
 	delete query.inventoryNamespace;

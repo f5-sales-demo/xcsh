@@ -277,11 +277,15 @@ const xcshApiSchema = Type.Object({
 		),
 	),
 	path: Type.Optional(
-		Type.String({ description: "API path, e.g. /api/config/namespaces/{namespace}/http_loadbalancers" }),
+		Type.String({
+			description:
+				"Use the exact path from xcsh://api-catalog/. Keep service prefixes. DNS zones use /api/config/dns/namespaces/{namespace}/dns_zones, as listed in xcsh://api-catalog/dns-dns-zones.",
+		}),
 	),
 	paths: Type.Optional(
 		Type.Array(Type.String(), {
-			description: "Concurrent GET paths grouped by resource type. Overrides path when nonempty.",
+			description:
+				"Concurrent GET paths from xcsh://api-catalog/. Keep each operation’s service prefix. Overrides path when nonempty.",
 		}),
 	),
 	params: Type.Optional(
@@ -361,7 +365,7 @@ const xcshApiSchema = Type.Object({
 	expandDiscovery: Type.Optional(
 		Type.Boolean({
 			description:
-				"Set true to expand a collection GET into namespace-wide discovery. A single-path GET stays on its supplied path by default.",
+				'Set true only to inventory all listable resource types in one namespace. To read a specific collection across accessible namespaces, use its {namespace} path with params.namespace set to "*".',
 		}),
 	),
 	fresh: Type.Optional(Type.Boolean({ description: "Use only the supplied GET paths and bypass the batch cache." })),
@@ -848,10 +852,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	/** Batch ALL non-system namespaces in one tool call for tenant-wide queries. */
 	async #executeMultiNamespaceBatch(
 		paths: string[],
+		params: Record<string, string> | undefined,
 		apiBase: string,
 		apiToken: string,
 		signal?: AbortSignal,
+		fresh = false,
 	): Promise<XcshApiResult> {
+		const scopedPaths = paths.filter(path => path.includes("{namespace}"));
+		if (scopedPaths.length === 0) return this.#executeBatch(paths, params, apiBase, apiToken, signal, fresh);
+		const fixedPaths = paths.filter(path => !path.includes("{namespace}"));
 		const headers = { Authorization: `APIToken ${apiToken}`, Accept: "application/json" };
 		const timeoutSignal = AbortSignal.timeout(90_000);
 		const fetchSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -899,24 +908,28 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		let externalVisibleItems = 0;
 		let unknownScopeItems = 0;
 		let successfulPaths = 0;
-		let incomplete = false;
+		let requestedPaths = 0;
 		const batchOutcomes: XcshApiBatchOutcome[] = [];
 		const links: ConsoleApiIdentity[] = [];
-		for (const ns of allNs) {
-			const nsParams = { namespace: ns };
-			this.#expandedNamespaces.add(this.#expansionKey(apiBase, ns));
-			const result = await this.#executeBatch(paths, nsParams, apiBase, apiToken, signal);
-			const text = result.content[0]?.type === "text" ? (result.content[0] as { text: string }).text : "";
-			nsSections.push(`\n=== Namespace: ${ns} ===\n${text}`);
+		const appendBatch = async (title: string, routes: string[], routeParams: Record<string, string> | undefined) => {
+			const result = await this.#executeBatch(routes, routeParams, apiBase, apiToken, signal, fresh);
+			const text = result.content[0]?.type === "text" ? result.content[0].text : "";
+			nsSections.push(`\n=== ${title} ===\n${text}`);
+			requestedPaths += routes.length;
 			confirmedItems += result.details?.batchTotalItems ?? 0;
 			externalVisibleItems += result.details?.batchExternalVisibleItems ?? 0;
 			unknownScopeItems += result.details?.batchUnknownScopeItems ?? 0;
 			successfulPaths += result.details?.batchSuccessCount ?? 0;
 			batchOutcomes.push(...(result.details?.batchOutcomes ?? []));
 			links.push(...(consoleRows(result)?.rows ?? []).slice(0, consoleRowLimit - links.length));
-			incomplete ||= result.isError === true || (result.details?.batchSuccessCount ?? 0) < paths.length;
+		};
+		if (fixedPaths.length) await appendBatch("Fixed paths", fixedPaths, params);
+		for (const ns of allNs) {
+			this.#expandedNamespaces.add(this.#expansionKey(apiBase, ns));
+			await appendBatch(`Namespace: ${ns}`, scopedPaths, { ...params, namespace: ns });
 		}
 
+		const incomplete = successfulPaths < requestedPaths;
 		const durationMs = Math.round(performance.now() - startMs);
 		const combined =
 			nsSections.length > 0
@@ -940,11 +953,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					contextScope: contextExecutionScope(currentContextExecution()),
 					scope: xcshRequestScope(captureContextExecution(this.session.settings), []),
 					batchOutcomes,
-					batchSize: paths.length * allNs.length,
+					batchSize: requestedPaths,
 					batchSuccessCount: successfulPaths,
-					batchTotalItems: confirmedItems,
-					batchExternalVisibleItems: externalVisibleItems,
-					batchUnknownScopeItems: unknownScopeItems,
+					...(batchOutcomes.some(entry => entry.counts) && {
+						batchTotalItems: confirmedItems,
+						batchExternalVisibleItems: externalVisibleItems,
+						batchUnknownScopeItems: unknownScopeItems,
+					}),
 				},
 			},
 			{ rows: links },
@@ -1202,6 +1217,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					batchOutcomes,
 					batchSize: paths.length,
 					batchSuccessCount: results.length - failedResults.length,
+					...(scopedResults.some(result => result.outcome.counts) && {
+						batchTotalItems: scopedResults.reduce((sum, result) => sum + result.confirmedItems.length, 0),
+						batchExternalVisibleItems: scopedResults.reduce(
+							(sum, result) => sum + result.externalItems.length,
+							0,
+						),
+						batchUnknownScopeItems: scopedResults.reduce((sum, result) => sum + result.unknownItems.length, 0),
+					}),
 				},
 			};
 		}
@@ -2348,13 +2371,19 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				'SCIM reads require `auth: "scim"` and a dedicated credential from `xcsh login scim`.',
 			);
 		try {
+			const namespace = params.params?.namespace;
 			if (effectivePaths?.length) {
 				params = {
 					...params,
-					paths: effectivePaths.map(path => resolveWhoamiPath(path, params.params?.namespace)),
+					paths: effectivePaths.map(path =>
+						resolveWhoamiPath(
+							path,
+							namespace === "*" && xcshPathname(path) === WHOAMI_PATH ? undefined : namespace,
+						),
+					),
 				};
 			} else if (params.path) {
-				params = { ...params, path: resolveWhoamiPath(params.path, params.params?.namespace) };
+				params = { ...params, path: resolveWhoamiPath(params.path, namespace) };
 			}
 		} catch {
 			return this.#errorResult(WHOAMI_NAMESPACE_GUIDANCE);
@@ -2483,7 +2512,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				// A wildcard batches all non-system namespaces in one tool call.
 				// Reduces multi-namespace queries from N+1 batch calls to 1.
 				if (batchNs === "*") {
-					return this.#executeMultiNamespaceBatch(resolved, apiBase, apiToken, signal);
+					return this.#executeMultiNamespaceBatch(
+						resolved,
+						params.params,
+						apiBase,
+						apiToken,
+						signal,
+						params.fresh,
+					);
 				}
 				if (batchNs) this.#expandedNamespaces.add(this.#expansionKey(apiBase, batchNs));
 				return this.#executeBatch(resolved, params.params, apiBase, apiToken, signal, params.fresh === true);
@@ -2499,9 +2535,16 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				'Error: `path` is required for single-resource operations. Use `paths: ["*"]` for namespace discovery.',
 			);
 		}
-		// Expand the namespace inventory only when the invocation requests discovery.
+		if (
+			params.method === "GET" &&
+			!params.payload &&
+			params.params?.namespace === "*" &&
+			params.path.includes("{namespace}")
+		) {
+			return this.#executeMultiNamespaceBatch([params.path], params.params, apiBase, apiToken, signal, params.fresh);
+		}
 		// The batch cache prevents redundant inventory requests across sessions.
-		if (params.method === "GET" && !params.payload && params.expandDiscovery === true) {
+		if (params.method === "GET" && !params.payload && !params.fresh && params.expandDiscovery === true) {
 			const listablePaths = this.#loadListablePaths();
 			// Use the auto-expand trigger list (excludes healthcheck) to decide WHETHER to expand.
 			// The batch itself uses the full listablePaths (includes healthcheck) for content.

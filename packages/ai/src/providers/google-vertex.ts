@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { $env, $which, isEnoent } from "@f5-sales-demo/pi-utils";
 import {
+	FunctionCallingConfigMode,
 	type GenerateContentConfig,
 	type GenerateContentParameters,
 	GoogleGenAI,
@@ -536,7 +537,14 @@ export function buildGoogleVertexParams(
 		...(context.tools && context.tools.length > 0 && { tools: convertTools(context.tools, model) }),
 	};
 
-	if (context.tools && context.tools.length > 0 && options.toolChoice) {
+	if (context.tools?.length && context.restrictToolCalls && (!options.toolChoice || options.toolChoice === "auto")) {
+		config.toolConfig = {
+			functionCallingConfig: {
+				mode: FunctionCallingConfigMode.VALIDATED,
+				allowedFunctionNames: context.tools.map(tool => tool.name),
+			},
+		};
+	} else if (context.tools?.length && options.toolChoice) {
 		const forcedToolName = typeof options.toolChoice === "string" ? undefined : options.toolChoice.name;
 		config.toolConfig = {
 			functionCallingConfig: {

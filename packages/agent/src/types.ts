@@ -366,6 +366,7 @@ export interface AgentContext {
 	systemPrompt: string;
 	messages: AgentMessage[];
 	tools?: AgentTool<any>[];
+	restrictToolCalls?: Context["restrictToolCalls"];
 }
 
 /**

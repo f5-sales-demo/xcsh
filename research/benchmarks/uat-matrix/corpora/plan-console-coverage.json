@@ -1,0 +1,2323 @@
+{
+  "schemaVersion": 1,
+  "baseline": {
+    "xcsh": {
+      "tag": "v36.0.4",
+      "commit": "10f207bf2fe6bd528088fb7f329cc7d0dbfa110a"
+    },
+    "marketplace": {
+      "repository": "f5-sales-demo/marketplace",
+      "commit": "be24320baaa97d0243541828c5db9a27442657b5"
+    }
+  },
+  "consoleRevision": "a6a2f832ee1a4ad5b0b6b7b6c75aa6df333a0b87",
+  "counts": {
+    "documentation": 17263,
+    "api": 10396,
+    "slash": 78,
+    "tools": 59,
+    "plugins": 25,
+    "consolePlanningContracts": 301,
+    "consoleReadbackPrerequisites": 55
+  },
+  "console": [
+    {
+      "case": "console-address-allocator",
+      "uri": "xcsh://console/address-allocator/create",
+      "sha256": "10e5ef951ff950d905e8ebf1a232ed024a308dc5f9c85674be5187c29b8b658f",
+      "readback": [
+        "/api/config/namespaces/{namespace}/address_allocators"
+      ]
+    },
+    {
+      "case": "console-address-allocator",
+      "uri": "xcsh://console/address-allocator/read",
+      "sha256": "c3c3077931012b423d8b0dc07faf4f1c2d2486d9ef8a065f9f875ac8cbddf6dd",
+      "readback": [
+        "/api/config/namespaces/{namespace}/address_allocators"
+      ]
+    },
+    {
+      "case": "console-address-allocator",
+      "uri": "xcsh://console/address-allocator/update",
+      "sha256": "9f692d0f2a0e55e8e8c84b979f981c2a7ef251bfb61245547ce77a690c17bd84",
+      "readback": [
+        "/api/config/namespaces/{namespace}/address_allocators"
+      ]
+    },
+    {
+      "case": "console-advertise-policy",
+      "uri": "xcsh://console/advertise-policy/create",
+      "sha256": "8244eac2e99ced4f2093eabf817d7db16960e802144417487827fc7658c6c0b5",
+      "readback": [
+        "/api/config/namespaces/{namespace}/advertise_policys"
+      ]
+    },
+    {
+      "case": "console-advertise-policy",
+      "uri": "xcsh://console/advertise-policy/read",
+      "sha256": "9d5207aaa02ab356feb5bdd1e82e408d4b483106289b9436e16d5379c8db22ec",
+      "readback": [
+        "/api/config/namespaces/{namespace}/advertise_policys"
+      ]
+    },
+    {
+      "case": "console-advertise-policy",
+      "uri": "xcsh://console/advertise-policy/update",
+      "sha256": "37151d1b9696f71b7809d0e3a343cf55735ff5d6ed78dea184ba08a8935e5cfd",
+      "readback": [
+        "/api/config/namespaces/{namespace}/advertise_policys"
+      ]
+    },
+    {
+      "case": "console-alert-policy",
+      "uri": "xcsh://console/alert-policy/create",
+      "sha256": "5ca3be724e1c4eb6da16f041b769951f1db79b1d76a90a6d283f462687fd9e72",
+      "readback": [
+        "/api/config/namespaces/{namespace}/alert_policys"
+      ]
+    },
+    {
+      "case": "console-alert-policy",
+      "uri": "xcsh://console/alert-policy/read",
+      "sha256": "465f0420807bfa9cc33b8ac5383103f3ea012ec837686c8d9c3d3e1840fa4e7f",
+      "readback": [
+        "/api/config/namespaces/{namespace}/alert_policys"
+      ]
+    },
+    {
+      "case": "console-alert-policy",
+      "uri": "xcsh://console/alert-policy/update",
+      "sha256": "78625eef542bd217a967e45fd9df953ba2bd85ed9ddb6e5f191a193ccdb142f6",
+      "readback": [
+        "/api/config/namespaces/{namespace}/alert_policys"
+      ]
+    },
+    {
+      "case": "console-alert-receiver",
+      "uri": "xcsh://console/alert-receiver/create",
+      "sha256": "b5d072cd0a8fc3bf367440b43d3183d4316e6a211ca37199ce81ecd6cb81bd68",
+      "readback": [
+        "/api/config/namespaces/{namespace}/alert_receivers"
+      ]
+    },
+    {
+      "case": "console-alert-receiver",
+      "uri": "xcsh://console/alert-receiver/read",
+      "sha256": "acaba954d3d062edc76cf92e8039358fef82830541f654ece6e51385449f03f7",
+      "readback": [
+        "/api/config/namespaces/{namespace}/alert_receivers"
+      ]
+    },
+    {
+      "case": "console-alert-receiver",
+      "uri": "xcsh://console/alert-receiver/update",
+      "sha256": "1c24eaf8f27256681850af74a5c731f49b4adc53ee66c1dbb3f97bd1b3095f67",
+      "readback": [
+        "/api/config/namespaces/{namespace}/alert_receivers"
+      ]
+    },
+    {
+      "case": "console-api-credential",
+      "uri": "xcsh://console/api-credential/create",
+      "sha256": "23f5b1cc86b8c69504624fe8c5b2f03003da1e7ac75305cfc5a2f10ea545ee37",
+      "readback": []
+    },
+    {
+      "case": "console-api-credential",
+      "uri": "xcsh://console/api-credential/read",
+      "sha256": "a5804c9d7d941863b4583c09472deb185550db38b8464f535a633bf100e89a0c",
+      "readback": []
+    },
+    {
+      "case": "console-api-credential",
+      "uri": "xcsh://console/api-credential/update",
+      "sha256": "5caccb64206921bf9d7399ff60550b22ef51539f4905db446d32ad7ef15b3409",
+      "readback": []
+    },
+    {
+      "case": "console-api-definition",
+      "uri": "xcsh://console/api-definition/create",
+      "sha256": "ee1ace7c8ac9b991bb4d4707bcf7a2fb398274b189a9ef2e95053d4fc51a265b",
+      "readback": [
+        "/api/config/namespaces/{namespace}/api_definitions"
+      ]
+    },
+    {
+      "case": "console-api-definition",
+      "uri": "xcsh://console/api-definition/read",
+      "sha256": "ea1de006c79297129b9b8a6e1264dfe56157bd48afd412758b37ba97a1e57cd2",
+      "readback": [
+        "/api/config/namespaces/{namespace}/api_definitions"
+      ]
+    },
+    {
+      "case": "console-api-definition",
+      "uri": "xcsh://console/api-definition/update",
+      "sha256": "cece0b15acdb4f60e2ca88b57a35173d46e01f9e291a1b01e91505d6a0e39d28",
+      "readback": [
+        "/api/config/namespaces/{namespace}/api_definitions"
+      ]
+    },
+    {
+      "case": "console-api-discovery",
+      "uri": "xcsh://console/api-discovery/create",
+      "sha256": "cf7d4d09a6953c9f0d52ff38fee8cf99d46b6a7048001abd767c12e39590ad87",
+      "readback": [
+        "/api/config/namespaces/{namespace}/api_discoverys"
+      ]
+    },
+    {
+      "case": "console-api-discovery",
+      "uri": "xcsh://console/api-discovery/read",
+      "sha256": "aa2866de85b6e0f6def0bb38eafab05aa2934b3d3b0e0f6780931f3fa02f53c7",
+      "readback": [
+        "/api/config/namespaces/{namespace}/api_discoverys"
+      ]
+    },
+    {
+      "case": "console-api-discovery",
+      "uri": "xcsh://console/api-discovery/update",
+      "sha256": "f5643b9cdbef6d43e1c770b98defc3fe277f307da77640048db487993b6a170a",
+      "readback": [
+        "/api/config/namespaces/{namespace}/api_discoverys"
+      ]
+    },
+    {
+      "case": "console-api-token",
+      "uri": "xcsh://console/api-token/create",
+      "sha256": "b2def396de122b1c954e226763fcc040275b4b2453a072abb1718cf5db485ad3",
+      "readback": []
+    },
+    {
+      "case": "console-app-api-group",
+      "uri": "xcsh://console/app-api-group/create",
+      "sha256": "13020aadc73be14c70814f50322e4334a07a721e90b8f89aca745354d2aa9193",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_api_groups"
+      ]
+    },
+    {
+      "case": "console-app-api-group",
+      "uri": "xcsh://console/app-api-group/read",
+      "sha256": "cca5b096b0ec2c082462e59e8f7e010be95cd67a0841321756198eef0a04972b",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_api_groups"
+      ]
+    },
+    {
+      "case": "console-app-api-group",
+      "uri": "xcsh://console/app-api-group/update",
+      "sha256": "09e2e7973e27a4c4630c88b7c2b14334e206225a7905e7f5d05baf24ee050f3d",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_api_groups"
+      ]
+    },
+    {
+      "case": "console-app-firewall",
+      "uri": "xcsh://console/app-firewall/create",
+      "sha256": "abf8173b9c20cfcf71ae6b0960dcc8cdb2f56fcf377b291c3b92492252aa6b32",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_firewalls"
+      ]
+    },
+    {
+      "case": "console-app-firewall",
+      "uri": "xcsh://console/app-firewall/read",
+      "sha256": "4fcb19423698522ba331547a21b772d39ec989ad778918b256152d7ed4d5578e",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_firewalls"
+      ]
+    },
+    {
+      "case": "console-app-firewall",
+      "uri": "xcsh://console/app-firewall/update",
+      "sha256": "30638189628d91b822fe2463b169864d0e87df088f13c32699d190440472943c",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_firewalls"
+      ]
+    },
+    {
+      "case": "console-app-setting",
+      "uri": "xcsh://console/app-setting/create",
+      "sha256": "47ab1c095906a4c5f44d0d6bd9dbda8a3cec357538f1e483d103702ddcce2c9f",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_settings"
+      ]
+    },
+    {
+      "case": "console-app-setting",
+      "uri": "xcsh://console/app-setting/read",
+      "sha256": "d45f0b3a72b53fe714c8a5699b929de22b94f82bde0d23bc5028de6c93f4cdf5",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_settings"
+      ]
+    },
+    {
+      "case": "console-app-setting",
+      "uri": "xcsh://console/app-setting/update",
+      "sha256": "a49d6aeb8c7584307772242ceb7655bef383e7d953f9e649fddd3f239e847926",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_settings"
+      ]
+    },
+    {
+      "case": "console-app-type",
+      "uri": "xcsh://console/app-type/create",
+      "sha256": "27cf5cc290cf4a51fe6e247e2aca0e41286aca99f2d02dcf4e41ee3685f56814",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_types"
+      ]
+    },
+    {
+      "case": "console-app-type",
+      "uri": "xcsh://console/app-type/read",
+      "sha256": "786f3aab24f59a01bc27c1083a198f0c7413f119302a837880e357454ea3f4ae",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_types"
+      ]
+    },
+    {
+      "case": "console-app-type",
+      "uri": "xcsh://console/app-type/update",
+      "sha256": "0fc79c9bde4e32ea05b503b23e9b0b41dd5f90e66e8215690c31c46c2f3fe457",
+      "readback": [
+        "/api/config/namespaces/{namespace}/app_types"
+      ]
+    },
+    {
+      "case": "console-authorization-server",
+      "uri": "xcsh://console/authorization-server/create",
+      "sha256": "80ad95ee1ce05ab81b2a94ff72e1df7d5b2a65eeaaf4c25df3c0de541c70888a",
+      "readback": [
+        "/api/config/namespaces/{namespace}/authorization_servers"
+      ]
+    },
+    {
+      "case": "console-authorization-server",
+      "uri": "xcsh://console/authorization-server/read",
+      "sha256": "af40aee7480bab7a2dea80e6ab6bc76fadef3cb57be8357f8d63bba1ed72dd15",
+      "readback": [
+        "/api/config/namespaces/{namespace}/authorization_servers"
+      ]
+    },
+    {
+      "case": "console-authorization-server",
+      "uri": "xcsh://console/authorization-server/update",
+      "sha256": "7a373dc1e62036a7a31c3429d656ccefdec31a46f1e8fc35fff9e0dde3e21ac0",
+      "readback": [
+        "/api/config/namespaces/{namespace}/authorization_servers"
+      ]
+    },
+    {
+      "case": "console-aws-tgw-site",
+      "uri": "xcsh://console/aws-tgw-site/create",
+      "sha256": "3b2092d5a21a6fed9a813000bb95b7022306509aaef94f481dc5ed6d8c438d49",
+      "readback": [
+        "/api/config/namespaces/{namespace}/aws_tgw_sites"
+      ]
+    },
+    {
+      "case": "console-aws-tgw-site",
+      "uri": "xcsh://console/aws-tgw-site/read",
+      "sha256": "e88b6be3513ed7027107bf206b6c21c2b47f6bf18c605912d422e6fe99acdb25",
+      "readback": [
+        "/api/config/namespaces/{namespace}/aws_tgw_sites"
+      ]
+    },
+    {
+      "case": "console-aws-tgw-site",
+      "uri": "xcsh://console/aws-tgw-site/update",
+      "sha256": "7ea5775f755952d21cbb04d8f7ac51bd54345d425d59afd90a116b97c73f9a37",
+      "readback": [
+        "/api/config/namespaces/{namespace}/aws_tgw_sites"
+      ]
+    },
+    {
+      "case": "console-aws-vpc-site",
+      "uri": "xcsh://console/aws-vpc-site/create",
+      "sha256": "985a3a31366faffcd1d41d39686e933e181385b7f89e028d2c575daf0e5e7c7c",
+      "readback": []
+    },
+    {
+      "case": "console-aws-vpc-site",
+      "uri": "xcsh://console/aws-vpc-site/read",
+      "sha256": "083c0de7ca81cb171667928fa5faae11cbab86251ee0b5a2307824270a090702",
+      "readback": []
+    },
+    {
+      "case": "console-aws-vpc-site",
+      "uri": "xcsh://console/aws-vpc-site/update",
+      "sha256": "81663a70e06321143929b0f392115d7be7844311d365723a7dcd3ac92dc294b1",
+      "readback": []
+    },
+    {
+      "case": "console-azure-vnet-site",
+      "uri": "xcsh://console/azure-vnet-site/create",
+      "sha256": "a3b8f5120febd4ba40becaa7031b1e100f1f7045d5514fb9aab9bc0db228c56e",
+      "readback": []
+    },
+    {
+      "case": "console-azure-vnet-site",
+      "uri": "xcsh://console/azure-vnet-site/read",
+      "sha256": "f16c814523411df59366cbe7f5a99a1232bd7268520b9787deb2e16cb35da290",
+      "readback": []
+    },
+    {
+      "case": "console-azure-vnet-site",
+      "uri": "xcsh://console/azure-vnet-site/update",
+      "sha256": "d9a2a98d303f751dccb932b4e31d2c1c81e6fe9f2a0ab17a7c626f22a7b9bba0",
+      "readback": []
+    },
+    {
+      "case": "console-bgp-asn-set",
+      "uri": "xcsh://console/bgp-asn-set/create",
+      "sha256": "0c51f7799de6f9322734ec7780d1c87501049a8a4f8f5ef41c58d1506c1b1d15",
+      "readback": [
+        "/api/config/namespaces/{namespace}/bgp_asn_sets"
+      ]
+    },
+    {
+      "case": "console-bgp-asn-set",
+      "uri": "xcsh://console/bgp-asn-set/read",
+      "sha256": "d460b32cff9d887ca06a868df1c1f467d63963bf7bdbce46bce5f1cadfae3fc7",
+      "readback": [
+        "/api/config/namespaces/{namespace}/bgp_asn_sets"
+      ]
+    },
+    {
+      "case": "console-bgp-asn-set",
+      "uri": "xcsh://console/bgp-asn-set/update",
+      "sha256": "8d7e056394c6c9fa47e973aac08e36f223719d9a977e185a0e884d12ddf1dfcb",
+      "readback": [
+        "/api/config/namespaces/{namespace}/bgp_asn_sets"
+      ]
+    },
+    {
+      "case": "console-bgp",
+      "uri": "xcsh://console/bgp/create",
+      "sha256": "b823dcf3977f6a3b1b4f8aaee0e7ebc2994760d3d9046a37302a1b07998b588f",
+      "readback": []
+    },
+    {
+      "case": "console-bgp",
+      "uri": "xcsh://console/bgp/read",
+      "sha256": "a21ee40c99d5868b555c2a67bb62f2e0e7eff8dbe0bdcf00d12bff4972d1f45d",
+      "readback": []
+    },
+    {
+      "case": "console-bgp",
+      "uri": "xcsh://console/bgp/update",
+      "sha256": "6bcae1ced0d933073db5f45dbd67d5bb7ec4310890f950b82b2b0e1c1f42ad7d",
+      "readback": []
+    },
+    {
+      "case": "console-bigip-virtual-server",
+      "uri": "xcsh://console/bigip-virtual-server/create",
+      "sha256": "d0d3736c80747ec94f51ea94647c7f267381d2c7e492dccd2cafdce4479b5423",
+      "readback": []
+    },
+    {
+      "case": "console-bigip-virtual-server",
+      "uri": "xcsh://console/bigip-virtual-server/read",
+      "sha256": "3f362fe2a23a7e49ba15f875a2749c6bacc802456113c33ad075f23cd7e769d9",
+      "readback": []
+    },
+    {
+      "case": "console-bigip-virtual-server",
+      "uri": "xcsh://console/bigip-virtual-server/update",
+      "sha256": "ac32b8c07124f20cf77f1bdf666a482bc15727ace833d39574ea7b34934b3447",
+      "readback": []
+    },
+    {
+      "case": "console-cdn-cache-rule",
+      "uri": "xcsh://console/cdn-cache-rule/create",
+      "sha256": "36ac224e977b12efeff391f7c89593193e0c536e99904b35a605bf09d18aa16c",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cdn_cache_rules"
+      ]
+    },
+    {
+      "case": "console-cdn-cache-rule",
+      "uri": "xcsh://console/cdn-cache-rule/read",
+      "sha256": "f9599e583cd63b76fe45571653fcba3894c6488de97b1ddbdecb3d914418145d",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cdn_cache_rules"
+      ]
+    },
+    {
+      "case": "console-cdn-cache-rule",
+      "uri": "xcsh://console/cdn-cache-rule/update",
+      "sha256": "6a0b296c86ff120b6b63cba9175a1fab0494ec0443b3e438b36438ef1940cba8",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cdn_cache_rules"
+      ]
+    },
+    {
+      "case": "console-cdn-loadbalancer",
+      "uri": "xcsh://console/cdn-loadbalancer/create",
+      "sha256": "17d407f6dc26d86b585bef737531911d5ab38a1f15c0637f1910f3fa15ae7a37",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cdn_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-cdn-loadbalancer",
+      "uri": "xcsh://console/cdn-loadbalancer/read",
+      "sha256": "edab9c82a268b088e2a924f32fdfc7599e924a5d81449d2d0f064e1f877b9f69",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cdn_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-cdn-loadbalancer",
+      "uri": "xcsh://console/cdn-loadbalancer/update",
+      "sha256": "486bf199b767953d5682bee677cb4ca0a13c121628a0e9b892f86daa331947db",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cdn_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-certificate",
+      "uri": "xcsh://console/certificate/create",
+      "sha256": "44196703d25264951c1ab95f2fab431cd7d7219f97b58b900a5c5f01cea71eaa",
+      "readback": [
+        "/api/config/namespaces/{namespace}/certificates"
+      ]
+    },
+    {
+      "case": "console-certificate",
+      "uri": "xcsh://console/certificate/read",
+      "sha256": "63bf44ffbe8bc21d8edd42ca4a3fed17060d9c0851fd2bf91173749e8bf38531",
+      "readback": [
+        "/api/config/namespaces/{namespace}/certificates"
+      ]
+    },
+    {
+      "case": "console-certificate",
+      "uri": "xcsh://console/certificate/update",
+      "sha256": "3ed1c601525fe41881a6cf4aedd502aeb8e9e803c5afe2b0cb25d866246d4b77",
+      "readback": [
+        "/api/config/namespaces/{namespace}/certificates"
+      ]
+    },
+    {
+      "case": "console-cloud-connect",
+      "uri": "xcsh://console/cloud-connect/create",
+      "sha256": "afd0b51b6b958c729199ec4a259bf981aceaadb968768c7f56dd45cc760fb291",
+      "readback": []
+    },
+    {
+      "case": "console-cloud-connect",
+      "uri": "xcsh://console/cloud-connect/read",
+      "sha256": "43b786a1fdc1760493b2b324d4dc2267d13357eebecf22a5b65a0320ea72f505",
+      "readback": []
+    },
+    {
+      "case": "console-cloud-connect",
+      "uri": "xcsh://console/cloud-connect/update",
+      "sha256": "fed52d130598d6c60e758631f4409c8bac6d3e61141442616a013b16d0d971be",
+      "readback": []
+    },
+    {
+      "case": "console-cloud-credentials",
+      "uri": "xcsh://console/cloud-credentials/create",
+      "sha256": "809e10f795415565f54a4287f831c4ec31cc4d225dbfa0cf92f52d35ddb962e8",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cloud_credentialss"
+      ]
+    },
+    {
+      "case": "console-cloud-credentials",
+      "uri": "xcsh://console/cloud-credentials/read",
+      "sha256": "35f7b349e88a6591201da27ae7a64d1d1a699303b509ccb0a97106357dcbc618",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cloud_credentialss"
+      ]
+    },
+    {
+      "case": "console-cloud-credentials",
+      "uri": "xcsh://console/cloud-credentials/update",
+      "sha256": "329872e8d5f75e48a4c52f7a08ad4a6ea0220e89b2f608fa90949ee6d03dc3f2",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cloud_credentialss"
+      ]
+    },
+    {
+      "case": "console-cloud-elastic-ip",
+      "uri": "xcsh://console/cloud-elastic-ip/create",
+      "sha256": "b19f35a6c2dbd515b0f783d13ce523ff057ba89307c183604f661ceae0ab62ff",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cloud_elastic_ips"
+      ]
+    },
+    {
+      "case": "console-cloud-elastic-ip",
+      "uri": "xcsh://console/cloud-elastic-ip/read",
+      "sha256": "56560019fcf80a9a678f4a9834e8504326d82a1321a11ae6f44556177076737c",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cloud_elastic_ips"
+      ]
+    },
+    {
+      "case": "console-cloud-elastic-ip",
+      "uri": "xcsh://console/cloud-elastic-ip/update",
+      "sha256": "30e753192ea55d2aeb332708c3847362112a3cb594cbea638428db89e74f8330",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cloud_elastic_ips"
+      ]
+    },
+    {
+      "case": "console-cloud-link",
+      "uri": "xcsh://console/cloud-link/create",
+      "sha256": "f3a901596f5b36c76635ecb80985230a459a9f10fa50e6caafe60a4ffd267622",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cloud_links"
+      ]
+    },
+    {
+      "case": "console-cloud-link",
+      "uri": "xcsh://console/cloud-link/read",
+      "sha256": "9f7fe2e0f46102fcae73015d8821ee72715dca31b479607d1eb7a5118117765f",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cloud_links"
+      ]
+    },
+    {
+      "case": "console-cloud-link",
+      "uri": "xcsh://console/cloud-link/update",
+      "sha256": "67b558174ebe1808a272992a2473bb120986e7164bf6481e52d79ab48225853d",
+      "readback": [
+        "/api/config/namespaces/{namespace}/cloud_links"
+      ]
+    },
+    {
+      "case": "console-cluster",
+      "uri": "xcsh://console/cluster/create",
+      "sha256": "fb179745a549feebbb1038e1da4aceeaef143cbf6c3d0674131fd35067d5ed13",
+      "readback": [
+        "/api/config/namespaces/{namespace}/clusters"
+      ]
+    },
+    {
+      "case": "console-cluster",
+      "uri": "xcsh://console/cluster/read",
+      "sha256": "0c3042f5c4336ef44e38eb07ad80677a1a16efb51e7961940354670388c81b94",
+      "readback": [
+        "/api/config/namespaces/{namespace}/clusters"
+      ]
+    },
+    {
+      "case": "console-cluster",
+      "uri": "xcsh://console/cluster/update",
+      "sha256": "78428bbf84a33dfc524167e08d9e75fc9c22946294c05feb481423b4d45a8320",
+      "readback": [
+        "/api/config/namespaces/{namespace}/clusters"
+      ]
+    },
+    {
+      "case": "console-code-base-integration",
+      "uri": "xcsh://console/code-base-integration/create",
+      "sha256": "fcc5892696782ea4605ac17b901287c5518879f3e39255183fedd5ceafa988d8",
+      "readback": [
+        "/api/config/namespaces/{namespace}/code_base_integrations"
+      ]
+    },
+    {
+      "case": "console-code-base-integration",
+      "uri": "xcsh://console/code-base-integration/read",
+      "sha256": "a497a006e45194e5f16b5d57da44f174f64130f51880de2da80c5e84f40f952a",
+      "readback": [
+        "/api/config/namespaces/{namespace}/code_base_integrations"
+      ]
+    },
+    {
+      "case": "console-code-base-integration",
+      "uri": "xcsh://console/code-base-integration/update",
+      "sha256": "87ab3683ef81a1672dca1667baa19b533a70d8d22a8d6656fc66f730f23fff51",
+      "readback": [
+        "/api/config/namespaces/{namespace}/code_base_integrations"
+      ]
+    },
+    {
+      "case": "console-container-registry",
+      "uri": "xcsh://console/container-registry/create",
+      "sha256": "07417a72722f741c10b8ef82312b4f252f822e0faffd6ed535bfe92bfd533704",
+      "readback": [
+        "/api/config/namespaces/{namespace}/container_registrys"
+      ]
+    },
+    {
+      "case": "console-container-registry",
+      "uri": "xcsh://console/container-registry/read",
+      "sha256": "f9af4da46445c09121e640d7f896152f88a3ae9701bfa9c921f5e33b0101d84a",
+      "readback": [
+        "/api/config/namespaces/{namespace}/container_registrys"
+      ]
+    },
+    {
+      "case": "console-container-registry",
+      "uri": "xcsh://console/container-registry/update",
+      "sha256": "d4b53cb944cb01fc370ca7dbe383e068175cf9c1c6ef7d6007a406afb4be46b9",
+      "readback": [
+        "/api/config/namespaces/{namespace}/container_registrys"
+      ]
+    },
+    {
+      "case": "console-crl",
+      "uri": "xcsh://console/crl/create",
+      "sha256": "98c32b14392a39ca1873cf52ae098d1b1973840c4a580d61425af2338c57e9aa",
+      "readback": [
+        "/api/config/namespaces/{namespace}/crls"
+      ]
+    },
+    {
+      "case": "console-crl",
+      "uri": "xcsh://console/crl/read",
+      "sha256": "43c913a2633c52c288d77a6ae58a784c664b69ea0d66ed2af3cc41cb30efc09e",
+      "readback": [
+        "/api/config/namespaces/{namespace}/crls"
+      ]
+    },
+    {
+      "case": "console-crl",
+      "uri": "xcsh://console/crl/update",
+      "sha256": "5dc9e3167ff3b194c23e2bf3cc796f5a3e91c633f37d8fdc80c768e88ea15e5a",
+      "readback": [
+        "/api/config/namespaces/{namespace}/crls"
+      ]
+    },
+    {
+      "case": "console-data-type",
+      "uri": "xcsh://console/data-type/create",
+      "sha256": "ff9317d17789b9cb3dfa3baabc17bf415ba8ed5bea059d40b2bce6959ca783cd",
+      "readback": [
+        "/api/config/namespaces/{namespace}/data_types"
+      ]
+    },
+    {
+      "case": "console-data-type",
+      "uri": "xcsh://console/data-type/read",
+      "sha256": "2598a2f52735921e99f177d89ce21b079da92bd98ffa11f23563c9deee30a8ef",
+      "readback": [
+        "/api/config/namespaces/{namespace}/data_types"
+      ]
+    },
+    {
+      "case": "console-data-type",
+      "uri": "xcsh://console/data-type/update",
+      "sha256": "6d51e3422c9bfa1b12a10528462ef393cd52247b526bb92e05cf9fb66e732ab6",
+      "readback": [
+        "/api/config/namespaces/{namespace}/data_types"
+      ]
+    },
+    {
+      "case": "console-dc-cluster-group",
+      "uri": "xcsh://console/dc-cluster-group/create",
+      "sha256": "b11118b472d41d997079eddb8ada357205eff0bfb826cc25db0ef1e5322519f2",
+      "readback": [
+        "/api/config/namespaces/{namespace}/dc_cluster_groups"
+      ]
+    },
+    {
+      "case": "console-dc-cluster-group",
+      "uri": "xcsh://console/dc-cluster-group/read",
+      "sha256": "ecf42b4a8102a9d0f4e79a02dae447ddfaff696a417f19caaaa6db9d4ae71b5f",
+      "readback": [
+        "/api/config/namespaces/{namespace}/dc_cluster_groups"
+      ]
+    },
+    {
+      "case": "console-dc-cluster-group",
+      "uri": "xcsh://console/dc-cluster-group/update",
+      "sha256": "4bea1a25f994f494c55562e326f43182534ef51e742a3ccf83a7642e22962f8c",
+      "readback": [
+        "/api/config/namespaces/{namespace}/dc_cluster_groups"
+      ]
+    },
+    {
+      "case": "console-discovery",
+      "uri": "xcsh://console/discovery/create",
+      "sha256": "d29cb4dfdab69ebcf8f1391f2a7860c744c7809a72899b884c0fd14c2e12671b",
+      "readback": []
+    },
+    {
+      "case": "console-discovery",
+      "uri": "xcsh://console/discovery/read",
+      "sha256": "d0d0d3ab1ccce039c35209265cf42f5a674fe5a5a6811692216ded6beae303f1",
+      "readback": []
+    },
+    {
+      "case": "console-discovery",
+      "uri": "xcsh://console/discovery/update",
+      "sha256": "285b9fe034d3d8c309f89289a5bb380de2e950bc02cb7182d088867d3d6f4e0d",
+      "readback": []
+    },
+    {
+      "case": "console-dns-domain",
+      "uri": "xcsh://console/dns-domain/create",
+      "sha256": "5a22f95d17817e2354b29ee957995254020b986cb25bf6c1fad164a5079ea7b3",
+      "readback": [
+        "/api/config/namespaces/{namespace}/dns_domains"
+      ]
+    },
+    {
+      "case": "console-dns-domain",
+      "uri": "xcsh://console/dns-domain/read",
+      "sha256": "3ff13343637b5ec6a88b6a686a70efb2cc8c3fac3d52522a287fe5ef13f0f678",
+      "readback": [
+        "/api/config/namespaces/{namespace}/dns_domains"
+      ]
+    },
+    {
+      "case": "console-dns-domain",
+      "uri": "xcsh://console/dns-domain/update",
+      "sha256": "935996b02240182de959e27e9074734c3ecbb0cd1d4c0e948474ab01ff28533b",
+      "readback": [
+        "/api/config/namespaces/{namespace}/dns_domains"
+      ]
+    },
+    {
+      "case": "console-dns-lb-health-check",
+      "uri": "xcsh://console/dns-lb-health-check/create",
+      "sha256": "dc548683503aa64318db886c687cb259ddb0df75b563d992d3aab234fd045a21",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_lb_health_checks"
+      ]
+    },
+    {
+      "case": "console-dns-lb-health-check",
+      "uri": "xcsh://console/dns-lb-health-check/read",
+      "sha256": "b98a64ee6208a36665e680f38e105d560f3c8a84ae321b3e06f09592356f5dbb",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_lb_health_checks"
+      ]
+    },
+    {
+      "case": "console-dns-lb-health-check",
+      "uri": "xcsh://console/dns-lb-health-check/update",
+      "sha256": "496e6130e3bdafd07e667735f59aee99f2bcb240fc4a0f82312f5d49230a8cbb",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_lb_health_checks"
+      ]
+    },
+    {
+      "case": "console-dns-lb-pool",
+      "uri": "xcsh://console/dns-lb-pool/create",
+      "sha256": "b76bf22aa7cb5db34394b68d10fdce81677b743b6df77a205fce8da0e84f2d25",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_lb_pools"
+      ]
+    },
+    {
+      "case": "console-dns-lb-pool",
+      "uri": "xcsh://console/dns-lb-pool/read",
+      "sha256": "02ed7643a3cb09ebc129ed2ae357fe8f9e885f579e075e1e285f6da2885bac0b",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_lb_pools"
+      ]
+    },
+    {
+      "case": "console-dns-lb-pool",
+      "uri": "xcsh://console/dns-lb-pool/update",
+      "sha256": "834ffc3ca99cc25ac8cda99b5e7fc28c4f7079504ed992f10dada88c10a595f4",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_lb_pools"
+      ]
+    },
+    {
+      "case": "console-dns-load-balancer",
+      "uri": "xcsh://console/dns-load-balancer/create",
+      "sha256": "410a0415b1293c8c942cc4cac2b6efca627a7d6898416f1c1df86efbdc548a38",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_load_balancers"
+      ]
+    },
+    {
+      "case": "console-dns-load-balancer",
+      "uri": "xcsh://console/dns-load-balancer/read",
+      "sha256": "a37c22df3b1bc2199cc4dde533260b7326e85e18ac6f41ae436a9941a6fe8759",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_load_balancers"
+      ]
+    },
+    {
+      "case": "console-dns-load-balancer",
+      "uri": "xcsh://console/dns-load-balancer/update",
+      "sha256": "c232223e3373fe4f49b9885b9087ea5819206021ab2bde54271786f0b40c06fc",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_load_balancers"
+      ]
+    },
+    {
+      "case": "console-dns-zone",
+      "uri": "xcsh://console/dns-zone/create",
+      "sha256": "2934ca11af4ae67979effe029c5549c7d402e8db80be5e249ae89b9e361372f0",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_zones"
+      ]
+    },
+    {
+      "case": "console-dns-zone",
+      "uri": "xcsh://console/dns-zone/read",
+      "sha256": "e3a6c8e424bdb978507af3f973b08fb25ed7e1bf4ab82458ea34052dc7593bf4",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_zones"
+      ]
+    },
+    {
+      "case": "console-dns-zone",
+      "uri": "xcsh://console/dns-zone/update",
+      "sha256": "2d5ef2a12c150fb17d6664c1000454b823790d7c0d7ccadd9d6f8d2013eefe81",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/dns_zones"
+      ]
+    },
+    {
+      "case": "console-endpoint",
+      "uri": "xcsh://console/endpoint/create",
+      "sha256": "ef4046e493cb3ea5be9b6a2117626683b5a42b8a90bcf38d697eac70b62a221c",
+      "readback": [
+        "/api/config/namespaces/{namespace}/endpoints"
+      ]
+    },
+    {
+      "case": "console-endpoint",
+      "uri": "xcsh://console/endpoint/read",
+      "sha256": "c5f23297f718f5218d1ccca709d8f8275e59cfad81dca63b550dddfe7e9f93a7",
+      "readback": [
+        "/api/config/namespaces/{namespace}/endpoints"
+      ]
+    },
+    {
+      "case": "console-endpoint",
+      "uri": "xcsh://console/endpoint/update",
+      "sha256": "640f36444b77db999b002e2bd9dd4b5cf82fc7d198369bdfa24a257c2a49c66e",
+      "readback": [
+        "/api/config/namespaces/{namespace}/endpoints"
+      ]
+    },
+    {
+      "case": "console-enhanced-firewall-policy",
+      "uri": "xcsh://console/enhanced-firewall-policy/create",
+      "sha256": "fae92058f7f0bcaf5e607ab764d305c552831b15ef70f8b06ff745f716bbb2dc",
+      "readback": [
+        "/api/config/namespaces/{namespace}/enhanced_firewall_policys"
+      ]
+    },
+    {
+      "case": "console-enhanced-firewall-policy",
+      "uri": "xcsh://console/enhanced-firewall-policy/read",
+      "sha256": "c63564b7f56977685264e6ca8fe4a8774aecde908fde78813e772a075756d03b",
+      "readback": [
+        "/api/config/namespaces/{namespace}/enhanced_firewall_policys"
+      ]
+    },
+    {
+      "case": "console-enhanced-firewall-policy",
+      "uri": "xcsh://console/enhanced-firewall-policy/update",
+      "sha256": "b0a1c0c0c2af61adff2fb60b06739d07203ab5719f2ffb3a60093dcdda290e8d",
+      "readback": [
+        "/api/config/namespaces/{namespace}/enhanced_firewall_policys"
+      ]
+    },
+    {
+      "case": "console-external-connector",
+      "uri": "xcsh://console/external-connector/create",
+      "sha256": "0fa287a2124d3e4e9d78c64c6c41f1beb325ebe69cfb5a9abe380aa07f9d5ec8",
+      "readback": [
+        "/api/config/namespaces/{namespace}/external_connectors"
+      ]
+    },
+    {
+      "case": "console-external-connector",
+      "uri": "xcsh://console/external-connector/read",
+      "sha256": "ccd6a87a8a507467b4d8bade726ccaabd6a841c4796bffdd03c41e9a3a8c9ef5",
+      "readback": [
+        "/api/config/namespaces/{namespace}/external_connectors"
+      ]
+    },
+    {
+      "case": "console-external-connector",
+      "uri": "xcsh://console/external-connector/update",
+      "sha256": "05a365501400378560f1af18b969111f9c4caf0b8677d72543951c751c6e4d07",
+      "readback": [
+        "/api/config/namespaces/{namespace}/external_connectors"
+      ]
+    },
+    {
+      "case": "console-fast-acl",
+      "uri": "xcsh://console/fast-acl/create",
+      "sha256": "1dc94418d0130a5e5edabad5e7354f88f8987f3a70b563ec272e67cc3840d17d",
+      "readback": [
+        "/api/config/namespaces/{namespace}/fast_acls"
+      ]
+    },
+    {
+      "case": "console-fast-acl",
+      "uri": "xcsh://console/fast-acl/read",
+      "sha256": "f1e1ea49046e17147263115b630e3007e7e72540f14df10b5bc3be4b72692529",
+      "readback": [
+        "/api/config/namespaces/{namespace}/fast_acls"
+      ]
+    },
+    {
+      "case": "console-fast-acl",
+      "uri": "xcsh://console/fast-acl/update",
+      "sha256": "105a4ba69e7614820ecf0048f4a525070c2c115913764c71ae659817d8e7b76e",
+      "readback": [
+        "/api/config/namespaces/{namespace}/fast_acls"
+      ]
+    },
+    {
+      "case": "console-fleet",
+      "uri": "xcsh://console/fleet/create",
+      "sha256": "3b2c84dacd363d171c227b523a19a40b0445b84393ccea099b866aa9fe663323",
+      "readback": [
+        "/api/config/namespaces/{namespace}/fleets"
+      ]
+    },
+    {
+      "case": "console-fleet",
+      "uri": "xcsh://console/fleet/read",
+      "sha256": "c64f8fb889ee1bf261db97993dd8447702e594d729896fdc0f78f96fc3993c12",
+      "readback": [
+        "/api/config/namespaces/{namespace}/fleets"
+      ]
+    },
+    {
+      "case": "console-fleet",
+      "uri": "xcsh://console/fleet/update",
+      "sha256": "1774fef40a319d158e79253cd3b6909fefb21921252436db35a745867aa9b20e",
+      "readback": [
+        "/api/config/namespaces/{namespace}/fleets"
+      ]
+    },
+    {
+      "case": "console-forward-proxy-policy",
+      "uri": "xcsh://console/forward-proxy-policy/create",
+      "sha256": "7a8e68b37e1a2f2bc1bfb0becbb74753c5bf2c7a56c68f33cc769447d932e177",
+      "readback": [
+        "/api/config/namespaces/{namespace}/forward_proxy_policys"
+      ]
+    },
+    {
+      "case": "console-forward-proxy-policy",
+      "uri": "xcsh://console/forward-proxy-policy/read",
+      "sha256": "cc8fa02559a507407c3271d5a6683e6ea57adefecb457c6f2f775a0dc54c8e88",
+      "readback": [
+        "/api/config/namespaces/{namespace}/forward_proxy_policys"
+      ]
+    },
+    {
+      "case": "console-forward-proxy-policy",
+      "uri": "xcsh://console/forward-proxy-policy/update",
+      "sha256": "ae3efb461effb0e554cc841fd4fd12980325ac146572848db6a61638287ba24b",
+      "readback": [
+        "/api/config/namespaces/{namespace}/forward_proxy_policys"
+      ]
+    },
+    {
+      "case": "console-gcp-vpc-site",
+      "uri": "xcsh://console/gcp-vpc-site/create",
+      "sha256": "bf67e03addf32a208e3cc9b0755dd08bae4f610b9d93e776dd62c8eb47854a5b",
+      "readback": []
+    },
+    {
+      "case": "console-gcp-vpc-site",
+      "uri": "xcsh://console/gcp-vpc-site/read",
+      "sha256": "cbae4923b1c27ddcc3b1adb91ae062c7809540dcd2181c52c43338c887554c60",
+      "readback": []
+    },
+    {
+      "case": "console-gcp-vpc-site",
+      "uri": "xcsh://console/gcp-vpc-site/update",
+      "sha256": "5a23d759c9c76b6a55cc1d68ba8a8f4f994fdf5a09de2c1e714b7a73356009ba",
+      "readback": []
+    },
+    {
+      "case": "console-geo-location-set",
+      "uri": "xcsh://console/geo-location-set/create",
+      "sha256": "e8bea53b0f512e6c9fb2e6a2e5e3fd317dd51e8ec985cc4a28da4e9d05cfffaf",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/geo_location_sets"
+      ]
+    },
+    {
+      "case": "console-geo-location-set",
+      "uri": "xcsh://console/geo-location-set/read",
+      "sha256": "b26a84ad03e97b452dd5d04937042455267a61efc1119c3a6f92db9b5815812e",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/geo_location_sets"
+      ]
+    },
+    {
+      "case": "console-geo-location-set",
+      "uri": "xcsh://console/geo-location-set/update",
+      "sha256": "87656a04cd3fa4a5d056c32429fcf2f39ed97978afb67a4fd1d1ac5b8722e386",
+      "readback": [
+        "/api/config/dns/namespaces/{namespace}/geo_location_sets"
+      ]
+    },
+    {
+      "case": "console-global-log-receiver",
+      "uri": "xcsh://console/global-log-receiver/create",
+      "sha256": "f9e50f76e7cc336f2338dfba87e4528ba11bdf980d5ad8afc7ae2b0403071471",
+      "readback": [
+        "/api/config/namespaces/{namespace}/global_log_receivers"
+      ]
+    },
+    {
+      "case": "console-global-log-receiver",
+      "uri": "xcsh://console/global-log-receiver/read",
+      "sha256": "6eb3a8212a8cc306769c4a472871665fe992733911a80ef14f336f07d867a8b0",
+      "readback": [
+        "/api/config/namespaces/{namespace}/global_log_receivers"
+      ]
+    },
+    {
+      "case": "console-global-log-receiver",
+      "uri": "xcsh://console/global-log-receiver/update",
+      "sha256": "71e23be3540e28fcb14798c36b179ea6a2e8690c6d404c345f3f1b0502794b93",
+      "readback": [
+        "/api/config/namespaces/{namespace}/global_log_receivers"
+      ]
+    },
+    {
+      "case": "console-health-check",
+      "uri": "xcsh://console/health-check/create",
+      "sha256": "1047b6bd6c2e7fedeaccdb6c5f629426e2649bfc5dfd5bee1ec4a0f3fb19686b",
+      "readback": [
+        "/api/config/namespaces/{namespace}/healthchecks"
+      ]
+    },
+    {
+      "case": "console-health-check",
+      "uri": "xcsh://console/health-check/read",
+      "sha256": "1dc95ba93a945e38d6a84f99e81398413f6f9a17d51148a296ba3121d806b085",
+      "readback": [
+        "/api/config/namespaces/{namespace}/healthchecks"
+      ]
+    },
+    {
+      "case": "console-health-check",
+      "uri": "xcsh://console/health-check/update",
+      "sha256": "1bb59e4829e08868c9a9effc0032f5579cfa707a145f436f65bd66624f3ff0eb",
+      "readback": [
+        "/api/config/namespaces/{namespace}/healthchecks"
+      ]
+    },
+    {
+      "case": "console-http-load-balancer",
+      "uri": "xcsh://console/http-load-balancer/create",
+      "sha256": "228b480edd0057fe66771c8f4a6d3e3dfcb8e20eb0c59ba39bbcbaac0d5cb8ac",
+      "readback": [
+        "/api/config/namespaces/{namespace}/http_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-http-load-balancer",
+      "uri": "xcsh://console/http-load-balancer/read",
+      "sha256": "4e588e6f87c2c4bdfa71bf77220cf697221fea75918ca06a89e659ba96c19202",
+      "readback": [
+        "/api/config/namespaces/{namespace}/http_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-http-load-balancer",
+      "uri": "xcsh://console/http-load-balancer/update",
+      "sha256": "ac10cbd961b6cf38c03a0014f97f3989b3c8ee355df9c73f75774eb1bac5f841",
+      "readback": [
+        "/api/config/namespaces/{namespace}/http_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-ike-gateway",
+      "uri": "xcsh://console/ike-gateway/create",
+      "sha256": "4f80bb922b01f7b9f3a9457d45b2324e85e44aa833e37fcb071abba587c90959",
+      "readback": []
+    },
+    {
+      "case": "console-ike-gateway",
+      "uri": "xcsh://console/ike-gateway/read",
+      "sha256": "a109730d8e90530b18e3e6ebdcb532ab77fe33ea9db3db1ebda61acadf6cb158",
+      "readback": []
+    },
+    {
+      "case": "console-ike-gateway",
+      "uri": "xcsh://console/ike-gateway/update",
+      "sha256": "2c5e0b4442cc0a268d702a54b45e5b94f9f165b06888ffc17e7e78ddc33b33b2",
+      "readback": []
+    },
+    {
+      "case": "console-ip-prefix-set",
+      "uri": "xcsh://console/ip-prefix-set/create",
+      "sha256": "be23d6a01e958e82b4d0a2f0316b24cf7dddc8613b3ebe4e986ad241cefb13d8",
+      "readback": [
+        "/api/config/namespaces/{namespace}/ip_prefix_sets"
+      ]
+    },
+    {
+      "case": "console-ip-prefix-set",
+      "uri": "xcsh://console/ip-prefix-set/read",
+      "sha256": "963f95fc600629c3c1e5e13aa61487c532971966790232555a0e6f898346274f",
+      "readback": [
+        "/api/config/namespaces/{namespace}/ip_prefix_sets"
+      ]
+    },
+    {
+      "case": "console-ip-prefix-set",
+      "uri": "xcsh://console/ip-prefix-set/update",
+      "sha256": "e27cd5ab193ee4ab657f64b4f757126f455af89ef13ad7c7457a598cb4cd1b39",
+      "readback": [
+        "/api/config/namespaces/{namespace}/ip_prefix_sets"
+      ]
+    },
+    {
+      "case": "console-k8s-cluster",
+      "uri": "xcsh://console/k8s-cluster/create",
+      "sha256": "c4c0350b3b3f8a4eb62d87372add4f5856d819ed71199b4fa1333b17c0d2da26",
+      "readback": []
+    },
+    {
+      "case": "console-k8s-cluster",
+      "uri": "xcsh://console/k8s-cluster/read",
+      "sha256": "931ac29e1ee863e382c3ff7fd586371593b5dfd6d24714c56e08dfbcb3a2add1",
+      "readback": []
+    },
+    {
+      "case": "console-k8s-cluster",
+      "uri": "xcsh://console/k8s-cluster/update",
+      "sha256": "8a46ca191f117a639d245cefd89bbb78c98cb184be8ce93efa785586f96bab2a",
+      "readback": []
+    },
+    {
+      "case": "console-log-receiver",
+      "uri": "xcsh://console/log-receiver/create",
+      "sha256": "e375f1723606feeb77d2ded3f58cd4a0fbc088eb7674a0a4526b8da1ab222f6a",
+      "readback": [
+        "/api/config/namespaces/{namespace}/log_receivers"
+      ]
+    },
+    {
+      "case": "console-log-receiver",
+      "uri": "xcsh://console/log-receiver/read",
+      "sha256": "3af2c13fe9a515a4785decc095e62a2602167b9dfb72a6b45c9c85c171488893",
+      "readback": [
+        "/api/config/namespaces/{namespace}/log_receivers"
+      ]
+    },
+    {
+      "case": "console-log-receiver",
+      "uri": "xcsh://console/log-receiver/update",
+      "sha256": "2ef273debc622ae9e3690879c06732b339fafb587d1b2cb11530594e255cd2ed",
+      "readback": [
+        "/api/config/namespaces/{namespace}/log_receivers"
+      ]
+    },
+    {
+      "case": "console-malicious-user-mitigation",
+      "uri": "xcsh://console/malicious-user-mitigation/create",
+      "sha256": "cc34abfdc2aa8b670c6f08c82e3bb13d9a53a77976eff16e69a54e76bed2d363",
+      "readback": [
+        "/api/config/namespaces/{namespace}/malicious_user_mitigations"
+      ]
+    },
+    {
+      "case": "console-malicious-user-mitigation",
+      "uri": "xcsh://console/malicious-user-mitigation/read",
+      "sha256": "40d9402d2caab227de9d05b7fa436d7ebc550b031db3c5f1f6391fd369074a94",
+      "readback": [
+        "/api/config/namespaces/{namespace}/malicious_user_mitigations"
+      ]
+    },
+    {
+      "case": "console-malicious-user-mitigation",
+      "uri": "xcsh://console/malicious-user-mitigation/update",
+      "sha256": "3d81212f568eb27058893a9c24326ea4dadaddf109e2290503777f93d82b4eed",
+      "readback": [
+        "/api/config/namespaces/{namespace}/malicious_user_mitigations"
+      ]
+    },
+    {
+      "case": "console-mcn-secret-policy-rule",
+      "uri": "xcsh://console/mcn-secret-policy-rule/create",
+      "sha256": "b6d7d0f84ade3211da956834c70c494ef04013ddfd6e096e1e871a2df93f0180",
+      "readback": []
+    },
+    {
+      "case": "console-mcn-secret-policy-rule",
+      "uri": "xcsh://console/mcn-secret-policy-rule/read",
+      "sha256": "43dd832bd2a2324268389d51017635f9b9e72f75f24563410e4c710cf88a2ecb",
+      "readback": []
+    },
+    {
+      "case": "console-mcn-secret-policy-rule",
+      "uri": "xcsh://console/mcn-secret-policy-rule/update",
+      "sha256": "9cca083dbfe1618afd8d72e1ddef57ca96f5f4edc7b0b0fa23daee6e8746771e",
+      "readback": []
+    },
+    {
+      "case": "console-namespace",
+      "uri": "xcsh://console/namespace/create",
+      "sha256": "3d1a809bc72ebcfac4f7a4720444d098456c163f7158fbfc400e5719b4e72b47",
+      "readback": [
+        "/api/web/namespaces"
+      ]
+    },
+    {
+      "case": "console-namespace",
+      "uri": "xcsh://console/namespace/read",
+      "sha256": "be6965004249918cd33a3051906ea9934da1e9f6d74832572d12f1e4cf06fb3e",
+      "readback": [
+        "/api/web/namespaces"
+      ]
+    },
+    {
+      "case": "console-namespace",
+      "uri": "xcsh://console/namespace/update",
+      "sha256": "23fd78b2e8dcef9e61b2322a383130e86fee07108aea655f7eb8278f253523ae",
+      "readback": [
+        "/api/web/namespaces"
+      ]
+    },
+    {
+      "case": "console-nat-policy",
+      "uri": "xcsh://console/nat-policy/create",
+      "sha256": "d078d2008c68af5090bb487d4866488640119641832a9a51ebba7bfaf785eae7",
+      "readback": [
+        "/api/config/namespaces/{namespace}/nat_policys"
+      ]
+    },
+    {
+      "case": "console-nat-policy",
+      "uri": "xcsh://console/nat-policy/read",
+      "sha256": "efa8f31c9ba4871ca0ff0757f6fe4be6a95e7bcac140276e1fc05cdea43ff268",
+      "readback": [
+        "/api/config/namespaces/{namespace}/nat_policys"
+      ]
+    },
+    {
+      "case": "console-nat-policy",
+      "uri": "xcsh://console/nat-policy/update",
+      "sha256": "d243b20c06ad782f44e40c60ea0948860fb532881569c6affe82e932a8f3ded8",
+      "readback": [
+        "/api/config/namespaces/{namespace}/nat_policys"
+      ]
+    },
+    {
+      "case": "console-network-connector",
+      "uri": "xcsh://console/network-connector/create",
+      "sha256": "6576639a83fc3df475d92e2af2dd03d936904048ebd907f9cb251de91b5685be",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_connectors"
+      ]
+    },
+    {
+      "case": "console-network-connector",
+      "uri": "xcsh://console/network-connector/read",
+      "sha256": "9ce71831d6bd985dbf064a15f0b2375cb18dc3e73c4378fab4dc623cf7350057",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_connectors"
+      ]
+    },
+    {
+      "case": "console-network-connector",
+      "uri": "xcsh://console/network-connector/update",
+      "sha256": "5a82b46b24e0bf80a5378686b1b6f914c9ce7ebc9d156600cdb87c85676d3085",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_connectors"
+      ]
+    },
+    {
+      "case": "console-network-firewall",
+      "uri": "xcsh://console/network-firewall/create",
+      "sha256": "9e528f6ad5ff7f0988108455cbc14a75b44a302b0c41429a6827996b2c0cdba0",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_firewalls"
+      ]
+    },
+    {
+      "case": "console-network-firewall",
+      "uri": "xcsh://console/network-firewall/read",
+      "sha256": "577badec352d53faaeec3c82c5e8681814ad7a01ebc93f4d34e9b20b6655a5b7",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_firewalls"
+      ]
+    },
+    {
+      "case": "console-network-firewall",
+      "uri": "xcsh://console/network-firewall/update",
+      "sha256": "348eede911579f21cca29f9d24a2e9f2cffc2eee417adc44bf159653cf8580cc",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_firewalls"
+      ]
+    },
+    {
+      "case": "console-network-interface",
+      "uri": "xcsh://console/network-interface/create",
+      "sha256": "2a2f55efcb8af700138b5f6b08016d6427fecb662f9c25d653cdc10a3c731585",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_interfaces"
+      ]
+    },
+    {
+      "case": "console-network-interface",
+      "uri": "xcsh://console/network-interface/read",
+      "sha256": "c60e23d47bf252c3dff1ca820884592b353ecb70670566ad9ea3eeadd2f506bc",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_interfaces"
+      ]
+    },
+    {
+      "case": "console-network-interface",
+      "uri": "xcsh://console/network-interface/update",
+      "sha256": "750e5c398bad8d2c676f74281f9c4affd6ec958c5022419392b3033877e27cc5",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_interfaces"
+      ]
+    },
+    {
+      "case": "console-network-policy-rule",
+      "uri": "xcsh://console/network-policy-rule/create",
+      "sha256": "08bf37afeeb65158851544b350626176914547dc42010d2fd92547b8b33e0238",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_policy_rules"
+      ]
+    },
+    {
+      "case": "console-network-policy-rule",
+      "uri": "xcsh://console/network-policy-rule/read",
+      "sha256": "b3d46029c5e1c34feb67535c1265a8b597d8c07bb6eecaa847fa6951a5862c57",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_policy_rules"
+      ]
+    },
+    {
+      "case": "console-network-policy-rule",
+      "uri": "xcsh://console/network-policy-rule/update",
+      "sha256": "f2119d1f5f634b3c0da8d9b16f87f75578f5f805ba0fa971e4b1bcd53edab8dc",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_policy_rules"
+      ]
+    },
+    {
+      "case": "console-network-policy",
+      "uri": "xcsh://console/network-policy/create",
+      "sha256": "122753ac1153211be266097a4aa01a4419f420394e2e02cee4f3b00f43409df0",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_policys"
+      ]
+    },
+    {
+      "case": "console-network-policy",
+      "uri": "xcsh://console/network-policy/read",
+      "sha256": "27a2ae540c9837426ccaccac0493d8fd508c7fe7390c94168d7dfba5f8b8a147",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_policys"
+      ]
+    },
+    {
+      "case": "console-network-policy",
+      "uri": "xcsh://console/network-policy/update",
+      "sha256": "ed506e66078856143ec981ebae83318e1c2ff46e01e0301e8e5f3063e23ee0eb",
+      "readback": [
+        "/api/config/namespaces/{namespace}/network_policys"
+      ]
+    },
+    {
+      "case": "console-nfv-service",
+      "uri": "xcsh://console/nfv-service/create",
+      "sha256": "be7776b431f7df677fb25fccd065e676938437900ead3dc4ca3c3c60b385200b",
+      "readback": [
+        "/api/config/namespaces/{namespace}/nfv_services"
+      ]
+    },
+    {
+      "case": "console-nfv-service",
+      "uri": "xcsh://console/nfv-service/read",
+      "sha256": "7db79ce5229dede318950687b16d7aafe4bc6f5dc6a93dfafba458b853c86408",
+      "readback": [
+        "/api/config/namespaces/{namespace}/nfv_services"
+      ]
+    },
+    {
+      "case": "console-nfv-service",
+      "uri": "xcsh://console/nfv-service/update",
+      "sha256": "e9156640fbd3dcc32f98fa1a92b33562eef2d41e2693472aa1011c6f86692201",
+      "readback": [
+        "/api/config/namespaces/{namespace}/nfv_services"
+      ]
+    },
+    {
+      "case": "console-openapi-file",
+      "uri": "xcsh://console/openapi-file/create",
+      "sha256": "43c9916e344c58d890077cf15c1107ede38ff15c5275a13f2fa056e4d72b6287",
+      "readback": []
+    },
+    {
+      "case": "console-openapi-file",
+      "uri": "xcsh://console/openapi-file/read",
+      "sha256": "ffc36cc6890d92766ae9a9e667d27c346c3f28be509ae0798c87226953f156d9",
+      "readback": []
+    },
+    {
+      "case": "console-openapi-file",
+      "uri": "xcsh://console/openapi-file/update",
+      "sha256": "6c50f352fd1a295c76e6242faa9b76484b350133971059ab9a7d80e97539a193",
+      "readback": []
+    },
+    {
+      "case": "console-origin-pool",
+      "uri": "xcsh://console/origin-pool/create",
+      "sha256": "df632ae75066acceac4f39ca581f7c89dfa83c6cb74c977aec38686fca748937",
+      "readback": [
+        "/api/config/namespaces/{namespace}/origin_pools"
+      ]
+    },
+    {
+      "case": "console-origin-pool",
+      "uri": "xcsh://console/origin-pool/read",
+      "sha256": "01f5e49ae6d0da0640b693b4acc6a927d839943a5cccdb5ed80640b9ea847bfb",
+      "readback": [
+        "/api/config/namespaces/{namespace}/origin_pools"
+      ]
+    },
+    {
+      "case": "console-origin-pool",
+      "uri": "xcsh://console/origin-pool/update",
+      "sha256": "b4b62c5e165d254f19073fc12feddccc055f874ac140867b391eb40e8811875e",
+      "readback": [
+        "/api/config/namespaces/{namespace}/origin_pools"
+      ]
+    },
+    {
+      "case": "console-policer",
+      "uri": "xcsh://console/policer/create",
+      "sha256": "0cb3074d8bbaa497348948e51b37b88921f5f617fe734f257b87714263190730",
+      "readback": [
+        "/api/config/namespaces/{namespace}/policers"
+      ]
+    },
+    {
+      "case": "console-policer",
+      "uri": "xcsh://console/policer/read",
+      "sha256": "d0796662aa095b0a26cc6ce5ce6049029ed67acb812e3f326e11641ee2ee7be3",
+      "readback": [
+        "/api/config/namespaces/{namespace}/policers"
+      ]
+    },
+    {
+      "case": "console-policer",
+      "uri": "xcsh://console/policer/update",
+      "sha256": "496fecdff734209c8647d4fd0dd427cfd138a9694f2667650a0c76f8cf940db4",
+      "readback": [
+        "/api/config/namespaces/{namespace}/policers"
+      ]
+    },
+    {
+      "case": "console-protocol-policer",
+      "uri": "xcsh://console/protocol-policer/create",
+      "sha256": "f1d4658ff0bc7e2fce743fcbed432b543c8bda114c0ff5a5212b67f9a57b2263",
+      "readback": [
+        "/api/config/namespaces/{namespace}/protocol_policers"
+      ]
+    },
+    {
+      "case": "console-protocol-policer",
+      "uri": "xcsh://console/protocol-policer/read",
+      "sha256": "dab392cd23109c63d6f3178a4d46725f72c9b4b67a124a3b7f9a2aa2784758ba",
+      "readback": [
+        "/api/config/namespaces/{namespace}/protocol_policers"
+      ]
+    },
+    {
+      "case": "console-protocol-policer",
+      "uri": "xcsh://console/protocol-policer/update",
+      "sha256": "d5a34c631d383b0407ca621b1d646c617b69c651ca4f0804e5d4b74f1c75dad3",
+      "readback": [
+        "/api/config/namespaces/{namespace}/protocol_policers"
+      ]
+    },
+    {
+      "case": "console-proxy",
+      "uri": "xcsh://console/proxy/create",
+      "sha256": "96ea689bb94cfcdf384a781b96ad264a81ea6d3c74265d76e084a80f75ca7210",
+      "readback": [
+        "/api/config/namespaces/{namespace}/proxys"
+      ]
+    },
+    {
+      "case": "console-proxy",
+      "uri": "xcsh://console/proxy/read",
+      "sha256": "90262ed830a0fb0c9860408e36658b988c4858895440d50105518563302ca4e1",
+      "readback": [
+        "/api/config/namespaces/{namespace}/proxys"
+      ]
+    },
+    {
+      "case": "console-proxy",
+      "uri": "xcsh://console/proxy/update",
+      "sha256": "b1e3a2ea5516c28554f6affdbf383515d36ca7fcf91ba668d18c0fb15daf5be3",
+      "readback": [
+        "/api/config/namespaces/{namespace}/proxys"
+      ]
+    },
+    {
+      "case": "console-public-ip",
+      "uri": "xcsh://console/public-ip/create",
+      "sha256": "ca5cec4dc4cd3d80915ad6990925526cdb984b833856af14b61dcde5f429f2f1",
+      "readback": [
+        "/api/config/namespaces/{namespace}/public_ips"
+      ]
+    },
+    {
+      "case": "console-public-ip",
+      "uri": "xcsh://console/public-ip/read",
+      "sha256": "7acf29e2f6c662913035620914db1afc90479450d295f434571d0c511fa2fe11",
+      "readback": [
+        "/api/config/namespaces/{namespace}/public_ips"
+      ]
+    },
+    {
+      "case": "console-public-ip",
+      "uri": "xcsh://console/public-ip/update",
+      "sha256": "85b09187abc14adde89dda4305b67ca1a6b3f7d62b6f63f8bb20d17f4391ee87",
+      "readback": [
+        "/api/config/namespaces/{namespace}/public_ips"
+      ]
+    },
+    {
+      "case": "console-rate-limiter-policy",
+      "uri": "xcsh://console/rate-limiter-policy/create",
+      "sha256": "8352c3fbb09486c325875216705499f0cb88b41ed4288cab28baa02db0723700",
+      "readback": [
+        "/api/config/namespaces/{namespace}/rate_limiter_policys"
+      ]
+    },
+    {
+      "case": "console-rate-limiter-policy",
+      "uri": "xcsh://console/rate-limiter-policy/read",
+      "sha256": "7952a84d347d4e9315d454ad0a11d77a1d2b3c1f2f8f2c665f019859067c2f20",
+      "readback": [
+        "/api/config/namespaces/{namespace}/rate_limiter_policys"
+      ]
+    },
+    {
+      "case": "console-rate-limiter-policy",
+      "uri": "xcsh://console/rate-limiter-policy/update",
+      "sha256": "0801eb5ba87effa76fa7fda5102079de51c8c512f6abfc75fff1af117a209681",
+      "readback": [
+        "/api/config/namespaces/{namespace}/rate_limiter_policys"
+      ]
+    },
+    {
+      "case": "console-rate-limiter",
+      "uri": "xcsh://console/rate-limiter/create",
+      "sha256": "2ec6fad49fb80b5c9bd6952db585c8ce12c94bade4111b1c20029e3fcc159c91",
+      "readback": [
+        "/api/config/namespaces/{namespace}/rate_limiters"
+      ]
+    },
+    {
+      "case": "console-rate-limiter",
+      "uri": "xcsh://console/rate-limiter/read",
+      "sha256": "bac63980e771dd381bee57e0b642aa51598bb924da40cfb59511abb27c7553d5",
+      "readback": [
+        "/api/config/namespaces/{namespace}/rate_limiters"
+      ]
+    },
+    {
+      "case": "console-rate-limiter",
+      "uri": "xcsh://console/rate-limiter/update",
+      "sha256": "c47e89a68e04ba207700f4c2b509d58b2b613083c9e5c6d4cb513c6338a11d2e",
+      "readback": [
+        "/api/config/namespaces/{namespace}/rate_limiters"
+      ]
+    },
+    {
+      "case": "console-role",
+      "uri": "xcsh://console/role/create",
+      "sha256": "3881d84f61fb84f1197f70a0f5670ea12bb6e124301908f8a0c1322eb5351015",
+      "readback": []
+    },
+    {
+      "case": "console-role",
+      "uri": "xcsh://console/role/read",
+      "sha256": "7544633819ac78cdf8225e9f93ece3628f88dbe9b3567318bdf3514cf16c6609",
+      "readback": []
+    },
+    {
+      "case": "console-role",
+      "uri": "xcsh://console/role/update",
+      "sha256": "7e8b94cc20d80002454c14949e70504b124aab2f9a49a6f83237d8ba0e7de558",
+      "readback": []
+    },
+    {
+      "case": "console-route-object",
+      "uri": "xcsh://console/route-object/create",
+      "sha256": "b45e55ba58e4743e82000f40c20030eee4b94215d667acead3d29430834a86da",
+      "readback": [
+        "/api/config/namespaces/{namespace}/routes"
+      ]
+    },
+    {
+      "case": "console-route-object",
+      "uri": "xcsh://console/route-object/read",
+      "sha256": "39854ec6a71a0f25e965f4aab36c866d6373d64c3536e1d381ae5ac901e2c6f9",
+      "readback": [
+        "/api/config/namespaces/{namespace}/routes"
+      ]
+    },
+    {
+      "case": "console-route-object",
+      "uri": "xcsh://console/route-object/update",
+      "sha256": "403a2e0d296d515550d8808c36e87589260c3420828436c63357b157c02f2531",
+      "readback": [
+        "/api/config/namespaces/{namespace}/routes"
+      ]
+    },
+    {
+      "case": "console-secret-policy",
+      "uri": "xcsh://console/secret-policy/create",
+      "sha256": "370bd75e60d0cc85d69faa1e48bb50086f3e2ca1c801f50d010551ee353c4b58",
+      "readback": [
+        "/api/secret_management/namespaces/{namespace}/secret_policys"
+      ]
+    },
+    {
+      "case": "console-secret-policy",
+      "uri": "xcsh://console/secret-policy/read",
+      "sha256": "60a0cf436bb520367e17d392dd03b217d97c33123a86999d0346c698174d449d",
+      "readback": [
+        "/api/secret_management/namespaces/{namespace}/secret_policys"
+      ]
+    },
+    {
+      "case": "console-secret-policy",
+      "uri": "xcsh://console/secret-policy/update",
+      "sha256": "b678d8a534109a8bbf9bdbd92472f6dc7299ebfd9853810c1b88ac61d6f683fc",
+      "readback": [
+        "/api/secret_management/namespaces/{namespace}/secret_policys"
+      ]
+    },
+    {
+      "case": "console-securemesh-site-v2",
+      "uri": "xcsh://console/securemesh-site-v2/create",
+      "sha256": "0868eec115efc7275f93e3a75689a55b24f6cc575774348cdb6d153fb0214cbb",
+      "readback": [
+        "/api/config/namespaces/{namespace}/securemesh_site_v2s"
+      ]
+    },
+    {
+      "case": "console-securemesh-site-v2",
+      "uri": "xcsh://console/securemesh-site-v2/read",
+      "sha256": "0b421a8ae12543f0ea91272ffc7cfc3a678c929868e99ad18d5037ca86d71f16",
+      "readback": [
+        "/api/config/namespaces/{namespace}/securemesh_site_v2s"
+      ]
+    },
+    {
+      "case": "console-securemesh-site-v2",
+      "uri": "xcsh://console/securemesh-site-v2/update",
+      "sha256": "9ba079bd49c5b10d252311985b196a3abca72a1981634c87d5576786fb99d5c6",
+      "readback": [
+        "/api/config/namespaces/{namespace}/securemesh_site_v2s"
+      ]
+    },
+    {
+      "case": "console-securemesh-site",
+      "uri": "xcsh://console/securemesh-site/create",
+      "sha256": "95b622a169eb76bae849a7d846a30cae7ee90ce42de2fe4bde9fa87f8939a7af",
+      "readback": []
+    },
+    {
+      "case": "console-securemesh-site",
+      "uri": "xcsh://console/securemesh-site/read",
+      "sha256": "2cd1d3ea876b76a44a3479236949cbdf4a1b01503b6712c96355c021b594cadb",
+      "readback": []
+    },
+    {
+      "case": "console-securemesh-site",
+      "uri": "xcsh://console/securemesh-site/update",
+      "sha256": "355b5400ac7d17a23140393cb51d6415e245d685ffd2a985b18483d856f2b08d",
+      "readback": []
+    },
+    {
+      "case": "console-segment-connection",
+      "uri": "xcsh://console/segment-connection/create",
+      "sha256": "3a9b19bb2026115c8c10bc2bbf5b1269adc6436951c4818e9b80a7457c62321d",
+      "readback": [
+        "/api/config/namespaces/{namespace}/segment_connections"
+      ]
+    },
+    {
+      "case": "console-segment-connection",
+      "uri": "xcsh://console/segment-connection/read",
+      "sha256": "2d2440ad721238500dd5d4b32c3931ca21b48522fe767559c03509397db08fa7",
+      "readback": [
+        "/api/config/namespaces/{namespace}/segment_connections"
+      ]
+    },
+    {
+      "case": "console-segment-connection",
+      "uri": "xcsh://console/segment-connection/update",
+      "sha256": "2058c168c72b444151d26e5c89a54a42c937bdb0bf72760bc324dc8f81e80a47",
+      "readback": [
+        "/api/config/namespaces/{namespace}/segment_connections"
+      ]
+    },
+    {
+      "case": "console-segment",
+      "uri": "xcsh://console/segment/create",
+      "sha256": "2117185f2bd465c26b888f357318caa7fbb899590eebc45e53e80b6734db8ec1",
+      "readback": [
+        "/api/config/namespaces/{namespace}/segments"
+      ]
+    },
+    {
+      "case": "console-segment",
+      "uri": "xcsh://console/segment/read",
+      "sha256": "f387d4793a37f7590e8526398900bf7cf0cf56b0a555a84c599a7cf995956b23",
+      "readback": [
+        "/api/config/namespaces/{namespace}/segments"
+      ]
+    },
+    {
+      "case": "console-segment",
+      "uri": "xcsh://console/segment/update",
+      "sha256": "91495a56a251d4196112f701b39b10df4c63065cbe5b3796323d3eeca4e5920e",
+      "readback": [
+        "/api/config/namespaces/{namespace}/segments"
+      ]
+    },
+    {
+      "case": "console-sensitive-data-policy",
+      "uri": "xcsh://console/sensitive-data-policy/create",
+      "sha256": "ca341e2580d3c4f412fbb1656ee563eb7d4fe6c5f987a83ee2758a1783051173",
+      "readback": [
+        "/api/config/namespaces/{namespace}/sensitive_data_policys"
+      ]
+    },
+    {
+      "case": "console-sensitive-data-policy",
+      "uri": "xcsh://console/sensitive-data-policy/read",
+      "sha256": "632156eef5e62543150604f6e547381e65e93d88ab80f8a99e7659f6d1998915",
+      "readback": [
+        "/api/config/namespaces/{namespace}/sensitive_data_policys"
+      ]
+    },
+    {
+      "case": "console-sensitive-data-policy",
+      "uri": "xcsh://console/sensitive-data-policy/update",
+      "sha256": "f9999aaf30bebac7e569c7ec91dd4e1c7d50447343da43ecae7ac6ee081a4303",
+      "readback": [
+        "/api/config/namespaces/{namespace}/sensitive_data_policys"
+      ]
+    },
+    {
+      "case": "console-service-credential",
+      "uri": "xcsh://console/service-credential/create",
+      "sha256": "656fdd77848c27e284592e5d0a96e7f15dc8610bf0d6c08605d0b19f6fc1c212",
+      "readback": []
+    },
+    {
+      "case": "console-service-credential",
+      "uri": "xcsh://console/service-credential/read",
+      "sha256": "ee25d7c829e9f2e2b748aeafc3594336ffa3d768a7bbaec5cf4c9321200e4325",
+      "readback": []
+    },
+    {
+      "case": "console-service-credential",
+      "uri": "xcsh://console/service-credential/update",
+      "sha256": "3828d48dfc036102d78bcc869cf1af0af46012aa2f72b65ccc4899a2c2030db6",
+      "readback": []
+    },
+    {
+      "case": "console-service-policy-rule",
+      "uri": "xcsh://console/service-policy-rule/create",
+      "sha256": "6fc55583f67c909512178d9abf699ff060944d594f269b27cb319e311ac813ba",
+      "readback": [
+        "/api/config/namespaces/{namespace}/service_policy_rules"
+      ]
+    },
+    {
+      "case": "console-service-policy-rule",
+      "uri": "xcsh://console/service-policy-rule/read",
+      "sha256": "49afc04987530f89795dadcadedd9aa0f58f4d02d983e9cd7d033730fe3170b6",
+      "readback": [
+        "/api/config/namespaces/{namespace}/service_policy_rules"
+      ]
+    },
+    {
+      "case": "console-service-policy-rule",
+      "uri": "xcsh://console/service-policy-rule/update",
+      "sha256": "f8551d6e5d78a2a18230d003f139b7eeea1e1a90ef2c06ec17e86892eadccb3d",
+      "readback": [
+        "/api/config/namespaces/{namespace}/service_policy_rules"
+      ]
+    },
+    {
+      "case": "console-service-policy",
+      "uri": "xcsh://console/service-policy/create",
+      "sha256": "c8926d1f59b566a59f15e48057f19c601db81b2677bb8e2acaf149c9e881095f",
+      "readback": [
+        "/api/config/namespaces/{namespace}/service_policys"
+      ]
+    },
+    {
+      "case": "console-service-policy",
+      "uri": "xcsh://console/service-policy/read",
+      "sha256": "8c028d0af524f88ac427133aaf729301fb0291e45d431de99e2e4292ca6b1657",
+      "readback": [
+        "/api/config/namespaces/{namespace}/service_policys"
+      ]
+    },
+    {
+      "case": "console-service-policy",
+      "uri": "xcsh://console/service-policy/update",
+      "sha256": "091a80d8e421025df39a831d5d5a80286f5951fb46708c0030ba5c2310d9f02f",
+      "readback": [
+        "/api/config/namespaces/{namespace}/service_policys"
+      ]
+    },
+    {
+      "case": "console-shared-advertise-policy",
+      "uri": "xcsh://console/shared-advertise-policy/create",
+      "sha256": "43211ca9ed9aa5a62331ef6e98e45708dfee3b4487faba90bdf42fb955efa61f",
+      "readback": []
+    },
+    {
+      "case": "console-shared-advertise-policy",
+      "uri": "xcsh://console/shared-advertise-policy/read",
+      "sha256": "c18587e7a88469301e43dfaea6ab3de2b53bd2011baed8474598fdfc6741269f",
+      "readback": []
+    },
+    {
+      "case": "console-shared-advertise-policy",
+      "uri": "xcsh://console/shared-advertise-policy/update",
+      "sha256": "a13dd456461f44cf52e9db7a9bd5d46a487f28071498868c1e5f3bf4560ae9c6",
+      "readback": []
+    },
+    {
+      "case": "console-site-mesh-group",
+      "uri": "xcsh://console/site-mesh-group/create",
+      "sha256": "512f12f76f31dbdec14a77d341ed1d819e87d1a22c0bfcb0568866b4dc0046b3",
+      "readback": [
+        "/api/config/namespaces/{namespace}/site_mesh_groups"
+      ]
+    },
+    {
+      "case": "console-site-mesh-group",
+      "uri": "xcsh://console/site-mesh-group/read",
+      "sha256": "3eef09b8d319576721ac1fe46a6ddef53ed5cfe57aea78756699ed85e77937db",
+      "readback": [
+        "/api/config/namespaces/{namespace}/site_mesh_groups"
+      ]
+    },
+    {
+      "case": "console-site-mesh-group",
+      "uri": "xcsh://console/site-mesh-group/update",
+      "sha256": "9c3494e65006c9064b192fc3ac75b659a65b170f6a5acbb04bfa003aa286259c",
+      "readback": [
+        "/api/config/namespaces/{namespace}/site_mesh_groups"
+      ]
+    },
+    {
+      "case": "console-subnet",
+      "uri": "xcsh://console/subnet/create",
+      "sha256": "b35f6875ad4b1e38840f67ca7201eefb9bf44bc5a79d0c44e96973032c808926",
+      "readback": [
+        "/api/config/namespaces/{namespace}/subnets"
+      ]
+    },
+    {
+      "case": "console-subnet",
+      "uri": "xcsh://console/subnet/read",
+      "sha256": "3c37b86cbce0b6bc3ea68a4f6ea6176002c939a78e2b850126b4fd614d0ab123",
+      "readback": [
+        "/api/config/namespaces/{namespace}/subnets"
+      ]
+    },
+    {
+      "case": "console-subnet",
+      "uri": "xcsh://console/subnet/update",
+      "sha256": "34d247fcedea953857e1eaf0a3d665593be320602d5d3b74341617b0660db200",
+      "readback": [
+        "/api/config/namespaces/{namespace}/subnets"
+      ]
+    },
+    {
+      "case": "console-tcp-load-balancer",
+      "uri": "xcsh://console/tcp-load-balancer/create",
+      "sha256": "a7431c8122332be50d112c35f57e261eb5cd859fdd7b2362bd129630a0987030",
+      "readback": [
+        "/api/config/namespaces/{namespace}/tcp_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-tcp-load-balancer",
+      "uri": "xcsh://console/tcp-load-balancer/read",
+      "sha256": "0a2c08011ac18735fcd1d3b2cc41339ca9009fcde11bfb7e3388ebf1befcaee4",
+      "readback": [
+        "/api/config/namespaces/{namespace}/tcp_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-tcp-load-balancer",
+      "uri": "xcsh://console/tcp-load-balancer/update",
+      "sha256": "483c33f59472d20698d8d0b5bb8627666a4f84925f33d8a4819e975b7f3f914f",
+      "readback": [
+        "/api/config/namespaces/{namespace}/tcp_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-third-party-application",
+      "uri": "xcsh://console/third-party-application/create",
+      "sha256": "dbef6bb61c530f8c3e64dd41dca0c208fa533a8340d6870d8cbe8c5ee0c17c4f",
+      "readback": []
+    },
+    {
+      "case": "console-third-party-application",
+      "uri": "xcsh://console/third-party-application/read",
+      "sha256": "10061c2a6f4427a3863c9f1915ab17c85933464324895eac346d00e913b33e49",
+      "readback": []
+    },
+    {
+      "case": "console-third-party-application",
+      "uri": "xcsh://console/third-party-application/update",
+      "sha256": "fba43089a298bd3a696e72a5c2467c9328c835bc30e91d6263b8e96fad35f72c",
+      "readback": []
+    },
+    {
+      "case": "console-ticket-tracking-system",
+      "uri": "xcsh://console/ticket-tracking-system/create",
+      "sha256": "86b7fb51c32124d0717426ae886a9dfaaf8d6ed2b941a41e4c9a33ebc32182b3",
+      "readback": [
+        "/api/web/namespaces/{namespace}/ticket_tracking_systems"
+      ]
+    },
+    {
+      "case": "console-ticket-tracking-system",
+      "uri": "xcsh://console/ticket-tracking-system/read",
+      "sha256": "f71c559c732e3d5ed028503a13b8c91c007679cd59a12ef7041c72a979c86fb3",
+      "readback": [
+        "/api/web/namespaces/{namespace}/ticket_tracking_systems"
+      ]
+    },
+    {
+      "case": "console-ticket-tracking-system",
+      "uri": "xcsh://console/ticket-tracking-system/update",
+      "sha256": "0e0f81f9720b49af10d56680180cdee773af7c92a261e628aff0ae06fa81e96c",
+      "readback": [
+        "/api/web/namespaces/{namespace}/ticket_tracking_systems"
+      ]
+    },
+    {
+      "case": "console-tunnel",
+      "uri": "xcsh://console/tunnel/create",
+      "sha256": "8eb60b19453fd6c0f1ce5cbd74a44a5666701cd4fbcd1bb83854d048ce3fd72c",
+      "readback": [
+        "/api/config/namespaces/{namespace}/tunnels"
+      ]
+    },
+    {
+      "case": "console-tunnel",
+      "uri": "xcsh://console/tunnel/read",
+      "sha256": "a3684d00b794def00c4c6bf023fda1cb55a92154e79c1f05eac768d3bf97d1ce",
+      "readback": [
+        "/api/config/namespaces/{namespace}/tunnels"
+      ]
+    },
+    {
+      "case": "console-tunnel",
+      "uri": "xcsh://console/tunnel/update",
+      "sha256": "72798ffa15ca3000f38a9cb31028d0bfb18e4baa6f9b5af7766dedb36ec7adaf",
+      "readback": [
+        "/api/config/namespaces/{namespace}/tunnels"
+      ]
+    },
+    {
+      "case": "console-udp-loadbalancer",
+      "uri": "xcsh://console/udp-loadbalancer/create",
+      "sha256": "6bd514e068840c8d2447acef91480ba50a6bce8288ef2e7cbdf7d224dc3b7575",
+      "readback": [
+        "/api/config/namespaces/{namespace}/udp_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-udp-loadbalancer",
+      "uri": "xcsh://console/udp-loadbalancer/read",
+      "sha256": "720486d0c1c0c9026655a1e313f20152652315bb6988bda2bab1f257fd6e18dc",
+      "readback": [
+        "/api/config/namespaces/{namespace}/udp_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-udp-loadbalancer",
+      "uri": "xcsh://console/udp-loadbalancer/update",
+      "sha256": "9b109e3eaa0770c2601be780c72debfd6c59e980b4fd3c4bf289c90ccea667ee",
+      "readback": [
+        "/api/config/namespaces/{namespace}/udp_loadbalancers"
+      ]
+    },
+    {
+      "case": "console-usb-policy",
+      "uri": "xcsh://console/usb-policy/create",
+      "sha256": "67c71f2624d12d820d7e6327e39dbbfa52a7b4309b155b26788eed0e19218625",
+      "readback": [
+        "/api/config/namespaces/{namespace}/usb_policys"
+      ]
+    },
+    {
+      "case": "console-usb-policy",
+      "uri": "xcsh://console/usb-policy/read",
+      "sha256": "a20b873c94c3d415b0d3b08182ef41dba44e948f654245a10537d2a3ba6f689a",
+      "readback": [
+        "/api/config/namespaces/{namespace}/usb_policys"
+      ]
+    },
+    {
+      "case": "console-usb-policy",
+      "uri": "xcsh://console/usb-policy/update",
+      "sha256": "689da2576234d709ca5e10a57659649ce01585095f799335b853fd10157fd4f7",
+      "readback": [
+        "/api/config/namespaces/{namespace}/usb_policys"
+      ]
+    },
+    {
+      "case": "console-user-identification",
+      "uri": "xcsh://console/user-identification/create",
+      "sha256": "4ec63c6b4549835ad305ae612614d1e815a86d8c9645e5137142c3fbad172d94",
+      "readback": [
+        "/api/config/namespaces/{namespace}/user_identifications"
+      ]
+    },
+    {
+      "case": "console-user-identification",
+      "uri": "xcsh://console/user-identification/read",
+      "sha256": "039d2ff233c96f6a4d70c76e5ea5fd579248fd85b265da9d7a189d0d049f8c84",
+      "readback": [
+        "/api/config/namespaces/{namespace}/user_identifications"
+      ]
+    },
+    {
+      "case": "console-user-identification",
+      "uri": "xcsh://console/user-identification/update",
+      "sha256": "e0e5f26615c1e769ae5bb1b4fa2129011a8572c738a6a95abfebdfb5906a8d49",
+      "readback": [
+        "/api/config/namespaces/{namespace}/user_identifications"
+      ]
+    },
+    {
+      "case": "console-v1-dns-monitor",
+      "uri": "xcsh://console/v1-dns-monitor/create",
+      "sha256": "2c0021549b2084c9cd84be4649cc24b48ab34fb9e0abb99a256237e5b3238a1d",
+      "readback": [
+        "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_dns_monitors"
+      ]
+    },
+    {
+      "case": "console-v1-dns-monitor",
+      "uri": "xcsh://console/v1-dns-monitor/read",
+      "sha256": "00a81fcb54fbcc1d3922ef4a501f952a0c411b3270ca84ae2147bb22d15e36cb",
+      "readback": [
+        "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_dns_monitors"
+      ]
+    },
+    {
+      "case": "console-v1-dns-monitor",
+      "uri": "xcsh://console/v1-dns-monitor/update",
+      "sha256": "d83a2d11e35d112159fa6dadfdb32f3231f4fe619f9ab55e346f018cf04af5b5",
+      "readback": [
+        "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_dns_monitors"
+      ]
+    },
+    {
+      "case": "console-v1-http-monitor",
+      "uri": "xcsh://console/v1-http-monitor/create",
+      "sha256": "eda8ee88ce2ad0c63856965cebea3fb042359e53a8845659de297a75c9d9a3c4",
+      "readback": [
+        "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors"
+      ]
+    },
+    {
+      "case": "console-v1-http-monitor",
+      "uri": "xcsh://console/v1-http-monitor/read",
+      "sha256": "d8f3e9d890ffe2e6f64c3f04f6e45d5e74389ab3f298ed8cfe150ecfc631fef0",
+      "readback": [
+        "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors"
+      ]
+    },
+    {
+      "case": "console-v1-http-monitor",
+      "uri": "xcsh://console/v1-http-monitor/update",
+      "sha256": "f86752e7799731fff27a81d0c5b3a1267183bcf1cd87963a0a9e1329fba246a1",
+      "readback": [
+        "/api/observability/synthetic_monitor/namespaces/{namespace}/v1_http_monitors"
+      ]
+    },
+    {
+      "case": "console-virtual-host",
+      "uri": "xcsh://console/virtual-host/create",
+      "sha256": "f77ea111ee45a6384d1ca8d2d2b0cf5307ec003e0019f3882b681cde0895a535",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_hosts"
+      ]
+    },
+    {
+      "case": "console-virtual-host",
+      "uri": "xcsh://console/virtual-host/read",
+      "sha256": "2033855ad8d27c139617bd371fd59959c7f07d965b382405635cb0605382ea25",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_hosts"
+      ]
+    },
+    {
+      "case": "console-virtual-host",
+      "uri": "xcsh://console/virtual-host/update",
+      "sha256": "9d7ebea9d37f2123d8ed3ea9eef832f74b3e767f66e9e98a78ebed1110fc1136",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_hosts"
+      ]
+    },
+    {
+      "case": "console-virtual-k8s",
+      "uri": "xcsh://console/virtual-k8s/create",
+      "sha256": "a3a7009ff202ce1aeb09a86909a7305e5f5c81a2337a682bbc9eea2436bc3c21",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_k8ss"
+      ]
+    },
+    {
+      "case": "console-virtual-k8s",
+      "uri": "xcsh://console/virtual-k8s/read",
+      "sha256": "9984ee70660b01dc1afbfd5510bc2ccc44f7b7080b927a498892468d67a86847",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_k8ss"
+      ]
+    },
+    {
+      "case": "console-virtual-k8s",
+      "uri": "xcsh://console/virtual-k8s/update",
+      "sha256": "0c10ceb4d70e892a868ebc898081d4ee33b58ebf68b5806c63cd2997afee5944",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_k8ss"
+      ]
+    },
+    {
+      "case": "console-virtual-network",
+      "uri": "xcsh://console/virtual-network/create",
+      "sha256": "aeb8dc781a9425ffcd8e19c7491be69b0448f5e3656afe955eb4d3f870419658",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_networks"
+      ]
+    },
+    {
+      "case": "console-virtual-network",
+      "uri": "xcsh://console/virtual-network/read",
+      "sha256": "4a0a79525c56e1e06d2a48e35f0c9ffb6100087129cf04a6bbec7d8ff3dfc85a",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_networks"
+      ]
+    },
+    {
+      "case": "console-virtual-network",
+      "uri": "xcsh://console/virtual-network/update",
+      "sha256": "5bbfcfbccb0204e8df43f66fc92f56efd29e6a9cd5399695e801f522fe903ddd",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_networks"
+      ]
+    },
+    {
+      "case": "console-virtual-site",
+      "uri": "xcsh://console/virtual-site/create",
+      "sha256": "eeef7312c0689e21a442f2b4f7385368439d0943799d53aedb4a3df319bbc87b",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_sites"
+      ]
+    },
+    {
+      "case": "console-virtual-site",
+      "uri": "xcsh://console/virtual-site/read",
+      "sha256": "7143b6a583bccaced607329b11b9cbb14ac980a7c1062b036dc13d1bc8414149",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_sites"
+      ]
+    },
+    {
+      "case": "console-virtual-site",
+      "uri": "xcsh://console/virtual-site/update",
+      "sha256": "8addd8a62a4f639aae1367907d6342cac04860aa1e59a34a97c5e53c29424ac2",
+      "readback": [
+        "/api/config/namespaces/{namespace}/virtual_sites"
+      ]
+    },
+    {
+      "case": "console-voltstack-site",
+      "uri": "xcsh://console/voltstack-site/create",
+      "sha256": "bdb4a968230de9abad9e9e06e9254492fd18b2e141652371fc19612036aa93bb",
+      "readback": []
+    },
+    {
+      "case": "console-voltstack-site",
+      "uri": "xcsh://console/voltstack-site/read",
+      "sha256": "acb55c19c928f2079c3fdd02b94536c95eccd1dcc7c9c650d5eb9d353800d021",
+      "readback": []
+    },
+    {
+      "case": "console-voltstack-site",
+      "uri": "xcsh://console/voltstack-site/update",
+      "sha256": "5f004ca065070155190a358aad0e9d0582d0dfc4c7b77fa84ac3333172a0d45c",
+      "readback": []
+    },
+    {
+      "case": "console-waf-exclusion-policy",
+      "uri": "xcsh://console/waf-exclusion-policy/create",
+      "sha256": "a49406cb52d24ba3edb681cb3be4d03e5fcf1aa30dd8f11a4fd579c07b208e53",
+      "readback": [
+        "/api/config/namespaces/{namespace}/waf_exclusion_policys"
+      ]
+    },
+    {
+      "case": "console-waf-exclusion-policy",
+      "uri": "xcsh://console/waf-exclusion-policy/read",
+      "sha256": "39ae140d9cee5487e9ec2d89bbcc8fd6cb82f76b2357acbc0c9ddf4e1d3fd4bb",
+      "readback": [
+        "/api/config/namespaces/{namespace}/waf_exclusion_policys"
+      ]
+    },
+    {
+      "case": "console-waf-exclusion-policy",
+      "uri": "xcsh://console/waf-exclusion-policy/update",
+      "sha256": "035d7e274ef393258e153ad2ddbe03df073bab00be3280488e72e86bc988b669",
+      "readback": [
+        "/api/config/namespaces/{namespace}/waf_exclusion_policys"
+      ]
+    },
+    {
+      "case": "console-workload-flavor",
+      "uri": "xcsh://console/workload-flavor/create",
+      "sha256": "875fcb7189663bbd60e4cc2a0a84880d4cb99a3cdc8812da9d4150e556d3e8e6",
+      "readback": [
+        "/api/config/namespaces/{namespace}/workload_flavors"
+      ]
+    },
+    {
+      "case": "console-workload-flavor",
+      "uri": "xcsh://console/workload-flavor/read",
+      "sha256": "5ab3d5b8477eef9ee59c4658f20eb900d7d74b4466bb5a9f51afb05bd0a517d7",
+      "readback": [
+        "/api/config/namespaces/{namespace}/workload_flavors"
+      ]
+    },
+    {
+      "case": "console-workload-flavor",
+      "uri": "xcsh://console/workload-flavor/update",
+      "sha256": "ca37da2eb0a2a0ab8bcc68fefda0c38932a2177747ba37e3e7d4e642ba22ab11",
+      "readback": [
+        "/api/config/namespaces/{namespace}/workload_flavors"
+      ]
+    }
+  ]
+}

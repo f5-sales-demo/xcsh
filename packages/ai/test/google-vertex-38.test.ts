@@ -85,6 +85,25 @@ describe("Vertex Gemini 3.8 request contract", () => {
 		expect(functionCalling?.allowedFunctionNames).toEqual(["lookup"]);
 	});
 
+	it("validates optional function calls against a restricted tool list", () => {
+		const context = {
+			messages: [{ role: "user", content: "Ask or finish", timestamp: 1 }],
+			tools: [
+				{
+					name: "request_user_input",
+					description: "Ask a question",
+					parameters: { type: "object", properties: {} } as unknown as TSchema,
+				},
+			],
+		} satisfies Context;
+		const restricted = { ...context, restrictToolCalls: true };
+
+		const functionCalling = buildGoogleVertexParams(model, restricted, {}).config?.toolConfig?.functionCallingConfig;
+		expect(String(functionCalling?.mode)).toBe("VALIDATED");
+		expect(functionCalling?.allowedFunctionNames).toEqual(["request_user_input"]);
+		expect(buildGoogleVertexParams(model, context, {}).config?.toolConfig).toBeUndefined();
+	});
+
 	it("keeps matching function-call and function-response IDs", () => {
 		const toolCallId = "call-38_exact";
 		const assistant: AssistantMessage = {

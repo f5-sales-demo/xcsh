@@ -734,6 +734,12 @@ export class CatalogWorkflowRunnerTool
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<CatalogWorkflowRunnerDetails>> {
 		return untilAborted(signal, async () => {
+			// Workflow steps can submit forms even when the operation is named "read".
+			if (this.#toolSession.getPlanModeState?.()?.enabled) {
+				throw new ToolError(
+					"Plan mode: Console workflow execution requires approval. Read xcsh://console/ for the workflow and field contracts.",
+				);
+			}
 			const settings = this.#toolSession.settings;
 			const execution = captureXcshToolExecution(settings);
 			if (execution.delegatedTenant)

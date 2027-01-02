@@ -96,6 +96,24 @@ def journal_entries(content: str) -> list[dict]:
     ]
 
 
+def live_arguments(root: str, tools: str) -> list[str]:
+    """Use an isolated project, journal, and tool list for a live replay."""
+    return [
+        "--cd",
+        root,
+        "--session-dir",
+        root + "/sessions",
+        "--tools",
+        tools,
+        "--no-lsp",
+        "--no-memories",
+        "--no-extensions",
+        "--no-skills",
+        "--no-rules",
+        "--no-title",
+    ]
+
+
 def run(args: argparse.Namespace, prompt: str) -> dict:
     """Drive one approval with the real composer and inspect the work turn."""
     with workspace(args.ssh) as root:
@@ -103,18 +121,7 @@ def run(args: argparse.Namespace, prompt: str) -> dict:
             args.executable,
             "--model-family",
             args.family,
-            "--cd",
-            root,
-            "--session-dir",
-            root + "/sessions",
-            "--tools",
-            "read",
-            "--no-lsp",
-            "--no-memories",
-            "--no-extensions",
-            "--no-skills",
-            "--no-rules",
-            "--no-title",
+            *live_arguments(root, "read"),
         ]
         pane = json.loads(
             herdr(
@@ -154,10 +161,36 @@ def run(args: argparse.Namespace, prompt: str) -> dict:
             if args.approval == "fresh":
                 keys(pane, "down")
             keys(pane, "enter")
+
+            def completed_handoff() -> bool:
+                visible = screen(pane)
+                if RECORD not in visible or "idle" not in visible:
+                    return False
+                for path, log in state(root, args.ssh)["journals"].items():
+                    if (path == source) == (args.approval == "fresh"):
+                        continue
+                    records = [
+                        row["message"]
+                        for row in journal_entries(log)
+                        if row.get("type") == "message"
+                    ]
+                    if (
+                        records
+                        and records[-1]["role"] == "assistant"
+                        and RECORD in message_text(records[-1])
+                        and any(
+                            item["role"] == "user"
+                            and message_text(item) == "Implement the plan."
+                            for item in records
+                        )
+                    ):
+                        return True
+                return False
+
             wait_for(
-                lambda: RECORD in screen(pane) and "idle" in screen(pane),
+                completed_handoff,
                 120,
-                "The automatic execution turn did not report the fixture record",
+                "The automatic execution turn did not persist the fixture result",
             )
             after = state(root, args.ssh)
             assert after["fixture"] == CONTENTS

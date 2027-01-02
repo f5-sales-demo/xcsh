@@ -12,11 +12,11 @@ before committing the pin.
 
 ## Interface
 
-- Inventory: `xcsh://terraform-documentation/`
-- Search: `xcsh://terraform-documentation/?search=<query>&provider_type=<type>&provider_name=<name>&role=<role>&limit=<1-10>`
-- Facets: `xcsh://terraform-documentation/?facet=<provider_type|provider_name|role|category|capability|task>&cursor=<value>`
-- Navigation: `xcsh://terraform-documentation/?node=<document-id>&search=<optional-query>`
-- Exact read: `xcsh://terraform-documentation/documentation/<path>/index.md`
+- Inventory: `xcsh://docs/terraform/`
+- Search: `xcsh://docs/terraform/?search=<query>&provider_type=<type>&provider_name=<name>&role=<role>&limit=<1-10>`
+- Facets: `xcsh://docs/terraform/?facet=<provider_type|provider_name|role|category|capability|task>&cursor=<value>`
+- Navigation: `xcsh://docs/terraform/?node=<document-id>&search=<optional-query>`
+- Exact read: `xcsh://docs/terraform/documentation/<path>/index.md`
 - Section read: append a heading anchor or explicit schema anchor.
 
 Inventory links to bounded, paginated facet lists of accepted provider metadata values.

@@ -367,6 +367,58 @@ describe("InteractiveMode plan review rendering", () => {
 		);
 	});
 
+	it("offers only the picker at the decision point and restores research after the answer", async () => {
+		installQuestionTool();
+		await mode.handlePlanModeCommand();
+		const picks = acceptQuestion();
+		const research: AgentTool = {
+			name: "read",
+			label: "Read",
+			description: "Read planning evidence",
+			parameters: Type.Object({}),
+			execute: vi.fn(async () => ({ content: [{ type: "text" as const, text: "fixture read" }], details: {} })),
+		};
+		session.agent.setTools([research, toolRegistry.get(questionCall.name)!]);
+		const requests: string[][] = [];
+		const restrictions: boolean[] = [];
+		const instructions: boolean[] = [];
+		session.agent.streamFn = (_model, context) => {
+			requests.push(context.tools?.map(tool => tool.name) ?? []);
+			restrictions.push(context.restrictToolCalls === true);
+			instructions.push(context.systemPrompt?.includes("Plan Mode decision point. Research is paused.") === true);
+			if (requests.length <= 6 || requests.length === 8 || requests.length === 9) {
+				return complete(
+					assistant([{ type: "toolCall", id: `read-${requests.length}`, name: "read", arguments: {} }], "toolUse"),
+				);
+			}
+			if (requests.length === 7) return complete(assistant([questionCall], "toolUse"));
+			return complete(answer("Use the detailed format."));
+		};
+		await session.prompt("Plan the report.");
+		await session.waitForIdle();
+
+		expect(requests).toHaveLength(10);
+		expect(requests.slice(0, 5).every(tools => tools.includes("read"))).toBe(true);
+		expect(requests[5]).toEqual(["request_user_input"]);
+		expect(requests[6]).toEqual(["request_user_input"]);
+		expect(requests[7]).toContain("read");
+		expect(requests[8]).toContain("read");
+		expect(requests[9]).toEqual(["request_user_input"]);
+		expect(research.execute).toHaveBeenCalledTimes(7);
+		expect(session.messages).toContainEqual(
+			expect.objectContaining({
+				role: "toolResult",
+				toolCallId: "read-6",
+				isError: true,
+				content: [{ type: "text", text: expect.stringContaining("unavailable in this step") }],
+			}),
+		);
+		expect(restrictions).toEqual([false, false, false, false, false, true, true, false, false, true]);
+		expect(instructions).toEqual(restrictions);
+		expect(picks).toEqual(["Detailed"]);
+		expect(session.conversationPlans.current?.markdown).toBe("Use the detailed format.");
+	});
+
 	it("accepts a direct question call without a corrective request", async () => {
 		installQuestionTool();
 		await mode.handlePlanModeCommand();
