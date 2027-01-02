@@ -4056,3 +4056,67 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_te
 	},
 	20_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each(["", "/managed_tenant/fixture"] as const)(
+	"verifies the CDN Cache Rules breadcrumb on the exact fixed landing (%s)",
+	async prefix => {
+		const controller = new AbortController();
+		const path = "/web/workspaces/distributed-apps/namespaces/default/manage/cdn_cache_rule";
+		let breadcrumb = "CDN Cache Rules";
+		let redirect = false;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix,
+			token: "fixture",
+			signal: controller.signal,
+			mode: "survey",
+			fetch: (async input => {
+				const route = new URL(String(input)).pathname;
+				if (route === prefix + path && redirect)
+					return new Response(null, {
+						status: 302,
+						headers: { Location: prefix + path.replace("/default/", "/other/") },
+					});
+				return new Response(
+					`<main><h1>Distributed Apps</h1><h2>CDN Cache Rules</h2><span class="breadcrumb-item">${breadcrumb}</span></main>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const open = async () => {
+					await browser.page.goto("about:blank");
+					return visitSurveyPage({
+						page: browser.page,
+						proxy,
+						prefix,
+						path,
+						template: path,
+						catalog,
+						mode: prefix ? "managed_support" : "direct",
+						signal: controller.signal,
+						timeout: { navigation: 2800, action: 1000 },
+					});
+				};
+				expect(await open()).toMatchObject({
+					result: { outcome: "page-rendered" },
+					privateLandingPath: prefix + path,
+					coverage: { responses: "complete" },
+				});
+				breadcrumb = "Other Rules";
+				expect((await open()).result.outcome).toBe("inconclusive");
+				breadcrumb = "CDN Cache Rules";
+				redirect = true;
+				expect((await open()).result.outcome).toBe("inconclusive");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	20_000,
+);
