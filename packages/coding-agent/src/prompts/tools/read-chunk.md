@@ -4,6 +4,7 @@ Reads files using syntax-aware chunks.
 - `path` — file path or URL; may include `:selector` suffix
 - `sel` — optional selector: `class_Foo`, `class_Foo.fn_bar#ABCD~`, `?`, `L50`, `L50-L120`, or `raw`
 - `timeout` — seconds, for URLs only
+- Omit `sel` on the `xcsh://docs/terraform/` index and on Terraform `view=hint` or `view=context` URIs. Follow the returned continuation URI when present.
 
 Each anchor `@full.chunk.path#CCCC` (with `-` prefixes for nesting depth) in the output identifies a chunk. Use `full.chunk.path#CCCC` as-is to read truncated chunks.
 If you need a canonical target list, run `read(path="file", sel="?")`. That listing shows chunk paths with IDs.

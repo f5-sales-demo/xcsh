@@ -382,7 +382,12 @@ function prependSuffixResolutionNotice(text: string, suffixResolution?: { from: 
 
 const readSchema = Type.Object({
 	path: Type.String({ description: "Path or URL to read" }),
-	sel: Type.Optional(Type.String({ description: "Selector: chunk path, L10-L50, or raw" })),
+	sel: Type.Optional(
+		Type.String({
+			description:
+				"Selector: chunk path, L10-L50, or raw. Omit for the Terraform docs index and Terraform hint/context views.",
+		}),
+	),
 	timeout: Type.Optional(Type.Number({ description: "Timeout in seconds (default: 20)" })),
 });
 
@@ -1407,7 +1412,9 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 				["hint", "context"].includes(parsed.searchParams.get("view") ?? "");
 			if (bounded) {
 				if (offset !== undefined || limit !== undefined)
-					throw new ToolError("Terraform bounded views use URI continuation parameters");
+					throw new ToolError(
+						"Terraform bounded views use URI continuation parameters. Retry with the URI alone, without sel. Follow the continuation URI returned by the lookup.",
+					);
 				return terraformReadEnvelope(url, uri => internalRouter.resolve(uri));
 			}
 			if (offset === undefined && limit === undefined)

@@ -68,5 +68,6 @@ When used against a SQLite database (`.sqlite`, `.sqlite3`, `.db`, `.db3`), retu
 - You **MUST** use `read` instead of shelling out to `tar` or `unzip` for supported archive reads.
 - You **MUST** always include the `path` parameter, NEVER call `read` with empty arguments `{}`.
 - When reading specific line ranges, use `sel`: `read(path="file", sel="L50-L150")` not `cat -n file | sed`.
-- You **MAY** use `sel` with URL reads; the tool will paginate the cached fetched output.
+- You **MAY** use `sel` to paginate cached web fetches.
+- Omit `sel` on the `xcsh://docs/terraform/` index and on Terraform `view=hint` or `view=context` URIs. Follow the returned continuation URI when present.
 </critical>

@@ -82,6 +82,30 @@ test("first resolver call preserves malformed raw paths for canonical rejection"
 	}
 });
 
+test("bounded Terraform reads explain how to retry a line selector", async () => {
+	const root = "xcsh://docs/terraform/";
+	const seen: string[] = [];
+	const tool = new ReadTool({
+		cwd: process.cwd(),
+		hasUI: false,
+		hasEditTool: true,
+		getSessionFile: () => null,
+		getSessionSpawns: () => null,
+		settings: Settings.isolated({}),
+		internalRouter: {
+			canHandle: () => true,
+			resolve: async (uri: string) => {
+				seen.push(uri);
+				return { url: uri, content: "Terraform provider reference", contentType: "text/markdown" };
+			},
+		},
+	} as any);
+	await expect(tool.execute("selected", { path: root, sel: "L1-L6" })).rejects.toThrow("Retry with the URI alone");
+	expect(seen).toEqual([]);
+	expect(text(await tool.execute("bounded", { path: root }))).toBe("Terraform provider reference");
+	expect(seen).toEqual([root]);
+});
+
 test("read tool returns complete unpaginated Terraform exact content beyond generic limits", async () => {
 	const content = "Complete property section\n".repeat(4000);
 	const tool = new ReadTool({
