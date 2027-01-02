@@ -57,6 +57,20 @@ describe("Support workflow routing", () => {
 		});
 	});
 
+	it("prepares an exact status and update-time read without changing full case requests", () => {
+		for (const question of [
+			"What is the status and last update of Support case 01234567?",
+			"Read only the last update time and status for case #01234567.",
+			"Show Support ticket 01234567's status and last update only.",
+		]) {
+			expect(prepareSupportWorkflow(question)).toEqual({ action: "status", caseId: "01234567" });
+		}
+		expect(prepareSupportWorkflow("Open Support case 01234567.")).toEqual({ action: "open", caseId: "01234567" });
+		expect(
+			prepareSupportWorkflow("Show status and last update for case 01234567 and read its comments."),
+		).toBeUndefined();
+	});
+
 	it("admits dependent quota verification as a single workflow", () => {
 		expect(prepareSupportWorkflow("Check case 01234567 for the quota increase request and verify it.")).toEqual({
 			action: "verify-quota",
@@ -203,6 +217,16 @@ describe("Support overview and case binding", () => {
 		setContextExecutionDelegatedTenant(settings, api, undefined, true);
 		expect(tool[kPrepareSupportWorkflow]("Open the second one")).toEqual({ action: "open" });
 		expect(tool[kPrepareSupportWorkflow]("Open case " + caseId)).toEqual({ action: "open", caseId });
+	});
+
+	it("rejects an unbound status action or a different case before any request", async () => {
+		const { settings, fetch, seen } = supportFixture(() => Response.json({}));
+		const { session, setQuestion } = toolSession(settings);
+		const tool = new XcshSupportTool(session, fetch);
+		await expect(tool.execute("unbound", { action: "status", caseId })).rejects.toThrow("requested");
+		setQuestion("Show the status and last update of case " + caseId + ".");
+		await expect(tool.execute("wrong-case", { action: "status", caseId: otherId })).rejects.toThrow("requested");
+		expect(seen).toEqual([]);
 	});
 
 	it("uses only the requested personal list and preserves an empty result", async () => {
