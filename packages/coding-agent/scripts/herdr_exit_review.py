@@ -589,8 +589,11 @@ def narrow_pane(pane: Pane, columns: int) -> None:
         width, _, layout_width = pane_dimensions(pane)
         if width == columns:
             return
-        pane.call(
+        herdr(
+            "pane",
             "resize",
+            "--pane",
+            pane.id,
             "--direction",
             "right" if width > columns else "left",
             "--amount",
@@ -866,6 +869,11 @@ def main() -> None:
         "--launcher", type=Path, help="Verified launcher when outside the store"
     )
     parser.add_argument("--receipt", type=Path, help="Write a sanitized JSON receipt")
+    parser.add_argument(
+        "--feedback-only",
+        action="store_true",
+        help="Run only the held exit timing and resume cases",
+    )
     args = parser.parse_args()
     require(
         os.environ.get("HERDR_ENV") == "1",
@@ -910,14 +918,18 @@ def main() -> None:
         ):
             root = Path(temporary).resolve()
             receipt["pane"] = pane.id
-            for name, test in (("custom", review_custom), ("default", review_default)):
-                with provider() as (endpoint, observations):
-                    fixture = Fixture(
-                        root / name, launcher, endpoint, custom=name == "custom"
-                    )
-                    fixture.start_shell(pane)
-                    test(pane, fixture, observations, record)
-                    fixture.end_shell(pane)
+            if not args.feedback_only:
+                for name, test in (
+                    ("custom", review_custom),
+                    ("default", review_default),
+                ):
+                    with provider() as (endpoint, observations):
+                        fixture = Fixture(
+                            root / name, launcher, endpoint, custom=name == "custom"
+                        )
+                        fixture.start_shell(pane)
+                        test(pane, fixture, observations, record)
+                        fixture.end_shell(pane)
             with provider() as (endpoint, _):
                 fixture = Fixture(
                     root / "feedback",
