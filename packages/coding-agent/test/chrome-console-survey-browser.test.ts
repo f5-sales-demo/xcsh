@@ -2339,6 +2339,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 	["/web/workspaces/big-ip-utilities/notifications/alerts", "system"],
 	["/web/workspaces/bot-defense/namespaces/fixture/notifications/alerts", "fixture"],
+	["/web/workspaces/content-delivery-network/namespaces/fixture/notifications/alerts", "fixture"],
 ])(
 	"verifies Alerts History only after inspecting its aggregation (%s)",
 	async (template, namespace) => {
@@ -2349,11 +2350,12 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 		const endpoint = `${prefix}/api/data/namespaces/${namespace}/alerts/history/aggregation`;
 		let currentPage: () => string | undefined = () => undefined;
 		let valid = true;
+		let allSelected = true;
 		const body = JSON.stringify({
 			namespace,
 			filter: "",
 			start_time: "2026-12-31T22:30:00Z",
-			end_time: namespace === "system" ? "2026-12-31T22:35:00Z" : "2026-12-31T23:30:00Z",
+			end_time: template.includes("/bot-defense/") ? "2026-12-31T23:30:00Z" : "2026-12-31T22:35:00Z",
 			aggs: {
 				dateAggregation_auto: {
 					date_aggregation: {
@@ -2376,7 +2378,7 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 				if (route === endpoint) return Response.json({}, { status: valid ? 200 : 503 });
 				if (route !== prefix + template) return new Response(null, { status: 404 });
 				return new Response(
-					`<main><h1>Alerts</h1><button role="tab" aria-selected="true">All Alerts</button></main>
+					`<main><h1>Alerts</h1><button role="tab" aria-selected="${allSelected}">All Alerts</button></main>
 					<script>if (location.pathname.endsWith(";scope=all")) fetch(${JSON.stringify(endpoint)}, { method:"POST", headers:{"content-type":"application/json"},
 						body:${JSON.stringify(body)} }).then(reply => reply.json());</script>`,
 					{ headers: { "content-type": "text/html" } },
@@ -2406,6 +2408,17 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1").each([
 				expect(verified.result.outcome).toBe("page-rendered");
 				expect(verified.alertsHistoryInspected).toBe(true);
 				expect(verified.coverage.responses).toBe("complete");
+				if (template.includes("/content-delivery-network/")) {
+					expect(verified.readiness).toContainEqual(
+						expect.objectContaining({
+							signal: "alerts-history-and-selected-tab",
+							settled: true,
+						}),
+					);
+					allSelected = false;
+					expect((await visit()).result.outcome).toBe("inconclusive");
+					allSelected = true;
+				}
 				valid = false;
 				const failed = await visit();
 				expect(failed.result.outcome).toBe("inconclusive");

@@ -3,16 +3,27 @@ const alertRoutes = new Set([
 	"/web/workspaces/audit-logs-and-alerts/notifications/alerts",
 	"/web/workspaces/big-ip-utilities/notifications/alerts",
 ]);
-const botAlertsRoute = /^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/notifications\/alerts$/;
+const scopedAlertsRoute =
+	/^\/web\/workspaces\/(bot-defense|content-delivery-network)\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/notifications\/alerts$/;
 
 const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export function alertsHistoryScope(path: string) {
 	const base = path.endsWith(historySuffix) ? path.slice(0, -historySuffix.length) : path;
-	const namespace = botAlertsRoute.exec(base)?.[1];
+	const scoped = scopedAlertsRoute.exec(base);
 	const landing = base + historySuffix;
-	if (namespace) return { landing, namespace, span: 3_600_000, verifyOnOpen: true };
-	if (alertRoutes.has(base)) return { landing, namespace: "system", span: 300_000, verifyOnOpen: false };
+	if (scoped) {
+		const cdn = scoped[1] === "content-delivery-network";
+		return {
+			landing,
+			namespace: scoped[2]!,
+			span: cdn ? 300_000 : 3_600_000,
+			verifyOnOpen: true,
+			requireAllTab: cdn,
+		};
+	}
+	if (alertRoutes.has(base))
+		return { landing, namespace: "system", span: 300_000, verifyOnOpen: false, requireAllTab: false };
 }
 
 export function alertsHistoryAggregationPath(prefix: string, namespace: string): string {

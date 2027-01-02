@@ -17,7 +17,13 @@ import {
 } from "./billing-usage-survey";
 import { botDefenseSurveyRead } from "./bot-defense-survey";
 import { botReportHistoryNamespace, botReportHistoryReadPath } from "./bot-report-history";
-import { cdnPerformanceNamespace, cdnPerformanceReadPath } from "./cdn-performance-survey";
+import {
+	cdnPerformanceNamespace,
+	cdnPerformanceReadPath,
+	cdnRequestsReads,
+	cdnRequestsView,
+	validCdnRequestsRead,
+} from "./cdn-performance-survey";
 import { csdNetworkList, csdScriptReadQuery, csdSurveyReadPath, csdSurveyScope } from "./csd-survey";
 import { distributedAppsSurvey } from "./distributed-apps-survey";
 import {
@@ -148,7 +154,7 @@ type Target = {
 	subject?: Subject;
 	inventoryContext?: {
 		client: Pick<XCSHApiClient, "readConsoleInventory"> &
-			Partial<Pick<XCSHApiClient, "readOriginPoolInventoryObject">>;
+			Partial<Pick<XCSHApiClient, "readOriginPoolInventoryObject" | "readCdnDistributionInventory">>;
 		tenant: string;
 		tenantId: string;
 	};
@@ -1182,6 +1188,11 @@ export async function visitSurveyPage(target: Target) {
 	const defaultViewLanding = defaultView?.landing;
 	const defaultViewReads = new Set(defaultView?.refusedReads?.map(read => prefix + read));
 	const optionalDefaultViewRefusals = defaultView && "optionalRefusals" in defaultView && defaultView.optionalRefusals;
+	const cdnRequestsScope = target.subject?.kind === "cdn_loadbalancer" ? cdnRequestsView(path) : undefined;
+	const cdnRequestsPaths = cdnRequestsScope
+		? [...cdnRequestsReads(prefix, cdnRequestsScope.namespace).keys()]
+		: undefined;
+	let cdnRequestsObjectVerified = false;
 	const cdnNamespace = cdnPerformanceNamespace(path);
 	const cdnRead = cdnNamespace ? cdnPerformanceReadPath(prefix, cdnNamespace) : undefined;
 	const defaultCdnPerformance = "/web/workspaces/content-delivery-network/namespaces/default/monitoring/performance";
@@ -1210,6 +1221,8 @@ export async function visitSurveyPage(target: Target) {
 	const monitoringAggregation = httpSecurityPaths?.find(
 		endpoint => monitoringReads?.get(endpoint) === "event-aggregation",
 	);
+	const activeAggregation =
+		monitoringAggregation ?? cdnRequestsPaths?.find(endpoint => endpoint.endsWith("/aggregation"));
 	const monitoringHistory =
 		securityView?.view === "alerts" ? alertsHistoryAggregationPath(prefix, securityView.namespace) : undefined;
 	const activeMonitoringHistory = () => page.url() === proxy.origin + prefix + path + ";scope=all";
@@ -1239,6 +1252,7 @@ export async function visitSurveyPage(target: Target) {
 	const countedReadPath =
 		cdnRead ?? alertsAggregation ?? botReportRead ?? botDefenseRead?.path ?? httpMonitorHealthRead ?? csdScriptRead;
 	const countedReadPaths =
+		cdnRequestsPaths ??
 		atiReads ??
 		billingPaths ??
 		dnsControlReads ??
@@ -1268,6 +1282,7 @@ export async function visitSurveyPage(target: Target) {
 		? `${prefix}/api/shape/bot/namespaces/${botInfrastructure}/suggest-values`
 		: undefined;
 	const readPaths =
+		cdnRequestsPaths ??
 		(cdnRead ? [cdnRead] : undefined) ??
 		atiReads ??
 		graphPaths ??
@@ -1469,7 +1484,7 @@ export async function visitSurveyPage(target: Target) {
 	const pendingReportReads = new Map<HTTPRequest, string>();
 	const atiMonthlyReads = new Map<HTTPRequest, AtiMonthlyRead>();
 	const csdScriptReads = new Map<HTTPRequest, SurveyRead<string>>();
-	const monitoringAggregations = new Map<HTTPRequest, SurveyRead<string>>();
+	const reportAggregations = new Map<HTTPRequest, SurveyRead<string>>();
 	let readSequence = 0;
 	let reportReadsRequested = 0;
 	let reportReadsInspected = 0;
@@ -1587,12 +1602,11 @@ export async function visitSurveyPage(target: Target) {
 			if (path === csdScriptRead && csdScope && new URL(request.url()).search === "")
 				retainQuery(request, csdScriptReads, postData => csdScriptReadQuery(postData, csdScope.namespace));
 			if (
-				path === monitoringAggregation &&
-				securityView &&
+				path === activeAggregation &&
 				page.url() === proxy.origin + prefix + target.path &&
 				!new URL(request.url()).search
 			)
-				retainQuery(request, monitoringAggregations, postData => {
+				retainQuery(request, reportAggregations, postData => {
 					if (postData === undefined) return;
 					try {
 						const value: unknown = JSON.parse(postData);
@@ -1600,7 +1614,10 @@ export async function visitSurveyPage(target: Target) {
 							value &&
 							typeof value === "object" &&
 							!Array.isArray(value) &&
-							validHttpSecurityRead(value as Record<string, unknown>, "event-aggregation", securityView)
+							(securityView
+								? validHttpSecurityRead(value as Record<string, unknown>, "event-aggregation", securityView)
+								: cdnRequestsScope &&
+									validCdnRequestsRead(value as Record<string, unknown>, "aggregation", cdnRequestsScope))
 						)
 							return postData;
 					} catch {
@@ -1675,7 +1692,7 @@ export async function visitSurveyPage(target: Target) {
 		if (reply.status() >= 400 && pending.delete(request)) activity = performance.now();
 	};
 	const failed = (request: HTTPRequest) => {
-		const read = atiMonthlyReads.get(request) ?? csdScriptReads.get(request) ?? monitoringAggregations.get(request);
+		const read = atiMonthlyReads.get(request) ?? csdScriptReads.get(request) ?? reportAggregations.get(request);
 		if (
 			read &&
 			pendingReportReads.has(request) &&
@@ -1779,7 +1796,7 @@ export async function visitSurveyPage(target: Target) {
 					) {
 						reportReadsInspected++;
 						const read =
-							atiMonthlyReads.get(request) ?? csdScriptReads.get(request) ?? monitoringAggregations.get(request);
+							atiMonthlyReads.get(request) ?? csdScriptReads.get(request) ?? reportAggregations.get(request);
 						if (read) read.inspected = true;
 					}
 					if (
@@ -1825,9 +1842,9 @@ export async function visitSurveyPage(target: Target) {
 		);
 		for (const [request, read] of csdScriptReads)
 			if (cancelledCsdScriptReads.has(read.sequence)) pendingReportReads.delete(request);
-		const cancelledMonitoringReads = confirmedReadCancellations(monitoringAggregations.values(), (a, b) => a === b);
-		for (const [request, read] of monitoringAggregations)
-			if (cancelledMonitoringReads.has(read.sequence)) pendingReportReads.delete(request);
+		const cancelledAggregationReads = confirmedReadCancellations(reportAggregations.values(), (a, b) => a === b);
+		for (const [request, read] of reportAggregations)
+			if (cancelledAggregationReads.has(read.sequence)) pendingReportReads.delete(request);
 		for (const key of pendingReportReads.values()) responseGaps.add(key);
 		for (const key of uninspectedCsdDashboardReads.values()) responseGaps.add(key);
 		progress.responseGaps = [...responseGaps];
@@ -1901,7 +1918,7 @@ export async function visitSurveyPage(target: Target) {
 				? {
 						httpSecurityReadsRequested: reportReadsRequested,
 						httpSecurityReadsInspected: reportReadsInspected,
-						httpSecurityReadsCancelled: cancelledMonitoringReads.size,
+						httpSecurityReadsCancelled: cancelledAggregationReads.size,
 						...(monitoringHistory ? { httpSecurityHistoryInspected: inspectedReads.has(monitoringHistory) } : {}),
 					}
 				: {}),
@@ -1913,6 +1930,14 @@ export async function visitSurveyPage(target: Target) {
 						billingDetailsInspected: Boolean(billingDetailsRead && inspectedReads.has(billingDetailsRead)),
 						billingReadsRequested: reportReadsRequested,
 						billingReadsInspected: reportReadsInspected,
+					}
+				: {}),
+			...(cdnRequestsScope
+				? {
+						cdnRequestsObjectVerified,
+						cdnRequestsReadsRequested: reportReadsRequested,
+						cdnRequestsReadsInspected: reportReadsInspected,
+						cdnRequestsReadsCancelled: cancelledAggregationReads.size,
 					}
 				: {}),
 			...(virtualInventory ? { virtualSiteInventoryInspected: inspectedReads.has(virtualInventory) } : {}),
@@ -2088,7 +2113,7 @@ export async function visitSurveyPage(target: Target) {
 
 	// The page can abort a distinct aggregation as its widgets initialize. Read that
 	// exact query once through the same proxy while the verified view is still active.
-	const recoverMonitoringAggregation = async (address: string, body: string, remaining: number) => {
+	const recoverAggregation = async (address: string, endpoint: string, body: string, remaining: number) => {
 		signal.throwIfAborted();
 		const { frameTree } = await cdp.send("Page.getFrameTree");
 		const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
@@ -2112,7 +2137,7 @@ export async function visitSurveyPage(target: Target) {
 					});
 					await reply.body?.pipeTo(new WritableStream());
 				} catch {}
-			})(${JSON.stringify([address, monitoringAggregation, body, remaining])})`,
+			})(${JSON.stringify([address, endpoint, body, remaining])})`,
 		});
 	};
 
@@ -2241,8 +2266,8 @@ export async function visitSurveyPage(target: Target) {
 					now - Math.max(stableSince, activity) >= 1000 &&
 					now <= started + budget
 				) {
-					if (monitoringAggregation && address === proxy.origin + prefix + path) {
-						const reads = [...monitoringAggregations.values()].filter(
+					if (activeAggregation && address === proxy.origin + prefix + path) {
+						const reads = [...reportAggregations.values()].filter(
 							read => read.navigation === navigationId && read.action === responseEvidenceKey,
 						);
 						const matched = confirmedReadCancellations(reads, (a, b) => a === b);
@@ -2256,7 +2281,7 @@ export async function visitSurveyPage(target: Target) {
 						const remaining = Math.floor(started + budget - now);
 						if (cancelled?.query !== undefined && remaining > 0) {
 							recoveredAggregations.add(cancelled.query);
-							await recoverMonitoringAggregation(address, cancelled.query, remaining);
+							await recoverAggregation(address, activeAggregation, cancelled.query, remaining);
 							prior = undefined;
 							continue;
 						}
@@ -2381,30 +2406,35 @@ export async function visitSurveyPage(target: Target) {
 		if (status === 401 || status === 403) return { outcome: "access-denied" } as const;
 		if (status === 404 || status === 410) return { outcome: "unavailable" } as const;
 		if (status && status >= 400) return { outcome: "inconclusive" } as const;
+		const verifyHistoryTab = destination === historyPath && alertsHistory?.requireAllTab;
 		const current = await waitFor(
 			started,
 			target.timeout?.navigation ?? 30_000,
-			target.subject
-				? "verified-subject"
-				: botCoverageNamespace
-					? botCoverageReadiness
-					: graphPaths
-						? "site-map-panel-and-reads"
-						: accessLogPaths
-							? "access-log-panel-and-reads"
-							: botDeploymentListPath
-								? "bot-deployment-table-and-list"
-								: waapPaths
-									? "waap-dashboard-and-reads"
-									: auditPaths
-										? "audit-log-panel-and-reads"
-										: botPolicy
-											? "bot-policy-panel-and-list"
-											: dataReceivers
-												? "data-receivers-panel-and-list"
-												: loadBalancerReads
-													? "http-load-balancer-list-and-reads"
-													: "destination-marker",
+			verifyHistoryTab
+				? "alerts-history-and-selected-tab"
+				: cdnRequestsScope
+					? "cdn-requests-object-and-reads"
+					: target.subject
+						? "verified-subject"
+						: botCoverageNamespace
+							? botCoverageReadiness
+							: graphPaths
+								? "site-map-panel-and-reads"
+								: accessLogPaths
+									? "access-log-panel-and-reads"
+									: botDeploymentListPath
+										? "bot-deployment-table-and-list"
+										: waapPaths
+											? "waap-dashboard-and-reads"
+											: auditPaths
+												? "audit-log-panel-and-reads"
+												: botPolicy
+													? "bot-policy-panel-and-list"
+													: dataReceivers
+														? "data-receivers-panel-and-list"
+														: loadBalancerReads
+															? "http-load-balancer-list-and-reads"
+															: "destination-marker",
 			(snapshot, route) => {
 				if (defaultView && route !== path && route !== csdScope?.landing)
 					return checkedDefaultView(route, snapshot);
@@ -2439,6 +2469,17 @@ export async function visitSurveyPage(target: Target) {
 						snapshot.tableHeaders.includes("Domain Category")
 					);
 				const cdnLandingNamespace = cdnNamespace && cdnPerformanceNamespace(route);
+				if (cdnRequestsScope && cdnRequestsPaths)
+					return (
+						route === path &&
+						cdnRequestsObjectVerified &&
+						snapshot.cdnPerformanceLoadBalancerVisible &&
+						snapshot.tableHeaders.length === 12 &&
+						[...snapshot.headings, ...snapshot.breadcrumbs].some(label =>
+							label.includes(cdnRequestsScope.name),
+						) &&
+						cdnRequestsPaths.every(read => inspectedReads.has(read))
+					);
 				if (cdnLandingNamespace && cdnLandingNamespace !== cdnNamespace)
 					return (
 						cdnDefaultNamespaceBoundary(route) &&
@@ -2562,7 +2603,15 @@ export async function visitSurveyPage(target: Target) {
 				if (
 					destination === historyPath &&
 					alertsAggregation &&
-					(page.url() !== proxy.origin + prefix + historyPath || !inspectedReads.has(alertsAggregation))
+					(page.url() !== proxy.origin + prefix + historyPath ||
+						!inspectedReads.has(alertsAggregation) ||
+						(verifyHistoryTab &&
+							!snapshot.controls.some(
+								control =>
+									control.role === "tab" &&
+									control.selected &&
+									["all alerts", "all alerts all alerts", "all"].includes(comparable(control.label)),
+							)))
 				)
 					return false;
 				if (csdList) {
@@ -2943,6 +2992,8 @@ export async function visitSurveyPage(target: Target) {
 		if (control.role !== "tab" || control.action !== "select") return false;
 		const linked = control.href ? routePath(control.href, target) : undefined;
 		let destination = dnsZoneLanding ? dnsZoneSibling(dnsZoneLanding, control.label) : undefined;
+		if (cdnRequestsScope && /^dashboard(?: dashboard)?$/.test(comparable(control.label)))
+			destination = path.slice(0, -"/requests".length) + "/dashboard";
 		if (virtualSite && virtualSite.namespace !== "default") {
 			const view = virtualSiteTabSubview(comparable(control.label));
 			if (view) destination = virtualSite.base + "/" + view;
@@ -3012,6 +3063,25 @@ export async function visitSurveyPage(target: Target) {
 	try {
 		if (!consolePageLink(proxy.origin + prefix + path, proxy.origin, prefix, "survey"))
 			return finish({ outcome: "policy-blocked" });
+		if (cdnRequestsScope) {
+			const context = target.inventoryContext;
+			if (
+				!context?.client.readCdnDistributionInventory ||
+				cdnRequestsScope.namespace !== target.subject?.namespace ||
+				cdnRequestsScope.name !== target.subject?.name
+			)
+				return finish({ outcome: "subject-unconfirmed" });
+			const { namespace, name } = cdnRequestsScope;
+			const detail = await context.client.readCdnDistributionInventory(namespace, signal, name);
+			if (detail.status === 429) {
+				record({ method: "GET", resource: "fetch", status: 429, retryAfter: detail.retryAfter });
+				return finish({ outcome: "rate-limited" });
+			}
+			if (detail.status === 401 || detail.status === 403) return finish({ outcome: "access-denied" });
+			if (!namedInventoryItem(detail, { namespace, tenant: context.tenant, tenantId: context.tenantId }, name))
+				return finish({ outcome: "subject-unconfirmed" });
+			cdnRequestsObjectVerified = true;
+		}
 		let { current: initial, ...result } = await navigate();
 		if (!initial) return finish(result);
 		collect(initial, []);
@@ -3043,7 +3113,7 @@ export async function visitSurveyPage(target: Target) {
 		if ((result.outcome !== "page-rendered" && result.outcome !== "subject-verified") || target.discover === false)
 			return finish(result, "complete");
 
-		if (dnsZoneLanding || (virtualSite && virtualSite.namespace !== "default"))
+		if (dnsZoneLanding || cdnRequestsScope || (virtualSite && virtualSite.namespace !== "default"))
 			progress.pending = progress.pending.filter(branch => !branch.some(({ control }) => queueSiblingTab(control)));
 		let current = initial;
 		let trail: Branch = [];
@@ -3141,6 +3211,10 @@ export async function visitSurveyPage(target: Target) {
 		)
 			paginationGaps.add("visit-budget");
 		await saveProgress();
+		if (cdnRequestsScope && !rateLimit() && landing() !== path) {
+			const restored = await navigate();
+			if (restored.outcome !== "subject-verified") return finish({ outcome: "subject-unconfirmed" }, "pending");
+		}
 		return finish(result, progress.pending.length || paginationGaps.size ? "pending" : "complete");
 	} catch {
 		signal.throwIfAborted();

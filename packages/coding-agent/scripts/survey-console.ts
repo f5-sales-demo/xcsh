@@ -21,6 +21,7 @@ import { type ConsoleBrowser, launchConsoleBrowser } from "../src/services/chrom
 import {
 	CDN_DISTRIBUTION_PERFORMANCE_REPORT,
 	cdnPerformanceNamespace,
+	cdnRequestsView,
 } from "../src/services/chrome-console/cdn-performance-survey";
 import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
 import { distributedAppsSurvey } from "../src/services/chrome-console/distributed-apps-survey";
@@ -739,6 +740,13 @@ async function run() {
 								virtualSite.namespace === target.subject?.namespace &&
 								virtualSite.name === target.subject?.name &&
 								verifiedNamespaces.has(virtualSite.namespace));
+						const cdnRequest =
+							target.subject?.kind === "cdn_loadbalancer" ? cdnRequestsView(target.path) : undefined;
+						const scopedCdnRequest =
+							cdnRequest &&
+							cdnRequest.namespace === target.subject?.namespace &&
+							cdnRequest.name === target.subject?.name &&
+							verifiedNamespaces.has(cdnRequest.namespace);
 						const report =
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
@@ -754,6 +762,7 @@ async function run() {
 								(securityView && verifiedNamespaces.has(securityView.namespace)) ||
 								csdSurveyScope(target.path) ||
 								cdnPerformanceNamespace(target.path) ||
+								scopedCdnRequest ||
 								transitUsageLanding(target.path) ||
 								scopedVirtualSite ||
 								siteMapNamespace(target.path) ||
