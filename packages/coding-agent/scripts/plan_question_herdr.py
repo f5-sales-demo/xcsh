@@ -224,7 +224,7 @@ def launch(
     pane: str,
     root: Path,
     executable: Path,
-    fixture: QuestionFixture,
+    fixture: FixtureServer,
     *,
     cwd: Path | None = None,
     tools: str = "read,request_user_input",

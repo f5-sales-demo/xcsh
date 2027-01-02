@@ -4,7 +4,7 @@ A comprehensive, **human-watchable** UAT matrix that feeds natural-language prom
 `xcsh --print` and verifies outcomes across four modalities:
 
 | Modality | Input corpus | What it tests | Verify |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | **console** | `corpora/console.yaml` (deep-nested) | NL → live console UI via `catalog_workflow_runner` (observable, watched in Chrome) | runner step-table + API GET |
 | **json** | `corpora/crud.yaml` | NL → API CRUD | API GET (200/404) |
 | **hcl** | `corpora/terraform.yaml` | NL → Terraform HCL | `terraform validate` (or keyword presence) |

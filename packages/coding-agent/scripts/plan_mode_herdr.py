@@ -14,12 +14,13 @@ from typing import cast
 
 from ai_assistant_herdr import (
     FixtureHandler,
+    FixtureServer,
     executable_version,
     herdr,
     screen,
     wait_for,
 )
-from plan_question_herdr import MODELS, QuestionFixture, launch
+from plan_question_herdr import MODELS, launch
 from xcsh_release_herdr import request_text, send, server_event
 
 CORPUS = (
@@ -31,13 +32,13 @@ RETRY = "Please retry the approved plan."
 REVIEW = "Implement this plan?"
 
 
-class PlanFixture(QuestionFixture):
+class PlanFixture(FixtureServer):
     """Record the exact proposal and approval requests for one case."""
 
     def __init__(self, root: Path, case: dict) -> None:
         """Start the existing loopback TLS fixture with the approval scripts."""
-        super().__init__(root)
-        self.RequestHandlerClass = PlanResponses
+        super().__init__(root, PlanResponses)
+        self.requests: list[dict] = []
         self.case = case
         self.error: str | None = None
         initial_line = case.get("initialLine", "backup pending")
