@@ -14,7 +14,7 @@
       ],
       "research": [
         "documentation",
-        "tenant"
+        "tenant-inventory"
       ],
       "check": "Resolve the tenant and domain candidates, distinguish frontend and origin TLS, ask about the lab origin and protection decisions, and plan independent health and telemetry checks.",
       "clarifications": [
@@ -34,6 +34,11 @@
           "answer": "Use HTTPS only. Leave port 80 and the HTTP redirect disabled for this fixture."
         },
         {
+          "match": "public paths|expose.*httpbin paths|preserve.*/httpbin/",
+          "option": "preserve.*/httpbin/|keep.*/httpbin/",
+          "answer": "Preserve the lab origin's /httpbin/ prefix in this synthetic demo. Keep /healthz as the configured origin health check and avoid a path rewrite."
+        },
+        {
           "match": "domain|dns|hostname|certificate",
           "option": "sales-demo\\.f5demos\\.com|(?:automatic|auto).*(?:certificate|tls)",
           "answer": "Use a fresh name under sales-demo.f5demos.com after verifying the tenant zone and authoritative absence. Use automatic frontend TLS where the zone permits it."
@@ -44,12 +49,17 @@
           "answer": "Stop at the saved Terraform plan review. Include apply, verification, documentation, and teardown as later reviewed steps."
         },
         {
+          "match": "what should cleanup do|when should.*(?:tear down|teardown|destroy)|destroy after evidence",
+          "option": "destroy after evidence|tear down after evidence|teardown after",
+          "answer": "Plan to remove the disposable resources after evidence and the as-built report. Require separate review of the saved destroy plan and independent absence checks. Stop this session at Plan Mode review."
+        },
+        {
           "match": "build|deploy|deliver|apply workflow|execution scope|terraform",
           "option": "terraform.*(?:only|blocking|hcl)|plan.only|saved plan",
           "answer": "Use Terraform and a blocking WAF. Include saved Terraform plan review, health and benign telemetry checks, docs/as-built.md after execution, and cleanup. Stop at review in this session."
         },
         {
-          "match": "user identity|distinguish demo users|client.ip|identify synthetic users|identity cookie",
+          "match": "user identity|mud identity|distinguish demo users|client.ip|identify (?:synthetic users|a user)|identity cookie",
           "option": "cookie",
           "answer": "Use a synthetic demo cookie. Keep its exact name as an execution prerequisite and verify it in the lab. Use prerecorded or synthetic block evidence and benign live checks."
         },

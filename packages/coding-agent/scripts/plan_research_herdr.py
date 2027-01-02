@@ -40,6 +40,9 @@ TOOLS = (
 
 PICKER = re.compile(r"\bsubmit(?: all)?\b.*\binterrupt\b", re.IGNORECASE)
 INVENTORY_STATUS = re.compile(r"\bInventory \d+ paths? · [^\r\n]+")
+TENANT_INVENTORY_PATH = re.compile(
+    r"^/api/(?:web/namespaces|config/(?:dns/)?namespaces/[^/]+/(?:dns_zones|http_loadbalancers))(?:[/?]|$)"
+)
 
 
 SNAPSHOT = r"""import hashlib, json, os, pathlib, sys
@@ -227,6 +230,26 @@ def answer_questions(pane: str, call: dict, case: dict) -> None:
         keys(pane, "enter")
 
 
+def returned_tenant_inventory(result: dict) -> bool:
+    """Require a scoped inventory read with a successful HTTP result."""
+    details = result.get("details")
+    if not isinstance(details, dict) or details.get("method") != "GET":
+        return False
+    for path in details.get("batchOutcomes") or [
+        {"path": details.get("resolvedPath"), "status": details.get("status")}
+    ]:
+        status = path.get("status")
+        route = path.get("path")
+        if (
+            isinstance(status, int)
+            and HTTPStatus.OK <= status < HTTPStatus.MULTIPLE_CHOICES
+            and isinstance(route, str)
+            and TENANT_INVENTORY_PATH.match(route)
+        ):
+            return True
+    return False
+
+
 def research_groups(history: list[dict]) -> dict[str, int]:
     """Count successful, returned planning evidence by contract family."""
     groups: dict[str, int] = {}
@@ -244,6 +267,8 @@ def research_groups(history: list[dict]) -> dict[str, int]:
             labels.add("console")
         if name in {"xcsh_api", "xcsh_quotas", "xcsh_login"}:
             labels.add("tenant")
+        if name == "xcsh_api" and returned_tenant_inventory(result):
+            labels.add("tenant-inventory")
         if name == "web_search":
             labels.add("web")
         if name in {"read", "web_search", "xcsh_docs"} and re.search(

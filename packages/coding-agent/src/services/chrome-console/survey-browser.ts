@@ -37,6 +37,7 @@ import {
 import {
 	httpLoadBalancerSecurityView,
 	httpSecurityReads,
+	httpSecurityTabs,
 	validHttpSecurityRead,
 } from "./http-load-balancer-security-survey";
 import { allHttpMonitorsPath, httpMonitorHealthReadPath, httpMonitorViewNamespace } from "./http-monitor-health-survey";
@@ -45,9 +46,9 @@ import {
 	ACCESS_LOG_REPORT,
 	accessLogQueryPaths,
 	consolePageLink,
-	DEFAULT_HTTP_LOAD_BALANCERS,
 	HOME,
 	httpLoadBalancerBootstrapPaths,
+	httpLoadBalancerListNamespace,
 	siteMapGraphPaths,
 	siteMapNamespace,
 	surveyFilterValue,
@@ -229,6 +230,30 @@ const scopedDefaultViews = [
 		breadcrumbs: ["Client-Side Defense", "About"],
 		heading: "Client-Side Defense",
 		boundary: "csdDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/notifications/alerts",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["Alerts"],
+		heading: "Content Delivery Network",
+		refusedReads: [alertsHistoryAggregationPath("", "default")],
+		optionalRefusals: true,
+		boundary: "cdnDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/notifications/audit_logs",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["Audit Logs"],
+		heading: "Content Delivery Network",
+		refusedReads: auditLogQueryPaths("", "default"),
+		boundary: "cdnDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/workspace-info/about",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["About"],
+		heading: "Content Delivery Network",
+		boundary: "cdnDefaultNamespaceBoundary",
 	},
 	{
 		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/alert_config/active_alert_policies",
@@ -1125,8 +1150,22 @@ export function retryableSurveyStreamFailure(
 
 const cdnCacheRulesPath = "/web/workspaces/distributed-apps/namespaces/default/manage/cdn_cache_rule";
 
+const mcnDefaultManagePath = "/web/workspaces/multi-cloud-app-connect/namespaces/default/manage";
+const mcnDiscoveryPath = `${mcnDefaultManagePath}/discovery`;
+const mcnDiscoveryLanding = `${mcnDiscoveryPath}/k8s`;
+const mcnDefaultViews = new Map([
+	[`${mcnDefaultManagePath}/cdn_cache_rule`, { breadcrumb: "CDN Cache Rules", tab: undefined }],
+	[mcnDiscoveryLanding, { breadcrumb: "Service Discoveries", tab: "K8s" }],
+	[`${mcnDiscoveryPath}/cbip`, { breadcrumb: "Service Discoveries", tab: "BIG-IP" }],
+	[`${mcnDiscoveryPath}/consul`, { breadcrumb: "Service Discoveries", tab: "Consul" }],
+	[`${mcnDiscoveryPath}/third-party`, { breadcrumb: "Service Discoveries", tab: "Third-Party" }],
+]);
+
 export async function visitSurveyPage(target: Target) {
 	const { page, proxy, prefix, path, template, catalog, signal } = target;
+
+	const mcnLanding = path === mcnDiscoveryPath ? mcnDiscoveryLanding : path;
+	const mcnDefaultView = mcnDefaultViews.get(mcnLanding);
 	const objectReads = await subjectReads(target);
 	const dataReceivers = path === dataReceiversPath && template === dataReceiversPath;
 	const namespaceDetail = template === NAMESPACE_DETAIL_TEMPLATE && target.subject?.kind === "namespace";
@@ -1239,15 +1278,23 @@ export async function visitSurveyPage(target: Target) {
 	const securityView = target.subject?.kind === "http_loadbalancer" ? httpLoadBalancerSecurityView(path) : undefined;
 	const monitoringReads = securityView ? httpSecurityReads(prefix, securityView) : undefined;
 	const httpSecurityPaths = monitoringReads ? [...monitoringReads.keys()] : undefined;
-	const monitoringAggregation = httpSecurityPaths?.find(
-		endpoint => monitoringReads?.get(endpoint) === "event-aggregation",
+	const suspiciousUserLogRead = httpSecurityPaths?.find(
+		endpoint => monitoringReads?.get(endpoint) === "suspicious-user-logs",
+	);
+	let missingSuspiciousSubjectNavigation: number | undefined;
+	let missingSuspiciousSubjectReads = 0;
+	const monitoringAggregation = [...(monitoringReads ?? [])].find(
+		([, read]) => read === "event-aggregation" || read === "access-aggregation",
 	);
 	const activeAggregation =
-		monitoringAggregation ?? cdnRequestsPaths?.find(endpoint => endpoint.endsWith("/aggregation"));
+		monitoringAggregation?.[0] ?? cdnRequestsPaths?.find(endpoint => endpoint.endsWith("/aggregation"));
+	const aggregationPage = (address: string) =>
+		address === proxy.origin + prefix + path ||
+		(securityView && address === proxy.origin + prefix + securityView.landing);
 	const monitoringHistory =
 		securityView?.view === "alerts" ? alertsHistoryAggregationPath(prefix, securityView.namespace) : undefined;
 	const activeMonitoringHistory = () => page.url() === proxy.origin + prefix + path + ";scope=all";
-	const monitoringTab = securityView?.view === "alerts" ? "Alerts" : "Bot Defense";
+	const requiredMonitoringTabs = securityView ? httpSecurityTabs(securityView) : [];
 	const atiPaths = atiSurveyReads(prefix, path);
 	const atiReads = atiPaths ? [...atiPaths.keys()] : undefined;
 	const botDefenseRead = botDefenseSurveyRead(path, prefix);
@@ -1289,10 +1336,12 @@ export async function visitSurveyPage(target: Target) {
 		csdScope?.dashboard && (csdScope.namespace === "shared" || csdScope.namespace === "system")
 			? csdSurveyReadPath(prefix, csdSurveyScope(defaultCsdDashboard)!)
 			: undefined;
-	const loadBalancerReads =
-		path === DEFAULT_HTTP_LOAD_BALANCERS ? Object.values(httpLoadBalancerBootstrapPaths(prefix)) : undefined;
-	const loadBalancerList = loadBalancerReads
-		? `${prefix}/api/config/namespaces/default/http_loadbalancers`
+	const loadBalancerNamespace = httpLoadBalancerListNamespace(path);
+	const loadBalancerReads = loadBalancerNamespace
+		? Object.values(httpLoadBalancerBootstrapPaths(prefix, loadBalancerNamespace))
+		: undefined;
+	const loadBalancerList = loadBalancerNamespace
+		? `${prefix}/api/config/namespaces/${loadBalancerNamespace}/http_loadbalancers`
 		: undefined;
 	const botInfrastructure =
 		/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-infrastructure$/.exec(
@@ -1607,6 +1656,7 @@ export async function visitSurveyPage(target: Target) {
 				defaultViewReads.has(path) ||
 				path === botInfrastructureSuggest ||
 				path === botCoverageSummary ||
+				path === suspiciousUserLogRead ||
 				tcp?.refusedReports.includes(path)) &&
 			new URL(request.url()).search === ""
 		)
@@ -1622,11 +1672,7 @@ export async function visitSurveyPage(target: Target) {
 			if (atiPaths?.get(path) === "bot/transactions") retainQuery(request, atiMonthlyReads, atiMonthlyQuery);
 			if (path === csdScriptRead && csdScope && new URL(request.url()).search === "")
 				retainQuery(request, csdScriptReads, postData => csdScriptReadQuery(postData, csdScope.namespace));
-			if (
-				path === activeAggregation &&
-				page.url() === proxy.origin + prefix + target.path &&
-				!new URL(request.url()).search
-			)
+			if (path === activeAggregation && aggregationPage(page.url()) && !new URL(request.url()).search)
 				retainQuery(request, reportAggregations, postData => {
 					if (postData === undefined) return;
 					try {
@@ -1635,8 +1681,12 @@ export async function visitSurveyPage(target: Target) {
 							value &&
 							typeof value === "object" &&
 							!Array.isArray(value) &&
-							(securityView
-								? validHttpSecurityRead(value as Record<string, unknown>, "event-aggregation", securityView)
+							(securityView && monitoringAggregation
+								? validHttpSecurityRead(
+										value as Record<string, unknown>,
+										monitoringAggregation[1],
+										securityView,
+									)
 								: cdnRequestsScope &&
 									validCdnRequestsRead(value as Record<string, unknown>, "aggregation", cdnRequestsScope))
 						)
@@ -1663,6 +1713,11 @@ export async function visitSurveyPage(target: Target) {
 		const request = reply.request();
 		const path = privatePath(request);
 		const boundary = path ? reply.headers()[consoleBoundaryHeader] : undefined;
+		if (path && path === suspiciousUserLogRead && boundary === "missing-subject" && reply.status() === 400) {
+			missingSuspiciousSubjectNavigation = scopedRefusalNavigation.get(request);
+			missingSuspiciousSubjectReads++;
+			pendingReportReads.delete(request);
+		}
 		if (
 			path &&
 			path === namespaceAlertLookup &&
@@ -1940,6 +1995,9 @@ export async function visitSurveyPage(target: Target) {
 						httpSecurityReadsRequested: reportReadsRequested,
 						httpSecurityReadsInspected: reportReadsInspected,
 						httpSecurityReadsCancelled: cancelledAggregationReads.size,
+						...(missingSuspiciousSubjectReads
+							? { httpSecurityMissingSubjectReads: missingSuspiciousSubjectReads }
+							: {}),
 						...(monitoringHistory ? { httpSecurityHistoryInspected: inspectedReads.has(monitoringHistory) } : {}),
 					}
 				: {}),
@@ -2287,7 +2345,7 @@ export async function visitSurveyPage(target: Target) {
 					now - Math.max(stableSince, activity) >= 1000 &&
 					now <= started + budget
 				) {
-					if (activeAggregation && address === proxy.origin + prefix + path) {
+					if (activeAggregation && aggregationPage(address)) {
 						const reads = [...reportAggregations.values()].filter(
 							read => read.navigation === navigationId && read.action === responseEvidenceKey,
 						);
@@ -2525,6 +2583,22 @@ export async function visitSurveyPage(target: Target) {
 						(snapshot.controls.some(control => comparable(control.label) === "add http load balancer") ||
 							hasMarker(snapshot, template, target, exactObjectRead))
 					);
+				if (mcnDefaultView) {
+					if (
+						snapshot.loading ||
+						route !== mcnLanding ||
+						!snapshot.headings.includes("Multi-Cloud App Connect") ||
+						snapshot.breadcrumbs.at(-1) !== mcnDefaultView.breadcrumb
+					)
+						return false;
+					if (!mcnDefaultView.tab) return true;
+					const selected = snapshot.controls.filter(control => control.role === "tab" && control.selected);
+					if (selected.length !== 1) return false;
+					// The Third-Party tab includes the Early Access badge and its tooltip.
+					const label = comparable(selected[0]!.label.replace(/ EAfilters active This is in Early Access$/, ""));
+					const tab = comparable(mcnDefaultView.tab);
+					return label === tab || label === `${tab} ${tab}`;
+				}
 				if (path === cdnCacheRulesPath && template === cdnCacheRulesPath)
 					return route === cdnCacheRulesPath && snapshot.breadcrumbs.at(-1) === "CDN Cache Rules";
 				if (dataReceivers)
@@ -2565,19 +2639,23 @@ export async function visitSurveyPage(target: Target) {
 					);
 				if (securityView && httpSecurityPaths)
 					return (
-						route === path &&
+						route === securityView.landing &&
 						snapshot.breadcrumbs.at(-1) === `HTTP Load Balancer: ${securityView.name}` &&
 						httpSecurityPaths.every(
-							read => (read === monitoringHistory && !activeMonitoringHistory()) || inspectedReads.has(read),
+							read =>
+								(read === monitoringHistory && !activeMonitoringHistory()) ||
+								(read === suspiciousUserLogRead && missingSuspiciousSubjectNavigation === navigationId) ||
+								inspectedReads.has(read),
 						) &&
 						(securityView.view === "app_firewall"
 							? snapshot.headings.includes("API Classification")
-							: snapshot.controls.some(
-									control =>
-										control.role === "tab" &&
-										control.selected &&
-										(control.label === monitoringTab ||
-											control.label === `${monitoringTab} ${monitoringTab}`),
+							: requiredMonitoringTabs.every(tab =>
+									snapshot.controls.some(
+										control =>
+											control.role === "tab" &&
+											control.selected &&
+											(control.label === tab || control.label === `${tab} ${tab}`),
+									),
 								))
 					);
 				if (dnsZoneLanding && dnsPaths)
@@ -2758,6 +2836,13 @@ export async function visitSurveyPage(target: Target) {
 				current,
 			} as const;
 		if (namespaceNotFound(finalPath)) return { outcome: "unavailable", current } as const;
+		if (
+			suspiciousUserLogRead &&
+			finalPath === securityView?.landing &&
+			missingSuspiciousSubjectNavigation === navigationId &&
+			!inspectedReads.has(suspiciousUserLogRead)
+		)
+			return { outcome: "policy-blocked", landing: template, current } as const;
 		if (cdnRequestsBoundary(finalPath, current))
 			return {
 				outcome: "unavailable",
@@ -3013,6 +3098,13 @@ export async function visitSurveyPage(target: Target) {
 		if (control.role !== "tab" || control.action !== "select") return false;
 		const linked = control.href ? routePath(control.href, target) : undefined;
 		let destination = dnsZoneLanding ? dnsZoneSibling(dnsZoneLanding, control.label) : undefined;
+		if (securityView?.view.startsWith("security_analytics/")) {
+			const tab = comparable(control.label);
+			if (tab === "events" || tab === "incidents") {
+				destination = securityView.landing.replace(/\/(?:events|incidents)$/, "/" + tab);
+				if (destination === securityView.landing) return false;
+			}
+		}
 		if (cdnRequestsScope && /^dashboard(?: dashboard)?$/.test(comparable(control.label)))
 			destination = path.slice(0, -"/requests".length) + "/dashboard";
 		if (virtualSite && virtualSite.namespace !== "default") {
@@ -3134,7 +3226,12 @@ export async function visitSurveyPage(target: Target) {
 		if ((result.outcome !== "page-rendered" && result.outcome !== "subject-verified") || target.discover === false)
 			return finish(result, "complete");
 
-		if (dnsZoneLanding || cdnRequestsScope || (virtualSite && virtualSite.namespace !== "default"))
+		if (
+			dnsZoneLanding ||
+			cdnRequestsScope ||
+			securityView?.view.startsWith("security_analytics/") ||
+			(virtualSite && virtualSite.namespace !== "default")
+		)
 			progress.pending = progress.pending.filter(branch => !branch.some(({ control }) => queueSiblingTab(control)));
 		let current = initial;
 		let trail: Branch = [];
@@ -3235,6 +3332,20 @@ export async function visitSurveyPage(target: Target) {
 		if (cdnRequestsScope && !rateLimit() && landing() !== path) {
 			const restored = await navigate();
 			if (restored.outcome !== "subject-verified") return finish({ outcome: "subject-unconfirmed" }, "pending");
+		}
+		if (
+			securityView?.view === "ddos" &&
+			!rateLimit() &&
+			page.url() !== proxy.origin + prefix + securityView.landing
+		) {
+			const restored = await navigate();
+			if (restored.outcome !== result.outcome || page.url() !== proxy.origin + prefix + securityView.landing)
+				return finish({ outcome: "subject-unconfirmed" }, "pending");
+		}
+		if (mcnDefaultView && !rateLimit() && landing() !== mcnLanding) {
+			const restored = await navigate();
+			if (restored.outcome !== result.outcome || landing() !== mcnLanding)
+				return finish({ outcome: "inconclusive" }, "pending");
 		}
 		return finish(result, progress.pending.length || paginationGaps.size ? "pending" : "complete");
 	} catch {

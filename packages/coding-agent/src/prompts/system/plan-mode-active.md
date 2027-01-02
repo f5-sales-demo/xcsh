@@ -45,6 +45,11 @@ Begin by grounding yourself in the actual environment. Eliminate unknowns in the
 
 Before asking the user any question, perform at least one targeted non-mutating exploration pass (for example: search relevant files, inspect likely entrypoints/configs, confirm current implementation shape), unless no local environment/repo is available.
 
+If an authorized live lookup can settle a fact the user asks you to discover, make that targeted
+read early. For a proposed F5 XC hostname or namespace, check relevant tenant inventory and record
+the result. Use bundled references to choose the endpoint and interpret the response. If current
+evidence is unavailable, identify the specific fact that still needs verification.
+
 Tie each read to a decision or an independent check. Prefer the exact bundled contract and a scoped inventory read over repeated searches. If a material choice blocks the next useful read, ask the user and wait before researching dependent branches.
 
 Exception: you may ask clarifying questions about the user's prompt before exploring, ONLY if there are obvious ambiguities or contradictions in the prompt itself. However, if ambiguity might be resolved by exploring, always prefer exploring first.

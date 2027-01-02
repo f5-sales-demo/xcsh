@@ -720,7 +720,18 @@ test("binds catalogue Security Monitoring routes with an explicit HTTP load bala
 		"/web/workspaces/web-app-and-api-protection/namespaces/{ns}/overview/security/http",
 	];
 	const routes = bases.flatMap(base =>
-		["alerts", "app_firewall", "bot_defense"].map(view => `${base}/${tail}/${view}`),
+		[
+			"alerts",
+			"app_firewall",
+			"bot_defense",
+			"ddos",
+			"endpoints",
+			"malicious_users",
+			"request",
+			"security_analytics",
+			"security_analytics/events",
+			"security_analytics/incidents",
+		].map(view => `${base}/${tail}/${view}`),
 	);
 	const unrelated = `/web/workspaces/unrelated/namespaces/{ns}/overview/security/http/${tail}/alerts`;
 	const catalogue = new SurveyCatalog(

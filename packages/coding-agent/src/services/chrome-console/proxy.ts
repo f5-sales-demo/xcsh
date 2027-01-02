@@ -36,6 +36,7 @@ import {
 import {
 	httpLoadBalancerSecurityView,
 	httpSecurityReads,
+	suspiciousUserLogHasNoSubject,
 	validHttpSecurityRead,
 } from "./http-load-balancer-security-survey";
 import {
@@ -53,11 +54,12 @@ import {
 	consolePageLink,
 	consoleRequest,
 	consoleRequestForMode,
-	DEFAULT_HTTP_LOAD_BALANCERS,
 	httpLoadBalancerBootstrapPaths,
+	httpLoadBalancerListNamespace,
 	SESSION_COOKIE,
 	siteMapGraphPaths,
 	siteMapNamespace,
+	withoutSurveyViewState,
 } from "./routes";
 import { virtualSiteView } from "./survey-object-bindings";
 import { inspectAtiSurveyJson, inspectSurveyJson, isSurveyJson, surveyResponseLimit } from "./survey-response";
@@ -71,7 +73,12 @@ import { validWaapDashboardRead, waapReportReads, waapReportScope } from "./waap
 
 const MAX_BODY = 1024 * 1024;
 export const consoleBoundaryHeader = "x-xcsh-console-boundary";
-export type ConsoleBoundary = "session-expired" | "upstream-authorization" | "method-refused" | "scope-refused";
+export type ConsoleBoundary =
+	| "session-expired"
+	| "upstream-authorization"
+	| "method-refused"
+	| "scope-refused"
+	| "missing-subject";
 const ttlSeconds = 60 * 60;
 const requestHeaders = [
 	"accept",
@@ -369,6 +376,10 @@ async function forward(
 		if (monitoringRead === "alerts-history") return current === expected + ";scope=all";
 		return (
 			current === expected ||
+			(securityView && current === origin + options.prefix + securityView.landing) ||
+			(securityView?.view === "ddos" &&
+				current?.startsWith(origin + options.prefix + "/web/") &&
+				withoutSurveyViewState(current.slice(origin.length + options.prefix.length)) === securityView.landing) ||
 			(securityView?.view === "alerts" &&
 				(current === expected + ";scope=all" || current === expected + ";scope=active"))
 		);
@@ -392,12 +403,18 @@ async function forward(
 			: undefined;
 	const cdnNamespace = activePath ? cdnPerformanceNamespace(activePath) : undefined;
 	const cdnRead = cdnNamespace && target === cdnPerformanceReadPath(options.prefix, cdnNamespace);
-	const httpLoadBalancerActive = () =>
-		scopedReport?.path === DEFAULT_HTTP_LOAD_BALANCERS &&
-		scopedReport.currentPage() === origin + options.prefix + DEFAULT_HTTP_LOAD_BALANCERS;
-	const { securityEvents, serviceGraph } = httpLoadBalancerBootstrapPaths(options.prefix);
+	const loadBalancerNamespace =
+		surveyQuery && scopedReport ? httpLoadBalancerListNamespace(scopedReport.path) : undefined;
+	const loadBalancerReads = loadBalancerNamespace
+		? httpLoadBalancerBootstrapPaths(options.prefix, loadBalancerNamespace)
+		: undefined;
+	const httpLoadBalancerActive = () => scopedReport?.currentPage() === origin + options.prefix + scopedReport?.path;
 	const httpLoadBalancerRead =
-		surveyQuery && httpLoadBalancerActive() && (target === securityEvents || target === serviceGraph);
+		loadBalancerReads &&
+		(target === loadBalancerReads.securityEvents || target === loadBalancerReads.serviceGraph) &&
+		httpLoadBalancerActive()
+			? loadBalancerNamespace
+			: undefined;
 	const virtualSite = surveyQuery && scopedReport ? virtualSiteView(scopedReport.path) : undefined;
 	const virtualBase = virtualSite ? origin + options.prefix + virtualSite.base : undefined;
 	const virtualPage = virtualBase ? scopedReport?.currentPage() : undefined;
@@ -564,6 +581,17 @@ async function forward(
 				if (httpMonitorHealthRead && !validHttpMonitorHealthRead(value as Record<string, unknown>))
 					return refuse(res, 400, "HTTP Monitor Health requires the selected namespace’s monitor names.");
 				if (
+					httpSecurityRead === "suspicious-user-logs" &&
+					securityView &&
+					suspiciousUserLogHasNoSubject(value as Record<string, unknown>, securityView)
+				)
+					return refuse(
+						res,
+						400,
+						"Console did not identify the load balancer for this detail read.",
+						"missing-subject",
+					);
+				if (
 					httpSecurityRead &&
 					securityView &&
 					!validHttpSecurityRead(value as Record<string, unknown>, httpSecurityRead, securityView)
@@ -572,16 +600,16 @@ async function forward(
 				if (httpLoadBalancerRead) {
 					const query = value as Record<string, unknown>;
 					const valid =
-						target === securityEvents
-							? validWaapDashboardRead(query, "data/app_security/events/aggregation", "default")
-							: validSiteMapQuery(query, "default") &&
+						target === loadBalancerReads?.securityEvents
+							? validWaapDashboardRead(query, "data/app_security/events/aggregation", httpLoadBalancerRead)
+							: validSiteMapQuery(query, httpLoadBalancerRead) &&
 								typeof query.start_time === "string" &&
 								/^\d{10}$/.test(query.start_time) &&
 								typeof query.end_time === "string" &&
 								/^\d{10}$/.test(query.end_time) &&
 								Number(query.start_time) < Number(query.end_time);
 					if (!valid)
-						return refuse(res, 400, "HTTP Load Balancers read does not match the default namespace and query.");
+						return refuse(res, 400, "HTTP Load Balancers read does not match the selected namespace and query.");
 				}
 				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
 					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");
