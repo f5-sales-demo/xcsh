@@ -157,7 +157,7 @@ it("projects only group member counts for named and aggregate IAM analysis", asy
 				const path = new URL(typeof input === "string" || input instanceof URL ? input : input.url).pathname;
 				fetched.push(path);
 				if (path === groupPath) return Response.json({ user_groups: groups });
-				const group = groups.find(item => path === groupPath + "/" + item.name);
+				const group = groups.find(item => path === `${groupPath}/${item.name}`);
 				return group ? Response.json(group) : new Response(null, { status: 404 });
 			}),
 		);
@@ -206,12 +206,129 @@ it("projects only group member counts for named and aggregate IAM analysis", asy
 					/member-a@example\.test|member-b@example\.test|Private fixture/,
 				);
 			}
-			expect(fetched).toEqual([groupPath, groupPath, groupPath + "/unknown-group"]);
+			expect(fetched).toEqual([groupPath, groupPath, `${groupPath}/unknown-group`]);
 			const previousRequests = fetched.length;
 			await session.prompt("Analyze the member count of roles.");
 			expect(fetched).toHaveLength(previousRequests);
 			expect(requests).toHaveLength(2);
 			expect(session.getLastAssistantText()).toContain("Choose a field available in that IAM collection.");
+		} finally {
+			unsubscribe();
+			fetch.mockRestore();
+		}
+	});
+});
+
+it("projects only account creation time and reported OTP without a last-login request", async () => {
+	await fixture(async (session, manager) => {
+		const path = "/api/web/custom/namespaces/system/user_roles";
+		const creation = "2026-12-15T20:25:00Z";
+		const otherCreation = "2026-12-16T20:25:00Z";
+		const rows = users(4).map((user, index) => ({
+			...user,
+			last_login_timestamp: undefined,
+			creation_timestamp: [creation, "PRIVATE_INVALID_TIME", undefined, otherCreation][index],
+			otp_enabled: [false, true, "false", undefined][index],
+		}));
+		const fetched: string[] = [];
+		const fetch = spyOn(globalThis, "fetch").mockImplementation(
+			mockFetch(async (input, init) => {
+				const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+				fetched.push(url.pathname + url.search);
+				expect(init?.method).toBe("GET");
+				return url.pathname === path ? Response.json({ items: rows }) : new Response(null, { status: 404 });
+			}),
+		);
+		const requests: Context[] = [];
+		session.agent.streamFn = (selected, context) => {
+			requests.push(context);
+			return reply(selected, [{ type: "text", text: "Only the requested account facts are available." }]);
+		};
+		const published: string[] = [];
+		const unsubscribe = session.subscribe(event => {
+			if (event.type === "tool_execution_end" && event.toolName === IAM_TOOL)
+				published.push(JSON.stringify(event.result));
+		});
+		try {
+			await session.prompt(`When was account ${identity(0)} created?`);
+			await session.prompt(`Is MFA enabled for user ${identity(0)}?`);
+			await session.prompt("Analyze the creation time of accounts.");
+			await session.prompt("Compare reported OTP across users.");
+			expect(fetched).toEqual([path, path, path, path]);
+			expect(requests).toHaveLength(4);
+			expect(published).toHaveLength(4);
+			const facts = published.map(result => JSON.parse(JSON.parse(result).content[1].text));
+			expect(facts[0]).toEqual({
+				collection: "users",
+				completeness: "complete",
+				field: "created",
+				value: creation,
+			});
+			expect(facts[1]).toEqual({
+				collection: "users",
+				completeness: "complete",
+				field: "otpEnabled",
+				value: false,
+				scope: "OTP as reported by the identity provider. Other MFA factors and policies are unverified.",
+			});
+			expect(facts[2]).toEqual({
+				collection: "users",
+				completeness: "partial",
+				field: "created",
+				records: 4,
+				unknown: 2,
+				counts: [
+					[creation, 1],
+					[otherCreation, 1],
+				],
+			});
+			expect(facts[3]).toEqual({
+				collection: "users",
+				completeness: "partial",
+				field: "otpEnabled",
+				records: 4,
+				unknown: 2,
+				counts: [
+					[false, 1],
+					[true, 1],
+				],
+				scope: facts[1].scope,
+			});
+			for (const [index, context] of requests.entries()) {
+				const payload = JSON.stringify(context.messages);
+				const projected = context.messages
+					.flatMap(message =>
+						typeof message.content === "string"
+							? [message.content]
+							: message.content.flatMap(part => (part.type === "text" ? [part.text] : [])),
+					)
+					.find(text => text.startsWith('{"collection":"users"'));
+				expect(projected).toBeDefined();
+				expect(JSON.parse(projected!)).toEqual(facts[index]);
+				expect(context.tools).toBeUndefined();
+				expect(payload + published[index]).not.toMatch(
+					/private-fixture-|synthetic-secret-material|PRIVATE_INVALID_TIME|account-00[123]/,
+				);
+			}
+
+			await session.prompt("Analyze MFA across roles.");
+			expect(fetched).toHaveLength(4);
+			expect(requests).toHaveLength(4);
+			expect(session.getLastAssistantText()).toContain("Choose a field available in that IAM collection.");
+
+			await session.prompt(`Show user ${identity(0)}`);
+			const lastReport = manager
+				.getBranch()
+				.findLast(
+					entry =>
+						entry.type === "message" &&
+						entry.message.role === "toolResult" &&
+						isIamToolReport(entry.message.details),
+				);
+			const report =
+				lastReport?.type === "message" && lastReport.message.role === "toolResult" && lastReport.message.details;
+			expect(isIamToolReport(report)).toBe(true);
+			expect(JSON.stringify(report)).not.toMatch(/otpEnabled|creation_timestamp|2026-12-15T20:25:00Z/);
 		} finally {
 			unsubscribe();
 			fetch.mockRestore();

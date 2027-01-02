@@ -1,7 +1,13 @@
 import type { ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import type { ContextExecutionSnapshot } from "../services/context-execution";
 import { XCSH_API_URL, XCSH_LOGIN_PROFILE } from "../services/xcsh-env";
-import { type IamQuery, type IamToolReport, isIamToolReport, validateIamQuery } from "../services/xcsh-iam";
+import {
+	type IamAccountAnalysisField,
+	type IamQuery,
+	type IamToolReport,
+	isIamToolReport,
+	validateIamQuery,
+} from "../services/xcsh-iam";
 import type { IamCollection } from "../services/xcsh-iam-paths";
 import type { SessionEntry } from "./session-manager";
 
@@ -50,12 +56,29 @@ export function findIamReport(branch: readonly SessionEntry[], binding: string):
 	}
 }
 
-type AnalysisField = "status" | "tenantOwner" | "groups" | "namespaces" | "assignments" | "expiry" | "memberCount";
+type AnalysisField =
+	| "status"
+	| "tenantOwner"
+	| "groups"
+	| "namespaces"
+	| "assignments"
+	| "expiry"
+	| "memberCount"
+	| IamAccountAnalysisField;
 export type IamAnalysis = { field: AnalysisField; aggregate: boolean };
 const analysisAliases: Record<string, AnalysisField | undefined> = {
 	"tenant ownership": "tenantOwner",
 	"member count": "memberCount",
 	"membership count": "memberCount",
+	"creation time": "created",
+	"account creation time": "created",
+	"creation timestamp": "created",
+	mfa: "otpEnabled",
+	"mfa status": "otpEnabled",
+	otp: "otpEnabled",
+	"otp status": "otpEnabled",
+	"reported otp": "otpEnabled",
+	"reported otp status": "otpEnabled",
 };
 export const IAM_ANALYSIS_EVIDENCE = "xcsh-iam-analysis-evidence";
 export const IAM_ANALYSIS_READ = "Read the requested IAM analysis facts.";
@@ -91,6 +114,9 @@ const collections: Record<string, IamCollection> = {
 	"service credentials": "serviceCredentials",
 };
 const collectionPattern = "service credentials?|api groups?|users?|groups?|roles?|tenant access|allowed tenants";
+const accountNoun = "(?:users?|accounts?)";
+const accountAnalysisLabel =
+	"account creation time|creation time|creation timestamp|mfa status|mfa|reported otp status|reported otp|otp status|otp";
 const readVerb = "(?:show|list|display|get|open|give me a list of|give|what are|what|which|who)";
 const canonical = '("[^"]+"|`[^`]+`|[a-zA-Z0-9_@.+%-][a-zA-Z0-9_@.+%-]*)';
 const clarification = "Which IAM record do you mean? Provide its exact user ID or object name.";
@@ -233,19 +259,30 @@ export function prepareIamIntent(input: string, prior?: IamToolReport): IamInten
 	if (groupMembers)
 		return { queries: [show("groups", groupMembers[1])], analysis: { field: "memberCount", aggregate: false } };
 
-	const analysis = targeted(
-		`(?:analy[sz]e|assess|compare) (?:the )?(status|tenant ownership|groups|namespaces|assignments|expiry|member count|membership count) (?:of|for|across) (?:(the|those|that) )?(${collectionPattern})(?: ${canonical})?`,
-		question,
-	);
+	const creation = targeted(`when was (?:the )?${accountNoun} ${canonical} created`, question);
+	const otp = targeted(`is (?:mfa|otp) enabled for (?:the )?${accountNoun} ${canonical}`, question);
+	const account = creation ?? otp;
+	if (account)
+		return {
+			queries: [show("users", account[1])],
+			analysis: { field: creation ? "created" : "otpEnabled", aggregate: false },
+		};
+
+	const analysisTarget = `(?:of|for|across) (?:(the|those|that) )?(${collectionPattern}|accounts?)(?: ${canonical})?`;
+	const analysis =
+		targeted(
+			`(?:analy[sz]e|assess|compare) (?:the )?(status|tenant ownership|groups|namespaces|assignments|expiry|member count|membership count|${accountAnalysisLabel}) ${analysisTarget}`,
+			question,
+		) ?? targeted(`(?:show|report|read|what is) (?:the )?(${accountAnalysisLabel}) ${analysisTarget}`, question);
 	if (analysis) {
 		const [, label, reference, noun, name] = analysis;
 		if (!noun) return;
-		const collection = collectionFor(noun);
+		const collection = /^accounts?$/i.test(noun) ? "users" : collectionFor(noun);
 		const key = label.toLowerCase();
 		const field = analysisAliases[key] ?? (key as AnalysisField);
 		if (
 			(field === "memberCount" && collection !== "groups") ||
-			(field === "tenantOwner" && collection !== "users") ||
+			((field === "tenantOwner" || field === "created" || field === "otpEnabled") && collection !== "users") ||
 			(field === "expiry" && collection !== "serviceCredentials") ||
 			(field === "status" && !["users", "tenantAccess", "serviceCredentials"].includes(collection)) ||
 			(field === "assignments" && !["users", "groups", "serviceCredentials"].includes(collection)) ||
@@ -334,6 +371,7 @@ export function iamAnalysisFacts(report: IamToolReport, selection: IamAnalysis):
 	if (report.completeness === "unavailable" || report.lookup === "ambiguous" || report.lookup === "not-found") return;
 	const { field, aggregate } = selection;
 	if (field === "memberCount" && report.collection !== "groups") return;
+	if ((field === "created" || field === "otpEnabled") && report.collection !== "users") return;
 	const values = report.rows.map(row => {
 		if (field !== "memberCount") return row[field] ?? null;
 		const count = row.users;
@@ -357,6 +395,9 @@ export function iamAnalysisFacts(report: IamToolReport, selection: IamAnalysis):
 		collection: report.collection,
 		completeness: report.completeness,
 		field,
+		...(field === "otpEnabled"
+			? { scope: "OTP as reported by the identity provider. Other MFA factors and policies are unverified." }
+			: {}),
 		...(aggregate
 			? { records: values.length, unknown: values.filter(value => value === null).length, counts: [...frequency] }
 			: { value: values[0] }),
