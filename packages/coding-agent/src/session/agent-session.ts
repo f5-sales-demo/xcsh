@@ -10347,6 +10347,7 @@ export class AgentSession {
 					marketplace: plugin.marketplace,
 					scope,
 					catalogRevision: plugin.revision,
+					requireReview: resumeConsole,
 					isCurrent,
 					isScopeCurrent,
 					revalidate: async () => {

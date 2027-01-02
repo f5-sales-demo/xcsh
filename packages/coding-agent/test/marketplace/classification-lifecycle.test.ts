@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Component } from "@f5-sales-demo/pi-tui";
 import { invalidate } from "../../src/capability/fs";
 import { clearXcshPluginRootsCache, listXcshPluginRoots } from "../../src/discovery/helpers";
 import { MarketplaceManager } from "../../src/extensibility/plugins/marketplace";
@@ -90,15 +91,50 @@ test("classifications follow effective installation, reload, disable and removal
 		).rejects.toThrow("workspace changed");
 		expect((await load()).candidates.map(candidate => candidate.plugin?.state)).toEqual(["absent"]);
 		current = true;
-		await expect(
-			reviewInteractivePluginInstall(ctx, manager, {
-				name: "hello-plugin",
-				marketplace: "test-marketplace",
-				catalogRevision: target.catalogRevision,
-				scope: "project",
-				isCurrent: () => current,
-			}),
-		).resolves.toContain("Resubmit your original request");
+		const pendingDialogs: Component[] = [];
+		const reviewed = {
+			...ctx,
+			showHookCustom: (
+				factory: (ui: unknown, theme: unknown, keys: unknown, done: (result: unknown) => void) => Component,
+			) =>
+				new Promise(resolve => {
+					pendingDialogs.push(factory({ terminal: { rows: 30 }, requestRender() {} }, {}, {}, resolve));
+				}),
+		} as unknown as InteractiveModeContext;
+		let ready = 0;
+		const request = {
+			name: "hello-plugin",
+			marketplace: "test-marketplace",
+			catalogRevision: target.catalogRevision,
+			scope: "project" as const,
+			requireReview: true,
+			isCurrent: () => current,
+			onReady: () => {
+				ready++;
+			},
+		};
+		const reviewNext = async (index: number) => {
+			for (let attempt = 0; !pendingDialogs[index] && attempt < 250; attempt++) await Bun.sleep(10);
+			expect(pendingDialogs).toHaveLength(index + 1);
+			expect(await Bun.file(projectInstalls).exists()).toBe(false);
+			expect(await Bun.file(installs).exists()).toBe(false);
+			const dialog = pendingDialogs[index]!;
+			expect(dialog.handleInput).toBeFunction();
+			return dialog;
+		};
+		const cancelled = reviewInteractivePluginInstall(reviewed, manager, request);
+		(await reviewNext(0)).handleInput?.("\x1b");
+		await expect(cancelled).resolves.toBeUndefined();
+		expect(ready).toBe(0);
+		expect((await load()).candidates.map(candidate => candidate.plugin?.state)).toEqual(["absent"]);
+
+		const approved = reviewInteractivePluginInstall(reviewed, manager, request);
+		const dialog = await reviewNext(1);
+		dialog.handleInput?.("\x1b[B");
+		dialog.handleInput?.("\r");
+		await expect(approved).resolves.toContain("Resubmit your original request");
+		expect(ready).toBe(1);
+		expect(await Bun.file(installs).exists()).toBe(false);
 		const installed = (await manager.listInstalledPlugins()).find(summary => summary.id === id)!.entries[0]!;
 		const catalog = await load();
 		expect(catalog.roots.get(id)?.scope).toBe("project");

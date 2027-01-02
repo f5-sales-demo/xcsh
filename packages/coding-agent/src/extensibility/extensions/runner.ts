@@ -6,7 +6,7 @@ import * as path from "node:path";
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { ImageContent, Model } from "@f5-sales-demo/pi-ai";
 import type { KeyId } from "@f5-sales-demo/pi-tui";
-import { logger } from "@f5-sales-demo/pi-utils";
+import { logger, relativePathWithinRoot } from "@f5-sales-demo/pi-utils";
 import type { ModelRegistry } from "../../config/model-registry";
 import { integrationRegistry } from "../../integrations/registry";
 import type { IntegrationHandle } from "../../integrations/types";
@@ -318,7 +318,11 @@ export class ExtensionRunner {
 	getAllRegisteredIntegrations(installPath?: string): IntegrationHandle<unknown>[] {
 		const integrations: IntegrationHandle<unknown>[] = [];
 		for (const ext of this.extensions) {
-			if (installPath && !ext.resolvedPath.startsWith(path.resolve(installPath) + path.sep)) continue;
+			if (
+				installPath &&
+				(!path.isAbsolute(ext.resolvedPath) || !relativePathWithinRoot(installPath, ext.resolvedPath))
+			)
+				continue;
 			for (const handle of ext.integrations.values()) {
 				integrations.push(handle);
 			}

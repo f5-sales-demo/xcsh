@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentTool } from "@f5-sales-demo/pi-agent-core";
 import { Type } from "@sinclair/typebox";
 import { ModelRegistry } from "../src/config/model-registry";
@@ -36,6 +39,43 @@ describe("scoped tool advisories", () => {
 		);
 		return new ExtensionRunner([extension], runtime, "/tmp/advisory-test", SessionManager.inMemory(), modelRegistry);
 	}
+
+	it("finds integration plans through a symlinked plugin root without including sibling plugins", async () => {
+		const root = await mkdtemp(join(tmpdir(), "xcsh-integration-owners-"));
+		const owners: string[] = [];
+		try {
+			const path = await realpath(root);
+			const installed = join(path, "plugin");
+			const sibling = join(path, "plugin-other");
+			const alias = join(root, "cache-location");
+			await mkdir(installed);
+			await mkdir(sibling);
+			await symlink(installed, alias, process.platform === "win32" ? "junction" : "dir");
+			const runtime = new ExtensionRuntime();
+			const eventBus = new EventBus();
+			const loadIntegration = (id: string, owner: string) => {
+				owners.push(owner);
+				return loadExtensionFromFactory(
+					pi => {
+						pi.integrations.register({ id, name: id, kind: "local", probe: async () => ({ state: "ready" }) });
+					},
+					path,
+					eventBus,
+					runtime,
+					owner,
+				);
+			};
+			const extensions = await Promise.all([
+				loadIntegration("reviewed_plugin", join(installed, "integration.ts")),
+				loadIntegration("sibling_plugin", join(sibling, "integration.ts")),
+			]);
+			const runner = new ExtensionRunner(extensions, runtime, path, SessionManager.inMemory(), modelRegistry);
+			expect(runner.getAllRegisteredIntegrations(alias).map(handle => handle.id)).toEqual(["reviewed_plugin"]);
+		} finally {
+			for (const owner of owners) integrationRegistry.unregisterOwner(owner);
+			await rm(root, { recursive: true, force: true });
+		}
+	});
 
 	it("filters by exact capability and preserves owner provenance", async () => {
 		const runner = await createRunner(pi => {

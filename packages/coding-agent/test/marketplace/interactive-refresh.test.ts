@@ -63,7 +63,7 @@ async function runScript(
 	timeoutMs = 10_000,
 ): Promise<{ stdout: string; stderr: string; code: number }> {
 	const project = path.join(home, "..", "project");
-	fs.mkdirSync(project, { recursive: true });
+	fs.mkdirSync(path.join(project, ".xcsh"), { recursive: true });
 	const script = `await (await import("./src/modes/theme/theme")).setTheme("xcsh-dark");
 		(await import("@f5-sales-demo/pi-utils")).setProjectDir(${JSON.stringify(project)});
 		${code}`;
