@@ -31,8 +31,8 @@ import { httpMonitorViewNamespace } from "../src/services/chrome-console/http-mo
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
 import {
 	ACCESS_LOG_REPORT,
-	DEFAULT_HTTP_LOAD_BALANCERS,
 	HOME,
+	httpLoadBalancerListNamespace,
 	siteMapNamespace,
 } from "../src/services/chrome-console/routes";
 import {
@@ -724,7 +724,11 @@ async function run() {
 								savedResult?.coverage?.responses === "gap" &&
 								savedResult.coverage.interactions === "complete");
 						const botDefense = values["bootstrap-reads"] ? botDefenseSurveyRead(target.path, prefix) : undefined;
-						if (botDefense && sweepScope === undefined) {
+						const loadBalancerNamespace = httpLoadBalancerListNamespace(target.path);
+						if (
+							sweepScope === undefined &&
+							(botDefense || (loadBalancerNamespace && loadBalancerNamespace !== "default"))
+						) {
 							botNamespaceInventory ??= readVerifiedNamespaces();
 							await botNamespaceInventory;
 						}
@@ -767,7 +771,8 @@ async function run() {
 								scopedVirtualSite ||
 								siteMapNamespace(target.path) ||
 								distributedAppsSurvey(target.path, prefix) ||
-								target.path === DEFAULT_HTTP_LOAD_BALANCERS ||
+								(loadBalancerNamespace &&
+									(loadBalancerNamespace === "default" || verifiedNamespaces.has(loadBalancerNamespace))) ||
 								target.path === ACCESS_LOG_REPORT)
 								? target.path
 								: undefined;

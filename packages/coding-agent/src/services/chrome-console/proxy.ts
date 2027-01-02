@@ -53,8 +53,8 @@ import {
 	consolePageLink,
 	consoleRequest,
 	consoleRequestForMode,
-	DEFAULT_HTTP_LOAD_BALANCERS,
 	httpLoadBalancerBootstrapPaths,
+	httpLoadBalancerListNamespace,
 	SESSION_COOKIE,
 	siteMapGraphPaths,
 	siteMapNamespace,
@@ -392,12 +392,18 @@ async function forward(
 			: undefined;
 	const cdnNamespace = activePath ? cdnPerformanceNamespace(activePath) : undefined;
 	const cdnRead = cdnNamespace && target === cdnPerformanceReadPath(options.prefix, cdnNamespace);
-	const httpLoadBalancerActive = () =>
-		scopedReport?.path === DEFAULT_HTTP_LOAD_BALANCERS &&
-		scopedReport.currentPage() === origin + options.prefix + DEFAULT_HTTP_LOAD_BALANCERS;
-	const { securityEvents, serviceGraph } = httpLoadBalancerBootstrapPaths(options.prefix);
+	const loadBalancerNamespace =
+		surveyQuery && scopedReport ? httpLoadBalancerListNamespace(scopedReport.path) : undefined;
+	const loadBalancerReads = loadBalancerNamespace
+		? httpLoadBalancerBootstrapPaths(options.prefix, loadBalancerNamespace)
+		: undefined;
+	const httpLoadBalancerActive = () => scopedReport?.currentPage() === origin + options.prefix + scopedReport?.path;
 	const httpLoadBalancerRead =
-		surveyQuery && httpLoadBalancerActive() && (target === securityEvents || target === serviceGraph);
+		loadBalancerReads &&
+		(target === loadBalancerReads.securityEvents || target === loadBalancerReads.serviceGraph) &&
+		httpLoadBalancerActive()
+			? loadBalancerNamespace
+			: undefined;
 	const virtualSite = surveyQuery && scopedReport ? virtualSiteView(scopedReport.path) : undefined;
 	const virtualBase = virtualSite ? origin + options.prefix + virtualSite.base : undefined;
 	const virtualPage = virtualBase ? scopedReport?.currentPage() : undefined;
@@ -572,16 +578,16 @@ async function forward(
 				if (httpLoadBalancerRead) {
 					const query = value as Record<string, unknown>;
 					const valid =
-						target === securityEvents
-							? validWaapDashboardRead(query, "data/app_security/events/aggregation", "default")
-							: validSiteMapQuery(query, "default") &&
+						target === loadBalancerReads?.securityEvents
+							? validWaapDashboardRead(query, "data/app_security/events/aggregation", httpLoadBalancerRead)
+							: validSiteMapQuery(query, httpLoadBalancerRead) &&
 								typeof query.start_time === "string" &&
 								/^\d{10}$/.test(query.start_time) &&
 								typeof query.end_time === "string" &&
 								/^\d{10}$/.test(query.end_time) &&
 								Number(query.start_time) < Number(query.end_time);
 					if (!valid)
-						return refuse(res, 400, "HTTP Load Balancers read does not match the default namespace and query.");
+						return refuse(res, 400, "HTTP Load Balancers read does not match the selected namespace and query.");
 				}
 				if (graphRead && !validSiteMapQuery(value as Record<string, unknown>, graphNamespace))
 					return refuse(res, 400, "Site Map graph read does not match the selected namespace or query shape.");

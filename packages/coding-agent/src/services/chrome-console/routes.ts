@@ -14,9 +14,13 @@ export const SESSION_COOKIE = "xcsh_console";
 export const ACCESS_LOG_REPORT =
 	"/web/workspaces/distributed-apps/namespaces/default/mesh/service_mesh/default/request";
 export const ACCESS_LOG_NAMESPACE = "default";
-export const DEFAULT_HTTP_LOAD_BALANCERS = "/web/workspaces/distributed-apps/namespaces/default/load_balancers/http";
-export function httpLoadBalancerBootstrapPaths(prefix: string) {
-	const base = `${prefix}/api/data/namespaces/default`;
+export function httpLoadBalancerListNamespace(path: string): string | undefined {
+	return /^\/web\/workspaces\/distributed-apps\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/load_balancers\/http$/.exec(
+		path,
+	)?.[1];
+}
+export function httpLoadBalancerBootstrapPaths(prefix: string, namespace: string) {
+	const base = `${prefix}/api/data/namespaces/${namespace}`;
 	return { securityEvents: `${base}/app_security/events/aggregation`, serviceGraph: `${base}/graph/service` };
 }
 const tenantPattern = /^\/managed_tenant\/[a-z0-9][a-z0-9-]{0,62}$/;

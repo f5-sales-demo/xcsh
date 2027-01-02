@@ -45,9 +45,9 @@ import {
 	ACCESS_LOG_REPORT,
 	accessLogQueryPaths,
 	consolePageLink,
-	DEFAULT_HTTP_LOAD_BALANCERS,
 	HOME,
 	httpLoadBalancerBootstrapPaths,
+	httpLoadBalancerListNamespace,
 	siteMapGraphPaths,
 	siteMapNamespace,
 	surveyFilterValue,
@@ -229,6 +229,30 @@ const scopedDefaultViews = [
 		breadcrumbs: ["Client-Side Defense", "About"],
 		heading: "Client-Side Defense",
 		boundary: "csdDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/notifications/alerts",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["Alerts"],
+		heading: "Content Delivery Network",
+		refusedReads: [alertsHistoryAggregationPath("", "default")],
+		optionalRefusals: true,
+		boundary: "cdnDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/notifications/audit_logs",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["Audit Logs"],
+		heading: "Content Delivery Network",
+		refusedReads: auditLogQueryPaths("", "default"),
+		boundary: "cdnDefaultNamespaceBoundary",
+	},
+	{
+		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/workspace-info/about",
+		namespaces: ["shared", "system"],
+		breadcrumbs: ["About"],
+		heading: "Content Delivery Network",
+		boundary: "cdnDefaultNamespaceBoundary",
 	},
 	{
 		path: "/web/workspaces/content-delivery-network/namespaces/{ns}/manage/alert_config/active_alert_policies",
@@ -1289,10 +1313,12 @@ export async function visitSurveyPage(target: Target) {
 		csdScope?.dashboard && (csdScope.namespace === "shared" || csdScope.namespace === "system")
 			? csdSurveyReadPath(prefix, csdSurveyScope(defaultCsdDashboard)!)
 			: undefined;
-	const loadBalancerReads =
-		path === DEFAULT_HTTP_LOAD_BALANCERS ? Object.values(httpLoadBalancerBootstrapPaths(prefix)) : undefined;
-	const loadBalancerList = loadBalancerReads
-		? `${prefix}/api/config/namespaces/default/http_loadbalancers`
+	const loadBalancerNamespace = httpLoadBalancerListNamespace(path);
+	const loadBalancerReads = loadBalancerNamespace
+		? Object.values(httpLoadBalancerBootstrapPaths(prefix, loadBalancerNamespace))
+		: undefined;
+	const loadBalancerList = loadBalancerNamespace
+		? `${prefix}/api/config/namespaces/${loadBalancerNamespace}/http_loadbalancers`
 		: undefined;
 	const botInfrastructure =
 		/^\/web\/workspaces\/bot-defense\/namespaces\/([a-z0-9][a-z0-9-]{0,62})\/manage\/bot-infrastructure$/.exec(
