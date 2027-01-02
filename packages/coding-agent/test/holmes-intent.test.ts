@@ -2933,12 +2933,23 @@ test("returns exact workspace paths without reading the matching file", async ()
 	}
 });
 
-test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
+test.each(["approved", "cancelled", "unregistered", "changed scope", "natural prompt"] as const)(
 	"a missing Chrome dependency handles %s install review in the original turn",
 	async outcome => {
-		const question =
-			"Use the Chrome Console tool chrome_console to open XC Console Home for this project only and then " +
-			"Audit Logs for the past week. Take a screenshot after each navigation.";
+		const natural = outcome === "natural prompt";
+		const approved = outcome === "approved" || natural;
+		const screenshot =
+			"Save one private screenshot after Console Home and another after the seven-day Audit Logs view has loaded";
+		const question = natural
+			? "Use the Chrome plugin in this project to open the current F5 Distributed Cloud Console Home, then " +
+				"open Audit Logs and select the last seven days. Use read-only views only. " +
+				screenshot +
+				". In the final response give both local screenshot links in order and summarize only the view and time range, " +
+				"without listing tenant records. If Chrome is missing, use the normal project-scoped install review and continue this same request after approval."
+			: "Use the Chrome Console tool chrome_console to open XC Console Home for this project only and then " +
+				"Audit Logs for the past week. Take a screenshot after each navigation.";
+		const home = { action: "open", view: "home", range: null };
+		const scheduled = natural ? [home, { action: "open", view: "audit-logs", range: "7d" }] : [home];
 		const fixture = await contextUsageFixture(
 			"litellm/openai",
 			"openai-responses",
@@ -2957,11 +2968,17 @@ test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
 		try {
 			applySavedFixture(session, "https://synthetic.console.ves.volterra.io", "synthetic-token");
 			const stream = (model: Model, input: Parameters<StreamFn>[1]) => {
-				const live = input.messages.find(
+				if (natural && input.systemPrompt?.includes("Select registered capabilities")) {
+					const operations =
+						reviews === 0 ? [{ clause: 4, id: "plugin:" + chromeFixtureId, evidence: screenshot }] : [];
+					return fixtureStream(fixtureReply(model, [{ type: "text", text: JSON.stringify({ operations }) }]));
+				}
+				const live = input.messages.filter(
 					message => message.role === "toolResult" && message.toolName === "chrome_console",
 				);
-				if (live) return fixtureStream(fixtureReply(model, [{ type: "text", text: "Opened Chrome Console." }]));
-				expect(outcome).toBe("approved");
+				const call = scheduled[live.length];
+				if (!call) return fixtureStream(fixtureReply(model, [{ type: "text", text: "Opened Chrome Console." }]));
+				expect(approved).toBe(true);
 				expect(input.tools?.some(tool => tool.name === "chrome_console")).toBe(true);
 				dispatches++;
 				return fixtureStream(
@@ -2970,9 +2987,9 @@ test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
 						[
 							{
 								type: "toolCall",
-								id: "open-after-install",
+								id: "open-after-install-" + call.view,
 								name: "chrome_console",
-								arguments: { action: "open", view: "home", range: null },
+								arguments: call,
 							},
 						],
 						"toolUse",
@@ -2991,7 +3008,7 @@ test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
 				expect(await request.revalidate?.()).toBe(true);
 				expect(session.getToolByName("chrome_console")).toBeUndefined();
 				if (outcome === "cancelled") return;
-				if (outcome === "approved" || outcome === "changed scope") {
+				if (approved || outcome === "changed scope") {
 					const extensions = await registerChromeFixture(cwd, [question]);
 					const loaded = await loadExtensions(extensions, cwd);
 					expect(loaded.errors).toEqual([]);
@@ -3008,13 +3025,17 @@ test.each(["approved", "cancelled", "unregistered", "changed scope"] as const)(
 			const before = session.messages.length;
 			await session.prompt(question);
 			expect(reviews).toBe(1);
-			expect(dispatches).toBe(outcome === "approved" ? 1 : 0);
+			expect(dispatches).toBe(approved ? scheduled.length : 0);
 			const messages = session.messages.slice(before);
 			expect(messages.filter(message => message.role === "user")).toHaveLength(1);
-			if (outcome === "approved") {
-				expect(
-					messages.some(message => message.role === "toolResult" && message.toolName === "chrome_console"),
-				).toBe(true);
+			if (approved) {
+				const toolResults = messages.filter(message => message.role === "toolResult");
+				expect(toolResults).toMatchObject(scheduled.map(details => ({ toolName: "chrome_console", details })));
+				if (natural) {
+					const captures = toolResults.map(message => manager.browserScreenshotsForCall(message.toolCallId));
+					expect(captures.map(records => records.map(record => record.order))).toEqual([[1], [2]]);
+					expect(captures.every(records => records.every(record => Boolean(record.path)))).toBe(true);
+				}
 				expect(JSON.stringify(messages.at(-1))).not.toContain("Resubmit");
 			} else {
 				expect(messages.some(message => message.role === "toolResult")).toBe(false);

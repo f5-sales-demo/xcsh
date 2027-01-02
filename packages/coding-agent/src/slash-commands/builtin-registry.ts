@@ -210,6 +210,8 @@ export async function reviewInteractivePluginInstall(
 	});
 	const handles = loadsHere ? (ctx.session?.extensionRunner?.getAllRegisteredIntegrations(installedPath) ?? []) : [];
 	const installed = t("commands.plugin.installed", { name, marketplace });
+	const retry =
+		catalogRevision !== undefined && !request.requireReview ? "Resubmit your original request to retry." : undefined;
 	const reviewLines: string[] = [];
 	const assertScopeCurrent = () => {
 		if (request.isScopeCurrent && !request.isScopeCurrent()) throw new StaleActionReviewError();
@@ -244,13 +246,13 @@ export async function reviewInteractivePluginInstall(
 			installed,
 			...reviewLines,
 			describeInstallSetupOutcome(name, setupResult, dependencies, handles),
-			...(catalogRevision === undefined ? [] : ["Resubmit your original request to retry."]),
+			...(retry ? [retry] : []),
 		].join("\n");
 	}
 	const nextAction = describeInteractiveInstallSetupNextAction(name, prepared.target);
 	if (loadsHere && !nextAction) request.onReady?.();
 	const result = nextAction ? `${installed}\nnext: ${nextAction}` : installed;
-	return catalogRevision === undefined ? result : `${result}\nResubmit your original request to retry.`;
+	return retry ? `${result}\n${retry}` : result;
 }
 
 function activeContextSatisfiesSetup(runtime: BuiltinSlashCommandRuntime, plan: IntegrationSetupPlan): boolean {
