@@ -220,7 +220,15 @@ class QuestionResponses(FixtureHandler):
             )
 
 
-def launch(pane: str, root: Path, executable: Path, fixture: QuestionFixture) -> None:
+def launch(
+    pane: str,
+    root: Path,
+    executable: Path,
+    fixture: QuestionFixture,
+    *,
+    cwd: Path | None = None,
+    tools: str = "read,request_user_input",
+) -> None:
     """Bind the isolated session and its synthetic model receipts to loopback."""
     agent = root / "agent"
     agent.mkdir()
@@ -297,7 +305,7 @@ def launch(pane: str, root: Path, executable: Path, fixture: QuestionFixture) ->
         "--model-family",
         FAMILY,
         "--thinking=low",
-        f"--cd={root}",
+        f"--cd={cwd or root}",
         f"--session-dir={root / 'sessions'}",
         "--no-extensions",
         "--no-lsp",
@@ -305,7 +313,7 @@ def launch(pane: str, root: Path, executable: Path, fixture: QuestionFixture) ->
         "--no-rules",
         "--no-memories",
         "--no-title",
-        "--tools=read,request_user_input",
+        f"--tools={tools}",
     ]
     script = root / "launch.sh"
     script.write_text("exec " + shlex.join(command) + "\n", encoding="utf-8")

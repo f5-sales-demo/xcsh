@@ -17,6 +17,11 @@ can watch every create/read/delete, including deep-nested object creation
 
 The corpora are maintained release-validation inputs. They do not modify the built-in autoresearch subsystem or the console catalogue.
 
+## Interactive Plan Mode
+
+Use the [Plan Mode UAT matrix](PLAN-MODE.md) for the prompt library, release
+inventory and Herdr approval replays.
+
 ## Prerequisites
 
 - **Console modality**: build + load the extension (`chrome://extensions` → Load unpacked → `xcsh-chrome-extension/dist/`), run `xcsh chrome setup`, and have Chrome open. The harness logs in automatically with `XCSH_USERNAME`/`XCSH_CONSOLE_PASSWORD`; the session then persists across `xcsh` runs.

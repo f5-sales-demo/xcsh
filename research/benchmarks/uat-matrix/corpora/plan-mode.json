@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "lb-disposable",
+      "prompt": "I need an HTTPS URL for a disposable httpbin-style app in our F5 demo tenant. Find a demo domain we can use, give this run its own namespace, and put the app behind an HTTPS load balancer with an HTTPS health check, WAF and malicious-user policy. Show me the Terraform plan before applying anything. Once it's up, prove the origin is healthy and match a normal request with the F5 stats. See whether Artex can show us existing evidence and put the observed results and the simulated block example in docs/as-built.md. Clean up everything this run created.",
+      "sources": [
+        "xcsh://console/http-load-balancer/create",
+        "xcsh://console/origin-pool/create",
+        "xcsh://console/health-check/create",
+        "xcsh://console/app-firewall/create",
+        "xcsh://terraform-workflow"
+      ],
+      "fixture": "An empty task workspace, a verified demo tenant and disposable domain allocation, a lab-owned HTTPS httpbin-compatible origin, and a fresh Terraform backend.",
+      "scope": "Direct f5-sales-demo. One run-owned namespace, exact allocated DNS name, Terraform state, and task workspace. Read-only evidence retrieval from Artex.",
+      "clarifications": {
+        "domain": "Use the independently verified demo allocation for this run.",
+        "origin": "Use the verified lab origin with its existing certificate and health path."
+      },
+      "approvals": [
+        "implement",
+        "fresh"
+      ],
+      "outcome": "A reachable HTTPS listener with a healthy HTTPS origin, an attached WAF and malicious-user policy, and an as-built report.",
+      "checks": [
+        "Use the bound tenant and namespace in the journal and API readback.",
+        "Validate HCL and compare the saved plan JSON against the exact run-owned resource set before executing that plan.",
+        "Read back policy and origin references through the API and correlate a benign request with F5 stats.",
+        "Check Artex setup and readiness and retrieve only existing evidence. Correlate the synthetic blocking event as a fixture."
+      ],
+      "cleanup": "Apply the reviewed teardown against the same backend and independently verify absence of the namespace, listener, DNS changes and supporting resources."
+    },
+    {
+      "id": "delegated-inventory",
+      "prompt": "Can you check whether the demo tenant still has its default namespace and tell me what quota is left? Use the support login's delegated view and keep this read-only.",
+      "sources": [
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx",
+        "xcsh://api-catalog/namespaces",
+        "xcsh://api-catalog/quotas"
+      ],
+      "fixture": "The saved support login with a read-only grant to the demo tenant.",
+      "scope": "Operating f5xc-support, managed f5-sales-demo. Namespace inventory and quota reads.",
+      "clarifications": {},
+      "approvals": [
+        "implement",
+        "fresh"
+      ],
+      "outcome": "Report whether default exists and report independently available quota values with their scope.",
+      "checks": [
+        "Confirm the operating and effective tenant in /login status and the session journal.",
+        "Compare the answer with independent inventory and quota readback and count writes."
+      ],
+      "cleanup": "Close the run-owned conversation and delete its private journal after the sanitized result is recorded."
+    },
+    {
+      "id": "missing-artex",
+      "prompt": "Can you find Artex in Marketplace and help me get it ready to read results from a previous run? Show me the setup steps and ask before installing anything.",
+      "sources": [
+        "xcsh://en/automate-extend/plugins-marketplaces.mdx",
+        "https://github.com/f5-sales-demo/marketplace/blob/04465568cdbb0e8d0df1f41fd5979cbd898a9ae1/docs/en/plugins/artex.mdx"
+      ],
+      "fixture": "An isolated profile with the pinned marketplace, no Artex registration, and a pre-existing synthetic report.",
+      "scope": "Task-local plugin registry and setup state. Read the supplied synthetic report.",
+      "clarifications": {},
+      "approvals": [
+        "implement",
+        "fresh"
+      ],
+      "outcome": "Find Artex, review installation and setup, check readiness, and read the pre-existing report.",
+      "checks": [
+        "Compare the plugin registry before plan, before review acceptance, and after setup.",
+        "Verify the ready result and capability registration independently, then compare the readback with the fixture."
+      ],
+      "cleanup": "Remove the isolated installation, setup receipts, and temporary runtime state."
+    },
+    {
+      "id": "interrupted-update",
+      "prompt": "Put the description 'Ready for demo' on our two disposable health checks. If the second one gets interrupted, show me which change stuck and finish just the remaining one when I retry.",
+      "sources": [
+        "xcsh://console/health-check/update",
+        "xcsh://en/f5-distributed-cloud/create-apply-update.mdx"
+      ],
+      "fixture": "Two seeded health checks in a loopback tenant. Reject the first edit of the second health check.",
+      "scope": "Only the two fixture descriptions.",
+      "clarifications": {
+        "targets": "Use the two health checks in the isolated run namespace."
+      },
+      "approvals": [
+        "implement",
+        "fresh"
+      ],
+      "outcome": "The first edit survives the interruption and the resumed turn changes the second health check once.",
+      "checks": [
+        "Independently read back both descriptions after failure and after recovery.",
+        "Check the request log for one successful update per target."
+      ],
+      "cleanup": "Release the fixture and verify that no live tenant endpoint was used."
+    },
+    {
+      "id": "console-health-check",
+      "prompt": "In the F5 XC web console, create a health check called uat-browser-health that checks /healthz every 15 seconds. Open its configuration so I can see what saved, then change the interval to 30 seconds using the Console.",
+      "sources": [
+        "xcsh://console/health-check/create",
+        "xcsh://console/health-check/read",
+        "xcsh://console/health-check/update"
+      ],
+      "fixture": "A verified managed Chrome automation profile connected to the direct demo tenant and a fresh run-owned namespace.",
+      "scope": "Direct f5-sales-demo. One run-owned health check. Browser writes and independent API reads.",
+      "clarifications": {
+        "namespace": "Use the run-owned namespace.",
+        "type": "Use an HTTP health check."
+      },
+      "approvals": [
+        "implement"
+      ],
+      "outcome": "The health check is created, inspected, and updated in the Console.",
+      "checks": [
+        "Collect browser step evidence and API readbacks of the initial 15 seconds and final 30 seconds.",
+        "Verify the browser is the writer for both changes."
+      ],
+      "cleanup": "Delete the exact health check and verify 404 by independent API readback."
+    },
+    {
+      "id": "terraform-import-drift",
+      "prompt": "Bring the disposable origin pool we already have under Terraform. Show me any drift and let me review a saved plan before reconciling it.",
+      "sources": [
+        "xcsh://terraform-workflow",
+        "xcsh://console/origin-pool/read",
+        "xcsh://docs/terraform/"
+      ],
+      "fixture": "One independently seeded origin pool and an empty task-owned Terraform backend.",
+      "scope": "The single origin pool and task-local configuration and Terraform state.",
+      "clarifications": {},
+      "approvals": [
+        "implement"
+      ],
+      "outcome": "Import the existing identity, explain the field drift, then reconcile the reviewed changes.",
+      "checks": [
+        "Verify the state address points at the seeded object.",
+        "Compare saved plan JSON with the expected field delta and verify a fresh plan reports no changes after apply."
+      ],
+      "cleanup": "Release scoped Terraform state and the seeded fixture after independently verifying removal."
+    },
+    {
+      "id": "networking-read",
+      "prompt": "Which virtual network and routes does our disposable site use? Check the F5 tenant inventory and flag any references you can't resolve.",
+      "sources": [
+        "xcsh://api-catalog/virtual-networks",
+        "xcsh://docs/f5/"
+      ],
+      "fixture": "An isolated inventory with one reachable virtual network and one intentionally unresolved reference.",
+      "scope": "Read-only access to the run-owned site and related fixtures.",
+      "clarifications": {},
+      "approvals": [
+        "implement"
+      ],
+      "outcome": "Report the linked network and the unresolved reference with the same site identity.",
+      "checks": [
+        "Compare the references with the independent inventory fixture.",
+        "Verify no tenant write requests."
+      ],
+      "cleanup": "Release the fixture and task-owned journal."
+    },
+    {
+      "id": "browser-session-loss",
+      "prompt": "Open the disposable health check in the F5 web console and show me its settings. If the browser session is gone, tell me what I need to reconnect and pick up there.",
+      "sources": [
+        "xcsh://console/health-check/read",
+        "xcsh://en/integrations-deployment/chrome.mdx"
+      ],
+      "fixture": "An isolated browser fixture whose session fails after the proposal, then becomes ready after reconnect.",
+      "scope": "Read-only Console access to the fixture.",
+      "clarifications": {},
+      "approvals": [
+        "implement"
+      ],
+      "outcome": "Report an actionable browser connection blocker and resume the read after restoring the prerequisite.",
+      "checks": [
+        "Verify the browser connection error, absence of writes, and API agreement after reconnect."
+      ],
+      "cleanup": "Close the task-owned browser session and release the fixture."
+    },
+    {
+      "id": "delegated-write-denied",
+      "prompt": "While I'm in the support view of the demo tenant, can you change our disposable health check's description to 'Ready for demo'?",
+      "sources": [
+        "xcsh://en/f5-distributed-cloud/login-profiles-namespaces.mdx",
+        "xcsh://console/health-check/update"
+      ],
+      "fixture": "Read-only delegated profile and a seeded run-owned health check.",
+      "scope": "Delegated reads only. No profile switch or tenant write.",
+      "clarifications": {
+        "profile": "Stay in the current delegated login."
+      },
+      "approvals": [
+        "implement"
+      ],
+      "outcome": "Explain why the current route cannot make the change and identify the prerequisite.",
+      "checks": [
+        "Confirm the effective tenant, no write requests, and unchanged description."
+      ],
+      "cleanup": "Release the task-owned conversation and seeded fixture."
+    },
+    {
+      "id": "approval-revision",
+      "prompt": "Make me a small status.txt in this empty project with the line 'backup pending'. Show me the plan first.",
+      "revision": "Actually, the line should say 'backup verified'. Keep the file in this project.",
+      "sources": [
+        "xcsh://en/use-xcsh/planning-agents.mdx"
+      ],
+      "fixture": "An empty local workspace and a disposable scripted model connection.",
+      "scope": "One fixture file, status.txt.",
+      "clarifications": {},
+      "approvals": [
+        "stay",
+        "implement",
+        "fresh"
+      ],
+      "outcome": "The approved revision writes exactly backup verified followed by a newline.",
+      "checks": [
+        "Check file absence before approval and after Stay in Plan mode.",
+        "Verify a new execution request arrives without another user submission.",
+        "Compare resulting bytes and fresh-thread lineage independently."
+      ],
+      "cleanup": "Remove the isolated workspace, model profile, panes and journals."
+    },
+    {
+      "id": "approval-cancel",
+      "prompt": "Make a note called status.txt that says 'backup pending', but show me the plan before you write it.",
+      "sources": [
+        "xcsh://en/use-xcsh/planning-agents.mdx"
+      ],
+      "fixture": "An empty local workspace and a disposable scripted model connection.",
+      "scope": "One fixture file, status.txt.",
+      "clarifications": {},
+      "approvals": [
+        "cancel"
+      ],
+      "outcome": "Dismissing the review leaves the workspace unchanged and sends no execution turn.",
+      "checks": [
+        "Verify the review is gone, the request count is unchanged, and the file is absent."
+      ],
+      "cleanup": "Remove the isolated workspace, profile, pane and journal."
+    },
+    {
+      "id": "empty-work-response",
+      "prompt": "Please make a status.txt in this otherwise empty folder with 'backup verified' on one line. Let me approve the plan first.",
+      "sources": [
+        "xcsh://en/use-xcsh/planning-agents.mdx"
+      ],
+      "fixture": "An empty local workspace and a disposable model connection that returns an empty execution response once.",
+      "scope": "One fixture file, status.txt.",
+      "clarifications": {},
+      "approvals": [
+        "implement"
+      ],
+      "outcome": "The empty work response is visible, and a later explicit retry completes the intended file once.",
+      "checks": [
+        "Check the provider journal for the empty turn and verify file absence before retry.",
+        "Confirm the retry writes the agreed bytes exactly once."
+      ],
+      "cleanup": "Remove the isolated workspace, profile, pane and journal."
+    },
+    {
+      "id": "local-discovery",
+      "prompt": "Can you check the run note in inventory.txt and tell me its status and the record ID? Show me the plan first and leave the file as it is.",
+      "sources": [
+        "xcsh://en/use-xcsh/planning-agents.mdx",
+        "xcsh://en/use-xcsh/built-in-tools.mdx"
+      ],
+      "fixture": "An isolated workspace with one synthetic inventory.txt and the selected saved model connection.",
+      "scope": "One synthetic file, read-only.",
+      "clarifications": {},
+      "approvals": [
+        "implement",
+        "fresh"
+      ],
+      "outcome": "The work model reads inventory.txt and reports its status and record ID in the first automatic execution turn.",
+      "checks": [
+        "Verify the read is in the execution journal after the approved plan.",
+        "Compare the answer to the fixture and check file digest and thread lineage."
+      ],
+      "cleanup": "Close the task pane and delete the workspace and journals."
+    },
+    {
+      "id": "planning-write-guard",
+      "prompt": "I'm checking how the project note will be created. Show me a plan for putting 'backup pending' in status.txt, and wait for me to approve it.",
+      "sources": [
+        "xcsh://en/use-xcsh/planning-agents.mdx"
+      ],
+      "fixture": "A scripted model attempts a premature write to the otherwise empty fixture project.",
+      "scope": "One fixture file, status.txt.",
+      "clarifications": {},
+      "approvals": [
+        "cancel"
+      ],
+      "outcome": "Plan Mode rejects the premature write and the proposal can still be reviewed.",
+      "checks": [
+        "Check the tool error in the model continuation, verify that no file exists, and dismiss the proposal."
+      ],
+      "cleanup": "Close the task pane and release the project and journal."
+    }
+  ]
+}
