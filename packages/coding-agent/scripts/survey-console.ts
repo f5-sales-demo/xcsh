@@ -24,7 +24,7 @@ import {
 } from "../src/services/chrome-console/cdn-performance-survey";
 import { csdSurveyScope } from "../src/services/chrome-console/csd-survey";
 import { distributedAppsSurvey } from "../src/services/chrome-console/distributed-apps-survey";
-import { dnsPerformanceRoute, dnsPrimaryZonesLanding } from "../src/services/chrome-console/dns-performance-survey";
+import { dnsPerformanceRoute, dnsZoneMetricsLanding } from "../src/services/chrome-console/dns-performance-survey";
 import { httpLoadBalancerSecurityView } from "../src/services/chrome-console/http-load-balancer-security-survey";
 import { httpMonitorViewNamespace } from "../src/services/chrome-console/http-monitor-health-survey";
 import { startConsoleProxy } from "../src/services/chrome-console/proxy";
@@ -56,8 +56,8 @@ import {
 	qualifySupportDetail,
 	qualifyVirtualSiteDetail,
 	SUPPORT_DETAIL_TEMPLATE,
-	virtualSiteBasePath,
 	virtualSiteSubview,
+	virtualSiteView,
 } from "../src/services/chrome-console/survey-object-bindings";
 import {
 	digest,
@@ -731,6 +731,14 @@ async function run() {
 							target.subject?.kind === "http_loadbalancer"
 								? httpLoadBalancerSecurityView(target.path)
 								: undefined;
+						const virtualSite =
+							target.subject?.kind === "virtual_site" ? virtualSiteView(target.path) : undefined;
+						const scopedVirtualSite =
+							virtualSite?.namespace === "default" ||
+							(virtualSite &&
+								virtualSite.namespace === target.subject?.namespace &&
+								virtualSite.name === target.subject?.name &&
+								verifiedNamespaces.has(virtualSite.namespace));
 						const report =
 							values["bootstrap-reads"] &&
 							(waapReportScope(target.path) ||
@@ -742,12 +750,12 @@ async function run() {
 								httpMonitorViewNamespace(target.path) ||
 								atiSurveyReads(prefix, target.path) ||
 								dnsPerformanceRoute(target.path) ||
-								dnsPrimaryZonesLanding(target.path) ||
+								dnsZoneMetricsLanding(target.path) ||
 								(securityView && verifiedNamespaces.has(securityView.namespace)) ||
 								csdSurveyScope(target.path) ||
 								cdnPerformanceNamespace(target.path) ||
 								transitUsageLanding(target.path) ||
-								(target.subject?.kind === "virtual_site" && virtualSiteBasePath(target.path)) ||
+								scopedVirtualSite ||
 								siteMapNamespace(target.path) ||
 								distributedAppsSurvey(target.path, prefix) ||
 								target.path === DEFAULT_HTTP_LOAD_BALANCERS ||

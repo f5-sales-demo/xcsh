@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a39419ba0a9434633966617187a06a8d522b094b",
+  "revision": "f85859a5072db2289db57812974e4bf1d7ac996f",
   "fingerprint": "b35aff87b83ac1b2026dba6cf1d1a7ad50d642b90ae0065524b61bcf25fe1ce3",
   "counts": {
     "total": 292,
@@ -1308,6 +1308,7 @@
         "packages/coding-agent/test/blindfold-producer-matrix.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
         "packages/coding-agent/test/certificate-repair.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/chrome-console-survey.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
