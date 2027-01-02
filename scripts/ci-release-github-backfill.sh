@@ -71,7 +71,7 @@ if ((release_major > 25 || (release_major == 25 && (release_minor > 2 || (releas
   )
 fi
 
-work=$(mktemp -d)
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcsh-release.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' "${expected_assets[@]}" | LC_ALL=C sort >"$work/expected-names"
 find "$assets_dir" -maxdepth 1 -type f -exec basename {} \; | LC_ALL=C sort >"$work/local-names"
